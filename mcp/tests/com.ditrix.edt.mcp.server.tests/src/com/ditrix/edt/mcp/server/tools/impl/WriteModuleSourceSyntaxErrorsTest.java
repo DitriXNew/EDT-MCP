@@ -162,7 +162,7 @@ public class WriteModuleSourceSyntaxErrorsTest
             " new ")) //$NON-NLS-1$
         {
             var args = Map.of("projectName", "MissingProject", //$NON-NLS-1$ //$NON-NLS-2$
-                "modulePath", "CommonModules/OK/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+                "fqn", "CommonModule.OK", //$NON-NLS-1$ //$NON-NLS-2$
                 "mode", "append", "source", "", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 "syntaxErrors", invalid, "awaitMarkers", "false"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             String result = (String) validate.invoke(null, args, from.invoke(null, args));

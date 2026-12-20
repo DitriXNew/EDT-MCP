@@ -6,18 +6,16 @@ Create or edit BSL source, or remove a blank object/manager module. Returns the 
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name (required) |
-| modulePath | — | string | src/-relative module path, e.g. 'CommonModules/MyModule/Module.bsl'. Alternative to objectName (pass exactly one). |
-| objectName | — | string | Object name 'Type.Name', e.g. 'Document.MyDoc'. Resolved with moduleType. Alternative to modulePath. |
-| moduleType | — | string (one of: ObjectModule, ManagerModule, FormModule, CommandModule, RecordSetModule, Module) | Module type for objectName resolution (default ObjectModule). |
-| source | — | string | BSL source to write: full file for replace, new fragment for searchReplace, text to add for append, or exactly one complete method for a method-targeted mode. Required unless fromModulePath, deleteMethods, or deleteModule. |
-| fromModulePath | — | string | Instead of source: copy the methodNames methods from this module of projectName or fromProjectName (modes append (default), insertBefore, insertAfter, replace of a new module). |
-| fromProjectName | — | string | Another open project to read fromModulePath from instead of projectName. |
-| methodNames | — | array | Methods to copy (with fromModulePath) or delete (mode=deleteMethods), up to 100. |
+| fqn | yes | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
+| moduleType | — | string | One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module. |
+| fromFqn | — | string | Copy source: the object that owns the module, as fqn. |
+| fromModuleType | — | string | Copy source module, as moduleType; omit when its object has only one. |
+| source | — | string | BSL source to write: full file for replace, new fragment for searchReplace, text to add for append, or exactly one complete method for a method-targeted mode. Required unless fromFqn, deleteMethods, or deleteModule. |
+| fromProjectName | — | string | Another open project to read fromFqn from instead of projectName. |
+| methodNames | — | array | Methods to copy (with fromFqn: modes append (default), insertBefore, insertAfter, replace of a new module) or delete (mode=deleteMethods), up to 100. |
 | oldSource | — | string | Fragment to find and replace; required for searchReplace (must match exactly once) and replaceAll (every whole-word occurrence). |
 | mode | — | string (one of: searchReplace, replace, append, replaceMethod, insertBefore, insertAfter, deleteMethods, replaceAll, deleteModule) | Write mode (default searchReplace). |
 | methodName | — | string | Existing anchor method; required for replaceMethod, insertBefore, and insertAfter. |
-| formName | — | string | Form name; required when moduleType=FormModule (e.g. 'ItemForm'). |
-| commandName | — | string | Command name; required when moduleType=CommandModule (e.g. 'FillByTemplate'). |
 | skipSyntaxCheck | — | boolean | Skip blocking block-balance and duplicate-method-name checks (default false). |
 | syntaxErrors | — | string (one of: new, all, none) | EDT parser errors after writing: new (default), all, none (parser not checked). Independent of skipSyntaxCheck and awaitMarkers; semantic checks use get_project_errors. |
 | normalizeInvalidCharacters | — | boolean | Replace forbidden dashes/minus with '-', no-break space with space and drop soft hyphen in supplied code/comments (default true). String literals are never changed; retained characters are reported in keptInvalidCharacters. false writes source as sent. |
@@ -29,7 +27,7 @@ Create or edit BSL source, or remove a blank object/manager module. Returns the 
 | waitSeconds | — | integer | Per-call wait before a jobId is returned, default 20, 0 to 45. |
 
 ## Guide
-Edit one metadata object module (`.bsl` under `src/`) using nine modes, syntax validation and lost-update guards.
+Edit one BSL module of a metadata object using nine modes, syntax validation and lost-update guards.
 
 ## When to use
 
@@ -41,33 +39,26 @@ Edit one metadata object module (`.bsl` under `src/`) using nine modes, syntax v
 - `append`: add code at the end.
 - `deleteMethods`: delete named procedures/functions.
 - `deleteModule`: remove a blank object/manager module file, without removing its metadata owner.
-- `fromModulePath` + `methodNames`: copy named methods from another module without sending their text (see Moving methods between modules).
+- `fromFqn` + `methodNames`: copy named methods from another module without sending their text (see Moving methods between modules).
 
-## Targeting the module (exclusive OR)
+## Targeting the module
 
-Pass EXACTLY ONE of:
-- `modulePath` — direct `src/`-relative path, e.g. `Documents/MyDoc/ObjectModule.bsl` or `CommonModules/MyModule/Module.bsl`.
-- `objectName` + (optional) `moduleType` — resolves the path for you.
-
-Passing both is rejected; passing neither is rejected. `moduleType` is meaningful ONLY with `objectName` — combined with `modulePath` it is rejected, not silently ignored.
+`fqn` names the object that owns the module: `Document.MyDoc`, `CommonModule.MyModule`, `Document.MyDoc.Form.ItemForm` (a form module), `Catalog.Goods.Command.Print` (a command module), `CommonForm.Login`, `Configuration`. `moduleType` names the module (`ObjectModule`, `ManagerModule`, `RecordSetModule`, `ValueManagerModule`, `CommandModule`, `Module`, the application/session modules of `Configuration`; Russian names accepted); omit it when the object has only one module. A multi-module object without it, or a kind the object does not have, is refused with the object's kinds. `modulePath`, `objectName`, `formName`, `commandName` and `fromModulePath` are retired and refused.
 
 ## Parameter details
 
 | Param | When | Notes |
 |---|---|---|
 | `projectName` | always | EDT project name. |
-| `modulePath` | XOR objectName | `src/`-relative `.bsl` path; no `..`. |
-| `objectName` | XOR modulePath | `Type.Name`; see Bilingual. |
-| `moduleType` | with objectName | default `ObjectModule`. |
-| `source` | unless fromModulePath, deleteMethods or deleteModule | the BSL to write (max 500000 chars); exactly one complete method for a method-targeted mode. |
-| `fromModulePath` | to copy methods | `src/`-relative `.bsl` module of the same project, or of `fromProjectName`; replaces `source`. |
-| `fromProjectName` | optional, with fromModulePath | another open project (an extension, the base configuration) the source module is read from; never written. |
-| `methodNames` | with fromModulePath or deleteMethods | array of up to 100 method names, each once. |
+| `fqn` | always | the module's owner; see Bilingual. |
+| `moduleType` | multi-module owner | the module kind. |
+| `source` | unless fromFqn, deleteMethods or deleteModule | the BSL to write (max 500000 chars); exactly one complete method for a method-targeted mode. |
+| `fromFqn`, `fromModuleType` | to copy methods | the source module, addressed like `fqn` + `moduleType`, of the same project or of `fromProjectName`; replaces `source`. |
+| `fromProjectName` | optional, with fromFqn | another open project (an extension, the base configuration) the source module is read from; never written. |
+| `methodNames` | with fromFqn or deleteMethods | array of up to 100 method names, each once. |
 | `oldSource` | mode=searchReplace or replaceAll | searchReplace: must match exactly once; replaceAll: every whole-word occurrence is replaced. |
-| `mode` | optional | `searchReplace` (default; `append` with fromModulePath), `replace`, `append`, `replaceMethod`, `insertBefore`, `insertAfter`, `deleteMethods`, `replaceAll`, `deleteModule`. |
+| `mode` | optional | `searchReplace` (default; `append` with fromFqn), `replace`, `append`, `replaceMethod`, `insertBefore`, `insertAfter`, `deleteMethods`, `replaceAll`, `deleteModule`. |
 | `methodName` | method-targeted modes | existing unambiguous method anchor; REQUIRED. |
-| `formName` | moduleType=FormModule | except CommonForm. |
-| `commandName` | moduleType=CommandModule | except CommonCommand. |
 | `skipSyntaxCheck` | optional | default false; skips blocking block-balance and duplicate-name guards only. |
 | `syntaxErrors` | optional | `new` (default), `all`, `none`: synchronous EDT parser report; independent of skipSyntaxCheck/awaitMarkers. |
 | `normalizeInvalidCharacters` | optional | Code/comments only; default true. See Forbidden characters. |
@@ -89,7 +80,7 @@ space, and drops soft hyphen. It changes only the `source` you supply:
 | `//` comments, including between multiline string parts | Normalize | Keep as sent |
 | Double-quoted strings, including `\|` continuations and escaped `""` | Keep as sent | Keep as sent |
 | Single-quoted date literals | Normalize | Keep as sent |
-| `oldSource`, other module text, methods from `fromModulePath` | Untouched; not reported | Untouched; not reported |
+| `oldSource`, other module text, methods from `fromFqn` | Untouched; not reported | Untouched; not reported |
 
 This is the only automatic character edit; it preserves string data. EDT markers are never fixed
 automatically: call `apply_quick_fix` explicitly. The parameter's name, type and default remain unchanged.
@@ -107,11 +98,9 @@ automatically: call `apply_quick_fix` explicitly. The parameter's name, type and
 - These fields concern supplied text only, preserve `status: success`, and do not affect marker rejection
   or rollback. Line-ending normalization and the final newline follow Gotchas below.
 
-## moduleType to path
+## Forms, commands and nested owners
 
-`ObjectModule` (default), `ManagerModule`, `RecordSetModule`, `Module` resolve to `<Dir>/<Name>/<moduleType>.bsl`. `FormModule` resolves to `<Dir>/<Name>/Forms/<formName>/Module.bsl` and REQUIRES `formName` — except CommonForm, which has no per-form name and resolves to `CommonForms/<Name>/Module.bsl`. `CommandModule` resolves to `<Dir>/<Name>/Commands/<commandName>/CommandModule.bsl` and REQUIRES `commandName` — except CommonCommand, which resolves to `CommonCommands/<Name>/CommandModule.bsl`.
-
-A form of an external data source Table, Cube or DimensionTable: pass the owner as `objectName` (`ExternalDataSource.E.Table.T`, `ExternalDataSource.E.Cube.C` or `ExternalDataSource.E.Cube.C.DimensionTable.DT`, Russian tokens too), `moduleType=FormModule` and `formName`; the path is `ExternalDataSources/E/Tables/T/Forms/<formName>/Module.bsl` (`Cubes/C/Forms/...`, `Cubes/C/DimensionTables/DT/Forms/...`). Any other `moduleType` for such an owner is not supported by `objectName` yet and is refused; pass that module's `modulePath` instead. A module is created only beside an existing `Form.form`; for a missing form nothing is written.
+A form module is the `Module` of the form: `fqn=Document.MyDoc.Form.ItemForm` or `fqn=CommonForm.Login`. A command module is the `CommandModule` of the command: `Catalog.Goods.Command.Print` or `CommonCommand.Print`. A form of an external data source Table, Cube or DimensionTable is addressed the same way: `ExternalDataSource.E.Table.T.Form.F`, `ExternalDataSource.E.Cube.C.DimensionTable.DT.Form.F` (Russian tokens too). A module is created only for a form that exists; for a missing form nothing is written. A form's `BaseForm` module has no address and cannot be written here.
 
 ## Modes
 
@@ -128,7 +117,7 @@ A form of an external data source Table, Cube or DimensionTable: pass the owner 
   Equal fragments are refused only when the final contextual result is unchanged
   (normalization and line endings included).
   Equal raw `oldSource` and `source` are allowed when normalization changes an occurrence in code or comments.
-  `methodName`, `methodNames`, `fromModulePath`, `expectedSource` and `overwrite` are refused.
+  `methodName`, `methodNames`, `fromFqn`, `expectedSource` and `overwrite` are refused.
   `expectedHash`, syntax and repeated-method-name checks apply as in every mode; creating a duplicate is refused.
   The file must exist; the normalized result, including written line delimiters, is bounded at 10,000,000 characters.
 - `replace`: replaces the entire file. The ONLY mode that can CREATE a new module (creates parent folders). Over an EXISTING module it is guarded (see Lost-update guards).
@@ -138,7 +127,7 @@ A form of an external data source Table, Cube or DimensionTable: pass the owner 
 - `insertAfter`: inserts the one complete method in `source` after the anchor's complete terminator.
 - `deleteMethods`: deletes every method named in `methodNames`, each with its documentation/annotations; the blank lines at each seam collapse to one. `expectedHash` is REQUIRED; regions stay, even when they become empty.
 
-- `deleteModule`: remove an existing `ObjectModule.bsl` or `ManagerModule.bsl` owned by a configuration or extension object. Pass only the module address and `expectedHash` from `read_module_source`; objectName also accepts moduleType. It accepts empty or whitespace-only files, including a UTF-8 BOM. It refuses comments, directives, code, adopted and external objects, and other module types (including forms). Close the module and its owning editor in EDT first. EDT's destructive-operation confirmation applies in the workbench. Success has `deletedFile: true`, not a new content hash.
+- `deleteModule`: remove an existing `ObjectModule` or `ManagerModule` file owned by a configuration or extension object. Pass only the module address (`fqn` + `moduleType`) and `expectedHash` from `read_module_source`. It accepts empty or whitespace-only files, including a UTF-8 BOM. It refuses comments, directives, code, adopted and external objects, and other module types (including forms). Close the module and its owning editor in EDT first. EDT's destructive-operation confirmation applies in the workbench. Success has `deletedFile: true`, not a new content hash.
 
 Both insert modes ensure exactly one blank line between the inserted method and each neighbour, including comments and preprocessor boundaries. Blank lines at the edges of `source` and at the insertion point are collapsed, with no padding at a module edge. Method bodies, attached documentation/annotations and preprocessor lines stay unchanged. `replaceMethod` does not normalize spacing.
 
@@ -149,10 +138,10 @@ The method parser recognizes `Procedure`/`Function` and `Процедура`/`Ф
 ## Moving methods between modules
 
 A move takes two calls; the method text never passes through you.
-1. Copy into the target: `modulePath` = target, `fromModulePath` = source (same project, or the open project `fromProjectName`), `methodNames` = the methods, e.g. `{projectName:'ExtB', modulePath:'Documents/D/ManagerModule.bsl', fromProjectName:'ExtA', fromModulePath:'Documents/D/ManagerModule.bsl', methodNames:['Print']}`. The default mode is `append`; `insertBefore`/`insertAfter` take an anchor `methodName` and the target's `expectedHash`; `replace` only creates a module that does not exist yet. The methods arrive in request order, one blank line apart, line for line as in the source (in the target's line delimiter, never character-normalized). The response carries `copiedMethods`, `fromModulePath` (+ `fromProjectName` when given), `fromContentHash` (the source's token for the text copied) and the target's `contentHash`.
-2. Delete from the source: `projectName` = its project, `modulePath` = source, `mode=deleteMethods`, the same `methodNames`, `expectedHash=<fromContentHash>`. If the source changed after the copy, the deletion is refused, so it removes exactly what was copied. The response carries `deletedMethods` and a `warning` when a deleted method is still called in the source (a text check of unqualified `Name(` calls outside comments and strings).
+1. Copy into the target: `fqn` + `moduleType` = target, `fromFqn` + `fromModuleType` = source (same project, or the open project `fromProjectName`), `methodNames` = the methods, e.g. `{projectName:'ExtB', fqn:'Document.D', moduleType:'ManagerModule', fromProjectName:'ExtA', fromFqn:'Document.D', fromModuleType:'ManagerModule', methodNames:['Print']}`. The default mode is `append`; `insertBefore`/`insertAfter` take an anchor `methodName` and the target's `expectedHash`; `replace` only creates a module that does not exist yet. The methods arrive in request order, one blank line apart, line for line as in the source (in the target's line delimiter, never character-normalized). The response carries `copiedMethods`, `fromFqn`, `fromModuleType` (+ `fromProjectName` when given), `fromContentHash` (the source's token for the text copied), the target's `contentHash`, and the call that finishes the move.
+2. Delete from the source: `projectName` = its project, `fqn` + `moduleType` = source, `mode=deleteMethods`, the same `methodNames`, `expectedHash=<fromContentHash>`. If the source changed after the copy, the deletion is refused, so it removes exactly what was copied. The response carries `deletedMethods` and a `warning` when a deleted method is still called in the source (a text check of unqualified `Name(` calls outside comments and strings).
 
-Both calls are all-or-nothing and refuse, before writing: a name not found, declared more than once (preprocessor branches) or without its terminator; a name given twice; `source` together with `fromModulePath`; and, for a copy, the source module itself as the target, a name the target already declares (so a repeated copy is refused), a method inside or crossing an `#If` block (the copy would drop the condition) and a method with an interception annotation (`&Before`, `&After`, `&Around`, `&ChangeAndValidate`; it names a method of the extended module), except into the same module of another extension of the same configuration via `fromProjectName` - there a second interception of one base method that EDT reports as an error (the same kind twice, `&Around` with `&After`/`&Before`) is refused. Calls to the moved methods elsewhere are not rewritten: find them with `find_references`, qualify them (`NewModule.Method(`), then check `get_project_errors`.
+Both calls are all-or-nothing and refuse, before writing: a name not found, declared more than once (preprocessor branches) or without its terminator; a name given twice; `source` together with `fromFqn`; and, for a copy, the source module itself as the target, a name the target already declares (so a repeated copy is refused), a method inside or crossing an `#If` block (the copy would drop the condition) and a method with an interception annotation (`&Before`, `&After`, `&Around`, `&ChangeAndValidate`; it names a method of the extended module), except into the same module of another extension of the same configuration via `fromProjectName` - there a second interception of one base method that EDT reports as an error (the same kind twice, `&Around` with `&After`/`&Before`) is refused. Calls to the moved methods elsewhere are not rewritten: find them with `find_references`, qualify them (`NewModule.Method(`), then check `get_project_errors`.
 
 ## Lost-update guards
 
@@ -190,7 +179,7 @@ In every mode it is also checked for procedure and function NAMES: the 1C platfo
 
 ## Bilingual (ru/en)
 
-`objectName` resolves by the object's programmatic `Name`, NOT by its synonym. Only the TYPE token may be bilingual: the English `Document.MyDoc` and its Russian equivalent (the Cyrillic type token plus the SAME programmatic Name) resolve to the same module. Resolve by Name, never by synonym.
+`fqn` (and `fromFqn`) resolves by the object's programmatic `Name`, NOT by its synonym. Only the TYPE token may be bilingual: the English `Document.MyDoc` and its Russian equivalent (the Cyrillic type token plus the SAME programmatic Name) resolve to the same module. Resolve by Name, never by synonym.
 
 ## Extension method interception (annotations)
 
@@ -229,34 +218,33 @@ Not covered - these modules are written as text only, so set their state to `Ext
 
 Surgical edit (default mode):
 ```
-{ "projectName": "MyProj", "modulePath": "CommonModules/MyModule/Module.bsl",
+{ "projectName": "MyProj", "fqn": "CommonModule.MyModule",
   "oldSource": "Return 1;", "source": "Return 2;" }
 ```
 
 Replace every whole-word occurrence of a name (comments and strings included):
 ```
-{ "projectName": "MyProj", "modulePath": "CommonModules/MyModule/Module.bsl",
+{ "projectName": "MyProj", "fqn": "CommonModule.MyModule",
   "mode": "replaceAll", "oldSource": "OldName", "source": "NewName",
   "expectedHash": "<contentHash from read_module_source>" }
 ```
 
-Form module via objectName:
+Form module:
 ```
-{ "projectName": "MyProj", "objectName": "Document.MyDoc",
-  "moduleType": "FormModule", "formName": "ItemForm",
+{ "projectName": "MyProj", "fqn": "Document.MyDoc.Form.ItemForm",
   "mode": "replace", "source": "...", "overwrite": true }
 ```
 
 Extension method interception (append an annotated procedure to an adopted extension common module):
 ```
-{ "projectName": "MyExt", "objectName": "CommonModule.Calc", "moduleType": "Module",
+{ "projectName": "MyExt", "fqn": "CommonModule.Calc",
   "mode": "append",
   "source": "\n&After(\"Add\")\nProcedure ext_AddAfter(A, B, Result) Export\n\t// runs after CommonModule.Calc.Add\nEndProcedure\n" }
 ```
 
 Replace one method using the revision token returned by a read:
 ```
-{ "projectName": "MyProj", "modulePath": "CommonModules/MyModule/Module.bsl",
+{ "projectName": "MyProj", "fqn": "CommonModule.MyModule",
   "mode": "replaceMethod", "methodName": "Calculate",
   "expectedHash": "<contentHash from read_method_source>",
   "source": "Function Calculate() Export\n    Return 2;\nEndFunction\n" }
@@ -264,7 +252,7 @@ Replace one method using the revision token returned by a read:
 
 Insert a new method before an existing anchor:
 ```
-{ "projectName": "MyProj", "modulePath": "CommonModules/MyModule/Module.bsl",
+{ "projectName": "MyProj", "fqn": "CommonModule.MyModule",
   "mode": "insertBefore", "methodName": "Calculate",
   "expectedHash": "<contentHash from read_module_source>",
   "source": "Procedure Prepare() Export\nEndProcedure\n" }
@@ -272,7 +260,6 @@ Insert a new method before an existing anchor:
 
 ## Gotchas
 
-- Only `.bsl` files; `modulePath` may not contain `..`.
 - `searchReplace`/`append`/`replaceAll`, `deleteMethods` and all method-targeted modes need an EXISTING file; only `replace` creates one.
 - To rename an identifier across several modules: find the modules with `search_in_code`, then one `replaceAll` per module; each answer names its count and lines.
 - New BSL files are written with a UTF-8 BOM; existing files keep their BOM state.
@@ -293,10 +280,10 @@ frontmatter carries `markersSkipped: true` instead of the keys below.
 - Frontmatter: `markerCount` (all markers of the module after the write), `newMarkerCount` (markers the write added), `markersIncomplete` (`true` when EDT's validation was not confirmed finished) and, when incomplete, `markersIncompleteReason`: `validationPending` (not finished within the budget, the model was busy, or builds of other saves kept arriving while the markers were read), `validationUnobservable` (a build ended canceled or failed during the call, the module was saved again after the write, or the state could not be asked), `autoBuildDisabled` (Eclipse automatic build is off, so EDT has not seen the write yet), `checksDisabled`, `readFailed`, `uiThread` (the call came in on EDT's UI thread through the in-process bridge, so nothing was awaited or read).
 - Body: the sentence `EDT validation of the written module finished: N markers (M new).`, then a `New markers`
   table and a `Markers` table (Severity, Check, Line, Message; most severe first, at most 20 rows each). Counts are
-  complete even when the tables are capped; use `get_project_errors` with `modulePaths` for the full list.
+  complete even when the tables are capped; use `get_project_errors` with `modules` for the full list.
 - `New markers` are matched by `checkId` + `message` as a multiset against the module's markers read just before the write; the line number is not compared, because the edit shifts lines. Being a multiset, a marker the edit removed and a marker the edit added with the same `checkId` and `message` cancel each other: neither is reported. A marker the edit fixed is in neither table. A message that quotes a line or a name the edit changed reads as one fixed marker plus one new one.
 - `newMarkerCount` is absent and the sentence says the new ones are unknown whenever the markers before the write are not known for certain: they could not be read, EDT had not finished validating an earlier save (or that save's build was canceled or failed), automatic build is off, the module file is out of sync with the disk, or - after that earlier build was waited for - the module changed or anything else in the workspace was saved or built before the write. `Markers` is still reported.
-- `markersIncomplete: true` means an empty or short list is NOT clean: re-check with `get_project_errors` `modulePaths`.
+- `markersIncomplete: true` means an empty or short list is NOT clean: re-check with `get_project_errors` `modules`.
 - The write is never blocked or rolled back by markers unless `rejectOnNewMarkers` asks for it. They are the module's own markers only; problems the edit causes in other modules or objects are not included.
 - Three things cannot be told apart from this write, and `newMarkers` can then include markers that belong to another save: a build that was canceled or failed before the call began, a save still in progress at the moment of the write, and a save that lands while the call waits for the validation (Eclipse validates them all in one workspace build).
 
@@ -305,10 +292,10 @@ frontmatter carries `markersSkipped: true` instead of the keys below.
 `rejectOnNewMarkers` makes the write conditional on the markers it adds. After the write the call reads the module's markers as above; if the write added a marker at the chosen level or higher, the module is restored to the text it had before the call and the answer is an error. Levels: `errors` (ERRORS, BLOCKER, CRITICAL), `major` (those and MAJOR), `all` (any severity, including none); `none` never undoes. An explicit value of the call wins over the Preferences setting (Preferences, Tools, write_module_source), which is only a default; an explicit `none` turns a Preferences default off for one call. An explicit level other than `none` with `awaitMarkers=false` is refused before anything is written; a Preferences level with `awaitMarkers=false` writes and reports `newMarkerCheck: skipped`. `deleteModule` ignores the parameter.
 
 - Kept: `status: success` as above, plus `rejectOnNewMarkers`, `rejectOnNewMarkersSource` (`parameter` or `preferences`) and `newMarkerCheck: passed` (no new marker at the level or above).
-- Undecided: the write is KEPT, with `newMarkerCheck: undecided`, `newMarkerCheckReason` and a `warning` that says to check `get_project_errors` `modulePaths` and fix or revert it yourself. It is never undone on a guess. Reasons: `markersIncomplete` (validation not confirmed finished - see `markersIncompleteReason`), `baselineUnknown` (the markers before the write are not known, so the new ones are not either), `rollbackUnavailable` (the text before the write could not be captured safely).
+- Undecided: the write is KEPT, with `newMarkerCheck: undecided`, `newMarkerCheckReason` and a `warning` that says to check `get_project_errors` `modules` and fix or revert it yourself. It is never undone on a guess. Reasons: `markersIncomplete` (validation not confirmed finished - see `markersIncompleteReason`), `baselineUnknown` (the markers before the write are not known, so the new ones are not either), `rollbackUnavailable` (the text before the write could not be captured safely).
 - Rejected: an error with `status: rejected`, `rollback: done`, `rejectingMarkerCount`, `newMarkerCount` and `newMarkers` (severity, checkId, line, message; most severe first, at most 20). Lines refer to the rejected text. `contentHash` is the hash of the restored text, the same as before the call (a new module has `newFile: true` and no hash: the file and the folders this call created are removed again). A rejected copy left the source module untouched and does not offer to delete its methods. Fix the code and write again, or pass `rejectOnNewMarkers=none` to write it anyway.
 - Rollback refused or failed: an error with `mutationCommitted: true`, `rollback: refused` (`rollbackReason`: `moduleChanged` - saved again after the write, `outOfSync`, `moduleMissing`, `workspaceBusy` - not attempted) or `rollback: failed`. The rejected text may still be in the module: read it with `read_module_source` before the next write.
-- The rollback restores exactly the bytes the write replaced, and only while the write is still the last revision of the file; it never overwrites text somebody else saved. The rejected text stays in EDT's local history. It does not wait for a new validation: EDT re-validates the restored text in the background, and the answer does not claim the markers are gone - check with `get_project_errors` `modulePaths`.
+- The rollback restores exactly the bytes the write replaced, and only while the write is still the last revision of the file; it never overwrites text somebody else saved. The rejected text stays in EDT's local history. It does not wait for a new validation: EDT re-validates the restored text in the background, and the answer does not claim the markers are gone - check with `get_project_errors` `modules`.
 - Only the module's own markers count. A marker that another save put on this module in the same build can reject your write: if a rejection names a marker unrelated to your edit, look at its check and line and, if it is not yours, repeat the write with `rejectOnNewMarkers=none`. For the module of an adopted object a rejected write does not export the owner's `.mdo`; EDT may still switch the extension state in its model, and the tool never switches it back.
 - Between the write and the rollback (up to the wait for validation) the rejected text is visible to readers and the file on disk; do not write the module from another call meanwhile.
 
@@ -321,12 +308,8 @@ module's workspace lock (e.g. held by a build); then nothing is written and the 
 `busyWith`) names what EDT is busy with. `deleteModule` and calls on EDT's UI thread are not jobs; they wait at most
 30 s for the lock (`deleteModule` counted from its consent).
 
-## Addressing the module
-
-`modulePath` and the `objectName` + `moduleType` pair are mutually exclusive - give one shape or the other, never both.
-
 ## Vendor support
-A configuration on vendor support can lock objects. Writing a module is refused when the object that owns it (a common module, a catalog for its object module, a form for its form module; the configuration for its own modules) or the module itself is locked by its support rule. The file is not touched. The module must belong to `projectName`: `modulePath` is relative to its `src/` folder, so another project's module is unreachable. The error names the object and says nothing was changed. The way out is a configuration extension (adopt the object with adopt_metadata_object and change the adopted copy) or the user allowing changes in EDT's support settings; this server never changes support settings. If EDT's support check cannot be answered, the write is refused too. A configuration extension and an external data processor/report project are never under vendor support (EDT applies it only to a configuration's own root).
+A configuration on vendor support can lock objects. Writing a module is refused when the object that owns it (a common module, a catalog for its object module, a form for its form module; the configuration for its own modules) or the module itself is locked by its support rule. The file is not touched. The module must belong to `projectName`; another project's module is unreachable. The error names the object and says nothing was changed. The way out is a configuration extension (adopt the object with adopt_metadata_object and change the adopted copy) or the user allowing changes in EDT's support settings; this server never changes support settings. If EDT's support check cannot be answered, the write is refused too. A configuration extension and an external data processor/report project are never under vendor support (EDT applies it only to a configuration's own root).
 
 ---
 *Generated from the live MCP server (`get_tool_guide`) by `docs/generate_tool_docs.py`. Do not edit this file. Edit the tool's description/schema in its Java source and its guide body in `mcp/bundles/com.ditrix.edt.mcp.server/guides/<tool>.md`.*

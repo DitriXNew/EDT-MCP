@@ -53,6 +53,7 @@ import org.junit.Test;
 
 import com._1c.g5.v8.dt.core.model.IModelEditingSupport;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.Activator;
@@ -75,6 +76,7 @@ public class WriteModuleSourceReplaceAllTest
 {
     private static final String PROJECT = "ReplaceAllFixture"; //$NON-NLS-1$
     private static final String MODULE = "CommonModules/Calc/Module.bsl"; //$NON-NLS-1$
+    private static final String OWNER = "CommonModule.Calc"; //$NON-NLS-1$
 
     private Tree tree;
     private com._1c.g5.v8.dt.core.platform.IBmModelManager models;
@@ -131,6 +133,10 @@ public class WriteModuleSourceReplaceAllTest
         IConfigurationProvider provider = mock(IConfigurationProvider.class);
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
         config.setName(PROJECT);
+        // The module's owner, so fqn=CommonModule.Calc resolves.
+        CommonModule calc = MdClassFactory.eINSTANCE.createCommonModule();
+        calc.setName("Calc"); //$NON-NLS-1$
+        config.getCommonModules().add(calc);
         when(provider.getConfiguration(tree.project)).thenReturn(config);
         when(activator.getConfigurationProvider()).thenReturn(provider);
         models = mock(com._1c.g5.v8.dt.core.platform.IBmModelManager.class);
@@ -276,30 +282,30 @@ public class WriteModuleSourceReplaceAllTest
         tree.folder("src/CommonModules/Calc"); //$NON-NLS-1$
         String error = refused(write(Map.of("mode", "replaceAll", "oldSource", "OldName", "source", "NewName"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         // The object folder exists: the caller's path is right, only the module was never written.
-        assertEquals("Module " + MODULE + " has no source file yet: its object exists, the module was never " //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Module 'CommonModule.Calc Module' has no source file yet: its object exists, the module was never " //$NON-NLS-1$
             + "written. Create it with write_module_source mode=replace.", error); //$NON-NLS-1$
         assertFalse("nothing was created", tree.handle("src/" + MODULE).exists()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
-    public void aModuleOfAMissingObjectGetsTheAddressFormat() throws Exception
+    public void aModuleOfAMissingObjectIsRefusedByName() throws Exception
     {
         tree.folder("src/CommonModules"); //$NON-NLS-1$
-        String error = refused(write(Map.of("mode", "replaceAll", "oldSource", "OldName", "source", "NewName"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        assertTrue(error, error.startsWith("File not found: " + MODULE + ". Pass a src/-relative module path")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(error, error.contains("src/" + MODULE)); //$NON-NLS-1$
+        String error = refused(write(Map.of("mode", "replaceAll", "oldSource", "OldName", "source", "NewName", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            "fqn", "CommonModule.Missing"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(error, error.startsWith("No metadata object 'CommonModule.Missing' in this project")); //$NON-NLS-1$
+        assertTrue(error, error.contains("get_metadata_objects")); //$NON-NLS-1$
+        assertFalse(error, error.contains("src/")); //$NON-NLS-1$
     }
 
     @Test
-    public void aMisspelledModuleNameInAnExistingObjectGetsTheAddressFormat() throws Exception
+    public void aModuleTypeTheOwnerDoesNotHaveIsRefused() throws Exception
     {
         tree.module("src/" + MODULE, ENGLISH); //$NON-NLS-1$
-        Map<String, String> params = new HashMap<>(Map.of("mode", "replaceAll", "oldSource", "OldName", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "source", "NewName", "projectName", PROJECT, "modulePath", "CommonModules/Calc/Modul.bsl")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        String error = refused(new WriteModuleSourceTool().execute(params));
-        // The folder exists, but Modul.bsl is no module of a common module: never "create it here".
-        assertTrue(error, error.startsWith("File not found: CommonModules/Calc/Modul.bsl. Pass a src/-relative module path")); //$NON-NLS-1$
-        assertTrue(error, error.contains("list_modules")); //$NON-NLS-1$
+        String error = refused(write(Map.of("mode", "replaceAll", "oldSource", "OldName", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "source", "NewName", "moduleType", "ObjectModule"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        // A common module has one Module: never "create it here".
+        assertTrue(error, error.startsWith("'CommonModule.Calc' has no ObjectModule")); //$NON-NLS-1$
         assertFalse(error, error.contains("has no source file yet")); //$NON-NLS-1$
     }
 
@@ -620,15 +626,15 @@ public class WriteModuleSourceReplaceAllTest
     }
 
     @Test
-    public void methodNamesAndFromModulePathAreRefused() throws Exception
+    public void methodNamesAndFromFqnAreRefused() throws Exception
     {
         tree.module("src/" + MODULE, ENGLISH); //$NON-NLS-1$
         Map<String, String> withNames = new HashMap<>(Map.of("mode", "replaceAll", "oldSource", "OldName", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "source", "NewName", "methodNames", "[\"Run\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertTrue(refused(write(withNames)), refused(write(withNames)).startsWith("methodNames applies only")); //$NON-NLS-1$
-        String fromModule = refused(write(Map.of("mode", "replaceAll", "fromModulePath", "CommonModules/Other/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String fromModule = refused(write(Map.of("mode", "replaceAll", "fromFqn", "CommonModule.Other", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "methodNames", "[\"Run\"]"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(fromModule, fromModule.contains("fromModulePath supports mode append")); //$NON-NLS-1$
+        assertTrue(fromModule, fromModule.contains("fromFqn supports mode append")); //$NON-NLS-1$
     }
 
     // ==================== the wire ====================
@@ -668,7 +674,7 @@ public class WriteModuleSourceReplaceAllTest
     {
         Map<String, String> params = new HashMap<>(extra);
         params.put("projectName", PROJECT); //$NON-NLS-1$
-        params.put("modulePath", MODULE); //$NON-NLS-1$
+        params.putIfAbsent("fqn", OWNER); //$NON-NLS-1$
         return new WriteModuleSourceTool().execute(params);
     }
 
@@ -676,7 +682,7 @@ public class WriteModuleSourceReplaceAllTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", PROJECT); //$NON-NLS-1$
-        params.put("modulePath", MODULE); //$NON-NLS-1$
+        params.put("fqn", OWNER); //$NON-NLS-1$
         return field(new ReadModuleSourceTool().execute(params), "contentHash"); //$NON-NLS-1$
     }
 

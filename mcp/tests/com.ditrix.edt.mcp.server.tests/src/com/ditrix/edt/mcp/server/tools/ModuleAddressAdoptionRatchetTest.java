@@ -39,7 +39,8 @@ import com.google.gson.JsonParser;
 public class ModuleAddressAdoptionRatchetTest
 {
     // The converted tools by MCP name, one set per family so that parallel conversions edit different lines.
-    private static final Set<String> FAMILY_A_MODULES = Set.of();
+    private static final Set<String> FAMILY_A_MODULES = Set.of("list_modules", "read_module_source", //$NON-NLS-1$ //$NON-NLS-2$
+        "read_method_source", "write_module_source", "get_module_structure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     private static final Set<String> FAMILY_B_PROBLEMS = Set.of("get_project_errors", "get_problem_summary", "get_markers", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         "apply_quick_fix"); //$NON-NLS-1$
     private static final Set<String> FAMILY_C_SEARCH = Set.of("search_in_code", "search_in_dcs"); //$NON-NLS-1$ //$NON-NLS-2$

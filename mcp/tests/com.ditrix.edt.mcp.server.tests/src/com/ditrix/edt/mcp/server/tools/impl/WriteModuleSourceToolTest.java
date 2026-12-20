@@ -36,21 +36,36 @@ import com.google.gson.JsonParser;
 /**
  * Tests for {@link WriteModuleSourceTool}.
  * <p>
- * Tests cover: tool metadata, parameter validation, mode validation,
- * path traversal protection, .bsl extension check, modulePath resolution
- * from objectName + moduleType (including CommonForm/CommonCommand special cases),
- * searchReplace oldSource validation, and result file name generation.
+ * Tests cover: tool metadata, parameter validation, mode validation, the module address
+ * (fqn + moduleType, English and Russian tokens; a path is no address; the retired path
+ * arguments are refused), searchReplace oldSource validation, and result file name generation.
  * <p>
  * Note: tests that require Eclipse workspace (actual file I/O, searchReplace content matching)
  * are not included as they need a running Eclipse runtime. Those are covered by E2E tests.
  */
 public class WriteModuleSourceToolTest
 {
+    private static final String DOC = "Document.MyDoc"; //$NON-NLS-1$
+    private static final String OBJECT_MODULE = "ObjectModule"; //$NON-NLS-1$
+    /** Документ.МойДок: the Russian type token with a Cyrillic Name. */
+    private static final String RU_DOC =
+        "\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442.\u041C\u043E\u0439\u0414\u043E\u043A"; //$NON-NLS-1$
+
+    /** A call on the object module of Document.MyDoc of a project the unit-test workspace does not have. */
+    private static Map<String, String> docParams()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", DOC); //$NON-NLS-1$
+        params.put("moduleType", OBJECT_MODULE); //$NON-NLS-1$
+        return params;
+    }
+
     @Test
     public void deleteModuleRequiresExpectedHashBeforeProjectLookup()
     {
         String result = new WriteModuleSourceTool().execute(Map.of(
-            "projectName", "Probe", "modulePath", "Catalogs/X/ObjectModule.bsl", "mode", "deleteModule"));
+            "projectName", "Probe", "fqn", "Catalog.X", "moduleType", OBJECT_MODULE, "mode", "deleteModule"));
         assertTrue(result, result.contains("expectedHash is required for mode=deleteModule"));
     }
 
@@ -58,10 +73,10 @@ public class WriteModuleSourceToolTest
     public void deleteModuleCannotWriteOrForceAnEdit()
     {
         for (Map.Entry<String, String> extra : Map.of("source", "", "overwrite", "true",
-            "methodNames", "[\"Test\"]", "skipSyntaxCheck", "true").entrySet())
+            "methodNames", "[\"Test\"]", "skipSyntaxCheck", "true", "fromFqn", "CommonModule.Other").entrySet())
         {
             Map<String, String> args = new HashMap<>(Map.of("projectName", "Probe", "mode", "deleteModule",
-                "modulePath", "Catalogs/X/ObjectModule.bsl", "expectedHash", ContentHash.of("")));
+                "fqn", "Catalog.X", "moduleType", OBJECT_MODULE, "expectedHash", ContentHash.of("")));
             args.put(extra.getKey(), extra.getValue());
             String result = new WriteModuleSourceTool().execute(args);
             assertTrue(result, result.contains("takes a module address and expectedHash only"));
@@ -105,7 +120,7 @@ public class WriteModuleSourceToolTest
         {
             Map<String, String> params = new HashMap<>();
             params.put("projectName", "NoSuchProjectHashProbe"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("modulePath", "CommonModules/Calc/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("fqn", "CommonModule.Calc"); //$NON-NLS-1$ //$NON-NLS-2$
             params.put("mode", mode); //$NON-NLS-1$
             if (mode.startsWith("delete")) //$NON-NLS-1$
             {
@@ -158,31 +173,26 @@ public class WriteModuleSourceToolTest
     }
 
     /**
-     * The central XOR rule must stay discoverable upfront from the slimmed
-     * description (the modulePath/objectName mutual exclusion drives tool selection).
-     * The full conditional-requiredness contract now lives in the on-demand guide
-     * (see {@link #testGuideDocumentsConditionalRules}), so the always-loaded
-     * description stays short.
+     * The module address and the retired path arguments stay documented in the on-demand guide; the always-loaded
+     * description only points to it.
      */
     @Test
-    public void testDescriptionDocumentsXorRule()
+    public void testGuideDocumentsTheModuleAddress()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        String desc = tool.getDescription();
-        // XOR pair is named (the central rule that drives selection).
-        assertTrue(new WriteModuleSourceTool().getGuide().contains("modulePath")); //$NON-NLS-1$
-        assertTrue(new WriteModuleSourceTool().getGuide().contains("objectName")); //$NON-NLS-1$
-        assertTrue(new WriteModuleSourceTool().getGuide().contains("mutually exclusive")); //$NON-NLS-1$
+        String guide = tool.getGuide();
+        assertTrue(guide.contains("`fqn`")); //$NON-NLS-1$
+        assertTrue(guide.contains("`moduleType`")); //$NON-NLS-1$
+        assertTrue(guide.contains("`fromFqn`")); //$NON-NLS-1$
+        assertTrue(guide, guide.contains("are retired and refused")); //$NON-NLS-1$
+        assertFalse(guide, guide.contains("src/")); //$NON-NLS-1$
         // The closing pointer steers to the on-demand guide for the full detail.
-        assertTrue(desc.contains("get_tool_guide")); //$NON-NLS-1$
+        assertTrue(tool.getDescription().contains("get_tool_guide")); //$NON-NLS-1$
     }
 
     /**
-     * The exhaustive per-parameter detail (the conditional-requiredness contract,
-     * the lost-update guards, the mode semantics) moved OUT of the always-loaded
-     * description/schema and INTO the on-demand guide. Assert it is non-empty and
-     * still carries the conditional params and their conditions, proving the detail
-     * moved rather than vanished.
+     * The exhaustive per-parameter detail (the conditional-requiredness contract, the lost-update guards, the mode
+     * semantics) lives in the on-demand guide.
      */
     @Test
     public void testGuideDocumentsConditionalRules()
@@ -194,8 +204,8 @@ public class WriteModuleSourceToolTest
         // Each conditional param is documented with its condition in the guide.
         assertTrue(guide.contains("moduleType")); //$NON-NLS-1$
         assertTrue(guide.contains("oldSource")); //$NON-NLS-1$
-        assertTrue(guide.contains("formName")); //$NON-NLS-1$
-        assertTrue(guide.contains("commandName")); //$NON-NLS-1$
+        assertTrue(guide.contains("methodNames")); //$NON-NLS-1$
+        assertTrue(guide.contains("fromProjectName")); //$NON-NLS-1$
         // The lost-update and mode detail migrated too.
         assertTrue(guide.contains("expectedHash")); //$NON-NLS-1$
         assertTrue(guide.contains("searchReplace")); //$NON-NLS-1$
@@ -208,27 +218,20 @@ public class WriteModuleSourceToolTest
         String schema = tool.getInputSchema();
 
         assertNotNull(schema);
-        assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"modulePath\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"objectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"moduleType\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"source\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"oldSource\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"mode\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"methodName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"formName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"commandName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"skipSyntaxCheck\"")); //$NON-NLS-1$
-        // Lost-update guard params for mode=replace over an existing module.
-        assertTrue(schema.contains("\"expectedSource\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"overwrite\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"expectedHash\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"replaceMethod\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"insertBefore\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"insertAfter\"")); //$NON-NLS-1$
-        // The new params are OPTIONAL. source is not required either since #978: a copy (fromModulePath) and
-        // mode=deleteMethods take none, so projectName alone is required.
-        assertTrue(schema.contains("\"required\":[\"projectName\"]")); //$NON-NLS-1$
+        for (String name : new String[] { "projectName", "fqn", "moduleType", "fromFqn", "fromModuleType", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "fromProjectName", "methodNames", "source", "oldSource", "mode", "methodName", "skipSyntaxCheck", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            "expectedSource", "overwrite", "expectedHash", "replaceMethod", "insertBefore", "insertAfter" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        {
+            assertTrue(name, schema.contains('"' + name + '"'));
+        }
+        // The module is addressed by fqn + moduleType only: no path, no objectName.
+        for (String retired : new String[] { "modulePath", "objectName", "formName", "commandName", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "fromModulePath" }) //$NON-NLS-1$
+        {
+            assertFalse(retired, schema.contains('"' + retired + '"'));
+        }
+        // source is not required since #978: a copy (fromFqn) and mode=deleteMethods take none.
+        assertTrue(schema, schema.contains("\"required\":[\"projectName\",\"fqn\"]")); //$NON-NLS-1$
     }
 
     @Test
@@ -246,18 +249,16 @@ public class WriteModuleSourceToolTest
     // ==================== Result file name ====================
 
     @Test
-    public void testResultFileNameWithModulePath()
+    public void testResultFileNameWithModuleAddress()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String fileName = tool.getResultFileName(params);
-        assertEquals("write-documents-mydoc-objectmodule.bsl.md", fileName); //$NON-NLS-1$
+        assertEquals("write-document-mydoc-objectmodule.md", tool.getResultFileName(docParams())); //$NON-NLS-1$
+        assertEquals("write-commonmodule-calc.md", //$NON-NLS-1$
+            tool.getResultFileName(Map.of("fqn", "CommonModule.Calc"))); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
-    public void testResultFileNameWithoutModulePath()
+    public void testResultFileNameWithoutModuleAddress()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
         Map<String, String> params = new HashMap<>();
@@ -272,9 +273,9 @@ public class WriteModuleSourceToolTest
     public void testExecuteMissingProjectName()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
+        Map<String, String> params = docParams();
+        params.remove("projectName"); //$NON-NLS-1$
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
 
         String result = tool.execute(params);
         assertTrue(result.contains("projectName is required")); //$NON-NLS-1$
@@ -296,16 +297,13 @@ public class WriteModuleSourceToolTest
     public void testExecuteMissingSource()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
+        String result = tool.execute(docParams());
         assertTrue(result.contains("source is required")); //$NON-NLS-1$
+        assertTrue(result, result.contains("fromFqn")); //$NON-NLS-1$
     }
 
     @Test
-    public void testExecuteMissingBothModulePathAndObjectName()
+    public void testExecuteMissingFqn()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
         Map<String, String> params = new HashMap<>();
@@ -314,51 +312,42 @@ public class WriteModuleSourceToolTest
         params.put("oldSource", "old"); //$NON-NLS-1$ //$NON-NLS-2$
 
         String result = tool.execute(params);
-        assertTrue(result.contains("either modulePath or objectName is required")); //$NON-NLS-1$
+        assertStructuredError(result);
+        assertTrue(result, result.contains("fqn is required")); //$NON-NLS-1$
     }
 
-    // ============= XOR / conditional-requiredness (one precise error each) =============
-    // A flat Map schema cannot express XOR, so each violation must return ONE error
-    // naming the exact conflicting/missing param. Substrings stay delimiter-free per
-    // the Gson HTML-escape contract (no < > & = or apostrophe), which Gson would
-    // unicode-escape in the JSON error payload.
+    // ============= retired path arguments (one precise error each) =============
 
     @Test
-    public void testExecuteBothModulePathAndObjectName()
+    public void testRetiredModulePathIsRefusedWithTheFqnAdvice()
     {
-        // Both targeting params given — the XOR is violated; the error must name BOTH.
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = docParams();
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
 
         String result = tool.execute(params);
-        assertTrue("both modulePath and objectName must be rejected", //$NON-NLS-1$
-            result.contains("mutually exclusive")); //$NON-NLS-1$
-        assertTrue(result.contains("modulePath")); //$NON-NLS-1$
-        assertTrue(result.contains("objectName")); //$NON-NLS-1$
+        assertStructuredError(result);
+        assertTrue(result, result.contains("'modulePath'")); //$NON-NLS-1$
+        assertTrue(result, result.contains("A module is addressed by fqn")); //$NON-NLS-1$
+        assertFalse("refused before the project lookup", result.contains("Project not found")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
-    public void testExecuteModuleTypeWithModulePath()
+    public void testEveryRetiredAddressingArgumentIsRefused()
     {
-        // moduleType decorates objectName resolution only — with an explicit
-        // modulePath it is meaningless and was silently ignored; now it is rejected
-        // with a precise error naming moduleType.
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "ManagerModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        assertTrue("moduleType with modulePath must be rejected", //$NON-NLS-1$
-            result.contains("moduleType applies only with objectName")); //$NON-NLS-1$
+        for (String retired : new String[] { "objectName", "formName", "commandName", "fromModulePath" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            Map<String, String> params = docParams();
+            params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put(retired, "ItemForm"); //$NON-NLS-1$
+            String result = new WriteModuleSourceTool().execute(params);
+            assertStructuredError(result);
+            assertTrue(retired + ": " + result, result.contains("'" + retired + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(retired + ": " + result, result.contains("A module is addressed by fqn")); //$NON-NLS-1$
+        }
     }
 
     @Test
@@ -367,10 +356,8 @@ public class WriteModuleSourceToolTest
         // oldSource is conditionally required ONLY for mode=searchReplace; the error
         // names oldSource and the mode that needs it.
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = docParams();
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "searchReplace"); //$NON-NLS-1$ //$NON-NLS-2$
 
         String result = tool.execute(params);
@@ -378,61 +365,22 @@ public class WriteModuleSourceToolTest
     }
 
     @Test
-    public void testExecuteFormModuleMissingFormNameConditional()
+    public void testAFormModuleIsAddressedByTheFormFqn()
     {
-        // formName is conditionally required ONLY for moduleType=FormModule; the error
-        // names formName and the moduleType that needs it.
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "FormModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        // Names the exact missing param + its moduleType condition. "FormModule"
-        // appears verbatim (no delimiter chars); the surrounding message has no
-        // < > & = or apostrophe so it survives Gson HTML-escaping intact.
-        assertTrue(result.contains("formName is required")); //$NON-NLS-1$
-        assertTrue(result.contains("FormModule")); //$NON-NLS-1$
+        // A form module is the Module of the form: no formName, no FormModule kind.
+        Map<String, String> params = new HashMap<>(Map.of("projectName", "TestProject", //$NON-NLS-1$ //$NON-NLS-2$
+            "fqn", DOC + ".Form.ItemForm", "source", "x = 1;", "mode", "replace")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        String result = new WriteModuleSourceTool().execute(params);
+        assertTrue(result, result.contains("Project not found")); //$NON-NLS-1$
     }
 
     @Test
-    public void testExecuteCommandModuleMissingCommandNameConditional()
+    public void testACommandModuleIsAddressedByTheCommandFqn()
     {
-        // commandName is conditionally required ONLY for moduleType=CommandModule.
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "CommandModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        assertTrue(result.contains("commandName is required")); //$NON-NLS-1$
-        assertTrue(result.contains("CommandModule")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void testExecuteBothModulePathAndObjectNameReturnsStructuredError()
-    {
-        // The XOR-conflict error reaches the client through the structured contract,
-        // not a bare string or "Error:" prefix.
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        assertTrue("expected a structured JSON error object, got: " + result, //$NON-NLS-1$
-            result.startsWith("{")); //$NON-NLS-1$
-        assertTrue(result.contains("\"success\":false")); //$NON-NLS-1$
-        assertFalse(result.startsWith("Error:")); //$NON-NLS-1$
+        Map<String, String> params = new HashMap<>(Map.of("projectName", "TestProject", //$NON-NLS-1$ //$NON-NLS-2$
+            "fqn", DOC + ".Command.FillByTemplate", "source", "x = 1;", "mode", "replace")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        String result = new WriteModuleSourceTool().execute(params);
+        assertTrue(result, result.contains("Project not found")); //$NON-NLS-1$
     }
 
     // ==================== Source length limit ====================
@@ -441,9 +389,7 @@ public class WriteModuleSourceToolTest
     public void testExecuteSourceTooLong()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = docParams();
 
         // Create source exceeding 500000 chars
         StringBuilder sb = new StringBuilder();
@@ -463,10 +409,8 @@ public class WriteModuleSourceToolTest
     public void testExecuteInvalidMode()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = docParams();
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "deleteAll"); //$NON-NLS-1$ //$NON-NLS-2$
 
         String result = tool.execute(params);
@@ -482,10 +426,8 @@ public class WriteModuleSourceToolTest
 
         for (String mode : removedModes)
         {
-            Map<String, String> params = new HashMap<>();
-            params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+            Map<String, String> params = docParams();
             params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
             params.put("mode", mode); //$NON-NLS-1$
 
             String result = tool.execute(params);
@@ -528,7 +470,7 @@ public class WriteModuleSourceToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.MyModule"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", mode); //$NON-NLS-1$
         params.put("methodName", "Target"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("expectedHash", "deadbeefdeadbeef"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -554,10 +496,8 @@ public class WriteModuleSourceToolTest
     public void testSearchReplaceMissingOldSource()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = docParams();
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "searchReplace"); //$NON-NLS-1$ //$NON-NLS-2$
 
         String result = tool.execute(params);
@@ -568,10 +508,8 @@ public class WriteModuleSourceToolTest
     public void testSearchReplaceEmptyOldSource()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = docParams();
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "searchReplace"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("oldSource", ""); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -583,339 +521,173 @@ public class WriteModuleSourceToolTest
     public void testDefaultModeIsSearchReplace()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = docParams();
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
         // No mode specified — defaults to searchReplace, which requires oldSource
 
         String result = tool.execute(params);
         assertTrue(result.contains("oldSource is required for searchReplace")); //$NON-NLS-1$
     }
 
-    // ==================== Path traversal protection ====================
+    // ==================== An address, never a path ====================
+    // The address shape is checked without the project model, so these refusals come before the project lookup.
 
-    @Test
-    public void testExecutePathTraversal()
+    private static String writeTo(String fqn, String moduleType)
     {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "../../etc/passwd.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        // Delimiter-free substring: the message is now wrapped in JSON and Gson
-        // escapes the apostrophes around '..' as a unicode escape.
-        assertTrue(result.contains("must not contain")); //$NON-NLS-1$
-    }
-
-    // ==================== .bsl extension validation ====================
-
-    @Test
-    public void testExecuteNonBslFile()
-    {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Configuration/Configuration.mdo"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        assertTrue(result.contains("only .bsl module files")); //$NON-NLS-1$
-    }
-
-    // ==================== resolveModulePath via execute ====================
-
-    @Test
-    public void testResolveObjectNameInvalidFormat()
-    {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "NoDot"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        // Delimiter-free substring (Gson escapes the apostrophes in 'Type.Name').
-        assertTrue(result.contains("must be in format")); //$NON-NLS-1$
+        params.put("fqn", fqn); //$NON-NLS-1$
+        if (moduleType != null)
+        {
+            params.put("moduleType", moduleType); //$NON-NLS-1$
+        }
+        String result = new WriteModuleSourceTool().execute(params);
+        assertStructuredError(result);
+        return result;
     }
 
     @Test
-    public void testResolveObjectNameUnknownType()
+    public void testExecutePathTraversalIsNoAddress()
     {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "UnknownType.Name"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = writeTo("../../etc/passwd.bsl", null); //$NON-NLS-1$
+        assertTrue(result, result.contains("is not a metadata object address")); //$NON-NLS-1$
+        assertFalse(result, result.contains("Project not found")); //$NON-NLS-1$
+    }
 
-        String result = tool.execute(params);
-        assertTrue(result.contains("unknown metadata type")); //$NON-NLS-1$
+    @Test
+    public void testExecuteAFilePathIsNoAddress()
+    {
+        String result = writeTo("Configuration/Configuration.mdo", null); //$NON-NLS-1$
+        assertTrue(result, result.contains("Unknown metadata type 'Configuration/Configuration'")); //$NON-NLS-1$
+        assertFalse(result, result.contains("Project not found")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testResolveFqnInvalidFormat()
+    {
+        String result = writeTo("NoDot", null); //$NON-NLS-1$
+        assertTrue(result, result.contains("is not a metadata object address")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testResolveFqnUnknownType()
+    {
+        String result = writeTo("UnknownType.Name", null); //$NON-NLS-1$
+        assertTrue(result, result.contains("Unknown metadata type 'UnknownType'")); //$NON-NLS-1$
     }
 
     @Test
     public void testResolveUnknownModuleType()
     {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "UnknownModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        assertTrue(result.contains("unknown moduleType")); //$NON-NLS-1$
-    }
-
-    // ==================== FormModule validation ====================
-
-    @Test
-    public void testResolveFormModuleMissingFormName()
-    {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "FormModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        assertTrue(result.contains("formName is required")); //$NON-NLS-1$
+        String result = writeTo(DOC, "UnknownModule"); //$NON-NLS-1$
+        assertTrue(result, result.contains("Unknown moduleType 'UnknownModule'")); //$NON-NLS-1$
+        assertTrue(result, result.contains("ObjectModule")); //$NON-NLS-1$
     }
 
     @Test
-    public void testResolveCommonFormDoesNotRequireFormName()
+    public void testTheRetiredFormModuleKindIsNoModuleType()
     {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "CommonForm.MyForm"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "FormModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        // Should NOT contain "formName is required" — CommonForm is a special case
-        assertFalse("CommonForm+FormModule should not require formName", //$NON-NLS-1$
-            result.contains("formName is required")); //$NON-NLS-1$
-        // Should reach project validation (past resolveModulePath)
-        assertTrue(result.contains("Project not found")); //$NON-NLS-1$
-    }
-
-    // ==================== CommandModule validation ====================
-
-    @Test
-    public void testResolveCommandModuleMissingCommandName()
-    {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "CommandModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        assertTrue(result.contains("commandName is required")); //$NON-NLS-1$
+        // The form module is addressed by the form's fqn; FormModule is not a module kind.
+        String result = writeTo(DOC, "FormModule"); //$NON-NLS-1$
+        assertTrue(result, result.contains("Unknown moduleType 'FormModule'")); //$NON-NLS-1$
     }
 
     @Test
-    public void testResolveCommonCommandDoesNotRequireCommandName()
+    public void testAMultiModuleOwnerWithoutModuleTypeIsRefused()
     {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "CommonCommand.MyCommand"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "CommandModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        // Should NOT contain "commandName is required" — CommonCommand is a special case
-        assertFalse("CommonCommand+CommandModule should not require commandName", //$NON-NLS-1$
-            result.contains("commandName is required")); //$NON-NLS-1$
-        // Should reach project validation (past resolveModulePath)
-        assertTrue(result.contains("Project not found")); //$NON-NLS-1$
+        String result = writeTo(DOC, null);
+        assertTrue(result, result.contains("'Document.MyDoc' has several modules")); //$NON-NLS-1$
+        assertTrue(result, result.contains("Pass moduleType.")); //$NON-NLS-1$
     }
 
-    // ==================== Resolve path — reaches project validation ====================
-    // When resolveModulePath succeeds, execute proceeds to check IProject,
-    // which returns "Project not found" in unit-test env. This proves resolution worked.
+    @Test
+    public void testAKindTheOwnerDoesNotHaveIsRefused()
+    {
+        String result = writeTo("CommonModule.Calc", OBJECT_MODULE); //$NON-NLS-1$
+        assertTrue(result, result.contains("'CommonModule.Calc' has no ObjectModule")); //$NON-NLS-1$
+    }
+
+    // ==================== Valid addresses reach project validation ====================
+    // A valid address passes the model-free checks; with no such project the call stops at "Project not found".
+
+    @Test
+    public void testResolveCommonFormNeedsNoModuleType()
+    {
+        Map<String, String> params = new HashMap<>(Map.of("projectName", "TestProject", //$NON-NLS-1$ //$NON-NLS-2$
+            "fqn", "CommonForm.MyForm", "source", "x = 1;", "mode", "replace")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertTrue(new WriteModuleSourceTool().execute(params).contains("Project not found")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testResolveCommonCommandNeedsNoModuleType()
+    {
+        Map<String, String> params = new HashMap<>(Map.of("projectName", "TestProject", //$NON-NLS-1$ //$NON-NLS-2$
+            "fqn", "CommonCommand.MyCommand", "source", "x = 1;", "mode", "replace")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertTrue(new WriteModuleSourceTool().execute(params).contains("Project not found")); //$NON-NLS-1$
+    }
 
     @Test
     public void testResolveDocumentObjectModule()
     {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = docParams();
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        // Passes resolveModulePath (defaults to ObjectModule), reaches workspace
-        assertTrue(result.contains("Project not found")); //$NON-NLS-1$
+        assertTrue(new WriteModuleSourceTool().execute(params).contains("Project not found")); //$NON-NLS-1$
     }
 
     @Test
     public void testResolveCommonModule()
     {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "CommonModule.MyModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        // CommonModule defaults to moduleType=Module, resolves to CommonModules/MyModule/Module.bsl
-        assertTrue(result.contains("Project not found")); //$NON-NLS-1$
+        Map<String, String> params = new HashMap<>(Map.of("projectName", "TestProject", //$NON-NLS-1$ //$NON-NLS-2$
+            "fqn", "CommonModule.MyModule", "source", "x = 1;", "mode", "replace")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertTrue(new WriteModuleSourceTool().execute(params).contains("Project not found")); //$NON-NLS-1$
     }
 
     @Test
-    public void testResolveRussianObjectName()
+    public void testResolveRussianTypeAndModuleTokens()
     {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", //$NON-NLS-1$
-            "\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442.\u041C\u043E\u0439\u0414\u043E\u043A"); //$NON-NLS-1$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        // Russian "Документ.МойДок" resolves to Document, reaches workspace
-        assertTrue(result.contains("Project not found")); //$NON-NLS-1$
+        // Документ.МойДок + МодульОбъекта: the Russian type and kind tokens resolve like the English ones.
+        Map<String, String> params = new HashMap<>(Map.of("projectName", "TestProject", //$NON-NLS-1$ //$NON-NLS-2$
+            "fqn", RU_DOC, "moduleType", "\u041C\u043E\u0434\u0443\u043B\u044C\u041E\u0431\u044A\u0435\u043A\u0442\u0430", //$NON-NLS-1$ //$NON-NLS-2$
+            "source", "x = 1;", "mode", "replace")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(new WriteModuleSourceTool().execute(params).contains("Project not found")); //$NON-NLS-1$
     }
 
     @Test
     public void testResolveManagerModule()
     {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Catalog.Products"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "ManagerModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        assertTrue(result.contains("Project not found")); //$NON-NLS-1$
+        Map<String, String> params = new HashMap<>(Map.of("projectName", "TestProject", //$NON-NLS-1$ //$NON-NLS-2$
+            "fqn", "Catalog.Products", "moduleType", "ManagerModule", "source", "x = 1;", "mode", "replace")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
+        assertTrue(new WriteModuleSourceTool().execute(params).contains("Project not found")); //$NON-NLS-1$
     }
 
     @Test
     public void testResolveRecordSetModule()
     {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "InformationRegister.Prices"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "RecordSetModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        assertTrue(result.contains("Project not found")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void testResolveFormModuleWithFormName()
-    {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "FormModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("formName", "ItemForm"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        assertTrue(result.contains("Project not found")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void testResolveCommandModuleWithCommandName()
-    {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "CommandModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("commandName", "FillByTemplate"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        assertTrue(result.contains("Project not found")); //$NON-NLS-1$
-    }
-
-    // ==================== Direct modulePath — reaches project validation ====================
-
-    @Test
-    public void testDirectModulePathReachesProjectValidation()
-    {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        String result = tool.execute(params);
-        // modulePath valid, passes all checks, reaches workspace validation
-        assertTrue(result.contains("Project not found")); //$NON-NLS-1$
+        Map<String, String> params = new HashMap<>(Map.of("projectName", "TestProject", //$NON-NLS-1$ //$NON-NLS-2$
+            "fqn", "InformationRegister.Prices", "moduleType", "RecordSetModule", "source", "x = 1;", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            "mode", "replace")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(new WriteModuleSourceTool().execute(params).contains("Project not found")); //$NON-NLS-1$
     }
 
     @Test
     public void testValidModesReachProjectValidation()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-
-        // replace mode
+        for (String mode : new String[] { "replace", "append", "searchReplace" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
-            Map<String, String> params = new HashMap<>();
-            params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-            String result = tool.execute(params);
-            assertTrue("mode 'replace' should pass validation", //$NON-NLS-1$
-                result.contains("Project not found")); //$NON-NLS-1$
-        }
-
-        // append mode
-        {
-            Map<String, String> params = new HashMap<>();
-            params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("mode", "append"); //$NON-NLS-1$ //$NON-NLS-2$
-
-            String result = tool.execute(params);
-            assertTrue("mode 'append' should pass validation", //$NON-NLS-1$
-                result.contains("Project not found")); //$NON-NLS-1$
-        }
-
-        // searchReplace mode (with oldSource)
-        {
-            Map<String, String> params = new HashMap<>();
-            params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+            Map<String, String> params = docParams();
             params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
             params.put("oldSource", "old code"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("mode", "searchReplace"); //$NON-NLS-1$ //$NON-NLS-2$
-
+            params.put("mode", mode); //$NON-NLS-1$
+            if (!"searchReplace".equals(mode)) //$NON-NLS-1$
+            {
+                params.remove("oldSource"); //$NON-NLS-1$
+            }
             String result = tool.execute(params);
-            assertTrue("mode 'searchReplace' should pass validation", //$NON-NLS-1$
+            assertTrue("mode '" + mode + "' should pass validation: " + result, //$NON-NLS-1$ //$NON-NLS-2$
                 result.contains("Project not found")); //$NON-NLS-1$
         }
     }
@@ -924,15 +696,12 @@ public class WriteModuleSourceToolTest
     public void testSearchReplaceNotRequiredForReplaceMode()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = docParams();
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
         // No oldSource — should be fine for replace mode
 
         String result = tool.execute(params);
-        // Should reach project validation, NOT complain about oldSource
         assertFalse(result.contains("oldSource is required")); //$NON-NLS-1$
         assertTrue(result.contains("Project not found")); //$NON-NLS-1$
     }
@@ -941,21 +710,17 @@ public class WriteModuleSourceToolTest
     public void testSearchReplaceNotRequiredForAppendMode()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = docParams();
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "append"); //$NON-NLS-1$ //$NON-NLS-2$
-        // No oldSource — should be fine for append mode
 
         String result = tool.execute(params);
         assertFalse(result.contains("oldSource is required")); //$NON-NLS-1$
         assertTrue(result.contains("Project not found")); //$NON-NLS-1$
     }
 
-    // ============= Error shape: resolveModulePath failures are structured =============
-    // CLAUDE.md rule #8: the resolveModulePath failures (formerly bare "Error:"
-    // strings) must reach the client as a ToolResult.error JSON payload, i.e.
+    // ============= Error shape: address refusals are structured =============
+    // CLAUDE.md rule #8: a refusal reaches the client as a ToolResult.error JSON payload, i.e.
     // {"success":false,"error":...}, not a bare string and not an "Error:" prefix.
 
     private static void assertStructuredError(String result)
@@ -972,71 +737,28 @@ public class WriteModuleSourceToolTest
     }
 
     @Test
-    public void testResolveInvalidFormatReturnsStructuredError()
+    public void testFromProjectNameWithoutACopyNamesFromFqn()
     {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = docParams();
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "NoDot"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        assertStructuredError(tool.execute(params));
+        params.put("mode", "append"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fromProjectName", "Other"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new WriteModuleSourceTool().execute(params);
+        assertStructuredError(result);
+        assertTrue(result, result.contains("fromProjectName names the project fromFqn is read from")); //$NON-NLS-1$
+        assertFalse(result, result.contains("fromModulePath")); //$NON-NLS-1$
     }
 
     @Test
-    public void testResolveUnknownTypeReturnsStructuredError()
+    public void testSourceAndFromFqnAreAlternatives()
     {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        Map<String, String> params = docParams();
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "UnknownType.Name"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        assertStructuredError(tool.execute(params));
-    }
-
-    @Test
-    public void testResolveUnknownModuleTypeReturnsStructuredError()
-    {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "UnknownModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        assertStructuredError(tool.execute(params));
-    }
-
-    @Test
-    public void testResolveFormModuleMissingFormNameReturnsStructuredError()
-    {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "FormModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        assertStructuredError(tool.execute(params));
-    }
-
-    @Test
-    public void testResolveCommandModuleMissingCommandNameReturnsStructuredError()
-    {
-        WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        Map<String, String> params = new HashMap<>();
-        params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", "Document.MyDoc"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("moduleType", "CommandModule"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
-
-        assertStructuredError(tool.execute(params));
+        params.put("fromFqn", "CommonModule.Calc"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("methodNames", "[\"Add\"]"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new WriteModuleSourceTool().execute(params);
+        assertStructuredError(result);
+        assertTrue(result, result.contains("source and fromFqn are alternatives")); //$NON-NLS-1$
     }
 
     // ============= applySearchReplace: pure content-replace (A14) =============
@@ -1716,8 +1438,8 @@ public class WriteModuleSourceToolTest
     // ===== execute(): new params do not break resolution (reach project check) =====
     // In the unit-test env there is no workspace, so execute() stops at
     // "Project not found" before any file I/O. These prove the gate params are
-    // wired without disturbing modulePath/objectName resolution — and that the
-    // guard is language-agnostic (English + Russian object Name).
+    // wired without disturbing fqn + moduleType resolution — and that the
+    // guard is language-agnostic (English + Russian type token).
 
     @Test
     public void testReplaceWithExpectedSourceReachesProjectValidation()
@@ -1726,7 +1448,8 @@ public class WriteModuleSourceToolTest
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", DOC); //$NON-NLS-1$
+        params.put("moduleType", OBJECT_MODULE); //$NON-NLS-1$
         params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("expectedSource", "old content"); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -1741,7 +1464,8 @@ public class WriteModuleSourceToolTest
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "Documents/MyDoc/ObjectModule.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", DOC); //$NON-NLS-1$
+        params.put("moduleType", OBJECT_MODULE); //$NON-NLS-1$
         params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("overwrite", "true"); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -1758,8 +1482,8 @@ public class WriteModuleSourceToolTest
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", //$NON-NLS-1$
-            "\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442.\u041C\u043E\u0439\u0414\u043E\u043A"); //$NON-NLS-1$
+        params.put("fqn", RU_DOC); //$NON-NLS-1$
+        params.put("moduleType", OBJECT_MODULE); //$NON-NLS-1$
         params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("expectedSource", "old content"); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -1774,8 +1498,8 @@ public class WriteModuleSourceToolTest
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", //$NON-NLS-1$
-            "\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442.\u041C\u043E\u0439\u0414\u043E\u043A"); //$NON-NLS-1$
+        params.put("fqn", RU_DOC); //$NON-NLS-1$
+        params.put("moduleType", OBJECT_MODULE); //$NON-NLS-1$
         params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("overwrite", "true"); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -1792,7 +1516,7 @@ public class WriteModuleSourceToolTest
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.MyModule"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "searchReplace"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("oldSource", "x = 0;"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("expectedHash", "deadbeefdeadbeef"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1810,8 +1534,8 @@ public class WriteModuleSourceToolTest
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "TestProject"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("source", "x = 1;"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("objectName", //$NON-NLS-1$
-            "\u0414\u043E\u043A\u0443\u043C\u0435\u043D\u0442.\u041C\u043E\u0439\u0414\u043E\u043A"); //$NON-NLS-1$
+        params.put("fqn", RU_DOC); //$NON-NLS-1$
+        params.put("moduleType", OBJECT_MODULE); //$NON-NLS-1$
         params.put("mode", "replace"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("expectedHash", "deadbeefdeadbeef"); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -2602,14 +2326,14 @@ public class WriteModuleSourceToolTest
     @Test
     public void testANotApplicableModuleStateLeavesTheResponseAsItWas()
     {
-        assertEquals("---\ntool: write_module_source\nprojectName: P\nmodulePath: CommonModules/OK/Module.bsl\n" //$NON-NLS-1$
+        assertEquals("---\ntool: write_module_source\nprojectName: P\nfqn: CommonModule.OK\nmoduleType: Module\n" //$NON-NLS-1$
             + "mode: append\nstatus: success\nlinesAfter: 2\nsyntaxCheck: passed\nlinesBefore: 1\n" //$NON-NLS-1$
             + "contentHash: 0123456789abcdef\n" //$NON-NLS-1$
             + "syntaxCheckScope: block balance and repeated method names only\n---\n" //$NON-NLS-1$
             + "File written successfully", //$NON-NLS-1$
             WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 twoLines(), true, 1, "0123456789abcdef", null, AdoptedModuleState.Result.notApplicable()));
-        assertEquals("---\ntool: write_module_source\nprojectName: P\nmodulePath: CommonModules/OK/Module.bsl\n" //$NON-NLS-1$
+        assertEquals("---\ntool: write_module_source\nprojectName: P\nfqn: CommonModule.OK\nmoduleType: Module\n" //$NON-NLS-1$
             + "mode: replace\nstatus: success\nlinesAfter: 2\nsyntaxCheck: skipped\nnewFile: true\n" //$NON-NLS-1$
             + "contentHash: 0123456789abcdef\n" //$NON-NLS-1$
             + "syntaxCheckScope: block balance and repeated method names only\n---\n" //$NON-NLS-1$
@@ -3033,16 +2757,12 @@ public class WriteModuleSourceToolTest
         return guide.substring(guide.lastIndexOf('\n', at) + 1, to < 0 ? guide.length() : to);
     }
     @Test
-    public void testNewlyMappedModuleOwnersUseTheirModuleFile() throws Exception
+    public void testNewlyMappedModuleOwnersUseTheirModuleFile()
     {
-        var resolver = WriteModuleSourceTool.class.getDeclaredMethod("resolveModulePath",
-            String.class, String.class, String.class, String.class);
-        resolver.setAccessible(true);
-        var tool = new WriteModuleSourceTool();
         for (String type : new String[] {"Bot", "IntegrationService", "WebSocketClient"})
         {
             assertEquals(type + "s/Проба/Module.bsl",
-                resolver.invoke(tool, type + ".Проба", null, null, null));
+                com.ditrix.edt.mcp.server.utils.BslModuleAddress.parse(type + ".Проба", null).sourcePath());
             assertEquals(type + ".Проба", com.ditrix.edt.mcp.server.utils.VendorSupportGuard
                 .moduleOwnerFqn("src/" + type + "s/Проба/Module.bsl", true));
         }
@@ -3057,21 +2777,20 @@ public class WriteModuleSourceToolTest
             "Interface", "Role", "Subsystem"})
         {
             String result = new WriteModuleSourceTool().execute(Map.of("projectName", "MissingModuleWriteProject",
-                "objectName", type + ".Проба", "mode", "replace", "source", "x = 1;"));
-            assertTrue(type + ": " + result, result.contains("has no ObjectModule"));
-            assertTrue(result, result.contains(type));
-            assertTrue(result, result.contains("list_modules"));
+                "fqn", type + ".Проба", "mode", "replace", "source", "x = 1;"));
+            assertTrue(type + ": " + result, result.contains("'" + type + ".Проба' has no BSL modules"));
+            assertFalse(result, result.contains("Project not found"));
         }
     }
 
     @Test
     public void testExplicitModuleKindsMustBelongToTheMetadataType()
     {
-        for (String[] target : new String[][] {{"Bot", "ObjectModule"}, {"CommonPicture", "FormModule"},
-            {"CommonAttribute", "CommandModule"}, {"Enum", "ObjectModule"}})
+        for (String[] target : new String[][] {{"Bot", "ObjectModule"}, {"Catalog", "CommandModule"},
+            {"CommonModule", "ManagerModule"}, {"Enum", "ObjectModule"}})
         {
             String result = new WriteModuleSourceTool().execute(Map.of("projectName", "MissingModuleWriteProject",
-                "objectName", target[0] + ".Проба", "moduleType", target[1], "mode", "replace", "source", "x = 1;"));
+                "fqn", target[0] + ".Проба", "moduleType", target[1], "mode", "replace", "source", "x = 1;"));
             assertTrue(result, result.contains("has no " + target[1]));
             assertTrue(result, result.contains(target[0]));
         }
@@ -3188,7 +2907,7 @@ public class WriteModuleSourceToolTest
         new WriteModuleSourceTool(env).execute(Map.of("awaitMarkers", "false")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(1, env.watchesOpened);
         new WriteModuleSourceTool(env).execute(Map.of("projectName", "Probe", //$NON-NLS-1$ //$NON-NLS-2$
-            "modulePath", "Catalogs/X/ObjectModule.bsl", "mode", "deleteModule")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "fqn", "Catalog.X", "moduleType", "ObjectModule", "mode", "deleteModule")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         assertEquals(1, env.watchesOpened);
         assertEquals(1, env.watchesClosed);
         assertTrue(WriteModuleSourceTool.observesMarkers(true, false, false));
@@ -3197,7 +2916,7 @@ public class WriteModuleSourceToolTest
         assertFalse(WriteModuleSourceTool.observesMarkers(true, false, true));
         // A later refusal - the project does not exist - is the same.
         String noProject = new WriteModuleSourceTool(env).execute(Map.of("projectName", "NoSuchProject1067", //$NON-NLS-1$ //$NON-NLS-2$
-            "modulePath", "CommonModules/OK/Module.bsl", "mode", "append", "source", "// x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            "fqn", "CommonModule.OK", "mode", "append", "source", "// x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         assertTrue(noProject, noProject.contains("Project not found")); //$NON-NLS-1$
         assertEquals(2, env.watchesOpened);
         assertEquals(2, env.watchesClosed);

@@ -8,7 +8,8 @@ Reads a BSL module's source from an EDT project, either the whole file or a spec
 ## Parameter details
 
 - `projectName` (string, required): EDT project name.
-- `modulePath` (string, required): path from the `src/` folder, e.g. `CommonModules/MyModule/Module.bsl` or `Documents/SalesOrder/ObjectModule.bsl`.
+- `fqn` (string, required): the object that owns the module, e.g. `CommonModule.MyModule`, `Document.SalesOrder`, `Catalog.Goods.Form.ItemForm`, `Configuration`.
+- `moduleType` (string, optional): the module kind, e.g. `ObjectModule`, `ManagerModule`; Russian names are accepted. Omit it when the object has only one module; a multi-module object without it is refused with its kinds.
 - `startLine` (integer, optional): 1-based inclusive first line; omit to read from the beginning.
 - `endLine` (integer, optional): 1-based inclusive last line; omit to read to the end.
 
@@ -16,15 +17,15 @@ Reads a BSL module's source from an EDT project, either the whole file or a spec
 
 YAML frontmatter followed by a fenced `bsl` block. Frontmatter fields:
 
-- `projectName`, `module`: echo of the inputs.
-- `contentHash`: an opaque whole-file revision token. It is computed over the WHOLE file (not just the returned range) from the same canonical, `\n`-normalized text that `write_module_source` recomputes, so a write carrying this exact `expectedHash` matches as long as nothing changed on disk. Whole-file even for a range read, because a write targets the whole module. Omitted only when no token is available.
+- `projectName`, `fqn`, `moduleType`: the module read, in canonical English.
+- `contentHash`: an opaque whole-file revision token over the WHOLE module (not just the returned range), the one `write_module_source` checks as `expectedHash`. Omitted only when no token is available.
 - `startLine`, `endLine`: the 1-based inclusive range actually returned.
 - `totalLines`: total line count of the file.
-- `truncated: true`, `nextStartLine`, `hint`: present only when the requested range was clamped by the configured line limit (the `maxLines` tool parameter, default 500). `nextStartLine` is the line to resume from.
+- `truncated: true`, `nextStartLine`, `hint`: present only when the range was clamped by the configured line limit (the `maxLines` tool parameter, default 500).
 
 ## Continuation (large files)
 
-When `truncated: true`, call this tool again with the same `projectName` and `modulePath` and `startLine` set to the `nextStartLine` value to fetch the next chunk. Repeat until `truncated` is absent.
+When `truncated: true`, call again with the same `projectName`, `fqn` and `moduleType` and `startLine` set to `nextStartLine`. Repeat until `truncated` is absent.
 
 ## Empty file
 
@@ -32,12 +33,11 @@ For an empty file, `startLine`/`endLine` are omitted, `totalLines` is `0`, and t
 
 ## Examples
 
-- Whole module: `{ "projectName": "MyProject", "modulePath": "CommonModules/MyModule/Module.bsl" }`
-- Lines 100-150: add `"startLine": 100, "endLine": 150`.
-- From line 200 to the end: add `"startLine": 200` only.
+- Whole module: `{ "projectName": "MyProject", "fqn": "CommonModule.MyModule" }`
+- Lines 100-150 of a manager module: `{ "projectName": "MyProject", "fqn": "Document.SalesOrder", "moduleType": "ManagerModule", "startLine": 100, "endLine": 150 }`
 
 ## Notes
 
-- The returned source is clean BSL with no line-number prefixes; line numbers live in the frontmatter only.
-- The source may contain Cyrillic identifiers (procedure/variable names); this tool returns the text verbatim and is not dialect-aware.
-- To round-trip a safe edit: read here, take `contentHash`, then pass it as `write_module_source`'s `expectedHash`.
+- An object that exists but whose module was never written is refused with `write_module_source mode=replace` as the way to create it.
+- A template fqn is refused: read a template with `get_metadata_details`, edit it with `template_content`.
+- The source is returned verbatim; this tool is not dialect-aware.

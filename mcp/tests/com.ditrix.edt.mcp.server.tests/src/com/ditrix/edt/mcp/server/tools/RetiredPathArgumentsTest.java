@@ -21,7 +21,8 @@ public class RetiredPathArgumentsTest
     @Test
     public void aRetiredPathIsRefusedWithTheAddressAdvice()
     {
-        for (String retired : new String[] { "modulePath", "modulePaths", "fromModulePath", "filePath" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        for (String retired : new String[] { "modulePath", "modulePaths", "fromModulePath", "filePath", "objectName", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "formName", "commandName" }) //$NON-NLS-1$ //$NON-NLS-2$
         {
             String refusal = RetiredPathArguments.refusal("get_symbol_info", SCHEMA, //$NON-NLS-1$
                 Map.of("projectName", "P", retired, "CommonModules/Calc/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

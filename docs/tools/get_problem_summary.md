@@ -10,7 +10,7 @@ See validation problem counts grouped by project, severity, check, module or obj
 | top | — | integer | Groups shown with groupBy; default 25, max 1000 (optional) |
 | severity | — | string (one of: ERRORS, BLOCKER, CRITICAL, MAJOR, MINOR, TRIVIAL, NONE) | Count only this exact severity (optional); NONE is the level of a marker EDT stores without a severity, not 'all levels' |
 | checkId | — | string | Count only checks whose symbolic id or short UID contains this (optional) |
-| modules | — | array | Modules as {fqn, moduleType} items; omit moduleType when the object has only one module. |
+| modules | — | array | Modules as {fqn, moduleType} items; omit moduleType when the object has only one module. moduleType: One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. |
 
 ## Guide
 Validation problem COUNTS grouped by severity and by project - the at-a-glance health check - or, with `groupBy`, by check, module or object. Returns a Markdown summary; for the actual per-problem messages, files and line numbers, use `get_project_errors` instead.

@@ -36,6 +36,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from harness import (
+    module_address,
     clean_call,
     E2ECallTimeout,
     E2ESkip,
@@ -1112,7 +1113,7 @@ def test_create_http_route_in_two_calls_with_its_properties():
     # A route in two calls (#1207): the URLTemplate takes 'template' at creation, its Method 'httpMethod'
     # and 'handler', by modify_metadata's rules; a refused value creates nothing.
     w = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": "HTTPServices/ProbeService/Module.bsl",
+        "projectName": PROJECT, "fqn": "HTTPService.ProbeService",
         "mode": "replace", "overwrite": True,
         "source": "Function ItemsPost(Request)\n\tReturn New HTTPServiceResponse(200);\nEndFunction\n",
     })
@@ -2794,7 +2795,7 @@ def _write_item_form_module():
         _fail("ItemForm already has a Module.bsl before this test wrote one - the fixture reset "
               "did not remove a module an earlier test wrote")
     w = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": _ITEM_FORM_MODULE_SRC_REL,
+        "projectName": PROJECT, **module_address(_ITEM_FORM_MODULE_SRC_REL),
         "mode": "replace", "overwrite": True, "source": _ITEM_FORM_MODULE_SOURCE,
     })
     assert_ok(w, "write ItemForm's module with a procedure and a function")
@@ -3173,11 +3174,12 @@ def test_create_common_module_server_call_preset_sets_flags():
         "the create must echo the resolved CommonModule kind: %r" % (r.structured,)
     module = "CommonModules/%s/Module.bsl" % name
     assert_contains(r.structured.get("message") or "",
-                    "Its module has no source file yet: create %s with write_module_source mode=replace" % module,
+                    "Its module has no source file yet: create it with write_module_source fqn=CommonModule.%s "
+                    "mode=replace" % name,
                     "the create must say how the new module gets its source")
-    unread = call("read_module_source", {"projectName": PROJECT, "modulePath": module})
+    unread = call("read_module_source", {"projectName": PROJECT, **module_address(module)})
     assert_contains(assert_error(unread, "the new common module has no source yet"),
-                    "Module %s has no source file yet" % module,
+                    "Module 'CommonModule.%s Module' has no source file yet" % name,
                     "reading the unwritten module names it as unwritten, not as a malformed path")
 
     d = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": ["CommonModule." + name]})

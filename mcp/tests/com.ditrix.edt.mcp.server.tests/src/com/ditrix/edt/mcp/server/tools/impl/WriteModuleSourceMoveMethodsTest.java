@@ -59,7 +59,9 @@ import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.Document;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.protocol.ToolArgumentValidator;
@@ -70,7 +72,7 @@ import com.google.gson.JsonParser;
 
 /**
  * #978: {@code write_module_source} copies named methods from another module of the same project
- * ({@code fromModulePath} + {@code methodNames}) and deletes named methods ({@code mode=deleteMethods}); a move is a
+ * ({@code fromFqn} + {@code fromModuleType} + {@code methodNames}) and deletes named methods ({@code mode=deleteMethods}); a move is a
  * copy and a deletion bound by the source's token ({@code fromContentHash} as the deletion's {@code expectedHash}).
  * <p>
  * Runs {@code execute()} against the in-memory resource tree of {@link WriteModuleSourceContentHashTest}, so the
@@ -79,8 +81,13 @@ import com.google.gson.JsonParser;
 public class WriteModuleSourceMoveMethodsTest
 {
     private static final String PROJECT = "MoveFixture"; //$NON-NLS-1$
-    private static final String SOURCE = "CommonModules/Calc/Module.bsl"; //$NON-NLS-1$
-    private static final String TARGET = "CommonModules/Target/Module.bsl"; //$NON-NLS-1$
+    private static final String SOURCE = "CommonModule.Calc"; //$NON-NLS-1$
+    private static final String TARGET = "CommonModule.Target"; //$NON-NLS-1$
+    private static final String SOURCE_FILE = "src/CommonModules/Calc/Module.bsl"; //$NON-NLS-1$
+    private static final String TARGET_FILE = "src/CommonModules/Target/Module.bsl"; //$NON-NLS-1$
+    private static final String DOC = "Document.Накладная"; //$NON-NLS-1$
+    private static final String DOC_FILE = "src/Documents/Накладная/ManagerModule.bsl"; //$NON-NLS-1$
+    private static final String MANAGER = "ManagerModule"; //$NON-NLS-1$
     private static final String BOM = "\uFEFF"; //$NON-NLS-1$
     private static final String OTHER = "ExtA"; //$NON-NLS-1$
     private static final String MISSING = "NoSuchProject"; //$NON-NLS-1$
@@ -156,15 +163,17 @@ public class WriteModuleSourceMoveMethodsTest
 
         Activator activator = mock(Activator.class);
         IConfigurationProvider provider = mock(IConfigurationProvider.class);
-        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
-        config.setName(PROJECT);
+        Configuration config = configuration(PROJECT);
         when(provider.getConfiguration(tree.project)).thenReturn(config);
+        Configuration otherConfig = configuration(OTHER);
+        when(provider.getConfiguration(other.project)).thenReturn(otherConfig);
         when(activator.getConfigurationProvider()).thenReturn(provider);
         models = mock(com._1c.g5.v8.dt.core.platform.IBmModelManager.class);
         var model = mock(com._1c.g5.v8.bm.integration.IBmModel.class);
         when(activator.getBmModelManager()).thenReturn(models);
         // A test may let EDT's model of the project go away right after the write (modelGone).
         when(models.getModel(tree.project)).thenAnswer(call -> modelGone.get() ? null : model);
+        when(models.getModel(other.project)).thenReturn(model);
         when(model.executeReadonlyTask(any())).thenAnswer(call ->
             ((com._1c.g5.v8.bm.integration.IBmTask<?>) call.getArgument(0)).execute(null, null));
         // The target and the source project are extensions, of the bases below, only when a test says so (#1400).
@@ -203,14 +212,16 @@ public class WriteModuleSourceMoveMethodsTest
 
     // ==================== schema ====================
 
-    /** source is no longer always required: a copy and a deletion replace it; projectName alone is required. */
+    /** source is no longer always required: a copy and a deletion replace it; projectName and fqn are required. */
     @Test
-    public void theSchemaDeclaresTheCopyAndDeleteParametersAndRequiresOnlyTheProject()
+    public void theSchemaDeclaresTheCopyAndDeleteParametersAndRequiresTheProjectAndTheModule()
     {
         JsonObject schema = JsonParser.parseString(new WriteModuleSourceTool().getInputSchema()).getAsJsonObject();
-        assertEquals("[\"projectName\"]", schema.get("required").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("[\"projectName\",\"fqn\"]", schema.get("required").toString()); //$NON-NLS-1$ //$NON-NLS-2$
         JsonObject properties = schema.getAsJsonObject("properties"); //$NON-NLS-1$
-        assertEquals("string", properties.getAsJsonObject("fromModulePath").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("string", properties.getAsJsonObject("fromFqn").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("string", properties.getAsJsonObject("fromModuleType").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertFalse("the retired path argument is gone", properties.has("fromModulePath")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("array", properties.getAsJsonObject("methodNames").get("type").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(properties.getAsJsonObject("mode").get("enum").toString().contains("\"deleteMethods\"")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
@@ -225,18 +236,18 @@ public class WriteModuleSourceMoveMethodsTest
     {
         String schema = new WriteModuleSourceTool().getInputSchema();
         assertNull(ToolArgumentValidator.validate(WriteModuleSourceTool.NAME, schema, Map.of("projectName", PROJECT, //$NON-NLS-1$
-            "modulePath", TARGET, "fromModulePath", SOURCE, "methodNames", List.of("Add", "Маркер")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "fqn", TARGET, "fromFqn", SOURCE, "methodNames", List.of("Add", "Маркер")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         assertNull(ToolArgumentValidator.validate(WriteModuleSourceTool.NAME, schema, Map.of("projectName", PROJECT, //$NON-NLS-1$
-            "modulePath", SOURCE, "mode", "deleteMethods", "methodNames", "[\"Add\"]", "expectedHash", "0123456789abcdef"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            "fqn", SOURCE, "mode", "deleteMethods", "methodNames", "[\"Add\"]", "expectedHash", "0123456789abcdef"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
         assertNull(ToolArgumentValidator.validate(WriteModuleSourceTool.NAME, schema, Map.of("projectName", PROJECT, //$NON-NLS-1$
-            "modulePath", TARGET, "mode", "insertAfter", "methodName", "A", "fromModulePath", SOURCE, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            "methodNames", "Add, Test"))); //$NON-NLS-1$ //$NON-NLS-2$
+            "fqn", TARGET, "mode", "insertAfter", "methodName", "A", "fromFqn", DOC, "fromModuleType", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            "ManagerModule", "methodNames", "Add, Test"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String mode = ToolArgumentValidator.validate(WriteModuleSourceTool.NAME, schema, Map.of("projectName", PROJECT, //$NON-NLS-1$
-            "modulePath", SOURCE, "mode", "deleteMethod", "methodNames", List.of("Add"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "fqn", SOURCE, "mode", "deleteMethod", "methodNames", List.of("Add"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertNotNull(mode);
         assertTrue(mode, mode.contains("'deleteMethods'")); //$NON-NLS-1$
         String item = ToolArgumentValidator.validate(WriteModuleSourceTool.NAME, schema, Map.of("projectName", PROJECT, //$NON-NLS-1$
-            "modulePath", TARGET, "fromModulePath", SOURCE, "methodNames", List.of(Map.of("name", "Add")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "fqn", TARGET, "fromFqn", SOURCE, "methodNames", List.of(Map.of("name", "Add")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         assertNotNull(item);
         assertTrue(item, item.contains("methodNames[0]")); //$NON-NLS-1$
     }
@@ -245,26 +256,28 @@ public class WriteModuleSourceMoveMethodsTest
 
     /**
      * A copy from a CRLF module with a BOM into an LF module: the method's text arrives line for line, in the
-     * TARGET's line delimiter; the source is not touched; the answer carries the source's token (the one
-     * read_module_source reports for it) and the target's.
+     * TARGET's line delimiter; the source is not touched; the answer addresses the source by fqn and moduleType
+     * (no path) and carries the source's token (the one read_module_source reports for it) and the target's.
      */
     @Test
     public void aCopyAppendsTheMethodInTheTargetsDelimiterAndAnswersBothTokens() throws Exception
     {
         String sourceText = BOM + "// Adds.\r\nFunction Add(A, B) Export\r\n\tReturn A + B;  \r\nEndFunction\r\n\r\n" //$NON-NLS-1$
             + "Procedure Test() Export\r\n\tResult = Add(1, 2);\r\nEndProcedure\r\n"; //$NON-NLS-1$
-        IFile source = tree.module("src/" + SOURCE, sourceText); //$NON-NLS-1$
-        IFile target = tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        IFile source = tree.module(SOURCE_FILE, sourceText);
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
         String sourceHash = readHash(SOURCE);
 
-        String response = write(TARGET, Map.of("fromModulePath", SOURCE, "methodNames", "[\"add\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String response = write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"add\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertEquals("Procedure Existing()\nEndProcedure\n\n// Adds.\nFunction Add(A, B) Export\n\tReturn A + B;  \n" //$NON-NLS-1$
             + "EndFunction\n", tree.text(target)); //$NON-NLS-1$
         assertEquals("the source is only read", sourceText, tree.text(source)); //$NON-NLS-1$
         assertTrue(response, response.contains("\nmode: append\n")); //$NON-NLS-1$
         assertTrue(response, response.contains("\ncopiedMethods: [\"Add\"]\n")); //$NON-NLS-1$
-        assertTrue(response, response.contains("\nfromModulePath: " + SOURCE + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(response, response.contains("\nfromFqn: " + SOURCE + "\nfromModuleType: Module\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(response, response.contains("src/")); //$NON-NLS-1$
+        assertFalse(response, response.contains(".bsl")); //$NON-NLS-1$
         assertEquals(sourceHash, field(response, "fromContentHash")); //$NON-NLS-1$
         assertEquals(readHash(TARGET), field(response, "contentHash")); //$NON-NLS-1$
         assertTrue(response, response.contains("expectedHash=" + sourceHash)); //$NON-NLS-1$
@@ -274,38 +287,38 @@ public class WriteModuleSourceMoveMethodsTest
     @Test
     public void aCopyDoesNotNormalizeTheCopiedText() throws Exception
     {
-        tree.module("src/" + SOURCE, "Procedure P()\n\tX = \"a–b c\";\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        IFile target = tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        String response = write(TARGET, Map.of("fromModulePath", SOURCE, "methodNames", "[\"P\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        tree.module(SOURCE_FILE, "Procedure P()\n\tX = \"a–b c\";\nEndProcedure\n"); //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
+        String response = write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"P\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertFalse(response, response.contains("normalizedCharacters")); //$NON-NLS-1$
-        assertTrue(tree.text(target), tree.text(target).contains("\"a–b c\"")); //$NON-NLS-1$
+        assertTrue(tree.text(target), tree.text(target).contains("\"a–b c\"")); //$NON-NLS-1$
     }
 
     /** replace creates a module that does not exist yet from the copied methods alone, in request order. */
     @Test
     public void aCopyWithReplaceCreatesANewModule() throws Exception
     {
-        tree.module("src/" + SOURCE, "Function Add(A, B) Export\n\tReturn A + B;\nEndFunction\n\n" //$NON-NLS-1$
+        tree.module(SOURCE_FILE, "Function Add(A, B) Export\n\tReturn A + B;\nEndFunction\n\n" //$NON-NLS-1$
             + "Procedure Test() Export\nEndProcedure\n"); //$NON-NLS-1$
         tree.folder("src/CommonModules/Target"); //$NON-NLS-1$
-        String response = write(TARGET, Map.of("mode", "replace", "fromModulePath", SOURCE, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String response = write(TARGET, Map.of("mode", "replace", "fromFqn", SOURCE, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "methodNames", "[\"Test\", \"Add\"]")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(response, response.contains("\nnewFile: true\n")); //$NON-NLS-1$
-        String text = tree.text(tree.handle("src/" + TARGET)).replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String text = tree.text(tree.handle(TARGET_FILE)).replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(BOM + "Procedure Test() Export\nEndProcedure\n\nFunction Add(A, B) Export\n\tReturn A + B;\n" //$NON-NLS-1$
             + "EndFunction\n", text); //$NON-NLS-1$
         assertTrue(response, response.contains("\ncopiedMethods: [\"Test\", \"Add\"]\n")); //$NON-NLS-1$
     }
 
-    /** replace over an EXISTING target would discard it: a copy refuses it. */
+    /** replace over an EXISTING target would discard it: a copy refuses it, naming the target by its address. */
     @Test
     public void aCopyWithReplaceOverAnExistingModuleIsRefused() throws Exception
     {
-        tree.module("src/" + SOURCE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        IFile target = tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        tree.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
         String error = refused(write(TARGET, Map.of("mode", "replace", "overwrite", "true", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "fromModulePath", SOURCE, "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(error, error.contains("already exists")); //$NON-NLS-1$
+            "fromFqn", SOURCE, "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(error, error.contains("'" + TARGET + " Module' already exists")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Procedure Existing()\nEndProcedure\n", tree.text(target)); //$NON-NLS-1$
     }
 
@@ -313,10 +326,10 @@ public class WriteModuleSourceMoveMethodsTest
     @Test
     public void aCopyInsertsAfterAnAnchorOfTheTarget() throws Exception
     {
-        tree.module("src/" + SOURCE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        IFile target = tree.module("src/" + TARGET, "Procedure A()\nEndProcedure\n\nProcedure Z()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        tree.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, "Procedure A()\nEndProcedure\n\nProcedure Z()\nEndProcedure\n"); //$NON-NLS-1$
         write(TARGET, Map.of("mode", "insertAfter", "methodName", "A", "expectedHash", readHash(TARGET), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            "fromModulePath", SOURCE, "methodNames", "[\"P\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "fromFqn", SOURCE, "methodNames", "[\"P\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("Procedure A()\nEndProcedure\n\nProcedure P()\nEndProcedure\n\nProcedure Z()\nEndProcedure\n", //$NON-NLS-1$
             tree.text(target));
     }
@@ -325,22 +338,40 @@ public class WriteModuleSourceMoveMethodsTest
     @Test
     public void aRussianMethodIsCopiedByItsRussianName() throws Exception
     {
-        tree.module("src/" + SOURCE, "Функция Маркер() Экспорт\n\tВозврат 1;\nКонецФункции\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        IFile target = tree.module("src/" + TARGET, "Процедура Есть()\nКонецПроцедуры\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        String response = write(TARGET, Map.of("fromModulePath", SOURCE, "methodNames", "[\"маркер\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        tree.module(SOURCE_FILE, "Функция Маркер() Экспорт\n\tВозврат 1;\nКонецФункции\n"); //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, "Процедура Есть()\nКонецПроцедуры\n"); //$NON-NLS-1$
+        String response = write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"маркер\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(response, response.contains("copiedMethods: [\"Маркер\"]")); //$NON-NLS-1$
         assertTrue(tree.text(target), tree.text(target).endsWith("\n\nФункция Маркер() Экспорт\n\tВозврат 1;\nКонецФункции\n")); //$NON-NLS-1$
+    }
+
+    /**
+     * The copy source and the target are addressed by the Russian type and kind tokens as well: the answer names
+     * them by their canonical English fqn and moduleType.
+     */
+    @Test
+    public void aCopyIsAddressedByRussianTokens() throws Exception
+    {
+        tree.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
+        String response = write("\u041E\u0431\u0449\u0438\u0439\u041C\u043E\u0434\u0443\u043B\u044C.Target", //$NON-NLS-1$
+            Map.of("fromFqn", "\u041E\u0431\u0449\u0438\u0439\u041C\u043E\u0434\u0443\u043B\u044C.Calc", //$NON-NLS-1$ //$NON-NLS-2$
+                "methodNames", "[\"P\"]")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(tree.text(target), tree.text(target).endsWith("\n\nProcedure P()\nEndProcedure\n")); //$NON-NLS-1$
+        assertTrue(response, response.contains("\nfromFqn: " + SOURCE + "\nfromModuleType: Module\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(response, response.contains("call mode=deleteMethods with fqn=" + SOURCE + " moduleType=Module " //$NON-NLS-1$ //$NON-NLS-2$
+            + "with the same methodNames")); //$NON-NLS-1$
     }
 
     /** A repeated copy is refused - the target already declares the method - and changes nothing. */
     @Test
     public void aRepeatedCopyIsRefused() throws Exception
     {
-        tree.module("src/" + SOURCE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        IFile target = tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        write(TARGET, Map.of("fromModulePath", SOURCE, "methodNames", "[\"P\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        tree.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
+        write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"P\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String once = tree.text(target);
-        String error = refused(write(TARGET, Map.of("fromModulePath", SOURCE, "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String error = refused(write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(error, error.contains("already declares it")); //$NON-NLS-1$
         assertEquals(once, tree.text(target));
     }
@@ -352,11 +383,11 @@ public class WriteModuleSourceMoveMethodsTest
     @Test
     public void aCopyKeepsAnEditThatLandedBeforeItsLockedWrite() throws Exception
     {
-        tree.module("src/" + SOURCE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        IFile target = tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        tree.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
         String theirs = "Procedure Existing()\nEndProcedure\n\nProcedure Theirs()\nEndProcedure\n"; //$NON-NLS-1$
         beforeLockedWrite = () -> tree.contents.get(target).set(theirs.getBytes(StandardCharsets.UTF_8));
-        String response = write(TARGET, Map.of("fromModulePath", SOURCE, "methodNames", "[\"P\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String response = write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"P\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals(theirs + "\nProcedure P()\nEndProcedure\n", tree.text(target)); //$NON-NLS-1$
         assertTrue(response, response.contains("\nlinesBefore: 5\n")); //$NON-NLS-1$
         assertEquals(readHash(TARGET), field(response, "contentHash")); //$NON-NLS-1$
@@ -366,11 +397,11 @@ public class WriteModuleSourceMoveMethodsTest
     @Test
     public void aCopyIsRefusedWhenTheNameAppearedInTheTargetBeforeItsLockedWrite() throws Exception
     {
-        tree.module("src/" + SOURCE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        IFile target = tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        tree.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
         String theirs = "Procedure P()\n\tTheirs = 1;\nEndProcedure\n"; //$NON-NLS-1$
         beforeLockedWrite = () -> tree.contents.get(target).set(theirs.getBytes(StandardCharsets.UTF_8));
-        String error = refused(write(TARGET, Map.of("fromModulePath", SOURCE, "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String error = refused(write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(error, error.contains("already declares it")); //$NON-NLS-1$
         assertEquals(theirs, tree.text(target));
     }
@@ -382,13 +413,13 @@ public class WriteModuleSourceMoveMethodsTest
     @Test
     public void deletingEveryMethodLeavesAnEmptyModule() throws Exception
     {
-        IFile module = tree.module("src/" + SOURCE, "Procedure A()\r\nEndProcedure\r\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        IFile module = tree.module(SOURCE_FILE, "Procedure A()\r\nEndProcedure\r\n"); //$NON-NLS-1$
         String response = write(SOURCE, Map.of("mode", "deleteMethods", "methodNames", "[\"A\"]", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "expectedHash", readHash(SOURCE))); //$NON-NLS-1$
         assertEquals("", tree.text(module)); //$NON-NLS-1$
         assertTrue(response, response.contains("\nlinesAfter: 0\n")); //$NON-NLS-1$
         assertEquals(readHash(SOURCE), field(response, "contentHash")); //$NON-NLS-1$
-        IFile withBom = tree.module("src/" + TARGET, BOM + "Procedure A()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        IFile withBom = tree.module(TARGET_FILE, BOM + "Procedure A()\nEndProcedure\n"); //$NON-NLS-1$
         write(TARGET, Map.of("mode", "deleteMethods", "methodNames", "[\"A\"]", "expectedHash", readHash(TARGET))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         assertEquals("the BOM state is kept, nothing else is written", BOM, tree.text(withBom)); //$NON-NLS-1$
     }
@@ -397,137 +428,164 @@ public class WriteModuleSourceMoveMethodsTest
     @Test
     public void aMissingNameRefusesTheWholeCopy() throws Exception
     {
-        tree.module("src/" + SOURCE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        IFile target = tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        String error = refused(write(TARGET, Map.of("fromModulePath", SOURCE, "methodNames", "[\"P\", \"Nope\"]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        tree.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
+        String error = refused(write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"P\", \"Nope\"]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(error, error.contains("'Nope' not found")); //$NON-NLS-1$
         assertEquals("Procedure Existing()\nEndProcedure\n", tree.text(target)); //$NON-NLS-1$
     }
 
-    /** The argument refusals, each before anything is read or written. */
+    /** The argument refusals, each before anything is read or written; the copy source's name fromFqn/fromModuleType. */
     @Test
     public void theArgumentRulesOfACopyAndADeletion() throws Exception
     {
-        tree.module("src/" + SOURCE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        IFile target = tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        tree.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
         String names = "[\"P\"]"; //$NON-NLS-1$
-        assertRefused("alternatives", Map.of("fromModulePath", SOURCE, "methodNames", names, "source", "x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        assertRefused("alternatives", Map.of("fromFqn", SOURCE, "methodNames", names, "source", "x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         assertRefused("takes no source", Map.of("mode", "deleteMethods", "methodNames", names, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "expectedHash", readHash(TARGET), "source", "x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertRefused("got 'replaceMethod'", Map.of("mode", "replaceMethod", "methodName", "Existing", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            "expectedHash", readHash(TARGET), "fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$
+            "expectedHash", readHash(TARGET), "fromFqn", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$
         assertRefused("got 'deleteMethods'", Map.of("mode", "deleteMethods", "expectedHash", readHash(TARGET), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$
-        assertRefused("methodNames applies only", Map.of("mode", "append", "source", "// x\n", "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        assertRefused("methodNames is required", Map.of("fromModulePath", SOURCE)); //$NON-NLS-1$ //$NON-NLS-2$
-        assertRefused("twice", Map.of("fromModulePath", SOURCE, "methodNames", "[\"P\", \"p\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "fromFqn", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertRefused("methodNames applies only with fromFqn", //$NON-NLS-1$
+            Map.of("mode", "append", "source", "// x\n", "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        assertRefused("methodNames is required", Map.of("fromFqn", SOURCE)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertRefused("twice", Map.of("fromFqn", SOURCE, "methodNames", "[\"P\", \"p\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertRefused("expectedHash is required for mode=deleteMethods", //$NON-NLS-1$
             Map.of("mode", "deleteMethods", "methodNames", "[\"Existing\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertRefused("must not contain '..'", Map.of("fromModulePath", "CommonModules/../Calc/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "methodNames", names)); //$NON-NLS-1$
-        assertRefused(".bsl module file", Map.of("fromModulePath", "CommonModules/Calc/Module.mdo", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "methodNames", names)); //$NON-NLS-1$
-        assertRefused("target module itself", Map.of("fromModulePath", TARGET, "methodNames", "[\"Existing\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertRefused("fromModulePath not found", Map.of("fromModulePath", "CommonModules/Missing/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "methodNames", names)); //$NON-NLS-1$
+        assertRefused("Copy source: Unknown metadata type 'CommonModules/'", //$NON-NLS-1$
+            Map.of("fromFqn", "CommonModules/../Calc/Module.bsl", "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertRefused("Unknown fromModuleType 'Bogus'", //$NON-NLS-1$
+            Map.of("fromFqn", SOURCE, "fromModuleType", "Bogus", "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertRefused("fromModuleType applies only with fromFqn", //$NON-NLS-1$
+            Map.of("fromModuleType", "Module", "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertRefused("target module itself", Map.of("fromFqn", TARGET, "methodNames", "[\"Existing\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertRefused("Copy source: No metadata object 'CommonModule.Missing' in this project", //$NON-NLS-1$
+            Map.of("fromFqn", "CommonModule.Missing", "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertRefused("source is required", Map.of("mode", "append")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("no refusal touched the target", "Procedure Existing()\nEndProcedure\n", tree.text(target)); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A source object that exists but whose module was never written is refused naming the copy source. */
+    @Test
+    public void aCopySourceWithoutAFileIsRefusedNamingTheCopySource() throws Exception
+    {
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
+        String error = refused(write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(error, error.startsWith("Copy source: Module '" + SOURCE + " Module' has no source file yet")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(error, error.contains("src/")); //$NON-NLS-1$
+        assertEquals("Procedure Existing()\nEndProcedure\n", tree.text(target)); //$NON-NLS-1$
+    }
+
+    /** The retired path argument of the copy source is refused, pointing at fromFqn. */
+    @Test
+    public void theRetiredCopySourcePathIsRefused() throws Exception
+    {
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
+        String error = refused(write(TARGET, Map.of("fromModulePath", "CommonModules/Calc/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+            "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(error, error.contains("'fromModulePath'")); //$NON-NLS-1$
+        assertTrue(error, error.contains("fqn")); //$NON-NLS-1$
+        assertEquals("Procedure Existing()\nEndProcedure\n", tree.text(target)); //$NON-NLS-1$
     }
 
     // ==================== copy from another project (#1400) ====================
 
     /**
-     * #1400: fromProjectName reads the source module from another open project - here the same Cyrillic path the
-     * target has - with the method's annotation and preceding comment; the source is only read, and the answer
-     * names the source project and how to finish the move there.
+     * #1400: fromProjectName reads the source module from another open project - here the same module the target
+     * is - with the method's annotation and preceding comment; the source is only read, and the answer names the
+     * source project and how to finish the move there.
      */
     @Test
     public void aCopyReadsTheMethodsFromTheModuleOfAnotherProject() throws Exception
     {
-        String module = "Documents/Накладная/ManagerModule.bsl"; //$NON-NLS-1$
         String sourceText = "// Печать накладной.\n&НаСервере\nПроцедура Печать() Экспорт\n\tА = 1;\nКонецПроцедуры\n"; //$NON-NLS-1$
-        IFile source = other.module("src/" + module, sourceText); //$NON-NLS-1$
-        IFile target = tree.module("src/" + module, "Процедура Есть()\nКонецПроцедуры\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        IFile source = other.module(DOC_FILE, sourceText);
+        IFile target = tree.module(DOC_FILE, "Процедура Есть()\nКонецПроцедуры\n"); //$NON-NLS-1$
 
-        String response = write(module, Map.of("fromProjectName", OTHER, "fromModulePath", module, //$NON-NLS-1$ //$NON-NLS-2$
-            "methodNames", "[\"печать\"]")); //$NON-NLS-1$ //$NON-NLS-2$
+        String response = write(DOC, Map.of("moduleType", MANAGER, "fromProjectName", OTHER, "fromFqn", DOC, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "fromModuleType", MANAGER, "methodNames", "[\"печать\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertEquals("Процедура Есть()\nКонецПроцедуры\n\n" + sourceText, tree.text(target)); //$NON-NLS-1$
         assertEquals("the source is only read", sourceText, other.text(source)); //$NON-NLS-1$
         assertTrue(response, response.contains("\ncopiedMethods: [\"Печать\"]\n")); //$NON-NLS-1$
-        assertTrue(response, response.contains("\nfromModulePath: " + module + "\nfromProjectName: " + OTHER + "\n")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(response, response.contains("\nfromFqn: " + DOC + "\nfromModuleType: " + MANAGER //$NON-NLS-1$ //$NON-NLS-2$
+            + "\nfromProjectName: " + OTHER + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
         String token = field(response, "fromContentHash"); //$NON-NLS-1$
         assertEquals(com.ditrix.edt.mcp.server.utils.ContentHash.of(sourceText), token);
-        assertTrue(response, response.contains("call mode=deleteMethods on fromModulePath of projectName=" + OTHER //$NON-NLS-1$
-            + " with the same methodNames and expectedHash=" + token + ".")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(response, response.contains("call mode=deleteMethods with fqn=" + DOC + " moduleType=" + MANAGER //$NON-NLS-1$ //$NON-NLS-2$
+            + " and projectName=" + OTHER + " with the same methodNames and expectedHash=" + token + ".")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
-    /** Without fromProjectName a copy answers exactly as before #1400: no source project, the old move sentence. */
+    /** Without fromProjectName a copy answers without a source project and the move sentence names no project. */
     @Test
     public void aSameProjectCopyAnswersWithoutASourceProject() throws Exception
     {
-        tree.module("src/" + SOURCE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        other.module("src/" + SOURCE, "Procedure Other()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        tree.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
+        tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
+        other.module(SOURCE_FILE, "Procedure Other()\nEndProcedure\n"); //$NON-NLS-1$
 
-        String response = write(TARGET, Map.of("fromModulePath", SOURCE, "methodNames", "[\"P\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String response = write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"P\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertFalse(response, response.contains("fromProjectName")); //$NON-NLS-1$
-        assertTrue(response, response.contains("\nfromModulePath: " + SOURCE + "\nfromContentHash: ")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(response, response.contains("To finish a move, call mode=deleteMethods on fromModulePath with the " //$NON-NLS-1$
-            + "same methodNames and expectedHash=")); //$NON-NLS-1$
+        assertFalse(response, response.contains("projectName=")); //$NON-NLS-1$
+        assertTrue(response, response.contains("\nfromFqn: " + SOURCE + "\nfromModuleType: Module\nfromContentHash: ")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(response, response.contains("To finish a move, call mode=deleteMethods with fqn=" + SOURCE //$NON-NLS-1$
+            + " moduleType=Module with the same methodNames and expectedHash=")); //$NON-NLS-1$
     }
 
     /**
-     * The refusals of fromProjectName, each before anything is written: without fromModulePath, a project that
-     * does not exist or is closed, a path that leaves the source folder, and a source file that resolves outside
-     * the SOURCE project through a link.
+     * The refusals of fromProjectName, each before anything is written: without fromFqn, a project that does not
+     * exist or is closed, a copy source that is no metadata address, and a source file that resolves outside the
+     * SOURCE project through a link.
      */
     @Test
     public void theRefusalsOfACopyFromAnotherProject() throws Exception
     {
-        IFile target = tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        IFile linked = other.module("src/" + SOURCE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
+        IFile linked = other.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
         String names = "[\"P\"]"; //$NON-NLS-1$
-        assertRefused("fromProjectName names the project fromModulePath is read from", //$NON-NLS-1$
+        assertRefused("fromProjectName names the project fromFqn is read from", //$NON-NLS-1$
             Map.of("fromProjectName", OTHER, "mode", "append", "source", "// x\n")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        assertRefused("fromProjectName names the project fromModulePath is read from", //$NON-NLS-1$
+        assertRefused("fromProjectName names the project fromFqn is read from", //$NON-NLS-1$
             Map.of("fromProjectName", OTHER, "mode", "deleteModule", "expectedHash", readHash(TARGET))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         for (String blank : List.of("", "  ")) //$NON-NLS-1$ //$NON-NLS-2$
         {
             assertRefused("fromProjectName is empty", //$NON-NLS-1$
-                Map.of("fromProjectName", blank, "fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                Map.of("fromProjectName", blank, "fromFqn", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         assertRefused("Project not found: " + MISSING, //$NON-NLS-1$
-            Map.of("fromProjectName", MISSING, "fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Map.of("fromProjectName", MISSING, "fromFqn", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertRefused("Project is closed: " + CLOSED, //$NON-NLS-1$
-            Map.of("fromProjectName", CLOSED, "fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertRefused("must not contain '..'", Map.of("fromProjectName", OTHER, //$NON-NLS-1$ //$NON-NLS-2$
-            "fromModulePath", "../../" + PROJECT + "/src/" + SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            Map.of("fromProjectName", CLOSED, "fromFqn", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertRefused("is not a metadata object address", Map.of("fromProjectName", OTHER, //$NON-NLS-1$ //$NON-NLS-2$
+            "fromFqn", "../../" + PROJECT + "/" + SOURCE_FILE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         when(linked.isLinked(IResource.CHECK_ANCESTORS)).thenReturn(true);
-        assertRefused("resolves outside project '" + OTHER + "'", Map.of("fromProjectName", OTHER, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertRefused("of project '" + OTHER + "' lies outside the project", Map.of("fromProjectName", OTHER, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "fromFqn", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("no refusal touched the target", "Procedure Existing()\nEndProcedure\n", tree.text(target)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
      * #1400: an interception method moves into the SAME module of another extension - the annotation names a
-     * method of the extended module, the same in both. The modules compare by path ignoring case.
+     * method of the extended module, the same in both. The modules compare by their address; the source file's
+     * folder is spelled in another case on disk.
      */
     @Test
     public void anInterceptionCopiesIntoTheSameModuleOfAnotherExtension() throws Exception
     {
         targetIsExtension = true;
         sourceIsExtension = true;
-        String module = "Documents/Накладная/ManagerModule.bsl"; //$NON-NLS-1$
-        String spelled = "documents/НАКЛАДНАЯ/managermodule.bsl"; //$NON-NLS-1$
+        String spelled = "src/documents/НАКЛАДНАЯ/managermodule.bsl"; //$NON-NLS-1$
         String sourceText = "// Печать.\n&НаСервере\n&После(\"Печать\")\nПроцедура Расш1_Печать()\n\tА = 1;\n" //$NON-NLS-1$
             + "КонецПроцедуры\n\n&Before(\"Post\")\nProcedure ExtA_Post()\nEndProcedure\n"; //$NON-NLS-1$
-        IFile source = other.module("src/" + spelled, sourceText); //$NON-NLS-1$
-        IFile target = tree.module("src/" + module, "Процедура Есть()\nКонецПроцедуры\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        IFile source = other.module(spelled, sourceText);
+        IFile target = tree.module(DOC_FILE, "Процедура Есть()\nКонецПроцедуры\n"); //$NON-NLS-1$
 
-        String response = write(module, Map.of("fromProjectName", OTHER, "fromModulePath", spelled, //$NON-NLS-1$ //$NON-NLS-2$
-            "methodNames", "[\"Расш1_Печать\", \"ExtA_Post\"]")); //$NON-NLS-1$ //$NON-NLS-2$
+        String response = write(DOC, Map.of("moduleType", MANAGER, "fromProjectName", OTHER, "fromFqn", DOC, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "fromModuleType", MANAGER, "methodNames", "[\"Расш1_Печать\", \"ExtA_Post\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertTrue(response, response.contains("\ncopiedMethods: [\"Расш1_Печать\", \"ExtA_Post\"]\n")); //$NON-NLS-1$
         assertEquals("Процедура Есть()\nКонецПроцедуры\n\n" + sourceText, tree.text(target)); //$NON-NLS-1$
@@ -542,22 +600,22 @@ public class WriteModuleSourceMoveMethodsTest
     public void anInterceptionIsRefusedOutsideTheSameModuleOfAnotherExtension() throws Exception
     {
         String intercepting = "&After(\"Add\")\nProcedure ExtA_Add()\nEndProcedure\n"; //$NON-NLS-1$
-        other.module("src/" + SOURCE, intercepting); //$NON-NLS-1$
-        other.module("src/" + TARGET, intercepting); //$NON-NLS-1$
-        tree.module("src/" + SOURCE, intercepting); //$NON-NLS-1$
-        IFile target = tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        other.module(SOURCE_FILE, intercepting);
+        other.module(TARGET_FILE, intercepting);
+        tree.module(SOURCE_FILE, intercepting);
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
         String names = "[\"ExtA_Add\"]"; //$NON-NLS-1$
         String where = "copied only into the same module of another extension"; //$NON-NLS-1$
 
-        Map<String, String> sameModule = Map.of("fromProjectName", OTHER, "fromModulePath", TARGET, "methodNames", names); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Map<String, String> sameModule = Map.of("fromProjectName", OTHER, "fromFqn", TARGET, "methodNames", names); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertRefused(where, sameModule);
         assertRefused("here project '" + PROJECT + "' is not a configuration extension", sameModule); //$NON-NLS-1$ //$NON-NLS-2$
         targetIsExtension = true;
         assertRefused("here project '" + OTHER + "' is not a configuration extension", sameModule); //$NON-NLS-1$ //$NON-NLS-2$
         sourceIsExtension = true;
-        assertRefused("here 'src/" + TARGET + "' is another module than 'src/" + SOURCE + "'", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            Map.of("fromProjectName", OTHER, "fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertRefused("here the copy stays in one project", Map.of("fromModulePath", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertRefused("here '" + TARGET + " Module' is another module than '" + SOURCE + " Module'", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Map.of("fromProjectName", OTHER, "fromFqn", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertRefused("here the copy stays in one project", Map.of("fromFqn", SOURCE, "methodNames", names)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         IProject otherBase = mock(IProject.class);
         when(otherBase.getName()).thenReturn("OtherBase"); //$NON-NLS-1$
         sourceBase = otherBase;
@@ -580,23 +638,23 @@ public class WriteModuleSourceMoveMethodsTest
     {
         targetIsExtension = true;
         sourceIsExtension = true;
-        other.module("src/" + TARGET, "&После(\"print\")\nПроцедура ExtA_Print()\nКонецПроцедуры\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+        other.module(TARGET_FILE, "&После(\"print\")\nПроцедура ExtA_Print()\nКонецПроцедуры\n\n" //$NON-NLS-1$
             + "&Before(\"Print\")\nProcedure ExtA_BeforePrint()\nEndProcedure\n\n" //$NON-NLS-1$
             + "&Around(\"Post\")\nProcedure Other()\nEndProcedure\n"); //$NON-NLS-1$
         String existing = "&AtServer &After(\"Print\")\nProcedure ExtB_Print()\nEndProcedure\n\n" //$NON-NLS-1$
             + "// &Before(\"Print\") was here\nProcedure Other()\nEndProcedure\n"; //$NON-NLS-1$
-        IFile target = tree.module("src/" + TARGET, existing); //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, existing);
 
-        String error = refused(write(TARGET, Map.of("fromProjectName", OTHER, "fromModulePath", TARGET, //$NON-NLS-1$ //$NON-NLS-2$
+        String error = refused(write(TARGET, Map.of("fromProjectName", OTHER, "fromFqn", TARGET, //$NON-NLS-1$ //$NON-NLS-2$
             "methodNames", "[\"ExtA_Print\"]"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(error, error.contains("cannot copy 'ExtA_Print' (&After): the target module already intercepts " //$NON-NLS-1$
             + "'print' with &After in method 'ExtB_Print'")); //$NON-NLS-1$
-        String sameName = refused(write(TARGET, Map.of("fromProjectName", OTHER, "fromModulePath", TARGET, //$NON-NLS-1$ //$NON-NLS-2$
+        String sameName = refused(write(TARGET, Map.of("fromProjectName", OTHER, "fromFqn", TARGET, //$NON-NLS-1$ //$NON-NLS-2$
             "methodNames", "[\"Other\"]"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(sameName, sameName.contains("already declares it")); //$NON-NLS-1$
         assertEquals(existing, tree.text(target));
 
-        write(TARGET, Map.of("fromProjectName", OTHER, "fromModulePath", TARGET, //$NON-NLS-1$ //$NON-NLS-2$
+        write(TARGET, Map.of("fromProjectName", OTHER, "fromFqn", TARGET, //$NON-NLS-1$ //$NON-NLS-2$
             "methodNames", "[\"ExtA_BeforePrint\"]")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(tree.text(target), tree.text(target).endsWith("\n\n&Before(\"Print\")\nProcedure ExtA_BeforePrint()\n" //$NON-NLS-1$
             + "EndProcedure\n")); //$NON-NLS-1$
@@ -611,11 +669,11 @@ public class WriteModuleSourceMoveMethodsTest
     {
         targetIsExtension = true;
         sourceIsExtension = true;
-        other.module("src/" + TARGET, "&После(\"Print\")\nПроцедура ExtA_Print()\nКонецПроцедуры\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        IFile target = tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        other.module(TARGET_FILE, "&После(\"Print\")\nПроцедура ExtA_Print()\nКонецПроцедуры\n"); //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
         String theirs = "Procedure Existing()\nEndProcedure\n\n&After(\"print\")\nProcedure ExtB_Print()\nEndProcedure\n"; //$NON-NLS-1$
         beforeLockedWrite = () -> tree.contents.get(target).set(theirs.getBytes(StandardCharsets.UTF_8));
-        String error = refused(write(TARGET, Map.of("fromProjectName", OTHER, "fromModulePath", TARGET, //$NON-NLS-1$ //$NON-NLS-2$
+        String error = refused(write(TARGET, Map.of("fromProjectName", OTHER, "fromFqn", TARGET, //$NON-NLS-1$ //$NON-NLS-2$
             "methodNames", "[\"ExtA_Print\"]"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(error, error.contains("already intercepts 'Print' with &After in method 'ExtB_Print'")); //$NON-NLS-1$
         assertEquals(theirs, tree.text(target));
@@ -631,10 +689,10 @@ public class WriteModuleSourceMoveMethodsTest
     @Test
     public void aMoveIsACopyAndADeletionBoundByTheSourceToken() throws Exception
     {
-        IFile source = tree.module("src/" + SOURCE, BOM + "// Adds.\r\nFunction Add(A, B) Export\r\n\tReturn A + B;\r\n" //$NON-NLS-1$
+        IFile source = tree.module(SOURCE_FILE, BOM + "// Adds.\r\nFunction Add(A, B) Export\r\n\tReturn A + B;\r\n" //$NON-NLS-1$
             + "EndFunction\r\n\r\nProcedure Test() Export\r\n\tResult = Add(1, 2);\r\nEndProcedure\r\n"); //$NON-NLS-1$
-        tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        String copied = write(TARGET, Map.of("fromModulePath", SOURCE, "methodNames", "[\"Add\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
+        String copied = write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"Add\"]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String token = field(copied, "fromContentHash"); //$NON-NLS-1$
 
         String deleted = write(SOURCE, Map.of("mode", "deleteMethods", "methodNames", "[\"Add\"]", "expectedHash", token)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
@@ -651,9 +709,9 @@ public class WriteModuleSourceMoveMethodsTest
     @Test
     public void theDeletionIsRefusedOnceTheSourceChangedAfterTheCopy() throws Exception
     {
-        IFile source = tree.module("src/" + SOURCE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        tree.module("src/" + TARGET, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        String token = field(write(TARGET, Map.of("fromModulePath", SOURCE, "methodNames", "[\"P\"]")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        IFile source = tree.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
+        tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
+        String token = field(write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"P\"]")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "fromContentHash"); //$NON-NLS-1$
         String changed = "Procedure P()\n\tX = 1;\nEndProcedure\n"; //$NON-NLS-1$
         tree.contents.get(source).set(changed.getBytes(StandardCharsets.UTF_8));
@@ -666,7 +724,7 @@ public class WriteModuleSourceMoveMethodsTest
     @Test
     public void aDeletionWithoutRemainingCallsHasNoWarningAndAMissingNameDeletesNothing() throws Exception
     {
-        IFile module = tree.module("src/" + SOURCE, "Procedure A()\nEndProcedure\n\nProcedure B()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        IFile module = tree.module(SOURCE_FILE, "Procedure A()\nEndProcedure\n\nProcedure B()\nEndProcedure\n"); //$NON-NLS-1$
         String error = refused(write(SOURCE, Map.of("mode", "deleteMethods", "methodNames", "[\"A\", \"Z\"]", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "expectedHash", readHash(SOURCE)))); //$NON-NLS-1$
         assertTrue(error, error.contains("'Z' not found")); //$NON-NLS-1$
@@ -702,20 +760,38 @@ public class WriteModuleSourceMoveMethodsTest
         return error.get("error").getAsString(); //$NON-NLS-1$
     }
 
-    private String write(String modulePath, Map<String, String> extra)
+    /** A write addressed by {@code fqn}; a multi-module owner passes moduleType in {@code extra}. */
+    private String write(String fqn, Map<String, String> extra)
     {
         Map<String, String> params = new HashMap<>(extra);
         params.put("projectName", PROJECT); //$NON-NLS-1$
-        params.put("modulePath", modulePath); //$NON-NLS-1$
+        params.put("fqn", fqn); //$NON-NLS-1$
         return new WriteModuleSourceTool().execute(params);
     }
 
-    private String readHash(String modulePath)
+    private String readHash(String fqn)
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", PROJECT); //$NON-NLS-1$
-        params.put("modulePath", modulePath); //$NON-NLS-1$
+        params.put("fqn", fqn); //$NON-NLS-1$
         return field(new ReadModuleSourceTool().execute(params), "contentHash"); //$NON-NLS-1$
+    }
+
+    /** The configuration both projects share: the two common modules and the document the copies address. */
+    private static Configuration configuration(String name)
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        config.setName(name);
+        for (String module : List.of("Calc", "Target")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            CommonModule common = MdClassFactory.eINSTANCE.createCommonModule();
+            common.setName(module);
+            config.getCommonModules().add(common);
+        }
+        Document document = MdClassFactory.eINSTANCE.createDocument();
+        document.setName("Накладная"); //$NON-NLS-1$
+        config.getDocuments().add(document);
+        return config;
     }
 
     private static String field(String response, String key)

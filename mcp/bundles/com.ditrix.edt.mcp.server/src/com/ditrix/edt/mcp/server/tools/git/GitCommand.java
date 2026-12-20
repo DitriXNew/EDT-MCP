@@ -262,8 +262,8 @@ public final class GitCommand
             throw new CommandRejectedException("This command carries '" + shortFileFlag //$NON-NLS-1$
                 + "', which takes a FILE whose contents git reports back, so the option is " //$NON-NLS-1$
                 + "refused whatever the path (a cluster such as '-w" + shortFileFlag.charAt(1) //$NON-NLS-1$
-                + "<file>' carries it too) - drop it, or read the file with read_module_source " //$NON-NLS-1$
-                + "if it belongs to the project."); //$NON-NLS-1$
+                + "<file>' carries it too) - drop it; read a BSL module of the project with read_module_source " //$NON-NLS-1$
+                + "by its fqn and moduleType."); //$NON-NLS-1$
         }
     }
 

@@ -17,7 +17,7 @@ Literal/regex full-text search across BSL modules. Matching is textual and NOT r
 | metadataType | — | string | Filter by metadata type (e.g. 'documents', 'catalogs', 'commonModules'). See guide for the full list. |
 | objects | — | array | Loose case-insensitive SUBSTRING match against each hit's FQN ('Catalog.Goods', 'CommonModule.Calc'); mutually exclusive with objectFqns. |
 | objectFqns | — | array | EXACT model addresses; a file matches when its object is the address or under it. Mutually exclusive with objects; unknown addresses are reported as objectsNotFound. |
-| moduleTypes | — | array | Only modules of these kinds, e.g. ['ManagerModule']; text templates are excluded. |
+| moduleTypes | — | array | Only modules of these kinds, e.g. ['ManagerModule']; text templates are excluded. One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. |
 | waitSeconds | — | integer | Seconds to wait inline before returning a jobId (0-25, default 20) |
 | outputMode | — | string (one of: full, lines, count, files) | Output mode: 'full' (matches with context, default), 'lines' (one 'name:line: text' row per match, no context), 'count', or 'files' |
 

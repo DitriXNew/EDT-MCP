@@ -7,7 +7,7 @@ Find valid BSL completion suggestions at a source-code position. Parameters and 
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name |
 | fqn | yes | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
-| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
+| moduleType | — | string | One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module. |
 | line | yes | integer | Line number (1-based) |
 | column | yes | integer | Column number (1-based) |
 | limit | — | integer | Max proposals to return (default: from preferences, max 1000) |

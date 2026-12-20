@@ -131,7 +131,7 @@ public class BslMethodTransferTest
         List<String> source = lines("Procedure A()", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$
         BslMethodTransfer.Result result = BslMethodTransfer.extract(source, List.of("B", "A", "C"), SOURCE); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(result.failed());
-        assertTrue(result.error, result.error.startsWith("Methods 'B', 'C' not found in fromModulePath")); //$NON-NLS-1$
+        assertTrue(result.error, result.error.startsWith("Methods 'B', 'C' not found in copy source")); //$NON-NLS-1$
         assertTrue(result.error, result.error.contains("Nothing was written")); //$NON-NLS-1$
         assertTrue(result.error, result.error.contains("Available methods: A.")); //$NON-NLS-1$
         assertNull(result.lines);

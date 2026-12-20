@@ -26,6 +26,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
@@ -39,6 +40,9 @@ import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.BslDuplicateMethods;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
@@ -64,7 +68,6 @@ public class ReadMethodSourceTool implements IMcpTool
     private static final String KEY_METHOD_NAMES = "methodNames"; //$NON-NLS-1$
     /** Upper bound of {@code methodNames}; a longer list is refused, never truncated. */
     static final int MAX_METHOD_NAMES = 50;
-    private static final String KEY_MODULE = "module"; //$NON-NLS-1$
     private static final String KEY_METHOD = "method"; //$NON-NLS-1$
     private static final String KEY_EXPORT = "export"; //$NON-NLS-1$
     private static final String KEY_START_LINE = "startLine"; //$NON-NLS-1$
@@ -87,13 +90,13 @@ public class ReadMethodSourceTool implements IMcpTool
         " (or pass methodNames, an array of up to " + MAX_METHOD_NAMES + " names)." //$NON-NLS-1$ //$NON-NLS-2$
             + " Use get_module_structure to list the module's procedures and functions."; //$NON-NLS-1$
 
-    /** Where the tool reads the module from; a seam so the read count is testable. */
+    /** Where the tool reads the module from; a seam so the read count is testable. {@code null}: the platform. */
     private final ModuleAccess access;
 
     /** Creates the tool reading through the EDT platform. */
     public ReadMethodSourceTool()
     {
-        this(PLATFORM_ACCESS);
+        this(null);
     }
 
     /**
@@ -122,11 +125,9 @@ public class ReadMethodSourceTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return ModuleAddressSchema.addModule(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
-                "EDT project name", true) //$NON-NLS-1$
-            .stringProperty(McpKeys.MODULE_PATH,
-                "Path from src/, e.g. 'CommonModules/MyModule/Module.bsl'", true) //$NON-NLS-1$
+                "EDT project name", true), true) //$NON-NLS-1$
             .stringProperty(KEY_METHOD_NAME,
                 "Procedure/function name (case-insensitive)") //$NON-NLS-1$
             .stringArrayProperty(KEY_METHOD_NAMES,
@@ -146,13 +147,8 @@ public class ReadMethodSourceTool implements IMcpTool
     {
         if (!listedNames(params).isEmpty())
         {
-            String modulePath = JsonUtils.extractStringArgument(params, McpKeys.MODULE_PATH);
-            if (modulePath != null && !modulePath.isEmpty())
-            {
-                return "methods-" //$NON-NLS-1$
-                    + modulePath.replace("/", "-").replace("\\", "-").toLowerCase(Locale.ROOT) + ".md"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            }
-            return "methods-source.md"; //$NON-NLS-1$
+            String module = ModuleAddressArguments.resultFileStem(params);
+            return module == null ? "methods-source.md" : "methods-" + module + ".md"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         String methodName = JsonUtils.extractStringArgument(params, KEY_METHOD_NAME);
         if (methodName != null && !methodName.isEmpty())
@@ -165,7 +161,12 @@ public class ReadMethodSourceTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.MODULE_PATH);
+        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
+        if (retired != null)
+        {
+            return ToolResult.error(retired).toJson();
+        }
+        String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.FQN);
         if (err != null)
         {
             return err;
@@ -188,15 +189,19 @@ public class ReadMethodSourceTool implements IMcpTool
         }
 
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
-        String modulePath = JsonUtils.extractStringArgument(params, McpKeys.MODULE_PATH);
         String methodName = JsonUtils.extractStringArgument(params, KEY_METHOD_NAME);
         List<String> names = multi ? requestedNames(methodName, listed) : List.of(methodName);
 
-        String addressProblem = BslModuleFiles.modulePathProblem(modulePath, McpKeys.MODULE_PATH);
-        if (addressProblem != null)
+        ModuleAddressArguments.Outcome target = ModuleAddressArguments.read(params, ProjectContext.of(projectName),
+            ModuleAddressArguments.Need.EXISTING_FILE);
+        if (!target.ok())
         {
-            return ToolResult.error(addressProblem).toJson();
+            return target.errorJson();
         }
+        IFile file = target.module().file();
+        // The src/-relative path of the resolved file: the answer names it by its address (ModuleAddressAnswer).
+        String modulePath = BslModuleFiles.sourceRelativePath(file);
+        ModuleAccess reader = access != null ? access : platformAccess(file);
 
         // Try EMF approach first (on the calling thread; EDT parses BSL off the UI thread)
         AtomicReference<String> resultRef = new AtomicReference<>();
@@ -205,7 +210,7 @@ public class ReadMethodSourceTool implements IMcpTool
             try
             {
                 String result = SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME,
-                    () -> readMethodViaEmf(projectName, modulePath, names, multi)));
+                    () -> readMethodViaEmf(reader, projectName, modulePath, names, multi)));
                 resultRef.set(result);
             }
             catch (Exception e)
@@ -228,7 +233,7 @@ public class ReadMethodSourceTool implements IMcpTool
         }
 
         // Fallback: text-based approach
-        return readMethodViaText(projectName, modulePath, names, multi);
+        return readMethodViaText(reader, projectName, modulePath, names, multi);
     }
 
     /**
@@ -301,14 +306,15 @@ public class ReadMethodSourceTool implements IMcpTool
     /**
      * Primary approach: Read method using BSL EMF model.
      */
-    private String readMethodViaEmf(String projectName, String modulePath, List<String> names, boolean multi)
+    private static String readMethodViaEmf(ModuleAccess access, String projectName, String modulePath,
+        List<String> names, boolean multi)
     {
         ProjectContext ctx = ProjectContext.of(projectName);
         if (!ctx.exists())
         {
             return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
         }
-        return readViaEmf(ctx.project(), projectName, modulePath, names, multi);
+        return readViaEmf(access, ctx.project(), projectName, modulePath, names, multi);
     }
 
     /**
@@ -319,6 +325,13 @@ public class ReadMethodSourceTool implements IMcpTool
     String readViaEmf(IProject project, String projectName, String modulePath, List<String> names,
         boolean multi)
     {
+        return readViaEmf(access, project, projectName, modulePath, names, multi);
+    }
+
+    private static String readViaEmf(ModuleAccess access, IProject project, String projectName, String modulePath,
+        List<String> names, boolean multi)
+    {
+        String label = ModuleAddressAnswer.ofSourcePath(modulePath).label();
         Module module = access.load(project, modulePath);
         if (module == null)
         {
@@ -373,11 +386,11 @@ public class ReadMethodSourceTool implements IMcpTool
                 : text.correctedSpan(parseIncomplete, method.getName(), access.startLine(method), access.endLine(method));
             if (corrected != null)
             {
-                located.add(locateCorrected(module, method, allLines, corrected));
+                located.add(locateCorrected(access, module, method, allLines, corrected));
             }
             else if (method != null)
             {
-                located.add(locateFromModel(module, method, allLines));
+                located.add(locateFromModel(access, module, method, allLines));
             }
             else
             {
@@ -385,7 +398,7 @@ public class ReadMethodSourceTool implements IMcpTool
                 var span = text.find(name);
                 if (span == null)
                 {
-                    addUnlocated(text, name, modulePath, missing, unbounded);
+                    addUnlocated(text, name, label, missing, unbounded);
                 }
                 else
                 {
@@ -395,7 +408,7 @@ public class ReadMethodSourceTool implements IMcpTool
         }
         if (located.isEmpty())
         {
-            return ToolResult.error(notLocated(names, missing, unbounded, modulePath,
+            return ToolResult.error(notLocated(names, missing, unbounded, label,
                 text.availableNames(BslMethodDescription.methodNames(module)))).toJson();
         }
 
@@ -409,10 +422,10 @@ public class ReadMethodSourceTool implements IMcpTool
     }
 
     /** A name the text has no span for: not declared, or declared where the text cannot delimit it. */
-    private static void addUnlocated(BslMethodRecovery.TextScan text, String name, String modulePath,
+    private static void addUnlocated(BslMethodRecovery.TextScan text, String name, String label,
         List<String> missing, List<String> unbounded)
     {
-        String undelimited = text.unbounded(name, modulePath);
+        String undelimited = text.unbounded(name, label);
         if (undelimited == null)
         {
             missing.add(name);
@@ -425,11 +438,11 @@ public class ReadMethodSourceTool implements IMcpTool
 
     /** The error when no requested method could be located: the undelimited ones first, then the absent ones. */
     private static String notLocated(List<String> names, List<String> missing, List<String> unbounded,
-        String modulePath, List<String> available)
+        String label, List<String> available)
     {
         if (unbounded.isEmpty())
         {
-            return BslMethodDescription.buildMethodsNotFoundResponse(names, modulePath, available);
+            return BslMethodDescription.buildMethodsNotFoundResponse(names, label, available);
         }
         StringBuilder message = new StringBuilder(String.join("\n\n", unbounded)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         if (missing.isEmpty())
@@ -438,12 +451,13 @@ public class ReadMethodSourceTool implements IMcpTool
         }
         else
         {
-            message.append(BslMethodDescription.buildMethodsNotFoundResponse(missing, modulePath, available));
+            message.append(BslMethodDescription.buildMethodsNotFoundResponse(missing, label, available));
         }
         return message.toString();
     }
 
-    private LocatedMethod locateFromModel(Module module, Method method, List<String> allLines)
+    private static LocatedMethod locateFromModel(ModuleAccess access, Module module, Method method,
+        List<String> allLines)
     {
         int startLine = access.startLine(method);
         int from = Math.max(1, BslPreamble.findDocCommentStartLine(allLines, startLine));
@@ -453,10 +467,10 @@ public class ReadMethodSourceTool implements IMcpTool
     }
 
     /** The model's method with the end line its saved text gives, said so above the interception footer. */
-    private LocatedMethod locateCorrected(Module module, Method method, List<String> allLines,
-        BslModuleUtils.MethodSpan span)
+    private static LocatedMethod locateCorrected(ModuleAccess access, Module module, Method method,
+        List<String> allLines, BslModuleUtils.MethodSpan span)
     {
-        LocatedMethod model = locateFromModel(module, method, allLines);
+        LocatedMethod model = locateFromModel(access, module, method, allLines);
         String notice = "\n> " + BslMethodRecovery.recoveredSpanNotice(span) + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
         return new LocatedMethod(model.name, model.function, model.export, model.from,
             Math.min(allLines.size(), span.endLine + 1), model.region,
@@ -476,14 +490,15 @@ public class ReadMethodSourceTool implements IMcpTool
     /**
      * Fallback approach: Read method using text search.
      */
-    private String readMethodViaText(String projectName, String modulePath, List<String> names, boolean multi)
+    private static String readMethodViaText(ModuleAccess access, String projectName, String modulePath,
+        List<String> names, boolean multi)
     {
         ProjectContext ctx = ProjectContext.of(projectName);
         if (!ctx.exists())
         {
             return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
         }
-        return readViaText(ctx.project(), projectName, modulePath, names, multi);
+        return readViaText(access, ctx.project(), projectName, modulePath, names, multi);
     }
 
     /**
@@ -492,16 +507,19 @@ public class ReadMethodSourceTool implements IMcpTool
     String readViaText(IProject project, String projectName, String modulePath, List<String> names,
         boolean multi)
     {
+        return readViaText(access, project, projectName, modulePath, names, multi);
+    }
+
+    private static String readViaText(ModuleAccess access, IProject project, String projectName,
+        String modulePath, List<String> names, boolean multi)
+    {
+        String label = ModuleAddressAnswer.ofSourcePath(modulePath).label();
         try
         {
             IFile file = access.resolve(project, modulePath);
-            if (file == null)
+            if (file == null || !file.exists())
             {
-                return ToolResult.error(BslModuleFiles.missingModule(modulePath)).toJson();
-            }
-            if (!file.exists())
-            {
-                return ToolResult.error(BslModuleFiles.absentModuleFile(file, modulePath)).toJson();
+                return ToolResult.error("Module " + label + " has no source file. Nothing was read.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
             }
 
             List<String> allLines = access.readLines(file);
@@ -515,7 +533,7 @@ public class ReadMethodSourceTool implements IMcpTool
                 BslModuleUtils.MethodSpan span = text.find(name);
                 if (span == null)
                 {
-                    addUnlocated(text, name, modulePath, missing, unbounded);
+                    addUnlocated(text, name, label, missing, unbounded);
                     continue;
                 }
                 // The single-name answer echoes the requested spelling (historical shape);
@@ -524,7 +542,7 @@ public class ReadMethodSourceTool implements IMcpTool
             }
             if (located.isEmpty())
             {
-                return ToolResult.error(notLocated(names, missing, unbounded, modulePath, text.names())).toJson();
+                return ToolResult.error(notLocated(names, missing, unbounded, label, text.names())).toJson();
             }
 
             // Whole-MODULE revision token (see readViaEmf) for the expectedHash
@@ -577,7 +595,7 @@ public class ReadMethodSourceTool implements IMcpTool
     {
         FrontMatter fm = FrontMatter.create()
             .put(McpKeys.PROJECT_NAME, projectName)
-            .put(KEY_MODULE, modulePath);
+            .putModule(ModuleAddressAnswer.ofSourcePath(modulePath));
         if (contentHash != null)
         {
             fm.put(KEY_CONTENT_HASH, contentHash);
@@ -740,7 +758,7 @@ public class ReadMethodSourceTool implements IMcpTool
      * Fallback: format method source from EMF getText() when file reading fails.
      * Note: getText() may include doc-comments, so line numbers may be inaccurate.
      */
-    private String readMethodFromEmfText(Method method, String projectName, String modulePath,
+    private static String readMethodFromEmfText(Method method, String projectName, String modulePath,
         int startLine, int endLine)
     {
         String sourceText = BslSourceLocations.getSourceText(method);
@@ -748,7 +766,7 @@ public class ReadMethodSourceTool implements IMcpTool
 
         FrontMatter fm = FrontMatter.create()
             .put(McpKeys.PROJECT_NAME, projectName)
-            .put(KEY_MODULE, modulePath)
+            .putModule(ModuleAddressAnswer.ofSourcePath(modulePath))
             .put(KEY_METHOD, method.getName())
             .put("type", typeStr) //$NON-NLS-1$
             .put(KEY_EXPORT, method.isExport())
@@ -801,49 +819,52 @@ public class ReadMethodSourceTool implements IMcpTool
         String footer(Module module, Method method);
     }
 
-    /** The production access: the EDT BSL model and the workspace file. */
-    private static final ModuleAccess PLATFORM_ACCESS = new ModuleAccess()
+    /** The production access to one resolved module file: the EDT BSL model and the workspace file. */
+    private static ModuleAccess platformAccess(IFile moduleFile)
     {
-        @Override
-        public Module load(IProject project, String modulePath)
+        return new ModuleAccess()
         {
-            return BslModuleModels.loadModule(project, modulePath);
-        }
+            @Override
+            public Module load(IProject project, String modulePath)
+            {
+                return BslModuleModels.loadModule(moduleFile);
+            }
 
-        @Override
-        public IFile resolve(IProject project, String modulePath)
-        {
-            return BslModuleFiles.resolveModuleFile(project, modulePath);
-        }
+            @Override
+            public IFile resolve(IProject project, String modulePath)
+            {
+                return moduleFile;
+            }
 
-        @Override
-        public List<String> readLines(IFile file) throws Exception
-        {
-            return BslModuleText.readFileLines(file);
-        }
+            @Override
+            public List<String> readLines(IFile file) throws Exception
+            {
+                return BslModuleText.readFileLines(file);
+            }
 
-        @Override
-        public String moduleHash(IFile file)
-        {
-            return computeModuleHash(file);
-        }
+            @Override
+            public String moduleHash(IFile file)
+            {
+                return computeModuleHash(file);
+            }
 
-        @Override
-        public int startLine(Method method)
-        {
-            return BslSourceLocations.getStartLine(method);
-        }
+            @Override
+            public int startLine(Method method)
+            {
+                return BslSourceLocations.getStartLine(method);
+            }
 
-        @Override
-        public int endLine(Method method)
-        {
-            return BslSourceLocations.getEndLine(method);
-        }
+            @Override
+            public int endLine(Method method)
+            {
+                return BslSourceLocations.getEndLine(method);
+            }
 
-        @Override
-        public String footer(Module module, Method method)
-        {
-            return InterceptionUtils.methodFooter(module, method);
-        }
-    };
+            @Override
+            public String footer(Module module, Method method)
+            {
+                return InterceptionUtils.methodFooter(module, method);
+            }
+        };
+    }
 }

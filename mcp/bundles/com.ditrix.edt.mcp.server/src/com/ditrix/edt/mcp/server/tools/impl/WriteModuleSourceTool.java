@@ -41,20 +41,18 @@ import org.eclipse.core.runtime.jobs.ISchedulingRule;
 import org.eclipse.core.runtime.jobs.MultiRule;
 import org.eclipse.core.runtime.preferences.IScopeContext;
 import org.eclipse.core.runtime.preferences.InstanceScope;
-import org.eclipse.emf.ecore.EClass;
-import org.eclipse.emf.ecore.EClassifier;
-import org.eclipse.emf.ecore.EReference;
 import org.eclipse.swt.widgets.Display;
 
-import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.AdoptedModuleState;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BoundedRule;
@@ -78,12 +76,12 @@ import com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.EmptyModuleRemoval;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
-import com.ditrix.edt.mcp.server.utils.FormAddress;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.InvalidFileCharacters;
-import com.ditrix.edt.mcp.server.utils.MetadataPathResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
-import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
 import com.ditrix.edt.mcp.server.utils.ModuleRollback;
 import com.ditrix.edt.mcp.server.utils.NewMarkerGate;
@@ -101,19 +99,13 @@ import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
  * Tool to write BSL source code to 1C metadata object modules.
  * Supports content, whole-file, append, and method-targeted write modes.
  * Guards block balance and method names before writing; reports EDT parser diagnostics after writing.
- * Can resolve module path from objectName + moduleType.
+ * Addresses the module by fqn + moduleType.
  */
 public class WriteModuleSourceTool implements IMcpTool
 {
-    private static final String MANAGER_MODULE = "ManagerModule"; //$NON-NLS-1$
-    private static final String FORM_MODULE = "FormModule"; //$NON-NLS-1$
-    private static final String RECORD_SET_MODULE = "RecordSetModule"; //$NON-NLS-1$
-    private static final String FROM_MODULE_PATH_2 = "fromModulePath '"; //$NON-NLS-1$
     private static final String STATUS = "status"; //$NON-NLS-1$
     private static final String ROLLBACK = "rollback"; //$NON-NLS-1$
     private static final String METHOD_NAME = "methodName '"; //$NON-NLS-1$
-    private static final String COMMON_FORM = "CommonForm"; //$NON-NLS-1$
-    private static final String COMMON_COMMAND = "CommonCommand"; //$NON-NLS-1$
 
     public static final String NAME = "write_module_source"; //$NON-NLS-1$
 
@@ -130,10 +122,7 @@ public class WriteModuleSourceTool implements IMcpTool
     private static final String MODE_REPLACE_ALL = "replaceAll"; //$NON-NLS-1$
 
     private static final String PROJECT_NAME = "projectName"; //$NON-NLS-1$
-    private static final String MODULE_PATH = "modulePath"; //$NON-NLS-1$
-    /** The module the methods named in {@code methodNames} are copied from (#978). */
-    private static final String FROM_MODULE_PATH = "fromModulePath"; //$NON-NLS-1$
-    /** The open project holding {@code fromModulePath}; absent means {@code projectName} (#1400). */
+    /** The open project holding the copy source; absent means {@code projectName} (#1400). */
     private static final String FROM_PROJECT_NAME = "fromProjectName"; //$NON-NLS-1$
     private static final String METHOD_NAMES = "methodNames"; //$NON-NLS-1$
     private static final String AWAIT_MARKERS = "awaitMarkers"; //$NON-NLS-1$
@@ -144,13 +133,7 @@ public class WriteModuleSourceTool implements IMcpTool
     /** The revision token read_module_source reports; a write answers it for the text it wrote (#978). */
     private static final String CONTENT_HASH = "contentHash"; //$NON-NLS-1$
 
-    private static final String MODULE_TYPE_MODULE = "Module"; //$NON-NLS-1$
-    private static final String MODULE_TYPE_OBJECT_MODULE = "ObjectModule"; //$NON-NLS-1$
-    private static final String MODULE_TYPE_COMMAND_MODULE = "CommandModule"; //$NON-NLS-1$
-
     private static final String MODULE_FILE_SUFFIX = '/' + BslModuleAddress.Kind.MODULE.fileName();
-    private static final String FORM_KIND = "Form"; //$NON-NLS-1$
-    private static final String COMMAND_KIND = "Command"; //$NON-NLS-1$
 
     /** Maximum source length to prevent accidental huge writes */
     private static final int MAX_SOURCE_LENGTH = 500_000;
@@ -255,29 +238,20 @@ public class WriteModuleSourceTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        JsonSchemaBuilder schema = JsonSchemaBuilder.object()
             .stringProperty(PROJECT_NAME,
-                "EDT project name (required)", true) //$NON-NLS-1$
-            .stringProperty(MODULE_PATH,
-                "src/-relative module path, e.g. 'CommonModules/MyModule/Module.bsl'. " + //$NON-NLS-1$
-                "Alternative to objectName (pass exactly one).") //$NON-NLS-1$
-            .stringProperty("objectName", //$NON-NLS-1$
-                "Object name 'Type.Name', e.g. 'Document.MyDoc'. " + //$NON-NLS-1$
-                "Resolved with moduleType. Alternative to modulePath.") //$NON-NLS-1$
-            .enumProperty("moduleType", //$NON-NLS-1$
-                "Module type for objectName resolution (default ObjectModule).", //$NON-NLS-1$
-                MODULE_TYPE_OBJECT_MODULE, MANAGER_MODULE, FORM_MODULE, MODULE_TYPE_COMMAND_MODULE, RECORD_SET_MODULE, MODULE_TYPE_MODULE)
+                "EDT project name (required)", true); //$NON-NLS-1$
+        ModuleAddressSchema.addCopySource(ModuleAddressSchema.addModule(schema, true));
+        return schema
             .stringProperty("source", //$NON-NLS-1$
                 "BSL source to write: full file for replace, new fragment for " + //$NON-NLS-1$
                 "searchReplace, text to add for append, or exactly one complete method for " + //$NON-NLS-1$
-                "a method-targeted mode. Required unless fromModulePath, deleteMethods, or deleteModule.") //$NON-NLS-1$
-            .stringProperty(FROM_MODULE_PATH,
-                "Instead of source: copy the methodNames methods from this module of projectName or fromProjectName " //$NON-NLS-1$
-                + "(modes append (default), insertBefore, insertAfter, replace of a new module).") //$NON-NLS-1$
+                "a method-targeted mode. Required unless fromFqn, deleteMethods, or deleteModule.") //$NON-NLS-1$
             .stringProperty(FROM_PROJECT_NAME,
-                "Another open project to read fromModulePath from instead of projectName.") //$NON-NLS-1$
+                "Another open project to read fromFqn from instead of projectName.") //$NON-NLS-1$
             .stringArrayProperty(METHOD_NAMES,
-                "Methods to copy (with fromModulePath) or delete (mode=deleteMethods), up to " //$NON-NLS-1$
+                "Methods to copy (with fromFqn: modes append (default), insertBefore, insertAfter, replace of a new " //$NON-NLS-1$
+                + "module) or delete (mode=deleteMethods), up to " //$NON-NLS-1$
                 + BslMethodTransfer.MAX_METHOD_NAMES + ".") //$NON-NLS-1$
             .stringProperty("oldSource", //$NON-NLS-1$
                 "Fragment to find and replace; required for searchReplace (must match exactly once) and " //$NON-NLS-1$
@@ -288,10 +262,6 @@ public class WriteModuleSourceTool implements IMcpTool
                 MODE_REPLACE_METHOD, MODE_INSERT_BEFORE, MODE_INSERT_AFTER, MODE_DELETE_METHODS, MODE_REPLACE_ALL, MODE_DELETE_MODULE)
             .stringProperty("methodName", //$NON-NLS-1$
                 "Existing anchor method; required for replaceMethod, insertBefore, and insertAfter.") //$NON-NLS-1$
-            .stringProperty("formName", //$NON-NLS-1$
-                "Form name; required when moduleType=FormModule (e.g. 'ItemForm').") //$NON-NLS-1$
-            .stringProperty("commandName", //$NON-NLS-1$
-                "Command name; required when moduleType=CommandModule (e.g. 'FillByTemplate').") //$NON-NLS-1$
             .booleanProperty("skipSyntaxCheck", //$NON-NLS-1$
                 "Skip blocking block-balance and duplicate-method-name checks (default false).") //$NON-NLS-1$
             .enumProperty(SYNTAX_ERRORS,
@@ -332,18 +302,18 @@ public class WriteModuleSourceTool implements IMcpTool
     @Override
     public String getResultFileName(Map<String, String> params)
     {
-        String modulePath = JsonUtils.extractStringArgument(params, MODULE_PATH);
-        if (modulePath != null && !modulePath.isEmpty())
-        {
-            String safeName = modulePath.replace("/", "-").replace("\\", "-").toLowerCase(Locale.ROOT); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            return "write-" + safeName + ".md"; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return "write-module-source.md"; //$NON-NLS-1$
+        String stem = ModuleAddressArguments.resultFileStem(params);
+        return stem == null ? "write-module-source.md" : "write-" + stem + ".md"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Override
     public String execute(Map<String, String> params)
     {
+        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
+        if (retired != null)
+        {
+            return ToolResult.error(retired).toJson();
+        }
         Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, WAIT_SECONDS,
             WriteReadinessWait.DEFAULT_WAIT_SECONDS, WriteReadinessWait.MAX_WAIT_SECONDS);
         if (waitSeconds == null)
@@ -517,14 +487,12 @@ public class WriteModuleSourceTool implements IMcpTool
         req.rejectLevel = reject.level;
         req.rejectFromPreferences = reject.fromPreferences;
 
-        // 3. Resolve the module target.
-        ModuleTargetResult target = resolveModuleTarget(req.modulePath, req.objectName,
-            req.moduleType, req.formName, req.commandName);
-        if (target.error != null)
+        // 3. A malformed address is refused before the project is looked at.
+        String address = ModuleAddressArguments.refusalWithoutModel(params);
+        if (address != null)
         {
-            return target.error;
+            return address;
         }
-        req.modulePath = target.modulePath;
 
         // 4. Validate project
         ProjectContext ctx = ProjectContext.of(req.projectName);
@@ -547,15 +515,17 @@ public class WriteModuleSourceTool implements IMcpTool
         AtomicReference<String> writtenHash = new AtomicReference<>();
         try
         {
-            // 5. Get file
-            IFile file = BslModuleFiles.resolveModuleFile(project, req.modulePath);
-            String outside = outsideProjectError(project, file, req.modulePath);
-            if (outside != null)
+            // 5. Resolve the module address; a missing file is created by mode=replace only.
+            ModuleAddressArguments.Outcome target =
+                ModuleAddressArguments.read(params, ctx, ModuleAddressArguments.Need.FILE_MAY_BE_MISSING);
+            if (!target.ok())
             {
-                return outside;
+                return target.errorJson();
             }
+            IFile file = target.module().file();
+            req.address = target.module().address();
             req.modulePath = BslModuleFiles.sourceRelativePath(file);
-            boolean fileExists = file.exists();
+            boolean fileExists = target.module().fileExists();
 
             // A form module of an external data source table / cube / dimension table is created only
             // beside an existing Form.form: otherwise the write would leave an orphan folder (#1149).
@@ -568,7 +538,7 @@ public class WriteModuleSourceTool implements IMcpTool
             // For non-replace modes, file must exist
             if (!fileExists && !MODE_REPLACE.equals(req.mode))
             {
-                return ToolResult.error(BslModuleFiles.absentModuleFile(file, req.modulePath)).toJson();
+                return ToolResult.error(ModuleAddressArguments.missingFileMessage(req.address)).toJson();
             }
 
             // 6. The metadata root, resolved ONCE and here - where the vendor guard always resolved it, so
@@ -595,7 +565,7 @@ public class WriteModuleSourceTool implements IMcpTool
             // is only read, so it needs no vendor guard and no adopted-module step of its own.
             if (req.isCopy())
             {
-                String copyError = prepareCopy(req, project, file, fileExists);
+                String copyError = prepareCopy(params, req, project, file, fileExists);
                 if (copyError != null)
                 {
                     return copyError;
@@ -646,58 +616,6 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
-     * Refuses a module path that resolves to no file, or to a file of another project, so the write - and its
-     * vendor-support guard - never judge the named project while changing another.
-     *
-     * @param project the named project
-     * @param file the resolved module file, may be {@code null}
-     * @param modulePath the requested path, for the message
-     * @return the error JSON, or {@code null} when the file belongs to {@code project}
-     */
-    static String outsideProjectError(IProject project, IFile file, String modulePath)
-    {
-        return outsideProjectError(project, file, modulePath, MODULE_PATH);
-    }
-
-    /**
-     * {@link #outsideProjectError(IProject, IFile, String)} for the module named by {@code parameter} - the
-     * target's {@code modulePath} or a copy's {@code fromModulePath} (#978), which must belong to the same
-     * project too.
-     */
-    private static String outsideProjectError(IProject project, IFile file, String modulePath, String parameter)
-    {
-        if (file == null)
-        {
-            return ToolResult.error("File not found: " + modulePath //$NON-NLS-1$
-                + ". Pass a src/-relative module path of project '" + project.getName() //$NON-NLS-1$
-                + "', e.g. 'CommonModules/MyModule/Module.bsl'.").toJson(); //$NON-NLS-1$
-        }
-        IProject owner = file.getProject();
-        if ((owner == null || !owner.equals(project)) && FROM_MODULE_PATH.equals(parameter))
-        {
-            return ToolResult.error(FROM_MODULE_PATH_2 + modulePath + "' is a file of project '" //$NON-NLS-1$
-                + (owner == null ? "?" : owner.getName()) + "', not of '" + project.getName() //$NON-NLS-1$ //$NON-NLS-2$
-                + "'. Nothing was written. Pass a src/-relative fromModulePath of '" + project.getName() //$NON-NLS-1$
-                + "', and name another project with fromProjectName.").toJson(); //$NON-NLS-1$
-        }
-        return validateFileOwner(project, modulePath, parameter, owner);
-    }
-
-    private static String validateFileOwner(IProject project, String modulePath,
-        String parameter, IProject owner)
-    {
-        if (owner == null || !owner.equals(project))
-        {
-            return ToolResult.error(parameter + " '" + modulePath + "' is a file of project '" //$NON-NLS-1$ //$NON-NLS-2$
-                + (owner == null ? "?" : owner.getName()) + "', not of '" + project.getName() //$NON-NLS-1$ //$NON-NLS-2$
-                + "'. Nothing was changed. Pass projectName='" //$NON-NLS-1$
-                + (owner == null ? "?" : owner.getName()) //$NON-NLS-1$
-                + "' and a src/-relative modulePath.").toJson(); //$NON-NLS-1$
-        }
-        return null;
-    }
-
-    /**
      * The vendor-support refusal for writing {@code file}, as ready JSON: the module (when it
      * exists) and the object that owns it must be editable. The caller has already refused a
      * project whose metadata root cannot be read (fail closed).
@@ -722,55 +640,50 @@ public class WriteModuleSourceTool implements IMcpTool
 
     /**
      * Resolves and reads the source module of a copy and cuts the named methods out of it (#978), setting
-     * {@link WriteRequest#copy}. The source path follows the target's rules ({@code ..} and non-{@code .bsl}
-     * refused, a file of the same project); it must exist and differ from the target. The text is decoded
-     * strictly - a malformed byte would otherwise be copied as a replacement character - and the token answered
-     * as {@code fromContentHash} is taken over that very text.
+     * {@link WriteRequest#copy}. The source is addressed by fromFqn + fromModuleType in the project
+     * {@link #copySourceProject} names; it must exist and differ from the target. The text is decoded strictly - a
+     * malformed byte would otherwise be copied as a replacement character - and the token answered as
+     * {@code fromContentHash} is taken over that very text.
      *
      * @return the error JSON, or {@code null} when the copy is ready
      */
-    private static String prepareCopy(WriteRequest req, IProject project, IFile target, boolean targetExists)
-        throws Exception
+    private static String prepareCopy(Map<String, String> params, WriteRequest req, IProject project, IFile target,
+        boolean targetExists) throws Exception
     {
-        String from = req.fromModulePath;
-        String problem = BslModuleFiles.modulePathProblem(from, FROM_MODULE_PATH);
-        if (problem != null)
-        {
-            return ToolResult.error(problem).toJson();
-        }
         if (MODE_REPLACE.equals(req.mode) && targetExists)
         {
-            return ToolResult.error("fromModulePath with mode=replace creates a new module, but '" + req.modulePath //$NON-NLS-1$
-                + "' already exists. Nothing was written. Copy into it with mode=append, insertBefore or " //$NON-NLS-1$
-                + "insertAfter.").toJson(); //$NON-NLS-1$
+            return ToolResult.error("fromFqn with mode=replace creates a new module, but '" //$NON-NLS-1$
+                + req.address.describe() + "' already exists. Nothing was written. Copy into it with mode=append, " //$NON-NLS-1$
+                + "insertBefore or insertAfter.").toJson(); //$NON-NLS-1$
         }
         IProject sourceProject = copySourceProject(req.fromProjectName, project);
-        IFile source = BslModuleFiles.resolveModuleFile(sourceProject, from, FROM_MODULE_PATH);
-        String outside = outsideProjectError(sourceProject, source, from, FROM_MODULE_PATH);
-        if (outside != null)
+        ModuleAddressArguments.Outcome from =
+            ModuleAddressArguments.readCopySource(params, ProjectContext.of(sourceProject.getName()));
+        if (!from.ok())
         {
-            return outside;
+            return from.errorJson();
         }
-        return readCopySource(req, target, from, source, interceptionVeto(sourceProject, project, source, target));
+        BslModuleAddress source = from.module().address();
+        return readCopySource(req, target, source, from.module().file(),
+            interceptionVeto(sourceProject, project, source, req.address));
     }
 
     /**
      * #1400: why the copy may NOT carry an interception method, or {@code null} when it may. An interception
-     * annotation names a method of the extended module, so it keeps its meaning only in the same module (resolved
-     * project-relative paths, case ignored) of another extension of the same base configuration. A base that
-     * cannot be resolved is never assumed equal.
+     * annotation names a method of the extended module, so it keeps its meaning only in the same module (equal
+     * module addresses, case ignored) of another extension of the same base configuration. A base that cannot be
+     * resolved is never assumed equal.
      */
-    static String interceptionVeto(IProject sourceProject, IProject targetProject, IFile source, IFile target)
+    static String interceptionVeto(IProject sourceProject, IProject targetProject, BslModuleAddress source,
+        BslModuleAddress target)
     {
         if (sourceProject.equals(targetProject))
         {
             return "the copy stays in one project"; //$NON-NLS-1$
         }
-        String sourcePath = source.getProjectRelativePath().toString();
-        String targetPath = target.getProjectRelativePath().toString();
-        if (!sourcePath.equalsIgnoreCase(targetPath))
+        if (!source.describe().equalsIgnoreCase(target.describe()))
         {
-            return "'" + targetPath + "' is another module than '" + sourcePath + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return "'" + target.describe() + "' is another module than '" + source.describe() + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         for (IProject project : List.of(targetProject, sourceProject))
         {
@@ -795,7 +708,7 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
-     * The project a copy reads {@code fromModulePath} from: the open project {@code fromProjectName} names
+     * The project a copy reads {@code fromFqn} from: the open project {@code fromProjectName} names
      * (#1400), else the target's own. The one place that answers where a copy's source lives.
      *
      * @throws IllegalArgumentException the refusal of a missing or closed {@code fromProjectName}
@@ -819,17 +732,13 @@ public class WriteModuleSourceTool implements IMcpTool
         return source.project();
     }
 
-    private static String readCopySource(WriteRequest req, IFile target, String from, IFile source,
+    private static String readCopySource(WriteRequest req, IFile target, BslModuleAddress from, IFile source,
         String interceptionVeto) throws Exception
     {
-        if (!source.exists())
-        {
-            return ToolResult.error("fromModulePath not found: src/" + from + ". Nothing was written.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        String sourcePath = BslModuleFiles.sourceRelativePath(source);
+        String sourceLabel = from.describe();
         if (source.equals(target) || source.getFullPath().equals(target.getFullPath()))
         {
-            return ToolResult.error(FROM_MODULE_PATH_2 + sourcePath + "' is the target module itself. " //$NON-NLS-1$
+            return ToolResult.error("Copy source '" + sourceLabel + "' is the target module itself. " //$NON-NLS-1$ //$NON-NLS-2$
                 + "Copy between two different modules.").toJson(); //$NON-NLS-1$
         }
         String text;
@@ -839,16 +748,17 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         catch (java.nio.charset.CharacterCodingException e)
         {
-            return ToolResult.error(FROM_MODULE_PATH_2 + sourcePath + "' is not valid text in its encoding, so " //$NON-NLS-1$
+            return ToolResult.error("Copy source '" + sourceLabel + "' is not valid text in its encoding, so " //$NON-NLS-1$ //$NON-NLS-2$
                 + "its methods cannot be copied byte for byte. Nothing was written.").toJson(); //$NON-NLS-1$
         }
         BslMethodTransfer.Result extracted =
-            BslMethodTransfer.extract(splitSourceLines(text), req.methodNames, sourcePath, interceptionVeto);
+            BslMethodTransfer.extract(splitSourceLines(text), req.methodNames, sourceLabel, interceptionVeto);
         if (extracted.failed())
         {
             return ToolResult.error(extracted.error).toJson();
         }
-        req.copy = new Copy(extracted.lines, extracted.methods, sourcePath, ContentHash.of(text), req.fromProjectName);
+        req.copy = new Copy(extracted.lines, extracted.methods, ModuleAddressAnswer.of(from), ContentHash.of(text),
+            req.fromProjectName);
         return null;
     }
 
@@ -857,21 +767,19 @@ public class WriteModuleSourceTool implements IMcpTool
      * holder so the write helpers take a single seam instead of a long parameter list
      * (avoids the &gt;7-parameter smell on {@link #computeNewLines}). {@code mode} is
      * defaulted to {@link #MODE_SEARCH_REPLACE} at construction exactly as the inline flow
-     * did; {@code modulePath} is mutable because {@link #resolveModuleTarget} may resolve it
-     * from {@code objectName}.
+     * did; {@code address} and {@code modulePath} are set once the module is resolved.
      */
     private static final class WriteRequest
     {
         final String projectName;
+        /** The resolved module, set by {@link #executeObserved}. */
+        BslModuleAddress address;
+        /** The resolved module file relative to {@code src/}, for the platform seams; never answered. */
         String modulePath;
-        final String objectName;
-        final String moduleType;
         String source;
         final String oldSource;
         final String mode;
         final String methodName;
-        final String formName;
-        final String commandName;
         final boolean skipSyntaxCheck;
         final String syntaxErrors;
         final boolean normalizeInvalidCharacters;
@@ -891,27 +799,23 @@ public class WriteModuleSourceTool implements IMcpTool
         boolean rejectFromPreferences;
         /** Bounds the wait for the module's rule and admits the write (#1341); set by {@link #executeObserved}. */
         WriteStartGate startGate;
-        /** The module the methods are copied from, or {@code null} (#978). */
-        final String fromModulePath;
-        /** The project of {@link #fromModulePath} when it is not {@link #projectName}, or {@code null} (#1400). */
+        /** Whether fromFqn or fromModuleType was sent: the methods are copied from another module (#978). */
+        final boolean copyRequested;
+        /** The project of the copy source when it is not {@link #projectName}, or {@code null} (#1400). */
         final String fromProjectName;
         /** The names sent in {@code methodNames}, trimmed (blank entries kept, to be refused), or {@code null}. */
         final List<String> methodNames;
-        /** The copy (fromModulePath) of a validated request: the methods' lines, declared names and source token. */
+        /** The copy (fromFqn) of a validated request: the methods' lines, declared names and source token. */
         Copy copy;
 
         private WriteRequest(Map<String, String> params)
         {
             this.projectName = JsonUtils.extractStringArgument(params, PROJECT_NAME);
-            this.modulePath = JsonUtils.extractStringArgument(params, MODULE_PATH);
-            String from = JsonUtils.extractStringArgument(params, FROM_MODULE_PATH);
-            this.fromModulePath = from == null || from.isEmpty() ? null : from;
+            this.copyRequested = isSent(params, McpKeys.FROM_FQN) || isSent(params, McpKeys.FROM_MODULE_TYPE);
             String fromProject = JsonUtils.extractStringArgument(params, FROM_PROJECT_NAME);
             // An explicitly blank one is kept, so it is refused rather than read as "the same project".
             this.fromProjectName = fromProject;
             this.methodNames = trimmed(JsonArrayArguments.extractArrayArgument(params, METHOD_NAMES));
-            this.objectName = JsonUtils.extractStringArgument(params, "objectName"); //$NON-NLS-1$
-            this.moduleType = JsonUtils.extractStringArgument(params, "moduleType"); //$NON-NLS-1$
             // Kept RAW here (NOT \r\n-normalized) so validateWriteArguments measures the
             // exact same length the inline flow did; the \r\n->\n normalization happens in
             // writeModule, just like the original try block did, before any content compute.
@@ -919,11 +823,9 @@ public class WriteModuleSourceTool implements IMcpTool
             this.oldSource = JsonUtils.extractStringArgument(params, "oldSource"); //$NON-NLS-1$
             String rawMode = JsonUtils.extractStringArgument(params, "mode"); //$NON-NLS-1$
             // A copy appends by default: its methods are not a fragment to search for.
-            String defaultMode = this.fromModulePath != null ? MODE_APPEND : MODE_SEARCH_REPLACE;
+            String defaultMode = this.copyRequested ? MODE_APPEND : MODE_SEARCH_REPLACE;
             this.mode = (rawMode == null || rawMode.isEmpty()) ? defaultMode : rawMode;
             this.methodName = JsonUtils.extractStringArgument(params, "methodName"); //$NON-NLS-1$
-            this.formName = JsonUtils.extractStringArgument(params, "formName"); //$NON-NLS-1$
-            this.commandName = JsonUtils.extractStringArgument(params, "commandName"); //$NON-NLS-1$
             this.skipSyntaxCheck = JsonUtils.extractBooleanArgument(params, "skipSyntaxCheck", false); //$NON-NLS-1$
             this.syntaxErrors = JsonUtils.extractStringArgument(params, SYNTAX_ERRORS);
             this.normalizeInvalidCharacters =
@@ -938,6 +840,12 @@ public class WriteModuleSourceTool implements IMcpTool
         static WriteRequest from(Map<String, String> params)
         {
             return new WriteRequest(params);
+        }
+
+        private static boolean isSent(Map<String, String> params, String key)
+        {
+            String value = JsonUtils.extractStringArgument(params, key);
+            return value != null && !value.isEmpty();
         }
 
         private static List<String> trimmed(List<String> raw)
@@ -956,7 +864,7 @@ public class WriteModuleSourceTool implements IMcpTool
 
         boolean isCopy()
         {
-            return fromModulePath != null;
+            return copyRequested;
         }
 
         boolean isDelete()
@@ -976,8 +884,8 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
-     * What a copy (fromModulePath) takes from its source module (#978): the lines of the named methods, their
-     * names as declared, the source's resolved path and the {@code contentHash} of the very text the lines were
+     * What a copy (fromFqn) takes from its source module (#978): the lines of the named methods, their
+     * names as declared, the source's address and the {@code contentHash} of the very text the lines were
      * cut from - the token a later {@code mode=deleteMethods} on the source carries as {@code expectedHash}, so
      * it deletes exactly what was copied.
      */
@@ -985,17 +893,17 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         final List<String> lines;
         final List<String> methods;
-        final String fromModulePath;
+        final ModuleAddressAnswer from;
         final String fromContentHash;
         /** The source's project when it is not the target's, or {@code null} (#1400). */
         final String fromProjectName;
 
-        Copy(List<String> lines, List<String> methods, String fromModulePath, String fromContentHash,
+        Copy(List<String> lines, List<String> methods, ModuleAddressAnswer from, String fromContentHash,
             String fromProjectName)
         {
             this.lines = lines;
             this.methods = methods;
-            this.fromModulePath = fromModulePath;
+            this.from = from;
             this.fromContentHash = fromContentHash;
             this.fromProjectName = fromProjectName;
         }
@@ -1464,8 +1372,8 @@ public class WriteModuleSourceTool implements IMcpTool
                 why = "EDT's validation of the module was not confirmed finished"; //$NON-NLS-1$
                 break;
             }
-            return level + " was not applied: " + why + ". The write was KEPT. Check get_project_errors " //$NON-NLS-1$ //$NON-NLS-2$
-                + "modulePaths=[\"" + modulePath + "\"] and fix or revert it yourself."; //$NON-NLS-1$ //$NON-NLS-2$
+            return level + " was not applied: " + why + ". The write was KEPT. Check " //$NON-NLS-1$ //$NON-NLS-2$
+                + ModuleMarkers.recheckCall(modulePath) + " and fix or revert it yourself."; //$NON-NLS-1$
         }
     }
 
@@ -1534,9 +1442,9 @@ public class WriteModuleSourceTool implements IMcpTool
                 .put("rollbackReason", ModuleRollback.Reason.FAILED.wire()); //$NON-NLS-1$
             break;
         }
-        return result.put(PROJECT_NAME, projectName)
-            .put(MODULE_PATH, modulePath)
-            .put("mode", mode) //$NON-NLS-1$
+        result.put(PROJECT_NAME, projectName);
+        ModuleAddressAnswer.ofSourcePath(modulePath).toMap().forEach(result::put);
+        return result.put("mode", mode) //$NON-NLS-1$
             .put(REJECT_ON_NEW_MARKERS, setting.level.wire())
             .put(REJECT_SOURCE, setting.fromPreferences ? "preferences" : "parameter") //$NON-NLS-1$ //$NON-NLS-2$
             .put("newMarkerCount", report.newMarkerCount()) //$NON-NLS-1$
@@ -1754,7 +1662,7 @@ public class WriteModuleSourceTool implements IMcpTool
         EmptyModuleRemoval.validateSource(file, req.expectedHash);
         ConsentPreview preview = new ConsentPreview("Delete blank BSL module", //$NON-NLS-1$
             "Remove this empty module file; the metadata object and its other modules are kept.", //$NON-NLS-1$
-            1, List.of(req.modulePath));
+            1, List.of(req.address.describe()));
         var decision = DestructiveConsentGate.getInstance().requireConsent(NAME, preview);
         if (decision != DestructiveConsentGate.ConsentDecision.ALLOW)
         {
@@ -1782,7 +1690,7 @@ public class WriteModuleSourceTool implements IMcpTool
         return FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
             .put(PROJECT_NAME, req.projectName)
-            .put(MODULE_PATH, req.modulePath)
+            .putModule(ModuleAddressAnswer.of(req.address))
             .put("mode", MODE_DELETE_MODULE) //$NON-NLS-1$
             .put(STATUS, "success") //$NON-NLS-1$
             .put("deletedFile", true) //$NON-NLS-1$
@@ -2050,7 +1958,7 @@ public class WriteModuleSourceTool implements IMcpTool
         MethodFacts facts = null;
         if (req.copy != null)
         {
-            facts = MethodFacts.copied(req.copy.methods, req.copy.fromModulePath, req.copy.fromContentHash)
+            facts = MethodFacts.copied(req.copy.methods, req.copy.from, req.copy.fromContentHash)
                 .from(req.copy.fromProjectName);
         }
         else if (req.isDelete())
@@ -2069,14 +1977,15 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
-     * What a copy ({@code copiedMethods}, {@code fromModulePath}, {@code fromContentHash}) or a deletion
+     * What a copy ({@code copiedMethods}, {@code fromFqn}, {@code fromContentHash}) or a deletion
      * ({@code deletedMethods} and the calls left behind) reports in the success frontmatter (#978), and the
      * repeated-method-name warning of the write (#987).
      */
     static final class MethodFacts
     {
         final List<String> copiedMethods;
-        final String fromModulePath;
+        /** The copy source's address, or {@code null}. */
+        final ModuleAddressAnswer from;
         final String fromContentHash;
         final List<String> deletedMethods;
         final List<String> stillCalled;
@@ -2087,12 +1996,12 @@ public class WriteModuleSourceTool implements IMcpTool
         /** A copy's source project when it is not the target's (#1400), or {@code null}. */
         String fromProjectName;
 
-        private MethodFacts(List<String> copiedMethods, String fromModulePath, String fromContentHash,
+        private MethodFacts(List<String> copiedMethods, ModuleAddressAnswer from, String fromContentHash,
             List<String> deletedMethods, List<String> stillCalled, String duplicateWarning,
             BslWholeWordReplace.Result replaceAll)
         {
             this.copiedMethods = copiedMethods;
-            this.fromModulePath = fromModulePath;
+            this.from = from;
             this.fromContentHash = fromContentHash;
             this.deletedMethods = deletedMethods;
             this.stillCalled = stillCalled;
@@ -2100,9 +2009,9 @@ public class WriteModuleSourceTool implements IMcpTool
             this.replaceAll = replaceAll;
         }
 
-        static MethodFacts copied(List<String> methods, String fromModulePath, String fromContentHash)
+        static MethodFacts copied(List<String> methods, ModuleAddressAnswer from, String fromContentHash)
         {
-            return new MethodFacts(methods, fromModulePath, fromContentHash, null, List.of(), null, null);
+            return new MethodFacts(methods, from, fromContentHash, null, List.of(), null, null);
         }
 
         static MethodFacts deleted(List<String> methods, List<String> stillCalled)
@@ -2126,7 +2035,7 @@ public class WriteModuleSourceTool implements IMcpTool
         /** These facts plus the repeated-method-name warning of the write (#987). */
         MethodFacts withDuplicateWarning(String warning)
         {
-            return new MethodFacts(copiedMethods, fromModulePath, fromContentHash, deletedMethods, stillCalled,
+            return new MethodFacts(copiedMethods, from, fromContentHash, deletedMethods, stillCalled,
                 warning, replaceAll).from(fromProjectName);
         }
 
@@ -2298,13 +2207,13 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         if (req.fromProjectName != null && req.fromProjectName.isBlank())
         {
-            return ToolResult.error("fromProjectName is empty: name the open project to read fromModulePath from, or " //$NON-NLS-1$
+            return ToolResult.error("fromProjectName is empty: name the open project to read fromFqn from, or " //$NON-NLS-1$
                 + "leave it out to read from projectName. Nothing was written.").toJson(); //$NON-NLS-1$
         }
         if (req.fromProjectName != null && !req.isCopy())
         {
-            return ToolResult.error("fromProjectName names the project fromModulePath is read from; pass it with " //$NON-NLS-1$
-                + "fromModulePath and methodNames, or drop it. Nothing was written.").toJson(); //$NON-NLS-1$
+            return ToolResult.error("fromProjectName names the project fromFqn is read from; pass it with " //$NON-NLS-1$
+                + "fromFqn and methodNames, or drop it. Nothing was written.").toJson(); //$NON-NLS-1$
         }
         if (req.isDeleteModule())
         {
@@ -2317,7 +2226,7 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         if (req.source == null && !req.isCopy() && !req.isDelete())
         {
-            return ToolResult.error("source is required (or fromModulePath + methodNames to copy methods, " //$NON-NLS-1$
+            return ToolResult.error("source is required (or fromFqn + methodNames to copy methods, " //$NON-NLS-1$
                 + "or mode=deleteMethods + methodNames to delete them)").toJson(); //$NON-NLS-1$
         }
         if (req.source != null && req.source.length() > MAX_SOURCE_LENGTH)
@@ -2379,8 +2288,8 @@ public class WriteModuleSourceTool implements IMcpTool
                 + "read_module_source and pass its contentHash.").toJson(); //$NON-NLS-1$
         }
         if (req.source != null || req.oldSource != null || req.methodName != null || req.methodNames != null
-            || req.fromModulePath != null || req.expectedSource != null || req.overwrite || req.skipSyntaxCheck
-            || !req.normalizeInvalidCharacters || req.formName != null || req.commandName != null)
+            || req.isCopy() || req.expectedSource != null || req.overwrite || req.skipSyntaxCheck
+            || !req.normalizeInvalidCharacters)
         {
             return ToolResult.error("mode=deleteModule takes a module address and expectedHash only; " //$NON-NLS-1$
                 + "it cannot force-delete a nonblank module.").toJson(); //$NON-NLS-1$
@@ -2389,7 +2298,7 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
-     * The argument rules of a copy ({@code fromModulePath}) and of {@code mode=deleteMethods} (#978): each takes
+     * The argument rules of a copy ({@code fromFqn}) and of {@code mode=deleteMethods} (#978): each takes
      * {@code methodNames} and no {@code source}; a copy runs only in a mode that adds methods; and
      * {@code methodNames} means nothing to any other call, so it is refused there rather than ignored.
      *
@@ -2400,7 +2309,7 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         if (req.isCopy() && req.source != null)
         {
-            return "source and fromModulePath are alternatives: pass exactly one way to supply the methods."; //$NON-NLS-1$
+            return "source and fromFqn are alternatives: pass exactly one way to supply the methods."; //$NON-NLS-1$
         }
         if (req.isDelete() && req.source != null)
         {
@@ -2414,13 +2323,13 @@ public class WriteModuleSourceTool implements IMcpTool
         if (req.isCopy() && !MODE_APPEND.equals(req.mode) && !MODE_INSERT_BEFORE.equals(req.mode)
             && !MODE_INSERT_AFTER.equals(req.mode) && !MODE_REPLACE.equals(req.mode))
         {
-            return "fromModulePath supports mode append (the default), insertBefore, insertAfter, or replace of " //$NON-NLS-1$
+            return "fromFqn supports mode append (the default), insertBefore, insertAfter, or replace of " //$NON-NLS-1$
                 + "a module that does not exist yet; got '" + req.mode + "'."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (!req.isCopy() && !req.isDelete())
         {
             return req.methodNames == null ? null
-                : "methodNames applies only with fromModulePath (to copy methods) or mode=deleteMethods; mode=" //$NON-NLS-1$
+                : "methodNames applies only with fromFqn (to copy methods) or mode=deleteMethods; mode=" //$NON-NLS-1$
                     + req.mode + " takes source."; //$NON-NLS-1$
         }
         return BslMethodTransfer.validateNames(req.methodNames);
@@ -2429,7 +2338,7 @@ public class WriteModuleSourceTool implements IMcpTool
     /**
      * The argument rules of {@code mode=replaceAll} (#996): it takes {@code oldSource} and {@code source} (an empty
      * {@code source} deletes the occurrences) and none of the arguments that address a method or guard a whole-file
-     * replace - they would be silently ignored otherwise. {@code methodNames} and {@code fromModulePath} are refused
+     * replace - they would be silently ignored otherwise. {@code methodNames} and {@code fromFqn} are refused
      * by {@link #validateMethodsArguments} already.
      *
      * @param req the parsed request
@@ -2471,81 +2380,6 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         return MODE_REPLACE_METHOD.equals(mode) || MODE_INSERT_BEFORE.equals(mode)
             || MODE_INSERT_AFTER.equals(mode);
-    }
-
-    /**
-     * Resolved module target produced by {@link #resolveModuleTarget}: either a ready
-     * {@link ToolResult#error} JSON payload in {@link #error} (the caller returns it
-     * verbatim) or the validated {@code src/}-relative {@link #modulePath}.
-     */
-    private static final class ModuleTargetResult
-    {
-        final String error;
-        final String modulePath;
-
-        private ModuleTargetResult(String error, String modulePath)
-        {
-            this.error = error;
-            this.modulePath = modulePath;
-        }
-    }
-
-    /**
-     * Resolves the module target (read-only — no file is written). modulePath and
-     * objectName form an exclusive OR (a flat Map schema cannot express XOR, so it is
-     * enforced here): exactly one must be given. moduleType is a decorator on the
-     * objectName path only — it is meaningless with an explicit modulePath, so it is
-     * flagged instead of being silently ignored. formName/commandName are validated
-     * deeper in {@link #resolveModulePath} (they depend on the resolved moduleType).
-     * The resolved path is then validated against path traversal and a {@code .bsl}
-     * extension, mirroring the inline checks exactly.
-     *
-     * @return a {@link ModuleTargetResult} whose {@link ModuleTargetResult#error} is
-     *         non-{@code null} when the caller must return that JSON payload, otherwise
-     *         the validated module path
-     */
-    private ModuleTargetResult resolveModuleTarget(String modulePath, String objectName,
-        String moduleType, String formName, String commandName)
-    {
-        boolean hasModulePath = modulePath != null && !modulePath.isEmpty();
-        boolean hasObjectName = objectName != null && !objectName.isEmpty();
-        boolean hasModuleType = moduleType != null && !moduleType.isEmpty();
-
-        if (hasModulePath && hasObjectName)
-        {
-            return new ModuleTargetResult(ToolResult.error("modulePath and objectName are mutually exclusive; " + //$NON-NLS-1$
-                "pass only one (modulePath for a direct path, or objectName to resolve it)").toJson(), null); //$NON-NLS-1$
-        }
-        if (!hasModulePath && !hasObjectName)
-        {
-            return new ModuleTargetResult(
-                ToolResult.error("either modulePath or objectName is required").toJson(), null); //$NON-NLS-1$
-        }
-        if (hasModulePath && hasModuleType)
-        {
-            return new ModuleTargetResult(ToolResult.error("moduleType applies only with objectName; " + //$NON-NLS-1$
-                "it is meaningless with an explicit modulePath, so drop one of them").toJson(), null); //$NON-NLS-1$
-        }
-
-        if (!hasModulePath)
-        {
-            String resolved = resolveModulePath(objectName, moduleType, formName, commandName);
-            if (isErrorJson(resolved))
-            {
-                // resolveModulePath signals failure by returning a ready
-                // ToolResult.error(...).toJson() payload; surface it as-is.
-                return new ModuleTargetResult(resolved, null);
-            }
-            modulePath = resolved;
-        }
-
-        String problem = BslModuleFiles.modulePathProblem(modulePath, MODULE_PATH);
-        if (problem != null)
-        {
-            return new ModuleTargetResult(ToolResult.error(problem).toJson(), null);
-        }
-
-        return new ModuleTargetResult(null, modulePath);
     }
 
     /**
@@ -3201,7 +3035,7 @@ public class WriteModuleSourceTool implements IMcpTool
         FrontMatter fm = FrontMatter.create()
             .put("tool", NAME) //$NON-NLS-1$
             .put(PROJECT_NAME, projectName)
-            .put(MODULE_PATH, modulePath)
+            .putModule(ModuleAddressAnswer.ofSourcePath(modulePath))
             .put("mode", mode) //$NON-NLS-1$
             .put(STATUS, "success") //$NON-NLS-1$
             .put("linesAfter", newLines.size()) //$NON-NLS-1$
@@ -3224,7 +3058,8 @@ public class WriteModuleSourceTool implements IMcpTool
         if (facts != null && facts.copiedMethods != null)
         {
             fm.putList("copiedMethods", facts.copiedMethods) //$NON-NLS-1$
-                .put(FROM_MODULE_PATH, facts.fromModulePath);
+                .put(McpKeys.FROM_FQN, facts.from.fqn())
+                .put(McpKeys.FROM_MODULE_TYPE, facts.from.moduleType());
             if (facts.fromProjectName != null)
             {
                 fm.put(FROM_PROJECT_NAME, facts.fromProjectName);
@@ -3320,8 +3155,9 @@ public class WriteModuleSourceTool implements IMcpTool
             : "File written successfully\n\n" + note; //$NON-NLS-1$
         if (facts != null && facts.copiedMethods != null)
         {
-            body += "\n\nTo finish a move, call mode=deleteMethods on fromModulePath" //$NON-NLS-1$
-                + (facts.fromProjectName == null ? "" : " of projectName=" + facts.fromProjectName) //$NON-NLS-1$ //$NON-NLS-2$
+            body += "\n\nTo finish a move, call mode=deleteMethods with fqn=" + facts.from.fqn() //$NON-NLS-1$
+                + " moduleType=" + facts.from.moduleType() //$NON-NLS-1$
+                + (facts.fromProjectName == null ? "" : " and projectName=" + facts.fromProjectName) //$NON-NLS-1$ //$NON-NLS-2$
                 + " with the same methodNames and expectedHash=" + facts.fromContentHash + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         // awaitMarkers=false keeps the body of a write without markers: the frontmatter flag alone says it.
@@ -3483,7 +3319,7 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return ToolResult.error("expectedHash was provided but this module does not exist yet, " + //$NON-NLS-1$
                 "so there is nothing to match. To CREATE a new module omit expectedHash; otherwise the " + //$NON-NLS-1$
-                "path is wrong or the module was deleted — re-check with read_module_source.").toJson(); //$NON-NLS-1$
+                "address is wrong or the module was deleted — re-check with read_module_source.").toJson(); //$NON-NLS-1$
         }
         if (!ContentHash.matches(currentContent, expectedHash))
         {
@@ -3493,17 +3329,6 @@ public class WriteModuleSourceTool implements IMcpTool
                 "up-to-date contentHash.").toJson(); //$NON-NLS-1$
         }
         return null;
-    }
-
-    /**
-     * Returns {@code true} when the given resolver result is a structured error
-     * payload (a {@link ToolResult#error} JSON object) rather than a resolved
-     * module path. A resolved path is a plain {@code src/}-relative string, so it
-     * can never begin with the JSON object opener.
-     */
-    private static boolean isErrorJson(String resolverResult)
-    {
-        return resolverResult.startsWith("{"); //$NON-NLS-1$
     }
 
     /**
@@ -3522,176 +3347,9 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return null;
         }
-        return ToolResult.error("Form not found: there is no Form.form beside src/" //$NON-NLS-1$
-            + BslModuleFiles.sourceRelativePath(file) + ". Create the form first with create_metadata; " //$NON-NLS-1$
+        return ToolResult.error("Form not found: the form of module '" + ModuleAddressAnswer.ofFile(file).label() //$NON-NLS-1$
+            + "' does not exist. Create the form first with create_metadata; " //$NON-NLS-1$
             + "nothing was written.").toJson(); //$NON-NLS-1$
-    }
-
-    /**
-     * The module path of a form of an external data source Table / Cube / DimensionTable, relative to
-     * {@code src/}, or a ready error payload (see {@link #isErrorJson}). By objectName only
-     * moduleType=FormModule is supported for such an owner yet; any other module of it is written by
-     * modulePath.
-     */
-    static String resolveNestedFormModulePath(String objectName, String moduleType, String formName)
-    {
-        if (!FORM_MODULE.equals(moduleType))
-        {
-            return ToolResult.error("objectName '" + objectName + "' is a table, cube or dimension table of an " //$NON-NLS-1$ //$NON-NLS-2$
-                + "external data source: by objectName only moduleType=FormModule (with formName) is " //$NON-NLS-1$
-                + "supported for it yet. For another module, pass its modulePath (list_modules lists them); " //$NON-NLS-1$
-                + "nothing was written.").toJson(); //$NON-NLS-1$
-        }
-        if (formName == null || formName.isEmpty())
-        {
-            return ToolResult.error("formName is required when moduleType=FormModule").toJson(); //$NON-NLS-1$
-        }
-        String path = MetadataPathResolver.resolveFormModulePath(objectName + ".Form." + formName); //$NON-NLS-1$
-        if (path == null || !path.startsWith("src/")) //$NON-NLS-1$
-        {
-            return ToolResult.error("cannot resolve the form module of '" + objectName + "' form '" //$NON-NLS-1$ //$NON-NLS-2$
-                + formName + "'. Use list_modules and pass an existing modulePath.").toJson(); //$NON-NLS-1$
-        }
-        return path.substring(4);
-    }
-
-    /**
-     * Resolves objectName + moduleType to a module file path relative to src/.
-     * On success returns the plain path; on failure returns a ready
-     * {@link ToolResult#error} JSON payload (detected by {@link #isErrorJson})
-     * so the error reaches the client through the structured error contract
-     * rather than a bare "Error:" string.
-     */
-    private String resolveModulePath(String objectName, String moduleType,
-        String formName, String commandName)
-    {
-        // objectName is the owner of a form of an external data source Table / Cube / DimensionTable
-        // (ExternalDataSource.E.Table.T, ...Cube.C, ...Cube.C.DimensionTable.DT): only FormModule is supported
-        // by objectName yet.
-        if (FormAddress.isNestedForm(objectName + ".Form.F")) //$NON-NLS-1$
-        {
-            return resolveNestedFormModulePath(objectName, moduleType, formName);
-        }
-
-        // Parse objectName: "Document.MyDoc" -> typePart="Document", namePart="MyDoc"
-        int dotIndex = objectName.indexOf('.'); //$NON-NLS-1$
-        if (dotIndex <= 0 || dotIndex >= objectName.length() - 1)
-        {
-            return ToolResult.error("objectName must be in format 'Type.Name' " + //$NON-NLS-1$
-                "(e.g. 'Document.MyDoc', 'CommonModule.MyModule')").toJson(); //$NON-NLS-1$
-        }
-
-        String typePart = objectName.substring(0, dotIndex);
-        String namePart = objectName.substring(dotIndex + 1);
-
-        // Resolve type to English singular
-        String englishType = MetadataTypeUtils.toEnglishSingular(typePart);
-        if (englishType == null)
-        {
-            return ToolResult.error("unknown metadata type: " + typePart).toJson(); //$NON-NLS-1$
-        }
-
-        // Get directory name
-        String dirName = MetadataTypeUtils.getDirectoryName(typePart);
-        if (dirName == null)
-        {
-            return ToolResult.error("metadata type '" + typePart + "' has no source directory").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-
-        // Determine default moduleType based on metadata type
-        moduleType = resolveDefaultModuleType(moduleType, englishType);
-
-        EClass ownerClass = (EClass)MdClassPackage.eINSTANCE.getEClassifier(englishType);
-        List<BslModuleAddress.Kind> kinds = BslModuleAddress.kindsOf(ownerClass);
-        boolean supported = switch (moduleType)
-        {
-            case FORM_MODULE -> COMMON_FORM.equals(englishType)
-                || ownerClass.getEStructuralFeature("forms") instanceof EReference; //$NON-NLS-1$
-            case MODULE_TYPE_COMMAND_MODULE -> COMMON_COMMAND.equals(englishType)
-                || ownerClass.getEStructuralFeature("commands") instanceof EReference; //$NON-NLS-1$
-            case MODULE_TYPE_MODULE, MODULE_TYPE_OBJECT_MODULE, MANAGER_MODULE, RECORD_SET_MODULE ->
-                kinds.contains(BslModuleAddress.Kind.ofStem(moduleType));
-            default -> true;
-        };
-        if (!supported)
-        {
-            return ToolResult.error("metadata type '" + typePart + "' has no " + moduleType //$NON-NLS-1$ //$NON-NLS-2$
-                + ". Use list_modules and pass an existing modulePath.").toJson(); //$NON-NLS-1$
-        }
-
-        // Build path based on moduleType
-        switch (moduleType)
-        {
-            case MODULE_TYPE_MODULE, MODULE_TYPE_OBJECT_MODULE, MANAGER_MODULE, RECORD_SET_MODULE:
-                return BslModuleAddress.sourcePathOf(List.of(typePart, namePart),
-                    BslModuleAddress.Kind.ofStem(moduleType));
-
-            case FORM_MODULE:
-                // CommonForms don't need formName — path is always Module.bsl
-                if (COMMON_FORM.equals(englishType))
-                {
-                    return BslModuleAddress.sourcePathOf(List.of(typePart, namePart), BslModuleAddress.Kind.MODULE);
-                }
-                if (formName == null || formName.isEmpty())
-                {
-                    return ToolResult.error("formName is required when moduleType=FormModule").toJson(); //$NON-NLS-1$
-                }
-                return BslModuleAddress.sourcePathOf(List.of(typePart, namePart, FORM_KIND, formName),
-                    BslModuleAddress.Kind.MODULE);
-
-            case MODULE_TYPE_COMMAND_MODULE:
-                // CommonCommands don't need commandName — path is always CommandModule.bsl
-                if (COMMON_COMMAND.equals(englishType))
-                {
-                    return BslModuleAddress.sourcePathOf(List.of(typePart, namePart),
-                        BslModuleAddress.Kind.COMMAND_MODULE);
-                }
-                if (commandName == null || commandName.isEmpty())
-                {
-                    return ToolResult.error("commandName is required when moduleType=CommandModule").toJson(); //$NON-NLS-1$
-                }
-                return BslModuleAddress.sourcePathOf(List.of(typePart, namePart, COMMAND_KIND, commandName),
-                    BslModuleAddress.Kind.COMMAND_MODULE);
-
-            default:
-                return ToolResult.error("unknown moduleType: " + moduleType + //$NON-NLS-1$
-                    ". Allowed: ObjectModule, ManagerModule, FormModule, " + //$NON-NLS-1$
-                    "CommandModule, RecordSetModule, Module").toJson(); //$NON-NLS-1$
-        }
-    }
-
-    /**
-     * Returns the supplied {@code moduleType} unchanged when it is non-empty,
-     * otherwise derives the default module type from the English metadata type:
-     * {@code Module} for module-bearing singletons (CommonModule, CommonForm,
-     * WebService, HTTPService, Bot, IntegrationService, WebSocketClient), {@code CommandModule} for CommonCommand, and
-     * {@code ObjectModule} for everything else.
-     *
-     * @param moduleType the requested module type (may be {@code null} or empty)
-     * @param englishType the resolved English singular metadata type
-     * @return the explicit module type, or the derived default when none was given
-     */
-    private static String resolveDefaultModuleType(String moduleType, String englishType)
-    {
-        if (moduleType != null && !moduleType.isEmpty())
-        {
-            return moduleType;
-        }
-        return defaultModuleForType(englishType);
-    }
-
-    private static String defaultModuleForType(String englishType)
-    {
-        EClassifier ownerClass = MdClassPackage.eINSTANCE.getEClassifier(englishType);
-        List<BslModuleAddress.Kind> kinds =
-            BslModuleAddress.kindsOf(ownerClass instanceof EClass eClass ? eClass : null);
-        // A type whose one module is a Module or a CommandModule needs no moduleType; the rest default to ObjectModule.
-        if (kinds.size() == 1 && (kinds.get(0) == BslModuleAddress.Kind.MODULE
-            || kinds.get(0) == BslModuleAddress.Kind.COMMAND_MODULE))
-        {
-            return kinds.get(0).token();
-        }
-        return MODULE_TYPE_OBJECT_MODULE;
     }
 
     /**

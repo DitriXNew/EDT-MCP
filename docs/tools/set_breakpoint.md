@@ -7,7 +7,7 @@ Pause BSL execution at a selected source line during debugging, optionally only 
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name |
 | fqn | yes | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
-| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
+| moduleType | — | string | One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module. |
 | lineNumber | yes | integer | 1-based line number (required) |
 | condition | — | string | BSL boolean expression evaluated at the line; omit or pass an empty string to clear it |
 | hitCount | — | integer | Positive hit count; omit or pass 0 to clear it. EDT transmits hit counts only to 1C:Enterprise 8.3.24 or newer |

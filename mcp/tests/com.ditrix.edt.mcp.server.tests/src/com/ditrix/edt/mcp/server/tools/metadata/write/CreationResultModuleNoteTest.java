@@ -18,8 +18,8 @@ public class CreationResultModuleNoteTest
     @Test
     public void aNewCommonModuleNamesItsModuleAndTheWriteThatCreatesIt()
     {
-        assertEquals(". Its module has no source file yet: create CommonModules/Helpers/Module.bsl with " //$NON-NLS-1$
-            + "write_module_source mode=replace", //$NON-NLS-1$
+        assertEquals(". Its module has no source file yet: create it with write_module_source " //$NON-NLS-1$
+            + "fqn=CommonModule.Helpers mode=replace", //$NON-NLS-1$
             CreationResult.moduleNote(MdClassPackage.Literals.COMMON_MODULE, "Helpers")); //$NON-NLS-1$
     }
 

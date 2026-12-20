@@ -16,7 +16,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import org.eclipse.core.resources.IFile;
-import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.common.util.URI;
@@ -34,13 +33,13 @@ import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.model.Pragma;
 import com._1c.g5.v8.dt.bsl.model.RegionPreprocessor;
-import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
@@ -51,6 +50,8 @@ import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.BslDuplicateMethods;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
@@ -81,11 +82,9 @@ public class GetModuleStructureTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return ModuleAddressSchema.addModule(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
-                "EDT project name (required)", true) //$NON-NLS-1$
-            .stringProperty(McpKeys.MODULE_PATH,
-                "Path from src/ folder, e.g. 'CommonModules/MyModule/Module.bsl' (required)", true) //$NON-NLS-1$
+                "EDT project name (required)", true), true) //$NON-NLS-1$
             .booleanProperty("includeVariables", //$NON-NLS-1$
                 "Include module-level variable declarations. Default: false") //$NON-NLS-1$
             .booleanProperty("includeComments", //$NON-NLS-1$
@@ -106,42 +105,38 @@ public class GetModuleStructureTool implements IMcpTool
     @Override
     public String getResultFileName(Map<String, String> params)
     {
-        String modulePath = JsonUtils.extractStringArgument(params, McpKeys.MODULE_PATH);
-        if (modulePath != null && !modulePath.isEmpty())
-        {
-            String safeName = modulePath.replace("/", "-").replace("\\", "-").toLowerCase(Locale.ROOT); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            return "structure-" + safeName + ".md"; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return "module-structure.md"; //$NON-NLS-1$
+        String module = ModuleAddressArguments.resultFileStem(params);
+        return module == null ? "module-structure.md" : "structure-" + module + ".md"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Override
     public String execute(Map<String, String> params)
     {
+        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
+        if (retired != null)
+        {
+            return ToolResult.error(retired).toJson();
+        }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
-        String modulePath = JsonUtils.extractStringArgument(params, McpKeys.MODULE_PATH);
         boolean includeVariables = JsonUtils.extractBooleanArgument(params, "includeVariables", false); //$NON-NLS-1$
         boolean includeComments = JsonUtils.extractBooleanArgument(params, "includeComments", false); //$NON-NLS-1$
         // Output verbosity: any absent/blank/unrecognized value falls back to concise.
         boolean detailed = FORMAT_DETAILED.equalsIgnoreCase(
             JsonUtils.extractStringArgument(params, "responseFormat")); //$NON-NLS-1$
 
-        String err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
+        String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.FQN);
         if (err != null)
         {
             return err;
         }
-        err = JsonUtils.requireArgument(params, McpKeys.MODULE_PATH, ". Example: 'CommonModules/MyModule/Module.bsl'"); //$NON-NLS-1$
-        if (err != null)
+        ModuleAddressArguments.Outcome target = ModuleAddressArguments.read(params, ProjectContext.of(projectName),
+            ModuleAddressArguments.Need.EXISTING_FILE);
+        if (!target.ok())
         {
-            return err;
+            return target.errorJson();
         }
-
-        String addressProblem = BslModuleFiles.modulePathProblem(modulePath, McpKeys.MODULE_PATH);
-        if (addressProblem != null)
-        {
-            return ToolResult.error(addressProblem).toJson();
-        }
+        IFile file = target.module().file();
+        String label = target.module().address().describe();
 
         // Try EMF approach first (on the calling thread; EDT parses BSL off the UI thread)
         AtomicReference<String> resultRef = new AtomicReference<>();
@@ -149,7 +144,7 @@ public class GetModuleStructureTool implements IMcpTool
         ReadToolExecution.dispatchOnCaller(() -> {
             try
             {
-                String result = SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME, () -> getStructureInternal(projectName, modulePath, includeVariables, includeComments, detailed)));
+                String result = SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME, () -> getStructureInternal(projectName, file, label, includeVariables, includeComments, detailed)));
                 resultRef.set(result);
             }
             catch (Exception e)
@@ -171,25 +166,22 @@ public class GetModuleStructureTool implements IMcpTool
             return result;
         }
 
-        return ToolResult.error("BSL model is not available for '" + modulePath + "'\n" + //$NON-NLS-1$ //$NON-NLS-2$
-               "Make sure project '" + projectName + "' is open and fully indexed in EDT.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        return modelUnavailable(label, projectName);
     }
 
-    private String getStructureInternal(String projectName, String modulePath,
+    private static String modelUnavailable(String label, String projectName)
+    {
+        return ToolResult.error("BSL model is not available for module '" + label + "'. Make sure project '" //$NON-NLS-1$ //$NON-NLS-2$
+            + projectName + "' is open and fully indexed in EDT.").toJson(); //$NON-NLS-1$
+    }
+
+    private String getStructureInternal(String projectName, IFile file, String label,
         boolean includeVariables, boolean includeComments, boolean detailed)
     {
-        ProjectContext ctx = ProjectContext.of(projectName);
-        if (!ctx.exists())
-        {
-            return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
-        }
-        IProject project = ctx.project();
-
-        Module module = BslModuleModels.loadModule(project, modulePath);
+        Module module = BslModuleModels.loadModule(file);
         if (module == null)
         {
-            return ToolResult.error("BSL model is not available for '" + modulePath + "'\n" + //$NON-NLS-1$ //$NON-NLS-2$
-                   "Make sure project '" + projectName + "' is open and fully indexed in EDT.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            return modelUnavailable(label, projectName);
         }
 
         // Load the source lines once: needed for accurate region end-line
@@ -197,10 +189,13 @@ public class GetModuleStructureTool implements IMcpTool
         // it spans to the end of the module) and, when requested, for
         // doc-comment extraction.
         List<String> sourceLines = loadSourceLines(module);
-        return formatStructure(modulePath, module, sourceLines, includeVariables, includeComments, detailed);
+        return formatStructure(label, module, sourceLines, includeVariables, includeComments, detailed);
     }
 
-    String formatStructure(String modulePath, Module module, List<String> sourceLines,
+    /**
+     * @param label the module's address as one line, e.g. {@code CommonModule.Calc Module}
+     */
+    String formatStructure(String label, Module module, List<String> sourceLines,
         boolean includeVariables, boolean includeComments, boolean detailed)
     {
         List<RegionInfo> regions = collectRegions(module, sourceLines);
@@ -242,7 +237,7 @@ public class GetModuleStructureTool implements IMcpTool
 
         // Format output
         StringBuilder sb = new StringBuilder();
-        sb.append("## Module Structure: ").append(modulePath).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("## Module Structure: ").append(label).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         if (syntax != null || recovered || corrected)
         {
             sb.append("> **Incomplete EDT parse.** EDT model methods: ").append(modelMethods.size()) //$NON-NLS-1$

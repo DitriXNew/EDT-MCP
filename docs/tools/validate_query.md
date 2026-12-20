@@ -8,7 +8,7 @@ Check a 1C query or stored BSL query literals for syntax and metadata-reference 
 | projectName | yes | string | EDT project name (required). |
 | queryText | — | string | Full 1C query text, e.g. 'SELECT Ref FROM Catalog.Products'. Pass exactly one of queryText or fqn (a stored module, whose query literals are validated). |
 | fqn | — | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
-| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
+| moduleType | — | string | One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module. |
 | method | — | string | Procedure/function name (case-insensitive); only with fqn. Omit to scan the whole module. |
 | dcsMode | — | boolean | true for Data Composition System queries (allows DCS-specific syntax). Default: false. |
 | includeFields | — | boolean | Include availableFields per source. Default: only when the query is not VALID. |

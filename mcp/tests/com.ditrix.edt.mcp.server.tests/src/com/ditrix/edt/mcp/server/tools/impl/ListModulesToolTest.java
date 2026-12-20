@@ -26,10 +26,9 @@ import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
 /**
  * Tests for {@link ListModulesTool}.
  * <p>
- * Covers tool metadata, the input schema, the dynamic result file name, and the
- * projectName required-argument validation that returns before the first
- * {@code PlatformUI.getWorkbench()} call. Enumerating modules needs a live
- * project and is covered by the E2E suite.
+ * Covers tool metadata, the input schema, the dynamic result file name, the argument validation,
+ * and the listing over real workspace files: every row is a module address ({@code fqn} +
+ * {@code moduleType}) or an outside-metadata file, never a module path.
  */
 public class ListModulesToolTest
 {
@@ -78,7 +77,8 @@ public class ListModulesToolTest
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"metadataType\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"objectName\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertFalse("objectName is retired", schema.contains("\"objectName\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(schema.contains("\"nameFilter\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"limit\"")); //$NON-NLS-1$
         // metadataType is now a declared enum (schema honours the closed value set).
@@ -119,7 +119,8 @@ public class ListModulesToolTest
         assertNotNull(guide);
         assertTrue(guide.length() > 0);
         // Detail moved out of the description/schema into the on-demand guide.
-        assertTrue(guide.contains("FormModule")); //$NON-NLS-1$
+        assertTrue(guide.contains("moduleType")); //$NON-NLS-1$
+        assertTrue(guide.contains("outsideMetadata")); //$NON-NLS-1$
         assertTrue(guide.contains("nameFilter")); //$NON-NLS-1$
     }
 
@@ -190,39 +191,118 @@ public class ListModulesToolTest
         String result = new ListModulesTool().execute(null);
         assertTrue(result.contains("projectName is required")); //$NON-NLS-1$
     }
-    @Test public void headlessReadUsesBmForFilteredMetadataAndCoreFilesForAll() throws Exception
+    @Test
+    public void testRetiredObjectNameIsRefusedWithTheAddressAdvice()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("objectName", "CommonModule.Calc"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new ListModulesTool().execute(params);
+        assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+        assertTrue(result, result.contains("Unknown argument 'objectName'")); //$NON-NLS-1$
+        assertTrue(result, result.contains("A module is addressed by fqn")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testUnknownMetadataTypeIsRefusedWithTheSupportedList()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("metadataType", "gadgets"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new ListModulesTool().execute(params);
+        assertTrue(result, result.contains("Unknown metadata type: gadgets")); //$NON-NLS-1$
+        assertTrue(result, result.contains("commonModules")); //$NON-NLS-1$
+    }
+
+    @Test public void headlessReadResolvesTheNamedObjectInBmAndListsAllFromCoreFiles() throws Exception
     {
         try (var fixture = new HeadlessReadFixture())
         {
-            for (String name : new String[] { "EnglishName", "Код" })
+            // The English type token on both Names, then the Russian one.
+            for (String type : new String[] { "CommonModule", "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c" }) //$NON-NLS-1$ //$NON-NLS-2$
             {
-                String result = fixture.call(new ListModulesTool(), Map.of("metadataType", "commonModules", "objectName", name));
-                assertTrue(result, result.contains("CommonModules/" + name + "/Module.bsl"));
-                assertTrue(result, result.contains("| CommonModule | " + name + " |"));
-                assertEquals(result, fixture.callWindowed(new ListModulesTool(),
-                    Map.of("metadataType", "commonModules", "objectName", name)));
+                for (String name : new String[] { "EnglishName", "\u041a\u043e\u0434" }) //$NON-NLS-1$ //$NON-NLS-2$
+                {
+                    Map<String, String> request = Map.of("metadataType", "commonModules", "fqn", type + "." + name); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                    String result = fixture.call(new ListModulesTool(), request);
+                    assertTrue(result, result.contains("| fqn | moduleType |")); //$NON-NLS-1$
+                    assertTrue(result, result.contains("| CommonModule." + name + " | Module |")); //$NON-NLS-1$ //$NON-NLS-2$
+                    assertTrue(result, result.contains("**Total:** 1 modules")); //$NON-NLS-1$
+                    assertFalse(result, result.contains("src/") || result.contains(".bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+                    assertEquals(result, fixture.callWindowed(new ListModulesTool(), request));
+                }
             }
             int reads = fixture.reads;
             String all = fixture.call(new ListModulesTool(), Map.of());
-            assertTrue(all, all.contains("CommonModules/Код/Module.bsl"));
-            assertEquals("Filesystem mode needs no BM task", reads, fixture.reads);
-            String refused = fixture.call(new ListModulesTool(), Map.of("metadataType", "commonModules", "objectName", "Translated Код"));
-            assertFalse(refused, refused.contains("CommonModules/Код/Module.bsl"));
+            assertTrue(all, all.contains("| CommonModule.\u041a\u043e\u0434 | Module |")); //$NON-NLS-1$
+            assertTrue(all, all.contains("| CommonModule.EnglishName | Module |")); //$NON-NLS-1$
+            assertEquals("Filesystem mode needs no BM task", reads, fixture.reads); //$NON-NLS-1$
+            // A synonym is not a Name.
+            String refused = fixture.call(new ListModulesTool(),
+                Map.of("metadataType", "commonModules", "fqn", "CommonModule.Translated \u041a\u043e\u0434")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            assertTrue(refused, refused.contains("\"success\":false")); //$NON-NLS-1$
+            assertFalse(refused, refused.contains("| CommonModule.\u041a\u043e\u0434 |")); //$NON-NLS-1$
         }
     }
 
-    /** The default listing labels a common form's module Module, as master did; an object form's FormModule. */
     @Test
-    public void testDefaultListingKeepsTheCommonFormLabel() throws Exception
+    public void testAnUnknownObjectAndAnObjectOfAnotherTypeAreRefused() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            String unknown = fixture.call(new ListModulesTool(), Map.of("fqn", "CommonModule.Missing")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(unknown, unknown.contains("No metadata object 'CommonModule.Missing' in project '" //$NON-NLS-1$
+                + fixture.name() + "'")); //$NON-NLS-1$
+            assertTrue(unknown, unknown.contains("get_metadata_objects")); //$NON-NLS-1$
+            String mismatch = fixture.call(new ListModulesTool(),
+                Map.of("metadataType", "catalogs", "fqn", "CommonModule.EnglishName")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            assertTrue(mismatch, mismatch.contains("'CommonModule.EnglishName' is not one of the catalogs")); //$NON-NLS-1$
+            String badType = fixture.call(new ListModulesTool(), Map.of("fqn", "Gadget.X")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(badType, badType.contains("\"success\":false")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testNameFilterMatchesTheAddressLabel() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            String result = fixture.call(new ListModulesTool(), Map.of("nameFilter", "englishname module")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(result, result.contains("| CommonModule.EnglishName | Module |")); //$NON-NLS-1$
+            assertFalse(result, result.contains("\u041a\u043e\u0434")); //$NON-NLS-1$
+            assertTrue(result, result.contains("**Total:** 1 modules")); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Every file is named by its address: a common form by itself, an object's form by its form, an object
+     * module by its object. A file no address names - a base form's module, the Designer export layout - is
+     * listed as an outside-metadata file.
+     */
+    @Test
+    public void testRowsAreAddressesAndUnaddressableFilesAreOutsideMetadata() throws Exception
     {
         try (var fixture = new HeadlessReadFixture())
         {
             fixture.file("src/CommonForms/F/Module.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
             fixture.file("src/Catalogs/X/Forms/F/Module.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/Catalogs/X/ObjectModule.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/Catalogs/X/Forms/F/BaseForm/Module.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/CommonForms/G/BaseForm/Module.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/Catalogs/X/Forms/F/Ext/Form/Module.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
             String all = fixture.call(new ListModulesTool(), Map.of());
-            assertTrue(all, all.contains("| CommonForms/F/Module.bsl | Module | CommonForm | F |")); //$NON-NLS-1$
-            assertFalse(all, all.contains("| CommonForms/F/Module.bsl | FormModule |")); //$NON-NLS-1$
-            assertTrue(all, all.contains("| Catalogs/X/Forms/F/Module.bsl | FormModule | Catalog | X |")); //$NON-NLS-1$
+            assertTrue(all, all.contains("| CommonForm.F | Module |")); //$NON-NLS-1$
+            assertTrue(all, all.contains("| Catalog.X.Form.F | Module |")); //$NON-NLS-1$
+            assertTrue(all, all.contains("| Catalog.X | ObjectModule |")); //$NON-NLS-1$
+            assertFalse(all, all.contains("FormModule")); //$NON-NLS-1$
+            for (String unaddressable : new String[] { "src/Catalogs/X/Forms/F/BaseForm/Module.bsl", //$NON-NLS-1$
+                "src/CommonForms/G/BaseForm/Module.bsl", "src/Catalogs/X/Forms/F/Ext/Form/Module.bsl" }) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                assertTrue(all, all.contains("| " + unaddressable + " | outsideMetadata |")); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            String forms = fixture.call(new ListModulesTool(), Map.of("metadataType", "commonForms")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(forms, forms.contains("| CommonForm.F | Module |")); //$NON-NLS-1$
+            assertFalse(forms, forms.contains("Catalog.X")); //$NON-NLS-1$
         }
     }
 
@@ -233,9 +313,9 @@ public class ListModulesToolTest
         {
             fixture.failConfigurationLookups(HeadlessReadFixture.restartNpe());
             String result = fixture.call(new ListModulesTool(),
-                Map.of("metadataType", "commonModules", "objectName", "EnglishName"));
+                Map.of("metadataType", "commonModules", "fqn", "CommonModule.EnglishName"));
             assertFalse(result, result.contains("EDT was restarting"));
-            assertTrue(result, result.contains("CommonModules/EnglishName/Module.bsl"));
+            assertTrue(result, result.contains("| CommonModule.EnglishName | Module |"));
             verify(fixture.configurations, times(2)).getConfiguration(fixture.project());
         }
     }
@@ -248,7 +328,7 @@ public class ListModulesToolTest
             fixture.failConfigurationLookups(HeadlessReadFixture.restartNpe(),
                 HeadlessReadFixture.restartNpe());
             String result = fixture.call(new ListModulesTool(),
-                Map.of("metadataType", "commonModules", "objectName", "EnglishName"));
+                Map.of("metadataType", "commonModules", "fqn", "CommonModule.EnglishName"));
             assertTrue(result, result.contains(
                 "EDT was restarting the context of project '" + fixture.name() + "'"));
             assertTrue(result, result.contains("\"success\":false"));
@@ -263,27 +343,9 @@ public class ListModulesToolTest
         {
             fixture.failConfigurationLookups(new IllegalStateException("boom"));
             String result = fixture.call(new ListModulesTool(),
-                Map.of("metadataType", "commonModules", "objectName", "EnglishName"));
+                Map.of("metadataType", "commonModules", "fqn", "CommonModule.EnglishName"));
             assertEquals(ToolResult.error("boom").toJson(), result);
             verify(fixture.configurations, times(1)).getConfiguration(fixture.project());
         }
-    }
-
-    /** EDT keeps an adopted form's base form module at {@code <form>/BaseForm/Module.bsl}: still a form module. */
-    @Test
-    public void testFormModuleLabelCoversTheBaseForm()
-    {
-        assertEquals("FormModule", ListModulesTool.determineModuleType("Catalogs/X/Forms/F/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("FormModule", ListModulesTool.determineModuleType("Catalogs/X/Forms/F/BaseForm/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
-        // The scan has always printed a common form's file as Module, its base form's too.
-        assertEquals("Module", ListModulesTool.determineModuleType("CommonForms/F/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Module", ListModulesTool.determineModuleType("CommonForms/F/BaseForm/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("FormModule", //$NON-NLS-1$
-            ListModulesTool.determineModuleType("ExternalDataSources/E/Tables/T/Forms/F/BaseForm/Module.bsl")); //$NON-NLS-1$
-        assertEquals("Module", ListModulesTool.determineModuleType("CommonModules/C/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("ObjectModule", ListModulesTool.determineModuleType("Catalogs/X/ObjectModule.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
-        // The Designer XML export layout; EDT projects never hold it.
-        assertEquals("Module", ListModulesTool.determineModuleType("Catalogs/X/Forms/F/Ext/Form/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("Module", ListModulesTool.determineModuleType("Catalogs/X/BaseForm/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 }

@@ -8,7 +8,7 @@ Locate the source definition of a BSL symbol or metadata object. Parameters and 
 | projectName | yes | string | EDT project name |
 | symbol | yes | string | 'ModuleName.MethodName', bare 'MethodName' (needs fqn, the module it is declared in), or metadata FQN 'Catalog.Products' |
 | fqn | — | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
-| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
+| moduleType | — | string | One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module. |
 | includeSource | — | boolean | Include the source body (default true) |
 
 ## Guide

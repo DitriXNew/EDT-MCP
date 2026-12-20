@@ -21,7 +21,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.Function;
 
-import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 import org.junit.After;
@@ -49,7 +48,7 @@ import com.ditrix.edt.mcp.server.utils.XdtoMembers;
 import com.ditrix.edt.mcp.server.utils.XdtoWriter;
 
 /**
- * The three ways around the vendor-support guard (#642) that a write could take: a module path
+ * The three ways around the vendor-support guard (#642) that a write could take: a module address
  * that resolves into another project, an XDTO namespace change that cascades into a locked
  * sibling package, and a quick fix on a locked object. The platform verdict is mocked here; the
  * real one on a support file is proved by {@code test_vendor_support_guard.py}.
@@ -79,33 +78,6 @@ public class VendorSupportBypassTest
     // ==================== write_module_source: the file's own project ====================
 
     @Test
-    public void testModulePathInsideTheNamedProjectPasses()
-    {
-        IProject project = project("Cfg"); //$NON-NLS-1$
-        IFile file = mock(IFile.class);
-        when(file.getProject()).thenReturn(project);
-
-        assertNull(WriteModuleSourceTool.outsideProjectError(project, file, "CommonModules/A/Module.bsl")); //$NON-NLS-1$
-    }
-
-    @Test
-    public void testModulePathResolvingIntoAnotherProjectIsRefused()
-    {
-        IProject named = project("ExternalObjects"); //$NON-NLS-1$
-        IProject owner = project("SupportedConfiguration"); //$NON-NLS-1$
-        IFile file = mock(IFile.class);
-        when(file.getProject()).thenReturn(owner);
-
-        String error = WriteModuleSourceTool.outsideProjectError(named, file,
-            "CommonModules/Locked/Module.bsl"); //$NON-NLS-1$
-
-        assertNotNull("a file of another project must not be judged as the named one", error); //$NON-NLS-1$
-        assertTrue(error, error.contains("is a file of project 'SupportedConfiguration', not of 'ExternalObjects'")); //$NON-NLS-1$
-        assertTrue(error, error.contains("Nothing was changed")); //$NON-NLS-1$
-        assertTrue(error, error.contains("\"success\":false")); //$NON-NLS-1$
-    }
-
-    @Test
     public void testAbsolutePathOfAnotherProjectIsRefusedBySpelling() throws Exception
     {
         try (var own = com.ditrix.edt.mcp.server.utils.SearchFixtureProject.create();
@@ -128,12 +100,18 @@ public class VendorSupportBypassTest
     }
 
     @Test
-    public void testModulePathResolvingToNoFileIsAnErrorNotACrash()
+    public void testAnAbsolutePathSpelledAsFqnIsNoAddress()
     {
-        String error = WriteModuleSourceTool.outsideProjectError(project("Cfg"), null, "CommonModules/Nowhere/Module.bsl"); //$NON-NLS-1$
-
-        assertNotNull(error);
-        assertTrue(error, error.contains("File not found: CommonModules/Nowhere/Module.bsl")); //$NON-NLS-1$
+        try
+        {
+            com.ditrix.edt.mcp.server.utils.BslModuleAddress.parse("C:/Other/src/CommonModules/Locked/Module.bsl", //$NON-NLS-1$
+                null);
+            org.junit.Assert.fail("a file path must not parse as a module owner"); //$NON-NLS-1$
+        }
+        catch (IllegalArgumentException expected)
+        {
+            assertNotNull(com.ditrix.edt.mcp.server.utils.Refusals.messageOf(expected));
+        }
     }
 
     // ==================== modify_metadata: the XDTO namespace cascade ====================
@@ -264,13 +242,6 @@ public class VendorSupportBypassTest
     }
 
     // ==================== helpers ====================
-
-    private static IProject project(String name)
-    {
-        IProject project = mock(IProject.class);
-        when(project.getName()).thenReturn(name);
-        return project;
-    }
 
     private static QName qname(String ns, String name)
     {

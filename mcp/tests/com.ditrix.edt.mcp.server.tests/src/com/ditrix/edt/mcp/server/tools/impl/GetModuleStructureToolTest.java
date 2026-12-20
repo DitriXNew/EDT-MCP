@@ -26,7 +26,7 @@ import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
  * Tests for {@link GetModuleStructureTool}.
  * <p>
  * Covers tool metadata, the input schema, the {@link GetModuleStructureTool#getResultFileName}
- * name slugging, the pure region-marker helpers, and the projectName/modulePath
+ * name slugging, the pure region-marker helpers, and the projectName/fqn
  * required-argument validation that returns before the first
  * {@code PlatformUI.getWorkbench()} call. Parsing the module structure needs a
  * live workbench and is covered by the E2E suite.
@@ -49,7 +49,7 @@ public class GetModuleStructureToolTest
         Module module = parseModule(source);
         assertNull(BslMethodRecovery.firstSyntaxIssue(module.eResource()));
 
-        String result = new GetModuleStructureTool().formatStructure("Module.bsl", module, source, false, false, false);
+        String result = new GetModuleStructureTool().formatStructure("CommonModule.Calc Module", module, source, false, false, false);
         assertFalse(result, result.contains("Incomplete EDT parse"));
         assertTrue(result, result.contains("**Total:** 2 procedures, 0 functions"));
     }
@@ -71,7 +71,7 @@ public class GetModuleStructureToolTest
         assertTrue(diagnostic.message(),
             diagnostic.message().contains("#EndRegion") || diagnostic.message().contains("#КонецОбласти")); //$NON-NLS-1$
 
-        String result = new GetModuleStructureTool().formatStructure("Module.bsl", module, source, false, false, false);
+        String result = new GetModuleStructureTool().formatStructure("CommonModule.Calc Module", module, source, false, false, false);
         assertTrue(result, result.contains("EDT model methods: 4. Saved text declarations: 6."));
         assertTrue(result, result.contains("First syntax error at line 9: " + diagnostic.message()));
         assertTrue(result, result.contains("EDT could not reliably parse past"));
@@ -91,7 +91,7 @@ public class GetModuleStructureToolTest
         Module module = parseModule(source);
         assertTrue(BslMethodRecovery.isParseUnverified(module.eResource()));
 
-        String result = new GetModuleStructureTool().formatStructure("Module.bsl", module, source, false, false, false);
+        String result = new GetModuleStructureTool().formatStructure("CommonModule.Calc Module", module, source, false, false, false);
         assertTrue(result, result.contains("EDT model methods: 4. Saved text declarations: 4. First syntax error at line 8:"));
         assertFalse(result, result.contains("recovered from text"));
     }
@@ -105,7 +105,7 @@ public class GetModuleStructureToolTest
             Module module = parseModule(source);
             com.ditrix.edt.mcp.server.utils.BslMethodRecoveryTest.assertDroppedAndBorrowed(source, module);
 
-            String result = new GetModuleStructureTool().formatStructure("Module.bsl", module, source, false, false, false);
+            String result = new GetModuleStructureTool().formatStructure("CommonModule.Calc Module", module, source, false, false, false);
             assertTrue(result, result.contains("| Procedure | Target _(recovered from text, end line unknown)_ | - | - | 5-? | - |"));
             assertFalse(result, result.contains("5-8"));
             assertTrue(result, result.contains("Methods recovered from text have no end line: the module has "));
@@ -120,13 +120,13 @@ public class GetModuleStructureToolTest
         Module module = parseModule(prefix);
         assertFalse(BslMethodRecovery.isParseUnverified(module.eResource()));
         var tool = new GetModuleStructureTool();
-        String baseline = tool.formatStructure("Module.bsl", module, prefix, false, false, false);
+        String baseline = tool.formatStructure("CommonModule.Calc Module", module, prefix, false, false, false);
         assertFalse(baseline, baseline.contains("Incomplete EDT parse"));
         assertTrue(baseline, baseline.contains("| Procedure | Head | - | - | 1-2 | - |"));
 
         List<String> saved = List.of("Procedure Head()", "EndProcedure", "Function Added() Export",
             "Return 7;", "EndFunction");
-        String result = tool.formatStructure("Module.bsl", module, saved, false, false, false);
+        String result = tool.formatStructure("CommonModule.Calc Module", module, saved, false, false, false);
         assertTrue(result, result.contains("EDT model methods: 1. Saved text declarations: 2."));
         assertTrue(result, result.contains("| Function | Added _(recovered from text)_ | Yes | - | 3-5 | - |"));
         assertFalse(result, result.contains("First syntax error"));
@@ -144,7 +144,7 @@ public class GetModuleStructureToolTest
             assertNotNull(syntax);
             assertEquals(7, syntax.line());
 
-            String result = new GetModuleStructureTool().formatStructure("Module.bsl", module, source, false, false, false);
+            String result = new GetModuleStructureTool().formatStructure("CommonModule.Calc Module", module, source, false, false, false);
             var text = BslMethodRecovery.scan(source);
             String[] expected = { "| 2-12 |", "| 14-24 |", "| 26-35 |", "| 37-43 |", "| 45-46 |" };
             for (int i = 0; i < expected.length; i++)
@@ -203,7 +203,9 @@ public class GetModuleStructureToolTest
         String schema = new GetModuleStructureTool().getInputSchema();
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"modulePath\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"moduleType\"")); //$NON-NLS-1$
+        assertFalse("the module path is retired", schema.contains("\"modulePath\"")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -233,41 +235,48 @@ public class GetModuleStructureToolTest
     // ==================== getResultFileName (pure, no live workbench) ====================
 
     @Test
-    public void testResultFileNameWithModulePath()
+    public void testResultFileNameNamesTheModuleAddress()
     {
-        // A modulePath produces a slugged "structure-<path>.md" name with the
-        // path separators replaced by '-' and the whole thing lower-cased.
+        // The address, lower-cased, every run of other characters one '-'.
         Map<String, String> params = new HashMap<>();
-        params.put("modulePath", "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-        String name = new GetModuleStructureTool().getResultFileName(params);
-        assertEquals("structure-commonmodules-mymodule-module.bsl.md", name); //$NON-NLS-1$
+        params.put("fqn", "CommonModule.MyModule"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("moduleType", "Module"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("structure-commonmodule-mymodule-module.md", //$NON-NLS-1$
+            new GetModuleStructureTool().getResultFileName(params));
     }
 
     @Test
-    public void testResultFileNameReplacesBackslashesAndLowercases()
+    public void testResultFileNameOfAFormModuleWithoutModuleType()
     {
-        // Windows-style backslash separators and upper-case characters must both
-        // be normalised (covers the '\\' replacement and toLowerCase branches).
         Map<String, String> params = new HashMap<>();
-        params.put("modulePath", "Catalogs\\Goods\\Forms\\ItemForm\\Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
-        String name = new GetModuleStructureTool().getResultFileName(params);
-        assertEquals("structure-catalogs-goods-forms-itemform-module.bsl.md", name); //$NON-NLS-1$
+        params.put("fqn", "Catalog.Goods.Form.ItemForm"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("structure-catalog-goods-form-itemform.md", //$NON-NLS-1$
+            new GetModuleStructureTool().getResultFileName(params));
     }
 
     @Test
-    public void testResultFileNameDefaultWhenModulePathMissing()
+    public void testResultFileNameKeepsCyrillicLetters()
     {
-        // No modulePath argument → the generic fallback file name.
+        Map<String, String> params = new HashMap<>();
+        params.put("fqn", "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.\u041a\u043e\u0434"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("structure-\u043e\u0431\u0449\u0438\u0439\u043c\u043e\u0434\u0443\u043b\u044c-\u043a\u043e\u0434.md", //$NON-NLS-1$
+            new GetModuleStructureTool().getResultFileName(params));
+    }
+
+    @Test
+    public void testResultFileNameDefaultWhenFqnMissing()
+    {
+        // No fqn argument → the generic fallback file name.
         assertEquals("module-structure.md", //$NON-NLS-1$
             new GetModuleStructureTool().getResultFileName(new HashMap<>()));
     }
 
     @Test
-    public void testResultFileNameDefaultWhenModulePathEmpty()
+    public void testResultFileNameDefaultWhenFqnEmpty()
     {
-        // An explicitly empty modulePath also falls back to the generic name.
+        // An explicitly empty fqn also falls back to the generic name.
         Map<String, String> params = new HashMap<>();
-        params.put("modulePath", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", ""); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("module-structure.md", //$NON-NLS-1$
             new GetModuleStructureTool().getResultFileName(params));
     }
@@ -283,12 +292,24 @@ public class GetModuleStructureToolTest
     }
 
     @Test
-    public void testMissingModulePath()
+    public void testMissingFqn()
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new GetModuleStructureTool().execute(params);
-        assertTrue(result.contains("modulePath is required")); //$NON-NLS-1$
+        assertTrue(result.contains("fqn is required")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testRetiredModulePathIsRefusedWithTheAddressAdvice()
+    {
+        Map<String, String> params = new HashMap<>();
+        params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("modulePath", "CommonModules/MyModule/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new GetModuleStructureTool().execute(params);
+        assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+        assertTrue(result, result.contains("modulePath")); //$NON-NLS-1$
+        assertTrue(result, result.contains("A module is addressed by fqn")); //$NON-NLS-1$
     }
 
     // ==================== Region end-line matching (pure logic) ====================
@@ -402,12 +423,38 @@ public class GetModuleStructureToolTest
     {
         try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
         {
-            for (String name : new String[] { "EnglishName", "\u041a\u043e\u0434" }) //$NON-NLS-1$ //$NON-NLS-2$
+            // The English type token on the English Name, the Russian tokens on the Russian Name.
+            String[][] addresses = {
+                { "CommonModule.EnglishName", "Module", "CommonModule.EnglishName" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c.\u041a\u043e\u0434", //$NON-NLS-1$
+                    "\u041c\u043e\u0434\u0443\u043b\u044c", "CommonModule.\u041a\u043e\u0434" } }; //$NON-NLS-1$ //$NON-NLS-2$
+            for (String[] address : addresses)
             {
                 String result = fixture.callWindowed(new GetModuleStructureTool(),
-                    Map.of("modulePath", "CommonModules/" + name + "/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                assertTrue(result, result.contains("BSL model is not available")); //$NON-NLS-1$
+                    Map.of("fqn", address[0], "moduleType", address[1])); //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(result, result.contains("BSL model is not available for module '" + address[2] //$NON-NLS-1$
+                    + " Module'")); //$NON-NLS-1$
+                assertFalse(result, result.contains("src/") || result.contains(".bsl")); //$NON-NLS-1$ //$NON-NLS-2$
                 fixture.assertWindowedReadsStayedOnCaller(true);
+            }
+        }
+    }
+
+    @Test
+    public void testAddressRefusalsNameTheAddress() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            String unknown = fixture.call(new GetModuleStructureTool(), Map.of("fqn", "CommonModule.Missing")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(unknown, unknown.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(unknown, unknown.contains("CommonModule.Missing")); //$NON-NLS-1$
+            String foreign = fixture.call(new GetModuleStructureTool(),
+                Map.of("fqn", "CommonModule.EnglishName", "moduleType", "ObjectModule")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            assertTrue(foreign, foreign.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(foreign, foreign.contains("ObjectModule")); //$NON-NLS-1$
+            for (String answer : List.of(unknown, foreign))
+            {
+                assertFalse(answer, answer.contains("src/") || answer.contains(".bsl")); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
     }

@@ -7,7 +7,7 @@ Open an EDT editor for metadata, a managed form, or BSL source: the object's own
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name |
 | fqn | yes | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
-| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
+| moduleType | — | string | One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module. |
 | line | — | integer | 1-based BSL line to open the module at; mutually exclusive with methodName. |
 | methodName | — | string | BSL procedure/function to open the module at; mutually exclusive with line. |
 

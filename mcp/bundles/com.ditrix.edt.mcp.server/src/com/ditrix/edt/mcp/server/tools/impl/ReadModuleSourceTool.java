@@ -6,13 +6,11 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
-import org.eclipse.core.resources.IProject;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.host.HostKind;
@@ -22,21 +20,25 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.RetiredPathArguments;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
-import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
 
 /**
- * Tool to read BSL module source code (whole file or line range).
- * Returns YAML frontmatter (projectName, module, startLine, endLine, totalLines;
+ * Tool to read BSL module source code (whole file or line range), addressed by fqn + moduleType.
+ * Returns YAML frontmatter (projectName, fqn, moduleType, startLine, endLine, totalLines;
  * plus truncated: true, nextStartLine, hint when clamped by the configured line
  * limit) followed by the source in a fenced bsl block. For an empty file,
  * startLine/endLine are omitted and totalLines is 0.
@@ -49,6 +51,8 @@ public class ReadModuleSourceTool implements IMcpTool
 
     private static final String START_LINE = "startLine"; //$NON-NLS-1$
     private static final String END_LINE = "endLine"; //$NON-NLS-1$
+    private static final String TEMPLATE_TYPE = "CommonTemplate"; //$NON-NLS-1$
+    private static final String TEMPLATE_KIND = "Template"; //$NON-NLS-1$
 
     /** Fallback when the {@code maxLines} tool parameter is not configured */
     private static final int DEFAULT_MAX_LINES = 500;
@@ -98,11 +102,9 @@ public class ReadModuleSourceTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return ModuleAddressSchema.addModule(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
-                "EDT project name (required)", true) //$NON-NLS-1$
-            .stringProperty(McpKeys.MODULE_PATH,
-                "Path from src/, e.g. 'CommonModules/MyModule/Module.bsl' (required)", true) //$NON-NLS-1$
+                "EDT project name (required)", true), true) //$NON-NLS-1$
             .integerProperty(START_LINE,
                 "First line, 1-based inclusive; omit to read from the start.") //$NON-NLS-1$
             .integerProperty(END_LINE,
@@ -119,59 +121,44 @@ public class ReadModuleSourceTool implements IMcpTool
     @Override
     public String getResultFileName(Map<String, String> params)
     {
-        String modulePath = JsonUtils.extractStringArgument(params, McpKeys.MODULE_PATH);
-        if (modulePath != null && !modulePath.isEmpty())
-        {
-            String safeName = modulePath.replace("/", "-").replace("\\", "-").toLowerCase(Locale.ROOT); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            return "source-" + safeName + ".md"; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return "module-source.md"; //$NON-NLS-1$
+        String name = ModuleAddressArguments.resultFileStem(params);
+        return name == null ? "module-source.md" : "source-" + name + ".md"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Override
     public String execute(Map<String, String> params)
     {
-        // Validate required parameters
-        String err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
+        String retired = RetiredPathArguments.refusal(NAME, getInputSchema(), params);
+        if (retired != null)
+        {
+            return ToolResult.error(retired).toJson();
+        }
+        String err = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.FQN);
         if (err != null)
         {
             return err;
         }
 
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
-        String modulePath = JsonUtils.extractStringArgument(params, McpKeys.MODULE_PATH);
         int startLine = JsonUtils.extractIntArgument(params, START_LINE, -1);
         int endLine = JsonUtils.extractIntArgument(params, END_LINE, -1);
 
-        err = JsonUtils.requireArgument(params, McpKeys.MODULE_PATH, ". Example: 'CommonModules/MyModule/Module.bsl'"); //$NON-NLS-1$
-        if (err != null)
+        String template = templateRefusal(JsonUtils.extractStringArgument(params, McpKeys.FQN));
+        if (template != null)
         {
-            return err;
+            return ToolResult.error(template).toJson();
         }
-
-        // Get project
-        ProjectContext ctx = ProjectContext.of(projectName);
-        if (!ctx.exists())
+        ModuleAddressArguments.Outcome target = ModuleAddressArguments.read(params, ProjectContext.of(projectName),
+            ModuleAddressArguments.Need.EXISTING_FILE);
+        if (!target.ok())
         {
-            return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
+            return target.errorJson();
         }
-        IProject project = ctx.project();
+        IFile file = target.module().file();
+        ModuleAddressAnswer module = ModuleAddressAnswer.of(target.module().address());
 
         try
         {
-            // Get file
-            IFile file = BslModuleFiles.resolveReadableFile(project, modulePath);
-            if (file == null)
-            {
-                return ToolResult.error(BslModuleFiles.missingModule(modulePath)).toJson();
-            }
-            if (!file.exists())
-            {
-                return ToolResult.error(BslModuleFiles.absentModuleFile(file, modulePath)).toJson();
-            }
-
-            // Canonicalize the display path; the footer uses this same resolved file.
-            String canonicalModulePath = BslModuleFiles.sourceRelativePath(file);
 
             // Read the file once (UTF-8 BOM detection): the lines and the hash come from one text.
             String text = textReader.read(file);
@@ -189,7 +176,7 @@ public class ReadModuleSourceTool implements IMcpTool
             // Handle empty file
             if (totalLines == 0)
             {
-                return formatOutput(projectName, canonicalModulePath, allLines, 0, 0, 0, false, contentHash);
+                return formatOutput(projectName, module, allLines, 0, 0, 0, false, contentHash);
             }
 
             // Determine range
@@ -215,7 +202,7 @@ public class ReadModuleSourceTool implements IMcpTool
                 truncated = true;
             }
 
-            String output = formatOutput(projectName, canonicalModulePath, allLines, from, to, totalLines, truncated, contentHash);
+            String output = formatOutput(projectName, module, allLines, from, to, totalLines, truncated, contentHash);
 
             // Keep the optional model footer on the windowed path; file reads also work without it.
             String interception = interceptionFooter(file);
@@ -233,10 +220,33 @@ public class ReadModuleSourceTool implements IMcpTool
     }
 
     /**
+     * The refusal of a text template's FQN: a template is not a BSL module and has its own tools.
+     *
+     * @param fqn the requested owner, may be {@code null}
+     * @return the refusal, or {@code null} when the FQN names no template
+     */
+    static String templateRefusal(String fqn)
+    {
+        if (fqn == null || fqn.isBlank())
+        {
+            return null;
+        }
+        String[] parts = fqn.trim().split("\\."); //$NON-NLS-1$
+        boolean template = TEMPLATE_TYPE.equals(MetadataTypeUtils.toEnglishSingular(parts[0]));
+        for (int i = 2; !template && i < parts.length; i += 2)
+        {
+            MetadataTypeUtils.NestedKindInfo kind = MetadataTypeUtils.resolveNestedKind(parts[i]);
+            template = kind != null && TEMPLATE_KIND.equals(kind.getEnglish());
+        }
+        return template ? "'" + fqn.trim() + "' is a template, not a BSL module. Read a template with " //$NON-NLS-1$ //$NON-NLS-2$
+            + "get_metadata_details and edit it with template_content." : null; //$NON-NLS-1$
+    }
+
+    /**
      * Formats module source output as YAML frontmatter + fenced BSL code block.
      *
      * @param projectName EDT project name (for frontmatter)
-     * @param modulePath path from src/ (for frontmatter)
+     * @param module the module's address (for frontmatter)
      * @param allLines all source lines of the file
      * @param from 1-based start line (inclusive); ignored when totalLines == 0
      * @param to 1-based end line (inclusive); ignored when totalLines == 0
@@ -246,12 +256,12 @@ public class ReadModuleSourceTool implements IMcpTool
      *     write_module_source's expectedHash; omitted from the frontmatter when null
      * @return formatted result string
      */
-    static String formatOutput(String projectName, String modulePath, List<String> allLines, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
+    static String formatOutput(String projectName, ModuleAddressAnswer module, List<String> allLines, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
         int from, int to, int totalLines, boolean truncated, String contentHash)
     {
         FrontMatter fm = FrontMatter.create()
             .put(McpKeys.PROJECT_NAME, projectName)
-            .put("module", modulePath); //$NON-NLS-1$
+            .putModule(module);
 
         if (contentHash != null)
         {
@@ -272,7 +282,7 @@ public class ReadModuleSourceTool implements IMcpTool
             fm.put("nextStartLine", to + 1); //$NON-NLS-1$
             fm.put("hint", //$NON-NLS-1$
                 "Output clamped to the configured line limit. " //$NON-NLS-1$
-                + "To continue reading, call read_module_source again with the same projectName and modulePath " //$NON-NLS-1$
+                + "To continue reading, call read_module_source again with the same projectName, fqn and moduleType " //$NON-NLS-1$
                 + "and startLine=" + (to + 1) + ". " //$NON-NLS-1$
                 + "For an overview of procedures, functions and regions, call get_module_structure."); //$NON-NLS-1$
         }

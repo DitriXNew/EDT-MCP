@@ -139,9 +139,13 @@ public final class ModuleAddressArguments
         }
     }
 
-    /** One named module before resolution; {@code label} prefixes its refusals. */
-    record Request(String fqn, String moduleType, String label)
+    /** One named module before resolution; {@code label} prefixes its refusals, which name {@code names}. */
+    record Request(String fqn, String moduleType, String label, BslModuleAddress.Arguments names)
     {
+        Request(String fqn, String moduleType, String label)
+        {
+            this(fqn, moduleType, label, BslModuleAddress.Arguments.MODULE);
+        }
     }
 
     /** The requests an argument holds, or the refusal of its shape. */
@@ -198,6 +202,26 @@ public final class ModuleAddressArguments
     public static Outcome readList(Map<String, String> params, ProjectContext project, Need need)
     {
         return resolve(project, listRequestsOf(params), need);
+    }
+
+    /**
+     * The refusal of {@code fqn} + {@code moduleType} and of the copy source that needs no model, for a tool
+     * that must answer a malformed address before it checks the project.
+     *
+     * @param params the tool's arguments
+     * @return the error JSON, or {@code null} when both may be resolved
+     */
+    public static String refusalWithoutModel(Map<String, String> params)
+    {
+        for (Parsed parsed : List.of(requestOf(params), copyRequestOf(params)))
+        {
+            String error = parsed.error() != null ? parsed.error() : validateWithoutModel(parsed.requests());
+            if (error != null)
+            {
+                return Outcome.error(error).errorJson();
+            }
+        }
+        return null;
     }
 
     private static Outcome resolve(ProjectContext project, Parsed parsed, Need need)
@@ -283,8 +307,8 @@ public final class ModuleAddressArguments
                 : Parsed.refused(McpKeys.FROM_MODULE_TYPE + " applies only with " + McpKeys.FROM_FQN //$NON-NLS-1$
                     + ": pass " + McpKeys.FROM_FQN + ", the object that owns the module to copy from."); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        return Parsed.of(List.of(new Request(fqn, moduleType,
-            "Copy source (" + McpKeys.FROM_FQN + ", " + McpKeys.FROM_MODULE_TYPE + "): "))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return Parsed.of(List.of(new Request(fqn, moduleType, "Copy source: ", //$NON-NLS-1$
+            BslModuleAddress.Arguments.COPY_SOURCE)));
     }
 
     static Parsed listRequestsOf(Map<String, String> params)
@@ -364,7 +388,7 @@ public final class ModuleAddressArguments
         {
             try
             {
-                BslModuleAddress.parse(request.fqn(), request.moduleType());
+                BslModuleAddress.parse(request.fqn(), request.moduleType(), request.names());
             }
             catch (IllegalArgumentException e)
             {
@@ -398,7 +422,7 @@ public final class ModuleAddressArguments
         {
             try
             {
-                addresses.add(BslModuleAddress.resolve(scope, request.fqn(), request.moduleType()));
+                addresses.add(BslModuleAddress.resolve(scope, request.fqn(), request.moduleType(), request.names()));
             }
             catch (IllegalArgumentException e)
             {
@@ -449,6 +473,25 @@ public final class ModuleAddressArguments
             modules.add(new Module(address, file, exists));
         }
         return modules;
+    }
+
+    /**
+     * A file-name stem of the requested address, for a tool's result file: lower case, every run of characters
+     * other than letters and digits one {@code -}, e.g. {@code commonmodule-calc-module}.
+     *
+     * @param params the tool's arguments
+     * @return the stem, or {@code null} when no {@code fqn} was given
+     */
+    public static String resultFileStem(Map<String, String> params)
+    {
+        String fqn = JsonUtils.extractStringArgument(params, McpKeys.FQN);
+        if (isBlank(fqn))
+        {
+            return null;
+        }
+        String moduleType = JsonUtils.extractStringArgument(params, McpKeys.MODULE_TYPE);
+        String address = isBlank(moduleType) ? fqn : fqn + '-' + moduleType;
+        return address.trim().toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", "-"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

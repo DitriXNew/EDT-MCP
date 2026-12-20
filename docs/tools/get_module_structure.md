@@ -6,13 +6,14 @@ Discover procedures, functions, regions, and execution contexts in a BSL module.
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name (required) |
-| modulePath | yes | string | Path from src/ folder, e.g. 'CommonModules/MyModule/Module.bsl' (required) |
+| fqn | yes | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
+| moduleType | — | string | One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module. |
 | includeVariables | — | boolean | Include module-level variable declarations. Default: false |
 | includeComments | — | boolean | Include documentation comments for methods. Default: false |
 | responseFormat | — | string (one of: concise, detailed) | Output verbosity. concise (default) = leaner methods table (drops Parameters and Description columns); detailed = full table with signatures and doc-comments. |
 
 ## Guide
-The table of contents for ONE BSL module: every procedure and function with its line range, export flag, execution context (&AtServer / &AtClient), and the region it lives in - plus the module's regions and, on request, its module-level variables. This is how you map out a module before reading any code: you get the names and line numbers, then pull individual bodies with `read_method_source`.
+The table of contents for ONE BSL module: every procedure and function with its line range, export flag, execution context (&AtServer / &AtClient), and the region it lives in - plus the module's regions and, on request, its module-level variables. Map out a module here, then pull individual bodies with `read_method_source`.
 
 ## When to use
 - You are about to work in a module and need its method list and where each one sits.
@@ -21,18 +22,18 @@ The table of contents for ONE BSL module: every procedure and function with its 
 
 ## Parameter details
 - `projectName` (required) - the EDT project.
-- `modulePath` (required) - the module from `src/`, e.g. `CommonModules/MyModule/Module.bsl`.
+- `fqn` (required) - the object that owns the module, e.g. `CommonModule.MyModule` or `Document.Order.Form.DocumentForm`.
+- `moduleType` - the module kind (`ObjectModule`, `ManagerModule`, ...; Russian names accepted). Omit it when the object has only one module.
 - `includeVariables` - also list module-level variable declarations (default `false`).
 - `includeComments` - include each method's doc-comment (only shown in `detailed`; default `false`).
-- `responseFormat` - `concise` (default) drops the verbose Parameters and Description columns to save tokens; `detailed` gives the full table with signatures and doc-comments. Use `detailed` when you actually need parameter lists.
+- `responseFormat` - `concise` (default) drops the Parameters and Description columns; `detailed` gives the full table with signatures and doc-comments.
 
 ## What you get
-Markdown: a header with procedure/function counts and total lines, a **Regions** list (with line ranges), an optional **Variables** table, and a **Methods** table (#, Type, Name, Export, Context, Lines, Region - plus Parameters/Description in detailed mode). When the module participates in extension interception, a footer lists those links. When it declares one procedure/function name more than once, a `Repeated method names` note above the table gives each such name's lines and what it means (different `#If` branches are legal; one preprocessor context means the 1C platform will refuse to load the module).
+Markdown: a `Module Structure: <fqn> <moduleType>` header with procedure/function counts and total lines, a **Regions** list (with line ranges), an optional **Variables** table, and a **Methods** table (#, Type, Name, Export, Context, Lines, Region - plus Parameters/Description in detailed mode). When the module participates in extension interception, a footer lists those links. When it declares one name more than once, a `Repeated method names` note gives each such name's lines and what it means (different `#If` branches are legal; one preprocessor context means the platform will refuse to load the module).
 
 ## Notes & gotchas
-- This is for a SINGLE module. To discover module paths across a whole project use `list_modules`.
-- Method names resolve regardless of ru/en dialect (the structure comes from the parsed model, not text matching).
-- Default `concise` mode omits parameter signatures on purpose; switch to `detailed` (and `includeComments=true`) when you need them, or read a single method's full body with `read_method_source`.
+- This is for a SINGLE module. To discover the modules of a project use `list_modules`.
+- Method names resolve regardless of ru/en dialect (the structure comes from the parsed model).
 - Needs the project open and fully indexed; on a still-building project it returns a clear "BSL model is not available" error - let it settle or `clean_project` first.
 
 ---

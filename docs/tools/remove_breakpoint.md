@@ -8,7 +8,7 @@ Stop pausing execution at a BSL source breakpoint. Address it EITHER by breakpoi
 | breakpointId | — | integer | Marker id returned by set_breakpoint |
 | projectName | — | string | EDT project name (when looking up by coordinates) |
 | fqn | — | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
-| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
+| moduleType | — | string | One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module. |
 | lineNumber | — | integer | 1-based line number (when looking up by coordinates) |
 
 ## Guide

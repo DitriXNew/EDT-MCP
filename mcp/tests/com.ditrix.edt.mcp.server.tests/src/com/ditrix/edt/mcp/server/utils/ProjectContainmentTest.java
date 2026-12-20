@@ -133,22 +133,6 @@ public class ProjectContainmentTest
         assertFalse(WorkspacePaths.leavesProject(fixture.project().getFolder("src/CommonModules/Inside"))); //$NON-NLS-1$
     }
 
-    @Test
-    public void aReadableTemplateAddressUnderAJunctionIsRefused() throws Exception
-    {
-        Files.writeString(outside.resolve("Template.txt"), "x", StandardCharsets.UTF_8); //$NON-NLS-1$ //$NON-NLS-2$
-        makeJunction("src/CommonTemplates/Notes"); //$NON-NLS-1$
-        try
-        {
-            BslModuleFiles.resolveReadableFile(fixture.project(), "CommonTemplates/Notes/Template.txt"); //$NON-NLS-1$
-            fail("must be refused"); //$NON-NLS-1$
-        }
-        catch (IllegalArgumentException e)
-        {
-            assertTrue(e.getMessage(), e.getMessage().contains("resolves outside project")); //$NON-NLS-1$
-        }
-    }
-
     /** The refusal comes before any write: a module path under a linked folder creates nothing outside. */
     @Test
     public void nothingIsCreatedOutsideThroughALinkedParent() throws Exception

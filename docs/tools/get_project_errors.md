@@ -13,7 +13,7 @@ Find detailed validation errors and warnings in an EDT project. Parameters and e
 | limit | — | integer | Max problems per page; default 100, max 1000 (optional) |
 | offset | — | integer | Skip this many matching problems - the next page; default 0 (optional) |
 | responseFormat | — | string (one of: concise, detailed) | Output verbosity (optional): concise (default) = leaner table; detailed = adds stored Offset/Length and 'Has docs' |
-| modules | — | array | Modules as {fqn, moduleType} items; omit moduleType when the object has only one module. |
+| modules | — | array | Modules as {fqn, moduleType} items; omit moduleType when the object has only one module. moduleType: One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. |
 
 ## Guide
 Lists EDT configuration problems (validation markers: the same set EDT shows in its *Configuration Problems* view) as a Markdown table, with optional filters. All parameters are optional; with none, every problem across every project is listed, one page of `limit` rows at a time: the report always says how many problems match in total and which `offset` fetches the next page.

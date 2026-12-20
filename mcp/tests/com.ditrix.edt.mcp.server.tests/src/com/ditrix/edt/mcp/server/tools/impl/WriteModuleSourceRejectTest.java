@@ -279,7 +279,9 @@ public class WriteModuleSourceRejectTest
         assertEquals("errors", json.get("rejectOnNewMarkers").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("parameter", json.get("rejectOnNewMarkersSource").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(PROJECT, json.get("projectName").getAsString()); //$NON-NLS-1$
-        assertEquals(MODULE, json.get("modulePath").getAsString()); //$NON-NLS-1$
+        assertEquals("CommonModule.OK", json.get("fqn").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Module", json.get("moduleType").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("the answer names no file", json.has("modulePath")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("append", json.get("mode").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         JsonArray rows = json.getAsJsonArray("newMarkers"); //$NON-NLS-1$
         assertEquals(2, rows.size());
@@ -404,7 +406,8 @@ public class WriteModuleSourceRejectTest
         assertTrue(baseline, baseline.contains("\nnewMarkerCheckReason: baselineUnknown\n")); //$NON-NLS-1$
         assertTrue(baseline, baseline.contains("The write was KEPT")); //$NON-NLS-1$
         // The warning is a quoted frontmatter value, so its own quotes are escaped there.
-        assertTrue(baseline, baseline.contains("get_project_errors modulePaths=[\\\"" + MODULE + "\\\"]")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(baseline, baseline.contains("get_project_errors modules=[{\\\"fqn\\\":\\\"CommonModule.OK\\\"," //$NON-NLS-1$
+            + "\\\"moduleType\\\":\\\"Module\\\"}]")); //$NON-NLS-1$
 
         Steps incomplete = new Steps();
         incomplete.report = ModuleMarkers.Report.uiThread(MODULE);

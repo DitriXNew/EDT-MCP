@@ -7,7 +7,7 @@ Discover the fields passed to outgoing or qualified BSL method calls. BEST-EFFOR
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name (required) |
 | fqn | yes | string | Object that owns the module, e.g. 'CommonModule.Calc', 'Catalog.Goods', 'Catalog.Goods.Form.ItemForm', 'Configuration'. |
-| moduleType | — | string (one of: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule) | Omit when the object has only one module. |
+| moduleType | — | string | One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. Omit when the object has only one module. |
 | method | — | string | Optional method name (case-insensitive) to scope to one method; omit to scan the whole module |
 | qualifier | — | string | Optional call-qualifier filter: keep only calls whose <var> in <var>.Method(...) matches this by prefix or equality (case-insensitive) |
 | limit | — | integer | Max records. Default: 100, max: 500 |

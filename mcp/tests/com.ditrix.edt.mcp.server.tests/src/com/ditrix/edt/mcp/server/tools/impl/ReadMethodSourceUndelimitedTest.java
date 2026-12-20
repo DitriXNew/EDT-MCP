@@ -31,6 +31,8 @@ import com.google.gson.JsonParser;
 public class ReadMethodSourceUndelimitedTest
 {
     private static final String PATH = "CommonModules/Calc/Module.bsl"; //$NON-NLS-1$
+    /** How the messages name {@link #PATH}: its address, never the file. */
+    private static final String LABEL = "CommonModule.Calc Module"; //$NON-NLS-1$
 
     /** EDT's own parse of the saved lines, with its node lines. */
     private static final class Access implements ReadMethodSourceTool.ModuleAccess
@@ -70,7 +72,7 @@ public class ReadMethodSourceUndelimitedTest
 
     private static void assertNamesTheDeclaration(String message, List<String> lines)
     {
-        assertTrue(message, message.contains("Method 'Target' in " + PATH //$NON-NLS-1$
+        assertTrue(message, message.contains("Method 'Target' in " + LABEL //$NON-NLS-1$
             + " is declared in saved source at line 5, but its bounds cannot be read")); //$NON-NLS-1$
         BslMethodRecoveryTest.assertQuotesNoSource(message);
         assertFalse(message, message.contains("lines 5-8")); //$NON-NLS-1$
@@ -92,12 +94,12 @@ public class ReadMethodSourceUndelimitedTest
 
             String both = error(tool.readViaEmf(null, "P", PATH, List.of("Target", "Missing"), true)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             assertNamesTheDeclaration(both, lines);
-            assertTrue(both, both.contains("Error: Method 'Missing' not found in " + PATH)); //$NON-NLS-1$
+            assertTrue(both, both.contains("Error: Method 'Missing' not found in " + LABEL)); //$NON-NLS-1$
 
             String sections = tool.readViaEmf(null, "P", PATH, List.of("Broken", "Target"), true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             assertTrue(sections, sections.contains("methodsFound: 1")); //$NON-NLS-1$
             assertTrue(sections, sections.contains("### Broken\n")); //$NON-NLS-1$
-            assertTrue(sections, sections.contains("> Method 'Target' in " + PATH)); //$NON-NLS-1$
+            assertTrue(sections, sections.contains("> Method 'Target' in " + LABEL)); //$NON-NLS-1$
             assertNamesTheDeclaration(sections, lines);
             assertFalse(sections, sections.contains("### Target")); //$NON-NLS-1$
         }
