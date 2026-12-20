@@ -97,10 +97,19 @@ public class JsonRpcResponse
      */
     public static String errorEnvelope(Object id, int code, String message)
     {
+        return errorEnvelope(id, code, message, null);
+    }
+
+    public static String errorEnvelope(Object id, int code, String message, JsonElement data)
+    {
         JsonObject failure = new JsonObject();
         failure.addProperty(McpKeys.CODE, code);
         failure.addProperty(McpKeys.MESSAGE, message != null ? message : McpConstants.UNKNOWN_ERROR);
         JsonObject envelope = envelope(id);
+        if (data != null)
+        {
+            failure.add("data", data);
+        }
         envelope.add(McpKeys.ERROR, failure);
         return envelope.toString();
     }

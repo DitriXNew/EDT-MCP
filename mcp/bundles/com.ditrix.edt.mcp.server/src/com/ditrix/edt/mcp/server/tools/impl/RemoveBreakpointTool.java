@@ -8,20 +8,21 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.Map;
 
-import org.eclipse.core.resources.IFile;
-
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BreakpointUtils;
-import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 
 /**
- * Removes a previously set line breakpoint, either by its marker id or by
- * (project + module + line) coordinates.
+ * Removes a previously set line breakpoint, either by its marker id or by its coordinates: the project, the
+ * module ({@code fqn} + {@code moduleType}) and the line.
  */
 public class RemoveBreakpointTool implements IMcpTool
 {
@@ -37,7 +38,7 @@ public class RemoveBreakpointTool implements IMcpTool
     public String getDescription()
     {
         return "Stop pausing execution at a BSL source breakpoint. Address it EITHER by breakpointId OR " //$NON-NLS-1$
-            + "by modulePath together with lineNumber - every field is optional on its own, and a call " //$NON-NLS-1$
+            + "by fqn (with moduleType) together with lineNumber - every field is optional on its own, and a call " //$NON-NLS-1$
             + "carrying neither pair is rejected. Parameters and examples: " //$NON-NLS-1$
             + "get_tool_guide('remove_breakpoint')."; //$NON-NLS-1$
     }
@@ -45,11 +46,9 @@ public class RemoveBreakpointTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return ModuleAddressSchema.addModule(JsonSchemaBuilder.object()
             .integerProperty("breakpointId", "Marker id returned by set_breakpoint") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("projectName", "EDT project name (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("modulePath", "Module path from src/ (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("module", "Deprecated alias of modulePath; pass modulePath instead") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty(McpKeys.PROJECT_NAME, "EDT project name (when looking up by coordinates)"), false) //$NON-NLS-1$
             .integerProperty("lineNumber", "1-based line number (when looking up by coordinates)") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
@@ -73,12 +72,8 @@ public class RemoveBreakpointTool implements IMcpTool
     public String execute(Map<String, String> params)
     {
         long breakpointId = JsonNumbers.extractLongArgument(params, "breakpointId", -1L); //$NON-NLS-1$
-        String projectName = JsonUtils.extractStringArgument(params, "projectName"); //$NON-NLS-1$
-        // modulePath is the canonical parameter; "module" is a legacy alias.
-        String modulePath = JsonUtils.extractStringArgument(params, "modulePath"); //$NON-NLS-1$
-        String module = (modulePath != null && !modulePath.isEmpty())
-            ? modulePath
-            : JsonUtils.extractStringArgument(params, "module"); //$NON-NLS-1$
+        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
+        String fqn = JsonUtils.extractStringArgument(params, McpKeys.FQN);
         int lineNumber = JsonUtils.extractIntArgument(params, "lineNumber", -1); //$NON-NLS-1$
 
         try
@@ -90,27 +85,25 @@ public class RemoveBreakpointTool implements IMcpTool
             }
             else
             {
-                if (module == null || module.isEmpty() || lineNumber < 1)
+                if (fqn == null || fqn.isBlank() || lineNumber < 1)
                 {
-                    return ToolResult.error("Provide either breakpointId or modulePath+lineNumber").toJson(); //$NON-NLS-1$
-                }
-                String problem = BslModuleFiles.modulePathProblem(module, "modulePath"); //$NON-NLS-1$
-                if (problem != null)
-                {
-                    return ToolResult.error(problem).toJson();
+                    return ToolResult.error("Provide either breakpointId or fqn (with moduleType) and lineNumber. " //$NON-NLS-1$
+                        + "list_breakpoints lists the breakpoints with both.").toJson(); //$NON-NLS-1$
                 }
                 if (projectName == null || projectName.isEmpty())
                 {
-                    return ToolResult.error("projectName is required with modulePath+lineNumber: " //$NON-NLS-1$
-                        + "modulePath is relative to the project's src folder").toJson(); //$NON-NLS-1$
+                    return ToolResult.error("projectName is required with fqn and lineNumber: the module is " //$NON-NLS-1$
+                        + "resolved in that project.").toJson(); //$NON-NLS-1$
                 }
-                IFile file = BreakpointUtils.resolveModuleFile(projectName, module);
-                if (file == null || !file.exists())
+                // A module never written holds no breakpoint, so it answers removed=false, not an error.
+                ModuleAddressArguments.Outcome outcome = ModuleAddressArguments.read(params,
+                    ProjectContext.of(projectName), ModuleAddressArguments.Need.FILE_MAY_BE_MISSING);
+                if (!outcome.ok())
                 {
-                    return ToolResult.error("Module file not found: " + module + " in project " + projectName //$NON-NLS-1$ //$NON-NLS-2$
-                        + ". Use list_modules to select a module.").toJson(); //$NON-NLS-1$
+                    return outcome.errorJson();
                 }
-                removed = BreakpointUtils.removeBreakpointAt(file, lineNumber);
+                ModuleAddressArguments.Module module = outcome.module();
+                removed = module.fileExists() && BreakpointUtils.removeBreakpointAt(module.file(), lineNumber);
             }
             return ToolResult.success().put("removed", removed).toJson(); //$NON-NLS-1$
         }

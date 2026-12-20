@@ -52,12 +52,11 @@ public final class EmptyModuleRemoval
     /** Verifies the exact path against the native owner-to-external-file mapping. */
     public static Owner resolveOwner(IFile file, MetadataScope scope)
     {
-        String path = file.getProjectRelativePath().toPortableString();
         String fqn = sourceOwnerFqn(file);
         String feature = moduleFeature(file.getName());
         if (scope.isExternalObjects() || scope.configuration() == null || feature == null || fqn == null)
         {
-            throw Refusals.argument("deleteModule supports only owned ObjectModule.bsl or ManagerModule.bsl "
+            throw Refusals.argument("deleteModule supports only an owned ObjectModule or ManagerModule "
                 + "of a configuration or extension. Nothing was deleted.");
         }
 
@@ -65,7 +64,7 @@ public final class EmptyModuleRemoval
             var owner = MetadataNodeResolver.resolveAddress(scope, fqn, false);
             if (!(owner instanceof IBmObject) || owner.getObjectBelonging() != ObjectBelonging.NATIVE)
             {
-                throw Refusals.argument("No owned metadata object was resolved for " + path
+                throw Refusals.argument("No owned metadata object was resolved for " + ModuleAddressAnswer.ofFile(file).label()
                     + ". Adopted objects and external objects are not supported. Nothing was deleted.");
             }
             var ref = owner.eClass().getEStructuralFeature(feature);

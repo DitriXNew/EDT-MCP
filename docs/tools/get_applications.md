@@ -2,6 +2,8 @@
 
 Discover infobases connected to an EDT project. Parameters and examples: get_tool_guide('get_applications').
 
+Skill: `edt-run-and-debug`: load it by name, or resources/read `skill://edt-run-and-debug/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

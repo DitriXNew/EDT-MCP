@@ -19,6 +19,8 @@ rubber-stamping.
 """
 
 from harness import (
+    module_address,
+    module_file,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_no_diff, assert_no_diff_rel, FIXTURE_REL_BY_PROJECT,
     e2e_test, PROJECT, TESTS_PROJECT, assert_diff_contains, read_disk, time,
@@ -304,12 +306,12 @@ def test_missing_projectname_errors_clearly():
 
 @e2e_test(tool="validate_query", kind="read")
 def test_missing_querytext_errors_clearly():
-    # Neither queryText nor modulePath is an actionable XOR error.
+    # Neither queryText nor fqn is an actionable XOR error.
     r = call("validate_query", {
         "projectName": PROJECT,
     })
     err = assert_error(r, "missing required queryText")
-    assert_error_quality(err, names=["queryText", "modulePath"], suggests=["exactly one", "list_modules"],
+    assert_error_quality(err, names=["queryText", "fqn"], suggests=["exactly one", "list_modules"],
                          ctx="missing input mode names both choices")
     assert_no_diff("a rejected call must not touch the project on disk")
 
@@ -339,24 +341,28 @@ def test_stored_module_queries_map_diagnostics_and_skip_dynamic_in_both_language
     ]
     for module, expected_method, requested_method, column, source in cases:
         fqn = "CommonModule." + module
-        path = "CommonModules/%s/Module.bsl" % module
+        # The Russian case addresses its module with the Russian type token; the answer is canonical English.
+        address = fqn if module.startswith("E2EQueries") else "\u041e\u0431\u0449\u0438\u0439\u041c\u043e\u0434\u0443\u043b\u044c." + module
+        path = module_file("CommonModules/%s/Module.bsl" % module, "CommonModule." + module, "Module")
         assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}),
                   "seed dedicated query module")
         assert_diff_contains("<name>%s</name>" % module, "the dedicated module must be exported")
         listed = call("get_metadata_objects", {"projectName": PROJECT, "metadataType": "commonModules", "nameFilter": module})
         assert_ok(listed, "dedicated module model read-back")
         assert_contains(listed.text, "| " + module + " |", "the created module must exist in the model")
-        assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": path,
+        assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
                   "mode": "replace", "source": source, "overwrite": True}), "write stored query fixture")
         saved = read_disk("src/" + path)
         # EDT stores BSL with a BOM and CRLF; the text itself must match exactly.
         assert saved.lstrip("﻿").replace("\r\n", "\n") == source, \
             "the exact query fixture must reach disk"
         for scope in [{}, {"method": requested_method}, {"method": requested_method, "dcsMode": True}]:
-            r = call("validate_query", {"projectName": PROJECT, "modulePath": path, **scope})
+            r = call("validate_query", {"projectName": PROJECT, "fqn": address, **scope})
             assert_ok(r, "stored bilingual module queries")
             payload = r.structured
             assert payload and payload["foundCount"] == 3 and payload["skippedCount"] == 2, payload
+            assert payload["fqn"] == fqn and payload["moduleType"] == "Module", payload
+            assert "modulePath" not in payload and ".bsl" not in r.text, payload
             query = payload["queries"][0]
             assert query["method"] == expected_method and query["line"] == 2, query
             assert query["column"] == column, query
@@ -380,7 +386,7 @@ def test_stored_module_queries_map_diagnostics_and_skip_dynamic_in_both_language
 @e2e_test(tool="validate_query", kind="write-metadata")
 def test_stored_module_with_regions_is_scanned_where_edt_accepts_a_missing_semicolon():
     # #921: the last statement of a block may omit ';' before #КонецОбласти/#EndRegion/#КонецЕсли. EDT accepts
-    # it; the raw grammar does not, and modulePath used to refuse such a module "at the #КонецОбласти line".
+    # it; the raw grammar does not, and the module mode used to refuse such a module "at the #КонецОбласти line".
     cases = [
         ("E2EОбласти921", "Запросы921", 5, [5, 15],
          '#Область ПрограммныйИнтерфейс\n\n'
@@ -405,16 +411,16 @@ def test_stored_module_with_regions_is_scanned_where_edt_accepts_a_missing_semic
          '#EndRegion\n'),
     ]
     for module, method, first_line, lines, source in cases:
-        path = "CommonModules/%s/Module.bsl" % module
+        path = module_file("CommonModules/%s/Module.bsl" % module, "CommonModule." + module, "Module")
         assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + module}),
                   "seed dedicated region module")
         assert_diff_contains("<name>%s</name>" % module, "the dedicated module must be exported")
-        assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": path,
+        assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
                   "mode": "replace", "source": source, "overwrite": True}), "write the region fixture")
         saved = read_disk("src/" + path)
         assert saved.lstrip("﻿").replace("\r\n", "\n") == source, "the exact region fixture must reach disk"
         for scope in [{}, {"method": method.upper()}]:
-            r = call("validate_query", {"projectName": PROJECT, "modulePath": path, **scope})
+            r = call("validate_query", {"projectName": PROJECT, "fqn": "CommonModule." + module, **scope})
             assert_ok(r, "a module EDT accepts must be scanned, not refused at the region line")
             payload = r.structured
             expected = lines if not scope else [first_line]
@@ -427,17 +433,17 @@ def test_stored_module_with_regions_is_scanned_where_edt_accepts_a_missing_semic
 
     # Control: a statement AFTER the region still needs the ';' (EDT reports it too), and the refusal says it is
     # the module's BSL, not a query, at the region line.
-    path = "CommonModules/E2EОбласти921/Module.bsl"
+    path = module_file("CommonModules/E2EОбласти921/Module.bsl", "CommonModule.E2EОбласти921", "Module")
     broken = ('Процедура Запросы921() Экспорт\n'
               '\t#Область ТекстЗапроса\n'
               '\tТекст = "ВЫБРАТЬ 1 КАК Ч"\n'
               '\t#КонецОбласти\n'
               '\tСообщить(Текст);\n'
               'КонецПроцедуры\n')
-    assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": path,
+    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
               "mode": "replace", "source": broken, "overwrite": True, "skipSyntaxCheck": True}),
               "write the broken control")
-    err = assert_error(call("validate_query", {"projectName": PROJECT, "modulePath": path}),
+    err = assert_error(call("validate_query", {"projectName": PROJECT, "fqn": "CommonModule.E2EОбласти921"}),
                        "a syntax error EDT reports must still refuse the module")
     assert_error_quality(err, names=["syntax error at line 4", "not a query"], suggests=["queryText"])
     assert err.count("queryText") == 1 and ".." not in err, "the fallback must be named once: %s" % err
@@ -445,14 +451,17 @@ def test_stored_module_with_regions_is_scanned_where_edt_accepts_a_missing_semic
 
 @e2e_test(tool="validate_query", kind="read")
 def test_module_input_contract_and_resolution_errors_are_actionable():
-    path = "CommonModules/Calc/Module.bsl"
+    calc = "CommonModule.Calc"
     for args, names, hints in [
-        ({"queryText": "SELECT 1", "modulePath": path}, ["queryText", "modulePath"], ["exactly one"]),
-        ({"method": "QueryLiterals538"}, ["method", "modulePath"], ["list_modules"]),
-        ({"method": "QueryLiterals538", "queryText": "SELECT 1"}, ["method", "modulePath"], ["remove method"]),
-        ({"method": " ", "modulePath": path}, ["method"], ["get_module_structure"]),
-        ({"modulePath": "CommonModules/Missing538/Module.bsl"}, ["Missing538"], ["list_modules"]),
-        ({"modulePath": path, "method": "Missing538"}, ["Missing538"], ["get_module_structure"]),
+        ({"queryText": "SELECT 1", "fqn": calc}, ["queryText", "fqn"], ["exactly one"]),
+        ({"method": "QueryLiterals538"}, ["method", "fqn"], ["moduleType"]),
+        ({"method": "QueryLiterals538", "queryText": "SELECT 1"}, ["method", "fqn"], ["remove method"]),
+        ({"moduleType": "Module", "queryText": "SELECT 1"}, ["moduleType", "fqn"], ["remove moduleType"]),
+        ({"method": " ", "fqn": calc}, ["method"], ["get_module_structure"]),
+        ({"fqn": "CommonModule.Missing538"}, ["Missing538"], ["get_metadata_objects"]),
+        ({"fqn": "Catalog.Catalog"}, ["Catalog.Catalog"], ["moduleType"]),
+        ({"fqn": calc, "method": "Missing538"}, ["Missing538"], ["get_module_structure"]),
+        ({"modulePath": "CommonModules/Calc/Module.bsl"}, ["modulePath"], ["fqn", "moduleType"]),
     ]:
         r = call("validate_query", {"projectName": PROJECT, **args})
         err = assert_error(r, "module input contract")
@@ -462,7 +471,7 @@ def test_module_input_contract_and_resolution_errors_are_actionable():
 
 @e2e_test(tool="validate_query", kind="read")
 def test_method_without_query_literals_returns_empty_with_querytext_hint():
-    r = call("validate_query", {"projectName": PROJECT, "modulePath": "CommonModules/Calc/Module.bsl", "method": "Add"})
+    r = call("validate_query", {"projectName": PROJECT, "fqn": "CommonModule.Calc", "method": "Add"})
     assert_ok(r, "method with no query literals")
     assert r.structured["queries"] == [] and r.structured["skipped"] == [], r.structured
     assert r.structured["foundCount"] == 0 and r.structured["skippedCount"] == 0, r.structured

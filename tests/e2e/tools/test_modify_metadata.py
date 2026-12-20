@@ -198,7 +198,7 @@ def test_template_cells_merge_preserves_parameter_and_supports_replace_and_clear
 
     # The renderer reads the live BM content; disk checks above pin the actual parameter and style.
     wait_for_project_ready()
-    shot = call("get_template_screenshot", {"projectName": PROJECT, "templatePath": fqn})
+    shot = call("get_template_screenshot", {"projectName": PROJECT, "fqn": fqn})
     assert_ok(shot, "merged template renders from the live model")
     blob = shot.raw["result"]["content"][0]["resource"]["blob"]
     assert base64.b64decode(blob)[:8] == b"\x89PNG\r\n\x1a\n", "renderer must return a PNG"
@@ -326,7 +326,7 @@ def test_form_parameter_type_guard_in_extension_project():
         assert_ok(after, "read extension parameter after refusal")
         assert before.text == after.text, "extension parameter must remain untyped"
         assert read_disk(disk_path) == before_disk, "refusal must leave the extension form file unchanged"
-        valid = call("validate_form_model", {"projectName": TESTS_PROJECT, "formFqn": form})
+        valid = call("validate_form_model", {"projectName": TESTS_PROJECT, "fqn": form})
         assert_ok(valid, "validate extension form with arbitrary parameter")
         assert valid.structured.get("valid") is True, valid.structured
         assert_ok(call("modify_metadata", {
@@ -3762,7 +3762,7 @@ def test_scheduled_job_method_name_not_exported_is_error():
               "seed a fresh (default Server-kind) CommonModule")
     wait_for_project_ready()
     assert_ok(call("write_module_source", {
-        "projectName": PROJECT, "modulePath": "CommonModules/%s/Module.bsl" % module,
+        "projectName": PROJECT, "fqn": "CommonModule." + module, "moduleType": "Module",
         "mode": "replace", "overwrite": True,
         "source": "Procedure Foo()\nEndProcedure\n",
     }), "seed a NON-exported procedure")
@@ -3793,7 +3793,7 @@ def test_scheduled_job_method_name_non_server_module_is_error():
     }), "seed a CLIENT (non-server) CommonModule")
     wait_for_project_ready()
     assert_ok(call("write_module_source", {
-        "projectName": PROJECT, "modulePath": "CommonModules/%s/Module.bsl" % module,
+        "projectName": PROJECT, "fqn": "CommonModule." + module, "moduleType": "Module",
         "mode": "replace", "overwrite": True,
         "source": "Procedure Foo() Export\nEndProcedure\n",
     }), "seed an EXPORTED procedure on the non-server module")

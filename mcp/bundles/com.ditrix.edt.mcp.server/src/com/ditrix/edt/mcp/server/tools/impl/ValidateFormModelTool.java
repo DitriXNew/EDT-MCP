@@ -14,8 +14,10 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.form.FormToolArguments;
+import com.ditrix.edt.mcp.server.utils.FormAddress;
+import com.ditrix.edt.mcp.server.utils.FormEditorAddress;
 import com.ditrix.edt.mcp.server.utils.FormEventCatalog;
-import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.FormModelValidator;
 import com.ditrix.edt.mcp.server.utils.FormSourceCheck;
@@ -37,8 +39,6 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 public class ValidateFormModelTool implements IMcpTool
 {
     public static final String NAME = "validate_form_model"; //$NON-NLS-1$
-
-    private static final String PARAM_FORM_FQN = "formFqn"; //$NON-NLS-1$
 
     @Override
     public String getName()
@@ -63,10 +63,7 @@ public class ValidateFormModelTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME, "EDT project name (required).", true) //$NON-NLS-1$
-            .stringProperty(PARAM_FORM_FQN,
-                "FQN of the form to validate (required), as 'Type.Object.Form.FormName' (e.g. " //$NON-NLS-1$
-                    + "'Catalog.Goods.Form.ItemForm') or 'CommonForm.Name'.", //$NON-NLS-1$
-                true)
+            .stringProperty(McpKeys.FQN, FormToolArguments.FORM_FQN, true)
             .build();
     }
 
@@ -76,7 +73,7 @@ public class ValidateFormModelTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the validation ran", true) //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("valid", "True when no finding has severity 'error'.") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("formPath", "The normalized FQN of the form that was validated.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty(McpKeys.FQN, "The canonical FQN of the form that was validated.") //$NON-NLS-1$
             .integerProperty("errors", "Number of findings with severity 'error'.") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("warnings", "Number of findings with severity 'warning'.") //$NON-NLS-1$ //$NON-NLS-2$
             .objectArrayProperty("findings", //$NON-NLS-1$
@@ -84,7 +81,7 @@ public class ValidateFormModelTool implements IMcpTool
                     + "identifier), 'path' (where it is, e.g. 'Field.Description' or '(form)' - usually " //$NON-NLS-1$
                     + "an address other form tools accept, but a duplicate name and the kinds with no " //$NON-NLS-1$
                     + "address of their own are locations only; a source-file finding is " //$NON-NLS-1$
-                    + "'<file>:<line>:<column>') and 'message'.") //$NON-NLS-1$
+                    + "'<fqn>.Form:<line>:<column>') and 'message'.") //$NON-NLS-1$
             .build();
     }
 
@@ -97,13 +94,13 @@ public class ValidateFormModelTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String missing = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, PARAM_FORM_FQN);
+        String missing = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.FQN);
         if (missing != null)
         {
             return missing;
         }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
-        String formFqn = JsonUtils.extractStringArgument(params, PARAM_FORM_FQN);
+        String formFqn = JsonUtils.extractStringArgument(params, McpKeys.FQN);
 
         String building = ProjectStateChecker.buildingErrorOrNull(projectName);
         if (building != null)
@@ -117,31 +114,29 @@ public class ValidateFormModelTool implements IMcpTool
         }
 
         String normFqn = MetadataTypeUtils.normalizeFqn(formFqn);
-        // The address a caller writes is Type.Object.Form.Name; the resolver wants the .forms. shape,
-        // and this is the one place that knows the difference.
-        String formPath = FormMemberAddress.parseFormPath(normFqn);
-        String notFound = "Form not found: '" + formFqn //$NON-NLS-1$
-            + "'. Address a form as 'Type.Object.Form.FormName' or 'CommonForm.Name'; " //$NON-NLS-1$
-            + "get_metadata_objects lists the forms an object owns."; //$NON-NLS-1$
+        // The address a caller writes is Type.Object.Form.Name; the resolver wants the .forms. shape.
+        String formPath = FormEditorAddress.formPathOf(formFqn);
         if (formPath == null)
         {
-            return ToolResult.error(notFound).toJson();
+            return ToolResult.error(FormEditorAddress.notAFormMessage(formFqn)).toJson();
         }
+        String notFound = FormAddress.notFoundMessage(formPath) + resolved.scope().addressingHint(normFqn);
 
         try
         {
             final Version version = platformVersionOf(resolved);
             FormElementWriter.FormEditContext context =
                 FormElementWriter.resolveForEdit(resolved.project(), resolved.scope(), formPath, notFound);
+            String fqn = context.read(MetadataNodeResolver::addressOf);
             ModelRead read = FormElementWriter.readEditableForm(context, "ValidateFormModel", //$NON-NLS-1$
                 (formModel, tx) -> new ModelRead(FormModelValidator.validate(formModel,
                     container -> FormEventCatalog.availableEventNames(container, version)),
                     FormSourceCheck.sourcePathOf(context.project, formModel)));
             List<FormModelValidator.Finding> findings = new ArrayList<>(read.findings());
             // The file is parsed after the model read, in a read of its own, as EDT's importer does.
-            findings.addAll(FormModelValidator.sourceFindings(
-                FormSourceCheck.check(context.project, context.bmModel, read.sourceFile(), version)));
-            return report(normFqn, findings);
+            findings.addAll(FormModelValidator.sourceFindings(FormSourceCheck.check(context.project,
+                context.bmModel, read.sourceFile(), version, FormSourceCheck.contentLabel(fqn))));
+            return report(fqn, findings);
         }
         catch (Exception e)
         {
@@ -176,7 +171,7 @@ public class ValidateFormModelTool implements IMcpTool
     }
 
     /** The findings, plus the two counts a caller branches on before reading any of them. */
-    private static String report(String normFqn, List<FormModelValidator.Finding> findings)
+    private static String report(String fqn, List<FormModelValidator.Finding> findings)
     {
         List<Map<String, String>> rows = new ArrayList<>();
         int errors = 0;
@@ -195,13 +190,13 @@ public class ValidateFormModelTool implements IMcpTool
         }
         return ToolResult.success()
             .put("valid", errors == 0) //$NON-NLS-1$
-            .put("formPath", normFqn) //$NON-NLS-1$
+            .put(McpKeys.FQN, fqn)
             .put("errors", errors) //$NON-NLS-1$
             .put("warnings", findings.size() - errors) //$NON-NLS-1$
             .put("findings", rows) //$NON-NLS-1$
             .put(McpKeys.MESSAGE, errors == 0
-                ? "No errors in " + normFqn + "." //$NON-NLS-1$ //$NON-NLS-2$
-                : errors + " error(s) in " + normFqn + ".") //$NON-NLS-1$ //$NON-NLS-2$
+                ? "No errors in " + fqn + "." //$NON-NLS-1$ //$NON-NLS-2$
+                : errors + " error(s) in " + fqn + ".") //$NON-NLS-1$ //$NON-NLS-2$
             .toJson();
     }
 }

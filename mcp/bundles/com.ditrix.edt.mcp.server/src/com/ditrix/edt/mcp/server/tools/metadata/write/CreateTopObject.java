@@ -10,6 +10,7 @@ import static com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataServi
 import static com.ditrix.edt.mcp.server.tools.metadata.write.CreationModel.BmContext;
 
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -60,7 +61,7 @@ public final class CreateTopObject
         final CreateTarget target;
         final String normFqn;
         final Props props;
-        final String synonymLanguage;
+        final Map<String, String> synonyms;
         /** Declared locales with no synonym yet; {@code null} when no synonym was written. */
         final List<String> localesMissing;
         /** Whether the synonym went to a declared language the configuration itself does not use. */
@@ -69,7 +70,7 @@ public final class CreateTopObject
         final MdNameNormalizer.Report normReport;
 
         TopLevelRequest(IProject project, Configuration config, String projectName, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
-            CreateTarget target, String normFqn, Props props, String synonymLanguage,
+            CreateTarget target, String normFqn, Props props, Map<String, String> synonyms,
             List<String> localesMissing, boolean localeUnused, TypeSpecific typeSpecific,
             MdNameNormalizer.Report normReport)
         {
@@ -81,7 +82,7 @@ public final class CreateTopObject
             this.target = target;
             this.normFqn = normFqn;
             this.props = props;
-            this.synonymLanguage = synonymLanguage;
+            this.synonyms = synonyms;
             this.typeSpecific = typeSpecific;
             this.normReport = normReport;
         }
@@ -157,7 +158,7 @@ public final class CreateTopObject
                         throw new RuntimeException("the EDT factory cannot create a '" + eClass.getName() //$NON-NLS-1$
                             + "' object"); //$NON-NLS-1$
                     }
-                    CreationFeatures.applyScalarProps(newObject, req.props, req.synonymLanguage);
+                    CreationFeatures.applyScalarProps(newObject, req.props, req.synonyms);
                     // Type-specific defaults applied on top of the factory's default content (sets the
                     // namespace for an XDTOPackage - always non-empty, defaulted when omitted).
                     req.typeSpecific.applyTo(newObject);
@@ -187,7 +188,7 @@ public final class CreateTopObject
             List<String> exportFqns = content.exportFqns(req, configFqn);
             boolean persisted = BmTransactions.forceExportToDisk(req.project, exportFqns);
             return session.created(new SuccessInfo(req.normFqn, createdKind, name, persisted, req.props,
-                req.synonymLanguage, req.localesMissing, req.localeUnused, req.typeSpecific,
+                req.synonyms, req.localesMissing, req.localeUnused, req.typeSpecific,
                 req.normReport), templateFilePath);
         };
     }

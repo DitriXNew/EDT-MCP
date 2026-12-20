@@ -31,6 +31,24 @@ public class JsonRpcRequest
     /** The {@code params} member of {@code notifications/cancelled} that says why, when it says. */
     public static final String PARAM_REASON = "reason"; //$NON-NLS-1$
 
+    // The standalone stdio runtime reads this DTO without the HTTP revision classes.
+    private transient boolean stateless;
+
+    public void admitStateless()
+    {
+        stateless = true;
+    }
+
+    public boolean stateless()
+    {
+        return stateless;
+    }
+
+    public boolean isSessionHandshake()
+    {
+        return !stateless && McpConstants.METHOD_INITIALIZE.equals(method);
+    }
+
     private String jsonrpc;
     private Object id;
     private String method;

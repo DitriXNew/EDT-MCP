@@ -58,7 +58,6 @@ public final class InputSchemaCompactor
     private static final String EXPECTED_HASH = "expectedHash"; //$NON-NLS-1$
     private static final String CONFIRM = "confirm"; //$NON-NLS-1$
     private static final String NORMALIZE_YO = "normalizeYo"; //$NON-NLS-1$
-    private static final String KEY_MODULE_ALIAS = "module"; //$NON-NLS-1$
 
     /** JSON Schema {@code "description"} key. */
     private static final String KEY_DESCRIPTION = "description"; //$NON-NLS-1$
@@ -119,6 +118,15 @@ public final class InputSchemaCompactor
      */
     private static final Set<String> KEEP_IN_EVERY_TOOL = asSet("modulePath"); //$NON-NLS-1$
 
+    /**
+     * The module-address pairs: a tool declaring BOTH members keeps both descriptions. {@code fqn} is a bare
+     * string whose only statement of the owner shape is its example, and the optional kind's description is the
+     * only place that says when it may be left out. The pair, not {@code fqn} alone, so the metadata tools'
+     * {@code fqn} stays as it is.
+     */
+    private static final List<List<String>> MODULE_ADDRESS_PAIRS = List.of(
+        List.of(McpKeys.FQN, McpKeys.MODULE_TYPE), List.of(McpKeys.FROM_FQN, McpKeys.FROM_MODULE_TYPE));
+
     /** The conflict-policy parameter shared by the launch tools and {@code update_database}. */
     private static final String KEY_EXTERNAL_CHANGES = "externalInfobaseChanges"; //$NON-NLS-1$
 
@@ -154,7 +162,9 @@ public final class InputSchemaCompactor
         keep.put("semantic_search", asSet("projects", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "top", McpKeys.LIMIT));
         keep.put("semantic_index", asSet("action"));
         // Opt-in scope, regex exclusion and byte-limit incompleteness are not structural.
-        keep.put("search_in_code", asSet("includeTextTemplates")); //$NON-NLS-1$ //$NON-NLS-2$
+        keep.put("search_in_code", asSet("includeTextTemplates", "objects", "objectFqns", "moduleTypes")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        // Loose versus exact object scope is not structural.
+        keep.put("search_in_dcs", asSet("objects", "objectFqns")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // This opt-in is conditionally required; a bare optional boolean cannot express that.
         keep.put("delete_project", asSet("deleteExternalContent")); //$NON-NLS-1$ //$NON-NLS-2$
         // Successful XML publication replaces the whole destination, including obsolete files.
@@ -174,17 +184,18 @@ public final class InputSchemaCompactor
         // The only statement anywhere that a 'task' marker means a To-do, Fix-me, XXX or HACK tag.
         // priority sub-filters the TASK family only - a bookmark has no priority, and the
         // combination is rejected. The enum lists high|normal|low with nothing saying that.
-        keep.put("get_markers", asSet("markerKind", "priority")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        // Two filters that are mutually exclusive and differ in matching semantics; modulePaths carries
-        // its value shape (a src-relative module path), which the plain string array cannot state.
-        keep.put("get_project_errors", asSet("objects", "objectFqns", "modulePaths")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        // objects/objectFqns: mutually exclusive, and they differ in matching semantics.
+        keep.put("get_markers", asSet("markerKind", "priority", "objects", "objectFqns")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        // Two filters that are mutually exclusive and differ in matching semantics; modules says when its
+        // items may leave moduleType out, which the item schema cannot state.
+        keep.put("get_project_errors", asSet("objects", "objectFqns", "modules")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         // Name-only compatibility filter vs Name-or-localized-Synonym discovery filter.
         keep.put("get_metadata_objects", asSet("nameFilter", "textFilter")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // 'callers' vs 'callees' - the enum values alone do not say which way they point.
         // methodName is REQUIRED for callers/callees and optional only for the module-wide
         // 'outgoing' mode - a conditional the schema states nowhere. The committed
         // benchmark shows the failure: V3 and V4 both planned direction='callers' with a
-        // module path and no methodName, which the tool rejects before looking anything up.
+        // module and no methodName, which the tool rejects before looking anything up.
         keep.put("get_method_call_hierarchy", //$NON-NLS-1$
             asSet("direction", "methodName")); //$NON-NLS-1$ //$NON-NLS-2$
         // Neither methodName nor methodNames is 'required', yet one of them must be passed -
@@ -200,13 +211,10 @@ public final class InputSchemaCompactor
         // only the two declared required parameters looks schema-valid and fails at runtime.
         // methodName is required by all three method-targeted modes; expectedHash becomes
         // mandatory for the same modes instead of merely being an optional any-mode guard.
-        // formName / commandName: with objectName on a NON-common object and
-        // moduleType=FormModule / CommandModule, path resolution refuses the write without
-        // them. Same conditional shape as mode->oldSource, one step further out.
-        // fromModulePath / methodNames (#978): source is not 'required' any more, and only these say what replaces
-        // it, which modes a copy runs in, and that deleteMethods takes the names too.
+        // methodNames (#978): source is not 'required' any more, and only it says what replaces it, which modes a
+        // copy (fromFqn) runs in, and that deleteMethods takes the names too.
         keep.put("write_module_source", asSet(EXPECTED_HASH, "mode", "oldSource", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "methodName", "formName", "commandName", "fromModulePath", "methodNames")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "methodName", "methodNames")); //$NON-NLS-1$ //$NON-NLS-2$
         // The enum cannot express either fact: md is the default, and xml is legal only for
         // action=get + type=schema + a bare root. Without this one clause a schema-valid
         // format=xml call can select a fragment, dynamic-list type, or mutation and be refused.
@@ -317,11 +325,10 @@ public final class InputSchemaCompactor
         // and structure - and cannot tell that the signatures were dropped rather than
         // absent. includeComments=true does not bring them back.
         keep.put("get_module_structure", asSet(RESPONSE_FORMAT)); //$NON-NLS-1$
-        // modulePath is relative to the project's src folder, so a breakpoint by
-        // coordinates is refused without projectName; remove_breakpoint cannot mark it required.
-        // module beside modulePath reads as a second parameter unless it says it is the old alias.
-        keep.put("set_breakpoint", asSet(McpKeys.PROJECT_NAME, KEY_MODULE_ALIAS));
-        keep.put("remove_breakpoint", asSet(McpKeys.PROJECT_NAME, KEY_MODULE_ALIAS));
+        // The module is resolved in projectName, so a breakpoint by coordinates is refused without it;
+        // remove_breakpoint cannot mark it required.
+        keep.put("set_breakpoint", asSet(McpKeys.PROJECT_NAME));
+        keep.put("remove_breakpoint", asSet(McpKeys.PROJECT_NAME));
         keepProjectAndMetadataParameters(keep);
         return Collections.unmodifiableMap(keep);
     }
@@ -362,14 +369,14 @@ public final class InputSchemaCompactor
         // form as it looked BEFORE the caller's edit. Only refresh=true guarantees a real
         // render or an explicit failure. A stale screenshot is indistinguishable from a
         // current one, so validating a UI change against it silently validates the old UI.
-        // projectName stops being optional the moment formPath names a form - omitting BOTH
+        // projectName stops being optional the moment fqn names a form - omitting BOTH
         // is what targets the active editor. Compacted, the two read as independent.
+        // A form or template fqn's example is the only statement of its shape ('...Form.Name').
         keep.put("get_form_screenshot", //$NON-NLS-1$
-            asSet("refresh", McpKeys.PROJECT_NAME)); //$NON-NLS-1$
-        keep.put("get_form_layout_snapshot", asSet(McpKeys.PROJECT_NAME)); //$NON-NLS-1$
-        // templatePath is a metadata FQN ('CommonTemplate.Name'), NOT a filesystem path -
-        // and its NAME says otherwise, so the prose is the only thing preventing a .mxl path.
-        keep.put("get_template_screenshot", asSet("templatePath")); //$NON-NLS-1$ //$NON-NLS-2$
+            asSet("refresh", McpKeys.PROJECT_NAME, McpKeys.FQN)); //$NON-NLS-1$
+        keep.put("get_form_layout_snapshot", asSet(McpKeys.PROJECT_NAME, McpKeys.FQN)); //$NON-NLS-1$
+        keep.put("get_template_screenshot", asSet(McpKeys.FQN)); //$NON-NLS-1$
+        keep.put("validate_form_model", asSet(McpKeys.FQN)); //$NON-NLS-1$
         // Two similarly named projects with opposite roles: projectName is the BASE
         // configuration (NOT the extension), extensionProjectName picks the destination and
         // is mandatory once several extensions exist. Stripped, the natural reading is wrong.
@@ -450,10 +457,41 @@ public final class InputSchemaCompactor
         }
         Set<String> keep = new HashSet<>(KEEP.getOrDefault(toolName, Collections.emptySet()));
         keep.addAll(KEEP_IN_EVERY_TOOL);
+        keep.addAll(moduleAddressParameters(inputSchema));
         JsonElement copy = inputSchema.deepCopy();
         stripSchema(copy, keep);
         hideServerCheckedMembers(copy, MEMBERS_CHECKED_ON_SERVER.getOrDefault(toolName, Collections.emptySet()));
         return copy;
+    }
+
+    /**
+     * The module-address parameters this schema declares: each {@link #MODULE_ADDRESS_PAIRS} pair declared whole,
+     * and a {@code modules} list whose items declare {@code fqn}.
+     */
+    private static Set<String> moduleAddressParameters(JsonElement schema)
+    {
+        Set<String> kept = new HashSet<>();
+        JsonElement properties = schema.isJsonObject() ? schema.getAsJsonObject().get(KEY_PROPERTIES) : null;
+        if (properties == null || !properties.isJsonObject())
+        {
+            return kept;
+        }
+        JsonObject declared = properties.getAsJsonObject();
+        for (List<String> pair : MODULE_ADDRESS_PAIRS)
+        {
+            if (declared.has(pair.get(0)) && declared.has(pair.get(1)))
+            {
+                kept.addAll(pair);
+            }
+        }
+        JsonElement list = declared.get(McpKeys.MODULES);
+        JsonElement items = list != null && list.isJsonObject() ? list.getAsJsonObject().get(KEY_ITEMS) : null;
+        JsonElement members = items != null && items.isJsonObject() ? items.getAsJsonObject().get(KEY_PROPERTIES) : null;
+        if (members != null && members.isJsonObject() && members.getAsJsonObject().has(McpKeys.FQN))
+        {
+            kept.add(McpKeys.MODULES);
+        }
+        return kept;
     }
 
     /** Reduces each named parameter to its opaque form: {@code object}, or array of {@code object}. */

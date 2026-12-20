@@ -89,8 +89,8 @@ public class MetadataReferenceServiceAdoptedCopyTest
         assertEquals(List.of(URI.createURI("bm://" + BASE + "/CommonModule.Calc#/")), finder.targets); //$NON-NLS-1$ //$NON-NLS-2$
         String report = MetadataReferenceService.formatOutput(FQN, collector);
         assertTrue(report, report.contains("**Total references found:** 2\n")); //$NON-NLS-1$
-        assertTrue(report, report.contains("- " + BASE + "/CommonModules/P7CalcUser/Module.bsl [Line 7]\n")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(report, report.contains("- CommonModules/tests_SampleTests/Module.bsl [Line 7]\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.P7CalcUser Module (project " + BASE + ") [Line 7]\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(report, report.contains("- CommonModule.tests_SampleTests Module [Line 7]\n")); //$NON-NLS-1$
         assertTrue(report, report.contains(MetadataReferenceService.adoptionNote(FQN, EXTENSION, BASE, List.of())));
     }
 
@@ -115,11 +115,11 @@ public class MetadataReferenceServiceAdoptedCopyTest
     {
         assertEquals("**Adopted object:** CommonModule.Calc in TestConfiguration.tests is an adopted copy of the " //$NON-NLS-1$
             + "object in base project TestConfiguration. BSL references were searched from the base project: rows " //$NON-NLS-1$
-            + "prefixed TestConfiguration/ are callers in the base, rows of another extension carry its project, and " //$NON-NLS-1$
+            + "marked (project TestConfiguration) are callers in the base, rows of another extension carry its project, and " //$NON-NLS-1$
             + "the metadata references are this project's.", //$NON-NLS-1$
             MetadataReferenceService.adoptionNote(FQN, EXTENSION, BASE, List.of(EXTENSION)));
         assertEquals("**Adopted copies:** CommonModule.Calc is adopted by TestConfiguration.tests, Ext2; BSL " //$NON-NLS-1$
-            + "references to the copies are listed with the project prefix.", //$NON-NLS-1$
+            + "references to the copies are marked with their project.", //$NON-NLS-1$
             MetadataReferenceService.adoptionNote(FQN, BASE, null, List.of(EXTENSION, "Ext2"))); //$NON-NLS-1$
         assertNull(MetadataReferenceService.adoptionNote(FQN, BASE, null, List.of()));
     }

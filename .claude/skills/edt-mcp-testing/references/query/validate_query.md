@@ -16,8 +16,8 @@ Require a complete `VALID` verdict for the first query and proven `INVALID` issu
 Create a dedicated temporary CommonModule with `create_metadata` and save its source using `write_module_source`. Include a `BuildQuery` method containing a valid SELECT, a malformed static query, a SELECT-leading concatenation and a string such as `"SELECT file"`. Include a second method without queries. Use continuation lines and escaped quotes in the static literals. Do not change shared fixture modules or their search counts.
 
 ```text
-validate_query(projectName="TestConfiguration", modulePath="CommonModules/QueryProbe/Module.bsl")
-validate_query(projectName="TestConfiguration", modulePath="CommonModules/QueryProbe/Module.bsl", method="buildquery")
+validate_query(projectName="TestConfiguration", fqn="CommonModule.QueryProbe")
+validate_query(projectName="TestConfiguration", fqn="CommonModule.QueryProbe", method="buildquery")
 ```
 
 - Read saved BSL, never an unsaved editor buffer. Omit `method` to include module-level literals; method lookup is case-insensitive.
@@ -29,6 +29,6 @@ validate_query(projectName="TestConfiguration", modulePath="CommonModules/QueryP
 
 ## Refusals and cleanup
 
-Pass both/neither of `queryText` and `modulePath`, `method` without `modulePath`, blank/missing methods, nonexistent paths, and malformed stored BSL. Require actionable structured errors naming the input and a discovery tool or `queryText` fallback. A proven invalid query is an informational verdict, not a tool error; unavailable native validation is an error.
+Pass both/neither of `queryText` and `fqn`, `method` without `fqn`, blank/missing methods, an unknown owner or kind, and malformed stored BSL. Require actionable structured errors naming the input and a discovery tool or `queryText` fallback. A proven invalid query is an informational verdict, not a tool error; unavailable native validation is an error.
 
 For executable assertions use `tests/e2e/tools/test_validate_query.py`. Revert the temporary module through the orchestrator's fixture/model reset; confirm no fixture changes remain. For resource/schema details use `get_tool_guide('validate_query')`.

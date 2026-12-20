@@ -21,6 +21,7 @@ import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com._1c.g5.v8.dt.validation.marker.Marker;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
+import com.ditrix.edt.mcp.server.utils.ObjectScopeFilter;
 
 import com.ditrix.edt.mcp.server.tools.problems.AddressLookup.AddressResolution;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemMarkers.CollectContext;
@@ -29,16 +30,6 @@ import com.ditrix.edt.mcp.server.tools.problems.ProblemMarkers.ErrorInfo;
 /** Builds the exact-address report and the matching machine-readable page. */
 public final class AddressProblemReport
 {
-    /**
-     * What an {@code objectFqns} call asks for: the project, severity and check-id filters, the requested
-     * exact addresses and the {@code modulePaths} filter ({@code projectName}, {@code severity} and
-     * {@code checkId} may be {@code null}; the lists are never {@code null}).
-     */
-    public record AddressQuery(String projectName, String severity, String checkId, List<String> objectFqns,
-        List<String> modulePaths)
-    {
-    }
-
     private AddressProblemReport()
     {
     }
@@ -66,30 +57,17 @@ public final class AddressProblemReport
         List<String> objectFqns, int limit, boolean detailed)
     {
         return getProjectErrorsByAddress(projectName, severity, checkId, objectFqns, limit, detailed,
-            Collections.<String> emptyList());
+            ProblemModules.NONE, 0);
     }
 
     /**
-     * As {@link #getProjectErrorsByAddress(String, String, String, List, int, boolean)} plus the
-     * {@code modulePaths} filter, AND-ed with the resolved addresses and applied before the limit.
+     * As {@link #getProjectErrorsByAddress(String, String, String, List, int, boolean)} for one PAGE starting at
+     * {@code offset}, AND-ed with the named {@code modules} before the limit; the payload carries the total and
+     * the next offset next to the rows.
      */
     public static String getProjectErrorsByAddress(String projectName, String severity, String checkId,
-        List<String> objectFqns, int limit, boolean detailed, List<String> modulePaths)
+        List<String> objectFqns, int limit, boolean detailed, ProblemModules modules, int offset)
     {
-        return getProjectErrorsByAddress(new AddressQuery(projectName, severity, checkId, objectFqns, modulePaths),
-            limit, detailed, 0);
-    }
-
-    /**
-     * As {@link #getProjectErrorsByAddress(String, String, String, List, int, boolean, List)} for one PAGE
-     * starting at {@code offset}; the payload carries the total and the next offset next to the rows.
-     */
-    public static String getProjectErrorsByAddress(AddressQuery query, int limit, boolean detailed, int offset)
-    {
-        String projectName = query.projectName();
-        String severity = query.severity();
-        List<String> objectFqns = query.objectFqns();
-        List<String> modulePaths = query.modulePaths();
         try
         {
             IMarkerManager markerManager = EdtAccess.validation().getMarkerManager();
@@ -123,13 +101,13 @@ public final class AddressProblemReport
                 // that resolved through the fallback would match no marker at all) and not by one
                 // merged set (that would apply one project's spelling to another's markers).
                 CollectContext collectContext = new CollectContext(ProjectProblems.parseSeverityFilter(severity),
-                    query.checkId(), Collections.<String> emptySet(),
+                    checkId, Collections.<String> emptySet(),
                     EdtAccess.validation().getCheckRepository(), EdtAccess.validation().getFixRepository(),
                     limit, unresolvedShown, unresolvedFilteredOut, true,
-                    filterVariantsByProject(resolution.scopeByProject), MarkerRows.modulePathKeys(modulePaths),
+                    filterVariantsByProject(resolution.scopeByProject), MarkerRows.modulePathKeys(modules.paths()),
                     offset);
                 IProject indexProject = MarkerRows.indexProject(projectName);
-                Set<String> moduleIds = MarkerRows.moduleObjectIds(indexProject, modulePaths);
+                Set<String> moduleIds = modules.objectIds();
                 Map<IProject, List<Marker>> markersByProject = MarkerRows.groupMarkersByProject(markerManager,
                     projectName, indexProject, collectContext.severityFilter, moduleIds);
                 errors = ProblemMarkers.collectErrors(markersByProject, bmModelManager, collectContext);
@@ -144,14 +122,14 @@ public final class AddressProblemReport
 
             StringBuilder table = new StringBuilder();
             int shown = appendAddressPage(table, errors, offset, total, detailed, unresolvedShown);
-            String report = assembleAddressReport(table.length() > 0 ? table.toString() : null, query,
-                resolution, unresolvedShown, unresolvedFilteredOut);
+            String report = assembleAddressReport(table.length() > 0 ? table.toString() : null, projectName,
+                severity, objectFqns, resolution, unresolvedShown, unresolvedFilteredOut, modules.labels());
             if (resolution.error != null)
             {
                 return resolution.error;
             }
             StringBuilder withModuleNote = new StringBuilder(report).append(otherSeverities);
-            ProjectProblems.appendModulePathsNotFound(withModuleNote, projectName, modulePaths);
+            modules.appendWithoutFileNote(withModuleNote);
             // The machine rows are the rows the report shows: a row cut by the size budget is on the next page.
             return addressPayload(withModuleNote.toString(), errors.subList(0, Math.min(shown, errors.size())),
                 resolution, total, offset);
@@ -176,7 +154,7 @@ public final class AddressProblemReport
         for (Map.Entry<String, Set<String>> entry : scopeByProject.entrySet())
         {
             // Full ADDRESSES: these spellings came back from a resolver, so the parity is known.
-            variants.put(entry.getKey(), ProjectProblems.scanFilterVariants(entry.getValue(), true));
+            variants.put(entry.getKey(), ObjectScopeFilter.variants(entry.getValue(), true));
         }
         return variants;
     }
@@ -191,8 +169,9 @@ public final class AddressProblemReport
      * {@link ProblemWarnings#appendIncompleteScopeWarning} directly.</p>
      *
      * @param errors every matching problem row (the first {@code limit} are rendered as the page)
-     * @param query the request: its project and severity filters, the requested addresses and the
-     *            {@code modulePaths} filter are echoed in the empty-report banner
+     * @param projectName the project filter, may be {@code null}/empty
+     * @param severity the severity filter, may be {@code null}/empty
+     * @param objectFqns the requested addresses, echoed in the banner
      * @param limit the page size
      * @param detailed whether to render the full table
      * @param resolution the per-address verdicts, including the partial-answer map
@@ -200,8 +179,18 @@ public final class AddressProblemReport
      * @param unresolvedFilteredOut out-counter of markers excluded because their location was unknown
      * @return the assembled Markdown, or a {@link ToolResult#error(String)} JSON refusal
      */
-    static String assembleAddressReport(List<ErrorInfo> errors, AddressQuery query, int limit, boolean detailed,
-        AddressResolution resolution, int[] unresolvedShown, int[] unresolvedFilteredOut)
+    static String assembleAddressReport(List<ErrorInfo> errors, String projectName, String severity,
+        List<String> objectFqns, int limit, boolean detailed, AddressResolution resolution,
+        int[] unresolvedShown, int[] unresolvedFilteredOut)
+    {
+        return assembleAddressReport(errors, projectName, severity, objectFqns, limit, detailed, resolution,
+            unresolvedShown, unresolvedFilteredOut, Collections.<String> emptyList());
+    }
+
+    /** As the overload without {@code moduleLabels}, echoing the modules filter in the empty-report banner. */
+    static String assembleAddressReport(List<ErrorInfo> errors, String projectName, String severity,
+        List<String> objectFqns, int limit, boolean detailed, AddressResolution resolution,
+        int[] unresolvedShown, int[] unresolvedFilteredOut, List<String> moduleLabels)
     {
         // Here the rows are the WHOLE match set and limit the page size: the first page is rendered, with
         // the total and the next offset when the set is longer than one page.
@@ -213,15 +202,17 @@ public final class AddressProblemReport
                 errors.size(), detailed, ProblemFields.ADDRESS_TABLE_BUDGET_CHARS);
             table = rendered.toString();
         }
-        return assembleAddressReport(table, query, resolution, unresolvedShown, unresolvedFilteredOut);
+        return assembleAddressReport(table, projectName, severity, objectFqns, resolution, unresolvedShown,
+            unresolvedFilteredOut, moduleLabels);
     }
 
     /**
      * As the overloads taking the rows, with the problem table already rendered as one page
      * ({@link ProblemTable#appendProblemsPage}); {@code null} when nothing matched, which gives the empty-report banner.
      */
-    static String assembleAddressReport(String table, AddressQuery query, AddressResolution resolution,
-        int[] unresolvedShown, int[] unresolvedFilteredOut)
+    static String assembleAddressReport(String table, String projectName, String severity,
+        List<String> objectFqns, AddressResolution resolution, int[] unresolvedShown,
+        int[] unresolvedFilteredOut, List<String> moduleLabels)
     {
         if (resolution.resolved.isEmpty()
             && (!resolution.notFound.isEmpty() || !resolution.unsupported.isEmpty()))
@@ -233,8 +224,7 @@ public final class AddressProblemReport
         StringBuilder md = new StringBuilder();
         if (table == null)
         {
-            ProblemTable.appendNoErrorsSection(md, query.projectName(), query.severity(), query.objectFqns(),
-                ProblemFields.PARAM_OBJECT_FQNS, query.modulePaths());
+            ProblemTable.appendNoErrorsSection(md, projectName, severity, objectFqns, ProblemFields.PARAM_OBJECT_FQNS, moduleLabels);
         }
         else
         {
@@ -260,7 +250,7 @@ public final class AddressProblemReport
      * @param resolution the per-address verdicts, none of which resolved
      * @return the refusal message
      */
-    private static String unscannableRefusal(AddressResolution resolution)
+    static String unscannableRefusal(AddressResolution resolution)
     {
         StringBuilder message = new StringBuilder("Cannot scan ").append(ProblemFields.PARAM_OBJECT_FQNS) //$NON-NLS-1$
             .append(" because no requested address could be scanned."); //$NON-NLS-1$

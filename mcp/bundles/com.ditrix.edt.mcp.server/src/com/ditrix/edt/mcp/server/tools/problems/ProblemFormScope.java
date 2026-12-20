@@ -47,19 +47,27 @@ public final class ProblemFormScope
         final FormElementWriter.FormMemberRef ref;
         /** Whether this probe is the address AS TYPED (exact) rather than a yo reading of it. */
         final boolean asTyped;
+        /** Whether the owning form joins the scope ({@link #scopedByOwningForm}). */
+        final AddressLookup.Scoping scoping;
 
         public DeferredMember(String requestFqn, String probeFqn, FormElementWriter.FormMemberRef ref)
         {
             this(requestFqn, probeFqn, ref, true);
         }
 
+        DeferredMember(String requestFqn, String probeFqn, FormElementWriter.FormMemberRef ref, boolean asTyped)
+        {
+            this(requestFqn, probeFqn, ref, asTyped, AddressLookup.Scoping.MARKER_OWNER);
+        }
+
         DeferredMember(String requestFqn, String probeFqn, FormElementWriter.FormMemberRef ref,
-            boolean asTyped)
+            boolean asTyped, AddressLookup.Scoping scoping)
         {
             this.requestFqn = requestFqn;
             this.probeFqn = probeFqn;
             this.ref = ref;
             this.asTyped = asTyped;
+            this.scoping = scoping;
         }
     }
 
@@ -250,7 +258,7 @@ public final class ProblemFormScope
         List<String> scoped = new ArrayList<>(spellings);
         String[] parts = member.probeFqn.split("\\."); //$NON-NLS-1$
         int tail = member.ref.tailSegments;
-        if (parts.length > tail)
+        if (member.scoping == AddressLookup.Scoping.MARKER_OWNER && parts.length > tail)
         {
             String formPrefix = String.join(".", //$NON-NLS-1$
                 Arrays.copyOfRange(parts, 0, parts.length - tail));

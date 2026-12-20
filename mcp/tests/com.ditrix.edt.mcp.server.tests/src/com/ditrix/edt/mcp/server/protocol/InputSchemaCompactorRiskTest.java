@@ -74,7 +74,7 @@ public class InputSchemaCompactorRiskTest
         // What this tripwire deliberately does NOT try to catch is a CONDITIONAL
         // REQUIREMENT ("required when confirm=true and disableIndices is non-empty").
         // "required when" appears in a dozen perfectly ordinary parameters - projectName
-        // on the form tools, commandName / formName on write_module_source - and flagging
+        // on the form tools, methodName on write_module_source - and flagging
         // them would train the next reader to wave the failure through. That class is
         // handled by naming the parameter in KEEP, with the reason next to it.
         "process kill", "may lose", "unsaved", "normalize the russian"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$

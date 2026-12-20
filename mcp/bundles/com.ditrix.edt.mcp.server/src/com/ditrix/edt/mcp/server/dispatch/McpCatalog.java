@@ -12,9 +12,11 @@ import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.OutputSchemaCompactor;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcErrors;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolsListResult;
+import com.ditrix.edt.mcp.server.skills.SkillCatalogue;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.GuideRenderer;
@@ -23,17 +25,24 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-/** Renders the negotiated tool catalogue and readable guide resources. */
+/** Renders the negotiated tool catalogue and the readable guide and skill resources. */
 public final class McpCatalog
 {
     /** MIME type for Markdown resource bodies. */
     private static final String MIME_TEXT_MARKDOWN = "text/markdown"; //$NON-NLS-1$
 
     private final McpToolRegistry toolRegistry;
+    private final SkillCatalogue skills;
 
     McpCatalog(McpToolRegistry registry)
     {
+        this(registry, SkillCatalogue.bundled());
+    }
+
+    McpCatalog(McpToolRegistry registry, SkillCatalogue skills)
+    {
         toolRegistry = registry;
+        this.skills = skills;
     }
 
     /**
@@ -94,8 +103,8 @@ public final class McpCatalog
      * each addressing that tool's how-to as {@code guide://<toolName>} with a
      * {@code text/markdown} mimeType. The list mirrors the lean {@code tools/list}
      * surface so a client can pull the full per-tool depth on demand without it
-     * being always-loaded. The resource bodies are served by
-     * {@link #handleResourcesRead}.
+     * being always-loaded. The bundled {@code skill://} files ({@link SkillCatalogue}) follow the guides.
+     * The resource bodies are served by {@link #handleResourcesRead}.
      *
      * @param requestId the JSON-RPC request id to echo
      * @return the serialized JSON-RPC response
@@ -113,10 +122,44 @@ public final class McpCatalog
             resource.addProperty("mimeType", MIME_TEXT_MARKDOWN); //$NON-NLS-1$
             resources.add(resource);
         }
+        resources.addAll(skills.resourceEntries());
 
         JsonObject result = new JsonObject();
         result.add("resources", resources); //$NON-NLS-1$
         return GsonProvider.toJson(JsonRpcResponse.success(requestId, result));
+    }
+
+    /** Freeze exactly the public skill results for the standalone runtime. */
+    public static JsonObject bootstrapSkills(java.util.function.Function<String, byte[]> files)
+    {
+        SkillCatalogue bundled = new SkillCatalogue(files);
+        if (bundled.skills().size() != SkillCatalogue.NAMES.size())
+        {
+            throw new IllegalStateException("Bootstrap requires all bundled skills");
+        }
+        JsonObject snapshot = new JsonObject();
+        snapshot.add("skills/list", bundled.listResult());
+        JsonObject resources = new JsonObject();
+        resources.add("resources", bundled.resourceEntries());
+        snapshot.add("resources/list", resources);
+        JsonObject reads = new JsonObject();
+        JsonObject gets = new JsonObject();
+        for (var skill : bundled.skills())
+        {
+            reads.add(skill.uri(), bundled.read(skill.uri()));
+            gets.add(skill.uri(), bundled.getResult(skill.uri()));
+        }
+        snapshot.add("resources/read", reads);
+        snapshot.add("skills/get", gets);
+        return snapshot;
+    }
+
+    String skillsResponse(JsonRpcRequest request)
+    {
+        JsonObject result = "skills/list".equals(request.getMethod())
+            ? skills.listResult() : skills.getResult(request.getStringParam("uri"));
+        return result == null ? JsonRpcErrors.unknownSkill(request.idToken())
+            : JsonRpcResponse.resultEnvelope(request.idToken(), result);
     }
 
     /**
@@ -134,8 +177,24 @@ public final class McpCatalog
     String handleResourcesRead(JsonRpcRequest request, Object requestId)
     {
         String uri = request != null ? request.getStringParam("uri") : null; //$NON-NLS-1$
+        if (SkillCatalogue.isSkillUri(uri))
+        {
+            JsonObject skill = skills.read(uri);
+            if (skill == null && request.stateless())
+            {
+                return JsonRpcErrors.unknownResource(requestId, uri);
+            }
+            return skill != null ? GsonProvider.toJson(JsonRpcResponse.success(requestId, skill))
+                : JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
+                    "Unknown skill resource: " + uri //$NON-NLS-1$
+                        + ". Call resources/list for the skill:// uris."); //$NON-NLS-1$
+        }
         if (uri == null || !uri.startsWith(McpConstants.GUIDE_URI_SCHEME))
         {
+            if (request.stateless())
+            {
+                return JsonRpcErrors.unknownResource(requestId, uri);
+            }
             return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                 "Unsupported resource uri: " + uri //$NON-NLS-1$
                     + ". Expected a guide://<toolName> uri (see resources/list)."); //$NON-NLS-1$
@@ -145,6 +204,10 @@ public final class McpCatalog
         IMcpTool tool = toolRegistry.getTool(toolName);
         if (tool == null)
         {
+            if (request.stateless())
+            {
+                return JsonRpcErrors.unknownResource(requestId, uri);
+            }
             return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                 "Unknown guide resource: " + uri //$NON-NLS-1$
                     + ". Call resources/list (or tools/list) for valid names."); //$NON-NLS-1$

@@ -54,7 +54,7 @@ public final class Backend
     /** MCP protocol version this proxy speaks to its backends. */
     static final String PROTOCOL_VERSION = "2025-11-25"; //$NON-NLS-1$
 
-    private static final String HEADER_PROTOCOL_VERSION = "MCP-Protocol-Version"; //$NON-NLS-1$
+    static final String HEADER_PROTOCOL_VERSION = "MCP-Protocol-Version"; //$NON-NLS-1$
     static final String ACCEPT_JSON_AND_SSE = McpWire.APPLICATION_JSON + ", " + McpWire.TEXT_EVENT_STREAM; //$NON-NLS-1$
 
     /**
@@ -1210,6 +1210,36 @@ public final class Backend
     {
         return relayed(sendWithStaleSessionRetry(rawBody, acceptHeader, timeoutSeconds, workspace, dispatch,
             client));
+    }
+
+    HttpResponse<InputStream> stateless(String body, com.sun.net.httpserver.Headers headers, DeliveryMode mode,
+        String workspace, String project) throws IOException, InterruptedException
+    {
+        stopBeforeSend();
+        if (workspace != null)
+        {
+            ProjectListing listing = listProjects(workspaceCheckSeconds, null);
+            if (BackendRegistry.ProjectsUnknown.of(listing) != null || !workspace.equals(listing.workspace())
+                || project != null && !listing.names().contains(project))
+            {
+                throw new WorkspaceMismatchException("EDT no longer confirms the selected workspace or project.");
+            }
+        }
+        HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint(mode))
+            .timeout(Duration.ofSeconds(timeoutSeconds))
+            .header(McpWire.HEADER_CONTENT_TYPE, McpWire.APPLICATION_JSON_UTF8)
+            .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+        headers.forEach((key, values) -> {
+            if (HEADER_PROTOCOL_VERSION.equalsIgnoreCase(key) || "Mcp-Method".equalsIgnoreCase(key)
+                || "Mcp-Name".equalsIgnoreCase(key) || McpWire.HEADER_ACCEPT.equalsIgnoreCase(key)
+                || key.regionMatches(true, 0, "Mcp-Param-", 0, "Mcp-Param-".length()))
+            {
+                for (String value : values) { builder.header(key, value); }
+            }
+        });
+        long sequence = verifiedSequence();
+        stopBeforeSend();
+        return relayed(dispatch(BearerAuthentication.addHeader(builder, authToken).build(), timeoutSeconds, sequence));
     }
 
     /**

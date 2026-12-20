@@ -20,6 +20,36 @@ def checked(client, name, arguments, identity):
     return result
 
 
+def check_modern(command, workspace):
+    bridge = StdioClient(command)
+
+    def invoke(method, **params):
+        params["_meta"] = {"io.modelcontextprotocol/protocolVersion": H.MODERN_VERSION,
+                           "io.modelcontextprotocol/clientCapabilities": {}}
+        result = bridge.request(method, params)["result"]
+        assert result["resultType"] == "complete"
+        return result
+
+    try:
+        discovery = invoke("server/discover")
+        assert discovery["capabilities"]["extensions"]["io.modelcontextprotocol/skills"] == {}
+        assert discovery["supportedVersions"] == H.modern_rpc("server/discover")["supportedVersions"]
+        expected = H.modern_rpc("skills/list")["skills"]
+        assert len(expected) == 6
+        for attached in (False, True):
+            if attached:
+                projects = invoke("tools/call", name="list_projects", arguments={"format": "json"})
+                assert projects["structuredContent"]["workspace"] == H.workspace_id(str(workspace))
+            assert invoke("skills/list")["skills"] == expected
+            for skill in expected:
+                uri = skill["uri"]
+                assert invoke("skills/get", uri=uri)["skill"] == skill
+                actual = invoke("resources/read", uri=uri)["contents"]
+                assert actual == H.modern_rpc("resources/read", {"uri": uri})["contents"]
+    finally:
+        bridge.close()
+
+
 def main():
     workspace = Path(os.environ["EDT_MCP_EDT_WORKSPACE"]).resolve(strict=True)
     install = Path(os.environ["EDT_MCP_EDT_INSTALL"]).resolve(strict=True)
@@ -32,6 +62,7 @@ def main():
     http_tools = H._post("tools/list", {}).get("result", {}).get("tools", [])
     jar, original = discover(workspace)
     command = [str(java), "-jar", str(jar), "-install", str(install), "-data", str(workspace)]
+    check_modern(command, workspace)
     first, second = StdioClient(command), StdioClient(command)
     try:
         stdio_instructions = first.initialize()["result"].get("instructions")

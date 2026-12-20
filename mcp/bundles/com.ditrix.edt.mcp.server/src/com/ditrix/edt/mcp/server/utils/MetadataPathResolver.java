@@ -196,7 +196,7 @@ public final class MetadataPathResolver
     public static String resolveFormModulePath(String formPath)
     {
         String folder = resolveFormFolderPath(formPath);
-        return folder == null ? null : folder + "/Module.bsl"; //$NON-NLS-1$
+        return folder == null ? null : folder + '/' + BslModuleAddress.Kind.MODULE.fileName();
     }
 
     /**

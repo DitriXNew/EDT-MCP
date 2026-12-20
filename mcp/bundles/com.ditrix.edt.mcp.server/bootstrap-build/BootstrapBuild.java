@@ -20,9 +20,17 @@ public final class BootstrapBuild
         JsonObject catalog = new JsonObject();
         JsonObject initialize = GsonProvider.get().toJsonTree(new com.ditrix.edt.mcp.server.protocol.jsonrpc.InitializeResult(
             McpConstants.PROTOCOL_VERSION, McpConstants.SERVER_NAME, args[2], McpConstants.AUTHOR)).getAsJsonObject();
-        // Offline bootstrap serves only tools; the connected dispatcher still handles the other MCP methods.
+        // Legacy clients see only tools before attachment. Modern discovery also advertises bundled skills.
         initialize.getAsJsonObject("capabilities").remove("resources");
         catalog.add("initialize", initialize);
+        var modern = new com.ditrix.edt.mcp.server.protocol.jsonrpc.InitializeResult(
+            McpVersions.MODERN, McpConstants.SERVER_NAME, args[2], McpConstants.AUTHOR);
+        catalog.add("server/discover", modern.discovery());
+        Path root = Path.of(args[3]).getParent();
+        catalog.add("skills", McpCatalog.bootstrapSkills(path -> {
+            try { return Files.readAllBytes(root.resolve(path)); }
+            catch (IOException e) { throw new UncheckedIOException(e); }
+        }));
         catalog.add("versions", new Gson().toJsonTree(McpConstants.SUPPORTED_VERSIONS));
         catalog.add("tools", GsonProvider.get().toJsonTree(McpCatalog.toolCatalog(
             McpToolRegistry.getInstance().getAllTools(), ClientCapabilities.ABSENT)));
@@ -53,7 +61,7 @@ public final class BootstrapBuild
             for (String name : List.of("protocol/ToolResult", "protocol/GsonProvider", "protocol/WireIds", "protocol/AgentTexts",
                 "protocol/McpKeys", "protocol/jsonrpc/ToolCallResult", "protocol/jsonrpc/ToolCallResult$ContentItem",
                 "protocol/jsonrpc/ToolCallResult$ResourceInfo", "protocol/jsonrpc/ToolContentText",
-                "protocol/jsonrpc/JsonRpcErrors", "protocol/OutputSizeGuard",
+                "protocol/McpVersions", "protocol/jsonrpc/McpRevision", "protocol/jsonrpc/JsonRpcErrors", "protocol/OutputSizeGuard",
                 "protocol/jsonrpc/JsonRpcResponse", "protocol/jsonrpc/JsonRpcRequest", "protocol/jsonrpc/JsonRpcRequestAdapter",
                 "protocol/ClientCapabilities", "host/DaemonThreads"))
             {

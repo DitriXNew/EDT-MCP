@@ -55,6 +55,8 @@ import time
 import xml.etree.ElementTree as ET
 
 from harness import (
+    module_address,
+    module_file,
     rename_call,
     call,
     assert_ok,
@@ -257,7 +259,7 @@ def test_cascade_rewrites_english_named_module_reference_in_bsl():
     base = call("search_in_code", {"projectName": PROJECT,
                                     "query": "CascadeEn.Marker", "outputMode": "files"})
     assert_ok(base, "baseline search for CascadeEn.Marker")
-    assert_contains(base.text, "CommonModules/CascadeUser/Module.bsl",
+    assert_contains(base.text, "| CommonModule.CascadeUser | Module |",
                     "fixture precondition: CascadeUser references CascadeEn.Marker before the rename")
 
     r = rename_call({
@@ -277,11 +279,11 @@ def test_cascade_rewrites_english_named_module_reference_in_bsl():
                     "after the cascade rename the old reference CascadeEn.Marker must be gone everywhere")
     moved = call("search_in_code", {"projectName": PROJECT,
                                     "query": "Reckoner.Marker", "outputMode": "files"})
-    assert_contains(moved.text, "CommonModules/CascadeUser/Module.bsl",
+    assert_contains(moved.text, "| CommonModule.CascadeUser | Module |",
                     "the rewritten reference Reckoner.Marker must appear in CascadeUser")
     # CASCADE PROOF #2: the exact source line was rewritten (strongest single check).
     src = call("read_module_source", {"projectName": PROJECT,
-                                      "modulePath": "CommonModules/CascadeUser/Module.bsl"})
+                                      "fqn": "CommonModule.CascadeUser"})
     assert_ok(src, "read CascadeUser source after the cascade rename")
     assert_contains(src.text, "Reckoner.Marker()",
                     "CascadeUser must now call the renamed module Reckoner.Marker()")
@@ -300,7 +302,7 @@ def test_cascade_rewrites_russian_named_module_reference_in_bsl():
     base = call("search_in_code", {"projectName": PROJECT,
                                     "query": "Вычисление.Маркер", "outputMode": "files"})
     assert_ok(base, "baseline search for Вычисление.Маркер")
-    assert_contains(base.text, "CommonModules/CascadeUser/Module.bsl",
+    assert_contains(base.text, "| CommonModule.CascadeUser | Module |",
                     "fixture precondition: CascadeUser references Вычисление.Маркер before the rename")
 
     r = rename_call({
@@ -318,10 +320,10 @@ def test_cascade_rewrites_russian_named_module_reference_in_bsl():
                     "after the cascade rename the old Cyrillic reference Вычисление.Маркер must be gone")
     moved = call("search_in_code", {"projectName": PROJECT,
                                     "query": "Вычислитель.Маркер", "outputMode": "files"})
-    assert_contains(moved.text, "CommonModules/CascadeUser/Module.bsl",
+    assert_contains(moved.text, "| CommonModule.CascadeUser | Module |",
                     "the rewritten Cyrillic reference Вычислитель.Маркер must appear in CascadeUser")
     src = call("read_module_source", {"projectName": PROJECT,
-                                      "modulePath": "CommonModules/CascadeUser/Module.bsl"})
+                                      "fqn": "CommonModule.CascadeUser"})
     assert_ok(src, "read CascadeUser source after the bilingual cascade rename")
     assert_contains(src.text, "Вычислитель.Маркер()",
                     "CascadeUser must now call the renamed module Вычислитель.Маркер()")
@@ -411,7 +413,7 @@ def test_disableindices_skips_the_change_point_shown_under_that_index():
     base = call("search_in_code", {"projectName": PROJECT,
                                    "query": "CascadeEn.Marker", "outputMode": "files"})
     assert_ok(base, "baseline search for CascadeEn.Marker")
-    assert_contains(base.text, "CommonModules/CascadeUser/Module.bsl",
+    assert_contains(base.text, "| CommonModule.CascadeUser | Module |",
                     "fixture precondition: CascadeUser references CascadeEn.Marker before the rename")
 
     _rows, reference_index, content_hash = _cascade_preview_and_reference_index()
@@ -437,7 +439,7 @@ def test_disableindices_skips_the_change_point_shown_under_that_index():
     # differently, index #N would have landed on another change point and this reference
     # would have been rewritten to Reckoner.Marker().
     src = call("read_module_source", {"projectName": PROJECT,
-                                      "modulePath": "CommonModules/CascadeUser/Module.bsl"})
+                                      "fqn": "CommonModule.CascadeUser"})
     assert_ok(src, "read CascadeUser source after the partially-skipped rename")
     assert_contains(src.text, "CascadeEn.Marker()",
                     "the change point shown under #%d is the BSL reference, so skipping it must "
@@ -475,7 +477,7 @@ def test_disableindices_for_another_index_leaves_the_bsl_reference_applied():
     assert_contains(r.text, "action: executed", "the rename must still execute")
 
     src = call("read_module_source", {"projectName": PROJECT,
-                                      "modulePath": "CommonModules/CascadeUser/Module.bsl"})
+                                      "fqn": "CommonModule.CascadeUser"})
     assert_ok(src, "read CascadeUser source after disabling a different change point")
     assert_contains(src.text, "Reckoner.Marker()",
                     "disabling #%d must NOT have skipped the BSL reference — it is a different "
@@ -610,7 +612,7 @@ def test_unknown_disable_index_is_not_counted_as_a_skip():
 
     # The report's claim is checked against the DISK: the cascade really did apply.
     src = call("read_module_source", {"projectName": PROJECT,
-                                      "modulePath": "CommonModules/CascadeUser/Module.bsl"})
+                                      "fqn": "CommonModule.CascadeUser"})
     assert_ok(src, "read CascadeUser after a rename with an unknown disableIndices")
     assert_contains(src.text, "Reckoner.Marker()",
                     "the change point was NOT skipped, so the caller must have been rewritten")
@@ -926,7 +928,7 @@ _FORM = "src/Catalogs/Catalog/Forms/ItemForm/Form.form"
 # it relative to the PROJECT. Passing the project-relative path to write_module_source is not
 # an error - it silently writes src/src/... beside the real tree - so the two spellings are
 # named apart here rather than derived from one another.
-_FORM_MODULE_SRC_REL = "Catalogs/Catalog/Forms/ItemForm/Module.bsl"
+_FORM_MODULE_SRC_REL = module_file("Catalogs/Catalog/Forms/ItemForm/Module.bsl", "Catalog.Catalog.Form.ItemForm", "Module")
 
 
 def _form_fqn(kind, name):
@@ -990,7 +992,7 @@ def _form_module_source():
     to export must therefore POLL; see _poll_form_module_contains.
     """
     r = call("read_module_source", {
-        "projectName": PROJECT, "modulePath": _FORM_MODULE_SRC_REL})
+        "projectName": PROJECT, **module_address(_FORM_MODULE_SRC_REL)})
     assert_ok(r, "read the form module back")
     return r.text
 
@@ -1068,7 +1070,7 @@ def test_form_rename_immediately_after_module_write_updates_reference():
     source = ("&НаКлиенте\nПроцедура ImmediateRenameProbe()\n\tЭлементы."
               + group + ".Видимость = Ложь;\nКонецПроцедуры\n")
     written = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": _FORM_MODULE_SRC_REL,
+        "projectName": PROJECT, **module_address(_FORM_MODULE_SRC_REL),
         "mode": "replace", "overwrite": True, "source": source,
     })
     assert_ok(written, "write the reference immediately before rename")
@@ -1116,7 +1118,7 @@ def test_confirm_renames_a_form_group_and_the_module_reference_follows():
         "КонецПроцедуры\n"
     )
     w = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": _FORM_MODULE_SRC_REL,
+        "projectName": PROJECT, **module_address(_FORM_MODULE_SRC_REL),
         "mode": "replace", "overwrite": True, "source": probe,
     })
     assert_ok(w, "plant a module reference to the group")
@@ -1416,10 +1418,10 @@ def _require_complete(text, what):
         raise AssertionError("%s: unexpected incomplete report (%s):\n%s" % (what, reason, text[:800]))
 
 
-def _project_errors_text(module_path=None):
+def _project_errors_text(module_fqn=None):
     args = {"projectName": PROJECT}
-    if module_path is not None:
-        args["modulePaths"] = [module_path]
+    if module_fqn is not None:
+        args["modules"] = [{"fqn": module_fqn}]
     r = call("get_project_errors", args)
     assert_ok(r, "get_project_errors")
     return r.text
@@ -1454,8 +1456,8 @@ def test_confirm_reports_the_marker_the_renamed_object_gets():
 @e2e_test(tool="rename_metadata_object", kind="write-metadata")
 def test_confirm_old_markers_of_a_renamed_module_are_not_new():
     _settle_before_rename()  # executes a real rename - see the helper
-    old_path = "CommonModules/Error/Module.bsl"
-    before = _project_errors_text(old_path)
+    old_module = "CommonModule.Error Module"
+    before = _project_errors_text("CommonModule.Error")
     assert_not_contains(before, "# No Errors Found", "fixture precondition: CommonModule.Error carries markers")
     r = rename_call({"projectName": PROJECT, "objectFqn": "CommonModule.Error",
                      "newName": "ErrorMoved", "confirm": True})
@@ -1467,15 +1469,16 @@ def test_confirm_old_markers_of_a_renamed_module_are_not_new():
     # path meanwhile. The diff therefore compares both snapshots on the path after the rename, so the module's old
     # markers must not be reported as new wherever EDT keeps them at the moment, and a row never shows the old
     # path. The positive reader check is parked (.devtool card).
-    new_path = "CommonModules/ErrorMoved/Module.bsl"
+    new_module = "CommonModule.ErrorMoved Module"
     count = int(_fm_get(r.text, "newMarkerCount"))
     rows = _new_marker_rows(r.text)
     assert len(rows) == min(count, 20), \
         "the table lists the new markers (capped at 20): %d vs %d" % (len(rows), count)
     for row in rows:
-        assert row["location"] != old_path, \
-            "a new-marker row shows the module path after the rename, never the old one: %r" % (row,)
-        if row["location"] == new_path:
+        assert row["location"] != old_module, \
+            "a new-marker row shows the module after the rename, never the old one: %r" % (row,)
+        assert ".bsl" not in row["location"], "a module is named by its pair, never by a path: %r" % (row,)
+        if row["location"] == new_module:
             # The same marker (same message) that Error had is the OLD marker, whichever path EDT has it on.
             assert row["message"] not in before, \
                 "a marker the module already had before the rename must not be reported as new: %r" % (row,)
@@ -1496,7 +1499,7 @@ def test_confirm_form_field_rename_lists_handlers_named_after_the_old_name():
                                        "properties": [{"name": "procedure", "value": proc}]}),
               "bind the OnChange handler")
     assert_ok(call("write_module_source", {
-        "projectName": PROJECT, "modulePath": _FORM_MODULE_SRC_REL, "mode": "replace", "overwrite": True,
+        "projectName": PROJECT, **module_address(_FORM_MODULE_SRC_REL), "mode": "replace", "overwrite": True,
         "source": "&НаКлиенте\nПроцедура " + proc + "(Элемент)\nКонецПроцедуры\n"}),
         "write the handler procedure")
     _settle_before_rename()

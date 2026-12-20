@@ -35,6 +35,10 @@ public final class CloneSetValidation
         }
         String error = validateMembers(fqns);
         if (error != null) return error;
+        if (fromPresent && CloneTemplateSet.address(fqns.get(0)))
+        {
+            return "fromPrefix and toPrefix rename top objects; an owned template keeps its name. Omit both.";
+        }
         error = validatePrefixes(fromPresent, from, toPresent, to);
         if (error != null) return error;
         if (confirm && (expectedHash == null || expectedHash.isBlank()))
@@ -55,10 +59,16 @@ public final class CloneSetValidation
             return "fqns holds " + fqns.size() + " objects; the limit is " + MAX_OBJECTS + ". Clone the set in "
                 + "several calls, adopting or cloning the objects that others reference first.";
         }
+        long templates = fqns.stream().filter(CloneTemplateSet::address).count();
+        if (templates > 0 && templates < fqns.size())
+        {
+            return "fqns mixes owned templates (Type.Owner.Template.Name) with top objects. Clone them in two calls: "
+                + "the top objects first, then the templates into their owners.";
+        }
         Set<String> seen = new LinkedHashSet<>();
         for (String fqn : fqns)
         {
-            String error = MetadataClonePlan.requestError(fqn, null, false, null, null);
+            String error = templates > 0 ? null : MetadataClonePlan.requestError(fqn, null, false, null, null);
             if (error != null)
             {
                 return error;

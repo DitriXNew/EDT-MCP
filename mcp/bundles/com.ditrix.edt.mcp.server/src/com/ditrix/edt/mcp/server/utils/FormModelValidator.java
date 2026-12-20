@@ -175,7 +175,7 @@ public final class FormModelValidator
 
     /**
      * The findings for what EDT's parser reported on the form's source file ({@link FormSourceCheck}).
-     * The path of each is a file location, not a form address.
+     * The path of each is a location in the form content ({@code <form FQN>.Form:<line>:<column>}), not a form address.
      *
      * @param problems the source-file problems
      * @return the findings, in the same order
