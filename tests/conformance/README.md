@@ -27,6 +27,20 @@ the baseline.
 - List scenarios: `npx @modelcontextprotocol/conformance@latest list --server`
 - Verbose (JSON): add `--verbose`.
 
+## Stateless HTTP and Skills
+
+Run `bash tests/conformance/modern.sh` with Node 22+ against the direct plugin endpoint.
+An optional first argument overrides the URL. Keep guided workflows off for this profile.
+The runner uses conformance 0.2.0 for `--spec-version 2026-07-28`. The legacy CI package
+0.1.16 predates that wire format.
+
+`baseline-2026-07-28.yml` is provisional, derived from the suite's fixture requirements.
+Check every expected failure on the first live run, particularly the composite caching scenario.
+Inspect its individual resource and tool checks even when the missing prompts endpoint fails.
+Keep `server-stateless` unpinned so a missing diagnostic tool cannot hide discovery or
+subscription regressions. Report untestable fixture checks separately. The script also runs
+standard header validation and both mandatory Skills scenarios individually without exclusions.
+
 ## Baseline (`baseline.yml`)
 Captured 2026-06-07: **8 passed / 24 failed**, the 24 all intentional.
 - **Passing (8):** server-initialize, ping, tools-list, server-sse-multiple-streams (2), resources-list, dns-rebinding-protection (2).

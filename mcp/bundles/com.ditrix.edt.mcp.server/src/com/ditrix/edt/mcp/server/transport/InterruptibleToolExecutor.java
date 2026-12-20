@@ -320,6 +320,10 @@ public class InterruptibleToolExecutor
                 // No deadline, no start: without it a call whose operation never returns would keep its exchange
                 // and its delivery lease forever.
                 scheduleDeadline(start, call, deadline);
+                if (start.responder() instanceof StatelessResponse response)
+                {
+                    response.watch(call, server);
+                }
             }
             catch (RuntimeException | Error e) // NOSONAR the call must still be answered and its leases given back
             {

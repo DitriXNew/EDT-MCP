@@ -1,0 +1,42 @@
+# For @modelcontextprotocol/conformance 0.2.0, default plugin settings; checked against a live plugin.
+# Remove a pin when its scenario passes.
+server:
+  # Conformance-only tools are absent from the production registry.
+  - tools-call-simple-text
+  - tools-call-image
+  - tools-call-audio
+  - tools-call-embedded-resource
+  - tools-call-mixed-content
+  - tools-call-error
+  - tools-call-with-progress
+  # The suite reads fixed fixture URIs, outside the guide and skill catalogue.
+  - resources-read-text
+  - resources-read-binary
+  - resources-templates-read
+  # Guided workflows are off by default. Their optional prompts also differ from the suite's fixtures.
+  - completion-complete
+  - prompts-list
+  - prompts-get-simple
+  - prompts-get-with-args
+  - prompts-get-embedded-resource
+  - prompts-get-with-image
+  # This composite scenario unconditionally requests prompts/list.
+  - caching
+  # The suite requires named multi-round fixture tools or prompts. No MRTR is advertised.
+  - input-required-result-basic-elicitation
+  - input-required-result-basic-sampling
+  - input-required-result-basic-list-roots
+  - input-required-result-request-state
+  - input-required-result-multiple-input-requests
+  - input-required-result-multi-round
+  - input-required-result-missing-input-response
+  - input-required-result-non-tool-request
+  - input-required-result-result-type
+  - input-required-result-tampered-state
+  - input-required-result-capability-check
+  - input-required-result-ignore-extra-params
+  # Four checks need the suite's diagnostic tools (test_missing_capability, test_streaming_elicitation,
+  # test_logging_tool), which the production registry does not have; the other 24 checks pass.
+  - server-stateless
+  # All three checks pass; the suite counts a SHOULD warning: the -32602 error carries no data.uri.
+  - sep-2164-resource-not-found

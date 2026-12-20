@@ -61,6 +61,11 @@ public final class ToolInvocation
         IMcpTool tool = toolRegistry.getTool(toolName);
         if (tool == null)
         {
+            if (request.stateless())
+            {
+                return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
+                    "Unknown tool. Select a name from tools/list.");
+            }
             return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_METHOD_NOT_FOUND,
                 String.format(Locale.ROOT, McpConstants.REFUSAL_TOOL_NOT_FOUND, toolName));
         }

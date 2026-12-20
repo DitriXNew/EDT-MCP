@@ -192,7 +192,7 @@ public final class HttpTransport
             // the preflight did not allow: without them a browser client could never present the
             // shared token, nor carry the session id this transport assigns it.
             exchange.getResponseHeaders().add("Access-Control-Allow-Headers", //$NON-NLS-1$
-                "Content-Type, Accept, Authorization, Mcp-Session-Id"); //$NON-NLS-1$
+                "Content-Type, Accept, Authorization, Mcp-Session-Id, " + HttpRevision.MIRRORED_HEADERS); //$NON-NLS-1$
             // And may not READ one that is not exposed - the session id is returned, not just sent.
             exchange.getResponseHeaders().add("Access-Control-Expose-Headers", "Mcp-Session-Id"); //$NON-NLS-1$ //$NON-NLS-2$
         }

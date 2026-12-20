@@ -14,6 +14,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 
 /**
@@ -78,6 +81,37 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
         }
     }
 
+    public SseStream subscribe(OutputStream out, JsonElement id, boolean tools) throws IOException
+    {
+        JsonObject meta = new JsonObject();
+        meta.add(McpRevision.NS + "subscriptionId", id);
+        JsonObject params = new JsonObject();
+        params.add(McpRevision.META, meta);
+        String changed = JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, params);
+        var stream = new SseStream(out, tools ? changed : "");
+        JsonObject accepted = new JsonObject();
+        if (tools)
+        {
+            accepted.addProperty("toolsListChanged", true);
+        }
+        params.add("notifications", accepted);
+        synchronized (stream.lock)
+        {
+            streams.add(stream);
+            try
+            {
+                stream.write(ToolCallResponder.Http.sseEvent(
+                    JsonRpcResponse.notification("notifications/subscriptions/acknowledged", params)));
+            }
+            catch (IOException | RuntimeException e)
+            {
+                unregister(stream);
+                throw e;
+            }
+        }
+        return stream;
+    }
+
     /** Number of currently-open server-initiated SSE streams. */
     public int activeStreamCount()
     {
@@ -94,18 +128,37 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
      */
     public int broadcast(String jsonRpcMessage)
     {
+        return broadcast(jsonRpcMessage, false);
+    }
+
+    private int broadcast(String jsonRpcMessage, boolean toolsChanged)
+    {
         if (jsonRpcMessage == null || streams.isEmpty())
         {
             return 0;
         }
-        long id = eventId.incrementAndGet();
-        String frame = com.ditrix.edt.mcp.server.execution.ToolCallResponder.Http.sseEvent(id, jsonRpcMessage);
+        String frame = null;
         int delivered = 0;
         for (SseStream stream : streams)
         {
             try
             {
-                stream.write(frame);
+                if (stream.subscription != null)
+                {
+                    if (!toolsChanged || stream.subscription.isEmpty())
+                    {
+                        continue;
+                    }
+                    stream.write(ToolCallResponder.Http.sseEvent(stream.subscription));
+                }
+                else
+                {
+                    if (frame == null)
+                    {
+                        frame = ToolCallResponder.Http.sseEvent(eventId.incrementAndGet(), jsonRpcMessage);
+                    }
+                    stream.write(frame);
+                }
                 delivered++;
             }
             catch (IOException e)
@@ -127,7 +180,7 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
     public int notifyToolsListChanged()
     {
         ToolsChangedListeners.notifyChanged();
-        return broadcast(JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, null));
+        return broadcast(JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, null), true);
     }
 
     /**
@@ -139,8 +192,16 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
         private final OutputStream out;
         private final Object lock = new Object();
 
+        private final String subscription;
+
         SseStream(OutputStream out)
         {
+            this(out, null);
+        }
+
+        private SseStream(OutputStream out, String subscription)
+        {
+            this.subscription = subscription;
             this.out = out;
         }
 
