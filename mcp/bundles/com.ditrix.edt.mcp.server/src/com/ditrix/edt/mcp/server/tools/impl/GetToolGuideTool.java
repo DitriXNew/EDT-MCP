@@ -110,32 +110,10 @@ public class GetToolGuideTool implements IMcpTool
         String mode = JsonUtils.extractStringArgument(params, KEY_MODE);
         String section = JsonUtils.extractStringArgument(params, KEY_SECTION);
         String query = JsonUtils.extractStringArgument(params, KEY_QUERY);
-        int selectors = (mode != null ? 1 : 0) + (section != null ? 1 : 0) + (query != null ? 1 : 0);
-        if (selectors > 1)
+        String selectorError = validateSelectors(mode, section, query);
+        if (selectorError != null)
         {
-            return ToolResult.error("mode, section and query are mutually exclusive. " //$NON-NLS-1$
-                + "Pass only one, or omit all three for the full guide.").toJson(); //$NON-NLS-1$
-        }
-        if (mode != null && !MODE_FULL.equals(mode) && !MODE_SUMMARY.equals(mode))
-        {
-            return ToolResult.error("Unknown mode: " + mode //$NON-NLS-1$
-                + ". Use 'full' or 'summary', or omit mode for the full guide.").toJson(); //$NON-NLS-1$
-        }
-        if (section != null && section.isBlank())
-        {
-            return ToolResult.error("section must not be blank. " //$NON-NLS-1$
-                + "Pass a heading or #anchor from mode=summary, or omit section for the full guide.").toJson(); //$NON-NLS-1$
-        }
-        if (query != null && query.isBlank())
-        {
-            return ToolResult.error("query must not be blank. Pass a literal search term " //$NON-NLS-1$
-                + "or omit query for the full guide.").toJson(); //$NON-NLS-1$
-        }
-
-        if (query != null && query.strip().codePointCount(0, query.strip().length()) < 2)
-        {
-            return ToolResult.error("query must contain at least 2 characters. " //$NON-NLS-1$
-                + "Pass a longer literal search term or omit query for the full guide.").toJson(); //$NON-NLS-1$
+            return selectorError;
         }
 
         if (section == null && query == null && !MODE_SUMMARY.equals(mode))
@@ -166,5 +144,38 @@ public class GetToolGuideTool implements IMcpTool
         }
         return sections.summary()
             + "\nFetch a section with section=<heading|#anchor>; full guide: guide://" + toolName + ".\n"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Validates the mutually exclusive mode, section and query selectors; a ready error, or null when valid. */
+    private static String validateSelectors(String mode, String section, String query)
+    {
+        int selectors = (mode != null ? 1 : 0) + (section != null ? 1 : 0) + (query != null ? 1 : 0);
+        if (selectors > 1)
+        {
+            return ToolResult.error("mode, section and query are mutually exclusive. " //$NON-NLS-1$
+                + "Pass only one, or omit all three for the full guide.").toJson(); //$NON-NLS-1$
+        }
+        if (mode != null && !MODE_FULL.equals(mode) && !MODE_SUMMARY.equals(mode))
+        {
+            return ToolResult.error("Unknown mode: " + mode //$NON-NLS-1$
+                + ". Use 'full' or 'summary', or omit mode for the full guide.").toJson(); //$NON-NLS-1$
+        }
+        if (section != null && section.isBlank())
+        {
+            return ToolResult.error("section must not be blank. " //$NON-NLS-1$
+                + "Pass a heading or #anchor from mode=summary, or omit section for the full guide.").toJson(); //$NON-NLS-1$
+        }
+        if (query != null && query.isBlank())
+        {
+            return ToolResult.error("query must not be blank. Pass a literal search term " //$NON-NLS-1$
+                + "or omit query for the full guide.").toJson(); //$NON-NLS-1$
+        }
+
+        if (query != null && query.strip().codePointCount(0, query.strip().length()) < 2)
+        {
+            return ToolResult.error("query must contain at least 2 characters. " //$NON-NLS-1$
+                + "Pass a longer literal search term or omit query for the full guide.").toJson(); //$NON-NLS-1$
+        }
+        return null;
     }
 }

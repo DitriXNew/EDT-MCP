@@ -436,21 +436,10 @@ public class CreateProjectTool implements IMcpTool
                 + "'. Allowed values: configuration, extension, externalObjects.").toJson(); //$NON-NLS-1$
         }
 
-        if (params.containsKey(KEY_KEEP_MAPPING))
+        String keepMappingErr = validateKeepMapping(params, isExtension, projectKind);
+        if (keepMappingErr != null)
         {
-            if (!isExtension)
-            {
-                return ToolResult.error("'" + KEY_KEEP_MAPPING //$NON-NLS-1$
-                    + "' is only valid for projectKind=extension. " //$NON-NLS-1$
-                    + "Remove it for projectKind='" + projectKind //$NON-NLS-1$
-                        + "'. Nothing was created.").toJson(); //$NON-NLS-1$
-            }
-            String mapping = params.get(KEY_KEEP_MAPPING);
-            if (!"true".equalsIgnoreCase(mapping) && !"false".equalsIgnoreCase(mapping)) //$NON-NLS-1$ //$NON-NLS-2$
-            {
-                return ToolResult.error("Invalid " + KEY_KEEP_MAPPING + "='" + mapping //$NON-NLS-1$ //$NON-NLS-2$
-                    + "'. Pass true or false. Nothing was created.").toJson(); //$NON-NLS-1$
-            }
+            return keepMappingErr;
         }
 
         // 3. Validate kind-specific parameter constraints
@@ -491,14 +480,8 @@ public class CreateProjectTool implements IMcpTool
         {
             prefix = ""; //$NON-NLS-1$
         }
-        if (compatModeStr != null && compatModeStr.isEmpty())
-        {
-            compatModeStr = null;
-        }
-        if (versionStr != null && versionStr.isEmpty())
-        {
-            versionStr = null;
-        }
+        compatModeStr = emptyToNull(compatModeStr);
+        versionStr = emptyToNull(versionStr);
 
         Path location;
         try
@@ -514,6 +497,12 @@ public class CreateProjectTool implements IMcpTool
         CreateRequest request = new CreateRequest(configName, projectName, versionStr, baseProjectName, prefix,
             synonym, comment, purposeStr, compatModeStr, scriptVariantStr, externalObject, standardChecks,
             commonChecks, keepMappingByIds, location);
+        return dispatch(request, isExtension, isConfiguration);
+    }
+
+    /** Runs the kind-specific handler: extension, configuration, else external objects. */
+    private String dispatch(CreateRequest request, boolean isExtension, boolean isConfiguration)
+    {
         if (isExtension)
         {
             return executeExtension(request);
@@ -526,6 +515,38 @@ public class CreateProjectTool implements IMcpTool
         {
             return executeExternalObjects(request);
         }
+    }
+
+    /**
+     * Validates the optional keepMappingByIds argument: only for an extension, and only true or false.
+     *
+     * @return a ready-to-return JSON error string when invalid, or {@code null} when valid or absent
+     */
+    private static String validateKeepMapping(Map<String, String> params, boolean isExtension, String projectKind)
+    {
+        if (params.containsKey(KEY_KEEP_MAPPING))
+        {
+            if (!isExtension)
+            {
+                return ToolResult.error("'" + KEY_KEEP_MAPPING //$NON-NLS-1$
+                    + "' is only valid for projectKind=extension. " //$NON-NLS-1$
+                    + "Remove it for projectKind='" + projectKind //$NON-NLS-1$
+                        + "'. Nothing was created.").toJson(); //$NON-NLS-1$
+            }
+            String mapping = params.get(KEY_KEEP_MAPPING);
+            if (!"true".equalsIgnoreCase(mapping) && !"false".equalsIgnoreCase(mapping)) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                return ToolResult.error("Invalid " + KEY_KEEP_MAPPING + "='" + mapping //$NON-NLS-1$ //$NON-NLS-2$
+                    + "'. Pass true or false. Nothing was created.").toJson(); //$NON-NLS-1$
+            }
+        }
+        return null;
+    }
+
+    /** An empty string as {@code null}; any other value unchanged. */
+    private static String emptyToNull(String value)
+    {
+        return value != null && value.isEmpty() ? null : value;
     }
 
     /**
@@ -1466,14 +1487,10 @@ public class CreateProjectTool implements IMcpTool
 
         String baseProjectName = ProjectImportValidation.trimToNull(req.baseProjectName);
         AtomicReference<IProject> baseProject = new AtomicReference<>();
-        if (baseProjectName != null)
+        String baseError = validateExternalObjectsBase(baseProjectName, baseProject);
+        if (baseError != null)
         {
-            String baseError = ProjectImportValidation.validateConfigurationBase(baseProjectName,
-                "external objects project", baseProject); //$NON-NLS-1$
-            if (baseError != null)
-            {
-                return ToolResult.error(baseError).toJson();
-            }
+            return baseError;
         }
 
         VersionResolution versionResolution = externalObjectsVersion(req.versionStr, baseProject.get());
@@ -1491,33 +1508,12 @@ public class CreateProjectTool implements IMcpTool
                 "IExternalObjectProjectManager service not available. The EDT platform may not be ready.").toJson(); //$NON-NLS-1$
         }
 
-        MdObject externalObject = null;
-        if (req.externalObject != null)
+        ExternalObjectSeed seed = seedExternalObject(req.externalObject, version);
+        if (seed.error() != null)
         {
-            IModelObjectFactory factory = EdtAccess.projects().getModelObjectFactory();
-            if (factory == null)
-            {
-                return ToolResult.error("IModelObjectFactory service not available; cannot seed externalObject '" //$NON-NLS-1$
-                    + req.externalObject.canonicalFqn + "'. Retry after EDT finishes starting, or omit " //$NON-NLS-1$
-                    + "externalObject to create an empty project.").toJson(); //$NON-NLS-1$
-            }
-            try
-            {
-                externalObject = createExternalObjectRoot(factory, req.externalObject, version);
-            }
-            catch (RuntimeException e)
-            {
-                return ToolResult.error("Failed to initialize externalObject '" + req.externalObject.canonicalFqn //$NON-NLS-1$
-                    + "': " + e.getMessage() + ". Retry after EDT finishes starting, or omit externalObject " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "to create an empty project.").toJson(); //$NON-NLS-1$
-            }
-            if (externalObject == null)
-            {
-                return ToolResult.error("Failed to initialize externalObject '" + req.externalObject.canonicalFqn //$NON-NLS-1$
-                    + "'. Retry after EDT finishes starting, or omit externalObject to create an empty project.") //$NON-NLS-1$
-                    .toJson();
-            }
+            return seed.error();
         }
+        MdObject externalObject = seed.root();
 
         // Create the external objects project in a background Job
         final IProject[] createdHolder = new IProject[1];
@@ -1569,13 +1565,11 @@ public class CreateProjectTool implements IMcpTool
 
         // Wait for lifecycle STARTED
         String projectState = waitForLifecycle(finalEffectiveProjectName, createdHolder[0], KIND_EXTERNAL_OBJECTS);
-        if (baseProjectName != null
-            && !baseProject.get().equals(ExtensionOriginUtils.resolveBaseProject(createdHolder[0])))
+        String unconfirmed = unconfirmedBaseError(baseProjectName, baseProject.get(), createdHolder[0],
+            finalEffectiveProjectName);
+        if (unconfirmed != null)
         {
-            return ToolResult.errorAfterMutation(BASE_PROJECT + baseProjectName
-                + "' was not confirmed for external objects project '" + finalEffectiveProjectName //$NON-NLS-1$
-                + "'. Wait for EDT to finish loading and check list_projects before using it; " //$NON-NLS-1$
-                + "do not repeat create_project.").toJson(); //$NON-NLS-1$
+            return unconfirmed;
         }
 
         // Apply v8codestyle preferences
@@ -1585,6 +1579,75 @@ public class CreateProjectTool implements IMcpTool
         return buildExternalObjectsSuccessResponse(new ExternalObjectsSuccessInputs(extObjMgr,
             finalEffectiveProjectName, configName, finalVersion, createdHolder[0], projectState,
             scriptVariantStr, codestyleMap, req.externalObject, baseProjectName));
+    }
+
+    /** Validates the optional base configuration project, storing it in {@code baseProject}; a ready error or null. */
+    private static String validateExternalObjectsBase(String baseProjectName, AtomicReference<IProject> baseProject)
+    {
+        if (baseProjectName != null)
+        {
+            String baseError = ProjectImportValidation.validateConfigurationBase(baseProjectName,
+                "external objects project", baseProject); //$NON-NLS-1$
+            if (baseError != null)
+            {
+                return ToolResult.error(baseError).toJson();
+            }
+        }
+        return null;
+    }
+
+    /** The detached external-object root to seed the project with ({@code null} for none), or a ready error. */
+    private record ExternalObjectSeed(MdObject root, String error)
+    {
+    }
+
+    /** Builds the requested external-object root; no spec means an empty project. */
+    private static ExternalObjectSeed seedExternalObject(ExternalObjectSpec spec, Version version)
+    {
+        if (spec == null)
+        {
+            return new ExternalObjectSeed(null, null);
+        }
+        IModelObjectFactory factory = EdtAccess.projects().getModelObjectFactory();
+        if (factory == null)
+        {
+            return new ExternalObjectSeed(null, ToolResult.error("IModelObjectFactory service not available; cannot seed externalObject '" //$NON-NLS-1$
+                + spec.canonicalFqn + "'. Retry after EDT finishes starting, or omit " //$NON-NLS-1$
+                + "externalObject to create an empty project.").toJson()); //$NON-NLS-1$
+        }
+        MdObject root;
+        try
+        {
+            root = createExternalObjectRoot(factory, spec, version);
+        }
+        catch (RuntimeException e)
+        {
+            return new ExternalObjectSeed(null, ToolResult.error("Failed to initialize externalObject '" + spec.canonicalFqn //$NON-NLS-1$
+                + "': " + e.getMessage() + ". Retry after EDT finishes starting, or omit externalObject " //$NON-NLS-1$ //$NON-NLS-2$
+                + "to create an empty project.").toJson()); //$NON-NLS-1$
+        }
+        if (root == null)
+        {
+            return new ExternalObjectSeed(null, ToolResult.error("Failed to initialize externalObject '" + spec.canonicalFqn //$NON-NLS-1$
+                + "'. Retry after EDT finishes starting, or omit externalObject to create an empty project.") //$NON-NLS-1$
+                .toJson());
+        }
+        return new ExternalObjectSeed(root, null);
+    }
+
+    /** The error when a requested base project is not the one EDT attached to the created project, else null. */
+    private static String unconfirmedBaseError(String baseProjectName, IProject baseProject, IProject created,
+        String effectiveProjectName)
+    {
+        if (baseProjectName != null
+            && !baseProject.equals(ExtensionOriginUtils.resolveBaseProject(created)))
+        {
+            return ToolResult.errorAfterMutation(BASE_PROJECT + baseProjectName
+                + "' was not confirmed for external objects project '" + effectiveProjectName //$NON-NLS-1$
+                + "'. Wait for EDT to finish loading and check list_projects before using it; " //$NON-NLS-1$
+                + "do not repeat create_project.").toJson(); //$NON-NLS-1$
+        }
+        return null;
     }
 
     /** Uses the base runtime like EDT's dependent-project wizard, which disables its version selector. */
