@@ -2,6 +2,8 @@
 
 Change a variable while execution is paused in the debugger. WARNING: the value is EVALUATED as a BSL expression in the running application, so it can invoke code and change state beyond the named variable. Parameters and examples: get_tool_guide('set_variable').
 
+Skill: `edt-run-and-debug`: load it by name, or resources/read `skill://edt-run-and-debug/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

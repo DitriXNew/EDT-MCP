@@ -360,10 +360,10 @@ public class SearchInCodeJobTest
         JobSnapshot failed = jobs.await(id, TimeUnit.SECONDS.toMillis(10));
         assertEquals(Status.FAILED, failed.getStatus());
         assertEquals(null, failed.getResult());
-        assertTrue(failed.getErrorMessage(), failed.getErrorMessage().contains("Narrow it with fileMask")); //$NON-NLS-1$
+        assertTrue(failed.getErrorMessage(), failed.getErrorMessage().contains("Narrow it with objects, objectFqns, moduleTypes or metadataType")); //$NON-NLS-1$
         // A caller that is still waiting when the budget runs out is told the same, inline.
         String inline = search(tool, "waitSeconds", "5"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(inline, inline.contains("Narrow it with fileMask")); //$NON-NLS-1$
+        assertTrue(inline, inline.contains("Narrow it with objects, objectFqns, moduleTypes or metadataType")); //$NON-NLS-1$
         assertTrue(inline, inline.contains("\"success\":false")); //$NON-NLS-1$
         assertFalse(inline, inline.contains("Total:")); //$NON-NLS-1$
     }

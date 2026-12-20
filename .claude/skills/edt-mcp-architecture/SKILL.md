@@ -25,6 +25,7 @@ Root: `mcp/bundles/com.ditrix.edt.mcp.server/src/com/ditrix/edt/mcp/server`
 | `navigator/` | shared selection and folder contracts | neither feature depends on its sibling |
 | `protocol/` | MCP/JSON-RPC layer: `ToolResult`, `JsonUtils`, `JsonSchemaBuilder` | response/schema assembly |
 | `dispatch/` | `McpProtocolHandler`, guided workflows | dispatch calls and assemble responses above the wire types |
+| `skills/` | `SkillCatalogue`: the bundled `SKILL.md` files, their covered tools and the guide/error pointers | the one reader of `skills/`; the dispatcher, the guide renderer and the preference tab use it |
 | `execution/` | call state, cancellation, queueing and delivery | share one lifecycle across transports |
 | `ipc/` | Java 17 bootstrap, framing, private registry, handshake and Windows GUI starter | no Eclipse/OSGi dependency in the embedded runtime |
 | `transport/` | HTTP handlers, plugin-side IPC listener and bootstrap extraction | use the shared `McpProtocolHandler`; IPC failure must not stop HTTP |

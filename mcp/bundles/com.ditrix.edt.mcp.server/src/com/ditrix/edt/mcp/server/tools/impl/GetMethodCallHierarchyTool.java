@@ -20,6 +20,7 @@ import com.ditrix.edt.mcp.server.tools.hierarchy.CallHierarchyService;
 import com.ditrix.edt.mcp.server.tools.hierarchy.HierarchyRequest;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 
 /**
  * Tool to find method call hierarchy - who calls this method (callers)
@@ -74,11 +75,9 @@ public class GetMethodCallHierarchyTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return ModuleAddressSchema.addModule(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
-                "EDT project name (required)", true) //$NON-NLS-1$
-            .stringProperty(McpKeys.MODULE_PATH,
-                "Path from src/ folder, e.g. 'CommonModules/MyModule/Module.bsl' (required)", true) //$NON-NLS-1$
+                "EDT project name (required)", true), true) //$NON-NLS-1$
             .stringProperty(HierarchyRequest.KEY_METHOD_NAME,
                 "Name of the procedure/function (case-insensitive). " //$NON-NLS-1$
                 + "Required for direction 'callers'/'callees'; optional for 'outgoing' " //$NON-NLS-1$

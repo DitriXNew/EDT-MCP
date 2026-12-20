@@ -7,7 +7,7 @@ Removes a BSL line breakpoint you set earlier - the cleanup counterpart of `set_
 ## Parameter details
 Two ways to identify the breakpoint - provide ONE:
 - `breakpointId` - the marker id returned by `set_breakpoint` (most reliable), OR
-- `projectName` + `modulePath` + `lineNumber` - the same coordinates you used to set it (`module` is a deprecated alias for `modulePath`).
+- `projectName` + `fqn` (+ `moduleType`) + `lineNumber` - the same coordinates you used to set it.
 
 ## What you get
 JSON: `removed` - `true` if a matching breakpoint was found and deleted, `false` if there was nothing to remove.

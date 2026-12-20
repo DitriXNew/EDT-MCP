@@ -2,6 +2,8 @@
 
 Discover metadata objects available in a 1C configuration. Parameters and examples: get_tool_guide('get_metadata_objects').
 
+Skill: `edt-work-through-tools`: load it by name, or resources/read `skill://edt-work-through-tools/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

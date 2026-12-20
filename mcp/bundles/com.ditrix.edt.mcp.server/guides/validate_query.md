@@ -7,9 +7,9 @@ Validates 1C queries with EDT's native Xtext parser and semantic checks, reporti
 
 ## Parameter details
 - `projectName` (required) - EDT project name. A configuration project validates in its own model. A configuration extension validates in a union scope containing its own objects and the base configuration's objects, including inherited fields of borrowed objects.
-- Pass exactly one of `queryText` or `modulePath`. `queryText` is complete query text, passed unchanged to the shared validator. Parameters (`&SearchString`) need not be bound. Example: `SELECT Ref FROM Catalog.Products WHERE Description LIKE &SearchString`.
-- `modulePath` - stored BSL path from `src/`, e.g. `CommonModules/MyModule/Module.bsl` (relative to `src/`; absolute paths are refused). Uses saved file text, never an unsaved editor buffer. The module is never validated as one query: query string literals are extracted from it (see Stored-module extraction) and each is validated on its own. Use `list_modules` to discover paths.
-- `method` - optional procedure/function name, case-insensitive in either language; only with `modulePath`. Omit it to scan the whole module, including module-level literals. Use `get_module_structure` for names.
+- Pass exactly one of `queryText` or `fqn`. `queryText` is complete query text, passed unchanged to the shared validator. Parameters (`&SearchString`) need not be bound. Example: `SELECT Ref FROM Catalog.Products WHERE Description LIKE &SearchString`.
+- `fqn` + `moduleType` - a stored BSL module: its owner, e.g. `CommonModule.MyModule`, and its kind (omit it when the owner has one module). Uses saved file text, never an unsaved editor buffer. The module is never validated as one query: query string literals are extracted from it (see Stored-module extraction) and each is validated on its own. Use `list_modules` to discover modules.
+- `method` - optional procedure/function name, case-insensitive in either language; only with `fqn`. Omit it to scan the whole module, including module-level literals. Use `get_module_structure` for names.
 - `includeFields` - optional boolean. Omitted: `availableFields` is returned per source only when the query is not `VALID` (to help fix a misspelled field). `true` forces it for a valid query; `false` suppresses it even when not valid.
 - `dcsMode` - default `false`. Set `true` only for queries used inside a Data Composition Schema; this enables DCS-specific syntax (e.g. `{...}` braces, dataset fields) that a plain query would reject, and is echoed back as `dcsMode` in the result.
 
@@ -35,7 +35,7 @@ native validator. The result also includes `dcsMode`, `errorCount`, `warningCoun
 ## Examples
 - Plain query: `{ "projectName": "MyProj", "queryText": "SELECT Ref FROM Catalog.Products" }`.
 - DCS query: add `"dcsMode": true` for a query backing a data composition schema.
-- Stored method: `{ "projectName": "MyProj", "modulePath": "CommonModules/MyModule/Module.bsl", "method": "BuildQuery" }`.
+- Stored method: `{ "projectName": "MyProj", "fqn": "CommonModule.MyModule", "method": "BuildQuery" }`.
 
 ## Stored-module extraction
 BSL AST string-literal nodes supply candidates; the platform literal-text helper removes quotes and `|` continuation framing and unescapes `""`. Each candidate's first token after leading whitespace must be `SELECT` or `ВЫБРАТЬ` (case-insensitive). After that token it must have a nonempty projection before a standalone `FROM`/`ИЗ`, `INTO`/`ПОМЕСТИТЬ`, or `AS`/`КАК`, or its projection must start with a digit, `*`, or `&` followed by an identifier. Structural words inside QL strings, comments, or qualified identifiers do not count. This is deliberately narrow: `"Выбрать файл"` and `"SELECT file"` are skipped for `no query structure`; some legal queries without these signals require `queryText` mode. Syntax validity is decided only by `QueryValidationService`, including malformed queries that pass this structural filter.

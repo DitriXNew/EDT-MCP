@@ -75,7 +75,9 @@ public class ApplyQuickFixToolTest
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"checkId\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"modulePath\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"moduleType\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"modulePath\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"line\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"index\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"variant\"")); //$NON-NLS-1$
@@ -90,8 +92,8 @@ public class ApplyQuickFixToolTest
         String tail = schema.substring(requiredIdx);
         assertTrue("projectName must be required", tail.contains("\"projectName\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("checkId must be required", tail.contains("\"checkId\"")); //$NON-NLS-1$ //$NON-NLS-2$
-        // modulePath/line/index/variant are optional locator-narrowing / disambiguation params.
-        assertFalse("modulePath must NOT be required", tail.contains("\"modulePath\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        // fqn/moduleType/line/index/variant are optional locator-narrowing / disambiguation params.
+        assertFalse("fqn must NOT be required", tail.contains("\"fqn\"")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("variant must NOT be required", tail.contains("\"variant\"")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -102,7 +104,12 @@ public class ApplyQuickFixToolTest
         assertNotNull(schema);
         assertTrue(schema.contains("\"success\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"checkId\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"location\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"moduleType\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"outsideMetadata\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"object\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"location\"")); //$NON-NLS-1$
+        assertFalse(schema.contains("\"modulePath\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"appliedVariant\"")); //$NON-NLS-1$
     }
 
@@ -276,10 +283,21 @@ public class ApplyQuickFixToolTest
     @Test
     public void testLocationPrefersModulePositionWhenAvailable()
     {
-        MarkerMatch m = new MarkerMatch(null, "check-a", "Module.bsl", 12, "msg"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        MarkerMatch m = new MarkerMatch(null, "check-a", "Catalogs/Products/ObjectModule.bsl", 12, "msg"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         m.objectPresentation = "Catalog.Products"; //$NON-NLS-1$
-        assertEquals("a BSL-positioned marker keeps its module:line locator", //$NON-NLS-1$
-            "Module.bsl:12", m.location()); //$NON-NLS-1$
+        assertEquals("a BSL-positioned marker keeps its module:line locator, named by the pair", //$NON-NLS-1$
+            "Catalog.Products ObjectModule:12", m.location()); //$NON-NLS-1$
+        assertEquals("Catalog.Products", m.module().fqn()); //$NON-NLS-1$
+        assertEquals("ObjectModule", m.module().moduleType()); //$NON-NLS-1$
+
+        MarkerMatch russian = new MarkerMatch(null, "check-a", //$NON-NLS-1$
+            "CommonModules/\u0420\u0430\u0441\u0447\u0435\u0442/Module.bsl", null, "msg"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("CommonModule.\u0420\u0430\u0441\u0447\u0435\u0442 Module", russian.location()); //$NON-NLS-1$
+
+        // A base form's module has no pair: it is named by its file, flagged outside metadata.
+        MarkerMatch baseForm = new MarkerMatch(null, "check-a", "Catalogs/P/Forms/F/BaseForm/Module.bsl", 3, "msg"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(baseForm.module().outsideMetadata());
+        assertNull(new MarkerMatch(null, "check-a", null, null, "msg").module()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

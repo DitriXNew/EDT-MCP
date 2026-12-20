@@ -1181,7 +1181,9 @@ public class RenameMetadataObjectToolTest
         assertTrue(answer, answer.contains("markersIncomplete: false\nnewMarkerCount: 1\n---")); //$NON-NLS-1$
         assertTrue(answer, answer.indexOf("## Handlers named") < answer.indexOf("## Validation")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(answer, answer.contains("| ")); //$NON-NLS-1$
-        assertTrue(answer, answer.contains("CommonModules/U/Module.bsl")); //$NON-NLS-1$
+        // The new marker's module is named by its pair, never by its path.
+        assertTrue(answer, answer.contains("| CommonModule.U Module |")); //$NON-NLS-1$
+        assertFalse(answer, answer.contains("CommonModules/U/Module.bsl")); //$NON-NLS-1$
     }
 
     @Test

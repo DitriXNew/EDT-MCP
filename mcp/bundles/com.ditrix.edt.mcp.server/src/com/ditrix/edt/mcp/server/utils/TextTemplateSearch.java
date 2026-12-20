@@ -32,15 +32,17 @@ public final class TextTemplateSearch
     private int oversizedFiles;
     private int budgetSkippedFiles;
 
-    /** @return whether the src-relative path is a candidate; metadata must still be checked */
+    /** The file name of a saved text template body. */
+    private static final String TEXT_FILE = "Template.txt"; //$NON-NLS-1$
+
+    /**
+     * @param path the path relative to the project ({@code src/...}) or to {@code src}
+     * @return whether it is a text template body's layout; metadata must still be checked
+     */
     public static boolean isTemplate(String path)
     {
-        String[] parts = path.split("/", -1); //$NON-NLS-1$
-        int count = parts.length;
-        return (count == 3 || count == 5) && "Template.txt".equals(parts[count - 1]) //$NON-NLS-1$
-            && ((count == 3 && "CommonTemplates".equals(parts[0])) //$NON-NLS-1$
-                || (count == 5 && "Templates".equals(parts[2]) //$NON-NLS-1$
-                    && MetadataTypeUtils.getTypeByDirectoryName(parts[0]) != null));
+        return path != null && (path.endsWith('/' + TEXT_FILE) || path.endsWith('\\' + TEXT_FILE))
+            && SearchHit.templateFqn(path) != null;
     }
 
     /** Checks metadata in the shared BM read boundary; no model object escapes and no readiness wait is added. */
@@ -68,12 +70,7 @@ public final class TextTemplateSearch
         {
             throw new IllegalStateException("Template metadata root is unavailable"); //$NON-NLS-1$
         }
-        String[] parts = path.split("/"); //$NON-NLS-1$
-        String fqn = MetadataTypeUtils.getTypeByDirectoryName(parts[0]) + '.' + parts[1];
-        if (parts.length == 5)
-        {
-            fqn += ".Template." + parts[3]; //$NON-NLS-1$
-        }
+        String fqn = SearchHit.templateFqn(path);
         var node = MetadataNodeResolver.resolveExisting(scope, fqn);
         if (node == null || !(node.object instanceof BasicTemplate template))
         {

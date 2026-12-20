@@ -128,6 +128,7 @@ jobs:
           path: plugin-p2
 
       - name: Set up headless EDT ${{ inputs.edt }} + MCP server
+        id: edt
         uses: ./.github/actions/setup-edt
         with:
           plugin-repo: plugin-p2
@@ -153,6 +154,14 @@ jobs:
             --url "http://127.0.0.1:8765/mcp" \
             --spec-version "$SPEC_VERSION" \
             --expected-failures tests/conformance/baseline.yml
+
+      # Same EDT, second suite: it runs when the earlier-revision suite failed too, so
+      # neither gate hides the other.
+      - name: Run MCP 2026-07-28 conformance and Skills
+        if: ${{ !cancelled() && steps.edt.outcome == 'success' }}
+        run: |
+          npm ci --prefix .github/conformance-modern --ignore-scripts --no-audit --no-fund
+          bash tests/conformance/modern.sh http://127.0.0.1:8765/mcp --locked
 
       - name: Upload EDT log
         if: ${{ always() && env.edt_log != '' }}

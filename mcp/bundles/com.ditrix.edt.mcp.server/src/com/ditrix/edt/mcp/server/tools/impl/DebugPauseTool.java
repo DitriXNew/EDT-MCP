@@ -99,7 +99,7 @@ public class DebugPauseTool implements IMcpTool
             .integerProperty("threadId", "Id of the suspended thread") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("threadName", "Name of the suspended thread") //$NON-NLS-1$ //$NON-NLS-2$
             .objectArrayProperty("frames", //$NON-NLS-1$
-                "Stack frames of the suspended thread (frameIndex, frameRef, name, line, modulePath, project)") //$NON-NLS-1$
+                "Stack frames of the suspended thread (frameIndex, frameRef, name, line, project, fqn, moduleType)") //$NON-NLS-1$
             .integerProperty("topFrameRef", "Stable frame reference of the top stack frame") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }

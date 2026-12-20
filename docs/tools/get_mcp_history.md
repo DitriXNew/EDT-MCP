@@ -2,6 +2,8 @@
 
 Diagnose MCP tool calls by reviewing recent requests, failures, timings, and context usage. Parameters and examples: get_tool_guide('get_mcp_history').
 
+Skill: `edt-long-operations`: load it by name, or resources/read `skill://edt-long-operations/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

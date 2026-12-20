@@ -41,7 +41,7 @@ import com.google.gson.JsonParser;
  * <p>
  * Covers tool metadata, the input schema, the on-demand guide, the pure
  * {@code getResultFileName} helper, and the three required-argument validation
- * branches (projectName, modulePath, methodName) — including blank values,
+ * branches (projectName, fqn, methodName) — including blank values,
  * check ordering, discovery hints, and the error-JSON envelope — that return
  * before the first {@code PlatformUI.getWorkbench()} call (the EDT boundary).
  * Method extraction needs a live workbench and the loaded BSL model and is
@@ -81,8 +81,10 @@ public class ReadMethodSourceToolTest
         String schema = new ReadMethodSourceTool().getInputSchema();
         assertNotNull(schema);
         assertTrue(schema.contains("\"projectName\"")); //$NON-NLS-1$
-        assertTrue(schema.contains("\"modulePath\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
+        assertTrue(schema.contains("\"moduleType\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"methodName\"")); //$NON-NLS-1$
+        assertFalse("the module path is retired", schema.contains("\"modulePath\"")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ==================== Argument validation (no live workbench needed) ====================
@@ -96,12 +98,12 @@ public class ReadMethodSourceToolTest
     }
 
     @Test
-    public void testMissingModulePath()
+    public void testMissingFqn()
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new ReadMethodSourceTool().execute(params);
-        assertTrue(result.contains("modulePath is required")); //$NON-NLS-1$
+        assertTrue(result.contains("fqn is required")); //$NON-NLS-1$
     }
 
     @Test
@@ -109,7 +111,7 @@ public class ReadMethodSourceToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new ReadMethodSourceTool().execute(params);
         assertTrue(result.contains("methodName is required")); //$NON-NLS-1$
     }
@@ -120,7 +122,7 @@ public class ReadMethodSourceToolTest
         // A blank value is treated like a missing one by the required-argument guard.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", ""); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("methodName", "DoStuff"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new ReadMethodSourceTool().execute(params);
         assertTrue("blank projectName must be rejected", //$NON-NLS-1$
@@ -128,15 +130,15 @@ public class ReadMethodSourceToolTest
     }
 
     @Test
-    public void testBlankModulePathIsError()
+    public void testBlankFqnIsError()
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", ""); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("methodName", "DoStuff"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new ReadMethodSourceTool().execute(params);
-        assertTrue("blank modulePath must be rejected", //$NON-NLS-1$
-            result.contains("modulePath is required")); //$NON-NLS-1$
+        assertTrue("blank fqn must be rejected", //$NON-NLS-1$
+            result.contains("fqn is required")); //$NON-NLS-1$
     }
 
     @Test
@@ -144,7 +146,7 @@ public class ReadMethodSourceToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("methodName", ""); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new ReadMethodSourceTool().execute(params);
         assertTrue("blank methodName must be rejected", //$NON-NLS-1$
@@ -154,26 +156,26 @@ public class ReadMethodSourceToolTest
     @Test
     public void testValidationChecksProjectNameFirst()
     {
-        // requireArguments checks projectName, then modulePath, then methodName in order and
+        // requireArguments checks projectName, then fqn, then methodName in order and
         // returns the FIRST failure. With ALL three missing, the error must name projectName only.
         Map<String, String> params = new HashMap<>();
         String result = new ReadMethodSourceTool().execute(params);
         assertTrue("first failure must be projectName", //$NON-NLS-1$
             result.contains("projectName is required")); //$NON-NLS-1$
-        assertFalse("must not report modulePath before projectName is satisfied", //$NON-NLS-1$
-            result.contains("modulePath is required")); //$NON-NLS-1$
+        assertFalse("must not report fqn before projectName is satisfied", //$NON-NLS-1$
+            result.contains("fqn is required")); //$NON-NLS-1$
     }
 
     @Test
-    public void testValidationChecksModulePathBeforeMethodName()
+    public void testValidationChecksFqnBeforeMethodName()
     {
-        // projectName satisfied, modulePath and methodName both missing → modulePath first.
+        // projectName satisfied, fqn and methodName both missing → fqn first.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new ReadMethodSourceTool().execute(params);
-        assertTrue("second failure must be modulePath", //$NON-NLS-1$
-            result.contains("modulePath is required")); //$NON-NLS-1$
-        assertFalse("must not report methodName before modulePath is satisfied", //$NON-NLS-1$
+        assertTrue("second failure must be fqn", //$NON-NLS-1$
+            result.contains("fqn is required")); //$NON-NLS-1$
+        assertFalse("must not report methodName before fqn is satisfied", //$NON-NLS-1$
             result.contains("methodName is required")); //$NON-NLS-1$
     }
 
@@ -187,13 +189,13 @@ public class ReadMethodSourceToolTest
     }
 
     @Test
-    public void testMissingModulePathErrorCarriesDiscoveryHint()
+    public void testMissingFqnErrorCarriesDiscoveryHint()
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new ReadMethodSourceTool().execute(params);
-        assertTrue("modulePath error must steer to list_modules", //$NON-NLS-1$
-            result.contains("list_modules")); //$NON-NLS-1$
+        assertTrue("fqn error must steer to get_metadata_objects", //$NON-NLS-1$
+            result.contains("get_metadata_objects")); //$NON-NLS-1$
     }
 
     @Test
@@ -201,7 +203,7 @@ public class ReadMethodSourceToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", "CommonModules/Foo/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", "CommonModule.Foo"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new ReadMethodSourceTool().execute(params);
         assertTrue("methodName error must steer to get_module_structure", //$NON-NLS-1$
             result.contains("get_module_structure")); //$NON-NLS-1$
@@ -277,7 +279,7 @@ public class ReadMethodSourceToolTest
         {
             required.add(element.getAsString());
         }
-        assertEquals(Set.of("projectName", "modulePath"), required); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(Set.of("projectName", "fqn"), required); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -328,7 +330,7 @@ public class ReadMethodSourceToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", PATH); //$NON-NLS-1$
+        params.put("fqn", FQN); //$NON-NLS-1$
         String result = new ReadMethodSourceTool().execute(params);
         assertTrue(result, result.contains("\"success\":false") || result.contains("\"success\": false")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(result, result.contains("methodName is required")); //$NON-NLS-1$
@@ -343,7 +345,7 @@ public class ReadMethodSourceToolTest
         {
             Map<String, String> params = new HashMap<>();
             params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("modulePath", PATH); //$NON-NLS-1$
+            params.put("fqn", FQN); //$NON-NLS-1$
             params.put("methodNames", listed); //$NON-NLS-1$
             String result = new ReadMethodSourceTool().execute(params);
             assertTrue(listed + " -> " + result, result.contains("methodName is required")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -361,7 +363,7 @@ public class ReadMethodSourceToolTest
         }
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "MyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("modulePath", PATH); //$NON-NLS-1$
+        params.put("fqn", FQN); //$NON-NLS-1$
         params.put("methodNames", json.append(']').toString()); //$NON-NLS-1$
         String result = new ReadMethodSourceTool().execute(params);
         assertTrue(result, result.contains("\"success\":false") || result.contains("\"success\": false")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -410,16 +412,22 @@ public class ReadMethodSourceToolTest
     public void testResultFileNameForMethodNamesNamesTheModule()
     {
         Map<String, String> params = new HashMap<>();
-        params.put("modulePath", "CommonModules/Calc/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("fqn", FQN); //$NON-NLS-1$
+        params.put("moduleType", "Module"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("methodNames", "[\"Add\",\"Test\"]"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("methods-commonmodules-calc-module.bsl.md", //$NON-NLS-1$
+        assertEquals("methods-commonmodule-calc-module.md", //$NON-NLS-1$
             new ReadMethodSourceTool().getResultFileName(params));
     }
 
     // ==================== methodNames: rendering (shared by both paths) ====================
 
     private static final String PROJECT = "P"; //$NON-NLS-1$
+    /** The resolved module file relative to src: the seam's input, never part of an answer. */
     private static final String PATH = "CommonModules/Calc/Module.bsl"; //$NON-NLS-1$
+    private static final String FQN = "CommonModule.Calc"; //$NON-NLS-1$
+    /** How the answers name {@link #PATH}: its address. */
+    private static final String LABEL = "CommonModule.Calc Module"; //$NON-NLS-1$
+    private static final String ADDRESS_FRONT_MATTER = "fqn: CommonModule.Calc\nmoduleType: Module\n"; //$NON-NLS-1$
     /** Procedure ... Export / EndProcedure in their Russian spelling. */
     private static final String RU_TEST_DECLARATION =
         "Процедура Test() Экспорт"; //$NON-NLS-1$
@@ -447,7 +455,7 @@ public class ReadMethodSourceToolTest
      * scan reads the modifier after the parameter list, the EMF path reads Method.isExport().
      */
     private static final String MULTI_TEST_ADD_NOPE = "---\n" //$NON-NLS-1$
-        + "projectName: P\nmodule: CommonModules/Calc/Module.bsl\ncontentHash: h1\n" //$NON-NLS-1$
+        + "projectName: P\n" + ADDRESS_FRONT_MATTER + "contentHash: h1\n" //$NON-NLS-1$
         + "totalLines: 10\nmethodsFound: 2\nmethodsNotFound: [\"Nope\"]\n---\n" //$NON-NLS-1$
         + "### Test\nProcedure · export · lines 8-10\n" + TEST_FENCE //$NON-NLS-1$
         + "\n### Add\nFunction · export · lines 2-5 · region Public\n" + ADD_FENCE; //$NON-NLS-1$
@@ -768,7 +776,7 @@ public class ReadMethodSourceToolTest
     @Test
     public void testAllMissingReturnsTheAvailableMethodsListingNamingEveryRequestedName()
     {
-        String expected = "Error: Methods 'Nope', 'Gone' not found in " + PATH + "\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+        String expected = "Error: Methods 'Nope', 'Gone' not found in " + LABEL + "\n\n" //$NON-NLS-1$ //$NON-NLS-2$
             + "**Available methods** (2):\n\n- Add\n- Test\n"; //$NON-NLS-1$
         assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error(expected).toJson(), new ReadMethodSourceTool(new CountingAccess()).readViaText(null, PROJECT, PATH,
             List.of("Nope", "Gone"), true)); //$NON-NLS-1$ //$NON-NLS-2$
@@ -781,7 +789,7 @@ public class ReadMethodSourceToolTest
     @Test
     public void testLegacySingleNameOutputIsUnchangedButForTheExportFlag()
     {
-        String expected = "---\nprojectName: P\nmodule: CommonModules/Calc/Module.bsl\ncontentHash: h1\n" //$NON-NLS-1$
+        String expected = "---\nprojectName: P\n" + ADDRESS_FRONT_MATTER + "contentHash: h1\n" //$NON-NLS-1$
             + "method: add\ntype: Function\nexport: true\nstartLine: 2\nendLine: 5\ntotalLines: 10\n" //$NON-NLS-1$
             + "region: Public\n---\n" + ADD_FENCE; //$NON-NLS-1$
         // The text path echoes the requested spelling, as it always did. The one change: the
@@ -795,7 +803,7 @@ public class ReadMethodSourceToolTest
     {
         CountingAccess access = emfAccess();
         access.footers.put(method(access, "Test"), "\n> Intercepted by Ext.Test\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        String expected = "---\nprojectName: P\nmodule: CommonModules/Calc/Module.bsl\ncontentHash: h1\n" //$NON-NLS-1$
+        String expected = "---\nprojectName: P\n" + ADDRESS_FRONT_MATTER + "contentHash: h1\n" //$NON-NLS-1$
             + "method: Test\ntype: Procedure\nexport: true\nstartLine: 8\nendLine: 10\ntotalLines: 10\n---\n" //$NON-NLS-1$
             + TEST_FENCE + "\n> Intercepted by Ext.Test\n"; //$NON-NLS-1$
         assertEquals(expected, new ReadMethodSourceTool(access).readViaEmf(null, PROJECT, PATH,
@@ -805,7 +813,7 @@ public class ReadMethodSourceToolTest
     @Test
     public void testLegacySingleNameNotFoundListingIsUnchanged()
     {
-        String expected = "Error: Method 'Nope' not found in " + PATH + "\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+        String expected = "Error: Method 'Nope' not found in " + LABEL + "\n\n" //$NON-NLS-1$ //$NON-NLS-2$
             + "**Available methods** (2):\n\n- Add\n- Test\n"; //$NON-NLS-1$
         assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error(expected).toJson(), new ReadMethodSourceTool(new CountingAccess()).readViaText(null, PROJECT, PATH,
             List.of("Nope"), false)); //$NON-NLS-1$
@@ -906,8 +914,10 @@ public class ReadMethodSourceToolTest
             for (String name : new String[] { "EnglishName", "\u041a\u043e\u0434" }) //$NON-NLS-1$ //$NON-NLS-2$
             {
                 String result = fixture.callWindowed(new ReadMethodSourceTool(), Map.of(
-                    "modulePath", "CommonModules/" + name + "/Module.bsl", "methodName", "\u041c\u0430\u0440\u043a\u0435\u0440")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+                    "fqn", "CommonModule." + name, "methodName", "\u041c\u0430\u0440\u043a\u0435\u0440")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 assertTrue(result, result.contains("\u041c\u0430\u0440\u043a\u0435\u0440")); //$NON-NLS-1$
+                assertTrue(result, result.contains("fqn: CommonModule." + name + "\nmoduleType: Module\n")); //$NON-NLS-1$ //$NON-NLS-2$
+                assertFalse(result, result.contains("src/") || result.contains(".bsl")); //$NON-NLS-1$ //$NON-NLS-2$
                 fixture.assertWindowedReadsStayedOnCaller(true);
             }
         }

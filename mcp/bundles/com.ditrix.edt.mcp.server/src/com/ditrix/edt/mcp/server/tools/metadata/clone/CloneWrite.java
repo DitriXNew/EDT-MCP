@@ -30,6 +30,8 @@ final class CloneWrite
     final AtomicReference<String> actualFqn = new AtomicReference<>();
     final AtomicReference<List<String>> dirty = new AtomicReference<>(List.of());
     final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean();
+    /** The copier of this call registers here, so a rolled-back apply removes the files it wrote. */
+    final CloneRollback rollback = new CloneRollback();
 
     String run(IProject project, IBmModel model, CloneCallEvidence evidence, String applyWarning, String crossFqn,
         java.util.function.Function<IBmTransaction, String> action)
@@ -37,11 +39,11 @@ final class CloneWrite
         AtomicReference<String> result = new AtomicReference<>();
         try
         {
-            WorkspaceModelWrite.run(project.getWorkspace(), model, NAME,
+            WorkspaceModelWrite.run(project.getWorkspace(), model, NAME, () -> rollback.write(project,
                 () -> evidence.write(() -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
                     evidence.enterTransaction();
-                    return action.apply(tx);
-                }, event -> evidence.committed())), result::set);
+                    return rollback.body(() -> action.apply(tx));
+                }, event -> evidence.committed()))), result::set);
             WriteScope.recordWrite(project);
             if (!BmTransactions.forceExportToDisk(project, dirty.get()))
             {
@@ -56,9 +58,20 @@ final class CloneWrite
                 // The destination changed since the preview into a refusal (a new name, a removed object).
                 return previewError(crossFqn, new IllegalStateException(e));
             }
-            return started.get()
-                ? partial(actualFqn.get(), unwrapCauseMessage(e), applyWarning)
-                : ToolResult.error(unwrapCauseMessage(e)).toJson();
+            if (!started.get())
+            {
+                return ToolResult.error(unwrapCauseMessage(e)).toJson();
+            }
+            CloneRollback.Outcome undone = rollback.outcome();
+            if (undone == null)
+            {
+                return partial(actualFqn.get(), unwrapCauseMessage(e), applyWarning);
+            }
+            if (undone.remaining().isEmpty())
+            {
+                WriteScope.recordUndone();
+            }
+            return CloneProblems.rolledBack(unwrapCauseMessage(e), applyWarning, undone).toJson();
         }
     }
 }

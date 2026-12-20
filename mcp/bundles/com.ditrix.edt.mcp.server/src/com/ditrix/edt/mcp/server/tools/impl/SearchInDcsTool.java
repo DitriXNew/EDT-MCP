@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -20,9 +21,8 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.search.SearchScopeArguments;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
-import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
-import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils.MetadataTypeInfo;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.RegexBudget;
@@ -33,12 +33,11 @@ import com.ditrix.edt.mcp.server.utils.XmlEntityDecoder;
 /**
  * Literal/regex full-text search over the DCS schemas of a project: every {@code Template.dcs}
  * (and any other {@code *.dcs}) file under {@code src/}. It is the discovery step before
- * {@code dcs}: recognised export layouts include the template FQN to pass to {@code dcs}.
+ * {@code dcs}: a hit is named by the template FQN {@code dcs} takes.
  * <p>
  * The scan and the rendering are the ones {@code search_in_code} uses
  * ({@link ResourceTextSearch}, {@link SearchResultFormatter}); this tool differs only in the
  * files it reads ({@code .dcs}), XML entity decoding for matching, the code fence ({@code xml}),
- * the template address per recognised layout,
  * and an empty result that never claims absence on an incomplete scan.
  */
 public class SearchInDcsTool implements IMcpTool
@@ -60,12 +59,6 @@ public class SearchInDcsTool implements IMcpTool
     private static final int DEFAULT_CONTEXT_LINES = 2;
     private static final int MAX_CONTEXT_LINES = 5;
 
-    /** The file name EDT gives every exported template body. */
-    private static final String TEMPLATE_FILE = "Template" + DCS_EXTENSION; //$NON-NLS-1$
-
-    /** The folder an owner object keeps its templates in. */
-    private static final String TEMPLATES_FOLDER = "Templates"; //$NON-NLS-1$
-
     @Override
     public String getName()
     {
@@ -75,15 +68,15 @@ public class SearchInDcsTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Literal/regex full-text search inside DCS schemas (*.dcs under src/); names " //$NON-NLS-1$
-            + "the template FQN when the layout is recognised. " //$NON-NLS-1$
+        return "Literal/regex full-text search inside DCS schemas; each hit names the template FQN " //$NON-NLS-1$
+            + "to pass to dcs. " //$NON-NLS-1$
             + "Parameters and examples: get_tool_guide('search_in_dcs')."; //$NON-NLS-1$
     }
 
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        JsonSchemaBuilder schema = JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
                 "EDT project name (required)", true) //$NON-NLS-1$
             .stringProperty(KEY_QUERY,
@@ -97,11 +90,10 @@ public class SearchInDcsTool implements IMcpTool
             .integerProperty("offset", //$NON-NLS-1$
                 "Skip this many matched files in path order (files mode only, default: 0)") //$NON-NLS-1$
             .integerProperty(KEY_CONTEXT_LINES,
-                "Lines of context before/after each match. Default: 2, max: 5") //$NON-NLS-1$
-            .stringProperty("fileMask", //$NON-NLS-1$
-                "Filter by file path substring or a glob with * ? **, path without src/ (e.g. 'Reports/Stock', '*Stock*')") //$NON-NLS-1$
+                "Lines of context before/after each match. Default: 2, max: 5"); //$NON-NLS-1$
+        return SearchScopeArguments.addObjectScope(schema)
             .enumProperty("outputMode", //$NON-NLS-1$
-                "Output mode: 'full' (matches with context, default), 'lines' (one 'path:line: text' " //$NON-NLS-1$
+                "Output mode: 'full' (matches with context, default), 'lines' (one 'fqn:line: text' " //$NON-NLS-1$
                 + "row per match, no context), 'count', or 'files'", //$NON-NLS-1$
                 SearchResultFormatter.MODE_FULL, SearchResultFormatter.MODE_LINES,
                 SearchResultFormatter.MODE_COUNT, SearchResultFormatter.MODE_FILES)
@@ -146,7 +138,6 @@ public class SearchInDcsTool implements IMcpTool
         boolean isRegex = JsonUtils.extractBooleanArgument(params, "isRegex", false); //$NON-NLS-1$
         int limit = JsonUtils.extractIntArgument(params, "limit", DEFAULT_LIMIT); //$NON-NLS-1$
         int contextLines = JsonUtils.extractIntArgument(params, KEY_CONTEXT_LINES, DEFAULT_CONTEXT_LINES);
-        String fileMask = JsonUtils.extractStringArgument(params, "fileMask"); //$NON-NLS-1$
         String outputMode = JsonUtils.extractStringArgument(params, "outputMode"); //$NON-NLS-1$
 
         outputMode = normalizeOutputMode(outputMode);
@@ -176,8 +167,13 @@ public class SearchInDcsTool implements IMcpTool
             return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
         }
         IProject project = ctx.project();
+        SearchScopeArguments scope = SearchScopeArguments.read(params, projectName, List.of());
+        if (scope.errorJson() != null)
+        {
+            return scope.errorJson();
+        }
 
-        ResourceTextSearch search = new ResourceTextSearch(pattern, DCS_EXTENSION, fileMask, null,
+        ResourceTextSearch search = new ResourceTextSearch(pattern, DCS_EXTENSION, scope.scope(), null,
             limit, contextLines, SearchResultFormatter.MODE_FULL.equals(outputMode)
                 || SearchResultFormatter.MODE_LINES.equals(outputMode),
             BslModuleText::readFileLines, XmlEntityDecoder::decode);
@@ -201,8 +197,8 @@ public class SearchInDcsTool implements IMcpTool
             return ToolResult.error("Failed to search project " + projectName + ": " + e.getMessage()).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
-        return SearchResultFormatter.withAddress("xml", "Template", SearchInDcsTool::templateFqn) //$NON-NLS-1$ //$NON-NLS-2$
-            .format(outputMode, query, search, limit, offset);
+        return scope.withWarnings(SearchResultFormatter.forTemplates("xml") //$NON-NLS-1$
+            .format(outputMode, query, search, limit, offset));
     }
 
     /**
@@ -234,63 +230,5 @@ public class SearchInDcsTool implements IMcpTool
     static Pattern compile(String query, boolean isRegex, boolean caseSensitive)
     {
         return RegexBudget.searchPattern(query, isRegex, caseSensitive);
-    }
-
-    /**
-     * The FQN {@code dcs} addresses the template a {@code .dcs} file belongs to, read off EDT's
-     * export layout:
-     * <ul>
-     * <li>{@code CommonTemplates/<Name>/Template.dcs} &rarr; {@code CommonTemplate.<Name>};</li>
-     * <li>{@code <TypeFolder>/<Owner>/Templates/<Name>/Template.dcs} &rarr;
-     * {@code <Type>.<Owner>.Template.<Name>}, where {@code <TypeFolder>} is a metadata type's
-     * exact folder name (e.g. {@code Reports}, {@code DataProcessors}) and that type can own
-     * templates.</li>
-     * </ul>
-     * Any other layout has no address: the file is reported by path only, never with a guessed FQN.
-     *
-     * @param displayPath the file path without {@code src/}
-     * @return the template FQN, or {@code null} when the layout is not a recognised template
-     */
-    static String templateFqn(String displayPath)
-    {
-        if (displayPath == null)
-        {
-            return null;
-        }
-        String[] segments = displayPath.split("/", -1); //$NON-NLS-1$
-        for (String segment : segments)
-        {
-            if (segment.isEmpty())
-            {
-                return null;
-            }
-        }
-        if (!TEMPLATE_FILE.equals(segments[segments.length - 1]))
-        {
-            return null;
-        }
-        MetadataTypeInfo type = folderType(segments[0]);
-        if (type == null)
-        {
-            return null;
-        }
-        boolean commonTemplate = type == MetadataTypeInfo.COMMON_TEMPLATE;
-        if (segments.length == 3 && commonTemplate)
-        {
-            return type.getEnglishSingular() + '.' + segments[1];
-        }
-        if (segments.length == 5 && !commonTemplate && TEMPLATES_FOLDER.equals(segments[2])
-            && MetadataTypeUtils.typeCanContain(type.getEnglishSingular(), "templates")) //$NON-NLS-1$
-        {
-            return type.getEnglishSingular() + '.' + segments[1] + ".Template." + segments[3]; //$NON-NLS-1$
-        }
-        return null;
-    }
-
-    /** The metadata type whose export folder is exactly {@code folder}, or {@code null}. */
-    private static MetadataTypeInfo folderType(String folder)
-    {
-        MetadataTypeInfo type = MetadataTypeUtils.resolve(folder);
-        return type != null && folder.equals(type.getEnglishPlural()) ? type : null;
     }
 }

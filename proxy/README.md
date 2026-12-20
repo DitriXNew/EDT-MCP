@@ -294,6 +294,25 @@ following redirects or using the JVM's default HTTP proxy selector.
 
 ## How routing works
 
+### Stateless POSTs (2026-07-28)
+
+Each POST goes to one EDT, including `server/discover`, `skills/list`, `skills/get`,
+`resources/read` and `tools/list`. With several EDTs, send `Edt-Workspace` on
+each request, using the exact workspace id in the ambiguity error. A tool call
+can also select by a unique `arguments.projectName` or `project`, or supply
+`arguments.workspace`. Conflicting workspace selectors fail. The proxy checks
+the workspace and any named project again before sending a tool call.
+Discovery, descriptors and results come from that EDT. There is no fan-out,
+router tool injection or client session. Keep the same selector across calls
+when instances have different capabilities.
+
+Listener admission and backend endpoint proof still apply. The proxy passes
+the version, method and name headers through for validation by the plugin.
+A dropped response or proxy timeout can leave a write's outcome unknown.
+Check EDT before retrying. Streaming replies use the backend timeout as well.
+
+The session and routing rules below describe legacy clients.
+
 ### Discovery
 
 On startup, and then every `--refresh` seconds, the proxy scans localhost ports in the

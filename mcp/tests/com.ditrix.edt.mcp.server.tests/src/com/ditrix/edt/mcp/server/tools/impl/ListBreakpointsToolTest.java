@@ -176,12 +176,74 @@ public class ListBreakpointsToolTest
 
     private static IMarker marker()
     {
+        return marker("src/CommonModules/Calc/Module.bsl"); //$NON-NLS-1$
+    }
+
+    private static IMarker marker(String projectRelativePath)
+    {
         IMarker marker = mock(IMarker.class);
         IResource resource = mock(IResource.class);
         when(marker.getId()).thenReturn(42L);
         when(marker.getResource()).thenReturn(resource);
-        when(resource.getFullPath()).thenReturn(new Path("/TestConfiguration/src/CommonModules/Calc/Module.bsl")); //$NON-NLS-1$
+        when(resource.getFullPath()).thenReturn(new Path("/TestConfiguration/" + projectRelativePath)); //$NON-NLS-1$
+        when(resource.getProjectRelativePath()).thenReturn(new Path(projectRelativePath));
         return marker;
+    }
+
+    /** A line entry names its module by the pair set_breakpoint takes, never by a path. */
+    @Test
+    public void testALineEntryNamesItsModuleByAddress()
+        throws Exception
+    {
+        Map<String, Object> common = lineDto("src/CommonModules/Расчет/Module.bsl"); //$NON-NLS-1$
+        assertEquals("CommonModule.Расчет", common.get("fqn")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Module", common.get("moduleType")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("TestConfiguration", common.get("project")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(common.containsKey("file")); //$NON-NLS-1$
+        assertFalse(common.containsKey("outsideMetadata")); //$NON-NLS-1$
+        assertNoPath(common);
+
+        Map<String, Object> form = lineDto("src/Catalogs/Товары/Forms/ФормаЭлемента/Module.bsl"); //$NON-NLS-1$
+        assertEquals("Catalog.Товары.Form.ФормаЭлемента", form.get("fqn")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Module", form.get("moduleType")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        Map<String, Object> object = lineDto("src/Catalogs/Goods/ObjectModule.bsl"); //$NON-NLS-1$
+        assertEquals("Catalog.Goods", object.get("fqn")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("ObjectModule", object.get("moduleType")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** A file that is no module of the metadata tree is named by its project-relative name and flagged. */
+    @Test
+    public void testAFileOutsideTheMetadataTreeIsFlaggedNotAddressed()
+        throws Exception
+    {
+        Map<String, Object> baseForm = lineDto("src/Catalogs/Товары/Forms/Ф/BaseForm/Module.bsl"); //$NON-NLS-1$
+        assertEquals(Boolean.TRUE, baseForm.get("outsideMetadata")); //$NON-NLS-1$
+        assertEquals("src/Catalogs/Товары/Forms/Ф/BaseForm/Module.bsl", baseForm.get("file")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(baseForm.containsKey("fqn")); //$NON-NLS-1$
+
+        Map<String, Object> stray = lineDto("Scratch/Probe.bsl"); //$NON-NLS-1$
+        assertEquals(Boolean.TRUE, stray.get("outsideMetadata")); //$NON-NLS-1$
+        assertEquals("Scratch/Probe.bsl", stray.get("file")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertEquals(Map.of("outsideMetadata", Boolean.TRUE), ListBreakpointsTool.moduleOf("")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private static Map<String, Object> lineDto(String projectRelativePath) throws Exception
+    {
+        ILineBreakpoint breakpoint = configuredBreakpoint("", -1, TestHitCondition.EQUALS); //$NON-NLS-1$
+        IMarker marker = marker(projectRelativePath);
+        when(breakpoint.getMarker()).thenReturn(marker);
+        return ListBreakpointsTool.createLineBreakpointDto(breakpoint, marker, project());
+    }
+
+    private static void assertNoPath(Map<String, Object> dto)
+    {
+        for (Object value : dto.values())
+        {
+            String text = String.valueOf(value);
+            assertFalse(text, text.contains("/") || text.contains(".bsl")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 
     private static IProject project()

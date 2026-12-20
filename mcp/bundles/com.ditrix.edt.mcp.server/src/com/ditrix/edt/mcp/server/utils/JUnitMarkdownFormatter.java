@@ -18,6 +18,9 @@ import java.util.regex.Pattern;
  */
 public final class JUnitMarkdownFormatter
 {
+    /** The owner type of every frame that maps to a module address. */
+    private static final String COMMON_MODULE = "CommonModule"; //$NON-NLS-1$
+
     /**
      * Identifiers of YAXUnit-internal modules whose stack frames carry no
      * diagnostic value — the assertion engine, the executor and the server-call
@@ -168,8 +171,9 @@ public final class JUnitMarkdownFormatter
             FrameLocation loc = firstUserFrameLocation(tc.trace);
             if (loc != null)
             {
-                sb.append("**Location:** ").append(loc.modulePath) //$NON-NLS-1$
-                    .append(':').append(loc.line);
+                sb.append("**Location:** fqn `").append(loc.address.fqn()) //$NON-NLS-1$
+                    .append("`, moduleType `").append(loc.address.kind().token()) //$NON-NLS-1$
+                    .append("`, line ").append(loc.line); //$NON-NLS-1$
                 if (loc.extension != null && !loc.extension.isEmpty())
                 {
                     sb.append(" (extension: ").append(loc.extension).append(')'); //$NON-NLS-1$
@@ -399,10 +403,9 @@ public final class JUnitMarkdownFormatter
      * <p>1C traces list the innermost frame first and the YAXUnit assertion
      * engine frames are skipped as {@link #isInternalFrame internal}, so the
      * first match is the failure site. A YAXUnit test (or a helper it calls) is
-     * always a common module, so the path is {@code CommonModules/<name>/Module.bsl}
-     * — EDT names module files in English regardless of the platform language,
-     * and the module name itself is the language-independent middle segment of
-     * the frame reference.
+     * always a common module, so the address is {@code CommonModule.<name>} +
+     * {@code Module}, built from the frame's text alone; the module name is the
+     * language-independent middle segment of the frame reference.
      */
     static FrameLocation firstUserFrameLocation(String trace)
     {
@@ -419,10 +422,10 @@ public final class JUnitMarkdownFormatter
             Matcher m = FRAME_LOCATION.matcher(line);
             if (m.find())
             {
-                // Only a common-module frame maps cleanly to CommonModules/<name>/
-                // Module.bsl. Skip other module kinds (object/manager/command
-                // modules, common on the error path) rather than fabricate a wrong
-                // path: for an assertion failure the test frame — itself a common
+                // Only a common-module frame maps cleanly to CommonModule.<name> + Module.
+                // Skip other module kinds (object/manager/command modules, common on
+                // the error path) rather than fabricate a wrong address: for an
+                // assertion failure the test frame — itself a common
                 // module — is the first match; for an error thrown deeper we fall
                 // through to the nearest common-module caller (a valid call site).
                 if (!isCommonModulePart(m.group(3)))
@@ -438,8 +441,18 @@ public final class JUnitMarkdownFormatter
                 {
                     continue;
                 }
-                String modulePath = "CommonModules/" + m.group(2) + "/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
-                return new FrameLocation(modulePath, lineNo, m.group(1));
+                BslModuleAddress address;
+                try
+                {
+                    address = BslModuleAddress.parse(COMMON_MODULE + '.' + m.group(2),
+                        BslModuleAddress.Kind.MODULE.token());
+                }
+                catch (IllegalArgumentException e)
+                {
+                    // A name no metadata object can carry: not a source location.
+                    continue;
+                }
+                return new FrameLocation(address, lineNo, m.group(1));
             }
         }
         return null;
@@ -452,19 +465,20 @@ public final class JUnitMarkdownFormatter
      */
     private static boolean isCommonModulePart(String part)
     {
-        return "Module".equals(part) || "Модуль".equals(part); //$NON-NLS-1$ //$NON-NLS-2$
+        return BslModuleAddress.Kind.MODULE.token().equals(part)
+            || BslModuleAddress.Kind.MODULE.russianToken().equals(part);
     }
 
-    /** A parsed source location for a failing test: module path + 1-based line. */
+    /** A parsed source location for a failing test: the module's address + 1-based line. */
     static final class FrameLocation
     {
-        final String modulePath;
+        final BslModuleAddress address;
         final int line;
         final String extension;
 
-        FrameLocation(String modulePath, int line, String extension)
+        FrameLocation(BslModuleAddress address, int line, String extension)
         {
-            this.modulePath = modulePath;
+            this.address = address;
             this.line = line;
             this.extension = extension;
         }

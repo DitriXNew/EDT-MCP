@@ -10,7 +10,7 @@ Returns the Xtext content-assist (code-completion) proposals EDT would offer at 
 
 ## Parameter details
 - `projectName` (required) - EDT project name.
-- `modulePath` (required) - module path relative to the project `src/` folder, e.g. `CommonModules/MyModule/Module.bsl` or `Catalogs/Products/Forms/ItemForm/Module.bsl`. The deprecated alias `filePath` is accepted; if both are given `modulePath` wins. One of them is required.
+- `fqn` (required) + `moduleType` - the module: its owner, e.g. `CommonModule.MyModule` or `Catalog.Products.Form.ItemForm`, and its kind (omit it when the owner has one module).
 - `line` (required) - 1-based line number.
 - `column` (required) - 1-based column number. Both accept integer (`33`) or decimal (`33.0`) text; both must be >= 1.
 - `limit` - max proposals returned; defaults to the configured tool preference (100), clamped to a maximum of 1000.
@@ -19,12 +19,12 @@ Returns the Xtext content-assist (code-completion) proposals EDT would offer at 
 - `extendedDocumentation` - when `true`, each proposal also carries its full documentation, converted from HTML to Markdown; default `false` returns only the display string (much smaller and faster).
 
 ## Result shape
-A JSON object with `file`, `line`, `column`, `totalProposals` (count before any filter), `filteredOut` (removed by `contains`), `skipped` (consumed by `offset`), `returnedProposals`, and `proposals` - an array of `{ displayString[, documentation] }`. `documentation` is present only when `extendedDocumentation=true` and non-empty.
+A JSON object with the module as `fqn` + `moduleType`, `line`, `column`, `totalProposals` (count before any filter), `filteredOut` (removed by `contains`), `skipped` (consumed by `offset`), `returnedProposals`, and `proposals` - an array of `{ displayString[, documentation] }`. `documentation` is present only when `extendedDocumentation=true` and non-empty.
 
 ## Examples
-- Members after a dot: `{projectName, modulePath: "CommonModules/MyModule/Module.bsl", line: 12, column: 15}`.
-- Only `Add*`/`Insert*`, with docs: `{projectName, modulePath, line, column, contains: "Add,Insert", extendedDocumentation: true}`.
-- Second page of 50: `{projectName, modulePath, line, column, limit: 50, offset: 50}`.
+- Members after a dot: `{projectName, fqn: "CommonModule.MyModule", line: 12, column: 15}`.
+- Only `Add*`/`Insert*`, with docs: `{projectName, fqn, line, column, contains: "Add,Insert", extendedDocumentation: true}`.
+- Second page of 50: `{projectName, fqn, line, column, limit: 50, offset: 50}`.
 
 ## ru/en note
 Proposal display strings come straight from the EDT engine, so they follow the module's own BSL dialect (English or Russian keywords/built-ins). The `contains` filter is a literal, case-insensitive substring match - it is NOT dialect-aware, so filter on the spelling actually used in that module.

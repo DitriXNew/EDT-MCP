@@ -23,15 +23,16 @@ import org.junit.Test;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.SearchFixtureProject;
+import com.ditrix.edt.mcp.server.utils.SearchHit;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /**
  * Tests for {@link SearchInDcsTool}: the contract, the argument errors, the path-to-template-FQN
- * rule, and the scan itself on a real workspace project (only {@code *.dcs}, paths without
- * {@code src/}, the template FQN per file, and an empty result that never claims absence on an
- * incomplete scan).
+ * rule, and the scan itself on a real workspace project (only {@code *.dcs}, each file named by its
+ * template FQN, another layout by its project-relative name with {@code outsideMetadata}, and an
+ * empty result that never claims absence on an incomplete scan).
  */
 public class SearchInDcsToolTest
 {
@@ -39,6 +40,9 @@ public class SearchInDcsToolTest
     private static final String ANALYTICS = "CommonTemplates/Analytics/Template.dcs"; //$NON-NLS-1$
     private static final String ODD = "Odd/Thing.dcs"; //$NON-NLS-1$
     private static final String MARK = "E2E_MARK"; //$NON-NLS-1$
+    private static final String STOCK_FQN = "Report.Stock.Template.Main"; //$NON-NLS-1$
+    private static final String ANALYTICS_FQN = "CommonTemplate.Analytics"; //$NON-NLS-1$
+    private static final String ODD_LABEL = "src/" + ODD + " (outsideMetadata)"; //$NON-NLS-1$ //$NON-NLS-2$
 
     /** {@code КоличествоОстаток}, a DCS resource name. */
     private static final String QUANTITY_BALANCE =
@@ -106,7 +110,7 @@ public class SearchInDcsToolTest
     public void testDescriptionNamesTheScopeAndTheGuide()
     {
         String description = new SearchInDcsTool().getDescription();
-        assertTrue(description, description.contains("*.dcs")); //$NON-NLS-1$
+        assertTrue(description, description.contains("DCS")); //$NON-NLS-1$
         assertTrue(description, description.contains("dcs")); //$NON-NLS-1$
         assertTrue(description, description.contains("get_tool_guide('search_in_dcs')")); //$NON-NLS-1$
     }
@@ -117,7 +121,7 @@ public class SearchInDcsToolTest
         JsonObject schema = JsonParser.parseString(new SearchInDcsTool().getInputSchema()).getAsJsonObject();
         Set<String> properties = new TreeSet<>(schema.getAsJsonObject("properties").keySet()); //$NON-NLS-1$
         assertEquals(new TreeSet<>(Set.of("projectName", "query", "caseSensitive", "isRegex", "limit", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            "offset", "contextLines", "fileMask", "outputMode")), properties); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "offset", "contextLines", "objects", "objectFqns", "outputMode")), properties); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
 
         Set<String> required = new TreeSet<>();
         for (JsonElement element : schema.getAsJsonArray("required")) //$NON-NLS-1$
@@ -141,11 +145,11 @@ public class SearchInDcsToolTest
         project();
         String page = search(MARK, "outputMode", "files", "limit", "1", "offset", "1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         assertTrue(page, page.contains("**Total matching lines:** 3 in **3** files (showing 2-2 of 3; next page: offset=2)")); //$NON-NLS-1$
-        assertTrue(page, page.contains(MarkdownUtils.tableRow(ODD, "-", "1"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(page, page.contains(ANALYTICS));
-        assertFalse(page, page.contains(STOCK));
+        assertTrue(page, page.contains(MarkdownUtils.tableRow(ODD_LABEL, "1"))); //$NON-NLS-1$
+        assertFalse(page, page.contains(ANALYTICS_FQN));
+        assertFalse(page, page.contains(STOCK_FQN));
         String tail = search(MARK, "outputMode", "files", "limit", "1", "offset", "2"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        assertTrue(tail, tail.contains(MarkdownUtils.tableRow(STOCK, "Report.Stock.Template.Main", "1"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(tail, tail.contains(MarkdownUtils.tableRow(STOCK_FQN, "1"))); //$NON-NLS-1$
         assertFalse(tail, tail.contains("next page")); //$NON-NLS-1$
     }
 
@@ -209,37 +213,42 @@ public class SearchInDcsToolTest
     @Test
     public void testTemplateFqnOfAnObjectOwnedTemplate()
     {
-        assertEquals("Report.Stock.Template.Main", SearchInDcsTool.templateFqn(STOCK)); //$NON-NLS-1$
+        assertEquals("Report.Stock.Template.Main", SearchHit.templateFqn(STOCK)); //$NON-NLS-1$
         assertEquals("DataProcessor.Tool.Template.Schema", //$NON-NLS-1$
-            SearchInDcsTool.templateFqn("DataProcessors/Tool/Templates/Schema/Template.dcs")); //$NON-NLS-1$
+            SearchHit.templateFqn("DataProcessors/Tool/Templates/Schema/Template.dcs")); //$NON-NLS-1$
         assertEquals("Report.Остатки.Template.Main", //$NON-NLS-1$
-            SearchInDcsTool.templateFqn("Reports/Остатки/Templates/Main/Template.dcs")); //$NON-NLS-1$
+            SearchHit.templateFqn("Reports/Остатки/Templates/Main/Template.dcs")); //$NON-NLS-1$
     }
 
     @Test
     public void testTemplateFqnOfACommonTemplate()
     {
-        assertEquals("CommonTemplate.Analytics", SearchInDcsTool.templateFqn(ANALYTICS)); //$NON-NLS-1$
+        assertEquals("CommonTemplate.Analytics", SearchHit.templateFqn(ANALYTICS)); //$NON-NLS-1$
+        assertEquals("project-relative", "CommonTemplate.Analytics", SearchHit.templateFqn("src/" + ANALYTICS)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("a text template body", "Report.Stock.Template.Main", //$NON-NLS-1$ //$NON-NLS-2$
+            SearchHit.templateFqn("src\\Reports\\Stock\\Templates\\Main\\Template.txt")); //$NON-NLS-1$
+        assertNull("a module is never a template body", //$NON-NLS-1$
+            SearchHit.templateFqn("CommonTemplates/X/Template.bsl")); //$NON-NLS-1$
     }
 
     @Test
     public void testAnUnrecognisedLayoutHasNoTemplateFqn()
     {
-        assertNull("unknown folder", SearchInDcsTool.templateFqn(ODD)); //$NON-NLS-1$
-        assertNull("unknown type folder", SearchInDcsTool.templateFqn("Foo/X/Templates/Y/Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("unknown folder", SearchHit.templateFqn(ODD)); //$NON-NLS-1$
+        assertNull("unknown type folder", SearchHit.templateFqn("Foo/X/Templates/Y/Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("a type that cannot own templates", //$NON-NLS-1$
-            SearchInDcsTool.templateFqn("CommonModules/X/Templates/Y/Template.dcs")); //$NON-NLS-1$
+            SearchHit.templateFqn("CommonModules/X/Templates/Y/Template.dcs")); //$NON-NLS-1$
         assertNull("a folder name is exact, not an alias", //$NON-NLS-1$
-            SearchInDcsTool.templateFqn("reports/X/Templates/Y/Template.dcs")); //$NON-NLS-1$
-        assertNull("a singular is not a folder", SearchInDcsTool.templateFqn("Report/X/Templates/Y/Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull("not the template body", SearchInDcsTool.templateFqn("Reports/X/Templates/Y/Other.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull("not under Templates", SearchInDcsTool.templateFqn("Reports/X/Forms/Y/Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull("too shallow", SearchInDcsTool.templateFqn("Reports/X/Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull("too deep", SearchInDcsTool.templateFqn("Reports/X/Templates/Y/Z/Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
+            SearchHit.templateFqn("reports/X/Templates/Y/Template.dcs")); //$NON-NLS-1$
+        assertNull("a singular is not a folder", SearchHit.templateFqn("Report/X/Templates/Y/Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("not the template body", SearchHit.templateFqn("Reports/X/Templates/Y/Other.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("not under Templates", SearchHit.templateFqn("Reports/X/Forms/Y/Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("too shallow", SearchHit.templateFqn("Reports/X/Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull("too deep", SearchHit.templateFqn("Reports/X/Templates/Y/Z/Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull("a common template has no Templates folder", //$NON-NLS-1$
-            SearchInDcsTool.templateFqn("CommonTemplates/X/Templates/Y/Template.dcs")); //$NON-NLS-1$
-        assertNull("an empty segment", SearchInDcsTool.templateFqn("Reports//Templates/Y/Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull(SearchInDcsTool.templateFqn(null));
+            SearchHit.templateFqn("CommonTemplates/X/Templates/Y/Template.dcs")); //$NON-NLS-1$
+        assertNull("an empty segment", SearchHit.templateFqn("Reports//Templates/Y/Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(SearchHit.templateFqn(null));
     }
 
     // ==================== the scan ====================
@@ -251,12 +260,12 @@ public class SearchInDcsToolTest
         String result = search(MARK);
 
         assertTrue(result, result.startsWith("## Search Results for \"" + MARK + "\"\n\n**Total:** 3 matching lines in 3 files\n\n")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(result, result.contains("### " + STOCK + "\n\n**Template:** `Report.Stock.Template.Main`\n\n" //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result, result.contains("### " + STOCK_FQN + "\n\n" //$NON-NLS-1$ //$NON-NLS-2$
             + "**Line 2:**\n```xml\n1: <dataSets>\n2: <query>SELECT " + MARK + " FROM X</query>\n3: <field>")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(result, result.contains("### " + ANALYTICS + "\n\n**Template:** `CommonTemplate.Analytics`\n\n")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("an unrecognised layout is shown by path only", //$NON-NLS-1$
-            result.contains("### " + ODD + "\n\n**Line 1:**")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse("paths are shown without src/", result.contains("src/")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result, result.contains("### " + ANALYTICS_FQN + "\n\n**Line 1:**")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("an unrecognised layout is named by its project-relative file", //$NON-NLS-1$
+            result.contains("### " + ODD_LABEL + "\n\n**Line 1:**")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("a template is not named by its path", result.contains("Template.dcs")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("a BSL module is not searched", result.contains("ObjectModule.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("settings variants are not searched", result.contains(".dcss")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(result.contains("```bsl")); //$NON-NLS-1$
@@ -269,14 +278,14 @@ public class SearchInDcsToolTest
         String result = search(MARK, "outputMode", "files"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("## Search Files for \"" + MARK + "\"\n\n**Total matching lines:** 3 in **3** files\n\n" //$NON-NLS-1$ //$NON-NLS-2$
-            + MarkdownUtils.tableHeader("File", "Template", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + MarkdownUtils.tableRow(ANALYTICS, "CommonTemplate.Analytics", "1") //$NON-NLS-1$ //$NON-NLS-2$
-            + MarkdownUtils.tableRow(ODD, "-", "1") //$NON-NLS-1$ //$NON-NLS-2$
-            + MarkdownUtils.tableRow(STOCK, "Report.Stock.Template.Main", "1"), result); //$NON-NLS-1$ //$NON-NLS-2$
+            + MarkdownUtils.tableHeader("fqn", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$
+            + MarkdownUtils.tableRow(ANALYTICS_FQN, "1") //$NON-NLS-1$
+            + MarkdownUtils.tableRow(ODD_LABEL, "1") //$NON-NLS-1$
+            + MarkdownUtils.tableRow(STOCK_FQN, "1"), result); //$NON-NLS-1$
     }
 
     @Test
-    public void testLinesModePrintsTheTemplateAfterThePathAndTheSourceLine() throws CoreException
+    public void testLinesModePrintsTheTemplateFqnAndTheSourceLine() throws CoreException
     {
         project();
         // contextLines is ignored in this mode; the XML-encoded entity stays as written on disk.
@@ -285,13 +294,13 @@ public class SearchInDcsToolTest
 
         assertEquals("## Search Lines for \"&" + MARK + " > 0\"\n\n**Total:** 1 matching lines in 1 files\n\n" //$NON-NLS-1$ //$NON-NLS-2$
             + "```text\n" //$NON-NLS-1$
-            + "Reports/Amp/Templates/T/Template.dcs [Template: Report.Amp.Template.T]:2: <q>&amp;" + MARK //$NON-NLS-1$
+            + "Report.Amp.Template.T:2: <q>&amp;" + MARK //$NON-NLS-1$
             + " &gt; 0</q>\n```\n", result); //$NON-NLS-1$
 
         String all = search(MARK, "outputMode", "lines"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("a file of an unrecognised layout prints its path only: " + all, //$NON-NLS-1$
-            all.contains("\n" + ODD + ":1: " + MARK + "\n")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertTrue(all, all.contains("\n" + ANALYTICS + " [Template: CommonTemplate.Analytics]:1: <a>" + MARK + "</a>\n")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue("a file of an unrecognised layout is named outside metadata: " + all, //$NON-NLS-1$
+            all.contains("\n" + ODD_LABEL + ":1: " + MARK + "\n")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(all, all.contains("\n" + ANALYTICS_FQN + ":1: <a>" + MARK + "</a>\n")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test
@@ -317,15 +326,18 @@ public class SearchInDcsToolTest
     }
 
     @Test
-    public void testTheFileMaskIsAPathSubstringWithoutSrc() throws CoreException
+    public void testObjectsMatchTheTemplateFqnNotItsPath() throws CoreException
     {
         project();
-        String stock = search(MARK, "outputMode", "files", "fileMask", "reports/stock"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String stock = search(MARK, "outputMode", "files", "objects", "[\"report.stock\"]"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertTrue(stock, stock.contains("**Total matching lines:** 1 in **1** files")); //$NON-NLS-1$
-        assertTrue(stock, stock.contains(STOCK));
+        assertTrue(stock, stock.contains(STOCK_FQN));
 
-        String withSrc = search(MARK, "outputMode", "count", "fileMask", "src/Reports"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertTrue(withSrc, withSrc.contains("**Total matching lines:** 0 in **0** files")); //$NON-NLS-1$
+        String byPath = search(MARK, "outputMode", "count", "objects", "[\"Reports/Stock\"]"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(byPath, byPath.contains("**Total matching lines:** 0 in **0** files")); //$NON-NLS-1$
+        String outside = search(MARK, "outputMode", "count", "objects", "[\"Odd\"]"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue("a file outside the tree passes no object filter: " + outside, //$NON-NLS-1$
+            outside.contains("**Total matching lines:** 0 in **0** files")); //$NON-NLS-1$
     }
 
     @Test
@@ -344,7 +356,7 @@ public class SearchInDcsToolTest
         project();
         String result = search("SELECT\\s+E2E_\\w+", "isRegex", "true", "outputMode", "files"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         assertTrue(result, result.contains("**Total matching lines:** 1 in **1** files")); //$NON-NLS-1$
-        assertTrue(result, result.contains(STOCK));
+        assertTrue(result, result.contains(STOCK_FQN));
     }
 
     @Test

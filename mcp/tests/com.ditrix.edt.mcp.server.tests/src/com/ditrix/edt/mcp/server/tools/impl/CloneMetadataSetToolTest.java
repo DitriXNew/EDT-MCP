@@ -11,6 +11,9 @@ import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetRewrites;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetProblems;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetPlan;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetValidation;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneTemplateSet;
+import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneVerification;
+import com.ditrix.edt.mcp.server.utils.MetadataRegistration;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneProblems;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -186,6 +189,29 @@ public class CloneMetadataSetToolTest
     }
 
     @Test
+    public void ownedTemplatesAreAcceptedInEitherLanguageButOnlyAsTheWholeSetAndWithoutPrefixes()
+    {
+        assertTrue(CloneTemplateSet.address("Report.R.Template.T"));
+        assertTrue(CloneTemplateSet.address("Обработка.Печать.Макет.ПФ_MXL_Счет"));
+        assertTrue(CloneTemplateSet.address("Документ.Заказ.Template.Печать"));
+        assertFalse(CloneTemplateSet.address("CommonTemplate.T"));
+        assertFalse(CloneTemplateSet.address("Report.R.Form.T"));
+        assertFalse(CloneTemplateSet.address("Report.R.Template."));
+        assertFalse(CloneTemplateSet.address("Report.R.Template.T.Extra"));
+
+        assertNull(CloneSetValidation.requestError("Source", "Target",
+            List.of("DataProcessor.P.Template.T", "Обработка.Печать.Макет.ПФ"), false, null, false, null, false,
+            null));
+        String mixed = CloneSetValidation.requestError("Source", "Target",
+            List.of("Catalog.A", "DataProcessor.P.Template.T"), false, null, false, null, false, null);
+        assertTrue(mixed, mixed.contains("two calls"));
+        String renamed = CloneSetValidation.requestError("Source", "Target", List.of("DataProcessor.P.Template.T"),
+            true, "Old_", true, "New_", false, null);
+        assertTrue(renamed, renamed.contains("keeps its name"));
+        assertTrue(refusal(params("fqns", "[\"Catalog.A.Attribute.T\"]")).contains("Catalog.Name"));
+    }
+
+    @Test
     public void partialSetNamesEveryObjectAndTheRecoveryFlag()
     {
         JsonObject committed = JsonParser.parseString(CloneProblems.partialSet(
@@ -292,6 +318,81 @@ public class CloneMetadataSetToolTest
         String generated = CloneSetProblems.setAdvice("x. Pass a newName that is unused there.");
         assertFalse(generated, generated.contains("newName"));
         assertNull(CloneSetProblems.setAdvice(null));
+    }
+
+    /**
+     * An adopted template's owner model is not hash-pinned, so success needs the exported owner to hold the template
+     * and, for an owner the clone adopted, Configuration.mdo to register it: either missing is a committed partial
+     * that names the file and the FQN, never persisted:true.
+     */
+    @Test
+    public void anAdoptedTemplateIsPersistedOnlyWhenItsOwnerAndConfigurationRegisterItOnDisk()
+    {
+        String template = "Catalog.Catalog.Template.Invoice";
+        String ownerFile = "src/Catalogs/Catalog/Catalog.mdo";
+        String configurationFile = "src/Configuration/Configuration.mdo";
+        for (String absent : java.util.Arrays.asList(null, ownerFile, configurationFile))
+        {
+            JsonObject response = new JsonObject();
+            response.addProperty("success", true);
+            response.addProperty("action", "cloned");
+            response.addProperty("targetProjectName", "ExtB");
+            JsonObject object = new JsonObject();
+            object.addProperty("fqn", template);
+            com.google.gson.JsonArray objects = new com.google.gson.JsonArray();
+            objects.add(object);
+            response.add("objects", objects);
+            response.add("resources", new com.google.gson.JsonArray());
+            com.google.gson.JsonArray owners = new com.google.gson.JsonArray();
+            owners.add("Catalog.Catalog");
+            response.add(CloneTemplateSet.TEMPLATE_OWNERS, owners);
+            com.google.gson.JsonArray registrations = new com.google.gson.JsonArray();
+            registrations.add(CloneVerification.registration(ownerFile, "Catalog.Catalog", template));
+            registrations.add(CloneVerification.registration(configurationFile, "Configuration", "Catalog.Catalog"));
+            response.add(CloneVerification.REGISTRATIONS, registrations);
+            List<List<String>> asked = new ArrayList<>();
+            CloneMetadataSetTool tool = new CloneMetadataSetTool()
+            {
+                @Override
+                protected CloneVerification.Verification cloneVerification(String projectName)
+                {
+                    assertEquals("ExtB", projectName);
+                    return new CloneVerification.Verification()
+                    {
+                        @Override public com._1c.g5.v8.bm.integration.IBmModel model()
+                        { return org.mockito.Mockito.mock(com._1c.g5.v8.bm.integration.IBmModel.class); }
+                        @Override public org.eclipse.core.resources.IFile file(String path) { return null; }
+                        @Override public MetadataRegistration.State registration(String file, String fqn)
+                        { throw new AssertionError("only the container-aware check is used"); }
+                        @Override public MetadataRegistration.State registration(String file, String container,
+                            String fqn)
+                        {
+                            asked.add(List.of(file, container, fqn));
+                            return file.equals(absent) ? MetadataRegistration.State.ABSENT
+                                : MetadataRegistration.State.PRESENT;
+                        }
+                    };
+                }
+            };
+            JsonObject answer = JsonParser.parseString(tool.refreshAfterExportAwait(params(),
+                response.toString(), true)).getAsJsonObject();
+            if (absent == null)
+            {
+                assertEquals(List.of(List.of(ownerFile, "Catalog.Catalog", template),
+                    List.of(configurationFile, "Configuration", "Catalog.Catalog")), asked);
+                assertTrue(answer.toString(), answer.get("persisted").getAsBoolean());
+                assertFalse(answer.has(CloneVerification.REGISTRATIONS));
+                assertFalse(answer.has(CloneTemplateSet.TEMPLATE_OWNERS));
+                continue;
+            }
+            assertFalse(answer.toString(), answer.get("success").getAsBoolean());
+            assertFalse(answer.has("persisted"));
+            assertTrue(answer.toString(), answer.get("mutationCommitted").getAsBoolean());
+            String error = answer.get("error").getAsString();
+            String fqn = absent.equals(ownerFile) ? template : "Catalog.Catalog";
+            assertTrue(error, error.contains("the exported " + absent + " does not register " + fqn + ".")
+                && error.contains("The model change is committed"));
+        }
     }
 
     @Test

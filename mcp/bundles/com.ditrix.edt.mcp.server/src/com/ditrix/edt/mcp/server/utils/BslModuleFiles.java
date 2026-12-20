@@ -101,6 +101,49 @@ public final class BslModuleFiles
         return inSourceFolder.exists() ? inSourceFolder : resolveAlternative(project, modulePath, inSourceFolder);
     }
 
+    /**
+     * The file of a module named by its address, found as {@link #resolveModuleFile} finds a path and held to the
+     * same containment rule. Refusals name the module, never a path.
+     *
+     * @param project the project the address was resolved in
+     * @param address the resolved address
+     * @return the file, which may not exist yet
+     * @throws IllegalArgumentException a refusal naming the module
+     * @throws IllegalStateException when the project's resources cannot be read
+     */
+    public static IFile resolveAddressedModuleFile(IProject project, BslModuleAddress address)
+    {
+        String sourcePath = address.sourcePath();
+        String module = "Module '" + address.describe() + "' of project '" + project.getName() + "' "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (modulePathProblem(sourcePath, MODULE_PATH) != null)
+        {
+            throw Refusals.argument(module + "has a Name this file system cannot store as a folder. " //$NON-NLS-1$
+                + "Rename the object in EDT."); //$NON-NLS-1$
+        }
+        IFile file;
+        try
+        {
+            file = resolveByName(project, sourcePath, MODULE_PATH);
+        }
+        catch (IllegalArgumentException e)
+        {
+            // The path is valid (checked above), so the lookup refused an ambiguity.
+            throw Refusals.argument(module + "matches more than one file: folders that differ only in letter case, " //$NON-NLS-1$
+                + "or a second source folder. Remove the duplicate in EDT, then retry."); //$NON-NLS-1$
+        }
+        catch (IllegalStateException e)
+        {
+            throw Refusals.state(module + "cannot be located: the project's resources could not be read. Open and " //$NON-NLS-1$
+                + "refresh the project in EDT, then retry."); //$NON-NLS-1$
+        }
+        if (!WorkspacePaths.physicallyInside(project, file))
+        {
+            throw Refusals.argument(module + "lies outside the project (through a linked folder, a symbolic link " //$NON-NLS-1$
+                + "or a junction). Nothing was read or written."); //$NON-NLS-1$
+        }
+        return file;
+    }
+
     /** Refuses a resolved file that leaves its project through a linked folder, a link or a junction. */
     private static IFile requireInsideProject(IProject project, IFile file, String modulePath, String parameter)
     {
@@ -209,25 +252,6 @@ public final class BslModuleFiles
     }
 
     /**
-     * Read-only lookup: a module, or a saved text template in the shape search_in_code returns
-     * ({@link TextTemplateSearch#isTemplate}), which its documentation names a valid modulePath.
-     */
-    public static IFile resolveReadableFile(IProject project, String modulePath)
-    {
-        if (project != null && modulePath != null && TextTemplateSearch.isTemplate(modulePath))
-        {
-            String problem = PathSpelling.relativeProblem(modulePath, MODULE_PATH);
-            if (problem != null)
-            {
-                throw Refusals.argument(problem + LIST_MODULES_HINT);
-            }
-            return requireInsideProject(project, project.getFile(new Path(SOURCE_FOLDER).append(modulePath)),
-                modulePath, MODULE_PATH);
-        }
-        return resolveModuleFile(project, modulePath);
-    }
-
-    /**
      * Validates a caller's module path by its spelling, before Eclipse normalizes it or any workspace lookup runs:
      * a relative path ({@link PathSpelling#relativeProblem}) to a {@code .bsl} file.
      *
@@ -245,33 +269,5 @@ public final class BslModuleFiles
             return parameter + " accepts only .bsl module files: '" + modulePath + "'" + LIST_MODULES_HINT; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return null;
-    }
-
-    /** Actionable refusal when a module path has no file in the requested project. */
-    public static String missingModule(String modulePath)
-    {
-        return "Module '" + modulePath + "' not found in this project. Use list_modules."; //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /**
-     * The refusal for a resolved module file that does not exist, echoing the caller's src-relative path:
-     * when its owner's folder exists and the file name is a module kind of that owner, the object is there
-     * and only its module was never written; any other name gets the address form.
-     *
-     * @param file the resolved, missing module file
-     * @param modulePath the path as the caller passed it
-     * @return the refusal text
-     */
-    public static String absentModuleFile(IFile file, String modulePath)
-    {
-        if (file.getParent() != null && file.getParent().exists()
-            && AdoptedModuleState.namesAModuleKind(file.getProjectRelativePath().toString()))
-        {
-            return "Module " + modulePath + " has no source file yet: its object exists, the module was never " //$NON-NLS-1$ //$NON-NLS-2$
-                + "written. Create it with write_module_source mode=replace."; //$NON-NLS-1$
-        }
-        return "File not found: " + modulePath + ". Pass a src/-relative module path, e.g. " //$NON-NLS-1$ //$NON-NLS-2$
-            + "'CommonModules/ModuleName/Module.bsl' or 'Documents/DocName/ObjectModule.bsl'; " //$NON-NLS-1$
-            + "list_modules lists them."; //$NON-NLS-1$
     }
 }

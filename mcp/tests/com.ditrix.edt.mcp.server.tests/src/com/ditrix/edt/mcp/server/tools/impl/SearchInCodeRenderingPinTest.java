@@ -53,6 +53,11 @@ public class SearchInCodeRenderingPinTest
     private static final String ALPHA = "CommonModules/Alpha/Module.bsl"; //$NON-NLS-1$
     private static final String BETA = "CommonModules/Beta/Module.bsl"; //$NON-NLS-1$
     private static final String DOC = "Documents/Doc/ObjectModule.bsl"; //$NON-NLS-1$
+    private static final String ALPHA_HIT = "CommonModule.Alpha Module"; //$NON-NLS-1$
+    private static final String BETA_HIT = "CommonModule.Beta Module"; //$NON-NLS-1$
+    private static final String DOC_HIT = "Document.Doc ObjectModule"; //$NON-NLS-1$
+    private static final String REPORT_TEMPLATE = "src/Reports/Отчет/Templates/Запрос/Template.txt"; //$NON-NLS-1$
+    private static final String ONLY_OWNED_TEMPLATES = "[\".Template.\"]"; //$NON-NLS-1$
 
     @Rule
     public TemporaryFolder temporary = new TemporaryFolder();
@@ -126,7 +131,7 @@ public class SearchInCodeRenderingPinTest
         }, templateValidator);
     }
 
-    private static final String ALPHA_SECTION = "### CommonModules/Alpha/Module.bsl\n\n" //$NON-NLS-1$
+    private static final String ALPHA_SECTION = "### " + ALPHA_HIT + "\n\n" //$NON-NLS-1$
         + "**Line 3:**\n```bsl\n2: Procedure Foo() Export\n3:     Message(\"Needle one\");\n4: EndProcedure\n```\n\n"; //$NON-NLS-1$
 
     private static final String BETA_LINE_1 = "**Line 1:**\n```bsl\n1: Needle\n2: needle\n```\n\n"; //$NON-NLS-1$
@@ -137,10 +142,10 @@ public class SearchInCodeRenderingPinTest
         assertEquals("## Search Results for \"needle\"\n\n" //$NON-NLS-1$
             + "**Total:** 4 matching lines in 3 files\n\n" //$NON-NLS-1$
             + ALPHA_SECTION
-            + "### CommonModules/Beta/Module.bsl\n\n" //$NON-NLS-1$
+            + "### " + BETA_HIT + "\n\n" //$NON-NLS-1$
             + BETA_LINE_1
             + "**Line 2:**\n```bsl\n1: Needle\n2: needle\n3: x\n```\n\n" //$NON-NLS-1$
-            + "### Documents/Doc/ObjectModule.bsl\n\n" //$NON-NLS-1$
+            + "### " + DOC_HIT + "\n\n" //$NON-NLS-1$
             + "**Line 1:**\n```bsl\n1: Needle here\n```\n\n", //$NON-NLS-1$
             search("needle")); //$NON-NLS-1$
     }
@@ -151,7 +156,7 @@ public class SearchInCodeRenderingPinTest
         assertEquals("## Search Results for \"needle\"\n\n" //$NON-NLS-1$
             + "**Total:** 4 matching lines in 3 files (showing 2 of 4)\n\n" //$NON-NLS-1$
             + ALPHA_SECTION
-            + "### CommonModules/Beta/Module.bsl\n\n" //$NON-NLS-1$
+            + "### " + BETA_HIT + "\n\n" //$NON-NLS-1$
             + BETA_LINE_1,
             search("needle", "limit", "2", "offset", "2")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
     }
@@ -159,15 +164,15 @@ public class SearchInCodeRenderingPinTest
     @Test
     public void testLinesModeText()
     {
-        // One fence, path:line: <the matched line verbatim>; the contextLines=1 the helper sends
+        // One fence, <fqn moduleType>:line: <the matched line verbatim>; the contextLines=1 the helper sends
         // is ignored, so no neighbouring line and no "**Line" block appears.
         assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
             + "**Total:** 4 matching lines in 3 files\n\n" //$NON-NLS-1$
             + "```text\n" //$NON-NLS-1$
-            + ALPHA + ":3:     Message(\"Needle one\");\n" //$NON-NLS-1$
-            + BETA + ":1: Needle\n" //$NON-NLS-1$
-            + BETA + ":2: needle\n" //$NON-NLS-1$
-            + DOC + ":1: Needle here\n" //$NON-NLS-1$
+            + ALPHA_HIT + ":3:     Message(\"Needle one\");\n" //$NON-NLS-1$
+            + BETA_HIT + ":1: Needle\n" //$NON-NLS-1$
+            + BETA_HIT + ":2: needle\n" //$NON-NLS-1$
+            + DOC_HIT + ":1: Needle here\n" //$NON-NLS-1$
             + "```\n", //$NON-NLS-1$
             search("needle", "outputMode", "lines")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
@@ -178,8 +183,8 @@ public class SearchInCodeRenderingPinTest
         assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
             + "**Total:** 4 matching lines in 3 files (showing 2 of 4)\n\n" //$NON-NLS-1$
             + "```text\n" //$NON-NLS-1$
-            + ALPHA + ":3:     Message(\"Needle one\");\n" //$NON-NLS-1$
-            + BETA + ":1: Needle\n" //$NON-NLS-1$
+            + ALPHA_HIT + ":3:     Message(\"Needle one\");\n" //$NON-NLS-1$
+            + BETA_HIT + ":1: Needle\n" //$NON-NLS-1$
             + "```\n", //$NON-NLS-1$
             search("needle", "outputMode", "LINES", "limit", "2")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
     }
@@ -222,10 +227,10 @@ public class SearchInCodeRenderingPinTest
     public void testFilesModeText()
     {
         assertEquals("## Search Files for \"needle\"\n\n**Total matching lines:** 4 in **3** files\n\n" //$NON-NLS-1$
-            + MarkdownUtils.tableHeader("File", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$
-            + MarkdownUtils.tableRow(ALPHA, "1") //$NON-NLS-1$
-            + MarkdownUtils.tableRow(BETA, "2") //$NON-NLS-1$
-            + MarkdownUtils.tableRow(DOC, "1"), //$NON-NLS-1$
+            + MarkdownUtils.tableHeader("fqn", "moduleType", "Matching lines") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + MarkdownUtils.tableRow("CommonModule.Alpha", "Module", "1") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + MarkdownUtils.tableRow("CommonModule.Beta", "Module", "2") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + MarkdownUtils.tableRow("Document.Doc", "ObjectModule", "1"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             search("needle", "outputMode", "files")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
@@ -234,13 +239,13 @@ public class SearchInCodeRenderingPinTest
     {
         String alias = search("needle", "outputMode", "files", "maxResults", "1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         assertTrue(alias, alias.contains("**Total matching lines:** 4 in **3** files (showing 1-1 of 3; next page: offset=1)")); //$NON-NLS-1$
-        assertTrue(alias, alias.contains(MarkdownUtils.tableRow(ALPHA, "1"))); //$NON-NLS-1$
-        assertFalse(alias, alias.contains(BETA));
+        assertTrue(alias, alias.contains(MarkdownUtils.tableRow("CommonModule.Alpha", "Module", "1"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertFalse(alias, alias.contains("CommonModule.Beta")); //$NON-NLS-1$
         String limit = search("needle", "outputMode", "files", "maxResults", "1", "limit", "2", "offset", "1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
         assertTrue(limit, limit.contains("**Total matching lines:** 4 in **3** files (showing 2-3 of 3)")); //$NON-NLS-1$
-        assertTrue(limit, limit.contains(MarkdownUtils.tableRow(BETA, "2"))); //$NON-NLS-1$
-        assertTrue(limit, limit.contains(MarkdownUtils.tableRow(DOC, "1"))); //$NON-NLS-1$
-        assertFalse(limit, limit.contains(ALPHA));
+        assertTrue(limit, limit.contains(MarkdownUtils.tableRow("CommonModule.Beta", "Module", "2"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(limit, limit.contains(MarkdownUtils.tableRow("Document.Doc", "ObjectModule", "1"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertFalse(limit, limit.contains("CommonModule.Alpha")); //$NON-NLS-1$
         assertFalse(limit, limit.contains("next page")); //$NON-NLS-1$
     }
 
@@ -273,23 +278,28 @@ public class SearchInCodeRenderingPinTest
     }
 
     @Test
-    public void testOptInSearchesTemplatesAndMetadataAndMaskFilters()
+    public void testOptInSearchesTemplatesAndMetadataAndScopeFilters()
     {
         String text = search("needle", "includeTextTemplates", "true", "metadataType", "reports", //$NON-NLS-1$
-            "fileMask", "Template.txt", "outputMode", "lines"); //$NON-NLS-1$
+            "objects", ONLY_OWNED_TEMPLATES, "outputMode", "lines"); //$NON-NLS-1$
         assertTrue(text, text.contains("**Total:** 1 matching lines in 1 files")); //$NON-NLS-1$
         assertTrue(text,
-            text.contains("Reports/Отчет/Templates/Запрос/Template.txt" //$NON-NLS-1$
+            text.contains("Report.Отчет.Template.Запрос" //$NON-NLS-1$
                 + ":1:8 [text template]: select needle")); //$NON-NLS-1$
         assertFalse(text, text.contains("INCOMPLETE")); //$NON-NLS-1$
-        assertEquals(List.of("Reports/Отчет/Templates/Запрос/Template.txt"), metadataChecks); //$NON-NLS-1$
+        assertFalse(text, text.contains("Template.txt")); //$NON-NLS-1$
+        assertEquals(List.of(REPORT_TEMPLATE), metadataChecks);
+        String files = search("needle", "includeTextTemplates", "true", "metadataType", "reports", //$NON-NLS-1$
+            "outputMode", "files"); //$NON-NLS-1$
+        assertTrue(files, files.contains(MarkdownUtils.tableRow("Report.Отчет.Template.Запрос", "", "1", "text template"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        metadataChecks.clear();
+        metadataChecks.add(REPORT_TEMPLATE);
         String common = search("needle", "includeTextTemplates", "true", //$NON-NLS-1$
             "metadataType", "commonTemplates", //$NON-NLS-1$
             "outputMode", "count"); //$NON-NLS-1$
         assertTrue(common, common.contains("**Total matching lines:** 1 in **1** files")); //$NON-NLS-1$
         assertFalse(common, common.contains("INCOMPLETE")); //$NON-NLS-1$
-        assertEquals(List.of("Reports/Отчет/Templates/Запрос/Template.txt", //$NON-NLS-1$
-            "CommonTemplates/Query/Template.txt"), metadataChecks); //$NON-NLS-1$
+        assertEquals(List.of(REPORT_TEMPLATE, "src/CommonTemplates/Query/Template.txt"), metadataChecks); //$NON-NLS-1$
     }
 
     @Test
@@ -303,7 +313,7 @@ public class SearchInCodeRenderingPinTest
             "files", "count")) //$NON-NLS-1$ //$NON-NLS-2$
         {
             String text = search("needle", "includeTextTemplates", "true", "metadataType", "reports", //$NON-NLS-1$
-                "fileMask", "Template.txt", "outputMode", mode); //$NON-NLS-1$
+                "objects", ONLY_OWNED_TEMPLATES, "outputMode", mode); //$NON-NLS-1$
             assertTrue(text, text.contains("INCOMPLETE")); //$NON-NLS-1$
             assertTrue(text, text.contains("1 file(s) could not be read or metadata-checked")); //$NON-NLS-1$
             assertFalse(text, text.contains("No matches found.")); //$NON-NLS-1$
@@ -316,7 +326,7 @@ public class SearchInCodeRenderingPinTest
     {
         templateValidator = (resolved, path) -> false;
         String text = search("needle", "includeTextTemplates", "true", "metadataType", "reports", //$NON-NLS-1$
-            "fileMask", "Template.txt", "outputMode", "lines"); //$NON-NLS-1$
+            "objects", ONLY_OWNED_TEMPLATES, "outputMode", "lines"); //$NON-NLS-1$
         assertTrue(text, text.contains("**Total:** 0 matching lines in 0 files")); //$NON-NLS-1$
         assertTrue(text, text.contains("No matches found.")); //$NON-NLS-1$
         assertFalse(text, text.contains("INCOMPLETE")); //$NON-NLS-1$

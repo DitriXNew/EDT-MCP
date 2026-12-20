@@ -6,13 +6,33 @@
 
 package com.ditrix.edt.mcp.server.protocol.jsonrpc;
 
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.google.gson.JsonObject;
 
 /**
  * MCP initialize response result.
  */
 public class InitializeResult
 {
+    public static ServerInfo identity()
+    {
+        return new ServerInfo(McpConstants.SERVER_NAME, McpConstants.PLUGIN_VERSION, McpConstants.AUTHOR);
+    }
+
+    public JsonObject discovery()
+    {
+        var discovery = new JsonObject();
+        discovery.add("supportedVersions", GsonProvider.get().toJsonTree(McpRevision.supported()));
+        var capabilities = GsonProvider.get().toJsonTree(getCapabilities()).getAsJsonObject();
+        var extensions = new JsonObject();
+        extensions.add(McpRevision.NS + "skills", new JsonObject());
+        capabilities.add("extensions", extensions);
+        discovery.add("capabilities", capabilities);
+        discovery.addProperty("instructions", getInstructions());
+        return discovery;
+    }
+
     private String protocolVersion;
     private Capabilities capabilities;
     private ServerInfo serverInfo;
@@ -20,9 +40,14 @@ public class InitializeResult
 
     public InitializeResult(String protocolVersion, String serverName, String serverVersion, String author)
     {
+        this(protocolVersion, new ServerInfo(serverName, serverVersion, author));
+    }
+
+    public InitializeResult(String protocolVersion, ServerInfo identity)
+    {
         this.protocolVersion = protocolVersion;
         this.capabilities = new Capabilities();
-        this.serverInfo = new ServerInfo(serverName, serverVersion, author);
+        this.serverInfo = identity;
     }
 
     public String getInstructions()

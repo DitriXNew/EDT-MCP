@@ -2,6 +2,8 @@
 
 Start a 1C application in EDT debug (default) or run mode. An already-running session is NOT relaunched - the call short-circuits with alreadyRunning:true; restartIfRunning=true instead TERMINATES that live session first. Headless EDT or windowMode=isolated: returns a jobId when not finished within waitSeconds; poll get_job_status. Parameters and examples: get_tool_guide('launch').
 
+Skill: `edt-run-and-debug`: load it by name, or resources/read `skill://edt-run-and-debug/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

@@ -41,6 +41,7 @@ import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.WireIds;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcErrors;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
@@ -362,7 +363,7 @@ public final class StdioBootstrap implements AutoCloseable
         JsonObject request = JsonParser.parseString(frame).getAsJsonObject();
         JsonElement id = head.idToken();
         String method = head.getMethod();
-        if (method.equals(McpConstants.METHOD_INITIALIZE))
+        if (head.isSessionHandshake())
         {
             initialize = request.deepCopy();
             JsonObject result = catalog.getAsJsonObject("initialize").deepCopy();
@@ -378,9 +379,15 @@ public final class StdioBootstrap implements AutoCloseable
             if (current != null) { relay(current, request.toString()); }
             return;
         }
-        if (method.equals(McpConstants.METHOD_PING)) { answerHere(id, JsonRpcResponse.resultEnvelope(id, new JsonObject())); return; }
+        if (!head.stateless() && method.equals(McpConstants.METHOD_PING)) { answerHere(id, JsonRpcResponse.resultEnvelope(id, new JsonObject())); return; }
         JsonFrames.Socket current = connection.get();
         if (current != null) { forwardInOrder(request, id, current); return; }
+        if (head.stateless() && !method.equals(McpConstants.METHOD_TOOLS_LIST)
+            && !method.equals(McpConstants.METHOD_TOOLS_CALL))
+        {
+            answerHere(id, offline(head));
+            return;
+        }
         if (method.equals(McpConstants.METHOD_TOOLS_LIST))
         {
             JsonObject result = catalog.getAsJsonObject("tools").deepCopy();
@@ -393,8 +400,9 @@ public final class StdioBootstrap implements AutoCloseable
                 }
                 result.add(McpKeys.TOOLS, allowed);
             }
-            if (structuredOptOut())
+            if (structuredOptOut(head, request))
             { for (JsonElement tool : result.getAsJsonArray(McpKeys.TOOLS)) { tool.getAsJsonObject().remove("outputSchema"); } }
+            if (head.stateless()) { complete(result, method); }
             answerHere(id, JsonRpcResponse.resultEnvelope(id, result)); return;
         }
         if (!method.equals(McpConstants.METHOD_TOOLS_CALL))
@@ -410,6 +418,11 @@ public final class StdioBootstrap implements AutoCloseable
                 awaitAttach(request, id);
                 return;
             }
+        }
+        if (head.stateless())
+        {
+            answerHere(id, JsonRpcErrors.unknownTool(id));
+            return;
         }
         answerHere(id, JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_METHOD_NOT_FOUND,
             String.format(Locale.ROOT, McpConstants.REFUSAL_TOOL_NOT_FOUND, name)));
@@ -769,12 +782,16 @@ public final class StdioBootstrap implements AutoCloseable
         throws IOException
     {
         String sent = null;
-        for (String answer : answers) { if (framable(answer)) { sent = answer; break; } }
+        for (String answer : answers)
+        {
+            if (toolResult) { answer = completeToolAnswer(answer); }
+            if (framable(answer)) { sent = answer; break; }
+        }
         if (sent == null)
         {
             String tooLarge = answerTooLarge(outcome);
             String error = JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INTERNAL, tooLarge);
-            String refusal = toolResult ? JsonRpcResponse.toolRefusal(id, tooLarge) : error;
+            String refusal = toolResult ? completeToolAnswer(JsonRpcResponse.toolRefusal(id, tooLarge)) : error;
             if (framable(refusal)) { sent = refusal; }
             else if (framable(error)) { sent = error; }
             else { sent = JsonRpcResponse.errorEnvelope(null, McpConstants.ERROR_INTERNAL, tooLarge); }
@@ -785,6 +802,16 @@ public final class StdioBootstrap implements AutoCloseable
             System.err.println("EDT MCP bridge: a request stays unanswered: the client's channel failed: " + e.getMessage()); // NOSONAR stderr is the only log
             throw e;
         }
+    }
+
+    private String completeToolAnswer(String answer)
+    {
+        if (!handshake.modern()) { return answer; }
+        var message = JsonParser.parseString(answer).getAsJsonObject();
+        var result = message.getAsJsonObject(McpKeys.RESULT);
+        if (result == null || result.has("resultType")) { return answer; }
+        complete(result, McpConstants.METHOD_TOOLS_CALL);
+        return message.toString();
     }
 
     private synchronized CompletableFuture<String> prepareConnection()
@@ -807,9 +834,50 @@ public final class StdioBootstrap implements AutoCloseable
         return preparation;
     }
 
-    /** Whether the client declined structuredContent; the catalog cannot promise an opted-out channel. */
-    private boolean structuredOptOut()
+    private String offline(JsonRpcRequest head)
     {
+        String method = head.getMethod();
+        var id = head.idToken();
+        JsonObject skills = catalog.getAsJsonObject("skills");
+        JsonObject result;
+        switch (method)
+        {
+            case McpRevision.DISCOVER -> result = catalog.getAsJsonObject(method);
+            case "skills/list", McpConstants.METHOD_RESOURCES_LIST -> result = skills.getAsJsonObject(method);
+            case "skills/get", McpConstants.METHOD_RESOURCES_READ -> {
+                String uri = head.getStringParam("uri");
+                result = uri == null ? null : skills.getAsJsonObject(method).getAsJsonObject(uri);
+                if (result == null)
+                {
+                    if ("skills/get".equals(method)) { return JsonRpcErrors.unknownSkill(id); }
+                    if (uri != null && uri.startsWith(McpConstants.GUIDE_URI_SCHEME)) { return JsonRpcErrors.notAttached(id); }
+                    return JsonRpcErrors.unknownResource(id, uri);
+                }
+            }
+            case "resources/templates/list" -> {
+                result = new JsonObject();
+                result.add("resourceTemplates", new JsonArray());
+            }
+            default -> { return JsonRpcErrors.methodNotFound(id); }
+        }
+        JsonObject copy = result.deepCopy();
+        complete(copy, method);
+        return JsonRpcResponse.resultEnvelope(id, copy);
+    }
+
+    private void complete(JsonObject result, String method)
+    {
+        McpRevision.completeStdio(result, method, catalog.getAsJsonObject("initialize").get("serverInfo"));
+    }
+
+    /** Whether the client declined structuredContent; the catalog cannot promise an opted-out channel. */
+    private boolean structuredOptOut(JsonRpcRequest head, JsonObject request)
+    {
+        if (head.stateless())
+        {
+            return !ClientCapabilities.from(paramsOf(request).getAsJsonObject(McpRevision.META)
+                .get(McpRevision.CAPABILITIES)).allowsStructuredContent();
+        }
         JsonObject params = paramsOf(initialize);
         return !ClientCapabilities.from(params != null ? params.get(McpKeys.CAPABILITIES) : null).allowsStructuredContent();
     }
@@ -860,6 +928,23 @@ public final class StdioBootstrap implements AutoCloseable
         return true;
     }
 
+    private String attachRequest()
+    {
+        String id = "bootstrap-" + UUID.randomUUID();
+        if (!handshake.modern())
+        {
+            JsonObject replay = initialize.deepCopy();
+            replay.addProperty(McpKeys.ID, id);
+            return replay.toString();
+        }
+        var meta = new JsonObject();
+        meta.addProperty(McpRevision.PROTOCOL, McpRevision.VERSION);
+        meta.add(McpRevision.CAPABILITIES, new JsonObject());
+        var params = new JsonObject();
+        params.add(McpRevision.META, meta);
+        return JsonRpcResponse.request(id, McpRevision.DISCOVER, params);
+    }
+
     private void attachOrStart(CompletableFuture<String> prepared)
     {
         AtomicBoolean launching = new AtomicBoolean();
@@ -898,12 +983,13 @@ public final class StdioBootstrap implements AutoCloseable
             {
                 // Connect on the channel before constructing any stream wrapper.
                 connect(socket, endpoint);
-                JsonObject replay = initialize.deepCopy();
-                replay.addProperty(McpKeys.ID, "bootstrap-" + UUID.randomUUID());
-                socket.write(replay.toString());
+                socket.write(attachRequest());
                 var response = JsonParser.parseString(socket.read()).getAsJsonObject();
-                if (!response.has(McpKeys.RESULT)) { throw new IOException("EDT rejected initialize"); }
-                socket.write(JsonRpcResponse.notification(McpConstants.METHOD_INITIALIZED, null));
+                if (!response.has(McpKeys.RESULT))
+                {
+                    throw new IOException(handshake.modern() ? "EDT rejected server/discover" : "EDT rejected initialize");
+                }
+                if (!handshake.modern()) { socket.write(JsonRpcResponse.notification(McpConstants.METHOD_INITIALIZED, null)); }
                 if (!ready.compareAndSet(false, true))
                 { throw new IOException("EDT did not complete the attach within " + ATTACH_WAIT_MS + " ms"); }
                 timeout.cancel(false);
@@ -927,7 +1013,7 @@ public final class StdioBootstrap implements AutoCloseable
                 // notification below.
                 prepared.complete(status);
                 attaching.set(false); released = true;
-                if (announcing.compareAndSet(false, true))
+                if (!handshake.modern() && announcing.compareAndSet(false, true))
                 {
                     try { send(JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, null)); }
                     finally { announcing.set(false); }

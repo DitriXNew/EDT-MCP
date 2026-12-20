@@ -63,6 +63,10 @@ import com.sun.net.httpserver.HttpServer;
 public final class FakeBackend
 {
 
+    final AtomicInteger stateless = new AtomicInteger();
+    volatile com.sun.net.httpserver.Headers mirrored;
+    volatile String modernBody;
+
     private final int requestedPort;
     private volatile List<String> projects;
     private volatile String workspace;
@@ -776,6 +780,19 @@ public final class FakeBackend
                 && request.get(McpWire.KEY_METHOD).isJsonPrimitive() ? request.get(McpWire.KEY_METHOD).getAsString() : "";
             JsonElement id = request == null ? null : request.get(McpWire.KEY_ID);
 
+            if ("2026-07-28".equals(exchange.getRequestHeaders().getFirst("MCP-Protocol-Version")))
+            {
+                mirrored = exchange.getRequestHeaders();
+                modernBody = body;
+                stateless.incrementAndGet();
+                if (!method.equals(mirrored.getFirst("Mcp-Method")))
+                {
+                    sendPlain(exchange, 400, McpWire.APPLICATION_JSON, JsonRpc.error(-32020, "Mismatch", 7));
+                    return;
+                }
+                sendPlain(exchange, 200, McpWire.APPLICATION_JSON, body);
+                return;
+            }
             if (McpWire.METHOD_INITIALIZE.equals(method))
             {
                 holdAt(nextInitializeGate.getAndSet(null));
