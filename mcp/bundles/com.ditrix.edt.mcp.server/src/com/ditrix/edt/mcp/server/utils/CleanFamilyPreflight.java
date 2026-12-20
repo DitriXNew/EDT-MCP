@@ -125,6 +125,24 @@ public final class CleanFamilyPreflight
 
         Set<String> targetNames = new LinkedHashSet<>();
         Set<String> configurations = new LinkedHashSet<>();
+        String targetsUnknown = readTargets(targets, platform, targetNames, configurations);
+
+        Findings findings = classify(busy, handles, targetNames, configurations, targetsUnknown, platform);
+        if (findings.related.isEmpty() && findings.unknown.isEmpty())
+        {
+            return null; // Every busy project belongs to another configuration (F3).
+        }
+        return new Refusal(findings.refusalClause(targetsUnknown), List.copyOf(findings.named));
+    }
+
+    /**
+     * Collects the target names and the configurations of the targets that may be EDT projects.
+     *
+     * @return why the configuration of a target could not be read (the last such target), or {@code null}
+     */
+    private static String readTargets(List<Target> targets, Platform platform, Set<String> targetNames,
+        Set<String> configurations)
+    {
         String targetsUnknown = null;
         for (Target target : targets)
         {
@@ -147,68 +165,97 @@ public final class CleanFamilyPreflight
                     + reason(e) + ")"; //$NON-NLS-1$
             }
         }
+        return targetsUnknown;
+    }
 
-        List<String> related = new ArrayList<>();
-        List<String> unknown = new ArrayList<>();
-        List<String> named = new ArrayList<>();
+    /** Sorts the busy projects into those of the targets' configurations and those of an unknown one. */
+    private static Findings classify(Map<String, String> busy, Map<String, IProject> handles, Set<String> targetNames,
+        Set<String> configurations, String targetsUnknown, Platform platform)
+    {
+        Findings findings = new Findings();
         for (Map.Entry<String, String> entry : busy.entrySet())
         {
             String name = entry.getKey();
             String state = entry.getValue();
             if (targetNames.contains(name))
             {
-                related.add(quoted(name) + " (a project to clean): " + state); //$NON-NLS-1$
-                named.add(name);
+                findings.addRelated(name, quoted(name) + " (a project to clean): " + state); //$NON-NLS-1$
             }
             else if (targetsUnknown != null)
             {
-                unknown.add(quoted(name) + ": " + state); //$NON-NLS-1$
-                named.add(name);
+                findings.addUnknown(name, quoted(name) + ": " + state); //$NON-NLS-1$
             }
             else
             {
-                try
-                {
-                    String configuration = configurationOf(handles.get(name), name, platform);
-                    if (configuration != null && (configurations.contains(configuration)
-                        || configurations.contains(name)))
-                    {
-                        related.add(quoted(name) + " (configuration " + quoted(configuration) + "): " + state); //$NON-NLS-1$ //$NON-NLS-2$
-                        named.add(name);
-                    }
-                }
-                catch (RuntimeException e)
-                {
-                    unknown.add(quoted(name) + ": " + state + "; its configuration could not be read (" //$NON-NLS-1$ //$NON-NLS-2$
-                        + reason(e) + ")"); //$NON-NLS-1$
-                    named.add(name);
-                }
+                classifyByConfiguration(handles.get(name), name, state, configurations, platform, findings);
             }
         }
-        if (related.isEmpty() && unknown.isEmpty())
+        return findings;
+    }
+
+    /** Files a busy project that is not a target by the configuration it belongs to. */
+    private static void classifyByConfiguration(IProject handle, String name, String state, Set<String> configurations,
+        Platform platform, Findings findings)
+    {
+        try
         {
-            return null; // Every busy project belongs to another configuration (F3).
-        }
-        StringBuilder why = new StringBuilder();
-        if (!related.isEmpty())
-        {
-            why.append("a clean restarts the services of the whole configuration, and a project of it is " //$NON-NLS-1$
-                + "still building - ").append(String.join("; ", related)); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        if (!unknown.isEmpty())
-        {
-            if (why.length() > 0)
+            String configuration = configurationOf(handle, name, platform);
+            if (configuration != null && (configurations.contains(configuration)
+                || configurations.contains(name)))
             {
-                why.append("; also, "); //$NON-NLS-1$
+                findings.addRelated(name, quoted(name) + " (configuration " + quoted(configuration) + "): " + state); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            why.append("it is unknown whether these busy projects belong to the configuration being cleaned"); //$NON-NLS-1$
-            if (targetsUnknown != null)
-            {
-                why.append(" (").append(targetsUnknown).append(')'); //$NON-NLS-1$
-            }
-            why.append(" - ").append(String.join("; ", unknown)); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        return new Refusal(why.toString(), List.copyOf(named));
+        catch (RuntimeException e)
+        {
+            findings.addUnknown(name, quoted(name) + ": " + state + "; its configuration could not be read (" //$NON-NLS-1$ //$NON-NLS-2$
+                + reason(e) + ")"); //$NON-NLS-1$
+        }
+    }
+
+    /** The busy projects of the targets' configurations, those of an unknown one, and every project named. */
+    private static final class Findings
+    {
+        private final List<String> related = new ArrayList<>();
+        private final List<String> unknown = new ArrayList<>();
+        private final List<String> named = new ArrayList<>();
+
+        void addRelated(String name, String line)
+        {
+            related.add(line);
+            named.add(name);
+        }
+
+        void addUnknown(String name, String line)
+        {
+            unknown.add(line);
+            named.add(name);
+        }
+
+        /** The refusal clause naming the related and the unknown busy projects. */
+        String refusalClause(String targetsUnknown)
+        {
+            StringBuilder why = new StringBuilder();
+            if (!related.isEmpty())
+            {
+                why.append("a clean restarts the services of the whole configuration, and a project of it is " //$NON-NLS-1$
+                    + "still building - ").append(String.join("; ", related)); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            if (!unknown.isEmpty())
+            {
+                if (why.length() > 0)
+                {
+                    why.append("; also, "); //$NON-NLS-1$
+                }
+                why.append("it is unknown whether these busy projects belong to the configuration being cleaned"); //$NON-NLS-1$
+                if (targetsUnknown != null)
+                {
+                    why.append(" (").append(targetsUnknown).append(')'); //$NON-NLS-1$
+                }
+                why.append(" - ").append(String.join("; ", unknown)); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return why.toString();
+        }
     }
 
     /**

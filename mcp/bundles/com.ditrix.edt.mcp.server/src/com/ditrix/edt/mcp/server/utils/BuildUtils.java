@@ -833,34 +833,16 @@ public final class BuildUtils
             pendingInPass = false;
             for (Object family : families)
             {
-                Job[] pending = manager.find(family);
-                if (pending.length == 0)
+                BuildWait joined = joinFamily(manager, family, deadline, timeoutMs, failureApplies);
+                if (joined == null)
                 {
                     continue;
                 }
                 pendingInPass = true;
                 waited = true;
-                if (manager.isSuspended())
+                if (joined != BuildWait.DRAINED)
                 {
-                    return BuildWait.SUSPENDED;
-                }
-                try
-                {
-                    manager.join(family, new DeadlineMonitor(deadline));
-                }
-                catch (OperationCanceledException e)
-                {
-                    Log.info("The workspace build did not finish within " + timeoutMs + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
-                    return BuildWait.TIMED_OUT;
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
-                    return BuildWait.INTERRUPTED;
-                }
-                if (endedUnsuccessfully(pending, failureApplies))
-                {
-                    return BuildWait.FAILED;
+                    return joined;
                 }
             }
             if (pendingInPass && System.nanoTime() - deadline >= 0)
@@ -872,6 +854,43 @@ public final class BuildUtils
         {
             Log.info("Waited " + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) //$NON-NLS-1$
                 + " ms for the workspace build"); //$NON-NLS-1$
+        }
+        return BuildWait.DRAINED;
+    }
+
+    /**
+     * Joins one family's pending jobs under the deadline: {@code null} when none was pending,
+     * {@link BuildWait#DRAINED} when the joined jobs ended well, else the outcome that ends the wait.
+     */
+    private static BuildWait joinFamily(IJobManager manager, Object family, long deadline, long timeoutMs,
+        Predicate<Job> failureApplies)
+    {
+        Job[] pending = manager.find(family);
+        if (pending.length == 0)
+        {
+            return null;
+        }
+        if (manager.isSuspended())
+        {
+            return BuildWait.SUSPENDED;
+        }
+        try
+        {
+            manager.join(family, new DeadlineMonitor(deadline));
+        }
+        catch (OperationCanceledException e)
+        {
+            Log.info("The workspace build did not finish within " + timeoutMs + " ms"); //$NON-NLS-1$ //$NON-NLS-2$
+            return BuildWait.TIMED_OUT;
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            return BuildWait.INTERRUPTED;
+        }
+        if (endedUnsuccessfully(pending, failureApplies))
+        {
+            return BuildWait.FAILED;
         }
         return BuildWait.DRAINED;
     }

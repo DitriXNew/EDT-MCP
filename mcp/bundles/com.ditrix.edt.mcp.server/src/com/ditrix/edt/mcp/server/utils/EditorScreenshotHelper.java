@@ -733,33 +733,12 @@ public final class EditorScreenshotHelper
         Object editorPage;
         if (requested != null)
         {
-            OpenFormResult openResult = openForm(requested);
-            if (!openResult.isSuccess())
+            OpenedPage opened = openRequestedFormPage(requested, fqn, product);
+            if (opened.failure() != null)
             {
-                return FormEditorTarget.failed(openResult.getError());
+                return opened.failure();
             }
-            IEditorPart editorPart = openResult.getEditorPart();
-            Display display = Display.getCurrent();
-            for (int i = 0; i < 5; i++)
-            {
-                processEvents(display);
-                Thread.sleep(100);
-            }
-            // The page of THIS editor part, not the globally active one.
-            editorPage = waitForFormEditorPageOf(editorPart);
-            if (editorPage == null)
-            {
-                return FormEditorTarget.failed("Form editor opened but WYSIWYG page is not available. " //$NON-NLS-1$
-                    + "The form may still be loading; try again."); //$NON-NLS-1$
-            }
-            String actualFqn = getFormEditorFqn(editorPart);
-            if (actualFqn != null && !fqnMatchesFormPath(actualFqn, fqn))
-            {
-                return FormEditorTarget.failed("The opened form editor does not match the requested form: " //$NON-NLS-1$
-                    + "requested '" + fqn + "' but the editor is '" + actualFqn + "'. No " + product //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + " was taken, so none of another form is returned; try again once the requested form's " //$NON-NLS-1$
-                    + "editor is fully open."); //$NON-NLS-1$
-            }
+            editorPage = opened.page();
         }
         else
         {
@@ -788,6 +767,50 @@ public final class EditorScreenshotHelper
         String rendered = fqn != null ? fqn
             : BmObjectAddress.metadataAddressOf(bmGetFqn(getRepresentationForm(representation)));
         return new FormEditorTarget(viewer, representation, rendered, null);
+    }
+
+    /** The WYSIWYG page of an opened form editor, or the failure that ends the resolution. */
+    private record OpenedPage(Object page, FormEditorTarget failure)
+    {
+    }
+
+    /**
+     * Opens the requested form, lets the UI settle and takes the WYSIWYG page of THAT editor, checking that the
+     * editor is the requested form. Runs on the UI thread.
+     */
+    private static OpenedPage openRequestedFormPage(FormEditorAddress requested, String fqn, String product)
+        throws InterruptedException
+    {
+        OpenFormResult openResult = openForm(requested);
+        if (!openResult.isSuccess())
+        {
+            return new OpenedPage(null, FormEditorTarget.failed(openResult.getError()));
+        }
+        IEditorPart editorPart = openResult.getEditorPart();
+        Display display = Display.getCurrent();
+        for (int i = 0; i < 5; i++)
+        {
+            processEvents(display);
+            Thread.sleep(100);
+        }
+        // The page of THIS editor part, not the globally active one.
+        Object editorPage = waitForFormEditorPageOf(editorPart);
+        if (editorPage == null)
+        {
+            return new OpenedPage(null,
+                FormEditorTarget.failed("Form editor opened but WYSIWYG page is not available. " //$NON-NLS-1$
+                    + "The form may still be loading; try again.")); //$NON-NLS-1$
+        }
+        String actualFqn = getFormEditorFqn(editorPart);
+        if (actualFqn != null && !fqnMatchesFormPath(actualFqn, fqn))
+        {
+            return new OpenedPage(null,
+                FormEditorTarget.failed("The opened form editor does not match the requested form: " //$NON-NLS-1$
+                    + "requested '" + fqn + "' but the editor is '" + actualFqn + "'. No " + product //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + " was taken, so none of another form is returned; try again once the requested form's " //$NON-NLS-1$
+                    + "editor is fully open.")); //$NON-NLS-1$
+        }
+        return new OpenedPage(editorPage, null);
     }
 
     /**

@@ -55,25 +55,7 @@ public final class BslReferenceTargets
             String failure = null;
             for (EObject type : types.eContents())
             {
-                String slotFailure = null;
-                if (type instanceof MdType)
-                {
-                    if (((MdType)type).getType() == null)
-                    {
-                        slotFailure = "a produced type is unavailable"; //$NON-NLS-1$
-                    }
-                }
-                else if (type instanceof MdTypeSet)
-                {
-                    if (((MdTypeSet)type).getTypeSet() == null)
-                    {
-                        slotFailure = "a produced type set is unavailable"; //$NON-NLS-1$
-                    }
-                }
-                else
-                {
-                    slotFailure = "an indexed produced type could not be classified"; //$NON-NLS-1$
-                }
+                String slotFailure = slotFailure(type);
                 if (slotFailure == null)
                 {
                     // Preserve the existing URI contract until the live #1095 trace proves otherwise.
@@ -91,6 +73,31 @@ public final class BslReferenceTargets
             return new Resolution(uris, false,
                 "target lookup failed: " + e.getClass().getSimpleName()); //$NON-NLS-1$
         }
+    }
+
+    /** Why a produced-types slot is unusable, or {@code null} when its value is present. */
+    private static String slotFailure(EObject type)
+    {
+        String slotFailure = null;
+        if (type instanceof MdType)
+        {
+            if (((MdType)type).getType() == null)
+            {
+                slotFailure = "a produced type is unavailable"; //$NON-NLS-1$
+            }
+        }
+        else if (type instanceof MdTypeSet)
+        {
+            if (((MdTypeSet)type).getTypeSet() == null)
+            {
+                slotFailure = "a produced type set is unavailable"; //$NON-NLS-1$
+            }
+        }
+        else
+        {
+            slotFailure = "an indexed produced type could not be classified"; //$NON-NLS-1$
+        }
+        return slotFailure;
     }
 
     /** Target availability is independent of whether the semantic index contains every usage. */

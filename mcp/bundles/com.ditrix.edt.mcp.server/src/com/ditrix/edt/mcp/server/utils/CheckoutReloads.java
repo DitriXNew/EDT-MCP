@@ -385,21 +385,10 @@ public final class CheckoutReloads
             {
                 return State.SETTLED;
             }
-            synchronized (entry)
+            State observed = observeEntry(entry, loadingNow, nowNanos);
+            if (observed != null)
             {
-                if (loadingNow || entry.holds(nowNanos))
-                {
-                    entry.idleSinceNanos = 0L;
-                    return State.LOADING;
-                }
-                if (entry.idleSinceNanos == 0L)
-                {
-                    entry.idleSinceNanos = nowNanos == 0L ? 1L : nowNanos;
-                }
-                if (nowNanos - entry.idleSinceNanos < TimeUnit.MILLISECONDS.toNanos(STABLE_MS))
-                {
-                    return State.SETTLING;
-                }
+                return observed;
             }
             Runnable hook = BEFORE_SETTLE.get();
             if (hook != null)
@@ -412,6 +401,28 @@ public final class CheckoutReloads
             }
             // A newer checkout replaced the registration meanwhile: observe that one instead.
         }
+    }
+
+    /** Records the observation on {@code entry}: loading or settling, or {@code null} once idle for long enough. */
+    private static State observeEntry(Entry entry, boolean loadingNow, long nowNanos)
+    {
+        synchronized (entry)
+        {
+            if (loadingNow || entry.holds(nowNanos))
+            {
+                entry.idleSinceNanos = 0L;
+                return State.LOADING;
+            }
+            if (entry.idleSinceNanos == 0L)
+            {
+                entry.idleSinceNanos = nowNanos == 0L ? 1L : nowNanos;
+            }
+            if (nowNanos - entry.idleSinceNanos < TimeUnit.MILLISECONDS.toNanos(STABLE_MS))
+            {
+                return State.SETTLING;
+            }
+        }
+        return null;
     }
 
     /** Test hook: how many registrations are held. */

@@ -972,27 +972,39 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
             sb.append(": "); //$NON-NLS-1$
             if (preview.areNamesLoggable())
             {
-                int listed = Math.min(names.size(), AUDIT_MAX_NAMES);
-                for (int i = 0; i < listed; i++)
-                {
-                    sb.append(i > 0 ? ", " : "").append(auditSafe(names.get(i))); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-                if (names.size() > listed)
-                {
-                    sb.append(", and ").append(names.size() - listed).append(" more"); //$NON-NLS-1$ //$NON-NLS-2$
-                }
+                appendNames(names, sb);
             }
             else
             {
-                int chars = 0;
-                for (String name : names)
-                {
-                    chars += name == null ? 0 : name.length();
-                }
-                sb.append("content not logged, ").append(chars).append(" chars"); //$NON-NLS-1$ //$NON-NLS-2$
+                appendNamesLength(names, sb);
             }
         }
         return sb.append(')').toString();
+    }
+
+    /** Appends the first {@link #AUDIT_MAX_NAMES} names, audit-safe, and how many more there are. */
+    private static void appendNames(List<String> names, StringBuilder sb)
+    {
+        int listed = Math.min(names.size(), AUDIT_MAX_NAMES);
+        for (int i = 0; i < listed; i++)
+        {
+            sb.append(i > 0 ? ", " : "").append(auditSafe(names.get(i))); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (names.size() > listed)
+        {
+            sb.append(", and ").append(names.size() - listed).append(" more"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /** Appends only how many characters the names that may not be logged hold. */
+    private static void appendNamesLength(List<String> names, StringBuilder sb)
+    {
+        int chars = 0;
+        for (String name : names)
+        {
+            chars += name == null ? 0 : name.length();
+        }
+        sb.append("content not logged, ").append(chars).append(" chars"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

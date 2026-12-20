@@ -206,22 +206,9 @@ public final class DebugTargetResolver
         ILaunch ownLaunch = target.getLaunch();
         for (ILaunch launch : launches)
         {
-            if (DebugSessionRegistry.isActiveDebugLaunch(launch)
-                && LaunchConfigUtils.getApplicationIdFor(launch) != null)
+            if (isOtherSession(launch, ownLaunch, target))
             {
-                IDebugTarget[] targets = launch.getDebugTargets();
-                // A debug launch still starting has no target yet, but it is a second session.
-                if (targets.length == 0 && launch != ownLaunch)
-                {
-                    return false;
-                }
-                for (IDebugTarget other : targets)
-                {
-                    if (isOtherLiveTarget(other, target))
-                    {
-                        return false;
-                    }
-                }
+                return false;
             }
         }
         for (DebugServerTargetSupport.ServerTarget st : serverTargets)
@@ -232,6 +219,29 @@ public final class DebugTargetResolver
             }
         }
         return true;
+    }
+
+    /** Whether {@code launch} is an active 1C debug launch that is another session than {@code target}. */
+    private static boolean isOtherSession(ILaunch launch, ILaunch ownLaunch, IDebugTarget target)
+    {
+        if (DebugSessionRegistry.isActiveDebugLaunch(launch)
+            && LaunchConfigUtils.getApplicationIdFor(launch) != null)
+        {
+            IDebugTarget[] targets = launch.getDebugTargets();
+            // A debug launch still starting has no target yet, but it is a second session.
+            if (targets.length == 0 && launch != ownLaunch)
+            {
+                return true;
+            }
+            for (IDebugTarget other : targets)
+            {
+                if (isOtherLiveTarget(other, target))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean isOtherLiveTarget(IDebugTarget candidate, IDebugTarget target)

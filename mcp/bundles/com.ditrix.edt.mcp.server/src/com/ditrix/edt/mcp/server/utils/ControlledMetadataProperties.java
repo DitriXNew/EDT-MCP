@@ -77,21 +77,8 @@ public final class ControlledMetadataProperties
         {
             return unavailable;
         }
-        BaseValue<List<Row>> read = AdoptedBaseReads.readBaseValue(project, owner, source ->
-        {
-            List<Row> rows = new ArrayList<>();
-            if (control != null)
-            {
-                BaseRead baseType = AdoptedBaseReads.snapshotType((TypeDescription)source.eGet(BASIC_FEATURE_TYPE));
-                Row type = compareType(control, new BaseValue<>(BaseRead.Status.FOUND, null, baseType));
-                if (type.status() == Status.MISMATCH || type.status() == Status.UNAVAILABLE)
-                {
-                    rows.add(type);
-                }
-            }
-            rows.addAll(attributeDifferences(scalarControls, source));
-            return rows;
-        });
+        BaseValue<List<Row>> read = AdoptedBaseReads.readBaseValue(project, owner,
+            source -> baseDifferences(control, scalarControls, source));
         if (read.status() == BaseRead.Status.FOUND)
         {
             unavailable.addAll(read.value());
@@ -102,6 +89,24 @@ public final class ControlledMetadataProperties
                 Status.UNAVAILABLE, false));
         }
         return unavailable;
+    }
+
+    /** The type and attribute rows that differ from the base object, read inside the base read boundary. */
+    private static List<Row> baseDifferences(TypeControl control, Map<EAttribute, Object> scalarControls,
+        EObject source)
+    {
+        List<Row> rows = new ArrayList<>();
+        if (control != null)
+        {
+            BaseRead baseType = AdoptedBaseReads.snapshotType((TypeDescription)source.eGet(BASIC_FEATURE_TYPE));
+            Row type = compareType(control, new BaseValue<>(BaseRead.Status.FOUND, null, baseType));
+            if (type.status() == Status.MISMATCH || type.status() == Status.UNAVAILABLE)
+            {
+                rows.add(type);
+            }
+        }
+        rows.addAll(attributeDifferences(scalarControls, source));
+        return rows;
     }
 
     static List<Row> attributeDifferences(Map<EAttribute, Object> controls, EObject source)
