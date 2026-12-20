@@ -6,6 +6,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
@@ -597,30 +598,55 @@ public final class BslModuleAddress
      */
     public static BslModuleAddress ofPath(String path)
     {
-        if (path == null)
+        String[] parts = treeParts(path);
+        if (parts.length == 0)
         {
             return null;
         }
+        String file = parts[parts.length - 1];
+        Kind kind = file.endsWith(BSL_EXTENSION)
+            ? Kind.ofStem(file.substring(0, file.length() - BSL_EXTENSION.length())) : null;
+        List<String> segments = kind == null ? null : ownerOfFolder(parts, 0);
+        return segments != null && kindsOf(ownerClass(segments)).contains(kind)
+            ? new BslModuleAddress(segments, kind) : null;
+    }
+
+    /**
+     * The FQN of the metadata object a file of the tree belongs to, read off its folders by the layout {@link #ofPath}
+     * reads: {@code Configuration/<file>} names {@code Configuration}, {@code <TypeDir>/<Name>[/<Kind>s/<Name>]/<file>}
+     * names {@code Type.Name[.Kind.Name]} - a nested owner too, such as an external data source table's form.
+     *
+     * @param path the path relative to the project ({@code src/...}) or to {@code src}; either separator
+     * @return the owner FQN, or {@code null} when the folders are not that layout
+     */
+    public static String ownerFqnOfFile(String path)
+    {
+        String[] parts = treeParts(path);
+        List<String> segments = parts.length == 0 ? null : ownerOfFolder(parts, 0);
+        return segments == null ? null : String.join(".", segments); //$NON-NLS-1$
+    }
+
+    /** The segments below {@code src}: at least a folder and a file, none empty; empty otherwise. */
+    private static String[] treeParts(String path)
+    {
+        if (path == null)
+        {
+            return new String[0];
+        }
         String[] parts = path.replace('\\', '/').split("/", -1); //$NON-NLS-1$
         int start = parts.length > 0 && BslModuleUtils.SOURCE_FOLDER.equals(parts[0]) ? 1 : 0;
-        int count = parts.length - start;
-        if (count < 2)
+        if (parts.length - start < 2)
         {
-            return null;
+            return new String[0];
         }
         for (int i = start; i < parts.length; i++)
         {
             if (parts[i].isEmpty())
             {
-                return null;
+                return new String[0];
             }
         }
-        String file = parts[parts.length - 1];
-        Kind kind = file.endsWith(BSL_EXTENSION)
-            ? Kind.ofStem(file.substring(0, file.length() - BSL_EXTENSION.length())) : null;
-        List<String> segments = kind == null ? null : ownerOfFolder(parts, start);
-        return segments != null && kindsOf(ownerClass(segments)).contains(kind)
-            ? new BslModuleAddress(segments, kind) : null;
+        return Arrays.copyOfRange(parts, start, parts.length);
     }
 
     /**

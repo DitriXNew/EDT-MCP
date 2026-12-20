@@ -14,6 +14,7 @@ import static org.junit.Assert.fail;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.NullProgressMonitor;
@@ -181,6 +182,33 @@ public class ProblemModuleAddressingTest
             assertFalse(json, json.contains("src/")); //$NON-NLS-1$
             assertFalse(json, json.contains(".bsl")); //$NON-NLS-1$
         }
+    }
+
+    /** A non-module file is named by its own owner, a nested one too, so an objectFqns filter on that owner keeps it. */
+    @Test
+    public void aNonModuleFileIsNamedByItsNestedOwner()
+    {
+        Map<String, String> owners = Map.of(
+            "src/ExternalDataSources/E/Tables/T/Forms/F/Form.form", "ExternalDataSource.E.Table.T.Form.F", //$NON-NLS-1$ //$NON-NLS-2$
+            "src/ExternalDataSources/E/Cubes/C/Forms/F/Form.form", "ExternalDataSource.E.Cube.C.Form.F", //$NON-NLS-1$ //$NON-NLS-2$
+            "src/ExternalDataSources/E/Cubes/C/DimensionTables/D/Forms/F/Form.form", //$NON-NLS-1$
+            "ExternalDataSource.E.Cube.C.DimensionTable.D.Form.F", //$NON-NLS-1$
+            "src/Reports/R/Templates/Main/Template.dcs", "Report.R.Template.Main", //$NON-NLS-1$ //$NON-NLS-2$
+            "src/Catalogs/" + GOODS + "/Forms/Item/Form.form", "Catalog." + GOODS + ".Form.Item", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "src/Catalogs/" + GOODS + "/Forms/Item/BaseForm/Form.form", "Catalog." + GOODS + ".Form.Item", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "src/Configuration/Configuration.mdo", "Configuration"); //$NON-NLS-1$ //$NON-NLS-2$
+        for (Map.Entry<String, String> owner : owners.entrySet())
+        {
+            MarkerRows.Row row = named(owner.getKey());
+            assertEquals(owner.getKey(), owner.getValue(), row.fqn);
+            assertNull(row.moduleType);
+            assertNull(row.outsideMetadata);
+            assertTrue(owner.getKey(), ObjectScopeFilter.matches(ObjectScopeFilter.variants(Set.of(owner.getValue()), true),
+                MarkerRows.resourceLocation(row), true));
+        }
+        MarkerRows.Row sibling = named("src/ExternalDataSources/E/Tables/T2/Forms/F/Form.form"); //$NON-NLS-1$
+        assertFalse(ObjectScopeFilter.matches(ObjectScopeFilter.variants(Set.of("ExternalDataSource.E.Table.T.Form.F"), true), //$NON-NLS-1$
+            MarkerRows.resourceLocation(sibling), true));
     }
 
     @Test

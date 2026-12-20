@@ -567,7 +567,9 @@ public final class MarkerRows
         }
         else if (projectRelativePath != null && !projectRelativePath.isEmpty())
         {
-            row.fqn = VendorSupportGuard.moduleOwnerFqn(projectRelativePath);
+            // The layout names a nested owner; the guard's lenient reading covers the rest, such as a base form.
+            String owner = BslModuleAddress.ownerFqnOfFile(projectRelativePath);
+            row.fqn = owner != null ? owner : VendorSupportGuard.moduleOwnerFqn(projectRelativePath);
         }
     }
 
