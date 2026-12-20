@@ -33,6 +33,7 @@ import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.host.Log;
 
 /** Checks availability and arguments before admitting a call and executing it under its lease. */
@@ -139,6 +140,7 @@ public final class ToolInvocation
             // A no-op unless redaction is enabled AND the tool is flagged returnsInfobaseData -
             // returns the same reference otherwise, so output stays byte-identical.
             result = PiiRedactor.redactIfEnabled(tool, params, result);
+            result = withoutPrivateLocations(result, request);
 
             if (!unknown.isEmpty())
             {
@@ -168,8 +170,27 @@ public final class ToolInvocation
         {
             // The operation may have begun: answered and logged as every failure after dispatch is, never as a plain error.
             Log.quietly("Tool execution failed: " + tool.getName(), e); //$NON-NLS-1$
-            return JsonRpcErrors.executionFailed(requestId, e);
+            return JsonRpcErrors.executionFailed(requestId, e,
+                text -> LocationScrubber.scrubCurrent(text, callerValues(request)));
         }
+    }
+
+    /**
+     * An error answer forwards exception text verbatim: private locations are removed from it, except those the
+     * caller passed in this call. A successful answer is the tool's data and is left alone.
+     */
+    static String withoutPrivateLocations(String result, JsonRpcRequest request)
+    {
+        if (!PiiRedactor.isJsonErrorPayload(result))
+        {
+            return result;
+        }
+        return LocationScrubber.scrubCurrent(result, callerValues(request));
+    }
+
+    private static List<String> callerValues(JsonRpcRequest request)
+    {
+        return LocationScrubber.stringsOf(request != null ? request.getArguments() : null);
     }
 
     /**

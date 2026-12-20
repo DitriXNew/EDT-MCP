@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.execution.ServerRuntime;
 import com.ditrix.edt.mcp.server.execution.CancellationSlots;
 import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
@@ -568,7 +569,8 @@ public class InterruptibleToolExecutor
                 catch (Throwable e) // NOSONAR an Error must still end the call, or its client waits and its lease leaks
                 {
                     failure = e;
-                    response = JsonRpcErrors.executionFailed(requestId, e);
+                    response = JsonRpcErrors.executionFailed(requestId, e, text -> LocationScrubber.scrubCurrent(text,
+                        LocationScrubber.stringsOf(start.request() != null ? start.request().getArguments() : null)));
                     Log.quietly("Tool execution failed: " + call.getToolName(), e); //$NON-NLS-1$
                 }
                 finally

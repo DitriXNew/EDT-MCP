@@ -1629,6 +1629,130 @@ public class McpProtocolHandlerTest
             ToolCallLog.extractErrorMessage("{\"success\":false,\"error\":null}"));
     }
 
+    // === Private locations in forwarded exception text (#1374) ===
+
+    private static final String HOME = System.getProperty("user.home"); //$NON-NLS-1$
+
+    @Test
+    public void testAnErrorAnswerDoesNotShowTheHomeAndTheHistoryRecordsWhatWasSent()
+    {
+        String target = HOME + java.io.File.separator + "chosen-by-caller"; //$NON-NLS-1$
+        registry.register(new FailingTool("err_tool", ToolResult.error("Cannot read " + HOME //$NON-NLS-1$ //$NON-NLS-2$
+            + java.io.File.separator + "secret.txt; target " + target + java.io.File.separator + "a.xml").toJson(), //$NON-NLS-1$ //$NON-NLS-2$
+            null));
+        RecordingSpyHandler spy = new RecordingSpyHandler();
+
+        String response = spy.processRequest(callWithTarget("err_tool", target)); //$NON-NLS-1$
+
+        String error = allText(parseResponse(response).get("result")); //$NON-NLS-1$
+        assertFalse(error, error.contains(HOME + java.io.File.separator + "secret.txt")); //$NON-NLS-1$
+        assertFalse("nor its JSON-escaped spelling: " + error, //$NON-NLS-1$
+            error.contains((HOME + java.io.File.separator).replace("\\", "\\\\") + "secret.txt")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(error, error.contains(com.ditrix.edt.mcp.server.utils.LocationScrubber.HOME));
+        assertTrue("the caller's own path is kept: " + error, //$NON-NLS-1$
+            error.contains(target + java.io.File.separator + "a.xml")); //$NON-NLS-1$
+        assertEquals("the history records the answer as it was sent", response, spy.responses.get(0)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testASuccessfulAnswerIsTheToolsDataAndIsKept()
+    {
+        String payload = new com.google.gson.Gson().toJson(Map.of("success", true, "folder", HOME)); //$NON-NLS-1$ //$NON-NLS-2$
+        registry.register(new FailingTool("ok_path_tool", payload, null)); //$NON-NLS-1$
+
+        String response = handler.processRequest(TestFrames.call("1", "ok_path_tool")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String text = allText(parseResponse(response).get("result")); //$NON-NLS-1$
+        assertTrue(text, text.contains(HOME));
+        assertFalse(text, text.contains(com.ditrix.edt.mcp.server.utils.LocationScrubber.HOME));
+    }
+
+    @Test
+    public void testAnExecutionFailureDoesNotShowTheHome()
+    {
+        registry.register(new FailingTool("throwing_tool", null, //$NON-NLS-1$
+            new IllegalStateException("Broken file " + HOME + java.io.File.separator + "x.bin"))); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String response = handler.processRequest(TestFrames.call("1", "throwing_tool")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String message = parseResponse(response).getAsJsonObject("error").get("message").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(message, message.contains("Broken file")); //$NON-NLS-1$
+        assertFalse(message, message.contains(HOME + java.io.File.separator + "x.bin")); //$NON-NLS-1$
+    }
+
+    /** Every string of a JSON answer, decoded, one per line. */
+    private static String allText(JsonElement element)
+    {
+        StringBuilder out = new StringBuilder();
+        if (element == null || element.isJsonNull())
+        {
+            return ""; //$NON-NLS-1$
+        }
+        if (element.isJsonPrimitive())
+        {
+            return element.getAsString() + "\n"; //$NON-NLS-1$
+        }
+        if (element.isJsonArray())
+        {
+            element.getAsJsonArray().forEach(e -> out.append(allText(e)));
+        }
+        else
+        {
+            element.getAsJsonObject().entrySet().forEach(e -> out.append(allText(e.getValue())));
+        }
+        return out.toString();
+    }
+
+    private static String callWithTarget(String tool, String target)
+    {
+        JsonObject arguments = new JsonObject();
+        arguments.addProperty("target", target); //$NON-NLS-1$
+        JsonObject params = new JsonObject();
+        params.addProperty("name", tool); //$NON-NLS-1$
+        params.add("arguments", arguments); //$NON-NLS-1$
+        return TestFrames.request("1", "tools/call", params.toString()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Answers with a fixed payload, or throws. */
+    private static final class FailingTool implements IMcpTool
+    {
+        private final String name;
+        private final String payload;
+        private final RuntimeException failure;
+
+        FailingTool(String name, String payload, RuntimeException failure)
+        {
+            this.name = name;
+            this.payload = payload;
+            this.failure = failure;
+        }
+
+        @Override
+        public String getName() { return name; }
+
+        @Override
+        public String getDescription() { return "stub tool"; } //$NON-NLS-1$
+
+        @Override
+        public String getInputSchema()
+        {
+            return JsonSchemaBuilder.object().stringProperty("target", "A folder.").build(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        @Override
+        public ResponseType getResponseType() { return ResponseType.JSON; }
+
+        @Override
+        public String execute(Map<String, String> params)
+        {
+            if (failure != null)
+            {
+                throw failure;
+            }
+            return payload;
+        }
+    }
+
     // === Request/response history recorder at the choke point (#254) ===
 
     @Test

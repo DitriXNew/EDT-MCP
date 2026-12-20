@@ -1384,8 +1384,9 @@ public final class BackgroundJobs implements AutoCloseable
     private static String failureMessage(Throwable failure)
     {
         String message = failure.getMessage();
+        // Polled by a later call: no location of this host is the caller's own there.
         return message == null || message.isBlank()
-            ? failure.getClass().getSimpleName() : message;
+            ? failure.getClass().getSimpleName() : LocationScrubber.current().scrub(message);
     }
 
     private static String committedCancellationFailureDetail(Throwable failure)

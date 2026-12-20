@@ -54,7 +54,21 @@ public final class JsonRpcErrors
      */
     public static String executionFailed(Object id, Throwable failure)
     {
-        String cause = messageOf(failure);
+        return executionFailed(id, failure, java.util.function.UnaryOperator.identity());
+    }
+
+    /**
+     * {@link #executionFailed(Object, Throwable)} with the failure's message passed through {@code scrub} first.
+     *
+     * @param id the request id
+     * @param failure what was thrown
+     * @param scrub removes what the message must not show, such as a private location
+     * @return the JSON-RPC message
+     */
+    public static String executionFailed(Object id, Throwable failure, java.util.function.UnaryOperator<String> scrub)
+    {
+        String raw = messageOf(failure);
+        String cause = raw == null ? null : scrub.apply(raw);
         return JsonRpcResponse.errorEnvelope(id, McpConstants.ERROR_INTERNAL, cause == null || cause.isBlank()
             ? McpConstants.EXECUTION_FAILED : McpConstants.EXECUTION_FAILED + " Cause: " + cause); //$NON-NLS-1$
     }
