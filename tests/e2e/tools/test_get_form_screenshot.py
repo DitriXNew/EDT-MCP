@@ -3,10 +3,10 @@ e2e tests for get_form_screenshot (kind: read).
 
 WHAT THE TOOL DOES
   Renders a managed form's WYSIWYG editor to a PNG and returns it as an IMAGE
-  response. With `formPath` it opens+activates the form editor by metadata FQN,
-  then captures it; with no `formPath` it captures whatever form editor is active.
+  response. With `fqn` it opens+activates the form editor by metadata FQN,
+  then captures it; with no `fqn` it captures whatever form editor is active.
   Source: GetFormScreenshotTool.java (capture in utils/EditorScreenshotHelper.java,
-  FQN->file mapping in utils/MetadataPathResolver.java).
+  the form resolved through the model in utils/FormEditorAddress.java).
 
 WIRE SHAPE (why this file reads r.raw, not r.text/r.structured)
   getResponseType() == IMAGE. The MCP layer (McpProtocolHandler) delivers the two
@@ -42,14 +42,13 @@ RENDER DEPENDENCY (the headline trap — a blank/empty result is NOT a bug)
 
 REAL error paths exercised by the negative matrix (source-exact messages):
   execute():
-    - formPath set + projectName missing -> "projectName is required when formPath is specified"
-  EditorScreenshotHelper.openAndActivateForm():
-    - resolveFormFilePath()==null (unresolvable FQN: wrong part count, wrong
-      'Forms' keyword, unknown/wrong 2-part type token)
-        -> "Cannot resolve form path: <formPath>. Expected format: ..."
+    - fqn set + projectName missing -> "projectName is required when fqn is specified"
+    - no fqn + an undeclared argument (the retired formPath) -> "Unknown argument ..."
+  FormEditorAddress.resolve():
+    - not a form shape (wrong part count, wrong forms keyword, a 2-part non-CommonForm)
+        -> "'<fqn>' is not a form FQN. Address a form as ..."
     - project missing -> "Project not found: <projectName>"
-    - file missing (FQN resolves to a path but no Form.form there)
-        -> "Form file not found: <relativePath> in project <projectName>"
+    - no such form in the model -> "Common form '<Name>' not found. Use get_metadata_objects ..."
 
 FIXTURE TRUTH (TestConfiguration, English Names)
   CommonForm "Form" exists on disk at src/CommonForms/Form/Form.form, so the FQN
@@ -110,7 +109,7 @@ def test_screenshot_is_disabled_by_default_and_refused():
             "get_form_screenshot must be DISABLED by default: it appeared in tools/list.")
 
     # The shared disabled-tool path answers with TEXT flagged isError and no structured payload.
-    r = call("get_form_screenshot", {"projectName": PROJECT, "formPath": "CommonForm.Form"})
+    r = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
     expected = "Tool 'get_form_screenshot' is disabled by the user"
     if expected not in (r.text or ""):
         raise AssertionError(
@@ -160,7 +159,7 @@ def test_screenshot_preserves_startup_modes_and_requested_properties():
     before = call("get_server_status", {})
     assert_ok(before, "render flags before capture")
     before_flags = before.structured["formRenderFlags"]
-    r = call("get_form_screenshot", {"projectName": PROJECT, "formPath": "CommonForm.Form"})
+    r = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
     if r.is_error:
         assert any(sentinel in r.error_text() for sentinel in _RENDER_UNAVAILABLE_SENTINELS), r.error_text()
     else:
@@ -228,13 +227,13 @@ def test_capture_commonform_real_image_or_clean_render_sentinel():
     """
     r = call("get_form_screenshot", {
         "projectName": PROJECT,
-        "formPath": "CommonForm.Form",
+        "fqn": "CommonForm.Form",
     })
 
     if r.is_error:
         # Branch (b): a render-unavailable outcome MUST be one of the clean,
         # documented sentinels. Any other error here (e.g. "Project not found",
-        # "Cannot resolve form path", "Form file not found") would mean the tool
+        # "is not a form FQN", "not found") would mean the tool
         # mis-resolved a form that genuinely exists on disk -> a real bug.
         err = r.error_text()
         assert any(s in err for s in _RENDER_UNAVAILABLE_SENTINELS), (
@@ -266,7 +265,7 @@ def test_show_element_unknown_name_names_the_form_and_lists_its_pages():
     the form's pages, so the caller needs no second call."""
     r = call("get_form_screenshot", {
         "projectName": PROJECT,
-        "formPath": "CommonForm.Form",
+        "fqn": "CommonForm.Form",
         "showElement": "NoSuchElementXyz",
     })
     err = assert_error(r, "unknown showElement")
@@ -305,7 +304,7 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
       * Native render with the flag on, but the plain opening capture (no showElement)
         reports a documented render-unavailable sentinel (CI's xvfb): skipped.
       * Native render with the buffered image: every capture below MUST succeed. The form
-        is opened, then everything runs on the ACTIVE editor (no formPath), so no capture
+        is opened, then everything runs on the ACTIVE editor (no fqn), so no capture
         reopens it and only the restore can bring it back:
           - showElement=OK (outside every Pages group) renders nothing: same image;
           - showElement=PageExtra differs from the baseline (a no-op switch fails here);
@@ -322,7 +321,7 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
     if mode == "off":
         r = call("get_form_screenshot", {
             "projectName": PROJECT,
-            "formPath": "CommonForm.Form",
+            "fqn": "CommonForm.Form",
             "showElement": "ExtraPageLabel",
         })
         err = assert_error(r, "showElement in Java render mode")
@@ -335,7 +334,7 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
         raise E2ESkip("EDT started without -DnativeFormBufferedLayoutRender=true, so this "
                       "install produces no form image")
 
-    opening = call("get_form_screenshot", {"projectName": PROJECT, "formPath": "CommonForm.Form"})
+    opening = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
     if opening.is_error and any(s in opening.error_text() for s in _RENDER_UNAVAILABLE_SENTINELS):
         # A plain capture is the base contract, not showElement: a virtual display (CI xvfb)
         # renders no image even with the flag on. Every capture after this one must succeed.
@@ -360,15 +359,15 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
-def test_no_formpath_captures_active_or_clean_no_active_sentinel():
-    """Boundary: omit formPath entirely. This is NOT an error condition — it is
+def test_no_fqn_captures_active_or_clean_no_active_sentinel():
+    """Boundary: omit fqn entirely. This is NOT an error condition — it is
     the 'capture the currently active form editor' mode. With nothing form-focused
     (the normal headless-CI state) the tool returns the CLEAN, actionable sentinel
-    'No active form editor page found. Specify formPath ...'. If a form editor
+    'No active form editor page found. Specify fqn ...'. If a form editor
     happens to be active it returns a real PNG blob. Either is a healthy contract;
     a crash or an opaque error is not.
 
-    This documents WHY 'missing formPath' is not in the error matrix: the param is
+    This documents WHY 'missing fqn' is not in the error matrix: the param is
     optional by design, and its absence selects a different valid mode.
     """
     r = call("get_form_screenshot", {})
@@ -376,21 +375,21 @@ def test_no_formpath_captures_active_or_clean_no_active_sentinel():
     if r.is_error:
         err = r.error_text()
         # The active-editor-absent sentinel names the situation AND the fix
-        # (specify formPath) -> genuinely actionable. A render sentinel is also
+        # (specify fqn) -> genuinely actionable. A render sentinel is also
         # acceptable if an editor was active but its image was unavailable.
         actionable = (
             "No active form editor page found" in err
             or any(s in err for s in _RENDER_UNAVAILABLE_SENTINELS)
         )
         assert actionable, (
-            "no-formPath with no active form editor must return the actionable "
-            "'No active form editor page found. Specify formPath ...' sentinel "
+            "no-fqn with no active form editor must return the actionable "
+            "'No active form editor page found. Specify fqn ...' sentinel "
             "(or a render sentinel); got: %r" % (err[:300])
         )
         # Assert the actionable next step is present when it is the no-active case.
         if "No active form editor page found" in err:
-            assert "formPath" in err, (
-                "the no-active sentinel must point at the formPath fix; got: %r"
+            assert "Specify fqn" in err, (
+                "the no-active sentinel must point at the fqn fix; got: %r"
                 % (err[:300])
             )
     else:
@@ -407,22 +406,22 @@ def test_no_formpath_captures_active_or_clean_no_active_sentinel():
 # NEGATIVE MATRIX (each targets a REAL execute()/openAndActivateForm error path)
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="get_form_screenshot", kind="read")
-def test_formpath_without_projectname_errors_actionably():
-    """Conditional-required violation: formPath supplied but projectName omitted.
+def test_fqn_without_projectname_errors_actionably():
+    """Conditional-required violation: fqn supplied but projectName omitted.
     execute() short-circuits before any Display access ->
-    "projectName is required when formPath is specified".
+    "projectName is required when fqn is specified".
 
     This IS an actionable error: it names the missing param (projectName) AND the
-    condition that requires it (formPath) — a self-contained fix instruction.
+    condition that requires it (fqn) — a self-contained fix instruction.
     """
     r = call("get_form_screenshot", {
-        "formPath": "CommonForm.Form",
+        "fqn": "CommonForm.Form",
     })
-    err = assert_error(r, "formPath set but projectName missing")
+    err = assert_error(r, "fqn set but projectName missing")
     assert_error_quality(
         err,
         names=["projectName"],
-        suggests=["formPath"],
+        suggests=["fqn"],
         ctx="conditional-required projectName names the param and the trigger",
     )
     assert_no_diff("an invalid call must not touch the project on disk")
@@ -435,7 +434,7 @@ def test_nonexistent_project_errors_and_names_value():
     bad = "NoSuchProject_ZZZ_e2e"
     r = call("get_form_screenshot", {
         "projectName": bad,
-        "formPath": "CommonForm.Form",
+        "fqn": "CommonForm.Form",
     })
     err = assert_error(r, "non-existent project")
     # "Project not found: <name>. Use list_projects to see available projects."
@@ -451,41 +450,37 @@ def test_nonexistent_project_errors_and_names_value():
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
-def test_resolvable_fqn_but_missing_form_file_errors_clearly():
-    """The FQN resolves to a valid CommonForms path (CommonForm.<X> ->
-    src/CommonForms/<X>/Form.form) but NO such form exists -> distinct
-    "Form file not found: <relativePath> in project <projectName>" path.
-    Discriminates a missing FILE from an unresolvable FQN (next test)."""
+def test_well_formed_fqn_of_a_missing_form_errors_clearly():
+    """The FQN has the common-form shape but NO such form exists in the model ->
+    "Common form '<Name>' not found. Use get_metadata_objects ...". Discriminates a
+    missing form from an FQN that is not a form at all (next tests), and names no file."""
     bad_form = "NoSuchForm_ZZZ_e2e"
     r = call("get_form_screenshot", {
         "projectName": PROJECT,
-        "formPath": "CommonForm." + bad_form,
+        "fqn": "CommonForm." + bad_form,
     })
-    err = assert_error(r, "resolvable FQN but the form file does not exist")
-    # The message embeds the resolved relative path, which contains the bad form
-    # name; assert both the bad name and the path fragment are present so we know
-    # the tool walked the resolve->exists() branch (not a generic resolve fail).
-    # AUDIT: names the resolved path but suggests no discovery tool (e.g.
-    # get_metadata_objects / list of forms). suggests=[] intentionally — fix-card.
+    err = assert_error(r, "well-formed FQN but the form does not exist")
     assert_error_quality(
         err,
-        names=[bad_form, "CommonForms"],
-        suggests=[],
-        ctx="missing form file names the resolved path",
+        names=[bad_form, "not found"],
+        suggests=["get_metadata_objects"],
+        ctx="a missing form names the value and the discovery tool",
     )
+    for fragment in ("src/", "CommonForms/", "Form.form"):
+        assert fragment not in err, "the refusal must not name a file (%r): %r" % (fragment, err[:300])
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
 def test_malformed_fqn_wrong_part_count_errors_actionably():
     """A 3-part FQN is neither the 2-part CommonForm shape nor the 4-part object
-    shape -> resolveFormFilePath returns null -> "Cannot resolve form path: ...
-    Expected format: 'MetadataType.ObjectName.Forms.FormName' or 'CommonForm.FormName'."
+    shape -> "'<fqn>' is not a form FQN. Address a form as 'Type.Object.Form.FormName'
+    ... or 'CommonForm.Name'".
     This error IS actionable: it states the two accepted formats verbatim."""
-    bad_fqn = "Catalog.Catalog.ItemForm"  # missing the 'Forms' segment -> 3 parts
+    bad_fqn = "Catalog.Catalog.ItemForm"  # missing the 'Form' segment -> 3 parts
     r = call("get_form_screenshot", {
         "projectName": PROJECT,
-        "formPath": bad_fqn,
+        "fqn": bad_fqn,
     })
     err = assert_error(r, "malformed FQN (wrong part count)")
     # Names the bad value AND points at the correct shape ('CommonForm.' is part
@@ -502,14 +497,12 @@ def test_malformed_fqn_wrong_part_count_errors_actionably():
 @e2e_test(tool="get_form_screenshot", kind="read")
 def test_wrong_type_token_two_part_fqn_errors_actionably():
     """A 2-part FQN whose type token is NOT CommonForm (here Catalog.Catalog — a
-    real object but the wrong KIND): resolveMetadataDir != 'CommonForms' ->
-    resolveFormFilePath returns null -> the same "Cannot resolve form path"
-    actionable error. Confirms the tool does not silently accept a catalog FQN as
+    real object but the wrong KIND) -> the same "is not a form FQN" actionable error. Confirms the tool does not silently accept a catalog FQN as
     a form."""
     bad_fqn = "Catalog.Catalog"
     r = call("get_form_screenshot", {
         "projectName": PROJECT,
-        "formPath": bad_fqn,
+        "fqn": bad_fqn,
     })
     err = assert_error(r, "wrong type token in 2-part FQN")
     assert_error_quality(
@@ -524,19 +517,17 @@ def test_wrong_type_token_two_part_fqn_errors_actionably():
 @e2e_test(tool="get_form_screenshot", kind="read")
 def test_bad_forms_keyword_four_part_fqn_errors_actionably():
     """A 4-part FQN whose 3rd segment is not an accepted forms keyword ->
-    resolveFormFilePath returns null -> "Cannot resolve form path".
+    "is not a form FQN".
     Exercises the 4-part branch's keyword guard specifically (distinct from the
     part-count and type-token branches above).
 
-    NOTE: the original probe value 'Catalog.Catalog.Form.ItemForm' is no longer a
-    bad keyword — the resolver now shares ONE form-token predicate with the
-    create/modify FQN parsers (FormMemberAddress.isFormToken: Form / Forms +
-    Russian equivalents, case-insensitive), so 'Form' (singular) legitimately
-    resolves to the real fixture ItemForm. Probe with a token NO parser accepts."""
+    The forms keyword is shared with the create/modify FQN parsers
+    (FormMemberAddress.isFormToken: Form / Forms + Russian equivalents,
+    case-insensitive). Probe with a token NO parser accepts."""
     bad_fqn = "Catalog.Catalog.Pages.ItemForm"  # 'Pages' is not a forms keyword
     r = call("get_form_screenshot", {
         "projectName": PROJECT,
-        "formPath": bad_fqn,
+        "fqn": bad_fqn,
     })
     err = assert_error(r, "4-part FQN with wrong 'Forms' keyword")
     assert_error_quality(
@@ -546,3 +537,29 @@ def test_bad_forms_keyword_four_part_fqn_errors_actionably():
         ctx="bad Forms keyword names the value and the accepted formats",
     )
     assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="get_form_screenshot", kind="read")
+def test_the_retired_form_path_is_refused_not_ignored():
+    """Without fqn the call would capture whatever editor is active, so the retired formPath is
+    refused as an unknown argument instead of being ignored."""
+    r = call("get_form_screenshot", {"projectName": PROJECT, "formPath": "CommonForm.Form"})
+    err = assert_error(r, "the retired formPath")
+    assert_error_quality(err, names=["formPath"], suggests=["fqn"],
+                         ctx="the refusal names the retired argument and the parameter to use")
+    assert not _blob(r), "a refused call must carry no image"
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="get_form_screenshot", kind="read")
+def test_russian_tokens_address_the_same_form():
+    """Type tokens are bilingual: the Russian common-form token reaches the same form, so the outcome
+    is the image or a render sentinel - never a resolution failure."""
+    r = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "ОбщаяФорма.Form"})
+    if r.is_error:
+        err = r.error_text()
+        assert any(s in err for s in _RENDER_UNAVAILABLE_SENTINELS), (
+            "a Russian token must resolve the existing form; got: %r" % (err[:300],))
+    else:
+        _png(r, "capture by the Russian common-form token")
+    assert_no_diff("a screenshot read must not touch the project on disk")

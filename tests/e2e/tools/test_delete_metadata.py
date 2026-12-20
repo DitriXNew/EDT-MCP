@@ -30,6 +30,8 @@ import re
 import time
 
 from harness import (
+    module_address,
+    module_file,
     call,
     assert_no_marker_fields,
     assert_ok,
@@ -1588,17 +1590,17 @@ def test_a_bsl_caller_is_previewed_blocks_the_delete_and_is_left_dangling_by_for
     """#1371: EDT's refactoring never rewrites nor reports a BSL caller, so the preview lists it from the
     code index, a plain confirm is blocked, and force reports it as left dangling."""
     callee, user = "E2EDelCallee1371", "E2EDelCaller1371"
-    callee_path = "CommonModules/%s/Module.bsl" % callee
-    caller = "CommonModules/%s/Module.bsl" % user
+    callee_path = module_file("CommonModules/%s/Module.bsl" % callee, "CommonModule." + callee, "Module")
+    caller = module_file("CommonModules/%s/Module.bsl" % user, "CommonModule." + user, "Module")
     for name in (callee, user):
         assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + name}),
                   "create CommonModule." + name)
-    assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": callee_path, "mode": "replace",
+    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(callee_path), "mode": "replace",
                                            "source": "Procedure Ping() Export\nEndProcedure\n\n"
                                                      "Procedure Again() Export\n\t" + callee + ".Ping();\n"
                                                      "EndProcedure\n"}),
               "write the callee, which also calls itself")
-    assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": caller, "mode": "replace",
+    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(caller), "mode": "replace",
                                            "source": "Procedure Use() Export\n\t" + callee + ".Ping();\n"
                                                      "EndProcedure\n"}),
               "write the caller")

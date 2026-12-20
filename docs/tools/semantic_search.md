@@ -2,6 +2,8 @@
 
 Find existing BSL methods by meaning (also project documentation and Gherkin tests). Matches each method's name, signature and doc comment, not its body: use search_in_code for exact text in code. Write the query in an indexed project's code language (named in every result).
 
+Skill: `edt-bsl-code`: load it by name, or resources/read `skill://edt-bsl-code/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

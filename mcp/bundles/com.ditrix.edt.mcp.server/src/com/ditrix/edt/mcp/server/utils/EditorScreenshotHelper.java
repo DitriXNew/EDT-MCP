@@ -14,8 +14,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 import org.eclipse.core.resources.IFile;
-import org.eclipse.core.resources.IProject;
-import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.GC;
@@ -176,43 +174,18 @@ public final class EditorScreenshotHelper
     }
 
     /**
-     * Opens a form file in the editor, activates its WYSIWYG (main) page and returns the opened
-     * editor part. Callers get a direct
-     * handle on the editor that was opened for the requested {@code formPath}, so they can read
-     * the WYSIWYG page from <i>that</i> specific editor instead of the globally active one. This
-     * is the fix for the wrong-form-screenshot defect, where {@code get_form_screenshot} captured the previously
-     * active form because it resolved the page via the global "active form editor page" lookup
-     * ({@code FormEditor.getActiveFormEditorPage()}), which returns whatever editor currently has
-     * workbench focus rather than the one just opened. Must be called on the UI thread.
+     * Opens a form's content file in the editor, activates its WYSIWYG (main) page and returns the
+     * opened editor part. Callers get a direct handle on the editor that was opened for the requested
+     * form, so they can read the WYSIWYG page from <i>that</i> specific editor instead of the globally
+     * active one (the wrong-form-screenshot defect). Must be called on the UI thread.
      *
-     * @param projectName EDT project name
-     * @param formPath FQN path like "Catalog.Products.Forms.ItemForm" or "CommonForm.MyForm"
+     * @param target the form resolved through the model ({@link FormEditorAddress#ok()})
      * @return an {@link OpenFormResult} with the opened editor part on success, or an error
      */
-    public static OpenFormResult openForm(String projectName, String formPath)
+    public static OpenFormResult openForm(FormEditorAddress target)
     {
-        String relativePath = MetadataPathResolver.resolveFormFilePath(formPath);
-        if (relativePath == null)
-        {
-            return OpenFormResult.error(
-                "Cannot resolve form path: " + formPath + ". " + //$NON-NLS-1$ //$NON-NLS-2$
-                "Expected format: 'MetadataType.ObjectName.Forms.FormName' " + //$NON-NLS-1$
-                "or 'CommonForm.FormName'."); //$NON-NLS-1$
-        }
-
-        IProject project = ProjectContext.of(projectName).project();
-        if (project == null || !project.exists())
-        {
-            return OpenFormResult.error(ProjectContext.notFoundMessage(projectName));
-        }
-
-        IFile formFile = project.getFile(new Path(relativePath));
-        if (!formFile.exists())
-        {
-            return OpenFormResult.error(
-                "Form file not found: " + relativePath + " in project " + projectName); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-
+        IFile formFile = target.file();
+        String fqn = target.fqn();
         IWorkbenchPage page = getWorkbenchPage();
         if (page == null)
         {
@@ -230,7 +203,7 @@ public final class EditorScreenshotHelper
         if (editorInput == null)
         {
             return OpenFormResult.error(
-                "Could not resolve the form model for: " + formPath + ". " + //$NON-NLS-1$ //$NON-NLS-2$
+                "Could not resolve the form model for: " + fqn + ". " + //$NON-NLS-1$ //$NON-NLS-2$
                 "The project may still be loading or building its model; " + //$NON-NLS-1$
                 "wait for the project to finish loading and try again."); //$NON-NLS-1$
         }
@@ -251,7 +224,7 @@ public final class EditorScreenshotHelper
             IEditorPart editorPart = IDE.openEditor(page, editorInput, FORM_EDITOR_ID, true);
             if (editorPart == null)
             {
-                return OpenFormResult.error("Could not open form editor for: " + formPath); //$NON-NLS-1$
+                return OpenFormResult.error("Could not open form editor for: " + fqn); //$NON-NLS-1$
             }
 
             // Bring the editor to the top and give it focus so its WYSIWYG page builds and the
@@ -263,7 +236,7 @@ public final class EditorScreenshotHelper
         }
         catch (Exception e)
         {
-            Log.error("Failed to open form editor for: " + formPath, e); //$NON-NLS-1$
+            Log.error("Failed to open form editor for: " + fqn, e); //$NON-NLS-1$
             return OpenFormResult.error("Failed to open form editor: " + e.getMessage()); //$NON-NLS-1$
         }
     }
@@ -701,18 +674,20 @@ public final class EditorScreenshotHelper
     {
         private final Object viewer;
         private final Object representation;
+        private final String fqn;
         private final String error;
 
-        private FormEditorTarget(Object viewer, Object representation, String error)
+        private FormEditorTarget(Object viewer, Object representation, String fqn, String error)
         {
             this.viewer = viewer;
             this.representation = representation;
+            this.fqn = fqn;
             this.error = error;
         }
 
         static FormEditorTarget failed(String error)
         {
-            return new FormEditorTarget(null, null, error);
+            return new FormEditorTarget(null, null, null, error);
         }
 
         /** @return the WYSIWYG viewer, set when {@link #getError()} is {@code null} */
@@ -727,6 +702,12 @@ public final class EditorScreenshotHelper
             return representation;
         }
 
+        /** @return the canonical FQN of the form the editor renders, or {@code null} when it is unknown */
+        public String getFqn()
+        {
+            return fqn;
+        }
+
         /** @return {@code null} when the editor was resolved, otherwise the error message */
         public String getError()
         {
@@ -735,29 +716,24 @@ public final class EditorScreenshotHelper
     }
 
     /**
-     * Resolves the WYSIWYG editor a form tool reads: opens {@code formPath} (closing an editor already
+     * Resolves the WYSIWYG editor a form tool reads: opens the requested form (closing an editor already
      * open on it) and lets the UI settle, or takes the active form editor when no form is requested. For a
      * requested form both identity guards run: the opened editor and the representation's own form model
      * must be that form, so no tool reads another form. Runs on the UI thread.
      *
-     * @param projectName EDT project name (required with {@code formPath})
-     * @param formPath form FQN, or {@code null}/empty for the active form editor
+     * @param requested the form resolved through the model, or {@code null} for the active form editor
      * @param product what the caller returns, named in the wrong-form errors (e.g. "screenshot")
      * @return the viewer and representation, or the error
      * @throws Exception when the active form editor cannot be looked up, or the settle wait is interrupted
      */
-    public static FormEditorTarget resolveFormEditor(String projectName, String formPath, String product)
+    public static FormEditorTarget resolveFormEditor(FormEditorAddress requested, String product)
         throws Exception // NOSONAR propagates checked exceptions across the reflective boundary by design
     {
-        boolean formRequested = formPath != null && !formPath.isEmpty();
+        String fqn = requested == null ? null : requested.fqn();
         Object editorPage;
-        if (formRequested && FormAddress.isNestedForm(MetadataTypeUtils.normalizeFqn(formPath)))
+        if (requested != null)
         {
-            return FormEditorTarget.failed(FormAddress.notSupportedYet("the " + product)); //$NON-NLS-1$
-        }
-        if (formRequested)
-        {
-            OpenFormResult openResult = openForm(projectName, formPath);
+            OpenFormResult openResult = openForm(requested);
             if (!openResult.isSuccess())
             {
                 return FormEditorTarget.failed(openResult.getError());
@@ -777,10 +753,10 @@ public final class EditorScreenshotHelper
                     + "The form may still be loading; try again."); //$NON-NLS-1$
             }
             String actualFqn = getFormEditorFqn(editorPart);
-            if (actualFqn != null && !fqnMatchesFormPath(actualFqn, formPath))
+            if (actualFqn != null && !fqnMatchesFormPath(actualFqn, fqn))
             {
                 return FormEditorTarget.failed("The opened form editor does not match the requested form: " //$NON-NLS-1$
-                    + "requested '" + formPath + "' but the editor is '" + actualFqn + "'. No " + product //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + "requested '" + fqn + "' but the editor is '" + actualFqn + "'. No " + product //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + " was taken, so none of another form is returned; try again once the requested form's " //$NON-NLS-1$
                     + "editor is fully open."); //$NON-NLS-1$
             }
@@ -791,7 +767,7 @@ public final class EditorScreenshotHelper
             if (editorPage == null)
             {
                 return FormEditorTarget.failed("No active form editor page found. " //$NON-NLS-1$
-                    + "Specify formPath to open a form automatically."); //$NON-NLS-1$
+                    + "Specify fqn to open a form automatically."); //$NON-NLS-1$
             }
         }
         Object viewer = ReflectionUtils.getFieldValue(editorPage, WYSIWYG_VIEWER_FIELD);
@@ -804,12 +780,14 @@ public final class EditorScreenshotHelper
         {
             return FormEditorTarget.failed("WYSIWYG representation is not available"); //$NON-NLS-1$
         }
-        String guardError = representationGuardError(representation, formPath, product);
+        String guardError = representationGuardError(representation, fqn, product);
         if (guardError != null)
         {
             return FormEditorTarget.failed(guardError);
         }
-        return new FormEditorTarget(viewer, representation, null);
+        String rendered = fqn != null ? fqn
+            : BmObjectAddress.metadataAddressOf(bmGetFqn(getRepresentationForm(representation)));
+        return new FormEditorTarget(viewer, representation, rendered, null);
     }
 
     /**

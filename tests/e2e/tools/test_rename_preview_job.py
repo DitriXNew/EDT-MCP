@@ -21,6 +21,8 @@ import time
 from contextlib import contextmanager
 
 from harness import (
+    module_address,
+    module_file,
     PENDING_PREFIX,
     PROJECT,
     assert_contains,
@@ -45,7 +47,7 @@ from tools.test_rename_metadata_object import _frontmatter_value
 _TARGET = "E2E803TextHit"
 _RENAMED = "E2E803TextHitRenamed"
 _USER = "E2E803TextHitUser"
-_USER_PATH = "CommonModules/%s/Module.bsl" % _USER
+_USER_PATH = module_file("CommonModules/%s/Module.bsl" % _USER, "CommonModule." + _USER, "Module")
 _COMMENT = "// %s is mentioned here only as text" % _TARGET
 _LITERAL = 'S = "%s";' % _TARGET
 _REFERENCE = "X = %s.Marker();" % _TARGET
@@ -181,9 +183,9 @@ def _seed_modules():
                 "commonModuleKind": "Server",
             }), "create disposable common module " + name)
             settle_or_fail("write the disposable common module")
-            path = "CommonModules/%s/Module.bsl" % name
+            path = module_file("CommonModules/%s/Module.bsl" % name, "CommonModule." + name, "Module")
             assert_ok(call("write_module_source", {
-                "projectName": PROJECT, "modulePath": path, "mode": "replace",
+                "projectName": PROJECT, **module_address(path), "mode": "replace",
                 "overwrite": True, "source": source,
             }), "seed disposable module source " + name)
             poll_disk_contains("src/" + path, "End", timeout=30,
@@ -279,7 +281,7 @@ def test_exclude_disables_text_in_both_walks_and_preserves_comment_and_literal_o
         assert_contains(disk, _COMMENT, "exclude must preserve the comment on disk")
         assert_contains(disk, _LITERAL,
                         "the literal is either not a text point or excluded, so it stays unchanged")
-        source = call("read_module_source", {"projectName": PROJECT, "modulePath": _USER_PATH})
+        source = call("read_module_source", {"projectName": PROJECT, **module_address(_USER_PATH)})
         assert_ok(source, "read the confirmed module from the model")
         assert_contains(source.text, _COMMENT, "model must agree with the disk")
         assert_contains(source.text, _LITERAL, "model must agree with the disk")
@@ -390,9 +392,9 @@ def _seed_busy_modules():
                 "commonModuleKind": "Server",
             }), "create disposable common module " + name)
             settle_or_fail("write the disposable common module")
-            path = "CommonModules/%s/Module.bsl" % name
+            path = module_file("CommonModules/%s/Module.bsl" % name, "CommonModule." + name, "Module")
             assert_ok(call("write_module_source", {
-                "projectName": PROJECT, "modulePath": path, "mode": "replace",
+                "projectName": PROJECT, **module_address(path), "mode": "replace",
                 "overwrite": True, "source": source,
             }), "seed disposable module source " + name)
             poll_disk_contains("src/" + path, "End", timeout=60,

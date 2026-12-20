@@ -9,6 +9,8 @@ import copy
 import xml.etree.ElementTree as ET
 
 from harness import (
+    module_address,
+    module_file,
     clean_call,
     call, assert_ok, assert_error, assert_error_quality, assert_contains,
     assert_no_diff, assert_tree_unchanged, tree_snapshot, read_disk,
@@ -159,7 +161,7 @@ def _seed(*steps):
 
 
 def _write_module(path, source, ctx):
-    return ("write_module_source", {"modulePath": path, "mode": "replace", "source": source, "overwrite": True}, ctx)
+    return ("write_module_source", {**module_address(path), "mode": "replace", "source": source, "overwrite": True}, ctx)
 
 
 def _registered(fqn):
@@ -186,7 +188,7 @@ def test_clone_common_form_copies_the_separate_form_and_module():
     clone_folder = "src/CommonForms/E2ECloneWindowCopy/"
     _seed(("create_metadata", {"fqn": source}, "seed common form"),
           ("create_metadata", {"fqn": source + ".Decoration.CloneLabel"}, "seed form label"),
-          _write_module("CommonForms/E2ECloneWindow/Module.bsl",
+          _write_module(module_file("CommonForms/E2ECloneWindow/Module.bsl", "CommonForm.E2ECloneWindow", "Module"),
                         "&AtClient\nProcedure CloneProbe()\nEndProcedure\n", "seed form module"))
     source_mdo = source_folder + "E2ECloneWindow.mdo"
     before = {path: _read_bytes(path) for path in (source_mdo, source_folder + "Form.form",
@@ -247,7 +249,7 @@ def test_clone_constant_copies_type_and_value_manager_module():
     _seed(("create_metadata", {"fqn": "Constant.E2ECloneConst"}, "seed constant"),
           ("modify_metadata", {"fqn": "Constant.E2ECloneConst", "properties": [
               {"name": "type", "value": {"types": [{"kind": "Number", "precision": 12, "scale": 3}]}}]}, "seed type"),
-          _write_module("Constants/E2ECloneConst/ValueManagerModule.bsl", module, "seed value manager module"))
+          _write_module(module_file("Constants/E2ECloneConst/ValueManagerModule.bsl", "Constant.E2ECloneConst", "ValueManagerModule"), module, "seed value manager module"))
     source = _xml("src/Constants/E2ECloneConst/E2ECloneConst.mdo")
     module_bytes = _read_bytes("src/Constants/E2ECloneConst/ValueManagerModule.bsl")
     preview = _preview(fqn="Constant.E2ECloneConst", newName="E2ECloneConstCopy")
@@ -298,7 +300,8 @@ def test_clone_information_register_reports_recorders_left_on_the_source():
            "seed recorder-subordinate mode"),
           ("modify_metadata", {"fqn": "Document.QueryOrder", "properties": [
               {"name": "registerRecords", "value": ["AccumulationRegister.QueryStock", register]}]}, "seed recorder"),
-          _write_module("InformationRegisters/E2ECloneRegister/RecordSetModule.bsl", module, "seed record set module"))
+          _write_module(module_file("InformationRegisters/E2ECloneRegister/RecordSetModule.bsl", "InformationRegister.E2ECloneRegister", "RecordSetModule"),
+                        module, "seed record set module"))
     source = _xml("src/InformationRegisters/E2ECloneRegister/E2ECloneRegister.mdo")
     recorder = _hash_file("src/Documents/QueryOrder/QueryOrder.mdo")
     preview = _preview(fqn=register, newName="E2ECloneRegisterCopy")
@@ -367,7 +370,7 @@ def test_clone_common_module_reports_bare_name_calls_and_refuses_a_global_module
     _seed(("create_metadata", {"fqn": "CommonModule.E2ECloneModule"}, "seed module"),
           ("modify_metadata", {"fqn": "CommonModule.E2ECloneModule", "properties": [{"name": "server", "value": True}]},
            "seed server flag"),
-          _write_module("CommonModules/E2ECloneModule/Module.bsl", code, "seed module text"))
+          _write_module(module_file("CommonModules/E2ECloneModule/Module.bsl", "CommonModule.E2ECloneModule", "Module"), code, "seed module text"))
     source_path = "src/CommonModules/E2ECloneModule/Module.bsl"
     module_bytes = _read_bytes(source_path)
     preview = _preview(fqn="CommonModule.E2ECloneModule", newName="E2ECloneModuleCopy")
@@ -423,12 +426,14 @@ def test_clone_role_copies_its_rights_model_rls_and_templates():
 @e2e_test(tool="clone_metadata_object", kind="write-metadata")
 def test_clone_preserves_named_forms_modules_templates_types_and_predefined():
     code = "Procedure CloneProbe() Export\n    Value = Catalogs.Catalog.EmptyRef();\nEndProcedure\n"
-    modules = ["Catalogs/Catalog/ObjectModule.bsl", "Catalogs/Catalog/ManagerModule.bsl",
-               "Catalogs/Catalog/Forms/ItemForm/Module.bsl"]
+    modules = [module_file("Catalogs/Catalog/ObjectModule.bsl", "Catalog.Catalog", "ObjectModule"),
+               module_file("Catalogs/Catalog/ManagerModule.bsl", "Catalog.Catalog", "ManagerModule"),
+               module_file("Catalogs/Catalog/Forms/ItemForm/Module.bsl", "Catalog.Catalog.Form.ItemForm", "Module")]
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Catalog.Catalog.Command.CloneCommand"}), "seed own command")
-    modules.append("Catalogs/Catalog/Commands/CloneCommand/CommandModule.bsl")
+    modules.append(module_file("Catalogs/Catalog/Commands/CloneCommand/CommandModule.bsl",
+                               "Catalog.Catalog.Command.CloneCommand", "CommandModule"))
     for module in modules:
-        assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": module,
+        assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(module),
                   "mode": "replace", "source": code, "overwrite": True}), "seed owned module")
     for name, kind, target in (("SelfRef", "CatalogRef", "Catalog"), ("ExternalRef", "CatalogRef", "E2ECloneExternal")):
         if target != "Catalog":
@@ -596,13 +601,13 @@ def test_clone_source_drift_and_name_collision_write_nothing():
 
 @e2e_test(tool="clone_metadata_object", kind="write-metadata")
 def test_clone_source_module_drift_refuses_before_copy():
-    path = "Catalogs/Catalog/ObjectModule.bsl"
+    path = module_file("Catalogs/Catalog/ObjectModule.bsl", "Catalog.Catalog", "ObjectModule")
     source = "Procedure Probe() Export\nEndProcedure\n"
-    assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": path,
+    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
               "mode": "replace", "source": source, "overwrite": True}), "seed source module")
     wait_for_project_ready()
     preview = _preview(fqn="Catalog.Catalog", newName="E2EFileDriftClone")
-    assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": path,
+    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
               "mode": "replace", "source": source + "// source changed\n", "overwrite": True}), "change source bytes")
     before = tree_snapshot()
     message = assert_error(_clone(fqn="Catalog.Catalog", newName="E2EFileDriftClone", confirm=True,
@@ -1111,7 +1116,7 @@ def test_clone_dcs_template_and_report_schema():
 @e2e_test(tool="clone_metadata_object", kind="write-metadata")
 def test_clone_common_command_copies_module_and_warns_about_forms():
     source = "CommonCommand.E2ECmdSource"
-    module = "CommonCommands/E2ECmdSource/CommandModule.bsl"
+    module = module_file("CommonCommands/E2ECmdSource/CommandModule.bsl", "CommonCommand.E2ECmdSource", "CommandModule")
     body = ("&AtClient\nProcedure CommandProcessing(CommandParameter, CommandExecuteParameters)\n"
             "\tText = \"CommonCommand.E2ECmdSource\";\nEndProcedure\n")
     _seed(("create_metadata", {"fqn": source}, "seed common command"),
@@ -1283,7 +1288,8 @@ def test_clone_common_command_into_the_extension_keeps_module_group_and_paramete
     source command: the "appears next to the source" warning of a same-project clone applies and says so."""
     def body():
         source = "CommonCommand.E2ECrossCmdOk"
-        module = "CommonCommands/E2ECrossCmdOk/CommandModule.bsl"
+        module = module_file("CommonCommands/E2ECrossCmdOk/CommandModule.bsl", "CommonCommand.E2ECrossCmdOk",
+                             "CommandModule")
         text = ("&AtClient\nProcedure CommandProcessing(CommandParameter, CommandExecuteParameters)\n"
                 "\tText = \"E2ECrossCmdOk\";\nEndProcedure\n")
         _seed(("create_metadata", {"fqn": "CommandGroup.E2ECrossGroupOk"}, "seed command group"),
@@ -1396,3 +1402,79 @@ def test_clone_functional_option_into_the_extension_keeps_location_and_content()
         assert _ext_state() == extension_after, "the refusal writes nothing into the extension"
         _assert_source_unchanged(source_before, "a refused clone inside the extension must not touch the base")
     _restoring_extension("a cross-project option clone", body)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# #1395: a form attribute of type SpreadsheetDocument keeps its content in ExtInfo/SpreadsheetData.mxlx, addressed
+# by a proxy that EDT's copier left pointing at the SOURCE form. The clone must name and own its copy.
+# ──────────────────────────────────────────────────────────────────────────────
+_SHEET_REPORT = "\u041e\u0442\u0447\u0435\u04421395"                            # Otchet1395
+_SHEET_FORM = "\u0424\u043e\u0440\u043c\u0430\u041e\u0442\u0447\u0435\u0442\u0430"   # FormaOtcheta
+_SHEET_ATTRIBUTE = "\u0420\u0435\u0437\u0443\u043b\u044c\u0442\u0430\u0442"        # Rezultat
+
+
+def _sheet_path(report):
+    return "src/Reports/%s/Forms/%s/Attributes/%s/ExtInfo/SpreadsheetData.mxlx" % (
+        report, _SHEET_FORM, _SHEET_ATTRIBUTE)
+
+
+def _sheet_attribute(report):
+    return "Report.%s.Form.%s.Attribute.%s" % (report, _SHEET_FORM, _SHEET_ATTRIBUTE)
+
+
+def _sheet_text(project, report):
+    result = call("template_content", {"method": "read", "projectName": project, "fqn": _sheet_attribute(report)})
+    assert_ok(result, "read the spreadsheet attribute of " + report + " in " + project)
+    return [cell.get("text") for cell in result.structured["template"]["cells"]]
+
+
+def _write_sheet(text):
+    result = call("template_content", {"method": "modify", "projectName": PROJECT, "fqn": _sheet_attribute(
+        _SHEET_REPORT), "template": {"cells": [{"row": 0, "col": 0, "text": text}]}})
+    assert_ok(result, "write the source spreadsheet attribute")
+
+
+def _seed_sheet_report():
+    attribute = _sheet_attribute(_SHEET_REPORT)
+    _seed(("create_metadata", {"fqn": "Report." + _SHEET_REPORT}, "seed the report"),
+          ("create_metadata", {"fqn": "Report.%s.Form.%s" % (_SHEET_REPORT, _SHEET_FORM)}, "seed its form"),
+          ("create_metadata", {"fqn": attribute}, "seed the form attribute"),
+          ("modify_metadata", {"fqn": attribute, "properties": [
+              {"name": "valueType", "value": {"types": [{"kind": "SpreadsheetDocument"}]}}]},
+           "make the attribute a SpreadsheetDocument"))
+    _write_sheet("source-1395")
+    wait_for_project_ready()
+    assert _read_bytes(_sheet_path(_SHEET_REPORT)), "the seed wrote the attribute's spreadsheet content"
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_report_with_a_spreadsheet_form_attribute_owns_its_content():
+    """Inside one project and into the extension, a report whose form holds a SpreadsheetDocument attribute clones
+    and verifies; the copy's content file is byte-equal, and a later change of the SOURCE content does not reach the
+    clone (the copy no longer addresses the source's content)."""
+    def body():
+        _seed_sheet_report()
+        settle_or_fail("the spreadsheet attribute clone")
+        source_bytes = _read_bytes(_sheet_path(_SHEET_REPORT))
+        local = _SHEET_REPORT + "\u041a\u043e\u043f\u0438\u044f"                  # Kopiya
+        data = _apply(_preview(fqn="Report." + _SHEET_REPORT, newName=local), fqn="Report." + _SHEET_REPORT,
+                      newName=local)
+        assert data["fqn"] == "Report." + local, data
+        assert _read_bytes(_sheet_path(local)) == source_bytes, "the content is copied byte for byte"
+
+        settle_or_fail("the cross-project spreadsheet attribute clone")
+        remote = "tests_" + _SHEET_REPORT
+        preview = _settled_cross_preview(PROJECT, fqn="Report." + _SHEET_REPORT, newName=remote,
+                                         targetProjectName=TESTS_PROJECT)
+        data = _cross_apply(PROJECT, preview, TESTS_PROJECT, fqn="Report." + _SHEET_REPORT, newName=remote,
+                            targetProjectName=TESTS_PROJECT)
+        assert data["fqn"] == "Report." + remote, data
+        assert _ext_bytes(_sheet_path(remote)) == source_bytes, "the content is copied byte for byte"
+
+        _write_sheet("changed-after-clone")
+        wait_for_project_ready()
+        assert _sheet_text(PROJECT, _SHEET_REPORT) == ["changed-after-clone"]
+        assert _sheet_text(PROJECT, local) == ["source-1395"], "the local clone reads its own content"
+        assert _sheet_text(TESTS_PROJECT, remote) == ["source-1395"], "the extension clone reads its own content"
+        assert _read_bytes(_sheet_path(local)) == source_bytes
+    _restoring_extension("a clone of a report with a spreadsheet form attribute", body)

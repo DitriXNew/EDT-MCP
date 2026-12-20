@@ -11,6 +11,7 @@ import static com.ditrix.edt.mcp.server.tools.metadata.write.CreationModel.BmCon
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import org.eclipse.emf.ecore.EClass;
@@ -92,11 +93,10 @@ public final class CreateExternalRoot
             return () -> clash;
         }
 
-        final String synonymLanguage;
+        final Map<String, String> synonyms;
         try
         {
-            synonymLanguage = ctx.scope.resolveSynonymLanguage(props.synonym, props.language,
-                "the synonym"); //$NON-NLS-1$
+            synonyms = props.synonyms.resolve(ctx.scope::resolveSynonymLanguage);
         }
         catch (IllegalArgumentException e)
         {
@@ -109,11 +109,11 @@ public final class CreateExternalRoot
             return () -> bm.error;
         }
         return planExternalRoot(ctx, projectName, normFqn, expectedNotExists, normReport,
-            new NewRoot(eClass, name, props, synonymLanguage), bm);
+            new NewRoot(eClass, name, props, synonyms), bm);
     }
 
-    /** The root to attach: its type, its name, its scalar properties and the synonym's language. */
-    private record NewRoot(EClass eClass, String name, Props props, String synonymLanguage)
+    /** The root to attach: its type, its name, its scalar properties and its synonyms by language. */
+    private record NewRoot(EClass eClass, String name, Props props, Map<String, String> synonyms)
     {
     }
 
@@ -123,13 +123,14 @@ public final class CreateExternalRoot
         final EClass eClass = root.eClass();
         final String name = root.name();
         final Props props = root.props();
-        final String synonymLanguage = root.synonymLanguage();
+        final Map<String, String> synonyms = root.synonyms();
         final IModelObjectFactory factory = bm.factory;
         final IV8Project v8Project = bm.v8Project;
         final String rootFqn = eClass.getName() + "." + name; //$NON-NLS-1$
-        List<String> preparedMissing = HostKind.current() == HostKind.HEADLESS && synonymLanguage != null
-            ? ctx.scope.localesMissing(Collections.singletonList(synonymLanguage)) : null;
-        boolean preparedUnused = HostKind.current() == HostKind.HEADLESS && ctx.scope.isDeclaredButUnused(synonymLanguage);
+        List<String> preparedMissing = HostKind.current() == HostKind.HEADLESS
+            ? CreationSynonyms.localesMissing(synonyms, ctx.scope::localesMissing) : null;
+        boolean preparedUnused = HostKind.current() == HostKind.HEADLESS
+            && CreationSynonyms.localeUnused(synonyms, ctx.scope::isDeclaredButUnused);
         return () -> {
             try
             {
@@ -144,19 +145,11 @@ public final class CreateExternalRoot
             }
 
             boolean persisted = BmTransactions.forceExportToDisk(ctx.project, Collections.singletonList(rootFqn));
-            List<String> localesMissing;
-            if (synonymLanguage == null)
-            {
-                localesMissing = null;
-            }
-            else
-            {
-                localesMissing = HostKind.current() == HostKind.HEADLESS ? preparedMissing
-                    : ctx.scope.localesMissing(Collections.singletonList(synonymLanguage));
-            }
-            return session.created(new SuccessInfo(rootFqn, eClass, name, persisted, props, synonymLanguage,
+            List<String> localesMissing = HostKind.current() == HostKind.HEADLESS ? preparedMissing
+                : CreationSynonyms.localesMissing(synonyms, ctx.scope::localesMissing);
+            return session.created(new SuccessInfo(rootFqn, eClass, name, persisted, props, synonyms,
                 localesMissing, HostKind.current() == HostKind.HEADLESS ? preparedUnused
-                    : ctx.scope.isDeclaredButUnused(synonymLanguage), null, normReport));
+                    : CreationSynonyms.localeUnused(synonyms, ctx.scope::isDeclaredButUnused), null, normReport));
         };
     }
 
@@ -178,7 +171,7 @@ public final class CreateExternalRoot
             throw new IllegalStateException("the EDT factory cannot create a '" + eClass.getName() //$NON-NLS-1$
                 + "' object"); //$NON-NLS-1$
         }
-        CreationFeatures.applyScalarProps(root, newRoot.props(), newRoot.synonymLanguage());
+        CreationFeatures.applyScalarProps(root, newRoot.props(), newRoot.synonyms());
         tx.attachTopObject((IBmObject)root, rootFqn);
         factory.fillDefaultReferences(root);
         return null;

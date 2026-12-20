@@ -25,6 +25,7 @@ import com._1c.g5.v8.dt.mcore.UndefinedValue;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper;
+import com.ditrix.edt.mcp.server.utils.FormEditorAddress;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe.NativeRenderMode;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
@@ -35,6 +36,8 @@ import com.ditrix.edt.mcp.server.utils.ReflectionUtils;
  */
 public class FormLayoutSnapshotService
 {
+    /** What this service returns, named in the wrong-form errors. */
+    public static final String PRODUCT = "layout snapshot"; //$NON-NLS-1$
     private static final String BOUNDS = "bounds"; //$NON-NLS-1$
     private static final String CHILDREN = "children"; //$NON-NLS-1$
 
@@ -87,7 +90,7 @@ public class FormLayoutSnapshotService
      * in the snapshot. No page is switched: the Java layout lays out every page of a Pages group, so a
      * non-default page is already in the snapshot.
      */
-    public String captureLayoutSnapshot(String projectName, String formPath, boolean refresh, String mode,
+    public String captureLayoutSnapshot(String projectName, FormEditorAddress requested, boolean refresh, String mode,
         String showElement)
     {
         reflectiveFailures.clear();
@@ -100,7 +103,7 @@ public class FormLayoutSnapshotService
             // Opens the requested form (or takes the active editor) and runs both identity guards: the
             // layout is produced from the representation's own form model.
             EditorScreenshotHelper.FormEditorTarget editor =
-                EditorScreenshotHelper.resolveFormEditor(projectName, formPath, "layout snapshot"); //$NON-NLS-1$
+                EditorScreenshotHelper.resolveFormEditor(requested, PRODUCT);
             if (editor.getError() != null)
             {
                 return errorYaml(editor.getError());
@@ -168,7 +171,7 @@ public class FormLayoutSnapshotService
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("success", true); //$NON-NLS-1$
             result.put("projectName", projectName); //$NON-NLS-1$
-            result.put("formPath", formPath); //$NON-NLS-1$
+            result.put(McpKeys.FQN, editor.getFqn());
             result.put("mode", mode); //$NON-NLS-1$
             result.put("formSize", formSize); //$NON-NLS-1$
             result.put("elementCount", elementCount); //$NON-NLS-1$

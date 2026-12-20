@@ -13,6 +13,9 @@ credentials and local processes. The proxy also holds credentials for several
 EDT instances. Build jobs produce executable plugins and update sites.
 
 - A user who enables a tool delegates its capabilities to every admitted client.
+  Stateless HTTP requests must pass listener admission and match their version, method
+  and required name headers before dispatch. A supplied session ID grants no access.
+  Only the individual POST response owns its cancellation and subscription state.
   Sessions identify connections. They do not isolate projects or grant separate
   permissions. All clients share the history and the enabled tool surface.
 - Treat browser pages, caller input, repository configuration, imported files,
@@ -28,7 +31,11 @@ EDT instances. Build jobs produce executable plugins and update sites.
 | Boundary | What to verify in a changed path |
 |---|---|
 | HTTP to plugin and proxy | Check the actual listener, Host including port, browser Origin, authentication and method before allocating sessions, streaming or mutating state. Include health, plaintext and shutdown. An unset token on a remote listener must fail closed. HTTP has no confidentiality. |
-| Proxy to EDT | Check endpoint proof before releasing a configured credential, including reconnect and cleanup. Keep credentials, capabilities and routing scoped to the destination. A public health response carries no authority. Verify the selected workspace before a write. Never replay a possibly delivered operation. |
+| Proxy to EDT | Check endpoint proof before releasing a configured credential, including reconnect and cleanup. Keep credentials, capabilities and routing scoped to the destination. A public health response carries no authority. Verify the selected workspace before a write. Never replay a possibly delivered operation.
+  On stateless POSTs the proxy selects one EDT from the body and optional workspace
+  header. Only the plugin compares mirrored headers. No client session or bearer
+  token crosses that boundary. The workspace probe and POST are separate requests,
+  subject to the same port handover risk as endpoint proof. |
 | Stdio and in-process bridge | Protect registry ownership and links, attach to the intended host and keep connection state separate. The bridge bypasses HTTP. Check enabled tools, host availability and consent at the operation boundary. |
 | Tool to user operation | Trace the effect through aliases, batches, launch, dialogs, background jobs and direct Workmate calls. Check refusal before the first side effect. Scope Git approval to the subcommand. A preview must describe the actual target without logging code or credentials. |
 | Workspace to filesystem | Resolve project identity, allowed roots and physical containment, including linked resources, missing destinations and existing ancestors. Accept module addresses only as paths relative to the project's source folder, judged by spelling before any lookup; refuse network and device paths by name before anything connects. Protect internal Git and workspace state. Preserve source bytes on failure. |

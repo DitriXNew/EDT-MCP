@@ -134,8 +134,7 @@ public final class CreationProperties
         switch (name.toLowerCase(Locale.ROOT))
         {
             case KEY_SYNONYM:
-                out.synonym = normReport.apply(KEY_SYNONYM, value);
-                out.language = CreateMetadataService.asString(prop.get(KEY_LANGUAGE));
+                out.synonyms.add(normReport.apply(KEY_SYNONYM, value), CreateMetadataService.asString(prop.get(KEY_LANGUAGE)));
                 break;
             case COMMENT:
                 out.comment = normReport.apply(COMMENT, value);

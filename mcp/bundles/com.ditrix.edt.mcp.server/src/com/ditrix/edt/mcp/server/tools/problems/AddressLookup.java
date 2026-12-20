@@ -33,6 +33,19 @@ final class AddressLookup
     // objectFqns - the EXACT address filter
     // ============================================================================================
 
+    /** What a resolved address scopes a scan to. */
+    enum Scoping
+    {
+        /**
+         * The address, its descendants and the node EDT reports a member's problems on
+         * ({@link ProjectAddressLookup#markerOwnerFqn}, the owning form): a problem marker names that node, never
+         * the member, so the problems tools scoped by the member alone would answer a false all-clear.
+         */
+        MARKER_OWNER,
+        /** The address and its descendants only: a search hit names the file's own owner. */
+        EXACT
+    }
+
     /**
      * The per-request outcome of resolving every {@code objectFqns} entry: the entries that
      * resolved (and therefore scope the marker scan), the ones that resolve to nothing, and the
@@ -170,6 +183,21 @@ final class AddressLookup
     static AddressResolution resolveAddresses(List<String> objectFqns, List<IProject> scope,
         IBmModelManager bmModelManager)
     {
+        return resolveAddresses(objectFqns, scope, bmModelManager, Scoping.MARKER_OWNER);
+    }
+
+    /**
+     * {@link #resolveAddresses(List, List, IBmModelManager)} with the given scoping.
+     *
+     * @param objectFqns the requested addresses, in request order
+     * @param scope the projects to resolve in
+     * @param bmModelManager the BM model manager, may be {@code null}
+     * @param scoping what a resolved address scopes the scan to
+     * @return the resolution (never {@code null})
+     */
+    static AddressResolution resolveAddresses(List<String> objectFqns, List<IProject> scope,
+        IBmModelManager bmModelManager, Scoping scoping)
+    {
         AddressResolution resolution = new AddressResolution();
 
         List<String> candidates = new ArrayList<>();
@@ -199,7 +227,8 @@ final class AddressLookup
                     metadataScope = MetadataScope.of(project, rootResult.configuration());
                 }
             }
-            ProjectResolution decided = ProblemProjects.projectDecision(project, bmModel, metadataScope, resolvable);
+            ProjectResolution decided = ProblemProjects.projectDecision(project, bmModel, metadataScope, resolvable,
+                scoping);
             if (decided != null)
             {
                 perProject.add(decided);

@@ -135,6 +135,28 @@ public final class ProjectRouter
         return routeUnscoped();
     }
 
+    RouteResult stateless(JsonObject request, String workspace)
+    {
+        if (McpWire.METHOD_TOOLS_CALL.equals(Json.str(request, McpWire.KEY_METHOD)))
+        {
+            String error = WorkspaceRouting.argumentError(request);
+            String selector = WorkspaceRouting.workspace(WorkspaceRouting.arguments(request));
+            if (error != null || selector != null && workspace != null && !workspace.equals(selector))
+            {
+                return RouteResult.error("Use a single matching workspace id in Edt-Workspace and arguments.workspace.");
+            }
+            if (selector != null) { workspace = selector; }
+            String project = extractProjectArg(request);
+            if (project != null) { return routeScoped(project, workspace); }
+        }
+        if (workspace != null) { return routeScoped(null, workspace); }
+        var views = registry.backendViews();
+        if (views.size() == 1) { return RouteResult.selected(views.get(0)); }
+        return RouteResult.error("Expected one EDT. Select Edt-Workspace from "
+            + views.stream().map(v -> Backend.label(v.backend().getPort()) + " workspace=" + v.workspace()
+                + " projects=" + v.projects()).toList() + ".");
+    }
+
     /**
      * Routes a project-scoped call, rescanning ONCE on a miss (the hot-plug path) - unless the proxy stops.
      */
@@ -266,7 +288,7 @@ public final class ProjectRouter
                 "Name the workspace with its id " + WorkspaceRouting.WHERE_TO_COPY //$NON-NLS-1$
                 + " to select the EDT yourself." + (waitingMayHelp ? " " + WAIT_FOR_EDT : "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
-        return RouteResult.backend(candidates.get(0).backend());
+        return RouteResult.selected(candidates.get(0));
     }
 
     /**
@@ -355,6 +377,7 @@ public final class ProjectRouter
         public final Backend backend;
 
         /** The text of an {@link #error(String)} decision; {@code null} otherwise. */
+        final String workspace;
         private final String errorText;
 
         /** Why routing kept the request from every EDT, for a {@link #refused} decision; {@code null} otherwise. */
@@ -370,6 +393,18 @@ public final class ProjectRouter
         private RouteResult(Kind kind, Backend backend, String errorText, String why, boolean retryMayHelp,
             String advice)
         {
+            this(kind, backend, errorText, why, retryMayHelp, advice, null);
+        }
+
+        private static RouteResult selected(BackendRegistry.BackendView view)
+        {
+            return new RouteResult(Kind.BACKEND, view.backend(), null, null, false, null, view.workspace());
+        }
+
+        private RouteResult(Kind kind, Backend backend, String errorText, String why, boolean retryMayHelp,
+            String advice, String workspace)
+        {
+            this.workspace = workspace;
             this.kind = kind;
             this.backend = backend;
             this.errorText = errorText;

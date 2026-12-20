@@ -155,7 +155,7 @@ def test_cell_borders_and_colours_land_in_mxlx_on_disk():
         "the platform web colour must be written by name in %s: %r" % (mxlx, doc[:1500])
 
     wait_for_project_ready()
-    shot = call("get_template_screenshot", {"projectName": PROJECT, "templatePath": fqn})
+    shot = call("get_template_screenshot", {"projectName": PROJECT, "fqn": fqn})
     assert not shot.is_error, "the bordered template must render; got: %r" % (shot.error_text()[:300],)
     assert _png_ok(shot), "the render must return a PNG; got: %r" % (str(shot.raw)[:300],)
 

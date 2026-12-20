@@ -2,6 +2,8 @@
 
 Poll any background job by the jobId its owning tool returned: state, progress journal and terminal result. Parameters and examples: get_tool_guide('get_job_status').
 
+Skill: `edt-long-operations`: load it by name, or resources/read `skill://edt-long-operations/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
@@ -40,9 +42,9 @@ the same id while the state is `running`.
 ## Unknown and expired jobs
 
 The registry is bounded and may evict old completed jobs. An unknown or expired
-id is an error naming that id. Start a new job with the tool that originally
-created it and poll the new id; do not reconstruct an id from the original call
-arguments.
+id is an error naming that id; that run's outcome is unknown. For a tool that
+writes, check the project's state before starting it again; do not reconstruct
+an id from the original call arguments.
 
 ## Cancellation
 

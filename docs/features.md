@@ -17,7 +17,7 @@
 
 ## Features
 
-- 🔧 **MCP Protocol 2025-11-25** - Streamable HTTP with SSE and bundled stdio transport
+- 🔧 **MCP Protocol 2026-07-28** - Discovery and Skills over Streamable HTTP, the Multi-EDT proxy and stdio, with legacy handshake support
 - 📊 **Project Information** - List workspace projects and configuration properties
 - 🔴 **Error Reporting** - Get errors, warnings, problem summaries with filters
 - 📝 **Check Descriptions** - Get check documentation from markdown files

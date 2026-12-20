@@ -92,6 +92,13 @@ final class FormMemberProps
         switch (pName.toLowerCase(Locale.ROOT))
         {
             case TITLE:
+                if (titleVal != null)
+                {
+                    // Only one title reaches the form writers; a second one was silently dropped (issue #1401).
+                    return ToolResult.error("A form element takes one 'title' at creation. Create it with one, " //$NON-NLS-1$
+                        + "then add the other languages with modify_metadata on the new element. Nothing was " //$NON-NLS-1$
+                        + "created.").toJson(); //$NON-NLS-1$
+                }
                 this.titleVal = normReport.apply(TITLE, CreateMetadataService.asString(prop.get(CreateMetadataService.KEY_VALUE)));
                 this.titleLang = CreateMetadataService.asString(prop.get(CreateMetadataService.KEY_LANGUAGE));
                 break;

@@ -150,12 +150,35 @@ public class CloneCallEvidenceTest
         {
             CloneCallEvidence evidence = new CloneCallEvidence(value -> { throw new IllegalStateException("capture"); },
                 0, new CountDownLatch(1));
-            assertThrows(IllegalStateException.class, () -> evidence.write(() -> {
+            IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> evidence.write(() -> {
                 plan(evidence, set);
                 return set ? SET : OBJECT;
             }));
+            assertTrue(thrown.getMessage(), thrown.getMessage().startsWith("The clone committed, but its result "
+                + "could not be recorded"));
             committed(json(evidence.result(ToolResult.error("capture").toJson())), set, true);
         }
+    }
+
+    /** An owned-template set answers without model hashes; its inventory names the templates from its objects. */
+    @Test
+    public void aTemplateSetIsPublishedWithItsObjectsAsTheFqns()
+    {
+        String template = "Catalog.Catalog.Template.T";
+        String templates = "{\"success\":true,\"action\":\"cloned\",\"objects\":[{\"sourceFqn\":\"" + template
+            + "\",\"fqn\":\"" + template + "\",\"renamed\":false}],\"resources\":[{\"file\":\"Catalog.mdo\"}],"
+            + "\"templateOwners\":[\"Catalog.Catalog\"],\"persisted\":false}";
+        CloneCallEvidence evidence = new CloneCallEvidence();
+        assertEquals(templates, evidence.write(() -> {
+            evidence.enterTransaction();
+            evidence.plan(List.of(template));
+            return templates;
+        }));
+        JsonObject failed = json(evidence.result(ToolResult.error("verification").toJson()));
+        assertTrue(failed.get("mutationCommitted").getAsBoolean());
+        assertEquals(List.of(template), failed.getAsJsonArray("fqns").asList().stream()
+            .map(e -> e.getAsString()).toList());
+        assertEquals(json(templates).get("resources"), failed.get("resources"));
     }
 
     @Test

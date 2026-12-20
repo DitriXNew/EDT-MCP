@@ -16,7 +16,8 @@ WHAT IS COVERED
 3. resources/read of a bad uri (wrong scheme / unknown tool) -> a JSON-RPC error, not a
    partial result.
 4. The error-path guide hint: a real tool called with a MISSING required arg returns an
-   error whose human-readable TEXT now points the caller to get_tool_guide(...).
+   error whose human-readable TEXT now points the caller to get_tool_guide(...), then to
+   the skill:// files of the skills that cover the tool.
 
 resources/list and resources/read are NOT tools/call, so they go through the raw
 JSON-RPC channel via harness._post(method, params), not call(tool, args).
@@ -101,7 +102,7 @@ def test_error_text_points_to_get_tool_guide():
     Mutation thinking: if the hint were dropped (or appended to the wrong channel),
     the get_tool_guide token would be absent from the error text and this would FAIL.
     """
-    r = call(KNOWN_TOOL, {"modulePath": "CommonModules/Error/Module.bsl"})
+    r = call(KNOWN_TOOL, {"fqn": "CommonModule.Error"})
     # It must be a tool-level error (missing required projectName).
     assert_error(r, "missing required projectName must be an error")
     # The hint lands on the human-readable text channel, naming the tool to call.
@@ -109,4 +110,7 @@ def test_error_text_points_to_get_tool_guide():
                     "error text must point the caller to get_tool_guide")
     assert_contains(r.text, KNOWN_TOOL,
                     "the guide hint must name the failing tool")
+    # The skills that list the tool follow the guide hint, in listing order.
+    assert_contains(r.text, " Skills: skill://edt-bsl-code/SKILL.md, skill://edt-module-address/SKILL.md.",
+                    "the error text must name the skills that cover the tool")
     assert_no_diff("an invalid call must not touch the project on disk")

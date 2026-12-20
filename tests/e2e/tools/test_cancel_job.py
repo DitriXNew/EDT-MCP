@@ -32,7 +32,7 @@ def test_cancel_job_unknown_id_is_actionable_without_confirm():
     assert_error_quality(
         error,
         names=["jobId", unknown],
-        suggests=["tool that originally created it", "new jobId", "cancel_job"],
+        suggests=["may have changed the project", "tool that originally created it", "new jobId", "cancel_job"],
     )
     assert_no_diff()
 

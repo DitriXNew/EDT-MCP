@@ -88,7 +88,7 @@ public class StepTool implements IMcpTool
             .stringProperty("threadName", "Name of the suspended thread") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.APPLICATION_ID, "Application id of the debug session") //$NON-NLS-1$
             .booleanProperty("serverTarget", "True if stepping a 1C debug-server target") //$NON-NLS-1$ //$NON-NLS-2$
-            .objectArrayProperty("frames", "Stack frames: frameIndex, frameRef, name, line, modulePath, project") //$NON-NLS-1$ //$NON-NLS-2$
+            .objectArrayProperty("frames", "Stack frames: frameIndex, frameRef, name, line, project, fqn, moduleType") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("topFrameRef", "Stable ref of the top stack frame") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
