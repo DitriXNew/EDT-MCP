@@ -12,6 +12,21 @@ from harness import (
 )
 
 
+def _frontmatter(text):
+    """The frontmatter subset the bundled skills use: `key: value` lines and one level of `  key: value` maps."""
+    fields, nested = {}, None
+    for line in text[4:text.index("\n---\n")].split("\n"):
+        if line.startswith("  ") and nested is not None:
+            key, value = line[2:].split(": ", 1)
+            nested[key] = value
+        elif line.endswith(":"):
+            nested = fields[line[:-1]] = {}
+        else:
+            key, value = line.split(": ", 1)
+            fields[key], nested = value, None
+    return fields
+
+
 @e2e_test(tool="_modern_http", kind="read")
 def test_discover_and_load_skills_without_opt_in():
     discovery = modern_rpc("server/discover")
@@ -21,9 +36,10 @@ def test_discover_and_load_skills_without_opt_in():
     assert "skill://" in discovery["instructions"]
     skills = modern_rpc("skills/list")["skills"]
     resources = {r["uri"] for r in modern_rpc("resources/list")["resources"]}
-    assert len(skills) == 5
+    assert len(skills) == 6
     assert {s["frontmatter"]["name"] for s in skills} == {
-        "edt-bsl-code", "edt-long-operations", "edt-run-and-debug", "edt-metadata-changes", "edt-work-through-tools"}
+        "edt-bsl-code", "edt-long-operations", "edt-run-and-debug", "edt-metadata-changes", "edt-work-through-tools",
+        "edt-module-address"}
     for skill in skills:
         uri = skill["uri"]
         assert uri == "skill://%s/SKILL.md" % skill["frontmatter"]["name"]
@@ -33,6 +49,8 @@ def test_discover_and_load_skills_without_opt_in():
         assert file["uri"] == uri
         data = file["text"].encode()
         assert data.startswith(b"---\nname: ")
+        assert skill["frontmatter"] == _frontmatter(file["text"])
+        assert skill["frontmatter"]["metadata"]["edt-mcp-tools"].split()
         assert skill["resources"] == [{"uri": uri, "size": len(data),
                                        "digest": "sha256:" + hashlib.sha256(data).hexdigest()}]
     assert_no_diff()
