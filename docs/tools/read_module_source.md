@@ -32,7 +32,7 @@ Reads a BSL module's source from an EDT project, either the whole file or a spec
 YAML frontmatter followed by a fenced `bsl` block. Frontmatter fields:
 
 - `projectName`, `fqn`, `moduleType`: the module read, in canonical English.
-- `contentHash`: an opaque whole-file revision token over the WHOLE module (not just the returned range), the one `write_module_source` checks as `expectedHash`. Omitted only when no token is available.
+- `contentHash`: an opaque whole-file revision token. It covers the WHOLE module (not just the returned range) and is the one `write_module_source` checks as `expectedHash`. Omitted only when no token is available.
 - `startLine`, `endLine`: the 1-based inclusive range actually returned.
 - `totalLines`: total line count of the file.
 - `truncated: true`, `nextStartLine`, `hint`: present only when the range was clamped by the configured line limit (the `maxLines` tool parameter, default 500).
