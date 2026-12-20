@@ -25,6 +25,9 @@ import java.util.stream.Collectors;
 
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
+import org.yaml.snakeyaml.nodes.NodeId;
+import org.yaml.snakeyaml.nodes.Tag;
+import org.yaml.snakeyaml.resolver.Resolver;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.google.gson.JsonArray;
@@ -70,8 +73,7 @@ public final class SkillCatalogue
     private static final String FENCE = "---"; //$NON-NLS-1$
     private static final String NESTED_INDENT = "  "; //$NON-NLS-1$
     private static final String KEY_PATTERN = "[a-z][a-z0-9-]*"; //$NON-NLS-1$
-    private static final String NON_STRING_WORDS = "(?i)~|null|true|false|yes|no|on|off|y|n|=|<<"; //$NON-NLS-1$
-    private static final String NUMBER_LIKE = "[-+.0-9][-+.0-9_:eExXoOa-fA-FtTzZ ]*|[-+]?\\.(?i:inf|nan)"; //$NON-NLS-1$
+    private static final Resolver YAML_TYPES = new Resolver();
 
     /**
      * One served skill: its {@code SKILL.md} text and what the manifest says of those bytes.
@@ -459,13 +461,10 @@ public final class SkillCatalogue
         return value;
     }
 
-    /**
-     * Whether YAML reads this unquoted text as a string: not a null, boolean, merge or value word, and not shaped
-     * like a number or a date (digits, signs, dots and the letters those forms use only).
-     */
+    /** Whether YAML reads this unquoted text as a string: the bundled YAML parser's own implicit typing decides. */
     private static boolean isYamlString(String plain)
     {
-        return !plain.matches(NON_STRING_WORDS) && !plain.matches(NUMBER_LIKE);
+        return Tag.STR.equals(YAML_TYPES.resolve(NodeId.scalar, plain, true));
     }
 
     private static String sha256(byte[] bytes)
