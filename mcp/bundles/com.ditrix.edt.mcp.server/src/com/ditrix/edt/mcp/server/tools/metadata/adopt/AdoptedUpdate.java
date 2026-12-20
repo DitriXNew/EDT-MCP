@@ -502,7 +502,7 @@ public final class AdoptedUpdate
     public static String timeoutText(long seconds)
     {
         return String.format(Locale.ROOT, McpConstants.OPERATION_DID_NOT_FINISH, "adopt_metadata_object update", seconds) //$NON-NLS-1$
-            + McpConstants.ENDS_THE_WAIT + " " + McpConstants.OUTCOME_UNKNOWN + " Another update of that extension " //$NON-NLS-1$ //$NON-NLS-2$
+            + McpConstants.ENDS_THE_WAIT + " EDT's update keeps running and may change the extension. Another update of that extension " //$NON-NLS-1$
             + "is refused until this one ends; call adopt_metadata_object with action='status' to see whether the " //$NON-NLS-1$
             + "copy is up to date."; //$NON-NLS-1$
     }
