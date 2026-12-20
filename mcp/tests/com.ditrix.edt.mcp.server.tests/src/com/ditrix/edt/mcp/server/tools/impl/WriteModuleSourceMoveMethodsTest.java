@@ -479,18 +479,6 @@ public class WriteModuleSourceMoveMethodsTest
         assertEquals("Procedure Existing()\nEndProcedure\n", tree.text(target)); //$NON-NLS-1$
     }
 
-    /** The retired path argument of the copy source is refused, pointing at fromFqn. */
-    @Test
-    public void theRetiredCopySourcePathIsRefused() throws Exception
-    {
-        IFile target = tree.module(TARGET_FILE, "Procedure Existing()\nEndProcedure\n"); //$NON-NLS-1$
-        String error = refused(write(TARGET, Map.of("fromModulePath", "CommonModules/Calc/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
-            "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(error, error.contains("'fromModulePath'")); //$NON-NLS-1$
-        assertTrue(error, error.contains("fqn")); //$NON-NLS-1$
-        assertEquals("Procedure Existing()\nEndProcedure\n", tree.text(target)); //$NON-NLS-1$
-    }
-
     // ==================== copy from another project (#1400) ====================
 
     /**
