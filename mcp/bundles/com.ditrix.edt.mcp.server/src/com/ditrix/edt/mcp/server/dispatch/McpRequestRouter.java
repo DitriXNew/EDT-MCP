@@ -294,7 +294,7 @@ public final class McpRequestRouter
         {
             if (request.stateless() && e.code() == GuidedWorkflows.RESOURCE_NOT_FOUND)
             {
-                return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
+                return McpCatalog.unknownResource(requestId, request.getStringParam("uri"),
                     "Unknown resource. Check resources/templates/list and the project name.");
             }
             return JsonRpcResponse.errorEnvelope(requestId, e.code(), e.getMessage());

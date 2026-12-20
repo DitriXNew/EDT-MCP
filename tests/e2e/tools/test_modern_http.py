@@ -1,6 +1,7 @@
 """Black-box coverage for sessionless Streamable HTTP on the plugin endpoint."""
 
 import hashlib
+import json
 import re
 import urllib.request
 import uuid
@@ -34,6 +35,19 @@ def test_discover_and_load_skills_without_opt_in():
         assert data.startswith(b"---\nname: ")
         assert skill["resources"] == [{"uri": uri, "size": len(data),
                                        "digest": "sha256:" + hashlib.sha256(data).hexdigest()}]
+    assert_no_diff()
+
+
+@e2e_test(tool="_modern_http", kind="read")
+def test_missing_resource_identifies_requested_uri():
+    for uri in ("skill://missing/SKILL.md", "guide://missing", "fixture://missing"):
+        req = modern_request("resources/read", {"uri": uri})
+        with urllib.request.urlopen(req, timeout=30) as response:
+            assert response.status == 200
+            answer = json.load(response)
+        assert answer["id"] == json.loads(req.data)["id"]
+        assert answer["error"]["code"] == -32602
+        assert answer["error"]["data"] == {"uri": uri}
     assert_no_diff()
 
 

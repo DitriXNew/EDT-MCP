@@ -127,9 +127,17 @@ public final class McpCatalog
         return GsonProvider.toJson(JsonRpcResponse.success(requestId, result));
     }
 
-    private static String unknownResource(Object requestId)
+    static String unknownResource(Object requestId, String uri, String message)
     {
-        return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
+        JsonObject data = new JsonObject();
+        data.addProperty("uri", uri);
+        return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS, message,
+            uri == null ? null : data);
+    }
+
+    private static String unknownResource(Object requestId, String uri)
+    {
+        return unknownResource(requestId, uri,
             "Unknown resource. Use a uri from resources/list.");
     }
 
@@ -161,7 +169,7 @@ public final class McpCatalog
             JsonObject skill = skills.read(uri);
             if (skill == null && request.stateless())
             {
-                return unknownResource(requestId);
+                return unknownResource(requestId, uri);
             }
             return skill != null ? GsonProvider.toJson(JsonRpcResponse.success(requestId, skill))
                 : JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
@@ -172,7 +180,7 @@ public final class McpCatalog
         {
             if (request.stateless())
             {
-                return unknownResource(requestId);
+                return unknownResource(requestId, uri);
             }
             return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                 "Unsupported resource uri: " + uri //$NON-NLS-1$
@@ -185,7 +193,7 @@ public final class McpCatalog
         {
             if (request.stateless())
             {
-                return unknownResource(requestId);
+                return unknownResource(requestId, uri);
             }
             return JsonRpcResponse.errorEnvelope(requestId, McpConstants.ERROR_INVALID_PARAMS,
                 "Unknown guide resource: " + uri //$NON-NLS-1$
