@@ -1,13 +1,16 @@
 """
 e2e tests for moving methods between modules with write_module_source (#978).
 
-A move is two calls and the method text never travels through the agent:
-  1. copy  - modulePath = target, fromModulePath = source, methodNames = the methods;
-             the response carries fromContentHash, the source's token for the text copied;
-  2. delete - modulePath = source, mode=deleteMethods, the same methodNames,
+A move is two calls and the method text never travels through the agent. Modules are named by
+address (fqn + moduleType; moduleType omitted for a single-kind owner):
+  1. copy  - fqn = target, fromFqn = source, methodNames = the methods;
+             the response carries fromFqn, fromModuleType and fromContentHash, the source's token
+             for the text copied;
+  2. delete - fqn = source, mode=deleteMethods, the same methodNames,
              expectedHash = fromContentHash, so it deletes exactly what was copied.
 
-Fixture modules (the orchestrator resets the fixture before every test):
+Fixture modules (the orchestrator resets the fixture before every test; the path constants are for
+the disk checks, module_address() turns them into the call's address):
   CommonModules/Calc       - Add(A, B) and Test(), where Test calls Add unqualified;
   CommonModules/DrySignal  - the same two methods;
   CommonModules/Вычисление - Маркер();
@@ -18,6 +21,7 @@ import os
 import re
 
 from harness import (
+    module_address,
     call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_not_contains,
     read_disk, tree_snapshot, assert_tree_unchanged, wait_for_project_ready,
     e2e_test, E2EAssertion, PROJECT, PROJECT_DIR, REPO_ROOT, TESTS_PROJECT, TESTS_PROJECT_REL,
@@ -41,7 +45,7 @@ def _field(result, key, ctx):
 
 
 def _read_hash(module, ctx):
-    return _field(call("read_module_source", {"projectName": PROJECT, "modulePath": module}), "contentHash", ctx)
+    return _field(call("read_module_source", {"projectName": PROJECT, **module_address(module)}), "contentHash", ctx)
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
@@ -57,13 +61,21 @@ def test_move_copies_into_a_new_module_and_deletes_with_the_source_token():
     # append adds to an existing one - the copy supports both.
     mode = "append" if os.path.exists(os.path.join(PROJECT_DIR, "src", *target.split("/"))) else "replace"
     copied = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": target, "mode": mode,
-        "fromModulePath": CALC, "methodNames": ["Add"],
+        "projectName": PROJECT, **module_address(target), "mode": mode,
+        **module_address(CALC, copy_source=True), "methodNames": ["Add"],
     })
     from_hash = _field(copied, "fromContentHash", "the copy answers fromContentHash")
     if from_hash != calc_hash:
         raise E2EAssertion("fromContentHash %s is not the source's read_module_source token %s" % (from_hash, calc_hash))
     assert_contains(copied.text, "copiedMethods", "the copy names the methods")
+    assert_contains(copied.text, "fqn: CommonModule.%s\nmoduleType: Module\n" % name, "the target by address")
+    assert_contains(copied.text, "fromFqn: CommonModule.Calc\nfromModuleType: Module\n", "the source by address")
+    assert_not_contains(copied.text, "fromProjectName", "a same-project copy names no source project")
+    assert_contains(copied.text, "To finish a move, call mode=deleteMethods with fqn=CommonModule.Calc "
+                    "moduleType=Module with the same methodNames and expectedHash=" + from_hash + ".",
+                    "the move hint addresses the source module")
+    for retired in ("modulePath", "fromModulePath", ".bsl", "src/"):
+        assert_not_contains(copied.text, retired, "the copy answer names no file")
     disk = read_disk("src/" + target)
     assert_contains(disk, "Add(A, B)", "the method is in the target on disk")
     assert_not_contains(disk, "Test()", "only the named method is copied")
@@ -73,7 +85,7 @@ def test_move_copies_into_a_new_module_and_deletes_with_the_source_token():
         raise E2EAssertion("the copy's contentHash is not the target's read_module_source token")
 
     deleted = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": CALC, "mode": "deleteMethods",
+        "projectName": PROJECT, **module_address(CALC), "mode": "deleteMethods",
         "methodNames": ["Add"], "expectedHash": from_hash,
     })
     assert_ok(deleted, "delete with expectedHash=fromContentHash")
@@ -87,13 +99,13 @@ def test_move_copies_into_a_new_module_and_deletes_with_the_source_token():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_a_repeated_copy_is_refused_and_changes_nothing():
     first = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK, "fromModulePath": DRY, "methodNames": ["Add"],
+        "projectName": PROJECT, **module_address(OK), **module_address(DRY, copy_source=True), "methodNames": ["Add"],
     })
     assert_ok(first, "the first copy (append is the default)")
     assert_contains(read_disk("src/" + OK), "Add(A, B)", "the copy is on disk")
     before = tree_snapshot()
     again = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK, "fromModulePath": DRY, "methodNames": ["Add"],
+        "projectName": PROJECT, **module_address(OK), **module_address(DRY, copy_source=True), "methodNames": ["Add"],
     })
     err = assert_error(again, "the same copy again")
     assert_error_quality(err, names=["Add"], suggests=["deleteMethods"], ctx="a repeated copy names the method")
@@ -103,7 +115,7 @@ def test_a_repeated_copy_is_refused_and_changes_nothing():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_a_russian_method_is_copied_by_its_russian_name():
     copied = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK, "fromModulePath": RUSSIAN, "methodNames": [MARKER.lower()],
+        "projectName": PROJECT, **module_address(OK), **module_address(RUSSIAN, copy_source=True), "methodNames": [MARKER.lower()],
     })
     assert_ok(copied, "copy by the Russian name, other letter case")
     assert_contains(copied.text, MARKER, "copiedMethods names the method as declared")
@@ -114,7 +126,7 @@ def test_a_russian_method_is_copied_by_its_russian_name():
 def test_a_copy_with_a_missing_name_writes_nothing():
     before = tree_snapshot()
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK, "fromModulePath": CALC, "methodNames": ["Add", "E2E978Nope"],
+        "projectName": PROJECT, **module_address(OK), **module_address(CALC, copy_source=True), "methodNames": ["Add", "E2E978Nope"],
     })
     err = assert_error(r, "one of the names does not exist")
     assert_error_quality(err, names=["E2E978Nope"], ctx="the missing name is named")
@@ -126,11 +138,11 @@ def test_a_copy_with_a_missing_name_writes_nothing():
 def test_a_method_inside_an_if_block_is_not_copied():
     seed = "Procedure Outside() Export\nEndProcedure\n\n#If Server Then\nProcedure E2E978Inside() Export\nEndProcedure\n#EndIf\n"
     assert_ok(call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK, "mode": "replace", "overwrite": True, "source": seed,
+        "projectName": PROJECT, **module_address(OK), "mode": "replace", "overwrite": True, "source": seed,
     }), "seed a module with a method inside #If")
     before = tree_snapshot()
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": DRY, "fromModulePath": OK, "methodNames": ["E2E978Inside"],
+        "projectName": PROJECT, **module_address(DRY), **module_address(OK, copy_source=True), "methodNames": ["E2E978Inside"],
     })
     err = assert_error(r, "copy of a method inside #If")
     assert_error_quality(err, names=["E2E978Inside", "#If"], ctx="the condition would be dropped")
@@ -140,14 +152,14 @@ def test_a_method_inside_an_if_block_is_not_copied():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_the_deletion_is_refused_once_the_source_changed_after_the_copy():
     copied = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK, "fromModulePath": DRY, "methodNames": ["Add"],
+        "projectName": PROJECT, **module_address(OK), **module_address(DRY, copy_source=True), "methodNames": ["Add"],
     })
     token = _field(copied, "fromContentHash", "the copy")
     assert_ok(call("write_module_source", {
-        "projectName": PROJECT, "modulePath": DRY, "mode": "append", "source": "// e2e_978_later\n",
+        "projectName": PROJECT, **module_address(DRY), "mode": "append", "source": "// e2e_978_later\n",
     }), "the source changes after the copy")
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": DRY, "mode": "deleteMethods",
+        "projectName": PROJECT, **module_address(DRY), "mode": "deleteMethods",
         "methodNames": ["Add"], "expectedHash": token,
     })
     err = assert_error(r, "delete with the copy's stale token")
@@ -158,12 +170,12 @@ def test_the_deletion_is_refused_once_the_source_changed_after_the_copy():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_deleting_every_method_leaves_an_empty_module():
     seeded = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK, "mode": "replace", "overwrite": True,
+        "projectName": PROJECT, **module_address(OK), "mode": "replace", "overwrite": True,
         "source": "Procedure E2E978Only() Export\nEndProcedure\n",
     })
     token = _field(seeded, "contentHash", "seed one method")
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK, "mode": "deleteMethods",
+        "projectName": PROJECT, **module_address(OK), "mode": "deleteMethods",
         "methodNames": ["E2E978Only"], "expectedHash": token,
     })
     assert_ok(r, "delete the only method")
@@ -192,14 +204,16 @@ def test_a_copy_reads_the_methods_from_the_base_configuration_into_an_extension(
     calc_before = read_disk("src/" + CALC)
     calc_hash = _read_hash(CALC, "read the base source")
     copied = call("write_module_source", {
-        "projectName": TESTS_PROJECT, "modulePath": EXT_HELPER,
-        "fromProjectName": PROJECT, "fromModulePath": CALC, "methodNames": ["Add"],
+        "projectName": TESTS_PROJECT, **module_address(EXT_HELPER),
+        "fromProjectName": PROJECT, **module_address(CALC, copy_source=True), "methodNames": ["Add"],
     })
     from_hash = _field(copied, "fromContentHash", "the cross-project copy answers fromContentHash")
     if from_hash != calc_hash:
         raise E2EAssertion("fromContentHash %s is not the base source's token %s" % (from_hash, calc_hash))
     assert_contains(copied.text, "fromProjectName: " + PROJECT, "the answer names the source project")
-    assert_contains(copied.text, "projectName=" + PROJECT, "finishing the move names the source project")
+    assert_contains(copied.text, "To finish a move, call mode=deleteMethods with fqn=CommonModule.Calc "
+                    "moduleType=Module and projectName=" + PROJECT + " with the same methodNames and expectedHash="
+                    + from_hash + ".", "finishing the move names the source module and project")
     disk = _read_ext_disk(EXT_HELPER)
     assert_contains(disk, "Add(A, B)", "the base method is in the extension module on disk")
     assert_contains(disk, "Subtract(", "the extension module keeps its own method")
@@ -218,8 +232,8 @@ def test_a_copy_of_an_interception_outside_the_same_module_of_another_extension_
                                (CALC, "the same module of the base configuration",
                                 "project '%s' is not a configuration extension" % PROJECT)):
         r = call("write_module_source", {
-            "projectName": PROJECT, "modulePath": module,
-            "fromProjectName": TESTS_PROJECT, "fromModulePath": CALC, "methodNames": ["tests_Test"],
+            "projectName": PROJECT, **module_address(module),
+            "fromProjectName": TESTS_PROJECT, **module_address(CALC, copy_source=True), "methodNames": ["tests_Test"],
         })
         err = assert_error(r, "copy of an interception method into " + ctx)
         assert_error_quality(err, names=["tests_Test", "ChangeAndValidate"], ctx="the annotation is named")
@@ -233,8 +247,8 @@ def test_a_copy_of_an_interception_outside_the_same_module_of_another_extension_
 def test_a_copy_from_a_missing_project_is_refused_and_writes_nothing():
     before = tree_snapshot()
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK,
-        "fromProjectName": "E2E1400NoSuchProject", "fromModulePath": CALC, "methodNames": ["Add"],
+        "projectName": PROJECT, **module_address(OK),
+        "fromProjectName": "E2E1400NoSuchProject", **module_address(CALC, copy_source=True), "methodNames": ["Add"],
     })
     err = assert_error(r, "fromProjectName names no project")
     assert_error_quality(err, names=["E2E1400NoSuchProject"], suggests=["list_projects"],
@@ -243,27 +257,58 @@ def test_a_copy_from_a_missing_project_is_refused_and_writes_nothing():
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
-def test_a_source_path_escaping_the_source_project_is_refused():
+def test_a_source_path_in_place_of_the_source_address_is_refused():
+    """The retired fromModulePath - even one escaping the source project - and a path spelled as
+    fromFqn are refused; nothing is written."""
     before = tree_snapshot()
     escaping = "../../%s/src/%s" % (PROJECT, CALC)
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK,
+        "projectName": PROJECT, **module_address(OK),
         "fromProjectName": TESTS_PROJECT, "fromModulePath": escaping, "methodNames": ["Add"],
     })
-    err = assert_error(r, "a fromModulePath that leaves the source project")
-    assert_error_quality(err, names=["fromModulePath"], suggests=["list_modules"], ctx="the path is refused by spelling")
-    assert_tree_unchanged(before, "the refused copy must not touch the project")
+    err = assert_error(r, "the retired fromModulePath")
+    assert_error_quality(err, names=["fromModulePath"], suggests=["fromFqn"], ctx="the retired argument is refused")
+    r = call("write_module_source", {
+        "projectName": PROJECT, **module_address(OK),
+        "fromProjectName": TESTS_PROJECT, "fromFqn": escaping, "methodNames": ["Add"],
+    })
+    err = assert_error(r, "a path spelled as fromFqn")
+    assert_error_quality(err, suggests=["CommonModule"], ctx="a path is no address")
+    assert_tree_unchanged(before, "the refused copies must not touch the project")
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
-def test_from_project_name_without_from_module_path_is_refused():
+def test_copy_source_address_refusals_name_the_source_kinds():
+    """fromFqn resolves like fqn: an unknown source object, a multi-kind source without
+    fromModuleType and a foreign kind are refused before anything is written."""
+    before = tree_snapshot()
+    for source, names in (({"fromFqn": "CommonModule.E2ENoSuchSource"}, ["CommonModule.E2ENoSuchSource"]),
+                          ({"fromFqn": "Configuration"}, ["Configuration", "ManagedApplicationModule"]),
+                          ({"fromFqn": "CommonModule.Calc", "fromModuleType": "ObjectModule"},
+                           ["CommonModule.Calc", "ObjectModule"])):
+        r = call("write_module_source", {"projectName": PROJECT, **module_address(OK), **source,
+                                         "methodNames": ["Add"]})
+        err = assert_error(r, "a bad copy source %r" % (source,))
+        assert_error_quality(err, names=names, ctx="the bad source is named")
+    assert_tree_unchanged(before, "the refused copies must not touch the project")
+    copied = call("write_module_source", {"projectName": PROJECT, **module_address(OK),
+                                          "fromFqn": "ОбщийМодуль.DrySignal", "fromModuleType": "Модуль",
+                                          "methodNames": ["Add"]})
+    assert_ok(copied, "a copy source addressed by Russian type and kind tokens")
+    assert_contains(copied.text, "fromFqn: CommonModule.DrySignal\nfromModuleType: Module\n",
+                    "the source is answered in canonical English")
+    assert_contains(read_disk("src/" + OK), "Add(A, B)", "the method is copied")
+
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_from_project_name_without_from_fqn_is_refused():
     before = tree_snapshot()
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK, "mode": "append", "source": "// e2e 1400\n",
+        "projectName": PROJECT, **module_address(OK), "mode": "append", "source": "// e2e 1400\n",
         "fromProjectName": TESTS_PROJECT,
     })
-    err = assert_error(r, "fromProjectName without fromModulePath")
-    assert_error_quality(err, names=["fromProjectName", "fromModulePath"], ctx="the pairing is named")
+    err = assert_error(r, "fromProjectName without fromFqn")
+    assert_error_quality(err, names=["fromProjectName", "fromFqn"], ctx="the pairing is named")
     assert_tree_unchanged(before, "the refused call must not append its source")
 
 
@@ -271,8 +316,8 @@ def test_from_project_name_without_from_module_path_is_refused():
 def test_an_empty_from_project_name_is_refused_not_read_as_the_same_project():
     before = tree_snapshot()
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": OK,
-        "fromProjectName": "", "fromModulePath": CALC, "methodNames": ["Add"],
+        "projectName": PROJECT, **module_address(OK),
+        "fromProjectName": "", **module_address(CALC, copy_source=True), "methodNames": ["Add"],
     })
     err = assert_error(r, "an empty fromProjectName")
     assert_error_quality(err, names=["fromProjectName"], ctx="the empty parameter is named")

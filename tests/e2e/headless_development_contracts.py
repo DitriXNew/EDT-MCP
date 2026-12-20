@@ -251,12 +251,12 @@ def seed_and_read_modules(invoke, project):
         previous = file.read_text(encoding="utf-8-sig") if file.exists() else ""
         source = ("Procedure Send(Data) Export\nEndProcedure\n\nProcedure Build() Export\n"
                   "    Data = New Structure;\n    Data.Insert(\"ProofKey\", 1);\n    " + name + ".Send(Data);\nEndProcedure\n")
-        _ok(invoke, "write_module_source", {"projectName": p, "modulePath": module,
+        _ok(invoke, "write_module_source", {"projectName": p, "fqn": token + "." + name,
             "source": source, "mode": "replace", "expectedSource": previous, "overwrite": True})
         assert "ProofKey" in file.read_text(encoding="utf-8")
         for tool, args, expected in (
-            ("read_method_source", {"modulePath": module, "methodName": "Build"}, "ProofKey"),
-            ("get_module_structure", {"modulePath": module}, "Build"),
+            ("read_method_source", {"fqn": token + "." + name, "methodName": "Build"}, "ProofKey"),
+            ("get_module_structure", {"fqn": token + "." + name, "moduleType": "Module"}, "Build"),
             ("get_symbol_info", {"fqn": token + "." + name, "line": 1, "column": 2}, "Send"),
             ("go_to_definition", {"symbol": name + ".Send"}, "Send"),
             ("get_method_call_hierarchy", {"fqn": token + "." + name, "methodName": "Build",

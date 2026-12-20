@@ -66,10 +66,10 @@
       "arguments": {
         "projectName": "TestConfiguration",
         "metadataType": "commonModules",
-        "objectName": "Calc"
+        "fqn": "CommonModule.Calc"
       },
       "response": {
-        "text": "## BSL Modules: TestConfiguration\n\n**Filter:** commonModules\n**Total:** 1 modules\n\n| Module Path | Module Type | Parent Type | Parent Name |\n| --- | --- | --- | --- |\n| CommonModules/Calc/Module.bsl | Module | CommonModule | Calc |\n",
+        "text": "## BSL Modules: TestConfiguration\n\n**Filter:** commonModules\n**Total:** 1 modules\n\n| fqn | moduleType |\n| --- | --- |\n| CommonModule.Calc | Module |\n",
         "structuredContent": null,
         "isError": false
       }
@@ -78,11 +78,11 @@
       "tool": "read_method_source",
       "arguments": {
         "projectName": "TestConfiguration",
-        "modulePath": "CommonModules/Calc/Module.bsl",
+        "fqn": "CommonModule.Calc",
         "methodName": "Add"
       },
       "response": {
-        "text": "---\nprojectName: TestConfiguration\nmodule: CommonModules/Calc/Module.bsl\ncontentHash: 86546d2111e587d6\nmethod: Add\ntype: Function\nexport: true\nstartLine: 1\nendLine: 3\ntotalLines: 7\n---\n```bsl\nФункция Add(A, B) Экспорт\n\tВозврат A + B;\nКонецФункции\n```\n",
+        "text": "---\nprojectName: TestConfiguration\nfqn: CommonModule.Calc\nmoduleType: Module\ncontentHash: 86546d2111e587d6\nmethod: Add\ntype: Function\nexport: true\nstartLine: 1\nendLine: 3\ntotalLines: 7\n---\n```bsl\nФункция Add(A, B) Экспорт\n\tВозврат A + B;\nКонецФункции\n```\n",
         "structuredContent": null,
         "isError": false
       }
@@ -91,10 +91,10 @@
       "tool": "get_module_structure",
       "arguments": {
         "projectName": "TestConfiguration",
-        "modulePath": "CommonModules/Calc/Module.bsl"
+        "fqn": "CommonModule.Calc"
       },
       "response": {
-        "text": "## Module Structure: CommonModules/Calc/Module.bsl\n\n**Total:** 1 procedures, 1 functions | **Lines:** 7\n\n### Methods\n\n| # | Type | Name | Export | Context | Lines | Region |\n|---|------|------|--------|---------|-------|--------|\n| 1 | Function | Add | Yes | - | 1-3 | - |\n| 2 | Procedure | Test | Yes | - | 5-7 | - |\n\n## Extension interception\n\n- `Test` <- intercepted by extension `TestConfiguration.tests`: `tests_Test` via `&ChangeAndValidate`\n",
+        "text": "## Module Structure: CommonModule.Calc Module\n\n**Total:** 1 procedures, 1 functions | **Lines:** 7\n\n### Methods\n\n| # | Type | Name | Export | Context | Lines | Region |\n|---|------|------|--------|---------|-------|--------|\n| 1 | Function | Add | Yes | - | 1-3 | - |\n| 2 | Procedure | Test | Yes | - | 5-7 | - |\n\n## Extension interception\n\n- `Test` <- intercepted by extension `TestConfiguration.tests`: `tests_Test` via `&ChangeAndValidate`\n",
         "structuredContent": null,
         "isError": false
       }
@@ -117,10 +117,10 @@
       "tool": "read_module_source",
       "arguments": {
         "projectName": "TestConfiguration",
-        "modulePath": "CommonModules/Calc/Module.bsl"
+        "fqn": "CommonModule.Calc"
       },
       "response": {
-        "text": "---\nprojectName: TestConfiguration\nmodule: CommonModules/Calc/Module.bsl\ncontentHash: 86546d2111e587d6\nstartLine: 1\nendLine: 7\ntotalLines: 7\n---\n```bsl\nФункция Add(A, B) Экспорт\n\tВозврат A + B;\nКонецФункции\n\nПроцедура Test() Экспорт\n\tРезультат = Add(1, 2);\nКонецПроцедуры\n```\n\n## Extension interception\n\n- `Test` <- intercepted by extension `TestConfiguration.tests`: `tests_Test` via `&ChangeAndValidate`\n",
+        "text": "---\nprojectName: TestConfiguration\nfqn: CommonModule.Calc\nmoduleType: Module\ncontentHash: 86546d2111e587d6\nstartLine: 1\nendLine: 7\ntotalLines: 7\n---\n```bsl\nФункция Add(A, B) Экспорт\n\tВозврат A + B;\nКонецФункции\n\nПроцедура Test() Экспорт\n\tРезультат = Add(1, 2);\nКонецПроцедуры\n```\n\n## Extension interception\n\n- `Test` <- intercepted by extension `TestConfiguration.tests`: `tests_Test` via `&ChangeAndValidate`\n",
         "structuredContent": null,
         "isError": false
       }
@@ -129,12 +129,12 @@
       "tool": "read_module_source",
       "arguments": {
         "projectName": "TestConfiguration",
-        "modulePath": "CommonModules/Calc/Module.bsl",
+        "fqn": "CommonModule.Calc",
         "startLine": 1,
         "endLine": 3
       },
       "response": {
-        "text": "---\nprojectName: TestConfiguration\nmodule: CommonModules/Calc/Module.bsl\ncontentHash: 86546d2111e587d6\nstartLine: 1\nendLine: 3\ntotalLines: 7\n---\n```bsl\nФункция Add(A, B) Экспорт\n\tВозврат A + B;\nКонецФункции\n```\n\n## Extension interception\n\n- `Test` <- intercepted by extension `TestConfiguration.tests`: `tests_Test` via `&ChangeAndValidate`\n",
+        "text": "---\nprojectName: TestConfiguration\nfqn: CommonModule.Calc\nmoduleType: Module\ncontentHash: 86546d2111e587d6\nstartLine: 1\nendLine: 3\ntotalLines: 7\n---\n```bsl\nФункция Add(A, B) Экспорт\n\tВозврат A + B;\nКонецФункции\n```\n\n## Extension interception\n\n- `Test` <- intercepted by extension `TestConfiguration.tests`: `tests_Test` via `&ChangeAndValidate`\n",
         "structuredContent": null,
         "isError": false
       }
@@ -202,10 +202,10 @@
       "arguments": {
         "projectName": "TestConfiguration",
         "metadataType": "commonModules",
-        "objectName": "Вычисление"
+        "fqn": "ОбщийМодуль.Вычисление"
       },
       "response": {
-        "text": "## BSL Modules: TestConfiguration\n\n**Filter:** commonModules\n**Total:** 1 modules\n\n| Module Path | Module Type | Parent Type | Parent Name |\n| --- | --- | --- | --- |\n| CommonModules/Вычисление/Module.bsl | Module | CommonModule | Вычисление |\n",
+        "text": "## BSL Modules: TestConfiguration\n\n**Filter:** commonModules\n**Total:** 1 modules\n\n| fqn | moduleType |\n| --- | --- |\n| CommonModule.Вычисление | Module |\n",
         "structuredContent": null,
         "isError": false
       }
@@ -214,11 +214,11 @@
       "tool": "read_method_source",
       "arguments": {
         "projectName": "TestConfiguration",
-        "modulePath": "CommonModules/Вычисление/Module.bsl",
+        "fqn": "ОбщийМодуль.Вычисление",
         "methodName": "Маркер"
       },
       "response": {
-        "text": "---\nprojectName: TestConfiguration\nmodule: CommonModules/Вычисление/Module.bsl\ncontentHash: 05ca289d439e57ad\nmethod: Маркер\ntype: Function\nexport: true\nstartLine: 1\nendLine: 3\ntotalLines: 3\n---\n```bsl\nФункция Маркер() Экспорт\n\tВозврат 1;\nКонецФункции\n```\n",
+        "text": "---\nprojectName: TestConfiguration\nfqn: CommonModule.Вычисление\nmoduleType: Module\ncontentHash: 05ca289d439e57ad\nmethod: Маркер\ntype: Function\nexport: true\nstartLine: 1\nendLine: 3\ntotalLines: 3\n---\n```bsl\nФункция Маркер() Экспорт\n\tВозврат 1;\nКонецФункции\n```\n",
         "structuredContent": null,
         "isError": false
       }
@@ -227,10 +227,10 @@
       "tool": "get_module_structure",
       "arguments": {
         "projectName": "TestConfiguration",
-        "modulePath": "CommonModules/Вычисление/Module.bsl"
+        "fqn": "ОбщийМодуль.Вычисление"
       },
       "response": {
-        "text": "## Module Structure: CommonModules/Вычисление/Module.bsl\n\n**Total:** 0 procedures, 1 functions | **Lines:** 3\n\n### Methods\n\n| # | Type | Name | Export | Context | Lines | Region |\n|---|------|------|--------|---------|-------|--------|\n| 1 | Function | Маркер | Yes | - | 1-3 | - |\n",
+        "text": "## Module Structure: CommonModule.Вычисление Module\n\n**Total:** 0 procedures, 1 functions | **Lines:** 3\n\n### Methods\n\n| # | Type | Name | Export | Context | Lines | Region |\n|---|------|------|--------|---------|-------|--------|\n| 1 | Function | Маркер | Yes | - | 1-3 | - |\n",
         "structuredContent": null,
         "isError": false
       }
@@ -253,10 +253,10 @@
       "tool": "read_module_source",
       "arguments": {
         "projectName": "TestConfiguration",
-        "modulePath": "CommonModules/Вычисление/Module.bsl"
+        "fqn": "ОбщийМодуль.Вычисление"
       },
       "response": {
-        "text": "---\nprojectName: TestConfiguration\nmodule: CommonModules/Вычисление/Module.bsl\ncontentHash: 05ca289d439e57ad\nstartLine: 1\nendLine: 3\ntotalLines: 3\n---\n```bsl\nФункция Маркер() Экспорт\n\tВозврат 1;\nКонецФункции\n```\n",
+        "text": "---\nprojectName: TestConfiguration\nfqn: CommonModule.Вычисление\nmoduleType: Module\ncontentHash: 05ca289d439e57ad\nstartLine: 1\nendLine: 3\ntotalLines: 3\n---\n```bsl\nФункция Маркер() Экспорт\n\tВозврат 1;\nКонецФункции\n```\n",
         "structuredContent": null,
         "isError": false
       }
@@ -265,12 +265,12 @@
       "tool": "read_module_source",
       "arguments": {
         "projectName": "TestConfiguration",
-        "modulePath": "CommonModules/Вычисление/Module.bsl",
+        "fqn": "ОбщийМодуль.Вычисление",
         "startLine": 1,
         "endLine": 3
       },
       "response": {
-        "text": "---\nprojectName: TestConfiguration\nmodule: CommonModules/Вычисление/Module.bsl\ncontentHash: 05ca289d439e57ad\nstartLine: 1\nendLine: 3\ntotalLines: 3\n---\n```bsl\nФункция Маркер() Экспорт\n\tВозврат 1;\nКонецФункции\n```\n",
+        "text": "---\nprojectName: TestConfiguration\nfqn: CommonModule.Вычисление\nmoduleType: Module\ncontentHash: 05ca289d439e57ad\nstartLine: 1\nendLine: 3\ntotalLines: 3\n---\n```bsl\nФункция Маркер() Экспорт\n\tВозврат 1;\nКонецФункции\n```\n",
         "structuredContent": null,
         "isError": false
       }

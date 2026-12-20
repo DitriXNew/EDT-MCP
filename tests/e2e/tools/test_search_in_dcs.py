@@ -25,6 +25,7 @@ import re
 import time
 
 from harness import (
+    module_address,
     PROJECT,
     PROJECT_DIR,
     assert_contains,
@@ -315,7 +316,7 @@ def test_scope_dcs_is_not_bsl_and_bsl_is_not_dcs():
     dcs_marker = MARKER + "SCOPE"
     _seed_report("E2EDcsSearchScope", dcs_marker)
     assert_ok(call("write_module_source", {
-        "projectName": PROJECT, "modulePath": BSL_MODULE,
+        "projectName": PROJECT, **module_address(BSL_MODULE),
         "mode": "append", "source": "// %s\n" % BSL_MARKER,
     }), "write the BSL-only marker")
 

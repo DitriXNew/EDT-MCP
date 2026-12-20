@@ -14,6 +14,7 @@ Fixture target: CommonModules/OK/Module.bsl (empty in the committed baseline) an
 import re
 
 from harness import (
+    module_address,
     call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_not_contains,
     read_disk, tree_snapshot, assert_tree_unchanged, e2e_test, E2EAssertion, PROJECT,
 )
@@ -41,7 +42,7 @@ RU_SEED = ("\u041f\u0440\u043e\u0446\u0435\u0434\u0443\u0440\u0430 E2E996Ru() \u
 
 def _seed(text):
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": MODULE, "mode": "replace", "overwrite": True, "source": text,
+        "projectName": PROJECT, **module_address(MODULE), "mode": "replace", "overwrite": True, "source": text,
     })
     assert_ok(r, "seed the module")
     disk = read_disk("src/" + MODULE).replace("\r\n", "\n").lstrip("\ufeff")
@@ -60,7 +61,7 @@ def _field(result, key):
 def test_replace_all_rewrites_every_whole_word_occurrence_and_reports_them():
     _seed(SEED)
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": MODULE, "mode": "replaceAll",
+        "projectName": PROJECT, **module_address(MODULE), "mode": "replaceAll",
         "oldSource": "E2E996Old", "source": "E2E996New",
     })
     assert_ok(r, "replaceAll of a whole word")
@@ -75,7 +76,7 @@ def test_replace_all_rewrites_every_whole_word_occurrence_and_reports_them():
     disk = read_disk("src/" + MODULE).replace("\r\n", "\n").lstrip("\ufeff")
     if disk != expected:
         raise E2EAssertion("the module on disk is not the expected rewrite:\n%r\nexpected:\n%r" % (disk, expected))
-    read = call("read_module_source", {"projectName": PROJECT, "modulePath": MODULE})
+    read = call("read_module_source", {"projectName": PROJECT, **module_address(MODULE)})
     assert_ok(read, "read the rewritten module back")
     assert_contains(read.text, "E2E996OldLonger = E2E996New + 2;", "a longer identifier keeps its text")
     assert_contains(read.text, "e2e996old = 3;", "the other-case spelling is left as it was")
@@ -85,7 +86,7 @@ def test_replace_all_rewrites_every_whole_word_occurrence_and_reports_them():
 def test_replace_all_keeps_the_boundary_of_a_cyrillic_name():
     _seed(RU_SEED)
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": MODULE, "mode": "replaceAll", "oldSource": RU_OLD, "source": RU_NEW,
+        "projectName": PROJECT, **module_address(MODULE), "mode": "replaceAll", "oldSource": RU_OLD, "source": RU_NEW,
     })
     assert_ok(r, "replaceAll of a Cyrillic name")
     if _field(r, "replacements") != "2":
@@ -101,7 +102,7 @@ def test_replace_all_without_a_whole_word_occurrence_is_refused():
     _seed(SEED)
     before = tree_snapshot()
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": MODULE, "mode": "replaceAll",
+        "projectName": PROJECT, **module_address(MODULE), "mode": "replaceAll",
         "oldSource": "E2E996OldLong", "source": "E2E996New",
     })
     err = assert_error(r, "replaceAll of a fragment that occurs only inside a longer identifier")
@@ -116,7 +117,7 @@ def test_replace_all_that_creates_a_duplicate_method_is_refused():
     """#987 applies: renaming the declaration Test to Add makes the module declare Add twice."""
     before = tree_snapshot()
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": CALC, "mode": "replaceAll", "oldSource": "Test", "source": "Add",
+        "projectName": PROJECT, **module_address(CALC), "mode": "replaceAll", "oldSource": "Test", "source": "Add",
     })
     err = assert_error(r, "replaceAll that turns Test into a second Add")
     assert_error_quality(err, names=["Add"], ctx="the duplicate is named")
@@ -133,7 +134,7 @@ def test_replace_all_that_the_write_would_erase_is_refused():
     _seed("E2E996Line = 1;\n")
     before = tree_snapshot()
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": MODULE, "mode": "replaceAll", "oldSource": "\n", "source": "",
+        "projectName": PROJECT, **module_address(MODULE), "mode": "replaceAll", "oldSource": "\n", "source": "",
     })
     err = assert_error(r, "replaceAll whose only effect the write undoes")
     assert_contains(err, "replaceAll would write the module exactly as it is", "the refusal says nothing would change")

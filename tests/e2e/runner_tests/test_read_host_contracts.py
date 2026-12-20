@@ -18,8 +18,8 @@ class ReadHostContractsTest(unittest.TestCase):
 
         def call(tool, arguments):
             if tool == "list_modules" and arguments == {"projectName": "TestConfiguration"}:
-                return Result({"result": {"content": [{"text": "CommonModules/Calc/Module.bsl\n"
-                    "CommonModules/Вычисление/Module.bsl\nConfiguration/ManagedApplicationModule.bsl"}]}})
+                return Result({"result": {"content": [{"text": "| CommonModule.Calc | Module |\n"
+                    "| CommonModule.Вычисление | Module |\n| Configuration | ManagedApplicationModule |"}]}})
             matching = [case for case in cases.values()
                         if case["tool"] == tool and case["arguments"] == arguments]
             self.assertEqual(1, len(matching))

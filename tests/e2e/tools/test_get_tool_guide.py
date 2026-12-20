@@ -10,7 +10,7 @@ A read tool must never mutate the project on disk: every test below ends with
 assert_no_diff() as the non-destructive guardrail (SKILL §4).
 
 Happy path uses a stable target tool that is always registered:
-  - read_module_source -> guide must contain "Parameters" and the "modulePath" param.
+  - read_module_source -> guide must contain "Parameters" and the "moduleType" param.
 
 Negative matrix targets the tool's REAL execute() errors (read from the Java):
   - missing toolName  -> "toolName is required"
@@ -52,7 +52,7 @@ def test_renders_guide_for_known_tool():
     """The guide for a real tool carries its title, its Parameters table and a known param.
 
     Mutation thinking: if the renderer dropped the schema table or named the wrong
-    tool, the "Parameters" header or the "modulePath" param token would be absent
+    tool, the "Parameters" header or the "moduleType" param token would be absent
     and this would FAIL.
     """
     r = call("get_tool_guide", {"toolName": TARGET_TOOL})
@@ -61,8 +61,9 @@ def test_renders_guide_for_known_tool():
     assert_contains(r.text, TARGET_TOOL, "guide must name the documented tool")
     # The parsed schema table.
     assert_contains(r.text, "Parameters", "guide must contain the Parameters section")
-    # read_module_source declares a modulePath parameter -> it must appear in the table.
-    assert_contains(r.text, "modulePath", "guide must list the target tool's modulePath param")
+    # read_module_source declares a moduleType parameter -> it must appear in the table.
+    assert_contains(r.text, "moduleType", "guide must list the target tool's moduleType param")
+    assert_not_contains(r.text, "| modulePath |", "the retired modulePath is no parameter any more")
     assert_no_diff("a read tool must not touch the project on disk")
 
 
@@ -120,7 +121,7 @@ def test_summary_lists_sections_without_their_bodies():
     r = call("get_tool_guide", {"toolName": TARGET_TOOL, "mode": "summary"})
     assert_ok(r, "summary of a known guide")
     assert_contains(r.text, "## Parameters\n", "summary retains the parameter table")
-    assert_contains(r.text, "| modulePath |", "summary retains the actual schema rows")
+    assert_contains(r.text, "| moduleType |", "summary retains the actual schema rows")
     assert_contains(r.text, "## Sections\n", "summary exposes a contents list")
     assert_contains(r.text, "| When to use | #when-to-use |", "contents list names a guide section")
     assert_contains(r.text, "| Notes | #notes |", "contents list reaches the end of the guide")

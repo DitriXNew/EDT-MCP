@@ -102,6 +102,7 @@ Fixture inventory used (TestConfiguration, English Names): the project itself
 """
 
 from harness import (
+    module_address,
     call,
     assert_ok,
     assert_contains,
@@ -142,12 +143,12 @@ def test_live_changed_configuration_module_is_current_on_first_run():
         wait_until_no_running_launch(config_name=LIVE_LAUNCH_CONFIG, timeout=60)
         wait_for_project_ready(timeout=180)
         write = call("write_module_source", {
-            "projectName": PROJECT, "modulePath": module,
+            "projectName": PROJECT, **module_address(module),
             "mode": "searchReplace", "oldSource": old, "source": new,
         })
         assert_ok(write, "change one base configuration module")
         assert_diff_contains(new, "the edited module is persisted")
-        readback = call("read_module_source", {"projectName": PROJECT, "modulePath": module})
+        readback = call("read_module_source", {"projectName": PROJECT, **module_address(module)})
         assert_ok(readback, "read back the changed model")
         assert_contains(readback.text, new, "the model contains the new expression")
         arguments = dict(launch, tests="tests_SampleTests.CallsBaseConfigCalcModule",

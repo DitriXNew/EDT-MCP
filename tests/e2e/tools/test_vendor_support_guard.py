@@ -281,11 +281,11 @@ def test_vendor_rename_refused_before_the_refactoring():
 def test_vendor_module_write_refused_for_a_locked_owner():
     before = _start()
     _refused("write_module_source",
-             {"modulePath": "CommonModules/Locked/Module.bsl", "mode": "append",
+             {"fqn": "CommonModule.Locked", "mode": "append",
               "source": "// e2e vendor\n"},
              ["CommonModule.Locked"], "append to a locked common module")
     err = _refused("write_module_source",
-                   {"modulePath": "Catalogs/Locked/ObjectModule.bsl", "mode": "replace",
+                   {"fqn": "Catalog.Locked", "moduleType": "ObjectModule", "mode": "replace",
                     "source": "// e2e vendor\n", "overwrite": True},
                    ["Catalog.Locked"], "replace a locked catalog's object module")
     assert_contains(err, "cannot be written", "the refusal names the operation")
@@ -294,15 +294,21 @@ def test_vendor_module_write_refused_for_a_locked_owner():
 
 @e2e_test(tool="write_module_source", kind="write")
 def test_vendor_module_write_through_another_projects_name_refused():
-    """modulePath is relative to the named project's src folder: another project's absolute path is
-    refused by its spelling under the named project, and the locked module is never written."""
+    """A module is addressed inside the named project only: another project's file path is a retired
+    argument, and the locked module's address resolves in the named project, which has no such object.
+    The locked module is never written."""
     before = _start()
     target = os.path.join(SUPPORTED_DIR, "src", "CommonModules", "Locked", "Module.bsl")
     r = call("write_module_source", {"projectName": PROJECT, "modulePath": target, "mode": "replace",
                                      "source": "// e2e vendor\n", "overwrite": True})
+    err = assert_error(r, "write another project's module by its file path")
+    assert_error_quality(err, names=["modulePath"], suggests=["fqn", "moduleType"],
+                         ctx="a retired path argument")
+    r = call("write_module_source", {"projectName": PROJECT, "fqn": "CommonModule.Locked", "mode": "replace",
+                                     "source": "// e2e vendor\n", "overwrite": True})
     err = assert_error(r, "write a locked module under another project's name")
-    assert_error_quality(err, names=[target, "modulePath", "relative"], suggests=["list_modules"],
-                         ctx="a module of another project")
+    assert_error_quality(err, names=["CommonModule.Locked"], suggests=["get_metadata_objects"],
+                         ctx="an object of another project")
     _assert_byte_identical(before, "a module write under another project's name")
     assert_no_diff("the named project is not touched either")
 
@@ -410,7 +416,7 @@ def test_vendor_editable_objects_still_take_writes():
                     "the blocked delete keeps the attribute")
 
     assert_ok(call("write_module_source", {
-        "projectName": SUPPORTED_PROJECT, "modulePath": "CommonModules/Open/Module.bsl",
+        "projectName": SUPPORTED_PROJECT, "fqn": "CommonModule.Open",
         "mode": "append", "source": "// e2e vendor open\n"}),
         "append to an editable common module")
     assert_contains(read_fixture_file(SUPPORTED_REL, "src/CommonModules/Open/Module.bsl"),

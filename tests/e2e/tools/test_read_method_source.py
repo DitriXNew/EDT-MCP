@@ -6,7 +6,8 @@ What the tool does
 Reads procedures/functions out of a BSL module by name, instead of returning
 the whole file. Params (see getInputSchema / execute):
   - projectName : EDT project name (required)
-  - modulePath  : path from src/, e.g. 'CommonModules/MyModule/Module.bsl' (required)
+  - fqn         : the object that owns the module, e.g. 'CommonModule.Calc' (required)
+  - moduleType  : the module of that object; omitted when the object has one module kind
   - methodName  : procedure/function name, CASE-INSENSITIVE (findMethod uses
                   equalsIgnoreCase) -> the single-method answer below
   - methodNames : up to 50 names read in one call -> one front matter for the module,
@@ -15,7 +16,7 @@ the whole file. Params (see getInputSchema / execute):
 There is NO line/column/position parameter — addressing is purely by method
 NAME. So the generic "position with no symbol / out-of-range line/column"
 negatives do not apply to this tool; the negative matrix below is adapted to
-its real surface (bad project / bad module file / bad method name / each missing
+its real surface (bad project / bad module address / bad method name / each missing
 required arg).
 
 ResponseType = MARKDOWN, so the happy payload is in r.text (r.structured is None).
@@ -24,7 +25,9 @@ A successful read is a YAML front-matter block (FrontMatter) followed by a
 
     ---
     projectName: TestConfiguration
-    module: CommonModules/Calc/Module.bsl
+    fqn: CommonModule.Calc
+    moduleType: Module
+    contentHash: "<16 hex>"
     method: Add
     type: Function
     export: true
@@ -42,13 +45,11 @@ Error contract — TWO DISTINCT shapes (verified in the Java)
 -----------------------------------------------------------
 1. is_error TRUE (ToolResult.error -> {"success":false,...}; the protocol handler
    diverts these to a structured JSON error so is_error is set):
-     - missing projectName / modulePath -> "<name> is required"
-       (JsonUtils.requireArguments, checked in THAT order); then neither methodName
+     - missing projectName / fqn   -> "<name> is required"; then neither methodName
        nor methodNames -> "methodName is required (or pass methodNames, ...)"
      - non-existent project        -> "Project not found: <projectName>"
-     - non-existent module file     -> "File not found: <modulePath>. Pass a src/-relative module path ..."
-       (EMF loadModule returns null -> text fallback -> resolveModuleFile not
-        exists -> ToolResult.error)
+     - unknown owner               -> "No metadata object '<fqn>' ... get_metadata_objects ..."
+     - the retired modulePath      -> refused naming fqn and moduleType
 2. Missing methods also return is_error TRUE, with the requested names and the
    available-method list as the recovery hint.
 
@@ -75,8 +76,11 @@ from harness import (
     PROJECT,
 )
 
-# The committed code fixture: CommonModule.Calc -> src/CommonModules/Calc/Module.bsl.
-CALC_MODULE = "CommonModules/Calc/Module.bsl"
+# The committed code fixture: CommonModule.Calc, its only module.
+CALC_FQN = "CommonModule.Calc"
+# How answers and messages name that module.
+CALC_LABEL = "CommonModule.Calc Module"
+OVERLAP_LABEL = CALC_LABEL
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -97,7 +101,7 @@ def test_reads_function_add_body_and_metadata():
       - 'type: Function' + 'export: true' prove the signature metadata is real."""
     r = call("read_method_source", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_FQN,
         "methodName": "Add",
     })
     assert_ok(r, "read_method_source Add")
@@ -113,8 +117,10 @@ def test_reads_function_add_body_and_metadata():
                     "Add is a Функция -> type Function")
     assert_contains(r.text, "export: true",
                     "Add is declared Экспорт -> export true")
-    assert_contains(r.text, "module: CommonModules/Calc/Module.bsl",
-                    "front-matter must echo the real module path")
+    assert_contains(r.text, "fqn: CommonModule.Calc\nmoduleType: Module\n",
+                    "front-matter must name the module by its address")
+    assert_not_contains(r.text, ".bsl", "the answer names no file")
+    assert_not_contains(r.text, "module:", "the retired module key is gone")
 
     # The fenced code block must carry Add's EXACT source lines.
     assert_contains(r.text, "Функция Add(A, B) Экспорт",
@@ -143,7 +149,7 @@ def test_emits_whole_module_content_hash_matching_read_module_source():
     the cross-tool round-trip would silently break — this asserts they are identical."""
     import re
     r = call("read_method_source", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE, "methodName": "Add",
+        "projectName": PROJECT, "fqn": CALC_FQN, "methodName": "Add",
     })
     assert_ok(r, "read_method_source Add for contentHash")
     assert_contains(r.text, "contentHash", "front-matter must carry a contentHash")
@@ -152,7 +158,7 @@ def test_emits_whole_module_content_hash_matching_read_module_source():
         from harness import E2EAssertion
         raise E2EAssertion("contentHash is not a 16-hex token:\n%s" % (r.text or "")[:300])
     # Must equal the module-level token, proving it's the whole-module hash.
-    mod = call("read_module_source", {"projectName": PROJECT, "modulePath": CALC_MODULE})
+    mod = call("read_module_source", {"projectName": PROJECT, "fqn": CALC_FQN})
     mm = re.search(r'contentHash:\s*"?([0-9a-f]{16})"?', mod.text or "")
     assert mm and mm.group(1) == m.group(1), \
         "read_method_source contentHash must equal read_module_source's whole-module token"
@@ -167,7 +173,7 @@ def test_reads_procedure_test_body_and_metadata():
     the correct Procedure-vs-Function kind. Add's body must be absent."""
     r = call("read_method_source", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_FQN,
         "methodName": "Test",
     })
     assert_ok(r, "read_method_source Test")
@@ -203,7 +209,7 @@ def test_method_name_is_case_insensitive():
     text-fallback path (echoes 'add'); the body line is invariant across both."""
     r = call("read_method_source", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_FQN,
         "methodName": "add",  # lower-case on purpose
     })
     assert_ok(r, "read_method_source case-insensitive 'add'")
@@ -225,7 +231,7 @@ def test_unknown_method_is_error_listing_available_methods():
     bad_method = "NoSuchMethod_e2e"
     r = call("read_method_source", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_FQN,
         "methodName": bad_method,
     })
     assert r.is_error, "unknown method must return isError"
@@ -251,23 +257,57 @@ def test_unknown_method_is_error_listing_available_methods():
 # NEGATIVE MATRIX — ToolResult.error paths (is_error TRUE)
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="read_method_source", kind="read")
-def test_nonexistent_module_file_errors_and_names_path():
-    """Module path that does not resolve to a file: EMF loadModule returns null ->
-    text fallback -> resolveModuleFile.exists() is false ->
-    "File not found: <modulePath>. Pass a src/-relative module path ..." -> is_error TRUE.
-    Names the bad path as passed AND the src/-relative address form."""
-    bad_module = "CommonModules/NoSuchModule_e2e/Module.bsl"
+def test_unknown_owner_errors_and_names_it():
+    """An owner that does not exist is refused naming it and the tool that lists objects."""
+    bad_owner = "CommonModule.NoSuchModule_e2e"
     r = call("read_method_source", {
         "projectName": PROJECT,
-        "modulePath": bad_module,
+        "fqn": bad_owner,
         "methodName": "Add",
     })
-    e = assert_error(r, "non-existent module file")
-    # Names the exact bad path and the address form to use instead.
-    assert_error_quality(e, names=[bad_module], suggests=["src/-relative module path", "list_modules"],
-                         ctx="non-existent module names the path and the src/ root")
-    # AUDIT: the error names the path but offers no pointer to list_modules (the
-    # sibling tool that enumerates valid module paths). Could be more actionable.
+    e = assert_error(r, "unknown owner")
+    assert_error_quality(e, names=[bad_owner], suggests=["get_metadata_objects"],
+                         ctx="an unknown owner names the value and the discovery tool")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="read_method_source", kind="read")
+def test_russian_type_and_kind_tokens_read_the_same_method():
+    """Russian type/kind tokens and the omitted kind of a single-kind owner address one module;
+    the answer is the canonical English pair and the same text for every spelling."""
+    answers = []
+    for address in ({"fqn": CALC_FQN}, {"fqn": CALC_FQN, "moduleType": "Module"},
+                    {"fqn": "ОбщийМодуль.Calc", "moduleType": "Модуль"}):
+        r = call("read_method_source", {"projectName": PROJECT, **address, "methodName": "Add"})
+        assert_ok(r, "read Add by %r" % (address,))
+        assert_contains(r.text, "fqn: CommonModule.Calc\nmoduleType: Module\n", "the canonical pair")
+        answers.append(r.text)
+    assert answers[0] == answers[1] == answers[2], "every spelling must read the same answer:\n%s" % answers
+    assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="read_method_source", kind="read")
+def test_module_type_refusals_name_the_owners_kinds():
+    """Several kinds without moduleType, and a kind the owner lacks, are refused listing its kinds."""
+    several = call("read_method_source", {"projectName": PROJECT, "fqn": "Configuration", "methodName": "X"})
+    e = assert_error(several, "Configuration without moduleType")
+    assert_error_quality(e, names=["Configuration", "ManagedApplicationModule"], suggests=["Pass moduleType"])
+    foreign = call("read_method_source", {"projectName": PROJECT, "fqn": CALC_FQN, "moduleType": "ObjectModule",
+                                          "methodName": "Add"})
+    e = assert_error(foreign, "a kind a common module does not have")
+    assert_error_quality(e, names=["'CommonModule.Calc' has no ObjectModule"], suggests=["its modules: Module"])
+    assert_not_contains(foreign.text or "", "Возврат A + B;", "a refused read returns no method")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="read_method_source", kind="read")
+def test_retired_module_path_is_refused():
+    r = call("read_method_source", {"projectName": PROJECT, "modulePath": "CommonModules/Calc/Module.bsl",
+                                    "methodName": "Add"})
+    e = assert_error(r, "the retired modulePath")
+    assert_error_quality(e, names=["modulePath"], suggests=["fqn", "moduleType"],
+                         ctx="a retired path argument names the address to pass")
+    assert_not_contains(r.text or "", "Возврат A + B;", "a refused read returns no method")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
@@ -281,7 +321,7 @@ def test_nonexistent_project_errors_and_names_value():
     bad_project = "NoSuchProject_ZZZ_e2e"
     r = call("read_method_source", {
         "projectName": bad_project,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_FQN,
         "methodName": "Add",
     })
     e = assert_error(r, "non-existent project")
@@ -297,7 +337,7 @@ def test_missing_projectname_errors_clearly():
     """projectName omitted. requireArguments checks projectName FIRST ->
     ToolResult.error("projectName is required") -> is_error TRUE."""
     r = call("read_method_source", {
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_FQN,
         "methodName": "Add",
     })
     e = assert_error(r, "missing projectName")
@@ -309,32 +349,28 @@ def test_missing_projectname_errors_clearly():
 
 
 @e2e_test(tool="read_method_source", kind="read")
-def test_missing_modulepath_errors_clearly():
-    """modulePath omitted (projectName present, so its guard passes first) ->
-    requireArguments fires on modulePath -> "modulePath is required" -> is_error.
-    Distinct guard from the projectName case (proves the per-arg checks fire in
-    order, not just the first one)."""
+def test_missing_fqn_errors_clearly():
+    """fqn omitted (projectName present, so its guard passes first) -> "fqn is required"
+    with owner examples -> is_error. Distinct guard from the projectName case."""
     r = call("read_method_source", {
         "projectName": PROJECT,
         "methodName": "Add",
     })
-    e = assert_error(r, "missing modulePath")
-    # AUDIT: names the missing param but no example/next-step hint. suggests=[]
-    # intentional -> fix-card.
-    assert_error_quality(e, names=["modulePath"], suggests=[],
-                         ctx="missing modulePath names the param")
+    e = assert_error(r, "missing fqn")
+    assert_error_quality(e, names=["fqn is required"], suggests=["CommonModule"],
+                         ctx="missing fqn names the param and an owner example")
     assert_no_diff("an invalid call must not touch the project on disk")
 
 
 @e2e_test(tool="read_method_source", kind="read")
 def test_missing_methodname_errors_clearly():
-    """methodName omitted (projectName + modulePath present, so they pass first) ->
+    """methodName omitted (projectName + fqn present, so they pass first) ->
     the THIRD requireArguments guard fires -> "methodName is required" -> is_error.
     This is the last of the three required args; asserting it proves the full
     required-arg chain is enforced, not just the first one or two."""
     r = call("read_method_source", {
         "projectName": PROJECT,
-        "modulePath": CALC_MODULE,
+        "fqn": CALC_FQN,
     })
     e = assert_error(r, "missing methodName")
     # AUDIT: names the missing param but offers no read_method_source-specific hint
@@ -353,7 +389,7 @@ _HASH_RE = r'contentHash:\s*"?([0-9a-f]{16})"?'
 
 def _module_hash():
     import re
-    mod = call("read_module_source", {"projectName": PROJECT, "modulePath": CALC_MODULE})
+    mod = call("read_module_source", {"projectName": PROJECT, "fqn": CALC_FQN})
     assert_ok(mod, "read_module_source Calc for the module token")
     m = re.search(_HASH_RE, mod.text or "")
     assert m, "read_module_source must emit a 16-hex contentHash:\n%s" % (mod.text or "")[:300]
@@ -371,7 +407,7 @@ def test_method_names_reads_add_and_test_in_one_call_with_one_hash():
       - the one contentHash must equal read_module_source's whole-module token."""
     import re
     r = call("read_method_source", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE, "methodNames": ["Test", "Add"],
+        "projectName": PROJECT, "fqn": CALC_FQN, "methodNames": ["Test", "Add"],
     })
     assert_ok(r, "read_method_source methodNames [Test, Add]")
     text = r.text or ""
@@ -402,7 +438,7 @@ def test_method_names_partial_miss_lists_not_found_and_returns_found():
     named in methodsNotFound, and the call is NOT the all-missing listing."""
     missing = "NoSuchMethod_e2e"
     r = call("read_method_source", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE, "methodNames": [missing, "Test"],
+        "projectName": PROJECT, "fqn": CALC_FQN, "methodNames": [missing, "Test"],
     })
     assert_ok(r, "partial miss is a success")
     assert_contains(r.text, "methodsFound: 1", "one method found")
@@ -420,11 +456,11 @@ def test_method_names_all_missing_lists_available_methods():
     """Every requested name missing: the existing not-found listing, naming EVERY requested
     name and listing the module's real methods in an error response."""
     r = call("read_method_source", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE,
+        "projectName": PROJECT, "fqn": CALC_FQN,
         "methodNames": ["Nope1_e2e", "Nope2_e2e"],
     })
     assert r.is_error, "all-missing must return isError"
-    assert_contains(r.error_text(), "Error: Methods 'Nope1_e2e', 'Nope2_e2e' not found in " + CALC_MODULE,
+    assert_contains(r.error_text(), "Error: Methods 'Nope1_e2e', 'Nope2_e2e' not found in " + CALC_LABEL,
                     "the listing names every requested name")
     assert_contains(r.error_text(), "Available methods", "the listing offers the module's methods")
     assert_contains(r.error_text(), "- Add", "Add is listed")
@@ -437,7 +473,7 @@ def test_neither_name_parameter_errors_naming_both():
     """Neither methodName nor methodNames: a structured error naming both parameters and the
     discovery tool. An empty methodNames array counts as absent."""
     for extra in ({}, {"methodNames": []}):
-        args = {"projectName": PROJECT, "modulePath": CALC_MODULE}
+        args = {"projectName": PROJECT, "fqn": CALC_FQN}
         args.update(extra)
         r = call("read_method_source", args)
         e = assert_error(r, "no method name at all %r" % (extra,))
@@ -450,7 +486,7 @@ def test_neither_name_parameter_errors_naming_both():
 def test_more_than_fifty_method_names_is_refused():
     """methodNames is capped at 50 entries; a longer list is refused (never truncated)."""
     r = call("read_method_source", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE,
+        "projectName": PROJECT, "fqn": CALC_FQN,
         "methodNames": ["M%d" % i for i in range(51)],
     })
     e = assert_error(r, "51 names")
@@ -466,10 +502,10 @@ def test_legacy_method_name_shape_is_unchanged():
     Calc fixture; only the hash value is matched by pattern."""
     import re
     r = call("read_method_source", {
-        "projectName": PROJECT, "modulePath": CALC_MODULE, "methodName": "Add",
+        "projectName": PROJECT, "fqn": CALC_FQN, "methodName": "Add",
     })
     assert_ok(r, "read_method_source methodName=Add")
-    expected = (r'---\nprojectName: TestConfiguration\nmodule: CommonModules/Calc/Module\.bsl\n'
+    expected = (r'---\nprojectName: TestConfiguration\nfqn: CommonModule\.Calc\nmoduleType: Module\n'
                 r'contentHash: "?[0-9a-f]{16}"?\nmethod: Add\ntype: Function\nexport: true\n'
                 r'startLine: 1\nendLine: 3\ntotalLines: 7\n---\n'
                 r'```bsl\nФункция Add\(A, B\) Экспорт\n\tВозврат A \+ B;\nКонецФункции\n```\n')
@@ -491,7 +527,7 @@ def test_overlapping_preprocessors_recover_source_and_list_text_only_methods_on_
     from harness import read_disk
     from tools.test_get_module_structure import OVERLAP_PATH, OVERLAP_SOURCE, temporary_module_source
 
-    args = {"projectName": PROJECT, "modulePath": OVERLAP_PATH}
+    args = {"projectName": PROJECT, "fqn": CALC_FQN}
     original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")
     with temporary_module_source(OVERLAP_PATH, original, OVERLAP_SOURCE, skip_syntax_check=True):
         result = call("read_method_source", {**args, "methodNames": ["остаток", "Tail"]})
@@ -504,7 +540,7 @@ def test_overlapping_preprocessors_recover_source_and_list_text_only_methods_on_
 
         missing = call("read_method_source", {**args, "methodName": "Missing959"})
         message = assert_error(missing, "unknown method in an incomplete module")
-        assert_error_quality(message, names=["Missing959", OVERLAP_PATH],
+        assert_error_quality(message, names=["Missing959", OVERLAP_LABEL],
             suggests=["Available methods", "- Остаток", "- Tail"])
         assert_contains(message, "- Остаток")
         assert_contains(message, "- Tail")
@@ -516,7 +552,7 @@ def test_extension_markers_inside_expressions_read_each_method_to_its_terminator
     from harness import read_disk
     from tools.test_get_module_structure import OVERLAP_PATH, MARKER_SOURCE, temporary_module_source
 
-    args = {"projectName": PROJECT, "modulePath": OVERLAP_PATH}
+    args = {"projectName": PROJECT, "fqn": CALC_FQN}
     original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")
     with temporary_module_source(OVERLAP_PATH, original, MARKER_SOURCE, skip_syntax_check=True):
         single = call("read_method_source", {**args, "methodName": "Расш_ЭтоЗавершен"})
@@ -541,12 +577,12 @@ def test_a_dropped_method_the_text_cannot_delimit_is_refused_without_borrowed_bo
     from harness import read_disk
     from tools.test_get_module_structure import OVERLAP_PATH, UNDELIMITED_SOURCE, temporary_module_source
 
-    args = {"projectName": PROJECT, "modulePath": OVERLAP_PATH}
+    args = {"projectName": PROJECT, "fqn": CALC_FQN}
     original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")
     with temporary_module_source(OVERLAP_PATH, original, UNDELIMITED_SOURCE, skip_syntax_check=True):
         single = call("read_method_source", {**args, "methodName": "цель"})
         message = assert_error(single, "a dropped method whose terminator shares a line")
-        assert_error_quality(message, names=["Цель", OVERLAP_PATH], suggests=["To read it", "syntax error"])
+        assert_error_quality(message, names=["Цель", OVERLAP_LABEL], suggests=["To read it", "syntax error"])
         assert_contains(message, "is declared in saved source at line 5, but its bounds cannot be read")
         assert_contains(message, " at line 6, which a line scan cannot delimit.")
         assert_not_contains(message, "СекретныйЛитерал42")
@@ -557,7 +593,7 @@ def test_a_dropped_method_the_text_cannot_delimit_is_refused_without_borrowed_bo
         assert_ok(multi, "the readable method is returned beside the undelimited one")
         assert_contains(multi.text, "methodsFound: 1")
         assert_contains(multi.text, "### Сломанная\n")
-        assert_contains(multi.text, "> Method 'Цель' in " + OVERLAP_PATH + " is declared in saved source at line 5")
+        assert_contains(multi.text, "> Method 'Цель' in " + OVERLAP_LABEL + " is declared in saved source at line 5")
         assert_not_contains(multi.text, "### Цель")
         assert_not_contains(multi.text, "СекретныйЛитерал42")
     assert_no_diff("restored the original Calc module after reading an undelimited method")
@@ -577,7 +613,7 @@ def test_an_inline_terminator_does_not_extend_a_method_edt_ends_correctly():
               "КонецПроцедуры\n")
     original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")
     with temporary_module_source(OVERLAP_PATH, original, source, skip_syntax_check=True):
-        result = call("read_method_source", {"projectName": PROJECT, "modulePath": OVERLAP_PATH,
+        result = call("read_method_source", {"projectName": PROJECT, "fqn": CALC_FQN,
                                              "methodName": "Цель"})
         assert_ok(result, "read a method whose terminator shares its line with the next declaration")
         assert_contains(result.text, "startLine: 1\n")

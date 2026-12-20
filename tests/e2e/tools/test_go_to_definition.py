@@ -48,6 +48,7 @@ Outcomes that ARE real ToolResult.error (is_error == true):
 """
 
 from harness import (
+    module_address,
     call,
     assert_ok,
     assert_error,
@@ -200,7 +201,7 @@ def test_intercepted_method_ends_with_the_read_method_source_footer():
     the unintercepted Calc.Add carries none."""
     footer = ("\n> **Intercepted by extension** `" + PROJECT + ".tests`: `tests_Test` via "
               "`&ChangeAndValidate`\n")
-    method = call("read_method_source", {"projectName": PROJECT, "modulePath": CALC_MODULE_PATH,
+    method = call("read_method_source", {"projectName": PROJECT, **module_address(CALC_MODULE_PATH),
                                          "methodName": "Test"})
     assert_ok(method, "read_method_source Calc.Test")
     assert method.text.endswith(footer), "the reference footer: " + method.text

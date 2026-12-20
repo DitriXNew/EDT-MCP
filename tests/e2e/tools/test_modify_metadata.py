@@ -27,6 +27,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from harness import (
+    module_address,
     clean_call,
     E2ESkip,
     assert_marker_contract,
@@ -3762,7 +3763,7 @@ def test_scheduled_job_method_name_not_exported_is_error():
               "seed a fresh (default Server-kind) CommonModule")
     wait_for_project_ready()
     assert_ok(call("write_module_source", {
-        "projectName": PROJECT, "modulePath": "CommonModules/%s/Module.bsl" % module,
+        "projectName": PROJECT, **module_address("CommonModules/%s/Module.bsl" % module),
         "mode": "replace", "overwrite": True,
         "source": "Procedure Foo()\nEndProcedure\n",
     }), "seed a NON-exported procedure")
@@ -3793,7 +3794,7 @@ def test_scheduled_job_method_name_non_server_module_is_error():
     }), "seed a CLIENT (non-server) CommonModule")
     wait_for_project_ready()
     assert_ok(call("write_module_source", {
-        "projectName": PROJECT, "modulePath": "CommonModules/%s/Module.bsl" % module,
+        "projectName": PROJECT, **module_address("CommonModules/%s/Module.bsl" % module),
         "mode": "replace", "overwrite": True,
         "source": "Procedure Foo() Export\nEndProcedure\n",
     }), "seed an EXPORTED procedure on the non-server module")

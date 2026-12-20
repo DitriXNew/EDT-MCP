@@ -8,6 +8,7 @@ A warning never substitutes for an expected settled call site.
 import re
 
 from harness import (
+    module_address,
     call, assert_ok, assert_contains, assert_not_contains, assert_no_diff, assert_no_diff_rel,
     read_disk, read_fixture_file, tree_snapshot, assert_tree_unchanged,
     restore_extension_fixture, wait_for_named_projects_ready, e2e_test,
@@ -64,7 +65,7 @@ def _create(project, fqn, folder, **options):
 
 def _write(project, path, source):
     result = call("write_module_source", {
-        "projectName": project, "modulePath": path, "mode": "replace", "overwrite": True, "source": source,
+        "projectName": project, **module_address(path), "mode": "replace", "overwrite": True, "source": source,
     })
     assert_ok(result, "seed source " + project + "/" + path)
     disk = read_disk("src/" + path) if project == PROJECT else read_fixture_file(TESTS_PROJECT_REL, "src/" + path)
@@ -93,7 +94,7 @@ def _find(project, fqn, expected):
 
 
 def _readback(project, path, source):
-    result = call("read_module_source", {"projectName": project, "modulePath": path})
+    result = call("read_module_source", {"projectName": project, **module_address(path)})
     assert_ok(result, "model read-back " + project + "/" + path)
     for line in source.splitlines():
         if line.strip():

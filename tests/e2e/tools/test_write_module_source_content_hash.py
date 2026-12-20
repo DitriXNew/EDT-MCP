@@ -13,6 +13,7 @@ resets the fixture before every test).
 import re
 
 from harness import (
+    module_address,
     call, assert_ok, assert_error, assert_error_quality, assert_contains, read_disk,
     e2e_test, E2EAssertion, PROJECT,
 )
@@ -32,13 +33,13 @@ def _hash_of(result, ctx):
 
 
 def _read_hash(ctx):
-    return _hash_of(call("read_module_source", {"projectName": PROJECT, "modulePath": MODULE}), ctx)
+    return _hash_of(call("read_module_source", {"projectName": PROJECT, **module_address(MODULE)}), ctx)
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_write_answers_the_content_hash_read_module_source_reports():
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": MODULE,
+        "projectName": PROJECT, **module_address(MODULE),
         "mode": "append", "source": "// e2e_978_append\n",
     })
     written = _hash_of(r, "append answers a contentHash")
@@ -51,19 +52,19 @@ def test_write_answers_the_content_hash_read_module_source_reports():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_method_edits_chain_on_the_returned_hashes_without_a_read():
     seed = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": MODULE, "mode": "replace", "overwrite": True,
+        "projectName": PROJECT, **module_address(MODULE), "mode": "replace", "overwrite": True,
         "source": "Procedure Target() Export\n\tValue = 1;\nEndProcedure\n",
     })
     token = _hash_of(seed, "the seeding replace answers a contentHash")
     # No read between the writes: each guarded edit carries the token the previous write answered.
     replaced = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": MODULE, "mode": "replaceMethod", "methodName": "Target",
+        "projectName": PROJECT, **module_address(MODULE), "mode": "replaceMethod", "methodName": "Target",
         "expectedHash": token,
         "source": "Procedure Target() Export\n\tValue = 2;\nEndProcedure\n",
     })
     token = _hash_of(replaced, "replaceMethod with the seed's contentHash is accepted")
     inserted = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": MODULE, "mode": "insertAfter", "methodName": "Target",
+        "projectName": PROJECT, **module_address(MODULE), "mode": "insertAfter", "methodName": "Target",
         "expectedHash": token,
         "source": "Procedure E2E978Added() Export\nEndProcedure\n",
     })
@@ -79,16 +80,16 @@ def test_method_edits_chain_on_the_returned_hashes_without_a_read():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_the_returned_hash_goes_stale_once_the_module_changes_again():
     first = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": MODULE, "mode": "replace", "overwrite": True,
+        "projectName": PROJECT, **module_address(MODULE), "mode": "replace", "overwrite": True,
         "source": "Procedure Target() Export\nEndProcedure\n",
     })
     stale = _hash_of(first, "the first write answers a contentHash")
     second = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": MODULE, "mode": "append", "source": "// e2e_978_later\n",
+        "projectName": PROJECT, **module_address(MODULE), "mode": "append", "source": "// e2e_978_later\n",
     })
     assert_ok(second, "a later write")
     refused = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": MODULE, "mode": "replaceMethod", "methodName": "Target",
+        "projectName": PROJECT, **module_address(MODULE), "mode": "replaceMethod", "methodName": "Target",
         "expectedHash": stale, "source": "Procedure Target() Export\n\tValue = 9;\nEndProcedure\n",
     })
     err = assert_error(refused, "an edit carrying the first write's token after a second write")

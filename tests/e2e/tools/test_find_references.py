@@ -76,6 +76,7 @@ import re
 import time
 
 from harness import (
+    module_address,
     clean_call,
     call,
     assert_ok,
@@ -585,7 +586,7 @@ def test_adopted_object_from_the_extension_lists_base_callers_and_names_the_copy
     path = "CommonModules/%s/Module.bsl" % user
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + user}),
               "create the base caller module")
-    assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": path, "mode": "replace",
+    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path), "mode": "replace",
                                            "source": "Procedure Use() Export\n\tCalc.Add(1, 2);\nEndProcedure\n"}),
               "write the base caller")
     wait_for_named_projects_ready({PROJECT, TESTS_PROJECT, EXT_OBJECTS_PROJECT}, ctx="#1373 base caller")

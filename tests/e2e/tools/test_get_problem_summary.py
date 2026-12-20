@@ -40,6 +40,7 @@ import re
 import time
 
 from harness import (
+    module_address,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT, _fail,
     wait_for_project_ready,
@@ -75,7 +76,7 @@ def _seed_and_wait_for_module_group():
     vacuously true.
     """
     w = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": SEEDED_MODULE_PATH,
+        "projectName": PROJECT, **module_address(SEEDED_MODULE_PATH),
         "mode": "append", "source": SEEDED_BAD_SOURCE,
     })
     assert_ok(w, "seeding a BSL syntax error into %s" % SEEDED_MODULE_PATH)

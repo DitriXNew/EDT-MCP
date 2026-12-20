@@ -18,6 +18,7 @@ import os
 import time
 
 from harness import (
+    module_address,
     PROJECT,
     PROJECT_DIR,
     _fail,
@@ -271,17 +272,16 @@ def test_eds_nested_form_handler_writes_module():
         poll_disk_contains_all("%s/Forms/%s/Form.form" % (form_dir, name), ["E2EOnOpen"],
                                ctx="the handler binding is in Form.form")
         module = "%s/Forms/%s/Module.bsl" % (form_dir, name)
-        w = call("write_module_source", {"projectName": PROJECT, "objectName": owner,
-                                         "moduleType": "FormModule", "formName": name, "mode": "replace",
+        w = call("write_module_source", {"projectName": PROJECT, "fqn": form, "mode": "replace",
                                          "source": "&AtClient\nProcedure E2EOnOpen(Cancel)\nEndProcedure\n",
                                          "awaitMarkers": False, "rejectOnNewMarkers": "none"})
         assert_ok(w, "write the handler procedure into the form module of " + owner)
         poll_disk_contains_all(module, ["E2EOnOpen"], ctx="the handler procedure is in the form module")
         rel = module[len("src/"):]
-        read = call("read_module_source", {"projectName": PROJECT, "modulePath": rel})
+        read = call("read_module_source", {"projectName": PROJECT, **module_address(rel)})
         assert_ok(read, "read_module_source of the nested form module")
         assert_contains(read.text, "E2EOnOpen", "read_module_source returns the handler")
-        structure = call("get_module_structure", {"projectName": PROJECT, "modulePath": rel})
+        structure = call("get_module_structure", {"projectName": PROJECT, **module_address(rel)})
         assert_ok(structure, "get_module_structure of the nested form module")
         assert_contains(structure.text, "E2EOnOpen", "get_module_structure lists the handler")
 
@@ -297,32 +297,31 @@ def test_eds_nested_form_module_write():
         name = form.rsplit(".", 1)[1]
         module = "%s/Forms/%s/Module.bsl" % (form_dir, name)
         source = "Procedure E2EWrite_%s()\nEndProcedure\n" % name
-        r = call("write_module_source", {"projectName": PROJECT, "objectName": owner,
-                                         "moduleType": "FormModule", "formName": name,
+        r = call("write_module_source", {"projectName": PROJECT, "fqn": form,
                                          "mode": "replace", "source": source,
                                          "awaitMarkers": False, "rejectOnNewMarkers": "none"})
-        assert_ok(r, "write the form module by objectName+formName of " + owner)
+        assert_ok(r, "write the form module by the form's fqn " + form)
+        assert_contains(r.text, "fqn: " + form + "\nmoduleType: Module\n", "the answer names the form module")
+        assert ".bsl" not in r.text, "the answer carries no file path: " + r.text[:600]
         poll_disk_contains_all(module, ["E2EWrite_" + name], ctx="the module is written at " + module)
-        # the same module by its path
+        # the same module with the kind named, as a Russian token
         source2 = "Procedure E2EPath_%s()\nEndProcedure\n" % name
         # The module exists now, so a full replace follows the lost-update protocol: expectedSource is
         # the content last written.
-        r = call("write_module_source", {"projectName": PROJECT, "modulePath": module[len("src/"):],
+        r = call("write_module_source", {"projectName": PROJECT, "fqn": form, "moduleType": "\u041c\u043e\u0434\u0443\u043b\u044c",
                                          "mode": "replace", "source": source2, "expectedSource": source,
                                          "awaitMarkers": False, "rejectOnNewMarkers": "none"})
-        assert_ok(r, "write the form module by modulePath")
-        poll_disk_contains_all(module, ["E2EPath_" + name], ctx="the path write reached the same file")
+        assert_ok(r, "write the form module with moduleType Модуль")
+        poll_disk_contains_all(module, ["E2EPath_" + name], ctx="the second write reached the same file")
 
-    listing = call("list_modules", {"projectName": PROJECT, "nameFilter": "ExternalDataSources"})
+    listing = call("list_modules", {"projectName": PROJECT, "nameFilter": "ExternalDataSource."})
     assert_ok(listing, "list_modules over the data source")
-    for form, form_dir in ((TF, TABLE_DIR), (CF, CUBE_DIR), (DF, DIM_DIR)):
-        name = form.rsplit(".", 1)[1]
-        row = [line for line in listing.text.splitlines() if "Forms/%s/Module.bsl" % name in line]
+    for form in (TF, CF, DF):
+        row = [line for line in listing.text.splitlines() if line.startswith("| " + form + " |")]
         if len(row) != 1:
-            _fail("expected one list_modules row for form %s: %r" % (name, listing.text[:1500]))
-        assert_contains(row[0], "FormModule", "a nested form module is a FormModule")
-        assert_contains(row[0], form, "the row carries the full form address")
-        assert "| Module |" not in row[0], "a nested form module must not be the Module of the source: " + row[0]
+            _fail("expected one list_modules row for form %s: %r" % (form, listing.text[:1500]))
+        assert row[0] == "| %s | Module |" % form, "a nested form module is its form's Module: " + row[0]
+    assert ".bsl" not in listing.text, "list_modules names modules by address: " + listing.text[:1500]
 
 
 # ------------------------------------------------------------
@@ -383,11 +382,11 @@ def test_eds_nested_form_refusals_leave_tree_unchanged():
         ("delete_metadata", {"fqn": TF + ".Attribute.Nope", "confirm": True}, ["Nope"]),
         ("delete_metadata", {"fqn": TABLE + ".Form.Nope", "confirm": True}, ["Nope"]),
         ("create_metadata", {"fqn": TF + ".Fielld.X"}, ["Fielld"]),
-        ("write_module_source", {"objectName": TABLE, "moduleType": "FormModule", "formName": "Nope",
+        ("write_module_source", {"fqn": TABLE + ".Form.Nope",
                                  "mode": "replace", "source": "Procedure P()\nEndProcedure\n"}, ["Nope"]),
-        ("write_module_source", {"objectName": TABLE, "moduleType": "ObjectModule",
+        ("write_module_source", {"fqn": TABLE, "moduleType": "CommandModule",
                                  "mode": "replace", "source": "Procedure P()\nEndProcedure\n"},
-         ["FormModule"]),
+         ["CommandModule"]),
     )
     for tool, args, names in cases:
         full = dict(args, projectName=PROJECT)

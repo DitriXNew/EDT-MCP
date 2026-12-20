@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 
 import harness
 from harness import (
+    module_address,
     call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_no_diff_rel,
     e2e_test, PROJECT, PROJECT_DIR, TESTS_PROJECT, TESTS_PROJECT_REL, PROJECT_REL, REPO_ROOT,
     E2ECallTimeout, EXT_OBJECTS_PROJECT, read_fixture_file, restore_extension_fixture, settle_or_fail,
@@ -52,7 +53,7 @@ def _ref_type(fqn, target, ctx):
 
 
 def _module(path, source, ctx):
-    return ("write_module_source", {"modulePath": path, "mode": "replace", "source": source, "overwrite": True}, ctx)
+    return ("write_module_source", {**module_address(path), "mode": "replace", "source": source, "overwrite": True}, ctx)
 
 
 def _source_bytes(path):

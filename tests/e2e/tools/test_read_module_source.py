@@ -1,39 +1,55 @@
 """
 e2e tests for read_module_source (kind: read).
 
-read_module_source returns YAML frontmatter (projectName, module, totalLines;
-plus startLine/endLine for non-empty files) followed by the source in a fenced
-bsl block. Response type is MARKDOWN, so the payload lands in Result.text.
+read_module_source reads a module named by its address: fqn (the object that owns it) and
+moduleType (omitted when the object has one module kind). It returns YAML frontmatter
+(projectName, fqn, moduleType, contentHash, totalLines; plus startLine/endLine for non-empty
+files) followed by the source in a fenced bsl block. Response type is MARKDOWN, so the payload
+lands in Result.text. The answer names the module by its canonical English pair, never by a file.
 
 A read tool must never mutate the project on disk: every test below ends with
 assert_no_diff() as the non-destructive guardrail (SKILL §4).
 
 Happy-path fixtures (committed baseline of TestConfiguration):
-  - CommonModules/Error/Module.bsl  -> single token "Error"
-  - CommonModules/OK/Module.bsl     -> EMPTY (totalLines == 0)
+  - CommonModule.Error          -> single token "Error"
+  - CommonModule.OK             -> EMPTY (totalLines == 0)
+  - CommonModule.Вычисление     -> Функция Маркер() Экспорт / Возврат 1;
+  - Configuration               -> ManagedApplicationModule (several kinds: moduleType required)
 
-Negative matrix targets the tool's REAL execute() errors (read from the Java):
-  - missing projectName        -> "projectName is required"
-  - missing modulePath         -> "modulePath is required. Example: ..."
-  - non-existent project       -> "Project not found: <name>. Use list_projects ..."
-  - non-existent module path   -> "File not found: <path>. Pass a src/-relative module path ..."
-  - existing object, no module -> "Module <path> has no source file yet ... write_module_source mode=replace"
-  - not a relative module path -> "modulePath <rule>: '<value>'. Use list_modules ..."
-                                  (absolute, network share, device path, URI, ':',
-                                  '..'), judged by spelling before any filesystem call
+Negative matrix targets the tool's REAL errors:
+  - missing projectName / fqn   -> "<param> is required"
+  - non-existent project        -> "Project not found: <name>. Use list_projects ..."
+  - unknown owner               -> "No metadata object '<fqn>' ... get_metadata_objects lists the objects."
+  - several kinds, none named   -> "'<fqn>' has several modules: ... Pass moduleType."
+  - a kind the owner lacks      -> "'<fqn>' has no <kind>; its modules: ..."
+  - kind appended to the fqn    -> "... ends with a module kind ... pass fqn '<owner>' and moduleType ..."
+  - existing object, no module  -> "Module '<fqn> <kind>' has no source file yet ... write_module_source mode=replace"
+  - a template                  -> refused: read it with get_metadata_details, edit it with template_content
+  - the retired modulePath      -> refused as an unknown argument, naming fqn + moduleType
 """
 
-import os
+import re
 
 from harness import (
-    call, assert_ok, assert_error, assert_error_quality,
-    assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT, PROJECT_DIR,
+    call, assert_ok, assert_error, assert_error_quality, E2EAssertion,
+    assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT,
 )
 
-# Fixture with real content: the file holds the single token "Error".
-ERROR_MODULE = "CommonModules/Error/Module.bsl"
-# Fixture that is empty in the committed baseline.
-EMPTY_MODULE = "CommonModules/OK/Module.bsl"
+ERROR_FQN = "CommonModule.Error"
+EMPTY_FQN = "CommonModule.OK"
+RU_NAME = "Вычисление"
+RU_COMMON_MODULE = "ОбщийМодуль"
+RU_MODULE = "Модуль"
+RU_MANAGED_APP_MODULE = "МодульУправляемогоПриложения"
+_HASH = re.compile(r'contentHash:\s*"?([0-9a-f]{16})"?')
+
+
+def _no_path(text, ctx):
+    """The answer names the module by its address only: no file, no retired key."""
+    assert_not_contains(text or "", ".bsl", ctx + ": the answer names no file")
+    assert_not_contains(text or "", "src/", ctx + ": the answer names no file")
+    assert_not_contains(text or "", "module:", ctx + ": the retired module key is gone")
+    assert_not_contains(text or "", "modulePath", ctx + ": the retired modulePath is gone")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -41,75 +57,53 @@ EMPTY_MODULE = "CommonModules/OK/Module.bsl"
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="read_module_source", kind="read")
 def test_reads_module_content_and_does_not_mutate():
-    """Full-file read of a non-empty module returns its real source + frontmatter.
+    """Full-file read of a non-empty module returns its real source + frontmatter naming the pair.
 
     Mutation thinking: if the tool returned a no-op / wrong file / empty body,
-    the 'Error' token or the module path would be absent and this would FAIL.
+    the 'Error' token or the module address would be absent and this would FAIL.
     """
-    r = call("read_module_source", {"projectName": PROJECT, "modulePath": ERROR_MODULE})
+    r = call("read_module_source", {"projectName": PROJECT, "fqn": ERROR_FQN})
     assert_ok(r, "read non-empty module")
-    # Frontmatter must echo the module that was actually read.
-    assert_contains(r.text, ERROR_MODULE, "frontmatter must name the module read")
-    # The real on-disk content of this module is the single token "Error".
-    assert_contains(r.text, "Error", "fenced body must contain the module's real source")
-    # Non-empty file -> frontmatter carries a line count and a fenced bsl block.
+    assert_contains(r.text, "fqn: CommonModule.Error\nmoduleType: Module\n",
+                    "frontmatter must name the module read by its pair")
+    assert_contains(r.text, "```bsl\nError\n```", "fenced body must contain the module's real source")
     assert_contains(r.text, "totalLines", "frontmatter must report totalLines")
-    assert_contains(r.text, "```bsl", "source must be in a fenced bsl block")
+    _no_path(r.text, "a module read")
     assert_no_diff("a read tool must not touch the project on disk")
 
 
 @e2e_test(tool="read_module_source", kind="read")
 def test_emits_content_hash_for_lost_update_round_trip():
-    """The frontmatter carries a contentHash token for the optimistic-lock round-trip.
-
-    Mutation thinking: if the tool stopped emitting the token (or emitted a
-    non-deterministic / wrong-shaped value), the 16-hex-char match would FAIL.
-    The token must be stable across two reads of the unchanged file, since
-    write_module_source recomputes it to validate an expectedHash.
-    """
-    import re
-    r = call("read_module_source", {"projectName": PROJECT, "modulePath": ERROR_MODULE})
+    """The frontmatter carries a contentHash token for the optimistic-lock round-trip, stable across
+    reads; the omitted and the explicit moduleType of a single-kind owner read the same module."""
+    r = call("read_module_source", {"projectName": PROJECT, "fqn": ERROR_FQN})
     assert_ok(r, "read for contentHash")
-    assert_contains(r.text, "contentHash", "frontmatter must carry a contentHash")
-    m = re.search(r'contentHash:\s*"?([0-9a-f]{16})"?', r.text or "")
+    m = _HASH.search(r.text or "")
     if not m:
-        from harness import E2EAssertion
         raise E2EAssertion("contentHash is not a 16-hex token:\n%s" % (r.text or "")[:300])
-    # Stable: a second read of the unchanged file yields the same token.
-    r2 = call("read_module_source", {"projectName": PROJECT, "modulePath": ERROR_MODULE})
-    m2 = re.search(r'contentHash:\s*"?([0-9a-f]{16})"?', r2.text or "")
+    r2 = call("read_module_source", {"projectName": PROJECT, "fqn": ERROR_FQN, "moduleType": "Module"})
+    assert_ok(r2, "read with the explicit moduleType")
+    m2 = _HASH.search(r2.text or "")
     assert m2 and m2.group(1) == m.group(1), "contentHash must be stable across reads of an unchanged file"
+    assert r2.text == r.text, "an omitted moduleType on a single-kind owner reads that one module"
     assert_no_diff("a read tool must not touch the project on disk")
 
 
 @e2e_test(tool="read_module_source", kind="read")
 def test_reads_empty_module_reports_zero_lines():
-    """An empty module reads back with totalLines: 0 (the documented contract).
-
-    Mutation thinking: a broken tool that injected text or mis-counted would
-    not report 'totalLines: 0'; a tool that errored on empty files would fail
-    assert_ok. Both regressions are caught here.
-    """
-    r = call("read_module_source", {"projectName": PROJECT, "modulePath": EMPTY_MODULE})
+    """An empty module reads back with totalLines: 0 (the documented contract)."""
+    r = call("read_module_source", {"projectName": PROJECT, "fqn": EMPTY_FQN})
     assert_ok(r, "read empty module")
-    assert_contains(r.text, EMPTY_MODULE, "frontmatter must name the empty module")
-    # Per the tool contract: for an empty file totalLines is 0.
+    assert_contains(r.text, "fqn: CommonModule.OK\nmoduleType: Module\n", "frontmatter must name the empty module")
     assert_contains(r.text, "totalLines: 0", "empty file must report totalLines: 0")
     assert_no_diff("a read tool must not touch the project on disk")
 
 
 @e2e_test(tool="read_module_source", kind="read")
 def test_line_range_clamps_to_first_line():
-    """A startLine/endLine range returns the requested window with matching frontmatter.
-
-    The Error module has exactly one line ('Error'); requesting line 1..1 must
-    echo startLine: 1 / endLine: 1 and still contain the source token.
-
-    Mutation thinking: a tool that ignored the range params or off-by-one'd the
-    window would emit a different startLine/endLine and this would FAIL.
-    """
+    """A startLine/endLine range returns the requested window with matching frontmatter."""
     r = call("read_module_source", {
-        "projectName": PROJECT, "modulePath": ERROR_MODULE,
+        "projectName": PROJECT, "fqn": ERROR_FQN,
         "startLine": 1, "endLine": 1,
     })
     assert_ok(r, "read line range 1..1")
@@ -119,110 +113,44 @@ def test_line_range_clamps_to_first_line():
     assert_no_diff("a read tool must not touch the project on disk")
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Negative matrix (missing required params + non-existent project/module)
-# ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="read_module_source", kind="read")
-def test_missing_projectname_errors_clearly():
-    """Missing required projectName -> clear, value-naming error; no disk change."""
-    r = call("read_module_source", {"modulePath": ERROR_MODULE})
-    err = assert_error(r, "missing required projectName")
-    # The tool's real message is exactly "projectName is required".
-    # AUDIT: this message names the param but offers NO next step (no sibling
-    # tool / fix hint), so suggests=[] is intentional, not laziness.
-    assert_error_quality(err, names=["projectName is required"], suggests=[],
-                         ctx="missing projectName names the param")
-    assert_no_diff("an invalid call must not touch the project on disk")
-
-
-@e2e_test(tool="read_module_source", kind="read")
-def test_missing_modulepath_errors_with_example():
-    """Missing required modulePath -> error names the param AND gives an example path."""
-    r = call("read_module_source", {"projectName": PROJECT})
-    err = assert_error(r, "missing required modulePath")
-    # Real message: "modulePath is required. Example: 'CommonModules/MyModule/Module.bsl'".
-    # The example path token is delimiter-free and survives Gson HTML-escaping,
-    # so it is a safe actionable anchor (the surrounding quotes are escaped).
-    assert_error_quality(err, names=["modulePath is required"], suggests=["CommonModules"],
-                         ctx="missing modulePath names the param and shows a format example")
-    assert_no_diff("an invalid call must not touch the project on disk")
+def test_russian_type_and_kind_tokens_answer_canonical_english():
+    """Type and kind tokens are bilingual; the Name is the programmatic Cyrillic Name; the answer is
+    canonical English and the same text as the English call."""
+    english = call("read_module_source", {"projectName": PROJECT, "fqn": "CommonModule." + RU_NAME})
+    assert_ok(english, "read by English tokens")
+    russian = call("read_module_source", {"projectName": PROJECT, "fqn": RU_COMMON_MODULE + "." + RU_NAME,
+                                          "moduleType": RU_MODULE})
+    assert_ok(russian, "read by Russian tokens")
+    assert_contains(russian.text, "fqn: CommonModule." + RU_NAME + "\nmoduleType: Module\n",
+                    "Russian tokens are answered in canonical English")
+    assert_contains(russian.text, "Функция Маркер() Экспорт", "the real Russian module is read")
+    assert russian.text == english.text, "both spellings address the same module:\n%s\n%s" % (russian.text,
+                                                                                               english.text)
+    _no_path(russian.text, "a Russian-token read")
+    assert_no_diff("a read tool must not touch the project on disk")
 
 
 @e2e_test(tool="read_module_source", kind="read")
-def test_nonexistent_project_errors_clearly():
-    """A non-existent projectName -> error names the bad project; no disk change."""
-    bad = "NoSuchProject_ZZZ"
-    r = call("read_module_source", {"projectName": bad, "modulePath": ERROR_MODULE})
-    err = assert_error(r, "non-existent project")
-    # Real message (shared ProjectContext.notFoundMessage): "Project not found:
-    # <name>. Use list_projects to see available projects." Names the value AND
-    # points at the list_projects discovery tool as the next step.
-    assert_error_quality(err, names=[bad, "Project not found"], suggests=["list_projects"],
-                         ctx="non-existent project names the bad value and points at list_projects")
-    assert_no_diff("an invalid call must not touch the project on disk")
-
-
-@e2e_test(tool="read_module_source", kind="read")
-def test_nonexistent_module_path_errors_with_format_hint():
-    """A non-existent modulePath -> error names the bad path AND shows the format.
-
-    Mutation thinking: a tool that silently returned empty source (instead of an
-    error) for a missing file would fail assert_error; a tool whose message
-    omitted the bad path would fail assert_error_quality.
-    """
-    bad = "Catalog/DoesNotExist/Module.bsl"
-    r = call("read_module_source", {"projectName": PROJECT, "modulePath": bad})
-    err = assert_error(r, "non-existent module path")
-    # Real message: "File not found: <path>. Pass a src/-relative module path, e.g.
-    # 'CommonModules/ModuleName/Module.bsl' or 'Documents/DocName/ObjectModule.bsl'; list_modules lists them."
-    # Names the bad path; the "File not found" + "CommonModules" format hint are
-    # delimiter-free actionable anchors.
-    # AUDIT: the hint shows the path FORMAT but names no sibling discovery tool
-    # (e.g. list_modules / get_metadata_objects) to find a valid module path.
-    assert_error_quality(err, names=[bad, "File not found"],
-                         suggests=["CommonModules"],
-                         ctx="non-existent module path names the value and the format")
-    assert_no_diff("an invalid call must not touch the project on disk")
-
-
-@e2e_test(tool="read_module_source", kind="read")
-def test_unwritten_module_of_an_existing_object_points_at_write_module_source():
-    """Catalog.Catalog exists but has no ManagerModule.bsl: the path is right, so the answer says the module
-    was never written and how to create it, echoing the caller's path without a src/ prefix."""
-    path = "Catalogs/Catalog/ManagerModule.bsl"
-    r = call("read_module_source", {"projectName": PROJECT, "modulePath": path})
-    err = assert_error(r, "an existing object's unwritten module")
-    assert_error_quality(err, names=["Module " + path + " has no source file yet"],
-                         suggests=["write_module_source mode=replace"],
-                         ctx="an unwritten module names the create route")
-    assert_not_contains(err, "src/" + path, "the caller's src-relative path is echoed as passed")
-    assert_not_contains(err, "Pass a src/-relative", "a well-formed path gets no format advice")
-    assert_no_diff("an invalid call must not touch the project on disk")
-
-
-@e2e_test(tool="read_module_source", kind="read")
-def test_misspelled_module_name_of_an_existing_object_gets_the_address_form():
-    """CommonModule.Calc exists, but Modul.bsl is no module of a common module: the answer must not
-    send the caller to create source there; it shows the address form and list_modules."""
-    path = "CommonModules/Calc/Modul.bsl"
-    r = call("read_module_source", {"projectName": PROJECT, "modulePath": path})
-    err = assert_error(r, "a misspelled module of an existing object")
-    assert_error_quality(err, names=["File not found: " + path],
-                         suggests=["Pass a src/-relative module path", "list_modules"],
-                         ctx="a misspelled module name gets the address form")
-    assert_not_contains(err, "has no source file yet", "a wrong file name is not an unwritten module")
-    assert_no_diff("an invalid call must not touch the project on disk")
+def test_configuration_module_accepts_its_kind_in_both_languages():
+    """Configuration has several module kinds: the kind is named, English or Russian."""
+    for kind in ("ManagedApplicationModule", RU_MANAGED_APP_MODULE):
+        r = call("read_module_source", {"projectName": PROJECT, "fqn": "Configuration", "moduleType": kind})
+        assert_ok(r, "read the managed application module as " + kind)
+        assert_contains(r.text, "fqn: Configuration\nmoduleType: ManagedApplicationModule\n",
+                        "the configuration module is answered by its canonical pair")
+        _no_path(r.text, "a configuration module read")
+    assert_no_diff("a read tool must not touch the project on disk")
 
 
 @e2e_test(tool="read_module_source", kind="read")
 def test_english_object_name_resolves_in_upper_and_lower_case():
-    """#550: both cases must read the existing Error module's source."""
+    """#550: both cases must read the existing Error module's source; the answer carries the Name as
+    the model spells it."""
     for name in ("ERROR", "error"):
-        result = call("read_module_source", {
-            "projectName": PROJECT, "modulePath": "CommonModules/%s/Module.bsl" % name,
-        })
+        result = call("read_module_source", {"projectName": PROJECT, "fqn": "CommonModule." + name})
         assert_ok(result, "read English object name in another case")
-        assert_contains(result.text, "module: CommonModules/Error/Module.bsl", "echo the canonical resource path")
+        assert_contains(result.text, "fqn: CommonModule.Error\n", "echo the canonical Name")
         assert_contains(result.text, "```bsl\nError\n```", "the real file's source must be returned")
     assert_no_diff("case-insensitive reads must leave the fixture unchanged")
 
@@ -231,11 +159,9 @@ def test_english_object_name_resolves_in_upper_and_lower_case():
 def test_russian_object_name_resolves_in_upper_and_lower_case():
     """The programmatic Cyrillic Name is case-insensitive, independently of synonyms."""
     for name in ("ВЫЧИСЛЕНИЕ", "вычисление"):
-        result = call("read_module_source", {
-            "projectName": PROJECT, "modulePath": "CommonModules/%s/Module.bsl" % name,
-        })
+        result = call("read_module_source", {"projectName": PROJECT, "fqn": "CommonModule." + name})
         assert_ok(result, "read Russian object name in another case")
-        assert_contains(result.text, "module: CommonModules/Вычисление/Module.bsl", "echo the canonical Cyrillic path")
+        assert_contains(result.text, "fqn: CommonModule.Вычисление\n", "echo the canonical Cyrillic Name")
         assert_contains(result.text, "Функция Маркер() Экспорт", "the real Russian module must be read")
         assert_contains(result.text, "Возврат 1;", "the real method body must be read")
     assert_no_diff("case-insensitive Russian reads must leave the fixture unchanged")
@@ -248,41 +174,136 @@ def test_windowed_formatter_contract():
     assert_no_diff("pinned formatter reads must not change fixture files")
 
 
+# ──────────────────────────────────────────────────────────────────────────────
+# Negative matrix
+# ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="read_module_source", kind="read")
-def test_rejects_non_modules_and_traversal():
-    for path in ("../src/" + ERROR_MODULE, "../.project", "CommonModules/../../.project",
-                 "CommonModules\\..\\..\\.project", "Configuration.mdo"):
-        result = call("read_module_source", {"projectName": PROJECT, "modulePath": path})
-        error = assert_error(result, path)
-        assert_error_quality(error, names=[path, "modulePath"], suggests=["list_modules"],
-                             ctx="a traversal or non-module path is refused naming the value")
-    assert_no_diff("rejected reads must leave the fixture unchanged")
+def test_missing_projectname_errors_clearly():
+    """Missing required projectName -> clear, value-naming error; no disk change."""
+    r = call("read_module_source", {"fqn": ERROR_FQN})
+    err = assert_error(r, "missing required projectName")
+    # AUDIT: this message names the param but offers NO next step, so suggests=[] is intentional.
+    assert_error_quality(err, names=["projectName is required"], suggests=[],
+                         ctx="missing projectName names the param")
+    assert_no_diff("an invalid call must not touch the project on disk")
 
 
 @e2e_test(tool="read_module_source", kind="read")
-def test_refuses_every_non_relative_address_by_spelling():
-    """Module addresses are relative to the project's src folder only. An absolute path
-    - even to this project's own module -, a network share, a device path, a URI and
-    any ':' are refused before any filesystem or workspace call, naming the value and
-    list_modules, and no module text is returned."""
-    own = os.path.join(PROJECT_DIR, "src", *ERROR_MODULE.split("/"))
-    forms = [
-        own,
-        own.replace("\\", "/"),
-        "/" + ERROR_MODULE,
-        "\\" + ERROR_MODULE.replace("/", "\\"),
-        r"\\192.0.2.1\share\Module.bsl",
-        "//192.0.2.1/share/Module.bsl",
-        r"\\?\C:\no\such\Module.bsl",
-        r"\\.\pipe\e2e.bsl",
-        "file:///" + own.replace("\\", "/"),
-        "X/Y.bsl:" + ERROR_MODULE,
-        ERROR_MODULE + ":stream.bsl",
-    ]
-    for path in forms:
-        result = call("read_module_source", {"projectName": PROJECT, "modulePath": path})
-        error = assert_error(result, path)
-        assert_error_quality(error, names=[path, "modulePath"], suggests=["list_modules"],
-                             ctx="a non-relative module address is refused by its spelling")
-        assert_not_contains(result.text or "", "```bsl", "a refused read must return no module text")
+def test_missing_fqn_errors_with_example():
+    """Missing fqn -> the error names the param and shows owner examples."""
+    r = call("read_module_source", {"projectName": PROJECT})
+    err = assert_error(r, "missing required fqn")
+    assert_error_quality(err, names=["fqn is required"], suggests=["CommonModule"],
+                         ctx="missing fqn names the param and shows an owner example")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_nonexistent_project_errors_clearly():
+    """A non-existent projectName -> error names the bad project and list_projects."""
+    bad = "NoSuchProject_ZZZ"
+    r = call("read_module_source", {"projectName": bad, "fqn": ERROR_FQN})
+    err = assert_error(r, "non-existent project")
+    assert_error_quality(err, names=[bad, "Project not found"], suggests=["list_projects"],
+                         ctx="non-existent project names the bad value and points at list_projects")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_unknown_owner_is_refused_actionably():
+    """An object that does not exist -> the error names it and the tool that lists objects."""
+    bad = "CommonModule.DoesNotExist_zzz"
+    r = call("read_module_source", {"projectName": PROJECT, "fqn": bad})
+    err = assert_error(r, "unknown owner")
+    assert_error_quality(err, names=[bad], suggests=["get_metadata_objects"],
+                         ctx="an unknown owner names the value and the discovery tool")
+    assert_not_contains(r.text or "", "```bsl", "a refused read must return no module text")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_several_kinds_without_module_type_are_refused():
+    """Configuration has several modules: without moduleType the refusal lists them."""
+    r = call("read_module_source", {"projectName": PROJECT, "fqn": "Configuration"})
+    err = assert_error(r, "a multi-kind owner without moduleType")
+    assert_error_quality(err, names=["Configuration", "ManagedApplicationModule", "SessionModule"],
+                         suggests=["Pass moduleType"], ctx="the refusal lists the owner's kinds")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_foreign_kind_is_refused_with_the_owners_kinds():
+    """A common module has only Module: ObjectModule is refused naming the kinds it has."""
+    r = call("read_module_source", {"projectName": PROJECT, "fqn": ERROR_FQN, "moduleType": "ObjectModule"})
+    err = assert_error(r, "a kind the owner does not have")
+    assert_error_quality(err, names=["'" + ERROR_FQN + "' has no ObjectModule"], suggests=["its modules: Module"],
+                         ctx="a foreign kind is refused listing the owner's kinds")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_kind_appended_to_the_fqn_is_refused_with_the_split():
+    """'CommonModule.Error.Module' carries the kind inside fqn: the refusal shows the two values."""
+    r = call("read_module_source", {"projectName": PROJECT, "fqn": ERROR_FQN + ".Module"})
+    err = assert_error(r, "a kind appended to fqn")
+    assert_error_quality(err, names=[ERROR_FQN + ".Module"],
+                         suggests=["fqn '" + ERROR_FQN + "' and moduleType 'Module'"],
+                         ctx="the refusal separates the owner and the kind")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_unwritten_module_of_an_existing_object_points_at_write_module_source():
+    """Catalog.Catalog exists but has no ManagerModule: the answer says the module was never written and
+    how to create it, by address and without a file path."""
+    r = call("read_module_source", {"projectName": PROJECT, "fqn": "Catalog.Catalog",
+                                    "moduleType": "ManagerModule"})
+    err = assert_error(r, "an existing object's unwritten module")
+    assert_error_quality(err, names=["Catalog.Catalog ManagerModule", "has no source file yet"],
+                         suggests=["write_module_source mode=replace"],
+                         ctx="an unwritten module names the create route")
+    _no_path(err, "an unwritten module")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_template_is_refused_with_the_template_tools():
+    """Templates are not modules: a template address names the tools that read and edit it."""
+    for fqn in ("CommonTemplate.PrintForm", "Catalog.Catalog.Template.Invoice"):
+        r = call("read_module_source", {"projectName": PROJECT, "fqn": fqn})
+        err = assert_error(r, "a template address " + fqn)
+        assert_error_quality(err, names=[fqn], suggests=["get_metadata_details", "template_content"],
+                             ctx="a template is refused naming the template tools")
+        assert_not_contains(r.text or "", "```bsl", "a refused read must return no text")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_retired_module_path_is_refused():
+    """modulePath is gone: passing it - alone, or beside fqn, or as a traversal - is refused as a
+    retired argument naming the module address, and no module text is returned."""
+    for arguments in ({"projectName": PROJECT, "modulePath": "CommonModules/Error/Module.bsl"},
+                      {"projectName": PROJECT, "fqn": ERROR_FQN, "modulePath": "CommonModules/Error/Module.bsl"},
+                      {"projectName": PROJECT, "modulePath": "../.project"}):
+        r = call("read_module_source", arguments)
+        err = assert_error(r, "the retired modulePath")
+        assert_error_quality(err, names=["modulePath"], suggests=["fqn", "moduleType"],
+                             ctx="a retired path argument names the address to pass")
+        assert_not_contains(r.text or "", "```bsl", "a refused read must return no module text")
+    assert_no_diff("refused reads must leave the fixture unchanged")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_path_spellings_in_fqn_are_refused_as_malformed():
+    """A path, traversal or URI passed as fqn is no address: refused by spelling, naming the form."""
+    for bad in ("CommonModules/Error/Module.bsl", "../.project", "CommonModules\\..\\..\\.project",
+                "file:///C:/x/Module.bsl"):
+        r = call("read_module_source", {"projectName": PROJECT, "fqn": bad})
+        err = assert_error(r, "a path spelled as fqn: " + bad)
+        # Either "<value> is not a metadata object address" or "Unknown metadata type '<head>'":
+        # both show the CommonModule owner form.
+        assert_error_quality(err, suggests=["CommonModule"],
+                             ctx="a path in fqn is refused with the address form")
+        assert_not_contains(err, "No such file", "a path in fqn is never opened as a file")
+        assert_not_contains(r.text or "", "```bsl", "a refused read must return no module text")
     assert_no_diff("refused reads must leave the fixture unchanged")

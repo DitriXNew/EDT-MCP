@@ -80,9 +80,9 @@ For collection order use `metadata_collection_state(project, fqn)` for the obser
 
 For **every** tool, in addition to the happy path, cover the **negative matrix**:
 
-- **Invalid path / non-existent object** — a `modulePath` / `fqn` / `objectName` that does not exist; a non-existent `projectName`.
+- **Invalid path / non-existent object** — an `fqn` (or `fqn` + `moduleType`) that does not exist; a non-existent `projectName`.
 - **Non-existent lines / ranges** — `startLine`/`endLine` out of range; an `oldSource` (searchReplace) that is not in the file.
-- **Invalid parameter combinations** — every XOR branch (both / neither of `modulePath` vs `objectName`), every conditional-required (`formName` when `moduleType=FormModule`, `commandName` when `moduleType=CommandModule`, `oldSource` when `mode=searchReplace`), an invalid `enum` value.
+- **Invalid parameter combinations** — every XOR branch (both / neither of two alternative arguments, e.g. `source` vs `fromFqn`), every conditional-required (`moduleType` for a multi-module `fqn`, `oldSource` when `mode=searchReplace`), an invalid `enum` value.
 - **Missing required parameter.**
 
 If a tool has XOR / conditional / enum parameters and you only tested the happy path, the test is **incomplete**.
@@ -93,7 +93,7 @@ A negative test must assert that the error is a **good** error:
 
 - `result.is_error` is `true` (machine-detectable — the server sets it via `ToolResult.error`).
 - The message **names the invalid value** — *which* path / object / parameter was wrong.
-- The message is **actionable** — a mini-instruction on what to do next: which sibling tool to use (e.g. *"object not found — use list_projects / get_metadata_objects to find a valid name"*) or how to fix the call (e.g. *"modulePath and objectName are mutually exclusive — pass only one"*).
+- The message is **actionable** — a mini-instruction on what to do next: which sibling tool to use (e.g. *"object not found — use list_projects / get_metadata_objects to find a valid name"*) or how to fix the call (e.g. *"source and fromFqn are alternatives — pass exactly one"*).
 - It is **NOT** a bare `"Error"`, a raw stack trace, or an opaque exception that leaked out of the tool.
 
 Use `assert_error_quality(err, names=[...], suggests=[...])`.
@@ -173,7 +173,7 @@ from harness import (
 
 # --- calling a tool ---
 r = call("write_module_source", {"projectName": PROJECT,
-                                 "modulePath": "CommonModules/OK/Module.bsl",
+                                 "fqn": "CommonModule.OK",
                                  "mode": "append", "source": "// x\n"})
 r.is_error      # bool   - did the tool report an error (server sets isError)
 r.text          # str    - content[0].text (digest/markdown). JSON tools put data in .structured!
@@ -189,8 +189,8 @@ assert_no_diff()                                  # read/rejected: working tree 
 # --- negative + error-quality ---
 e = assert_error(r, ctx="missing projectName")    # asserts is_error; returns the error text
 assert_error_quality(e,
-    names=["OK/DoesNotExist"],                    # the message names the bad value
-    suggests=["list_modules", "modulePath"])       # the message is actionable (mentions a next step/tool)
+    names=["CommonModule.DoesNotExist"],          # the message names the bad value
+    suggests=["get_metadata_objects"])             # the message is actionable (mentions a next step/tool)
 ```
 
 **Test registration:** each test is `@e2e_test(tool="<tool_name>", kind=...)`. Use one of the four kinds below. The **kind** names the verification idiom; only `write-metadata` changes orchestration (the post-test reset, §3):
@@ -217,7 +217,7 @@ The orchestrator discovers `@e2e_test` functions, runs them serially, `reset_fix
 @e2e_test(tool="write_module_source", kind="write")
 def test_append_adds_line_on_disk():
     r = call("write_module_source", {"projectName": "TestConfiguration",
-            "modulePath": "CommonModules/OK/Module.bsl", "mode": "append",
+            "fqn": "CommonModule.OK", "mode": "append",
             "source": "// e2e-probe\n"})
     assert_ok(r, "append")
     assert_diff_contains("// e2e-probe")          # proven on disk via git
@@ -225,7 +225,7 @@ def test_append_adds_line_on_disk():
 @e2e_test(tool="write_module_source", kind="write")
 def test_searchreplace_missing_oldsource_errors_clearly():
     r = call("write_module_source", {"projectName": "TestConfiguration",
-            "modulePath": "CommonModules/OK/Module.bsl", "mode": "searchReplace",
+            "fqn": "CommonModule.OK", "mode": "searchReplace",
             "oldSource": "THIS_DOES_NOT_EXIST", "source": "x"})
     e = assert_error(r, "searchReplace stale oldSource")
     assert_error_quality(e, names=["THIS_DOES_NOT_EXIST"], suggests=["read_module_source"])

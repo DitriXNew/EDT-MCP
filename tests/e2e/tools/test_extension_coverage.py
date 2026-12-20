@@ -27,6 +27,7 @@ Extension fixture ground truth (tests/tests, English module names):
 from uuid import uuid4
 
 from harness import (
+    module_address,
     rename_call,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_not_contains, assert_no_diff, settle_or_fail,
@@ -61,7 +62,7 @@ def test_extension_module_structure_resolves():
     """
     r = call("get_module_structure",
              {"projectName": TESTS_PROJECT,
-              "modulePath": "CommonModules/tests_MathHelper/Module.bsl"})
+              "fqn": "CommonModule.tests_MathHelper"})
     assert_ok(r, "get_module_structure on an extension module")
     assert_contains(r.text, "Subtract",
                     "the extension module's exported function must be in the structure")
@@ -93,7 +94,7 @@ def test_extension_module_source_reads():
     echoes the extension project name) — proving file reads work for an extension."""
     r = call("read_module_source",
              {"projectName": TESTS_PROJECT,
-              "modulePath": "CommonModules/tests_MathHelper/Module.bsl"})
+              "fqn": "CommonModule.tests_MathHelper"})
     assert_ok(r, "read_module_source on an extension module")
     assert_contains(r.text, "projectName: " + TESTS_PROJECT,
                     "frontmatter must echo the extension project name")
@@ -177,7 +178,7 @@ def test_core_method_footer_names_intercepting_extension():
     it, the intercepting method, and the annotation kind."""
     r = call("read_method_source",
              {"projectName": PROJECT,
-              "modulePath": "CommonModules/Calc/Module.bsl", "methodName": "Test"})
+              "fqn": "CommonModule.Calc", "methodName": "Test"})
     assert_ok(r, "read_method_source on the intercepted core method")
     assert_contains(r.text, "Intercepted by extension",
                     "the core method footer must announce extension interception")
@@ -196,7 +197,7 @@ def test_extension_method_footer_names_core_target():
     intercepts and the annotation kind."""
     r = call("read_method_source",
              {"projectName": TESTS_PROJECT,
-              "modulePath": "CommonModules/Calc/Module.bsl", "methodName": "tests_Test"})
+              "fqn": "CommonModule.Calc", "methodName": "tests_Test"})
     assert_ok(r, "read_method_source on the intercepting extension method")
     assert_contains(r.text, "intercepts core method",
                     "the extension method footer must announce what it intercepts")
@@ -210,7 +211,7 @@ def test_core_module_structure_lists_interception():
     """get_module_structure on the CORE module appends an 'Extension interception'
     section linking its methods to the extension interceptors."""
     r = call("get_module_structure",
-             {"projectName": PROJECT, "modulePath": "CommonModules/Calc/Module.bsl"})
+             {"projectName": PROJECT, "fqn": "CommonModule.Calc"})
     assert_ok(r, "get_module_structure on the intercepted core module")
     assert_contains(r.text, "Extension interception",
                     "the core module structure must carry an interception section")
@@ -225,7 +226,7 @@ def test_extension_module_source_shows_interception():
     section. (The footer touches the BSL model, which read_module_source resolves on
     the UI thread like the sibling code tools; this guards that path.)"""
     r = call("read_module_source",
-             {"projectName": TESTS_PROJECT, "modulePath": "CommonModules/Calc/Module.bsl"})
+             {"projectName": TESTS_PROJECT, "fqn": "CommonModule.Calc"})
     assert_ok(r, "read_module_source on the intercepting extension module")
     assert_contains(r.text, "Extension interception",
                     "the extension module source must carry an interception section")
@@ -243,7 +244,7 @@ def test_base_module_footers_include_an_extension_created_after_first_read():
     individual method footer. The per-method read establishes actual eligibility.
     """
     path = "CommonModules/Calc/Module.bsl"
-    base_args = {"projectName": PROJECT, "modulePath": path}
+    base_args = {"projectName": PROJECT, **module_address(path)}
     method_args = dict(base_args, methodName="Test")
     tools = ("get_module_structure", "read_module_source")
     name = "InterceptionE2E_" + uuid4().hex[:10]
@@ -270,7 +271,7 @@ def test_base_module_footers_include_an_extension_created_after_first_read():
         assert_ok(adopted, "adopt the same base common module into the new extension")
         assert adopted.structured.get("action") == "adopted", adopted.text
         written = call("write_module_source", {
-            "projectName": extension, "modulePath": path, "mode": "replace", "overwrite": True,
+            "projectName": extension, **module_address(path), "mode": "replace", "overwrite": True,
             "source": '&После("Test")\nПроцедура e2e_AfterTest()\nКонецПроцедуры\n',
         })
         assert_ok(written, "write the interceptor into the new extension")

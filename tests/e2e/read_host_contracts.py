@@ -85,9 +85,9 @@ def contract_list_modules(invoke, host_kind):
     count = _contract("list_modules", invoke, host_kind)
     result = invoke("list_modules", {"projectName": "TestConfiguration"})
     assert_ok(result, host_kind + " list_modules filesystem mode")
-    for path in ("CommonModules/Calc/Module.bsl", "CommonModules/Вычисление/Module.bsl",
-                 "Configuration/ManagedApplicationModule.bsl"):
-        assert_contains(result.text, path, host_kind + " filesystem enumeration must return real modules")
+    for row in ("| CommonModule.Calc | Module |", "| CommonModule.Вычисление | Module |",
+                "| Configuration | ManagedApplicationModule |"):
+        assert_contains(result.text, row, host_kind + " filesystem enumeration must return real modules")
     return count + 1
 
 

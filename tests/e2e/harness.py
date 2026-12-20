@@ -2585,6 +2585,54 @@ def read_disk(relpath):
         return f.read()
 
 
+# Folder -> FQN type/kind token of EDT's source layout, for module_address.
+_MODULE_FOLDER_TOKENS = {
+    "AccountingRegisters": "AccountingRegister", "AccumulationRegisters": "AccumulationRegister",
+    "BusinessProcesses": "BusinessProcess", "CalculationRegisters": "CalculationRegister",
+    "Catalogs": "Catalog", "ChartsOfAccounts": "ChartOfAccounts",
+    "ChartsOfCalculationTypes": "ChartOfCalculationTypes",
+    "ChartsOfCharacteristicTypes": "ChartOfCharacteristicTypes", "CommonCommands": "CommonCommand",
+    "CommonForms": "CommonForm", "CommonModules": "CommonModule", "Constants": "Constant",
+    "DataProcessors": "DataProcessor", "DocumentJournals": "DocumentJournal", "Documents": "Document",
+    "Enums": "Enum", "ExchangePlans": "ExchangePlan", "ExternalDataSources": "ExternalDataSource",
+    "FilterCriteria": "FilterCriterion", "HTTPServices": "HTTPService",
+    "InformationRegisters": "InformationRegister", "Reports": "Report", "Sequences": "Sequence",
+    "SettingsStorages": "SettingsStorage", "Tasks": "Task", "WebServices": "WebService",
+    "IntegrationServices": "IntegrationService", "Bots": "Bot", "WebSocketClients": "WebSocketClient",
+    "Forms": "Form", "Commands": "Command", "Tables": "Table", "Cubes": "Cube",
+    "DimensionTables": "DimensionTable", "Recalculations": "Recalculation",
+}
+
+
+def module_address(path, copy_source=False):
+    """The module address ({"fqn", "moduleType"}) of a src-relative module path, for tests that keep a path to
+    read the file on disk: 'Catalogs/X/Forms/F/Module.bsl' -> {"fqn": "Catalog.X.Form.F", "moduleType": "Module"}.
+    copy_source=True answers write_module_source's copy source keys (fromFqn, fromModuleType).
+    Spelling only, like the server's own path reading; a path it cannot map fails the test."""
+    address = _module_address(path)
+    if copy_source:
+        return {"fromFqn": address["fqn"], "fromModuleType": address["moduleType"]}
+    return address
+
+
+def _module_address(path):
+    parts = path.replace("\\", "/").split("/")
+    if parts and parts[0] == "src":
+        parts = parts[1:]
+    assert parts and parts[-1].endswith(".bsl"), "not a module path: " + path
+    kind = parts[-1][:-len(".bsl")]
+    folders = parts[:-1]
+    if folders == ["Configuration"]:
+        return {"fqn": "Configuration", "moduleType": kind}
+    assert len(folders) >= 2 and len(folders) % 2 == 0, "not a module path: " + path
+    segments = []
+    for i in range(0, len(folders), 2):
+        token = _MODULE_FOLDER_TOKENS.get(folders[i])
+        assert token, "unknown module folder %r in %s" % (folders[i], path)
+        segments += [token, folders[i + 1]]
+    return {"fqn": ".".join(segments), "moduleType": kind}
+
+
 def metadata_collection_state(project_name, fqn):
     """Read one actual model EList and its optional V8 code style autosort policy."""
     result = call("sort_metadata", {"projectName": project_name, "fqn": fqn, "mode": "list"})

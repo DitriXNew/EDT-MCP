@@ -124,7 +124,7 @@ def test_rename_data_processor_command_cascades_to_command_interface_and_rights(
         "put the command into the navigation panel")
     _write_module("&НаКлиенте\nПроцедура ОбработкаКоманды(ПараметрКоманды, ПараметрыВыполненияКоманды)\n"
                   "\t// E2E994 command body\nКонецПроцедуры\n",
-                  objectName="DataProcessor." + PROC, moduleType="CommandModule", commandName=CMD)
+                  fqn="DataProcessor.%s.Command.%s" % (PROC, CMD))
     _create("Subsystem." + SUB)
     _ok("modify_metadata", {"projectName": PROJECT, "fqn": "Subsystem." + SUB,
                             "content": [{"op": "add", "metadata": "DataProcessor." + PROC}]},
@@ -179,7 +179,7 @@ def test_rename_owned_form_moves_its_files_and_the_default_form_reference():
     _create("Catalog." + CAT)
     _create(old_fqn, setAsDefault=True)
     _write_module("&НаКлиенте\nПроцедура E2E994FormProc()\n\t// E2E994 form body\nКонецПроцедуры\n",
-                  objectName="Catalog." + CAT, moduleType="FormModule", formName=FORM)
+                  fqn="Catalog.%s.Form.%s" % (CAT, FORM))
     cat_dir = "src/Catalogs/%s" % CAT
     poll_disk_contains("%s/%s.mdo" % (cat_dir, CAT), "<defaultObjectForm>%s</defaultObjectForm>" % old_fqn,
                        timeout=30, ctx="setup: the form is the catalog's default object form")
@@ -245,7 +245,7 @@ def test_rename_enum_value_rewrites_its_bsl_reference():
     _create(old_fqn)
     _create("CommonModule." + USER_MODULE)
     _write_module("Функция E2E994Value() Экспорт\n\tВозврат Перечисления.%s.%s;\nКонецФункции\n" % (ENUM, VAL),
-                  modulePath="CommonModules/%s/Module.bsl" % USER_MODULE)
+                  fqn="CommonModule." + USER_MODULE)
 
     _preview_then_confirm(old_fqn, VAL_NEW, preview_needles=("Перечисления.%s.%s" % (ENUM, VAL),))
 

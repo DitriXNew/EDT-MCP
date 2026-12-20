@@ -19,6 +19,7 @@ rubber-stamping.
 """
 
 from harness import (
+    module_address,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_no_diff, assert_no_diff_rel, FIXTURE_REL_BY_PROJECT,
     e2e_test, PROJECT, TESTS_PROJECT, assert_diff_contains, read_disk, time,
@@ -348,7 +349,7 @@ def test_stored_module_queries_map_diagnostics_and_skip_dynamic_in_both_language
         listed = call("get_metadata_objects", {"projectName": PROJECT, "metadataType": "commonModules", "nameFilter": module})
         assert_ok(listed, "dedicated module model read-back")
         assert_contains(listed.text, "| " + module + " |", "the created module must exist in the model")
-        assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": path,
+        assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
                   "mode": "replace", "source": source, "overwrite": True}), "write stored query fixture")
         saved = read_disk("src/" + path)
         # EDT stores BSL with a BOM and CRLF; the text itself must match exactly.
@@ -413,7 +414,7 @@ def test_stored_module_with_regions_is_scanned_where_edt_accepts_a_missing_semic
         assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + module}),
                   "seed dedicated region module")
         assert_diff_contains("<name>%s</name>" % module, "the dedicated module must be exported")
-        assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": path,
+        assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
                   "mode": "replace", "source": source, "overwrite": True}), "write the region fixture")
         saved = read_disk("src/" + path)
         assert saved.lstrip("﻿").replace("\r\n", "\n") == source, "the exact region fixture must reach disk"
@@ -438,7 +439,7 @@ def test_stored_module_with_regions_is_scanned_where_edt_accepts_a_missing_semic
               '\t#КонецОбласти\n'
               '\tСообщить(Текст);\n'
               'КонецПроцедуры\n')
-    assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": path,
+    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
               "mode": "replace", "source": broken, "overwrite": True, "skipSyntaxCheck": True}),
               "write the broken control")
     err = assert_error(call("validate_query", {"projectName": PROJECT, "fqn": "CommonModule.E2EОбласти921"}),
@@ -459,7 +460,7 @@ def test_module_input_contract_and_resolution_errors_are_actionable():
         ({"fqn": "CommonModule.Missing538"}, ["Missing538"], ["get_metadata_objects"]),
         ({"fqn": "Catalog.Catalog"}, ["Catalog.Catalog"], ["moduleType"]),
         ({"fqn": calc, "method": "Missing538"}, ["Missing538"], ["get_module_structure"]),
-        ({"modulePath": "CommonModules/Calc/Module.bsl"}, ["modulePath"], ["fqn", "moduleType"]),
+        ({"fqn": "CommonModule.Calc"}, ["modulePath"], ["fqn", "moduleType"]),
     ]:
         r = call("validate_query", {"projectName": PROJECT, **args})
         err = assert_error(r, "module input contract")

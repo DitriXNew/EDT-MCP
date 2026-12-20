@@ -65,6 +65,7 @@ Missing methods return isError with the real available-method list.
 import time
 
 from harness import (
+    module_address,
     call,
     assert_ok,
     assert_error,
@@ -693,7 +694,7 @@ def _seed(module_path, source, expect_method):
     get_module_structure for the seeded method and only then run the assertion under test.
     Without it a failure would be indistinguishable from a broken walk."""
     w = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": module_path,
+        "projectName": PROJECT, **module_address(module_path),
         "mode": "append", "source": source,
     })
     assert_ok(w, "seeding %s" % module_path)
@@ -702,7 +703,7 @@ def _seed(module_path, source, expect_method):
     deadline = time.time() + 30
     last = ""
     while time.time() < deadline:
-        s = call("get_module_structure", {"projectName": PROJECT, "modulePath": module_path})
+        s = call("get_module_structure", {"projectName": PROJECT, **module_address(module_path)})
         last = s.text or ""
         if expect_method in last:
             return
@@ -1147,7 +1148,7 @@ EndProcedure
 def _replace1094(module_path, source, method):
     """Replace isolated fixture modules, creating optional ones; prove bytes before the next MCP call."""
     written = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": module_path, "mode": "replace", "source": source,
+        "projectName": PROJECT, **module_address(module_path), "mode": "replace", "source": source,
         "overwrite": True,
     })
     assert_ok(written, "seed " + module_path)
@@ -1156,7 +1157,7 @@ def _replace1094(module_path, source, method):
     wait_for_project_ready()
     deadline = time.time() + 30
     while time.time() < deadline:
-        structure = call("get_module_structure", {"projectName": PROJECT, "modulePath": module_path})
+        structure = call("get_module_structure", {"projectName": PROJECT, **module_address(module_path)})
         assert_ok(structure, "model read-back " + module_path)
         if method in (structure.text or ""):
             return

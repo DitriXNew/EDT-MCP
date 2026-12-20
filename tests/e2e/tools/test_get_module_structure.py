@@ -7,10 +7,15 @@ payload lands in Result.text on success; error payloads go through
 ToolResult.error(...).toJson() and are delivered as structured isError
 (JsonUtils.requireArgument / GetModuleStructureTool.execute).
 
+The module is named by its address: fqn (the owning object) and moduleType (omitted
+when the object has one module kind); the report heading is
+"## Module Structure: <fqn> <moduleType>" with the canonical English pair.
+
 Happy paths assert the real report content AND the non-destructive guardrail
 (a read tool must never touch the project on disk). The negative matrix covers
-the tool's REAL error paths: non-existent module, non-existent project, and
-each missing required parameter (projectName, modulePath).
+the tool's REAL error paths: unknown owner, several kinds without moduleType, a
+foreign kind, the retired modulePath, non-existent project, and each missing
+required parameter (projectName, fqn).
 """
 
 from contextlib import contextmanager
@@ -18,10 +23,13 @@ import re
 
 from harness import (
     call, assert_ok, assert_error, assert_error_quality,
-    assert_contains, assert_not_contains, assert_no_diff, e2e_test, read_disk, PROJECT,
+    assert_contains, assert_not_contains, assert_no_diff, e2e_test, read_disk, module_address, PROJECT,
 )
 
+# The Calc module: its file (for the disk checks) and its address (for the calls and the answers).
 OVERLAP_PATH = "CommonModules/Calc/Module.bsl"
+OVERLAP_FQN = "CommonModule.Calc"
+OVERLAP_LABEL = "CommonModule.Calc Module"
 OVERLAP_SOURCE = """Procedure Head()
 EndProcedure
 #Если Сервер Тогда
@@ -75,7 +83,7 @@ MARKER_SOURCE = """// Комментарий метода.
 
 @contextmanager
 def temporary_module_source(path, original, source, *, skip_syntax_check=False):
-    args = {"projectName": PROJECT, "modulePath": path, "mode": "replace"}
+    args = {"projectName": PROJECT, **module_address(path), "mode": "replace"}
     disk_path = "src/" + path
     assert_ok(call("write_module_source", {**args, "expectedSource": original, "source": source,
         "skipSyntaxCheck": skip_syntax_check}), "install temporary BSL fixture")
@@ -92,7 +100,7 @@ def temporary_module_source(path, original, source, *, skip_syntax_check=False):
 def test_overlapping_preprocessors_report_incomplete_structure_and_recover_methods():
     original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")
     with temporary_module_source(OVERLAP_PATH, original, OVERLAP_SOURCE, skip_syntax_check=True):
-        result = call("get_module_structure", {"projectName": PROJECT, "modulePath": OVERLAP_PATH})
+        result = call("get_module_structure", {"projectName": PROJECT, "fqn": OVERLAP_FQN})
         assert_ok(result, "read overlapping preprocessor module structure")
         assert_contains(result.text, "**Incomplete EDT parse.**")
         assert_contains(result.text, "EDT model methods: 4. Saved text declarations: 6.")
@@ -119,7 +127,7 @@ UNDELIMITED_SOURCE = ("Процедура Сломанная()\n"
 def test_a_recovered_method_the_text_cannot_delimit_has_no_borrowed_end():
     original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")
     with temporary_module_source(OVERLAP_PATH, original, UNDELIMITED_SOURCE, skip_syntax_check=True):
-        result = call("get_module_structure", {"projectName": PROJECT, "modulePath": OVERLAP_PATH})
+        result = call("get_module_structure", {"projectName": PROJECT, "fqn": OVERLAP_FQN})
         assert_ok(result, "read the structure of a module whose dropped method the text cannot delimit")
         assert_contains(result.text, "**Incomplete EDT parse.**")
         assert_contains(result.text, "| Procedure | Цель _(recovered from text, end line unknown)_ | - | - | 5-? | - |")
@@ -135,7 +143,7 @@ def test_a_recovered_method_the_text_cannot_delimit_has_no_borrowed_end():
 def test_extension_markers_inside_expressions_keep_every_method_whole():
     original = read_disk("src/" + OVERLAP_PATH).removeprefix("\ufeff")
     with temporary_module_source(OVERLAP_PATH, original, MARKER_SOURCE, skip_syntax_check=True):
-        result = call("get_module_structure", {"projectName": PROJECT, "modulePath": OVERLAP_PATH})
+        result = call("get_module_structure", {"projectName": PROJECT, "fqn": OVERLAP_FQN})
         assert_ok(result, "read the structure of a module with markers inside expressions")
         assert_contains(result.text, "**Incomplete EDT parse.**")
         # Each method ends on its own terminator, the first one's end read from the saved text.
@@ -152,17 +160,18 @@ def test_extension_markers_inside_expressions_keep_every_method_whole():
 
 @e2e_test(tool="get_module_structure", kind="read")
 def test_structure_of_real_module_and_does_not_mutate():
-    # CommonModule.Error -> CommonModules/Error/Module.bsl (real fixture object).
+    # CommonModule.Error is a real fixture object with one module kind: moduleType is omitted.
     r = call("get_module_structure", {
         "projectName": PROJECT,
-        "modulePath": "CommonModules/Error/Module.bsl",
+        "fqn": "CommonModule.Error",
     })
-    assert_ok(r, "structure of CommonModules/Error/Module.bsl")
-    # The report header echoes the requested modulePath and is emitted ONLY on a
-    # successful parse (getStructureInternal). A broken/no-op tool would not
-    # produce this exact line, so the assertion is mutation-sensitive.
-    assert_contains(r.text, "## Module Structure: CommonModules/Error/Module.bsl",
-                    "report header must echo the parsed module path")
+    assert_ok(r, "structure of CommonModule.Error")
+    # The report header names the module by its pair and is emitted ONLY on a
+    # successful parse. A broken/no-op tool would not produce this exact line.
+    assert_contains(r.text, "## Module Structure: CommonModule.Error Module\n",
+                    "report header must name the parsed module by its address")
+    assert_not_contains(r.text, ".bsl", "the report names no file")
+    assert_not_contains(r.text, "src/", "the report names no file")
     # The totals line is part of every successful report (procCount/funcCount/lines).
     assert_contains(r.text, "**Total:**", "report must include the procedure/function totals line")
     assert_no_diff("get_module_structure is a read tool and must not change the project on disk")
@@ -170,15 +179,16 @@ def test_structure_of_real_module_and_does_not_mutate():
 
 @e2e_test(tool="get_module_structure", kind="read")
 def test_structure_of_empty_module_succeeds():
-    # CommonModule.OK -> CommonModules/OK/Module.bsl is an EMPTY (valid) module.
+    # CommonModule.OK is an EMPTY (valid) module.
     # A valid-but-empty module must parse and report cleanly, NOT error.
     r = call("get_module_structure", {
         "projectName": PROJECT,
-        "modulePath": "CommonModules/OK/Module.bsl",
+        "fqn": "CommonModule.OK",
+        "moduleType": "Module",
     })
-    assert_ok(r, "structure of empty CommonModules/OK/Module.bsl")
-    assert_contains(r.text, "## Module Structure: CommonModules/OK/Module.bsl",
-                    "report header must echo the empty module's path")
+    assert_ok(r, "structure of the empty CommonModule.OK")
+    assert_contains(r.text, "## Module Structure: CommonModule.OK Module",
+                    "report header must name the empty module")
     # With no methods the tool emits this exact sentinel (appendMethodsTable is
     # skipped). Asserts the empty-module branch is actually exercised.
     assert_contains(r.text, "No methods found in this module.",
@@ -192,20 +202,20 @@ def test_structure_of_empty_module_succeeds():
 
 @e2e_test(tool="get_module_structure", kind="read")
 def test_responseFormat_concise_is_leaner_than_detailed():
-    # Same module, two formats. CommonModules/Calc/Module.bsl has methods (Add, Test),
+    # Same module, two formats. CommonModule.Calc has methods (Add, Test),
     # so both outputs carry a "### Methods" table and detailed carries the Parameters
     # column. (The Error module is a single token with NO methods, so it has no methods
     # table — wrong fixture for this contract test.)
-    args = {"projectName": PROJECT, "modulePath": "CommonModules/Calc/Module.bsl"}
+    args = {"projectName": PROJECT, "fqn": OVERLAP_FQN}
 
     # Default call (no responseFormat) must behave as concise.
     concise = call("get_module_structure", args)
-    assert_ok(concise, "default (concise) structure of CommonModules/Calc/Module.bsl")
+    assert_ok(concise, "default (concise) structure of CommonModule.Calc")
     detailed = call("get_module_structure", dict(args, responseFormat="detailed"))
-    assert_ok(detailed, "detailed structure of CommonModules/Calc/Module.bsl")
+    assert_ok(detailed, "detailed structure of CommonModule.Calc")
 
     # Essential fields concise KEEPS (and the default still emits them).
-    assert_contains(concise.text, "## Module Structure: CommonModules/Calc/Module.bsl",
+    assert_contains(concise.text, "## Module Structure: " + OVERLAP_LABEL,
                     "concise must keep the report header")
     assert_contains(concise.text, "**Total:**", "concise must keep the totals line")
     assert_contains(concise.text, "### Methods", "concise must keep the methods table")
@@ -229,22 +239,60 @@ def test_responseFormat_concise_is_leaner_than_detailed():
 # ──────────────────────────────────────────────────────────────────────────────
 
 @e2e_test(tool="get_module_structure", kind="read")
-def test_nonexistent_module_path_errors_clearly():
-    bad_path = "CommonModules/DoesNotExistModule/Module.bsl"
+def test_unknown_owner_errors_clearly():
+    bad = "CommonModule.DoesNotExistModule"
     r = call("get_module_structure", {
         "projectName": PROJECT,
-        "modulePath": bad_path,
+        "fqn": bad,
     })
-    e = assert_error(r, "non-existent module path")
-    # Real message: "BSL model is not available for '<path>'\nMake sure project
-    # '<project>' is open and fully indexed in EDT." Names the bad path and the
-    # project, and "indexed" is the actionable next-step.
-    # NOTE: the message wraps the path in apostrophes which Gson HTML-escapes in
-    # the JSON text, so we match the delimiter-free path/word, never the quoted form.
-    assert_error_quality(e,
-        names=[bad_path],
-        suggests=["indexed"])
+    e = assert_error(r, "unknown owner")
+    # Names the object asked for and the tool that lists the real ones.
+    assert_error_quality(e, names=[bad], suggests=["get_metadata_objects"])
     assert_no_diff("a failed read must not change the project on disk")
+
+
+@e2e_test(tool="get_module_structure", kind="read")
+def test_several_kinds_without_module_type_are_refused():
+    r = call("get_module_structure", {"projectName": PROJECT, "fqn": "Configuration"})
+    e = assert_error(r, "Configuration without moduleType")
+    assert_error_quality(e, names=["Configuration", "ManagedApplicationModule", "SessionModule"],
+                         suggests=["Pass moduleType"])
+    assert_no_diff("a rejected call must not change the project on disk")
+
+
+@e2e_test(tool="get_module_structure", kind="read")
+def test_foreign_kind_is_refused():
+    r = call("get_module_structure", {"projectName": PROJECT, "fqn": "CommonModule.Error",
+                                      "moduleType": "ManagerModule"})
+    e = assert_error(r, "a kind a common module does not have")
+    assert_error_quality(e, names=["'CommonModule.Error' has no ManagerModule"], suggests=["its modules: Module"])
+    assert_no_diff("a rejected call must not change the project on disk")
+
+
+@e2e_test(tool="get_module_structure", kind="read")
+def test_russian_type_and_kind_tokens_report_canonical_english():
+    """Russian type and kind tokens address the same module; the heading is canonical English."""
+    r = call("get_module_structure", {"projectName": PROJECT,
+                                      "fqn": "ОбщийМодуль.Вычисление", "moduleType": "Модуль"})
+    assert_ok(r, "structure by Russian tokens")
+    assert_contains(r.text, "## Module Structure: CommonModule.Вычисление Module\n",
+                    "Russian tokens are reported in canonical English")
+    assert_contains(r.text, "Маркер", "the real Russian module's method is reported")
+    config = call("get_module_structure", {"projectName": PROJECT, "fqn": "Конфигурация",
+                                           "moduleType": "МодульУправляемогоПриложения"})
+    assert_ok(config, "the managed application module by Russian tokens")
+    assert_contains(config.text, "## Module Structure: Configuration ManagedApplicationModule",
+                    "the configuration module is reported by its canonical pair")
+    assert_no_diff("a read must not change the project on disk")
+
+
+@e2e_test(tool="get_module_structure", kind="read")
+def test_retired_module_path_is_refused():
+    r = call("get_module_structure", {"projectName": PROJECT, "modulePath": OVERLAP_PATH})
+    e = assert_error(r, "the retired modulePath")
+    assert_error_quality(e, names=["modulePath"], suggests=["fqn", "moduleType"])
+    assert_not_contains(r.text or "", "### Methods", "a refused call returns no structure")
+    assert_no_diff("a rejected call must not change the project on disk")
 
 
 @e2e_test(tool="get_module_structure", kind="read")
@@ -252,7 +300,7 @@ def test_nonexistent_project_errors_clearly():
     bad_project = "NoSuchProjectXYZ"
     r = call("get_module_structure", {
         "projectName": bad_project,
-        "modulePath": "CommonModules/Error/Module.bsl",
+        "fqn": "CommonModule.Error",
     })
     e = assert_error(r, "non-existent project")
     # Real message: "Project not found: NoSuchProjectXYZ. Use list_projects to
@@ -264,17 +312,16 @@ def test_nonexistent_project_errors_clearly():
 
 
 @e2e_test(tool="get_module_structure", kind="read")
-def test_missing_module_path_errors_clearly():
+def test_missing_fqn_errors_clearly():
     r = call("get_module_structure", {
         "projectName": PROJECT,
-        # modulePath omitted — required parameter.
+        # fqn omitted — required parameter.
     })
-    e = assert_error(r, "missing required modulePath")
-    # Real message: "modulePath is required. Example: 'CommonModules/MyModule/Module.bsl'".
-    # Names the missing param and gives a concrete fix (the example path token).
+    e = assert_error(r, "missing required fqn")
+    # Names the missing param and gives owner examples.
     assert_error_quality(e,
-        names=["modulePath"],
-        suggests=["CommonModules/MyModule/Module.bsl"])
+        names=["fqn is required"],
+        suggests=["CommonModule"])
     assert_no_diff("a rejected call must not change the project on disk")
 
 
@@ -282,7 +329,7 @@ def test_missing_module_path_errors_clearly():
 def test_missing_project_name_errors_clearly():
     r = call("get_module_structure", {
         # projectName omitted — required parameter.
-        "modulePath": "CommonModules/Error/Module.bsl",
+        "fqn": "CommonModule.Error",
     })
     e = assert_error(r, "missing required projectName")
     # Real message: "projectName is required" (JsonUtils.requireArgument). It
@@ -296,10 +343,12 @@ def test_missing_project_name_errors_clearly():
 
 @e2e_test(tool="get_module_structure", kind="read")
 def test_object_names_in_another_case_resolve_the_real_ast():
-    for module, method in (("CommonModules/cALC/module.BSL", "Add"),
-                           ("CommonModules/ВЫЧИСЛЕНИЕ/MODULE.bsl", "Маркер")):
-        result = call("get_module_structure", {"projectName": PROJECT, "modulePath": module})
-        assert_ok(result, "structure with a differently-cased object and module file name")
+    for fqn, kind, heading, method in (("CommonModule.cALC", "module", "CommonModule.Calc Module", "Add"),
+                                       ("CommonModule.ВЫЧИСЛЕНИЕ", "MODULE", "CommonModule.Вычисление Module",
+                                        "Маркер")):
+        result = call("get_module_structure", {"projectName": PROJECT, "fqn": fqn, "moduleType": kind})
+        assert_ok(result, "structure with a differently-cased object Name and kind")
+        assert_contains(result.text, "## Module Structure: " + heading, "the heading carries the canonical pair")
         assert_contains(result.text, "### Methods", "the real module's methods table must be returned")
         assert_contains(result.text, method, "the real module's method must be in the AST report")
     assert_no_diff("case-insensitive structure lookup must leave the fixture unchanged")

@@ -16,6 +16,7 @@ Fixture module (the orchestrator resets the fixture before every write test):
 import time
 
 from harness import (
+    module_address,
     call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_not_contains,
     read_disk, tree_snapshot, assert_tree_unchanged, wait_for_project_ready,
     e2e_test, E2EAssertion, PROJECT,
@@ -32,7 +33,7 @@ MARKER_POLL_TIMEOUT = 120
 def _seed_duplicate():
     """Write a second Add with the check skipped, as a module that already repeats the name."""
     w = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": CALC, "mode": "append", "source": SECOND_ADD,
+        "projectName": PROJECT, **module_address(CALC), "mode": "append", "source": SECOND_ADD,
         "skipSyntaxCheck": True,
     })
     assert_ok(w, "seed a second Add with skipSyntaxCheck=true")
@@ -47,7 +48,7 @@ def test_search_replace_that_adds_a_second_function_of_one_name_is_refused():
     """The reported case: searchReplace inserts a function whose name the module already declares."""
     before = tree_snapshot()
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": CALC,
+        "projectName": PROJECT, **module_address(CALC),
         "oldSource": "\tРезультат = Add(1, 2);\n"
                      "КонецПроцедуры\n",
         "source": "\tРезультат = Add(1, 2);\n"
@@ -64,7 +65,7 @@ def test_search_replace_that_adds_a_second_function_of_one_name_is_refused():
 def test_append_of_an_english_duplicate_is_refused():
     before = tree_snapshot()
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": CALC, "mode": "append",
+        "projectName": PROJECT, **module_address(CALC), "mode": "append",
         "source": "\nProcedure TEST()\nEndProcedure\n",
     })
     err = assert_error(r, "append of a second Test")
@@ -76,7 +77,7 @@ def test_append_of_an_english_duplicate_is_refused():
 def test_copies_in_different_arms_of_one_if_block_are_written():
     source = ("\n#If Server Then\nProcedure E2E987Branch() Export\nEndProcedure\n#Else\n"
               "Procedure E2E987Branch() Export\nEndProcedure\n#EndIf\n")
-    r = call("write_module_source", {"projectName": PROJECT, "modulePath": CALC, "mode": "append", "source": source})
+    r = call("write_module_source", {"projectName": PROJECT, **module_address(CALC), "mode": "append", "source": source})
     assert_ok(r, "two copies in the arms of one #If block are legal")
     assert_not_contains(r.text, "duplicate method name", "no duplicate warning for excluding branches")
     assert_contains(read_disk("src/" + CALC), "#Else\nProcedure E2E987Branch()", "both copies are on disk")
@@ -85,7 +86,7 @@ def test_copies_in_different_arms_of_one_if_block_are_written():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_skip_syntax_check_writes_the_duplicate_and_says_so():
     w = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": CALC, "mode": "append", "source": SECOND_ADD,
+        "projectName": PROJECT, **module_address(CALC), "mode": "append", "source": SECOND_ADD,
         "skipSyntaxCheck": True,
     })
     assert_ok(w, "skipSyntaxCheck=true writes a second Add")
@@ -97,7 +98,7 @@ def test_skip_syntax_check_writes_the_duplicate_and_says_so():
 def test_a_duplicate_the_module_already_had_does_not_block_an_unrelated_edit():
     _seed_duplicate()
     r = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": CALC,
+        "projectName": PROJECT, **module_address(CALC),
         "oldSource": "Add(1, 2);", "source": "Add(1, 3);",
     })
     assert_ok(r, "an unrelated edit of a module that already repeats Add")
@@ -127,12 +128,12 @@ def test_edt_marks_the_duplicate_the_forced_write_left():
 @e2e_test(tool="read_method_source", kind="write-metadata")
 def test_read_method_source_lists_every_declaration_of_a_repeated_name():
     _seed_duplicate()
-    r = call("read_method_source", {"projectName": PROJECT, "modulePath": CALC, "methodName": "ADD"})
+    r = call("read_method_source", {"projectName": PROJECT, **module_address(CALC), "methodName": "ADD"})
     assert_ok(r, "read a repeated name")
     assert_contains(r.text, "duplicateDeclarations: [\"1-3\", ", "every declaration's lines are listed")
     assert_contains(r.text, "'Add' is declared 2 times in this module", "the answer says the name repeats")
     assert_contains(r.text, "shown: lines 1-3", "the answer says which declaration it shows")
-    multi = call("read_method_source", {"projectName": PROJECT, "modulePath": CALC, "methodNames": ["Add", "Test"]})
+    multi = call("read_method_source", {"projectName": PROJECT, **module_address(CALC), "methodNames": ["Add", "Test"]})
     assert_ok(multi, "methodNames over a repeated name")
     assert_contains(multi.text, "'Add' is declared 2 times in this module", "the section says it too")
     assert_not_contains(multi.text, "'Test' is declared", "a name declared once carries no note")
@@ -141,7 +142,7 @@ def test_read_method_source_lists_every_declaration_of_a_repeated_name():
 @e2e_test(tool="get_module_structure", kind="write-metadata")
 def test_get_module_structure_names_a_repeated_name():
     _seed_duplicate()
-    r = call("get_module_structure", {"projectName": PROJECT, "modulePath": CALC})
+    r = call("get_module_structure", {"projectName": PROJECT, **module_address(CALC)})
     assert_ok(r, "structure of a module that repeats Add")
     assert_contains(r.text, "**Repeated method names.** Add (lines 1, ", "the repeated name is named with its lines")
     assert_contains(r.text, "the 1C platform will refuse to load the module", "and what it means")

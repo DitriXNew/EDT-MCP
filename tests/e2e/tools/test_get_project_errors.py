@@ -59,6 +59,7 @@ import re
 import time
 
 from harness import (
+    module_address,
     call, assert_ok, assert_contains, assert_not_contains, assert_error,
     assert_error_quality, assert_no_diff, e2e_test, PROJECT, _fail,
     wait_for_project_ready, diff, problem_table_rows,
@@ -215,7 +216,7 @@ def _seed_bsl_error_and_wait():
     follow would be vacuously true, which is the false-green this file exists to avoid.
     """
     w = call("write_module_source", {
-        "projectName": PROJECT, "modulePath": SEEDED_MODULE_PATH,
+        "projectName": PROJECT, **module_address(SEEDED_MODULE_PATH),
         "mode": "append", "source": SEEDED_BAD_SOURCE,
     })
     assert_ok(w, "seeding a BSL syntax error into %s" % SEEDED_MODULE_PATH)

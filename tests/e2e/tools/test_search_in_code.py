@@ -47,6 +47,7 @@ import uuid
 from pathlib import Path
 
 from harness import (
+    module_address,
     clean_call,
     call,
     assert_ok,
@@ -811,7 +812,7 @@ def test_a_client_cancellation_during_the_inline_wait_cancels_the_search_job():
     module = "E2ESlowSearch1370"
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + module}),
               "create the module the slow regex scans")
-    assert_ok(call("write_module_source", {"projectName": PROJECT, "modulePath": "CommonModules/%s/Module.bsl" % module,
+    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address("CommonModules/%s/Module.bsl" % module),
                                            "mode": "replace", "source": "// " + "a" * 28 + "\nProcedure P() Export\nEndProcedure\n"}),
               "write the line the regex backtracks on until its 5 s budget")
     wait_for_project_ready()
