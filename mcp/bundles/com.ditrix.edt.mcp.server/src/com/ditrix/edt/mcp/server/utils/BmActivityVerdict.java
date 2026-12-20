@@ -135,27 +135,9 @@ public final class BmActivityVerdict
         {
             return jvm;
         }
-        // SynchronizedPlatformOrchestrator.beginTransaction waits only while no uninterruptable operation is
-        // active and a service operation runs or waits. Only a waiting one waits for the owners' transactions: a
-        // running one passed the gate with no transaction active, so it alone never closes a cycle through them.
-        Integer uninterruptable = snapshot.gate().uninterruptableOperations();
-        boolean serviceWaits = snapshot.gate().serviceOperationWaiting() || !snapshot.serviceWaiters().isEmpty();
-        boolean gateClosed = uninterruptable != null && uninterruptable.intValue() == 0
-            && (serviceWaits || Boolean.TRUE.equals(snapshot.gate().serviceOperationRunning()));
-        boolean closedByWaiter = gateClosed && serviceWaits;
-        Set<Long> parked = new HashSet<>();
-        for (ThreadFacts thread : snapshot.blockedOnGate())
-        {
-            if (isStable(thread))
-            {
-                parked.add(Long.valueOf(thread.id()));
-            }
-        }
+        boolean closedByWaiter = gateClosedByWaiter(snapshot);
         ThreadFacts ui = snapshot.ui();
-        if (ui != null && isParkedOnGate(ui) && isStable(ui))
-        {
-            parked.add(Long.valueOf(ui.id()));
-        }
+        Set<Long> parked = stableOnGate(snapshot, ui);
         String gateOperation = snapshot.serviceWaiters().isEmpty() ? "a waiting service operation" //$NON-NLS-1$
             : describe(snapshot.serviceWaiters().get(0));
         for (Transaction transaction : snapshot.transactions())
@@ -169,6 +151,37 @@ public final class BmActivityVerdict
             }
         }
         return null;
+    }
+
+    /** Whether the gate is closed with a service operation waiting, the only way it waits for the owners. */
+    private static boolean gateClosedByWaiter(Snapshot snapshot)
+    {
+        // SynchronizedPlatformOrchestrator.beginTransaction waits only while no uninterruptable operation is
+        // active and a service operation runs or waits. Only a waiting one waits for the owners' transactions: a
+        // running one passed the gate with no transaction active, so it alone never closes a cycle through them.
+        Integer uninterruptable = snapshot.gate().uninterruptableOperations();
+        boolean serviceWaits = snapshot.gate().serviceOperationWaiting() || !snapshot.serviceWaiters().isEmpty();
+        boolean gateClosed = uninterruptable != null && uninterruptable.intValue() == 0
+            && (serviceWaits || Boolean.TRUE.equals(snapshot.gate().serviceOperationRunning()));
+        return gateClosed && serviceWaits;
+    }
+
+    /** The ids of the threads, the UI thread included, parked on the gate with the same stack in both dumps. */
+    private static Set<Long> stableOnGate(Snapshot snapshot, ThreadFacts ui)
+    {
+        Set<Long> parked = new HashSet<>();
+        for (ThreadFacts thread : snapshot.blockedOnGate())
+        {
+            if (isStable(thread))
+            {
+                parked.add(Long.valueOf(thread.id()));
+            }
+        }
+        if (ui != null && isParkedOnGate(ui) && isStable(ui))
+        {
+            parked.add(Long.valueOf(ui.id()));
+        }
+        return parked;
     }
 
     /** The cycle that closes through the owner of a transaction held through the sample, or {@code null}. */

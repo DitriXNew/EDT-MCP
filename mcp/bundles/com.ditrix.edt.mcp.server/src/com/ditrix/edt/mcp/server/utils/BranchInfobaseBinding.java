@@ -166,51 +166,10 @@ public final class BranchInfobaseBinding
         UUID targetUuid = target == null ? null : target.getUuid();
         if (bound != null)
         {
-            for (InfobaseReference ib : bound)
-            {
-                if (ib == null)
-                {
-                    continue;
-                }
-                boundNames.add(ib.getName());
-                if (targetUuid != null && targetUuid.equals(ib.getUuid()))
-                {
-                    targetBound = true;
-                }
-            }
-            // Directory probes can block on a dead share; run them only when no UUID matched, and
-            // under one deadline for the whole scan so several dead shares do not add up.
-            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(probeTimeoutMs);
-            for (InfobaseReference ib : bound)
-            {
-                if (ib != null && targetDir != null && !targetBound)
-                {
-                    Path boundDir = fileDirOf(ib);
-                    long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
-                    Boolean same;
-                    if (boundDir == null)
-                    {
-                        same = Boolean.FALSE;
-                    }
-                    else if (remainingMs <= 0)
-                    {
-                        same = null;
-                    }
-                    else
-                    {
-                        same = probeBounded(probe, targetDir, boundDir, remainingMs);
-                    }
-                    if (same == null)
-                    {
-                        unansweredProbe = "'" + targetDir + "' and bound infobase '" + ib.getName() //$NON-NLS-1$ //$NON-NLS-2$
-                            + "' ('" + boundDir + "')"; //$NON-NLS-1$ //$NON-NLS-2$
-                    }
-                    else if (same.booleanValue())
-                    {
-                        targetBound = true;
-                    }
-                }
-            }
+            targetBound = collectBound(bound, targetUuid, boundNames);
+            ProbeScan scan = probeDirectories(bound, targetDir, targetBound, probe, probeTimeoutMs);
+            targetBound = scan.targetBound();
+            unansweredProbe = scan.unansweredProbe();
         }
         if (boundNames.isEmpty() || targetBound)
         {
@@ -218,16 +177,7 @@ public final class BranchInfobaseBinding
         }
         if (unansweredProbe != null)
         {
-            if (attach)
-            {
-                return attachRefusal("the file system did not confirm the database directory identity for " //$NON-NLS-1$
-                    + unansweredProbe + " in project '" + projectName + "' within " + probeTimeoutMs + " ms."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            }
-            return "Refusing to update: the file system did not answer within " + probeTimeoutMs //$NON-NLS-1$
-                + " ms whether " + unansweredProbe + " are the same database directory, so it is " //$NON-NLS-1$ //$NON-NLS-2$
-                + "unknown whether the target belongs to the current Git branch of project '" //$NON-NLS-1$
-                + projectName + "'. Nothing was updated. Retry once the path is reachable, or re-call " //$NON-NLS-1$
-                + "with ignoreBranchBinding=true if this target is intended."; //$NON-NLS-1$
+            return unansweredRefusal(unansweredProbe, projectName, probeTimeoutMs, attach);
         }
         String targetDescription = target == null
             ? "an infobase that could not be resolved" //$NON-NLS-1$
@@ -245,6 +195,93 @@ public final class BranchInfobaseBinding
             + "database. Nothing was updated. Update an application of a bound infobase instead " //$NON-NLS-1$
             + "(get_applications lists them), bind this infobase to the current branch in EDT, or " //$NON-NLS-1$
             + "re-call with ignoreBranchBinding=true if this target is intended."; //$NON-NLS-1$
+    }
+
+    /** What the directory probes of the bound infobases proved. */
+    private record ProbeScan(boolean targetBound, String unansweredProbe)
+    {
+    }
+
+    /**
+     * Adds the names of the bound infobases.
+     *
+     * @return whether one of them is the target by UUID
+     */
+    private static boolean collectBound(Collection<InfobaseReference> bound, UUID targetUuid,
+        List<String> boundNames)
+    {
+        boolean targetBound = false;
+        for (InfobaseReference ib : bound)
+        {
+            if (ib == null)
+            {
+                continue;
+            }
+            boundNames.add(ib.getName());
+            if (targetUuid != null && targetUuid.equals(ib.getUuid()))
+            {
+                targetBound = true;
+            }
+        }
+        return targetBound;
+    }
+
+    /** Compares the target's database directory with each bound one until one matches. */
+    private static ProbeScan probeDirectories(Collection<InfobaseReference> bound, Path targetDir,
+        boolean uuidBound, DirectoryProbe probe, long probeTimeoutMs)
+    {
+        boolean targetBound = uuidBound;
+        String unansweredProbe = null;
+        // Directory probes can block on a dead share; run them only when no UUID matched, and
+        // under one deadline for the whole scan so several dead shares do not add up.
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(probeTimeoutMs);
+        for (InfobaseReference ib : bound)
+        {
+            if (ib != null && targetDir != null && !targetBound)
+            {
+                Path boundDir = fileDirOf(ib);
+                long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                Boolean same;
+                if (boundDir == null)
+                {
+                    same = Boolean.FALSE;
+                }
+                else if (remainingMs <= 0)
+                {
+                    same = null;
+                }
+                else
+                {
+                    same = probeBounded(probe, targetDir, boundDir, remainingMs);
+                }
+                if (same == null)
+                {
+                    unansweredProbe = "'" + targetDir + "' and bound infobase '" + ib.getName() //$NON-NLS-1$ //$NON-NLS-2$
+                        + "' ('" + boundDir + "')"; //$NON-NLS-1$ //$NON-NLS-2$
+                }
+                else if (same.booleanValue())
+                {
+                    targetBound = true;
+                }
+            }
+        }
+        return new ProbeScan(targetBound, unansweredProbe);
+    }
+
+    /** The refusal when a directory probe did not answer in time. */
+    private static String unansweredRefusal(String unansweredProbe, String projectName, long probeTimeoutMs,
+        boolean attach)
+    {
+        if (attach)
+        {
+            return attachRefusal("the file system did not confirm the database directory identity for " //$NON-NLS-1$
+                + unansweredProbe + " in project '" + projectName + "' within " + probeTimeoutMs + " ms."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        return "Refusing to update: the file system did not answer within " + probeTimeoutMs //$NON-NLS-1$
+            + " ms whether " + unansweredProbe + " are the same database directory, so it is " //$NON-NLS-1$ //$NON-NLS-2$
+            + "unknown whether the target belongs to the current Git branch of project '" //$NON-NLS-1$
+            + projectName + "'. Nothing was updated. Retry once the path is reachable, or re-call " //$NON-NLS-1$
+            + "with ignoreBranchBinding=true if this target is intended."; //$NON-NLS-1$
     }
 
     /**

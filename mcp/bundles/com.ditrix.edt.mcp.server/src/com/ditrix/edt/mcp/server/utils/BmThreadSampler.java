@@ -59,36 +59,18 @@ public final class BmThreadSampler
         Map<Long, Long> cpuBefore = first == null ? Map.of() : cpuTimes(mx, first);
         if (sampleMs > 0)
         {
-            try
-            {
-                Thread.sleep(sampleMs);
-            }
-            catch (InterruptedException e)
-            {
-                Thread.currentThread().interrupt();
-            }
+            pause(sampleMs);
         }
         ThreadInfo[] second = dump(mx);
         Map<Long, Long> cpuAfter = cpuTimes(mx, second);
-        Map<Long, Progress> before = new HashMap<>();
-        if (first != null)
-        {
-            for (ThreadInfo info : first)
-            {
-                before.put(Long.valueOf(info.getThreadId()), Progress.of(info, frames(info)));
-            }
-        }
+        Map<Long, Progress> before = progressOf(first);
         Map<Long, String> jobs = jobsByThread();
         Map<Long, ThreadFacts> byId = new HashMap<>();
         for (ThreadInfo info : second)
         {
             Long id = Long.valueOf(info.getThreadId());
             List<String> now = frames(info);
-            Long cpu = null;
-            if (first != null && cpuBefore.containsKey(id) && cpuAfter.containsKey(id))
-            {
-                cpu = Long.valueOf(Math.max(0L, cpuAfter.get(id) - cpuBefore.get(id)) / 1_000_000L);
-            }
+            Long cpu = cpuMillis(first != null, cpuBefore, cpuAfter, id);
             Boolean changed = before.containsKey(id) ? Boolean.valueOf(!before.get(id).equals(Progress.of(info, now)))
                 : null;
             LockInfo lock = info.getLockInfo();
@@ -99,6 +81,44 @@ public final class BmThreadSampler
                 info.getLockOwnerName(), cpu, changed, jobs.get(id)));
         }
         return new Sample(byId, deadlocked(mx), uiThreadId(byId));
+    }
+
+    /** Sleeps between the two dumps; an interrupt ends the pause and stays set. */
+    private static void pause(int sampleMs)
+    {
+        try
+        {
+            Thread.sleep(sampleMs);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** The progress of every thread of the first dump, by thread id; empty with no first dump. */
+    private static Map<Long, Progress> progressOf(ThreadInfo[] first)
+    {
+        Map<Long, Progress> before = new HashMap<>();
+        if (first != null)
+        {
+            for (ThreadInfo info : first)
+            {
+                before.put(Long.valueOf(info.getThreadId()), Progress.of(info, frames(info)));
+            }
+        }
+        return before;
+    }
+
+    /** The CPU milliseconds the thread used between the dumps, or {@code null} when both do not tell. */
+    private static Long cpuMillis(boolean sampled, Map<Long, Long> cpuBefore, Map<Long, Long> cpuAfter, Long id)
+    {
+        Long cpu = null;
+        if (sampled && cpuBefore.containsKey(id) && cpuAfter.containsKey(id))
+        {
+            cpu = Long.valueOf(Math.max(0L, cpuAfter.get(id) - cpuBefore.get(id)) / 1_000_000L);
+        }
+        return cpu;
     }
 
     /** What must stay the same between the dumps for a thread to count as making no progress. */

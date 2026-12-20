@@ -1275,22 +1275,53 @@ public final class ApplicationSupport
             }
             if (!dependent)
             {
-                if (inheritedFromProject != null)
-                {
-                    // The applications came from a base, yet the project was not a dependent one when routed.
-                    return "The kind of project '" + requestedProject + "' (configuration, extension or " //$NON-NLS-1$ //$NON-NLS-2$
-                        + "external objects) was not confirmed when its applications were read from base project '" //$NON-NLS-1$
-                        + inheritedFromProject + "'; call again."; //$NON-NLS-1$
-                }
-                String reselected = selectionRefusal();
-                if (reselected != null)
-                {
-                    return reselected;
-                }
-                return state == null ? null : notReadyRefusal(requestedProject, null, state);
+                return independentRefusal(state);
             }
             String fresh = runtimeBaseName(project, dependents);
             boolean baseNeeded = inheritedFromProject != null || requireBase;
+            String baseRefusal = baseRefusal(fresh, baseNeeded);
+            if (baseRefusal != null)
+            {
+                return baseRefusal;
+            }
+            String ownerRefusal = ownerRefusal(lastOwner);
+            if (ownerRefusal != null)
+            {
+                return ownerRefusal;
+            }
+            String reselected = selectionRefusal();
+            if (reselected != null)
+            {
+                return reselected;
+            }
+            if (state == null)
+            {
+                return null;
+            }
+            return notReadyRefusal(requestedProject, baseNeeded ? fresh : null, state);
+        }
+
+        /** The re-check of a project that was not a dependent one when routed. */
+        private String independentRefusal(UnaryOperator<String> state)
+        {
+            if (inheritedFromProject != null)
+            {
+                // The applications came from a base, yet the project was not a dependent one when routed.
+                return "The kind of project '" + requestedProject + "' (configuration, extension or " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "external objects) was not confirmed when its applications were read from base project '" //$NON-NLS-1$
+                    + inheritedFromProject + "'; call again."; //$NON-NLS-1$
+            }
+            String reselected = selectionRefusal();
+            if (reselected != null)
+            {
+                return reselected;
+            }
+            return state == null ? null : notReadyRefusal(requestedProject, null, state);
+        }
+
+        /** Why the dependent project's base no longer confirms the target, or {@code null} when it does. */
+        private String baseRefusal(String fresh, boolean baseNeeded)
+        {
             if (fresh == null && baseNeeded)
             {
                 return THE_BASE_PROJECT_OF + requestedProject + "' could not be resolved (EDT may still be " //$NON-NLS-1$
@@ -1310,21 +1341,7 @@ public final class ApplicationSupport
                 return THE_BASE_PROJECT_OF + requestedProject + "' changed from '" + routedBase //$NON-NLS-1$
                     + "' to '" + fresh + "' while the call was waiting; call again."; //$NON-NLS-1$ //$NON-NLS-2$
             }
-            String ownerRefusal = ownerRefusal(lastOwner);
-            if (ownerRefusal != null)
-            {
-                return ownerRefusal;
-            }
-            String reselected = selectionRefusal();
-            if (reselected != null)
-            {
-                return reselected;
-            }
-            if (state == null)
-            {
-                return null;
-            }
-            return notReadyRefusal(requestedProject, baseNeeded ? fresh : null, state);
+            return null;
         }
 
         /** The reads of the re-check: the owner, then - for an owner that still resolves - the selection rule. */

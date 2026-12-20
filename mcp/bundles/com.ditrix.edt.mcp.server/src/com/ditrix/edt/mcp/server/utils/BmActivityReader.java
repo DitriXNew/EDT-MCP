@@ -114,65 +114,23 @@ public final class BmActivityReader implements BmActivity.Reader
         List<RawTransaction> raw = BmActivity.readTransactions(bm);
         long now = System.currentTimeMillis();
 
-        Set<Object> heldBefore = Collections.newSetFromMap(new IdentityHashMap<>());
-        if (before != null)
-        {
-            for (RawTransaction transaction : before)
-            {
-                heldBefore.add(transaction.handle());
-            }
-        }
+        Set<Object> heldBefore = handles(before);
         Map<Object, ThreadFacts> owners = new IdentityHashMap<>();
         Map<Object, Integer> signatures = new IdentityHashMap<>();
         List<Long> truncated = new ArrayList<>();
         Map<Long, ThreadFacts> lockHolders = new HashMap<>();
         if (raw != null)
         {
-            for (RawTransaction transaction : raw)
-            {
-                ThreadFacts owner = facts(sample, transaction.thread());
-                owners.put(transaction.handle(), owner);
-                signatures.put(transaction.handle(), Integer.valueOf(signature(owner)));
-                if (owner.frames().size() >= BmThreadSampler.DEPTH && !BmActivityVerdict.isMcpTool(owner))
-                {
-                    truncated.add(Long.valueOf(owner.id()));
-                }
-                ThreadFacts holder = owner.lockOwnerId() == null ? null : sample.byId().get(owner.lockOwnerId());
-                if (holder != null)
-                {
-                    lockHolders.put(owner.lockOwnerId(), holder);
-                }
-            }
+            indexOwners(sample, raw, owners, signatures, truncated, lockHolders);
         }
         Map<Object, BmActivity.FirstSeen.Observation> observed = transactionsSeen.observe(signatures, now);
         Map<Long, List<String>> full = truncated.isEmpty() ? Map.of()
             : sampler.fullStacks(truncated.stream().mapToLong(Long::longValue).toArray());
-        List<Transaction> transactions = new ArrayList<>();
-        if (raw != null)
-        {
-            for (RawTransaction transaction : raw)
-            {
-                ThreadFacts owner = owners.get(transaction.handle());
-                BmActivity.FirstSeen.Observation seen = observed.get(transaction.handle());
-                transactions.add(new Transaction(owner, transaction.readOnly(), transaction.namespaces(),
-                    seen == null ? null : seen.observedForMs(), seen == null ? null : seen.unchangedForMs(),
-                    heldBefore.contains(transaction.handle()), ownerIsMcpTool(owner, full)));
-            }
-        }
+        List<Transaction> transactions = observedTransactions(raw, owners, observed, heldBefore, full);
 
         List<ThreadFacts> waiterThreads = new ArrayList<>();
         List<ThreadFacts> blocked = new ArrayList<>();
-        for (ThreadFacts thread : sample.byId().values())
-        {
-            if (BmActivityVerdict.isParkedOnServiceOperation(thread))
-            {
-                waiterThreads.add(thread);
-            }
-            else if (BmActivityVerdict.isParkedOnGate(thread))
-            {
-                blocked.add(thread);
-            }
-        }
+        partitionParked(sample, waiterThreads, blocked);
         Map<Object, Integer> waiterKeys = new HashMap<>();
         for (ThreadFacts thread : waiterThreads)
         {
@@ -191,14 +149,101 @@ public final class BmActivityReader implements BmActivity.Reader
             waiterKeys.put(id, Integer.valueOf(signature(sample.byId().get(id))));
         }
         Map<Object, BmActivity.FirstSeen.Observation> waiting = waitersSeen.observe(waiterKeys, now);
+        List<ServiceWaiter> waiters = waiters(waiterThreads, waiting);
+
+        ThreadFacts runner = gate.runnerThreadId() == null ? null : sample.byId().get(gate.runnerThreadId());
+        Map<Long, Long> unchanged = unchangedSince(watched, waiting);
+        return new Snapshot(gate, runner, transactions, waiters, blocked, ui, sample.deadlockedIds(),
+            startingProjects(), lockHolders, unchanged);
+    }
+
+    /** Indexes each transaction's owner, its signature, a truncated owner stack and the owner's lock holder. */
+    private static void indexOwners(Sample sample, List<RawTransaction> raw, Map<Object, ThreadFacts> owners,
+        Map<Object, Integer> signatures, List<Long> truncated, Map<Long, ThreadFacts> lockHolders)
+    {
+        for (RawTransaction transaction : raw)
+        {
+            ThreadFacts owner = facts(sample, transaction.thread());
+            owners.put(transaction.handle(), owner);
+            signatures.put(transaction.handle(), Integer.valueOf(signature(owner)));
+            if (owner.frames().size() >= BmThreadSampler.DEPTH && !BmActivityVerdict.isMcpTool(owner))
+            {
+                truncated.add(Long.valueOf(owner.id()));
+            }
+            ThreadFacts holder = owner.lockOwnerId() == null ? null : sample.byId().get(owner.lockOwnerId());
+            if (holder != null)
+            {
+                lockHolders.put(owner.lockOwnerId(), holder);
+            }
+        }
+    }
+
+    /** Splits the sampled threads parked on a service operation from those parked on the gate. */
+    private static void partitionParked(Sample sample, List<ThreadFacts> waiterThreads, List<ThreadFacts> blocked)
+    {
+        for (ThreadFacts thread : sample.byId().values())
+        {
+            if (BmActivityVerdict.isParkedOnServiceOperation(thread))
+            {
+                waiterThreads.add(thread);
+            }
+            else if (BmActivityVerdict.isParkedOnGate(thread))
+            {
+                blocked.add(thread);
+            }
+        }
+    }
+
+    /** The handles of the transactions read, by identity; empty when none could be read. */
+    private static Set<Object> handles(List<RawTransaction> read)
+    {
+        Set<Object> handles = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (read != null)
+        {
+            for (RawTransaction transaction : read)
+            {
+                handles.add(transaction.handle());
+            }
+        }
+        return handles;
+    }
+
+    /** The transactions of the second read, with their owners and how long each was seen unchanged. */
+    private static List<Transaction> observedTransactions(List<RawTransaction> raw, Map<Object, ThreadFacts> owners,
+        Map<Object, BmActivity.FirstSeen.Observation> observed, Set<Object> heldBefore, Map<Long, List<String>> full)
+    {
+        List<Transaction> transactions = new ArrayList<>();
+        if (raw != null)
+        {
+            for (RawTransaction transaction : raw)
+            {
+                ThreadFacts owner = owners.get(transaction.handle());
+                BmActivity.FirstSeen.Observation seen = observed.get(transaction.handle());
+                transactions.add(new Transaction(owner, transaction.readOnly(), transaction.namespaces(),
+                    seen == null ? null : seen.observedForMs(), seen == null ? null : seen.unchangedForMs(),
+                    heldBefore.contains(transaction.handle()), ownerIsMcpTool(owner, full)));
+            }
+        }
+        return transactions;
+    }
+
+    /** The service-operation waiters with how long each was seen. */
+    private static List<ServiceWaiter> waiters(List<ThreadFacts> waiterThreads,
+        Map<Object, BmActivity.FirstSeen.Observation> waiting)
+    {
         List<ServiceWaiter> waiters = new ArrayList<>();
         for (ThreadFacts thread : waiterThreads)
         {
             BmActivity.FirstSeen.Observation seen = waiting.get(Long.valueOf(thread.id()));
             waiters.add(new ServiceWaiter(thread, operationOf(thread), seen == null ? null : seen.observedForMs()));
         }
+        return waiters;
+    }
 
-        ThreadFacts runner = gate.runnerThreadId() == null ? null : sample.byId().get(gate.runnerThreadId());
+    /** How long each watched thread was seen unchanged, for the threads the registry knows that of. */
+    private static Map<Long, Long> unchangedSince(Set<Long> watched,
+        Map<Object, BmActivity.FirstSeen.Observation> waiting)
+    {
         Map<Long, Long> unchanged = new HashMap<>();
         for (Long id : watched)
         {
@@ -208,8 +253,7 @@ public final class BmActivityReader implements BmActivity.Reader
                 unchanged.put(id, seen.unchangedForMs());
             }
         }
-        return new Snapshot(gate, runner, transactions, waiters, blocked, ui, sample.deadlockedIds(),
-            startingProjects(), lockHolders, unchanged);
+        return unchanged;
     }
 
     /** Hash of what must stay the same across calls for an owner to count as making no progress. */

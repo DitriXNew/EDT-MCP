@@ -165,17 +165,49 @@ public final class BslLiteralScanner
      */
     static long walk(Cursor input, State state, boolean conservative, long tail, boolean normalize, Visitor visitor)
     {
-        boolean prefix = true;
-        boolean comment = false;
-        boolean date = false;
+        LiteralWalk walk = new LiteralWalk(input, state, conservative, tail, normalize, visitor);
         while (input.peek() >= 0)
+        {
+            if (!walk.step())
+            {
+                return state.openedAt;
+            }
+        }
+        return conservative && state.insideString ? state.openedAt : Long.MAX_VALUE;
+    }
+
+    /** The per-line lexical state of one {@link #walk}; each step consumes at least one character. */
+    private static final class LiteralWalk
+    {
+        private final Cursor input;
+        private final State state;
+        private final boolean conservative;
+        private final long tail;
+        private final boolean normalize;
+        private final Visitor visitor;
+        private boolean prefix = true;
+        private boolean comment;
+        private boolean date;
+
+        LiteralWalk(Cursor input, State state, boolean conservative, long tail, boolean normalize, Visitor visitor)
+        {
+            this.input = input;
+            this.state = state;
+            this.conservative = conservative;
+            this.tail = tail;
+            this.normalize = normalize;
+            this.visitor = visitor;
+        }
+
+        /** Visits the next character; {@code false} when the walk ends at the open literal. */
+        boolean step()
         {
             char value = (char) input.peek();
             if (input.position >= tail)
             {
                 visitor.character(input, value, true, true);
             }
-            else if (normalize && removable(input) && (prefix || !state.insideString || comment || date))
+            else if (skipsRemovable())
             {
                 visitor.character(input, value, false, comment || date);
             }
@@ -190,90 +222,129 @@ public final class BslLiteralScanner
             {
                 visitor.character(input, value, false, false);
             }
-            else if (normalize && value == '/' && !comment && !date && (prefix || !state.insideString))
+            else if (startsSlashRun(value))
             {
-                // Consume this token before inspecting its emitted neighbour, without buffering a long run.
-                visitor.character(input, value, false, false);
-                input.advance();
-                while (removable(input))
-                {
-                    visitor.character(input, (char) input.peek(), false, false);
-                    input.advance();
-                }
-                if (input.peek() == '/')
-                {
-                    comment = true;
-                }
-                else if (prefix && state.insideString)
-                {
-                    return state.openedAt;
-                }
-                prefix = false;
-                continue;
+                return slashRun(value);
             }
             else if (prefix && state.insideString && value == '|')
             {
                 prefix = false;
                 visitor.character(input, value, false, true);
             }
-            else
+            else if (!token(value))
             {
-                if (prefix && state.insideString)
-                {
-                    if (value == '/' && input.peekNext() == '/')
-                    {
-                        comment = true;
-                    }
-                    else if (conservative)
-                    {
-                        return state.openedAt;
-                    }
-                    else
-                    {
-                        state.insideString = false;
-                    }
-                }
-                prefix = false;
-                if (comment)
-                {
-                    visitor.character(input, value, false, true);
-                }
-                else if (state.insideString)
-                {
-                    visitor.character(input, value, true, true);
-                    if (value == '"' && input.peekNext() == '"')
-                    {
-                        input.advance();
-                        visitor.character(input, '"', true, true);
-                    }
-                    else if (value == '"')
-                    {
-                        state.insideString = false;
-                    }
-                }
-                else if (date)
-                {
-                    visitor.character(input, value, false, true);
-                    if (value == '\'')
-                    {
-                        date = false;
-                    }
-                }
-                else
-                {
-                    comment = value == '/' && input.peekNext() == '/';
-                    date = value == '\'';
-                    if (value == '"')
-                    {
-                        state.insideString = true;
-                        state.openedAt = input.position;
-                    }
-                    visitor.character(input, value, state.insideString, comment || date || state.insideString);
-                }
+                return false;
             }
             input.advance();
+            return true;
         }
-        return conservative && state.insideString ? state.openedAt : Long.MAX_VALUE;
+
+        private boolean skipsRemovable()
+        {
+            return normalize && removable(input) && (prefix || !state.insideString || comment || date);
+        }
+
+        private boolean startsSlashRun(char value)
+        {
+            return normalize && value == '/' && !comment && !date && (prefix || !state.insideString);
+        }
+
+        /** Consumes this token before inspecting its emitted neighbour, without buffering a long run. */
+        private boolean slashRun(char value)
+        {
+            visitor.character(input, value, false, false);
+            input.advance();
+            while (removable(input))
+            {
+                visitor.character(input, (char) input.peek(), false, false);
+                input.advance();
+            }
+            if (input.peek() == '/')
+            {
+                comment = true;
+            }
+            else if (prefix && state.insideString)
+            {
+                return false;
+            }
+            prefix = false;
+            return true;
+        }
+
+        /** A character of code, a comment, a string or a date; {@code false} when the walk ends. */
+        private boolean token(char value)
+        {
+            if (prefix && state.insideString && !leaveStringLine(value))
+            {
+                return false;
+            }
+            prefix = false;
+            if (comment)
+            {
+                visitor.character(input, value, false, true);
+            }
+            else if (state.insideString)
+            {
+                stringCharacter(value);
+            }
+            else if (date)
+            {
+                visitor.character(input, value, false, true);
+                if (value == '\'')
+                {
+                    date = false;
+                }
+            }
+            else
+            {
+                codeCharacter(value);
+            }
+            return true;
+        }
+
+        /** A line inside a string that does not continue it with a pipe; {@code false} when the walk ends. */
+        private boolean leaveStringLine(char value)
+        {
+            if (value == '/' && input.peekNext() == '/')
+            {
+                comment = true;
+            }
+            else if (conservative)
+            {
+                return false;
+            }
+            else
+            {
+                state.insideString = false;
+            }
+            return true;
+        }
+
+        private void stringCharacter(char value)
+        {
+            visitor.character(input, value, true, true);
+            if (value == '"' && input.peekNext() == '"')
+            {
+                input.advance();
+                visitor.character(input, '"', true, true);
+            }
+            else if (value == '"')
+            {
+                state.insideString = false;
+            }
+        }
+
+        private void codeCharacter(char value)
+        {
+            comment = value == '/' && input.peekNext() == '/';
+            date = value == '\'';
+            if (value == '"')
+            {
+                state.insideString = true;
+                state.openedAt = input.position;
+            }
+            visitor.character(input, value, state.insideString, comment || date || state.insideString);
+        }
     }
 
     private static boolean removable(Cursor input)
