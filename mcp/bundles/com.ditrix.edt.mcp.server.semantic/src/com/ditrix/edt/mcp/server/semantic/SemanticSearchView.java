@@ -323,36 +323,40 @@ public final class SemanticSearchView extends ViewPart {
         var request = new SearchRequest(chosenProjects(), query.getText().strip(), selectedKinds, Visibility.all,
             deprecated.getSelection(), selectedSources, 100, 0, hybrid.getSelection());
         var display = query.getDisplay();
-        queryTask = submitQuery(id, () -> {
-            try {
-                java.util.function.BooleanSupplier superseded = () -> disposed || debounce.generation() != id;
-                var result = similar == null ? service.search(request, superseded) : service.similar(request, similar, superseded);
-                display.asyncExec(() -> {
-                    if (disposed || query.isDisposed() || debounce.generation() != id) { return; }
-                    if (previewTask != null) { previewTask.cancel(true); }
-                    previewGeneration++;
-                    showHits(result.hits(), result.coverage().message() != null && result.coverage().message().startsWith("Dense (KNN)"));
-                    if (hits.getItemCount() > 0) { preview(); return; }
-                    // Nothing found: say why in the preview area (not indexed, indexing, a folder source's problem).
-                    var why = new StringBuilder(text("noResults")).append("\n").append(UiState.summary(result.coverage()));
-                    for (var source : result.coverage().sources()) {
-                        if (source.source() != Source.methods && request.sources().contains(source.source())) {
-                            why.append("\n").append(text(source.source().name())).append(": ").append(source.detail());
-                        }
-                    }
-                    showSearchMessage(why.toString());
-                });
-            } catch (Exception e) {
-                display.asyncExec(() -> {
-                    if (!disposed && !query.isDisposed() && debounce.generation() == id) {
-                        if (previewTask != null) { previewTask.cancel(true); }
-                        previewGeneration++;
-                        showHits(java.util.List.of());
-                        showSearchMessage(String.valueOf(e.getMessage()));
-                    }
-                });
+        queryTask = submitQuery(id, () -> runQuery(id, service, request, similar, display));
+    }
+    // Runs on the search worker; the result or the failure is shown on the UI thread unless a newer search replaced it.
+    private void runQuery(long id, KeywordSearchService service, SearchRequest request, Location similar, Display display) {
+        try {
+            java.util.function.BooleanSupplier superseded = () -> disposed || debounce.generation() != id;
+            var result = similar == null ? service.search(request, superseded) : service.similar(request, similar, superseded);
+            display.asyncExec(() -> showResult(id, request, result));
+        } catch (Exception e) {
+            display.asyncExec(() -> showFailure(id, e));
+        }
+    }
+    private void showResult(long id, SearchRequest request, SearchResult result) {
+        if (disposed || query.isDisposed() || debounce.generation() != id) { return; }
+        if (previewTask != null) { previewTask.cancel(true); }
+        previewGeneration++;
+        showHits(result.hits(), result.coverage().message() != null && result.coverage().message().startsWith("Dense (KNN)"));
+        if (hits.getItemCount() > 0) { preview(); return; }
+        // Nothing found: say why in the preview area (not indexed, indexing, a folder source's problem).
+        var why = new StringBuilder(text("noResults")).append("\n").append(UiState.summary(result.coverage()));
+        for (var source : result.coverage().sources()) {
+            if (source.source() != Source.methods && request.sources().contains(source.source())) {
+                why.append("\n").append(text(source.source().name())).append(": ").append(source.detail());
             }
-        });
+        }
+        showSearchMessage(why.toString());
+    }
+    private void showFailure(long id, Exception e) {
+        if (!disposed && !query.isDisposed() && debounce.generation() == id) {
+            if (previewTask != null) { previewTask.cancel(true); }
+            previewGeneration++;
+            showHits(java.util.List.of());
+            showSearchMessage(String.valueOf(e.getMessage()));
+        }
     }
     Future<?> submitQuery(long id, Runnable search) {
         return SemanticUi.WORK.submit(() -> {
@@ -421,28 +425,11 @@ public final class SemanticSearchView extends ViewPart {
         for (int i = 0; i < shown.size(); i++) {
             var path = SemanticUi.workspaceTreePath(shown.get(i));
             var identity = SemanticUi.workspaceTreeKey(shown.get(i));
-            TreeItem parent = null;
-            for (int level = 0; level < path.size() - 1; level++) {
-                var key = identity.subList(0, level + 1);
-                var node = nodes.get(key);
-                if (node == null) {
-                    node = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
-                    node.setText(groupLabel(path, level, shared, shown.get(i)));
-                    var keys = SemanticUi.groupIcons(shown.get(i));
-                    Image projectIcon = sharedImage(org.eclipse.ui.ide.IDE.SharedImages.IMG_OBJ_PROJECT);
-                    node.setImage(level == 0 ? projectImage(projectIcon) : image(keys.get(Math.min(level - 1, keys.size() - 1))));
-                    nodes.put(key, node);
-                }
-                parent = node;
-            }
+            TreeItem parent = groupParent(nodes, path, identity, shared, shown.get(i));
             var leaf = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
             leaf.setText(path.get(path.size() - 1));
             leaf.setData(i);
-            leaf.setText(1, SemanticUi.confidence(shown.get(i), best));
-            leaf.setImage(shown.get(i) instanceof MethodHit method ? methodImage(method) : icons.get(shown.get(i).source()));
-            if (SemanticUi.weak(shown.get(i), best, percent)) {
-                leaf.setForeground(new Color(hits.getDisplay(), SemanticUi.muted(hits.getForeground().getRGB(), hits.getBackground().getRGB())));
-            }
+            styleLeaf(leaf, shown.get(i), best, percent);
             if (first == null) { first = leaf; }
         }
         nodes.values().forEach(node -> node.setExpanded(true));
@@ -452,6 +439,33 @@ public final class SemanticSearchView extends ViewPart {
         sources.forEach((source, button) -> button.setText(counted(source.name(), counts.get(source.name()), shown)));
         kinds.forEach((kind, button) -> button.setText(counted(kind.name(), counts.get(kind.name()), shown)));
         sources.values().iterator().next().getParent().layout();
+    }
+    // The group nodes above a hit, made on first use; returns the innermost one, or null for a top-level hit.
+    private TreeItem groupParent(Map<List<String>, TreeItem> nodes, List<String> path, List<String> identity,
+        Set<String> shared, Hit hit) {
+        TreeItem parent = null;
+        for (int level = 0; level < path.size() - 1; level++) {
+            var key = identity.subList(0, level + 1);
+            var node = nodes.get(key);
+            if (node == null) {
+                node = parent == null ? new TreeItem(hits, SWT.NONE) : new TreeItem(parent, SWT.NONE);
+                node.setText(groupLabel(path, level, shared, hit));
+                var keys = SemanticUi.groupIcons(hit);
+                Image projectIcon = sharedImage(org.eclipse.ui.ide.IDE.SharedImages.IMG_OBJ_PROJECT);
+                node.setImage(level == 0 ? projectImage(projectIcon) : image(keys.get(Math.min(level - 1, keys.size() - 1))));
+                nodes.put(key, node);
+            }
+            parent = node;
+        }
+        return parent;
+    }
+    // A hit leaf's confidence, icon and, below the cutoff, muted colour.
+    private void styleLeaf(TreeItem leaf, Hit hit, Double best, int percent) {
+        leaf.setText(1, SemanticUi.confidence(hit, best));
+        leaf.setImage(hit instanceof MethodHit method ? methodImage(method) : icons.get(hit.source()));
+        if (SemanticUi.weak(hit, best, percent)) {
+            leaf.setForeground(new Color(hits.getDisplay(), SemanticUi.muted(hits.getForeground().getRGB(), hits.getBackground().getRGB())));
+        }
     }
     // The Show all tooltip, pressed or not, with the weak-hit count and the cutoff.
     private String showAllTip(long weak, int percent) {

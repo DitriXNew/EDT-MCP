@@ -140,18 +140,7 @@ final class FolderRules {
                 out.append(Pattern.quote(String.valueOf(glob.charAt(i + 1))));
                 i += 2;
             } else if (c == '*') {
-                boolean twin = i + 1 < n && glob.charAt(i + 1) == '*';
-                boolean segmentStart = i == 0 || glob.charAt(i - 1) == '/';
-                if (twin && segmentStart && i + 2 == n) {
-                    out.append(".*");
-                    i += 2;
-                } else if (twin && segmentStart && glob.charAt(i + 2) == '/') {
-                    out.append("(?:.*/)?");
-                    i += 3;
-                } else {
-                    out.append("[^/]*");
-                    i += twin ? 2 : 1;
-                }
+                i = appendStar(out, glob, i);
             } else if (c == '?') {
                 out.append("[^/]");
                 i++;
@@ -163,6 +152,23 @@ final class FolderRules {
             }
         }
         return out.toString();
+    }
+
+    // Appends the '*' or '**' wildcard at index i; returns the index after it.
+    private static int appendStar(StringBuilder out, String glob, int i) {
+        int n = glob.length();
+        boolean twin = i + 1 < n && glob.charAt(i + 1) == '*';
+        boolean segmentStart = i == 0 || glob.charAt(i - 1) == '/';
+        if (twin && segmentStart && i + 2 == n) {
+            out.append(".*");
+            return i + 2;
+        }
+        if (twin && segmentStart && glob.charAt(i + 2) == '/') {
+            out.append("(?:.*/)?");
+            return i + 3;
+        }
+        out.append("[^/]*");
+        return i + (twin ? 2 : 1);
     }
 
     // Appends the bracket class that opens at index open, or a literal '[' when it never closes; returns the index after it.

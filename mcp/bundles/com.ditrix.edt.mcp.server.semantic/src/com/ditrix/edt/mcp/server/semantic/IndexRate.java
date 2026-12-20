@@ -91,48 +91,71 @@ final class IndexRate
         if (remainingModules == 0) { return 0L; }
         long remainingSized = Math.max(0, totalSized - processedSized);
         long remainingPlain = remainingModules - remainingSized;
-        long processedPlain = processedModules - processedSized, plainDocuments = documents - sizedDocuments;
-        long plainPriorKeys = prior == null ? 0 : prior.size() - priorSizedKeys;
         // Per-unit density over everything observed: the fallback for a kind with no observation yet.
         long observedUnits = processedModules + (prior == null ? 0 : prior.size());
         Double unitDensity = observedUnits == 0 ? null
             : ((double) documents + priorRemaining + priorSizedRemaining) / observedUnits;
         long result = 0;
         if (remainingPlain > 0) {
-            long unknown = Math.max(0, remainingPlain - plainPriorKeys);
-            result += priorRemaining;
-            if (unknown > 0) {
-                // Keep the remaining prior in the population until its keys are
-                // observed, so a skewed first module cannot dominate extrapolation.
-                Double density = processedPlain + plainPriorKeys > 0
-                    ? Double.valueOf(((double) plainDocuments + priorRemaining) / (processedPlain + plainPriorKeys)) : unitDensity;
-                if (density == null) { return null; }
-                // A zero-density sample cannot establish that unobserved paths are
-                // empty. Never report checkpointing while unknown work remains.
-                result += Math.max(1L, Math.round(density * unknown));
-            }
+            Long plain = plainRemaining(remainingPlain, unitDensity);
+            if (plain == null) { return null; }
+            result += plain;
         }
         if (remainingSized > 0) {
-            long unknown = Math.max(0, remainingSized - priorSizedKeys);
-            result += priorSizedRemaining;
-            if (unknown > 0) {
-                long unknownBytes = Math.max(0, totalBytes - sizedBytes - priorSizedBytes);
-                long observedBytes = sizedBytes + priorSizedBytes;
-                long estimate;
-                if (observedBytes > 0) {
-                    // Files differ in size by orders of magnitude: chunks follow bytes, not file count.
-                    estimate = Math.round(((double) sizedDocuments + priorSizedRemaining) / observedBytes * unknownBytes);
-                } else if (processedSized + priorSizedKeys > 0) {
-                    estimate = Math.round(((double) sizedDocuments + priorSizedRemaining) / (processedSized + priorSizedKeys) * unknown);
-                } else if (unitDensity != null) {
-                    estimate = Math.round(unitDensity * unknown);
-                } else {
-                    return null;
-                }
-                result += Math.max(1L, estimate);
-            }
+            Long sized = sizedRemaining(remainingSized, unitDensity);
+            if (sized == null) { return null; }
+            result += sized;
         }
         return result;
+    }
+
+    /** Remaining documents of the plain (unsized) units; null while nothing allows an estimate. */
+    private Long plainRemaining(long remainingPlain, Double unitDensity) {
+        long processedPlain = processedModules - processedSized;
+        long plainDocuments = documents - sizedDocuments;
+        long plainPriorKeys = prior == null ? 0 : prior.size() - priorSizedKeys;
+        long unknown = Math.max(0, remainingPlain - plainPriorKeys);
+        long result = priorRemaining;
+        if (unknown > 0) {
+            // Keep the remaining prior in the population until its keys are
+            // observed, so a skewed first module cannot dominate extrapolation.
+            Double density = processedPlain + plainPriorKeys > 0
+                ? Double.valueOf(((double) plainDocuments + priorRemaining) / (processedPlain + plainPriorKeys)) : unitDensity;
+            if (density == null) { return null; }
+            // A zero-density sample cannot establish that unobserved paths are
+            // empty. Never report checkpointing while unknown work remains.
+            result += Math.max(1L, Math.round(density * unknown));
+        }
+        return result;
+    }
+
+    /** Remaining documents of the sized units; null while nothing allows an estimate. */
+    private Long sizedRemaining(long remainingSized, Double unitDensity) {
+        long unknown = Math.max(0, remainingSized - priorSizedKeys);
+        long result = priorSizedRemaining;
+        if (unknown > 0) {
+            Long estimate = sizedEstimate(unknown, unitDensity);
+            if (estimate == null) { return null; }
+            result += Math.max(1L, estimate);
+        }
+        return result;
+    }
+
+    /** Documents in the unknown sized units, by bytes when any are known; null with no observation at all. */
+    private Long sizedEstimate(long unknown, Double unitDensity) {
+        long unknownBytes = Math.max(0, totalBytes - sizedBytes - priorSizedBytes);
+        long observedBytes = sizedBytes + priorSizedBytes;
+        if (observedBytes > 0) {
+            // Files differ in size by orders of magnitude: chunks follow bytes, not file count.
+            return Math.round(((double) sizedDocuments + priorSizedRemaining) / observedBytes * unknownBytes);
+        }
+        if (processedSized + priorSizedKeys > 0) {
+            return Math.round(((double) sizedDocuments + priorSizedRemaining) / (processedSized + priorSizedKeys) * unknown);
+        }
+        if (unitDensity != null) {
+            return Math.round(unitDensity * unknown);
+        }
+        return null;
     }
 
     synchronized Long estimatedTotalDocuments() {

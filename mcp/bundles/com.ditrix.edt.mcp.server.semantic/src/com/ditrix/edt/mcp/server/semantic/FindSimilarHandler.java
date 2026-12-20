@@ -2,6 +2,9 @@
 package com.ditrix.edt.mcp.server.semantic;
 
 import org.eclipse.core.commands.*;
+import org.eclipse.jface.text.BadLocationException;
+import org.eclipse.jface.text.IDocument;
+import org.eclipse.jface.text.ITextSelection;
 import org.eclipse.ui.handlers.HandlerUtil;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Location;
 
@@ -16,18 +19,7 @@ public final class FindSimilarHandler extends AbstractHandler {
         String comment = SimilarQuery.comment(selection.getText());
         if (selection.getLength() > 0) {
             var document = editor.getDocumentProvider().getDocument(editor.getEditorInput());
-            try {
-                int first = selection.getStartLine();
-                int last = document.getLineOfOffset(selection.getOffset() + selection.getLength() - 1);
-                boolean commentLines = true;
-                for (int line = first; line <= last; line++) {
-                    var range = document.getLineInformation(line);
-                    String value = document.get(range.getOffset(), range.getLength()).stripLeading();
-                    if (!value.isBlank() && !value.startsWith("//")) { commentLines = false; break; }
-                }
-                comment = commentLines ? selection.getText().strip().replaceAll("(?m)^\\s*//\\s*", "").strip() : null;
-                if (comment != null && comment.isBlank()) { comment = null; }
-            } catch (org.eclipse.jface.text.BadLocationException ignored) { /* Fall back to saved method. */ }
+            comment = selectedComment(document, selection, comment);
         }
         if (comment == null && (editor.isDirty() || active.isDirty())) {
             org.eclipse.jface.dialogs.MessageDialog.openInformation(editor.getSite().getShell(),
@@ -42,5 +34,27 @@ public final class FindSimilarHandler extends AbstractHandler {
             view.similar(comment, new Location(project, path, selection.getStartLine() + 1, selection.getEndLine() + 1));
         }
         return null;
+    }
+
+    /** The selected comment lines as the query, null for a code selection; {@code fallback} when a line can't be read. */
+    private static String selectedComment(IDocument document, ITextSelection selection, String fallback) {
+        try {
+            int first = selection.getStartLine();
+            int last = document.getLineOfOffset(selection.getOffset() + selection.getLength() - 1);
+            String comment = commentLines(document, first, last)
+                ? selection.getText().strip().replaceAll("(?m)^\\s*//\\s*", "").strip() : null;
+            if (comment != null && comment.isBlank()) { comment = null; }
+            return comment;
+        } catch (BadLocationException ignored) { return fallback; /* Fall back to saved method. */ }
+    }
+
+    /** True when every non-blank line from first to last is a line comment. */
+    private static boolean commentLines(IDocument document, int first, int last) throws BadLocationException {
+        for (int line = first; line <= last; line++) {
+            var range = document.getLineInformation(line);
+            String value = document.get(range.getOffset(), range.getLength()).stripLeading();
+            if (!value.isBlank() && !value.startsWith("//")) { return false; }
+        }
+        return true;
     }
 }
