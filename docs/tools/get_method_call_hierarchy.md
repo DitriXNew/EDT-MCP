@@ -2,6 +2,8 @@
 
 Trace which BSL methods call a method or are called by it; optional depth walks the chain transitively for impact analysis (callers only, max 5). Finds STATIC invocations only, so a complete result does not prove nothing else calls the method. Parameters and examples: get_tool_guide('get_method_call_hierarchy').
 
+Skills: `edt-bsl-code`, `edt-module-address`: load one by name, or resources/read `skill://<name>/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

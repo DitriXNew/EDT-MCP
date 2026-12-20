@@ -181,7 +181,7 @@ public class BootstrapPackagingTest extends StdioTestSupport
             assertEquals(0, value.get("ttlMs").getAsInt());
         }
         var skills = lines.get(1).getAsJsonObject("result").getAsJsonArray("skills");
-        assertEquals(5, skills.size());
+        assertEquals(6, skills.size());
         var skill = lines.get(2).getAsJsonObject("result").getAsJsonObject("skill");
         assertTrue(skills.contains(skill));
         var file = lines.get(3).getAsJsonObject("result").getAsJsonArray("contents").get(0).getAsJsonObject();

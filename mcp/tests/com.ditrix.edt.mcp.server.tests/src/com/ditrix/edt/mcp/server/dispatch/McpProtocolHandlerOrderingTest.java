@@ -18,6 +18,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.skills.SkillCatalogue;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.google.gson.JsonArray;

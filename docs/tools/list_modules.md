@@ -2,6 +2,8 @@
 
 Discover BSL modules available in an EDT project. Parameters and examples: get_tool_guide('list_modules').
 
+Skill: `edt-module-address`: load it by name, or resources/read `skill://edt-module-address/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

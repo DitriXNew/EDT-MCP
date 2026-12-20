@@ -16,6 +16,7 @@ import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcErrors;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolsListResult;
+import com.ditrix.edt.mcp.server.skills.SkillCatalogue;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.GuideRenderer;

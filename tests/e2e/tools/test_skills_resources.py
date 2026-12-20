@@ -8,17 +8,19 @@ WHAT IS COVERED
 ---------------
 1. resources/list carries one skill://<name>/SKILL.md entry per bundled skill, text/markdown,
    named by the skill and described by its frontmatter, with the byte size of the served file.
-2. resources/read of each returns the SKILL.md text: frontmatter first, name equal to the folder,
-   and its UTF-8 byte length equal to the listed size.
+2. resources/read of each returns the SKILL.md text: frontmatter first, name equal to the folder, then
+   description and the metadata map listing the covered tools, and its UTF-8 byte length equal to the
+   listed size.
 3. An unknown skill uri and a traversal-shaped one are -32602, the spec's unknown-resource code.
 4. skills/list and skills/get stay unknown methods (-32601): the 2025-11-25 session does not declare
    the skills extension, so it does not answer the extension's methods.
 5. The initialize instructions point at the skill:// resources.
+6. A covered tool's guide names its skills above the first section; an uncovered tool's guide names none.
 """
 
 from harness import _post, _fail, assert_no_diff, e2e_test, initialize
 
-SKILLS = ("edt-work-through-tools", "edt-metadata-changes", "edt-bsl-code",
+SKILLS = ("edt-work-through-tools", "edt-metadata-changes", "edt-bsl-code", "edt-module-address",
           "edt-long-operations", "edt-run-and-debug")
 
 
@@ -57,8 +59,14 @@ def test_skills_are_listed_and_read_with_matching_size():
         text = content.get("text", "")
         if content.get("uri") != _uri(name) or content.get("mimeType") != "text/markdown":
             _fail("skill content must echo its uri and be text/markdown: %s" % {k: content.get(k) for k in ("uri", "mimeType")})
-        if not text.startswith("---\nname: %s\ndescription: %s\n---\n" % (name, entry["description"])):
-            _fail("SKILL.md %r must open with its frontmatter (name, then the listed description): %r" % (name, text[:200]))
+        head = "---\nname: %s\ndescription: %s\nmetadata:\n  edt-mcp-tools: " % (name, entry["description"])
+        if not text.startswith(head):
+            _fail("SKILL.md %r must open with its frontmatter (name, the listed description, metadata): %r"
+                  % (name, text[:300]))
+        tools = text[len(head):text.index("\n", len(head))].split(" ")
+        if not tools or not all(tools) or text[text.index("\n", len(head)):].find("\n---\n") != 0:
+            _fail("SKILL.md %r must list its tools on one line and close the frontmatter after it: %r"
+                  % (name, text[:300]))
         if "\r" in text:
             _fail("SKILL.md %r must be served with LF line ends" % name)
         size = len(text.encode("utf-8"))
@@ -108,3 +116,33 @@ def test_instructions_point_at_the_skill_resources():
         _fail("a 2025-11-25 initialize must not declare capabilities.extensions: %s" % result.get("capabilities"))
     if not isinstance((result.get("capabilities") or {}).get("resources"), dict):
         _fail("initialize must declare the resources capability the skills are served through")
+
+
+def _guide(tool):
+    read = _post("resources/read", {"uri": "guide://" + tool})
+    contents = (read.get("result", {}) or {}).get("contents", []) or []
+    if len(contents) != 1:
+        _fail("resources/read of guide://%s must return one content: %s" % (tool, read))
+    return contents[0].get("text", "")
+
+
+@e2e_test(tool="_resources", kind="read")
+def test_guides_name_the_skills_of_their_tool():
+    """The pointer is generated from the skill frontmatter and sits between the description and Parameters.
+
+    Mutation thinking: a pointer appended to the guide tail is cut from the default view of a guide with
+    topics; a pointer hand-written per tool or dropped from the renderer misses the exact line here; a
+    pointer added to every guide shows up on get_edt_version, which no skill lists.
+    """
+    one = "Skill: `edt-module-address`: load it by name, or resources/read `skill://edt-module-address/SKILL.md`."
+    guide = _guide("list_modules")
+    if ("\n\n%s\n\n## Parameters\n" % one) not in guide:
+        _fail("the list_modules guide must name its skill above Parameters: %r" % guide[:600])
+    two = ("Skills: `edt-bsl-code`, `edt-module-address`: load one by name, "
+           "or resources/read `skill://<name>/SKILL.md`.")
+    guide = _guide("read_module_source")
+    if ("\n\n%s\n\n## Parameters\n" % two) not in guide:
+        _fail("the read_module_source guide must name both skills in listing order: %r" % guide[:600])
+    if "skill://" in _guide("get_edt_version"):
+        _fail("a tool no skill lists must not carry a skill pointer")
+    assert_no_diff("reading guides must not modify the project")

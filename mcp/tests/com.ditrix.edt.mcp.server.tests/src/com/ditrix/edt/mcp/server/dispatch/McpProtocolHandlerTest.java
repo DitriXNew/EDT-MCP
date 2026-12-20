@@ -27,6 +27,7 @@ import org.osgi.framework.FrameworkUtil;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.skills.SkillCatalogue;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.SavedToolsAndHistory;
 import com.ditrix.edt.mcp.server.TestFrames;
@@ -970,7 +971,7 @@ public class McpProtocolHandlerTest
 
         JsonObject result = parseResponse(response).getAsJsonObject("result");
         assertNotNull("resources/list must return a resources array", result.get("resources"));
-        // The bundled skill:// files follow the guides (SkillCatalogueTest covers them).
+        // The bundled skill:// files follow the guides (SkillResourcesTest covers them).
         assertEquals("one guide resource per enabled tool, then the skills",
             2 + SkillCatalogue.NAMES.size(), result.getAsJsonArray("resources").size());
 
@@ -1128,6 +1129,22 @@ public class McpProtocolHandlerTest
         String hint = ToolContent.guideHint("write_module_source");
         assertTrue("hint must reference get_tool_guide", hint.contains("get_tool_guide"));
         assertTrue("hint must name the tool", hint.contains("write_module_source"));
+    }
+
+    @Test
+    public void testErrorTextOfACoveredToolNamesItsSkillsAfterTheGuideHint()
+    {
+        registry.register(new StubJsonTool("get_module_structure", "{\"success\":false,\"error\":\"bad param\"}"));
+        JsonObject result = parseResponse(handler.processRequest(TestFrames.call("1", "get_module_structure")))
+            .getAsJsonObject("result");
+        assertEquals("bad param For full parameters and examples, call get_tool_guide(\"get_module_structure\")."
+            + " Skills: skill://edt-bsl-code/SKILL.md, skill://edt-module-address/SKILL.md.",
+            ToolAnswers.textOf(result));
+        assertEquals("the structured error carries no pointer", "bad param",
+            result.getAsJsonObject("structuredContent").get("error").getAsString());
+        assertEquals("an uncovered tool's hint names no skill",
+            " For full parameters and examples, call get_tool_guide(\"get_edt_version\").",
+            ToolContent.guideHint("get_edt_version"));
     }
 
     // === Tools/Call Error Cases ===

@@ -2,6 +2,8 @@
 
 Discover procedures, functions, regions, and execution contexts in a BSL module. Parameters and examples: get_tool_guide('get_module_structure').
 
+Skills: `edt-bsl-code`, `edt-module-address`: load one by name, or resources/read `skill://<name>/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

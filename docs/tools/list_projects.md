@@ -2,6 +2,8 @@
 
 Discover projects available in the EDT workspace. Parameters and examples: get_tool_guide('list_projects').
 
+Skill: `edt-work-through-tools`: load it by name, or resources/read `skill://edt-work-through-tools/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

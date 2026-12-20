@@ -1,6 +1,8 @@
 ---
 name: edt-long-operations
 description: Load when a call of this server returns a jobId, takes waitSeconds, or answers that its outcome is unknown; covers polling, cancelling and safe retries.
+metadata:
+  edt-mcp-tools: get_job_status cancel_job get_server_status get_mcp_history
 ---
 # Long operations and jobs
 

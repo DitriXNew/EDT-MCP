@@ -2,6 +2,8 @@
 
 Inspect the type and documentation of a BSL symbol at its source location. Parameters and examples: get_tool_guide('get_symbol_info').
 
+Skill: `edt-module-address`: load it by name, or resources/read `skill://edt-module-address/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

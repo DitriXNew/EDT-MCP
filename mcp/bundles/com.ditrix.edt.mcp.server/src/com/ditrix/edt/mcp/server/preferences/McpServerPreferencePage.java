@@ -33,6 +33,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
  * Tab 2: Tools - tree of tool groups with enable/disable, description, and parameter settings
  * Tab 3: History - request/response history recorder + file-log settings
  * Tab 4: Privacy - PII redaction master toggle, pseudonym salt, and the detection rule table
+ * Tab 5: Skills - the served workflow skills, read-only
  */
 public class McpServerPreferencePage extends PreferencePage implements IWorkbenchPreferencePage
 {
@@ -40,6 +41,7 @@ public class McpServerPreferencePage extends PreferencePage implements IWorkbenc
     private ToolsTab toolsTab;
     private HistoryTab historyTab;
     private PrivacyTab privacyTab;
+    private SkillsTab skillsTab;
 
     public McpServerPreferencePage()
     {
@@ -94,6 +96,12 @@ public class McpServerPreferencePage extends PreferencePage implements IWorkbenc
         privacyItem.setText(Messages.McpServerPreferencePage_TabPrivacy);
         privacyTab = new PrivacyTab(tabFolder);
         privacyItem.setControl(privacyTab.getControl());
+
+        // Tab 5: Skills (read-only)
+        CTabItem skillsItem = new CTabItem(tabFolder, SWT.NONE);
+        skillsItem.setText(Messages.McpServerPreferencePage_TabSkills);
+        skillsTab = new SkillsTab(tabFolder);
+        skillsItem.setControl(skillsTab.getControl());
 
         // Select the first tab
         tabFolder.setSelection(0);
@@ -166,6 +174,10 @@ public class McpServerPreferencePage extends PreferencePage implements IWorkbenc
         if (privacyTab != null)
         {
             privacyTab.dispose();
+        }
+        if (skillsTab != null)
+        {
+            skillsTab.dispose();
         }
         super.dispose();
     }

@@ -2,6 +2,8 @@
 
 Pause BSL execution at a selected source line during debugging, optionally only while a condition holds or after a number of hits. Parameters and examples: get_tool_guide('set_breakpoint').
 
+Skills: `edt-module-address`, `edt-run-and-debug`: load one by name, or resources/read `skill://<name>/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

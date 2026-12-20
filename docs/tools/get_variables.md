@@ -2,6 +2,8 @@
 
 Inspect runtime variables in a paused debug frame. Parameters and examples: get_tool_guide('get_variables').
 
+Skill: `edt-run-and-debug`: load it by name, or resources/read `skill://edt-run-and-debug/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

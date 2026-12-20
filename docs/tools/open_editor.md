@@ -2,6 +2,8 @@
 
 Open an EDT editor for metadata, a managed form, or BSL source: the object's own editor by fqn, or its BSL module when moduleType, line or methodName is given. Requires Allow UI navigation in MCP Server preferences (off by default). Parameters and examples: get_tool_guide('open_editor').
 
+Skill: `edt-module-address`: load it by name, or resources/read `skill://edt-module-address/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

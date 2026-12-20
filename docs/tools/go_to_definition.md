@@ -2,6 +2,8 @@
 
 Locate the source definition of a BSL symbol or metadata object. Parameters and examples: get_tool_guide('go_to_definition').
 
+Skills: `edt-bsl-code`, `edt-module-address`: load one by name, or resources/read `skill://<name>/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

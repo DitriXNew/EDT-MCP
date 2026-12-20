@@ -2,6 +2,8 @@
 
 Advance paused debug execution one step. Parameters and examples: get_tool_guide('step').
 
+Skill: `edt-run-and-debug`: load it by name, or resources/read `skill://edt-run-and-debug/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
