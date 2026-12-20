@@ -354,7 +354,7 @@ public final class SkillCatalogue
             throw new IllegalArgumentException("frontmatter metadata must be a map"); //$NON-NLS-1$
         }
         Object listed = map.get(TOOLS_KEY);
-        if (listed == null)
+        if (listed == null || ((String)listed).isBlank())
         {
             return List.of();
         }

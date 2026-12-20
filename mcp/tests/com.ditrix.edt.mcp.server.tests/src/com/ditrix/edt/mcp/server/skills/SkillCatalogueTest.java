@@ -232,6 +232,14 @@ public class SkillCatalogueTest
     {
         assertEquals(List.of("a", "b", "c"), SkillCatalogue.tools(Map.of("metadata", Map.of("edt-mcp-tools", " a  b c "))));
         assertEquals(List.of(), SkillCatalogue.tools(Map.of("name", "x")));
+        assertEquals(List.of(), SkillCatalogue.tools(Map.of("metadata", Map.of("edt-mcp-tools", " \n"))));
+        // A literal scalar, and a folded one with a blank line, keep their newlines.
+        for (String scalar : List.of("|\n    a\n    b\n", ">\n    a\n\n    b\n", "a\tb")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            var skill = SkillCatalogue.load("s", ("---\nname: s\ndescription: d\nmetadata:\n  edt-mcp-tools: " //$NON-NLS-1$ //$NON-NLS-2$
+                + scalar + "\n---\n").getBytes(java.nio.charset.StandardCharsets.UTF_8)); //$NON-NLS-1$
+            assertEquals(scalar, List.of("a", "b"), skill.tools());
+        }
         assertEquals(List.of(), SkillCatalogue.tools(Map.of("metadata", Map.of("other", "a"))));
         assertThrows(IllegalArgumentException.class,
             () -> SkillCatalogue.tools(Map.of("metadata", Map.of("edt-mcp-tools", "a b a"))));
