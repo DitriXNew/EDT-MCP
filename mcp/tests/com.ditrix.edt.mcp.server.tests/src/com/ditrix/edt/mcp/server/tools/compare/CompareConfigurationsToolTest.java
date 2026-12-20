@@ -2909,7 +2909,7 @@ public class CompareConfigurationsToolTest
     // ==================== The project must live inside the work tree ====================
 
     @Test
-    public void testAProjectOutsideTheWorkTreeIsRefusedNamingBothPaths() throws Exception
+    public void testAProjectOutsideTheWorkTreeIsRefusedWithoutNamingEitherPath() throws Exception
     {
         Path workTree = Files.createTempDirectory("cmp-worktree"); //$NON-NLS-1$
         Path outside = Files.createTempDirectory("cmp-outside"); //$NON-NLS-1$
@@ -2921,9 +2921,10 @@ public class CompareConfigurationsToolTest
         catch (ComparisonException e)
         {
             String message = e.getMessage();
-            assertTrue(message, message.contains("Demo")); //$NON-NLS-1$
-            assertTrue(message, message.contains(outside.toRealPath().toString()));
-            assertTrue(message, message.contains(workTree.toRealPath().toString()));
+            assertTrue(message, message.contains("The folder of project 'Demo' is not inside the git work tree")); //$NON-NLS-1$
+            // An answer never shows where the project or the repository lives.
+            assertFalse(message, message.contains(outside.toRealPath().toString()));
+            assertFalse(message, message.contains(workTree.toRealPath().toString()));
         }
         finally
         {
@@ -3064,7 +3065,8 @@ public class CompareConfigurationsToolTest
         }
         catch (ComparisonException e)
         {
-            assertTrue(e.getMessage(), e.getMessage().contains(outside.toString()));
+            assertTrue(e.getMessage(), e.getMessage().contains("is not inside the git work tree")); //$NON-NLS-1$
+            assertFalse(e.getMessage(), e.getMessage().contains(outside.toString()));
         }
         finally
         {
@@ -3168,14 +3170,14 @@ public class CompareConfigurationsToolTest
             ComparisonGitPaths.requireProjectInsideWorkTree("Demo", project, null); //$NON-NLS-1$
 
             ComparisonGitPaths.gitSidePaths("Demo", project, null, ancestorTree); //$NON-NLS-1$
-            org.junit.Assert.fail("expected a refusal naming the ancestor work tree"); //$NON-NLS-1$
+            org.junit.Assert.fail("expected a refusal for the ancestor work tree"); //$NON-NLS-1$
         }
         catch (ComparisonException e)
         {
             String message = e.getMessage();
-            assertTrue(message, message.contains(project.toString()));
-            assertTrue("the ancestor work tree must be named: " + message, //$NON-NLS-1$
-                message.contains(ancestorTree.toString()));
+            assertTrue(message, message.contains("The folder of project 'Demo' is not inside the git work tree")); //$NON-NLS-1$
+            assertFalse(message, message.contains(project.toString()));
+            assertFalse(message, message.contains(ancestorTree.toString()));
         }
         finally
         {
@@ -3192,7 +3194,7 @@ public class CompareConfigurationsToolTest
      * "the ancestor read another repository" are fixed differently.
      */
     @Test
-    public void testTwoDifferentWorkTreesAreRefusedNamingBoth() throws Exception
+    public void testTwoDifferentWorkTreesAreRefusedAsAMismatch() throws Exception
     {
         Path otherTree = Files.createTempDirectory("cmp-other").toRealPath(); //$NON-NLS-1$
         Path ancestorTree = Files.createTempDirectory("cmp-ancestor").toRealPath(); //$NON-NLS-1$
@@ -3206,16 +3208,12 @@ public class CompareConfigurationsToolTest
         {
             String message = e.getMessage();
             // The MISMATCH must be what is reported, not the per-side check that fires behind it.
-            // Without this line the test passes on a build with no mismatch guard at all: the
-            // project lives under the other work tree, so the "not inside the work tree" refusal
-            // for the ANCESTOR happens to quote both paths as well.
             assertTrue("the refusal must name the mismatch itself: " + message, //$NON-NLS-1$
                 message.contains("resolved to DIFFERENT git work trees")); //$NON-NLS-1$
+            assertFalse(message, message.contains("is not inside the git work tree")); //$NON-NLS-1$
             assertTrue(message, message.contains("Demo")); //$NON-NLS-1$
-            assertTrue("the other side's path must be named: " + message, //$NON-NLS-1$
-                message.contains(otherTree.toString()));
-            assertTrue("and the ancestor's, or the reader cannot see WHICH two: " + message, //$NON-NLS-1$
-                message.contains(ancestorTree.toString()));
+            assertFalse(message, message.contains(otherTree.toString()));
+            assertFalse(message, message.contains(ancestorTree.toString()));
         }
         finally
         {

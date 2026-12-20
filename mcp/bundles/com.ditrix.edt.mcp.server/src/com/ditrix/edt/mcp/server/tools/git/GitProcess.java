@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.git.GitFailureLog;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -94,7 +95,7 @@ final class GitProcess
                 ToolResult timeout = ToolResult.error("'" + safeCommand + "' timed out after " + timeoutSeconds //$NON-NLS-1$ //$NON-NLS-2$
                     + " seconds and was killed. Check network connectivity / the remote, or run a smaller " //$NON-NLS-1$
                     + "command."); //$NON-NLS-1$
-                attachOutput(timeout, safeCommand, captured);
+                attachOutput(timeout, safeCommand, captured, argv, workTree);
                 return timeout.toJson();
             }
             drain.join(DRAIN_JOIN_MILLIS);
@@ -106,7 +107,7 @@ final class GitProcess
                 : ToolResult.error("git exited with code " + exitCode + " for '" + safeCommand //$NON-NLS-1$ //$NON-NLS-2$
                     + "'. See 'output' for git's own message."); //$NON-NLS-1$
             result.put(GitCommand.KEY_EXIT_CODE, exitCode);
-            attachOutput(result, safeCommand, captured);
+            attachOutput(result, safeCommand, captured, argv, workTree);
             if (exitCode == 0 && onSuccess != null)
             {
                 onSuccess.accept(result);
@@ -126,7 +127,7 @@ final class GitProcess
             // produced everything, and dropping it would hide what actually happened.
             GitOutput.Capture captured = GitOutput.capture(out, false);
             ToolResult interrupted = ToolResult.error("'" + safeCommand + "' was interrupted."); //$NON-NLS-1$ //$NON-NLS-2$
-            attachOutput(interrupted, safeCommand, captured);
+            attachOutput(interrupted, safeCommand, captured, argv, workTree);
             return interrupted.toJson();
         }
         finally
@@ -138,13 +139,26 @@ final class GitProcess
         }
     }
 
-    private static void attachOutput(ToolResult result, String safeCommand, GitOutput.Capture captured)
+    private static void attachOutput(ToolResult result, String safeCommand, GitOutput.Capture captured,
+        List<String> argv, File workTree)
     {
-        result.put(GitCommand.KEY_COMMAND, safeCommand).put(GitCommand.KEY_OUTPUT, captured.text);
+        result.put(GitCommand.KEY_COMMAND, safeCommand).put(GitCommand.KEY_OUTPUT,
+            withoutLocations(captured.text, argv, workTree));
         if (captured.truncated)
         {
             result.put(GitCommand.KEY_TRUNCATED, true);
         }
+    }
+
+    /**
+     * Git prints the work tree and other folders of this host (show-toplevel, worktree list, init and fatal
+     * messages): each is replaced by its name, except what the command itself passed.
+     */
+    static String withoutLocations(String output, List<String> argv, File workTree)
+    {
+        List<LocationScrubber.Root> repository = workTree == null ? List.of()
+            : List.of(LocationScrubber.Root.of(workTree.getAbsolutePath(), LocationScrubber.REPOSITORY));
+        return LocationScrubber.current(repository).scrub(output, argv.size() > 1 ? argv.subList(1, argv.size()) : List.of());
     }
 
     private static void cleanUp(Process process, List<ProcessHandle> descendants, long deadline,
