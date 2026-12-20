@@ -33,6 +33,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
 import com._1c.g5.v8.dt.metadata.mdclass.XDTOPackage;
 import com._1c.g5.v8.dt.moxel.SpreadsheetDocument;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.metadata.adopt.SnapshotDiff.Difference;
@@ -190,6 +191,23 @@ public final class AdoptedUpdate
     public static String update(IProject base, Supplier<MetadataScope> scope, String normFqn, IExtensionProject target,
         IModelObjectAdopter adopter)
     {
+        String extName = target.getProject().getName();
+        // Claimed before any read: a second update dispatched while the first pumps the UI loop must not wait
+        // there for the model the first one is writing.
+        try (AdoptedUpdateRun.Lease lease = AdoptedUpdateRun.tryBegin(extName))
+        {
+            if (lease == null)
+            {
+                return ToolResult.error(busyText(extName)).put("fqn", canonical(normFqn)) //$NON-NLS-1$
+                    .put(KEY_EXTENSION_PROJECT, extName).toJson();
+            }
+            return updateClaimed(base, scope, normFqn, target, adopter);
+        }
+    }
+
+    private static String updateClaimed(IProject base, Supplier<MetadataScope> scope, String normFqn,
+        IExtensionProject target, IModelObjectAdopter adopter)
+    {
         Inspection before = inspect(base, scope, normFqn, target, adopter);
         if (before.error() != null)
         {
@@ -210,29 +228,23 @@ public final class AdoptedUpdate
         IBmModel extensionModel = AdoptionProjects.extensionModel(target);
         if (extensionModel == null)
         {
-            return ToolResult.error("Cannot read extension '" + extName //$NON-NLS-1$
-                + "' before the update. Wait for the project to finish loading and retry.").toJson(); //$NON-NLS-1$
+            return ToolResult.error(notBegun("extension '" + extName + "' cannot be read yet; it is still loading") //$NON-NLS-1$ //$NON-NLS-2$
+                + " " + McpConstants.RETRY_SAME_CALL_LATER).toJson(); //$NON-NLS-1$
         }
         List<String> topsBefore = MetadataTopObjects.snapshot(extensionModel);
 
         WriteScope.recordUndeterminable("EDT's adopted-object updater may change the extension before it fails", //$NON-NLS-1$
             Collections.singletonList(extName));
+        // EDT's own handler passes the object it holds; every access of a BM object outside the read it came from
+        // rebinds it to the accessing transaction, or to the global object when there is none.
         EObject source = before.updateSource();
-        AdoptedUpdateRun.Result run = AdoptedUpdateRun.run(
-            () -> adopter.updateAdopted(source, target, new NullProgressMonitor()), AdoptedUpdateRun.DEADLINE_MS);
-        if (run.outcome() != AdoptedUpdateRun.Outcome.COMPLETED)
+        Throwable failure = AdoptedUpdateRun.runToEnd(
+            () -> adopter.updateAdopted(source, target, new NullProgressMonitor()));
+        if (failure != null)
         {
-            return ToolResult.errorWithUnknownMutationOutcome("EDT's update of '" + fqn + "' in extension '" + extName //$NON-NLS-1$ //$NON-NLS-2$
-                + "' did not finish within " + AdoptedUpdateRun.DEADLINE_MS / 1000 + " seconds and may still be " //$NON-NLS-1$ //$NON-NLS-2$
-                + "running, so it can still change the extension. Wait, then call adopt_metadata_object with " //$NON-NLS-1$
-                + "action='status' to see whether the copy is up to date; do not repeat the update before that.") //$NON-NLS-1$
-                .put("fqn", fqn).put(KEY_EXTENSION_PROJECT, extName).toJson(); //$NON-NLS-1$
-        }
-        if (run.failure() != null)
-        {
-            return ToolResult.error("EDT could not update '" + fqn + "' in extension '" + extName + "': " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + PlatformFailures.describe(run.failure()) + ". It may have changed the extension before it failed: " //$NON-NLS-1$
-                + "check it with get_project_errors and adopt_metadata_object action='status' before retrying.") //$NON-NLS-1$
+            return ToolResult.error("EDT's update of '" + fqn + "' in extension '" + extName + "' failed: " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + PlatformFailures.describe(failure) + ". It may have changed the extension before it failed: " //$NON-NLS-1$
+                + "check it with get_project_errors and adopt_metadata_object action='status' before updating again.") //$NON-NLS-1$
                 .put("fqn", fqn).put(KEY_EXTENSION_PROJECT, extName).toJson(); //$NON-NLS-1$
         }
         WriteScope.recordWrite(target.getProject());
@@ -428,22 +440,30 @@ public final class AdoptedUpdate
             });
             if (!inspected.isVerified())
             {
-                return "Could not check for unsaved editor changes in '" + inspected.unverifiedProject() //$NON-NLS-1$
-                    + "'. Retry once the project finishes loading. Nothing was changed."; //$NON-NLS-1$
+                return notBegun("'" + inspected.unverifiedProject() //$NON-NLS-1$
+                    + "' could not be checked for unsaved editor changes; it is still loading") //$NON-NLS-1$
+                    + " " + McpConstants.RETRY_SAME_CALL_LATER; //$NON-NLS-1$
             }
             if (!inspected.dirtyProjects().isEmpty())
             {
-                return "Open EDT editors hold unsaved changes in " + String.join(", ", inspected.dirtyProjects()) //$NON-NLS-1$ //$NON-NLS-2$
-                    + ". EDT's update merges what is saved, so ask the user to save or discard them, then retry. " //$NON-NLS-1$
-                    + "Nothing was changed."; //$NON-NLS-1$
+                return notBegun("open EDT editors hold unsaved changes in " //$NON-NLS-1$
+                    + String.join(", ", inspected.dirtyProjects()) + ", and EDT's update merges what is saved") //$NON-NLS-1$ //$NON-NLS-2$
+                    + " " + String.format(Locale.ROOT, McpConstants.ASK_USER_THEN_RETRY, "save or discard them"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             return null;
         }
         catch (RuntimeException e)
         {
-            return "Could not check for unsaved editor changes: " + PlatformFailures.describe(e) //$NON-NLS-1$
-                + ". Retry; nothing was changed."; //$NON-NLS-1$
+            return notBegun("checking for unsaved editor changes failed: " + PlatformFailures.describe(e)) //$NON-NLS-1$
+                + " " + McpConstants.RETRY_SAME_CALL_LATER; //$NON-NLS-1$
         }
+    }
+
+    /** An update refused before EDT was asked to run it: why, and that nothing ran. */
+    public static String notBegun(String why)
+    {
+        return String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, "the update of the adopted object", why) //$NON-NLS-1$
+            + " " + McpConstants.NOTHING_RAN; //$NON-NLS-1$
     }
 
     private static ToolResult header(String action, String normFqn, IExtensionProject target, Inspection inspection)
@@ -468,6 +488,23 @@ public final class AdoptedUpdate
         List<Difference> differences = staleness.differences();
         result.put(countKey, differences.size()).put(listKey, differences.stream().limit(MAX_LISTED)
             .map(Difference::toMap).collect(Collectors.toList()));
+    }
+
+    /** The refusal while an earlier update of the same extension is still running. */
+    static String busyText(String extension)
+    {
+        return notBegun("an update of an adopted object in extension '" + extension //$NON-NLS-1$
+            + "' is still running, as an earlier call stopped waiting for it") + " Wait, then call " //$NON-NLS-1$ //$NON-NLS-2$
+            + "adopt_metadata_object with action='status' to see where the copy stands before updating again."; //$NON-NLS-1$
+    }
+
+    /** The answer when the caller stopped waiting for an update that may still be running. */
+    public static String timeoutText(long seconds)
+    {
+        return String.format(Locale.ROOT, McpConstants.OPERATION_DID_NOT_FINISH, "adopt_metadata_object update", seconds) //$NON-NLS-1$
+            + McpConstants.ENDS_THE_WAIT + " " + McpConstants.OUTCOME_UNKNOWN + " Another update of that extension " //$NON-NLS-1$ //$NON-NLS-2$
+            + "is refused until this one ends; call adopt_metadata_object with action='status' to see whether the " //$NON-NLS-1$
+            + "copy is up to date."; //$NON-NLS-1$
     }
 
     static String notUpdatableText(String normFqn, Subject subject)

@@ -52,6 +52,50 @@ public class ModelSnapshotTest
     }
 
     @Test
+    public void testLongValuesAreComparedWholeAndShortenedOnlyInTheAnswer()
+    {
+        // Same 400-character prefix, same length, same String.hashCode(): "Aa" and "BB" collide.
+        String prefix = "x".repeat(450); //$NON-NLS-1$
+        assertEquals((prefix + "Aa").hashCode(), (prefix + "BB").hashCode()); //$NON-NLS-1$ //$NON-NLS-2$
+        Form source = form();
+        Form base = EcoreUtil.copy(source);
+        field(source, "Code").getTitle().put("en", prefix + "Aa"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        field(base, "Code").getTitle().put("en", prefix + "BB"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        List<Difference> differences = diff(source, base);
+
+        assertEquals(1, differences.size());
+        assertEquals(prefix + "Aa", differences.get(0).source()); //$NON-NLS-1$
+        String shown = differences.get(0).toMap().get("source"); //$NON-NLS-1$
+        assertEquals("x".repeat(400) + "...(452 chars)", shown); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testBinaryValuesAreComparedByEveryByte()
+    {
+        // Two arrays with equal length and equal Arrays.hashCode must still differ.
+        byte[] first = { 0, 31 };
+        byte[] second = { 1, 0 };
+        assertEquals(java.util.Arrays.hashCode(first), java.util.Arrays.hashCode(second));
+        org.eclipse.emf.ecore.EcoreFactory ecore = org.eclipse.emf.ecore.EcoreFactory.eINSTANCE;
+        org.eclipse.emf.ecore.EClass picture = ecore.createEClass();
+        picture.setName("Picture"); //$NON-NLS-1$
+        EAttribute binary = ecore.createEAttribute();
+        binary.setName("content"); //$NON-NLS-1$
+        binary.setEType(org.eclipse.emf.ecore.EcorePackage.Literals.EBYTE_ARRAY);
+        picture.getEStructuralFeatures().add(binary);
+        org.eclipse.emf.ecore.EPackage pack = ecore.createEPackage();
+        pack.setName("snapshot"); //$NON-NLS-1$
+        pack.getEClassifiers().add(picture);
+        org.eclipse.emf.ecore.EObject a = EcoreUtil.create(picture);
+        org.eclipse.emf.ecore.EObject b = EcoreUtil.create(picture);
+        a.eSet(binary, first);
+        b.eSet(binary, second);
+
+        assertEquals(1, SnapshotDiff.compare(ModelSnapshot.of(a, ALL), ModelSnapshot.of(b, ALL)).size());
+    }
+
+    @Test
     public void testTheStoredOrderOfAMapDoesNotCount()
     {
         Form source = form();

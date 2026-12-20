@@ -2,8 +2,7 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.metadata.adopt;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -14,20 +13,16 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 
-/** EDT's update runs on its own thread; the caller learns whether it finished, failed, or is still running. */
+/** EDT's update runs to its end, and one extension takes one update at a time until that end. */
 public class AdoptedUpdateRunTest
 {
     @Test
-    public void testACompletedUpdateRanOnAnotherThread()
+    public void testOffTheUiThreadTheUpdateRunsOnTheCallingThread()
     {
         AtomicReference<Thread> ranOn = new AtomicReference<>();
 
-        AdoptedUpdateRun.Result result = AdoptedUpdateRun.run(() -> ranOn.set(Thread.currentThread()), 10_000L);
-
-        assertEquals(AdoptedUpdateRun.Outcome.COMPLETED, result.outcome());
-        assertNull(result.failure());
-        assertNotSame(Thread.currentThread(), ranOn.get());
-        assertTrue(ranOn.get().isDaemon());
+        assertNull(AdoptedUpdateRun.runToEnd(() -> ranOn.set(Thread.currentThread())));
+        assertSame(Thread.currentThread(), ranOn.get());
     }
 
     @Test
@@ -35,34 +30,45 @@ public class AdoptedUpdateRunTest
     {
         IllegalStateException thrown = new IllegalStateException("merge failed"); //$NON-NLS-1$
 
-        AdoptedUpdateRun.Result result = AdoptedUpdateRun.run(() -> {
+        assertSame(thrown, AdoptedUpdateRun.runToEnd(() -> {
             throw thrown;
-        }, 10_000L);
-
-        assertEquals(AdoptedUpdateRun.Outcome.COMPLETED, result.outcome());
-        assertSame(thrown, result.failure());
+        }));
     }
 
     @Test
-    public void testAnUpdatePastTheDeadlineIsReportedAsStillRunning() throws InterruptedException
+    public void testAnOverlappingUpdateOfTheSameExtensionIsRefusedUntilTheFirstEnds() throws Exception
     {
+        CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        CountDownLatch finished = new CountDownLatch(1);
+        Thread first = new Thread(() -> {
+            try (AdoptedUpdateRun.Lease lease = AdoptedUpdateRun.tryBegin("Ext.first")) //$NON-NLS-1$
+            {
+                assertNotNull(lease);
+                AdoptedUpdateRun.runToEnd(() -> {
+                    entered.countDown();
+                    release.await();
+                });
+            }
+        });
+        first.start();
         try
         {
-            AdoptedUpdateRun.Result result = AdoptedUpdateRun.run(() -> {
-                release.await();
-                finished.countDown();
-            }, 50L);
+            assertTrue(entered.await(10, TimeUnit.SECONDS));
 
-            assertEquals(AdoptedUpdateRun.Outcome.TIMED_OUT, result.outcome());
-            assertNull(result.failure());
-            assertEquals("the update is still running when the caller answers", 1, finished.getCount()); //$NON-NLS-1$
+            assertNull("a second update of the same extension is refused", AdoptedUpdateRun.tryBegin("Ext.first")); //$NON-NLS-1$ //$NON-NLS-2$
+            try (AdoptedUpdateRun.Lease other = AdoptedUpdateRun.tryBegin("Ext.second")) //$NON-NLS-1$
+            {
+                assertNotNull("another extension is not blocked", other); //$NON-NLS-1$
+            }
         }
         finally
         {
             release.countDown();
         }
-        assertTrue(finished.await(10, TimeUnit.SECONDS));
+        first.join(10_000L);
+        try (AdoptedUpdateRun.Lease again = AdoptedUpdateRun.tryBegin("Ext.first")) //$NON-NLS-1$
+        {
+            assertNotNull("the extension is free once the update ended", again); //$NON-NLS-1$
+        }
     }
 }

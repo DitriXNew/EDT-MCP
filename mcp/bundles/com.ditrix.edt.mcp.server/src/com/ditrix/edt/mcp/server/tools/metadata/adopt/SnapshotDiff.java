@@ -23,10 +23,19 @@ public final class SnapshotDiff
             Map<String, String> map = new LinkedHashMap<>();
             map.put("path", path); //$NON-NLS-1$
             map.put("change", change); //$NON-NLS-1$
-            if (source != null) map.put("source", source); //$NON-NLS-1$
-            if (base != null) map.put("base", base); //$NON-NLS-1$
+            if (source != null) map.put("source", shown(source)); //$NON-NLS-1$
+            if (base != null) map.put("base", shown(base)); //$NON-NLS-1$
             return map;
         }
+    }
+
+    /** The most characters of one value an answer carries; values are compared whole. */
+    static final int MAX_SHOWN_LENGTH = 400;
+
+    static String shown(String value)
+    {
+        return value.length() <= MAX_SHOWN_LENGTH ? value
+            : value.substring(0, MAX_SHOWN_LENGTH) + "...(" + value.length() + " chars)"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     public static final String ADDED = "added"; //$NON-NLS-1$

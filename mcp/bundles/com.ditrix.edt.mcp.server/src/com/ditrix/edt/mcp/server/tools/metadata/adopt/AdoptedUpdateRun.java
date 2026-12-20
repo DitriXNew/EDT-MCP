@@ -2,41 +2,26 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.metadata.adopt;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.swt.widgets.Display;
 
 import com.ditrix.edt.mcp.server.host.DaemonThreads;
 import com.ditrix.edt.mcp.server.host.HostKind;
-import com.ditrix.edt.mcp.server.utils.ServerTiming;
 
 /**
- * Runs EDT's update of an adopted object on its own thread, as EDT's editor command does, and waits for it with a
- * deadline. On the UI thread the wait keeps the event loop running: EDT's form merge waits for comparison jobs,
- * and a UI thread blocked here could never serve them.
+ * Runs EDT's update of an adopted object to its end, one update per extension at a time. The caller's wait is
+ * bounded outside this class, by the tool's bounded UI hand-off; that hand-off keeps the call's execution permit
+ * until the work here has really ended. On the UI thread the update runs on its own thread, as EDT's editor
+ * command runs it, and the UI loop keeps running: EDT's form merge waits for comparison jobs.
  */
 public final class AdoptedUpdateRun
 {
-    /** How long a call waits for EDT's update before it answers that the update is still running. */
-    public static final long DEADLINE_MS = ServerTiming.CLIENT_ANSWER_BUDGET_MS;
-
-    /** How the wait ended. */
-    public enum Outcome
-    {
-        /** The update returned; {@link Result#failure()} says whether it threw. */
-        COMPLETED,
-        /** The deadline passed first: the update may still be running and may still change the extension. */
-        TIMED_OUT,
-        /** The waiting thread was interrupted: the update may still be running. */
-        INTERRUPTED
-    }
-
-    /** The outcome and, for a completed run, what the update threw or {@code null}. */
-    public record Result(Outcome outcome, Throwable failure)
-    {
-    }
+    /** Extensions with an update running, kept until EDT's update returns. */
+    private static final Set<String> IN_FLIGHT = ConcurrentHashMap.newKeySet();
 
     /** The update itself. */
     @FunctionalInterface
@@ -45,64 +30,107 @@ public final class AdoptedUpdateRun
         void run() throws Exception; // NOSONAR EDT's update throws CoreException and runtime exceptions
     }
 
+    /** The claim on one extension; {@link #close()} releases it once the update has ended. */
+    public static final class Lease implements AutoCloseable
+    {
+        private final String extension;
+
+        private Lease(String extension)
+        {
+            this.extension = extension;
+        }
+
+        @Override
+        public void close()
+        {
+            IN_FLIGHT.remove(extension);
+        }
+    }
+
     private AdoptedUpdateRun()
     {
     }
 
     /**
-     * Runs {@code work} on a new daemon thread and waits for it at most {@code deadlineMs}.
+     * Claims {@code extension} for an update.
      *
-     * @param work the update
-     * @param deadlineMs the wait, in milliseconds
-     * @return how the wait ended
+     * @return the lease, or {@code null} when an update of that extension is still running
      */
-    public static Result run(Work work, long deadlineMs)
+    public static Lease tryBegin(String extension)
     {
+        return IN_FLIGHT.add(extension) ? new Lease(extension) : null;
+    }
+
+    /**
+     * Runs {@code work} to its end.
+     *
+     * @return what the work threw, or {@code null}
+     */
+    public static Throwable runToEnd(Work work)
+    {
+        Display display = HostKind.current() == HostKind.HEADLESS ? null : Display.getCurrent();
+        if (display == null)
+        {
+            return call(work);
+        }
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread worker = DaemonThreads.named("EDT-MCP adopted object update").newThread(() -> { //$NON-NLS-1$
             try
             {
-                work.run();
-            }
-            catch (Throwable t) // NOSONAR reported to the caller, which decides what to say
-            {
-                failure.set(t);
+                failure.set(call(work));
             }
             finally
             {
                 done.countDown();
+                if (!display.isDisposed())
+                {
+                    display.wake();
+                }
             }
         });
         worker.start();
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(1L, deadlineMs));
-        Display display = HostKind.current() == HostKind.HEADLESS ? null : Display.getCurrent();
+        while (done.getCount() > 0 && !display.isDisposed())
+        {
+            if (!display.readAndDispatch())
+            {
+                display.sleep();
+            }
+        }
+        awaitUninterruptibly(done);
+        return failure.get();
+    }
+
+    private static Throwable call(Work work)
+    {
         try
         {
-            boolean finished = display == null ? done.await(Math.max(1L, deadlineMs), TimeUnit.MILLISECONDS)
-                : pump(display, done, deadline);
-            return finished ? new Result(Outcome.COMPLETED, failure.get()) : new Result(Outcome.TIMED_OUT, null);
+            work.run();
+            return null;
         }
-        catch (InterruptedException e)
+        catch (Throwable t) // NOSONAR reported to the caller, which decides what to say
         {
-            Thread.currentThread().interrupt();
-            return new Result(Outcome.INTERRUPTED, null);
+            return t;
         }
     }
 
-    private static boolean pump(Display display, CountDownLatch done, long deadline) throws InterruptedException
+    private static void awaitUninterruptibly(CountDownLatch done)
     {
+        boolean interrupted = false;
         while (done.getCount() > 0)
         {
-            if (System.nanoTime() >= deadline)
+            try
             {
-                return false;
+                done.await();
             }
-            if (!display.readAndDispatch() && done.await(20L, TimeUnit.MILLISECONDS))
+            catch (InterruptedException e)
             {
-                return true;
+                interrupted = true;
             }
         }
-        return true;
+        if (interrupted)
+        {
+            Thread.currentThread().interrupt();
+        }
     }
 }

@@ -20,6 +20,7 @@ import com._1c.g5.wiring.ServiceAccess;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
@@ -28,12 +29,14 @@ import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionProjects.TargetCho
 import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionResults;
 import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionService;
 import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionSource;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.utils.MetadataRegistration;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
+import com.ditrix.edt.mcp.server.utils.ServerTiming;
 import com.ditrix.edt.mcp.server.utils.WriteExportBarrier;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
 
@@ -187,6 +190,30 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
     /** How long an update waits for the extension's pending export: EDT's form merge reads the stored copy from disk. */
     private static final long EXPORT_SETTLE_MS = 15_000L;
 
+    /** How long a caller waits for an update's UI-thread work, whatever that thread is dispatching meanwhile. */
+    static final long UPDATE_BOUND_MS = ServerTiming.CLIENT_ANSWER_BUDGET_MS;
+
+    @Override
+    protected long uiThreadBoundMs(Map<String, String> params)
+    {
+        return isUpdate(params) ? UPDATE_BOUND_MS : super.uiThreadBoundMs(params);
+    }
+
+    @Override
+    protected String uiThreadBoundError(Map<String, String> params, long timeoutMs, BoundedJob.Outcome outcome)
+    {
+        if (isUpdate(params) && (outcome == BoundedJob.Outcome.TIMED_OUT || outcome == BoundedJob.Outcome.INTERRUPTED))
+        {
+            return ToolResult.error(AdoptedUpdate.timeoutText(Math.max(1L, Math.round(timeoutMs / 1000.0)))).toJson();
+        }
+        return super.uiThreadBoundError(params, timeoutMs, outcome);
+    }
+
+    private static boolean isUpdate(Map<String, String> params)
+    {
+        return AdoptedUpdate.UPDATE.equals(AdoptedUpdate.action(JsonUtils.extractStringArgument(params, McpKeys.ACTION)));
+    }
+
     @Override
     protected boolean mutatingCall(Map<String, String> params)
     {
@@ -232,28 +259,53 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
         return null;
     }
 
-    /** Off the UI thread: an update waits for the extension's pending export, bounded, and refuses if it stays. */
-    private static String pendingExportRefusal(Map<String, String> params)
+    /**
+     * Off the UI thread: an update waits, bounded, until the extension's earlier changes are on disk, and refuses
+     * unless that is observed - EDT's form merge reads its common ancestor from the stored base copy on disk.
+     */
+    private String pendingExportRefusal(Map<String, String> params)
+    {
+        String extension = extensionToSettle(params);
+        if (extension == null)
+        {
+            return null; // the main path names the problem
+        }
+        BuildUtils.DiskExportState state = exportProbe().waitForDiskExport(extension, EXPORT_SETTLE_MS);
+        if (state == BuildUtils.DiskExportState.DRAINED)
+        {
+            return null;
+        }
+        if (state == BuildUtils.DiskExportState.PENDING)
+        {
+            return AdoptedUpdate.notBegun("extension '" + extension + "' is still writing earlier changes to disk, " //$NON-NLS-1$ //$NON-NLS-2$
+                + "and EDT's update reads the adopted form's stored base copy from disk") + " " //$NON-NLS-1$ //$NON-NLS-2$
+                + McpConstants.RETRY_SAME_CALL + " once list_projects reports the extension ready."; //$NON-NLS-1$
+        }
+        return AdoptedUpdate.notBegun("it could not be confirmed that extension '" + extension //$NON-NLS-1$
+            + "' has written its earlier changes to disk, and EDT's update reads the adopted form's stored base copy " //$NON-NLS-1$
+            + "from disk") + " " + McpConstants.RETRY_SAME_CALL_LATER //$NON-NLS-1$ //$NON-NLS-2$
+            + " If this persists, run resync_to_disk on the extension first."; //$NON-NLS-1$
+    }
+
+    /** Test seam: the extension an update writes into, or {@code null} when the main path will refuse anyway. */
+    String extensionToSettle(Map<String, String> params)
     {
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         com.ditrix.edt.mcp.server.utils.ProjectContext base = com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName);
         IV8ProjectManager v8pm = EdtAccess.projects().getV8ProjectManager();
         if (!base.exists() || v8pm == null)
         {
-            return null; // the main path names the problem
+            return null;
         }
         TargetChoice choice = chooseTarget(v8pm.getProjects(IExtensionProject.class), base.project(), projectName,
             JsonUtils.extractStringArgument(params, "extensionProjectName")); //$NON-NLS-1$
-        if (choice.error() != null)
-        {
-            return null;
-        }
-        String extension = choice.target().getProject().getName();
-        return WriteExportBarrier.PLATFORM.waitForDiskExport(extension, EXPORT_SETTLE_MS) == BuildUtils.DiskExportState.PENDING
-            ? "Extension '" + extension + "' is still writing earlier changes to disk, and EDT's update reads the " //$NON-NLS-1$ //$NON-NLS-2$
-                + "adopted form's stored base copy from disk. Retry when list_projects reports it ready. Nothing " //$NON-NLS-1$
-                + "was changed." //$NON-NLS-1$
-            : null;
+        return choice.error() != null ? null : choice.target().getProject().getName();
+    }
+
+    /** Test seam: how the extension's export queue is observed. */
+    WriteExportBarrier.Environment exportProbe()
+    {
+        return WriteExportBarrier.PLATFORM;
     }
 
     @Override

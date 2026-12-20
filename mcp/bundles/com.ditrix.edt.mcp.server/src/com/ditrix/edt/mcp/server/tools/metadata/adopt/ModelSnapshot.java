@@ -2,11 +2,14 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.metadata.adopt;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -67,9 +70,6 @@ public final class ModelSnapshot
     public record Child(String key, Node node)
     {
     }
-
-    /** Longer values are cut; their length and hash still tell two of them apart. */
-    private static final int MAX_VALUE_LENGTH = 400;
 
     private ModelSnapshot()
     {
@@ -302,24 +302,30 @@ public final class ModelSnapshot
         return value == null ? Collections.emptyList() : Collections.singletonList(value);
     }
 
+    /** The complete value, compared as is; only {@link SnapshotDiff} shortens what it reports. */
     private static String render(Object value)
     {
-        String text;
         if (value == null)
         {
-            text = "null"; //$NON-NLS-1$
+            return "null"; //$NON-NLS-1$
         }
-        else if (value.getClass().isArray())
+        if (value instanceof byte[] bytes)
         {
-            // Binary content is compared by digest: its text would be an identity, not content.
-            text = value instanceof byte[] bytes ? "bytes:" + bytes.length + ":" + Arrays.hashCode(bytes) //$NON-NLS-1$ //$NON-NLS-2$
-                : Arrays.deepToString(new Object[] { value });
+            // Binary content is compared by a collision-resistant digest of every byte.
+            return "bytes:" + bytes.length + ":" + sha256(bytes); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        else
+        return value.getClass().isArray() ? Arrays.deepToString(new Object[] { value }) : value.toString();
+    }
+
+    private static String sha256(byte[] bytes)
+    {
+        try
         {
-            text = value.toString();
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); //$NON-NLS-1$
         }
-        return text.length() > MAX_VALUE_LENGTH ? text.substring(0, MAX_VALUE_LENGTH) + "...(" + text.length() //$NON-NLS-1$
-            + " chars, hash " + text.hashCode() + ")" : text; //$NON-NLS-1$ //$NON-NLS-2$
+        catch (NoSuchAlgorithmException e)
+        {
+            throw new IllegalStateException("SHA-256 is unavailable", e); //$NON-NLS-1$
+        }
     }
 }
