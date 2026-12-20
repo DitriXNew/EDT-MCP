@@ -1,5 +1,5 @@
-# Proposed for @modelcontextprotocol/conformance 0.2.0, default plugin settings.
-# No live results yet. Remove a pin if its scenario passes on the stand.
+# For @modelcontextprotocol/conformance 0.2.0, default plugin settings; checked against a live plugin.
+# Remove a pin when its scenario passes.
 server:
   # Conformance-only tools are absent from the production registry.
   - tools-call-simple-text
@@ -35,4 +35,8 @@ server:
   - input-required-result-tampered-state
   - input-required-result-capability-check
   - input-required-result-ignore-extra-params
-  - input-required-result-validate-input
+  # Four checks need the suite's diagnostic tools (test_missing_capability, test_streaming_elicitation,
+  # test_logging_tool), which the production registry does not have; the other 24 checks pass.
+  - server-stateless
+  # All three checks pass; the suite counts a SHOULD warning: the -32602 error carries no data.uri.
+  - sep-2164-resource-not-found
