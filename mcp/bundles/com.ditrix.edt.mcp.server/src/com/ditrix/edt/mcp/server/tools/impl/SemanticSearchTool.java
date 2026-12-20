@@ -15,7 +15,6 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
 import com.ditrix.edt.mcp.server.utils.Pagination;
@@ -104,7 +103,7 @@ public class SemanticSearchTool implements IMcpTool
         try {
             var provider = service.get();
             if (provider == null) { return SemanticToolSupport.notInstalled(); }
-            return render(provider.search(request), request.offset(), request.top());
+            return render(provider.search(request), request.offset(), request.top(), SemanticToolSupport.scrub(provider));
         } catch (RuntimeException e) {
             return ToolResult.error("Semantic search failed: " + SemanticToolSupport.guidance(SemanticToolSupport.failureSentence(e)) + " " + SemanticToolSupport.checkIndex()).toJson();
         }
@@ -134,9 +133,8 @@ public class SemanticSearchTool implements IMcpTool
         }
     }
 
-    private static String render(SearchResult result, int offset, int top)
+    private static String render(SearchResult result, int offset, int top, java.util.function.UnaryOperator<String> scrubber)
     {
-        var scrubber = LocationScrubber.current();
         var out = new StringBuilder();
         if (result.coverage().message() != null && result.coverage().message().startsWith("Keyword-only (BM25): the query model is starting")) {
             out.append("Ranking: keyword-only for this call (the query model is starting); repeat the call in a few seconds\n\n");
@@ -146,7 +144,7 @@ public class SemanticSearchTool implements IMcpTool
         if (dropped >= 0) {
             int end = message.indexOf(". ", dropped);
             out.append("Ranking: dense only for this call; hybrid not applied: ")
-                .append(SemanticToolSupport.prose(scrubber.scrub(
+                .append(SemanticToolSupport.prose(scrubber.apply(
                     message.substring(dropped + HYBRID_DROPPED.length(), end < 0 ? message.length() : end))))
                 .append("\n\n");
         }
@@ -204,13 +202,13 @@ public class SemanticSearchTool implements IMcpTool
      * Where a hit is: a method by its module's {@code fqn moduleType}; a document or scenario by its file, a project
      * folder named by the project, and no other private location shown. Index content is read as stored.
      */
-    static String locationOf(Hit hit, LocationScrubber scrubber)
+    static String locationOf(Hit hit, java.util.function.UnaryOperator<String> scrubber)
     {
         String path = hit.location().path();
         if (hit instanceof MethodHit && path != null && !path.isEmpty())
         {
             return ModuleAddressAnswer.ofSourcePath(path).label();
         }
-        return scrubber.scrub(path);
+        return scrubber.apply(path);
     }
 }

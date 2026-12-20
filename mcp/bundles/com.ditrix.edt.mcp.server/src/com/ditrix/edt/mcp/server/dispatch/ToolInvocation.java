@@ -20,6 +20,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolArgumentValidator;
 import com.ditrix.edt.mcp.server.protocol.ToolCallArguments;
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.UnknownArguments;
 import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
@@ -34,6 +35,9 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
 import com.ditrix.edt.mcp.server.utils.LocationScrubber;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.ditrix.edt.mcp.server.host.Log;
 
 /** Checks availability and arguments before admitting a call and executing it under its lease. */
@@ -176,16 +180,37 @@ public final class ToolInvocation
     }
 
     /**
-     * An error answer forwards exception text verbatim: private locations are removed from it, except those the
-     * caller passed in this call. A successful answer is the tool's data and is left alone.
+     * An error answer's {@code error} message forwards exception text verbatim: private locations are removed from
+     * it, as decoded JSON, except those the caller passed in this call. The answer's other members and a successful
+     * answer are the tool's data and are left alone.
      */
     static String withoutPrivateLocations(String result, JsonRpcRequest request)
+    {
+        return withoutPrivateLocations(result,
+            message -> LocationScrubber.scrubCurrent(message, callerValues(request)));
+    }
+
+    /** {@link #withoutPrivateLocations(String, JsonRpcRequest)} with its scrub given. */
+    static String withoutPrivateLocations(String result, java.util.function.UnaryOperator<String> scrub)
     {
         if (!PiiRedactor.isJsonErrorPayload(result))
         {
             return result;
         }
-        return LocationScrubber.scrubCurrent(result, callerValues(request));
+        JsonObject answer = JsonParser.parseString(result).getAsJsonObject();
+        JsonElement error = answer.get(ToolResult.KEY_ERROR);
+        if (error == null || !error.isJsonPrimitive() || !error.getAsJsonPrimitive().isString())
+        {
+            return result;
+        }
+        String message = error.getAsString();
+        String scrubbed = scrub.apply(message);
+        if (scrubbed.equals(message))
+        {
+            return result;
+        }
+        answer.addProperty(ToolResult.KEY_ERROR, scrubbed);
+        return GsonProvider.toJsonSerializeNulls(answer);
     }
 
     private static List<String> callerValues(JsonRpcRequest request)
@@ -242,7 +267,10 @@ public final class ToolInvocation
         {
             if (lifetime != null && lease == null) { throw new NotAdmittedException(); }
             inFlight = InFlightToolCalls.begin(tool.getName(), projectName, call);
-            result = tool.execute(params);
+            try (var caller = LocationScrubber.asCaller(LocationScrubber.stringsOf(params)))
+            {
+                result = tool.execute(params);
+            }
             threw = false;
             return result;
         }

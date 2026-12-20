@@ -161,6 +161,60 @@ public class LocationScrubberTest
     }
 
     @Test
+    public void testMixedSeparatorsInsideOneRootAreScrubbed()
+    {
+        assertEquals("CommonModule.Calc Module in project Trade", //$NON-NLS-1$
+            scrubber().scrub("C:\\Users/Ivan\\ws/Trade/src\\CommonModules/Calc/Module.bsl")); //$NON-NLS-1$
+        assertEquals("open {user home}/notes.txt", scrubber().scrub("open C:\\Users/Ivan/notes.txt")); //$NON-NLS-1$ //$NON-NLS-2$
+        // JSON-escaped backslashes mixed with forward slashes.
+        assertEquals("\"{user home}/x\"", scrubber().scrub("\"C:\\\\Users/Ivan/x\"")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testAWordOfACallersValueIsKept()
+    {
+        String text = "'C:/Users/Ivan/outside' points outside; C:/Users/Ivan/other is not"; //$NON-NLS-1$
+        assertEquals("'C:/Users/Ivan/outside' points outside; {user home}/other is not", //$NON-NLS-1$
+            scrubber().scrub(text, List.of("diff \"C:/Users/Ivan/outside\" -- x"))); //$NON-NLS-1$
+        assertEquals(List.of("diff", "--output=C:/x", "C:/x"), LocationScrubber.words("diff --output=C:/x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    @Test
+    public void testAProjectOpenedThroughALinkIsScrubbedByBothSpellings() throws Exception
+    {
+        java.nio.file.Path target = java.nio.file.Files.createTempDirectory("scrub-target").toRealPath(); //$NON-NLS-1$
+        java.nio.file.Path link = target.resolveSibling(target.getFileName() + "-link"); //$NON-NLS-1$
+        try
+        {
+            try
+            {
+                java.nio.file.Files.createSymbolicLink(link, target);
+            }
+            catch (UnsupportedOperationException | java.io.IOException e)
+            {
+                org.junit.Assume.assumeNoException("symbolic links are not available here", e); //$NON-NLS-1$
+            }
+            // Only the project is registered: its target lies outside every other root.
+            LocationScrubber scrubber = new LocationScrubber(
+                LocationScrubber.withRealPaths(List.of(LocationScrubber.Root.project("Linked", link.toString())))); //$NON-NLS-1$
+            assertEquals("Linked/a.txt and Linked/b.txt", scrubber.scrub( //$NON-NLS-1$
+                link + "/a.txt and " + target + "/b.txt")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        finally
+        {
+            java.nio.file.Files.deleteIfExists(link);
+            java.nio.file.Files.deleteIfExists(target);
+        }
+    }
+
+    @Test
+    public void testAConfiguredFolderIsNamedByItsName()
+    {
+        LocationScrubber scrubber = new LocationScrubber(List.of(LocationScrubber.Root.folder("/srv/manuals"))); //$NON-NLS-1$
+        assertEquals("{folder manuals}/guide.md", scrubber.scrub("/srv/manuals/guide.md")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void testNullAndEmptyPassThrough()
     {
         assertEquals(null, scrubber().scrub(null));

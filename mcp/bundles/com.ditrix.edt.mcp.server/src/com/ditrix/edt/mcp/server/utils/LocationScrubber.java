@@ -28,12 +28,13 @@ import com.ditrix.edt.mcp.server.protocol.WorkspaceId;
 
 /**
  * Removes the private locations of this host from forwarded text: every project folder, the workspace, the
- * plugin state folder, the temporary folder and the user's home. Each is replaced by value - as written, with
- * flipped separators and JSON-escaped - never guessed by the shape of a path. A path inside a project keeps its
+ * plugin state folder, the temporary folder and the user's home, each also by its real path. Each is replaced by
+ * value, never guessed by the shape of a path: on Windows a separator matches {@code /}, {@code \} or a
+ * JSON-escaped {@code \\}, in any mix, and letters match in either case. A path inside a project keeps its
  * project-relative rest behind the project name, and a module file becomes its {@code fqn moduleType} label.
  * <p>
- * A location the caller passed in the same call is kept: a match that lies inside one of the {@code keep} values
- * is left as written.
+ * A location the caller passed in the same call is kept: a match that lies inside one of the {@code keep} values,
+ * or inside one of their blank-separated words, is left as written.
  */
 public final class LocationScrubber
 {
@@ -66,13 +67,63 @@ public final class LocationScrubber
         {
             return new Root(location, token, null);
         }
+
+        /** @return a folder the user configured, replaced by {@code {folder <its name>}} */
+        public static Root folder(String location)
+        {
+            String name = trimSeparators(location);
+            name = name == null ? "" : name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
+            return new Root(location, "{folder " + name + "}", null); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 
-    private record Spelling(String text, Root root, boolean escaped, boolean ignoreCase) { }
+    /** A root as matched: its separators are {@code /} on Windows, where letters also match in either case. */
+    private record Spelling(String text, Root root, boolean windows) { }
 
     private record Match(int start, int end, Spelling spelling) { }
 
     private final List<Spelling> spellings = new ArrayList<>();
+
+    /** The values of the call executing on this thread, for work it hands on (a background job). */
+    private static final ThreadLocal<List<String>> CALLER = new ThreadLocal<>();
+
+    /** Ends a {@link #asCaller} scope; never throws. */
+    @FunctionalInterface
+    public interface CallerScope extends AutoCloseable
+    {
+        @Override
+        void close();
+    }
+
+    /**
+     * Marks {@code values} as the caller's own for this thread until the scope closes, so text that a job of this
+     * call shows later keeps them. Close it in a {@code finally} on this thread; scopes nest.
+     *
+     * @param values the call's argument values
+     * @return the scope
+     */
+    public static CallerScope asCaller(Collection<String> values)
+    {
+        List<String> previous = CALLER.get();
+        CALLER.set(values.stream().filter(java.util.Objects::nonNull).toList());
+        return () -> {
+            if (previous == null)
+            {
+                CALLER.remove();
+            }
+            else
+            {
+                CALLER.set(previous);
+            }
+        };
+    }
+
+    /** @return the values of the call executing on this thread, empty outside a call */
+    public static List<String> callerValues()
+    {
+        List<String> values = CALLER.get();
+        return values == null ? List.of() : values;
+    }
 
     /**
      * @param roots the private locations; blank ones and file-system roots are ignored
@@ -87,16 +138,12 @@ public final class LocationScrubber
             {
                 continue;
             }
-            boolean windows = WorkspaceId.isWindowsLocation(location) || location.indexOf('\\') >= 0;
-            for (String text : variants(location, windows))
+            boolean windows = isWindows(location);
+            String text = normalized(location, windows);
+            // The first root of a spelling wins: a project folder that IS the work tree stays the project.
+            if (seen.add(windows ? text.toLowerCase(Locale.ROOT) : text))
             {
-                // The first root of a spelling wins: a project folder that IS the work tree stays the project.
-                if (seen.add(windows ? text.toLowerCase(Locale.ROOT) : text))
-                {
-                    boolean escaped = text.contains("\\\\"); //$NON-NLS-1$
-                    spellings.add(new Spelling(text, new Root(location, root.replacement(), root.project()), escaped,
-                        windows));
-                }
+                spellings.add(new Spelling(text, new Root(location, root.replacement(), root.project()), windows));
             }
         }
         // The longest first: a project folder inside the workspace is replaced as the project.
@@ -142,9 +189,60 @@ public final class LocationScrubber
         {
             roots.addAll(extra);
         }
-        addSystemFolder(roots, System.getProperty("java.io.tmpdir"), TEMP); //$NON-NLS-1$
-        addSystemFolder(roots, System.getProperty("user.home"), HOME); //$NON-NLS-1$
-        return new LocationScrubber(roots);
+        roots.add(Root.of(System.getProperty("java.io.tmpdir"), TEMP)); //$NON-NLS-1$
+        roots.add(Root.of(System.getProperty("user.home"), HOME)); //$NON-NLS-1$
+        return new LocationScrubber(withRealPaths(roots));
+    }
+
+    /** Real paths resolved so far, by written location: an error path resolves each folder once. */
+    private static final Map<String, String> REAL_PATHS = java.util.Collections.synchronizedMap(
+        new java.util.LinkedHashMap<String, String>(16, 0.75f, true)
+        {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, String> eldest)
+            {
+                return size() > 512;
+            }
+        });
+
+    /**
+     * {@code roots} plus, after them, each root's real path where it differs (a link, a junction, a short name),
+     * with the same replacement and project.
+     *
+     * @param roots the roots as written
+     * @return the roots with their real-path aliases
+     */
+    static List<Root> withRealPaths(List<Root> roots)
+    {
+        List<Root> result = new ArrayList<>(roots);
+        for (Root root : roots)
+        {
+            String written = trimSeparators(root.location());
+            if (written == null)
+            {
+                continue;
+            }
+            String real = REAL_PATHS.computeIfAbsent(written, LocationScrubber::realPath);
+            if (!real.isEmpty() && !real.equals(written))
+            {
+                result.add(new Root(real, root.replacement(), root.project()));
+            }
+        }
+        return result;
+    }
+
+    private static String realPath(String location)
+    {
+        try
+        {
+            return Path.of(location).toRealPath().toString();
+        }
+        catch (Exception e) // NOSONAR a folder that cannot be resolved keeps only its written spelling
+        {
+            return ""; //$NON-NLS-1$
+        }
     }
 
     /** Scrubs {@code text} with {@link #current()}; {@code null} stays {@code null}. */
@@ -163,28 +261,6 @@ public final class LocationScrubber
         {
             String text = location.toOSString();
             roots.add(project != null ? Root.project(project, text) : Root.of(text, token));
-        }
-    }
-
-    private static void addSystemFolder(List<Root> roots, String folder, String token)
-    {
-        if (folder == null || folder.isBlank())
-        {
-            return;
-        }
-        roots.add(Root.of(folder, token));
-        try
-        {
-            // A short (8.3) or linked spelling of the same folder is replaced too.
-            String real = Path.of(folder).toRealPath().toString();
-            if (!real.equals(trimSeparators(folder)))
-            {
-                roots.add(Root.of(real, token));
-            }
-        }
-        catch (Exception e) // NOSONAR a folder that cannot be resolved keeps only its written spelling
-        {
-            // nothing to add
         }
     }
 
@@ -284,21 +360,13 @@ public final class LocationScrubber
         List<Match> found = new ArrayList<>();
         for (Spelling spelling : spellings)
         {
-            String needle = spelling.text();
-            int from = 0;
-            while (true)
+            for (int start = 0; start < text.length(); start++)
             {
-                int start = indexOf(text, needle, from, spelling.ignoreCase());
-                if (start < 0)
-                {
-                    break;
-                }
-                int end = start + needle.length();
-                if (startsMention(text, start) && endsMention(text, end))
+                int end = matchAt(text, start, spelling.text(), spelling.windows());
+                if (end >= 0 && startsMention(text, start) && endsMention(text, end))
                 {
                     found.add(new Match(start, end, spelling));
                 }
-                from = start + 1;
             }
         }
         // By position; at one position the longest (the most specific root) first.
@@ -306,20 +374,55 @@ public final class LocationScrubber
         return found;
     }
 
-    private static int indexOf(String text, String needle, int from, boolean ignoreCase)
+    /** Where {@code needle} ends when it is spelled at {@code start}, plainly or JSON-escaped; -1 when it is not. */
+    private static int matchAt(String text, int start, String needle, boolean windows)
     {
-        if (!ignoreCase)
+        int end = matchAt(text, start, needle, windows, false);
+        return end >= 0 || !windows ? end : matchAt(text, start, needle, true, true);
+    }
+
+    /** {@code escaped}: a backslash separator is the JSON pair {@code \\}; a {@code /} matches either way. */
+    private static int matchAt(String text, int start, String needle, boolean windows, boolean escaped)
+    {
+        int at = start;
+        for (int i = 0; i < needle.length(); i++)
         {
-            return text.indexOf(needle, from);
-        }
-        for (int i = from; i + needle.length() <= text.length(); i++)
-        {
-            if (text.regionMatches(true, i, needle, 0, needle.length()))
+            if (at >= text.length())
             {
-                return i;
+                return -1;
+            }
+            char wanted = needle.charAt(i);
+            char found = text.charAt(at);
+            if (windows && wanted == '/')
+            {
+                if (found == '/')
+                {
+                    at++;
+                }
+                else if (found == '\\' && !escaped)
+                {
+                    at++;
+                }
+                else if (found == '\\' && at + 1 < text.length() && text.charAt(at + 1) == '\\')
+                {
+                    at += 2;
+                }
+                else
+                {
+                    return -1;
+                }
+            }
+            else if (found == wanted || windows && Character.toLowerCase(found) == Character.toLowerCase(wanted)
+                && Character.toUpperCase(found) == Character.toUpperCase(wanted))
+            {
+                at++;
+            }
+            else
+            {
+                return -1;
             }
         }
-        return -1;
+        return at;
     }
 
     /** A location starts a mention unless a name character runs into it ({@code xC:\ws}). */
@@ -355,7 +458,10 @@ public final class LocationScrubber
         return c == '/' || c == '\\';
     }
 
-    /** The ranges of the text that spell a value the caller passed, in any spelling a location may take. */
+    /**
+     * The ranges of the text that spell a value the caller passed, or one of its blank-separated words (unquoted,
+     * and an option's value after {@code =}), in any spelling a location may take.
+     */
     private static List<int[]> keptRanges(String text, Collection<String> keep)
     {
         List<int[]> ranges = new ArrayList<>();
@@ -363,26 +469,50 @@ public final class LocationScrubber
         {
             return ranges;
         }
+        Set<String> values = new LinkedHashSet<>();
         for (String value : keep)
         {
-            String trimmed = value == null ? null : value.strip();
-            if (trimmed == null || trimmed.length() < 3)
+            if (value != null)
+            {
+                values.add(value.strip());
+                values.addAll(words(value));
+            }
+        }
+        for (String value : values)
+        {
+            if (value.length() < 3)
             {
                 continue;
             }
-            boolean windows = WorkspaceId.isWindowsLocation(trimmed) || trimmed.indexOf('\\') >= 0;
-            for (String spelling : variants(trimmed, windows))
+            boolean windows = isWindows(value);
+            String needle = normalized(value, windows);
+            for (int start = 0; start < text.length(); start++)
             {
-                int from = 0;
-                int start;
-                while ((start = indexOf(text, spelling, from, windows)) >= 0)
+                int end = matchAt(text, start, needle, windows);
+                if (end >= 0)
                 {
-                    ranges.add(new int[] { start, start + spelling.length() });
-                    from = start + 1;
+                    ranges.add(new int[] { start, end });
                 }
             }
         }
         return ranges;
+    }
+
+    /** The blank-separated words of a caller value, without quotes, plus the value of a {@code -x=value} option. */
+    static List<String> words(String value)
+    {
+        List<String> words = new ArrayList<>();
+        for (String word : value.strip().split("\\s+")) //$NON-NLS-1$
+        {
+            String unquoted = word.replaceAll("^['\"]+|['\"]+$", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            words.add(unquoted);
+            int equals = unquoted.indexOf('=');
+            if (unquoted.startsWith("-") && equals > 0) //$NON-NLS-1$
+            {
+                words.add(unquoted.substring(equals + 1));
+            }
+        }
+        return words;
     }
 
     private static boolean inside(List<int[]> ranges, int start, int end)
@@ -397,31 +527,22 @@ public final class LocationScrubber
         return false;
     }
 
-    /**
-     * The spellings a location takes in text: as written, JSON-escaped, and on Windows with each separator flipped.
-     *
-     * @param location the location
-     * @param windows whether it is a Windows location
-     * @return the distinct spellings, the longest first
-     */
-    public static List<String> variants(String location, boolean windows)
+    private static boolean isWindows(String location)
     {
-        Set<String> result = new LinkedHashSet<>();
-        String backward = location.replace('/', '\\');
-        if (windows)
+        return WorkspaceId.isWindowsLocation(location) || location.indexOf('\\') >= 0;
+    }
+
+    /** On Windows every separator becomes {@code /}, a run of them one; elsewhere the location stays as written. */
+    private static String normalized(String location, boolean windows)
+    {
+        if (!windows)
         {
-            result.add(location.replace("\\", "\\\\")); //$NON-NLS-1$ //$NON-NLS-2$
-            result.add(backward.replace("\\", "\\\\")); //$NON-NLS-1$ //$NON-NLS-2$
-            result.add(location);
-            result.add(backward);
-            result.add(location.replace('\\', '/'));
+            return location;
         }
-        else
-        {
-            result.add(location.replace("\\", "\\\\")); //$NON-NLS-1$ //$NON-NLS-2$
-            result.add(location);
-        }
-        return new ArrayList<>(result);
+        String forward = location.replace('\\', '/');
+        // A UNC path keeps its leading pair; a doubled separator further on is one.
+        String lead = forward.startsWith("//") ? "//" : ""; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return lead + forward.substring(lead.length()).replaceAll("/+", "/"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static String trimSeparators(String location)

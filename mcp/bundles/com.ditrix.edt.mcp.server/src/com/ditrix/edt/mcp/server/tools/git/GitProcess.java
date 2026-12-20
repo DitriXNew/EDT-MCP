@@ -150,15 +150,44 @@ final class GitProcess
         }
     }
 
+    /** Subcommands whose whole output is a location git computed, not repository content. */
+    private static final java.util.Set<String> LOCATION_SUBCOMMANDS = java.util.Set.of("rev-parse", GitCommand.INIT); //$NON-NLS-1$
+
+    /** How git starts a diagnostic line in its own (English) messages. */
+    private static final java.util.regex.Pattern DIAGNOSTIC = java.util.regex.Pattern.compile(
+        "^(?:fatal|error|warning|hint): "); //$NON-NLS-1$
+
     /**
-     * Git prints the work tree and other folders of this host (show-toplevel, worktree list, init and fatal
-     * messages): each is replaced by its name, except what the command itself passed.
+     * The folders of this host that git itself prints are replaced by name, except what the command passed: the
+     * whole output of {@code rev-parse} and {@code init}, and elsewhere only git's diagnostic lines
+     * ({@code fatal:}, {@code error:}, {@code warning:}, {@code hint:}). Every other line is repository content
+     * (a diff, a commit message, a file) and stays byte for byte.
      */
     static String withoutLocations(String output, List<String> argv, File workTree)
     {
+        if (output == null || output.isEmpty())
+        {
+            return output;
+        }
         List<LocationScrubber.Root> repository = workTree == null ? List.of()
             : List.of(LocationScrubber.Root.of(workTree.getAbsolutePath(), LocationScrubber.REPOSITORY));
-        return LocationScrubber.current(repository).scrub(output, argv.size() > 1 ? argv.subList(1, argv.size()) : List.of());
+        LocationScrubber scrubber = LocationScrubber.current(repository);
+        List<String> operands = argv.size() > 1 ? argv.subList(1, argv.size()) : List.of();
+        if (argv.size() > 1 && LOCATION_SUBCOMMANDS.contains(argv.get(1)))
+        {
+            return scrubber.scrub(output, operands);
+        }
+        StringBuilder out = new StringBuilder(output.length());
+        int start = 0;
+        while (start < output.length())
+        {
+            int newline = output.indexOf('\n', start);
+            int end = newline < 0 ? output.length() : newline + 1;
+            String line = output.substring(start, end);
+            out.append(DIAGNOSTIC.matcher(line).lookingAt() ? scrubber.scrub(line, operands) : line);
+            start = end;
+        }
+        return out.toString();
     }
 
     private static void cleanUp(Process process, List<ProcessHandle> descendants, long deadline,

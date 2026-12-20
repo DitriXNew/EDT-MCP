@@ -86,9 +86,30 @@ public final class SemanticToolSupport
             .replace("confirm with semantic_index action=start", INDICATOR);
     }
 
+    /**
+     * Removes private locations from semantic text: those of this host first, so a folder inside a project is named
+     * through its project, then the configured documentation and test folders outside them, each by its name.
+     *
+     * @param provider the service whose settings name the folders
+     * @return the scrub
+     */
+    public static java.util.function.UnaryOperator<String> scrub(SemanticSearchService provider)
+    {
+        var host = com.ditrix.edt.mcp.server.utils.LocationScrubber.current();
+        java.util.List<String> configured;
+        try {
+            configured = provider.configuredFolders();
+        } catch (RuntimeException e) { // NOSONAR settings unreadable: the host roots still apply
+            configured = java.util.List.of();
+        }
+        var folders = new com.ditrix.edt.mcp.server.utils.LocationScrubber(configured.stream()
+            .map(com.ditrix.edt.mcp.server.utils.LocationScrubber.Root::folder).toList());
+        return text -> folders.scrub(host.scrub(text));
+    }
+
     public static String coverage(SemanticSearchService.Coverage coverage)
     {
-        return coverage(coverage, com.ditrix.edt.mcp.server.utils.LocationScrubber.current());
+        return coverage(coverage, com.ditrix.edt.mcp.server.utils.LocationScrubber.current()::scrub);
     }
 
     /**
@@ -97,10 +118,10 @@ public final class SemanticToolSupport
      * built before needs no new pass.
      */
     public static String coverage(SemanticSearchService.Coverage coverage,
-        com.ditrix.edt.mcp.server.utils.LocationScrubber scrubber)
+        java.util.function.UnaryOperator<String> scrubber)
     {
         // Raw values first, before Markdown escaping alters their spelling; then the rendered rest.
-        return scrubber.scrub(coverageText(coverage, scrubber::scrub));
+        return scrubber.apply(coverageText(coverage, scrubber));
     }
 
     private static String coverageText(SemanticSearchService.Coverage coverage,

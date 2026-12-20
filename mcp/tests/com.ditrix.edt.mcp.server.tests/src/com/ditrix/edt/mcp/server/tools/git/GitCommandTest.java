@@ -1993,4 +1993,36 @@ public class GitCommandTest
         }
         BlockingJob.awaitNotInFlight("Switched"); //$NON-NLS-1$
     }
+
+    // === Locations in git output (#1374) ===
+
+    private static final String HOME = System.getProperty("user.home"); //$NON-NLS-1$
+
+    @Test
+    public void testRepositoryContentStaysByteForByte()
+    {
+        String output = "diff --git a/cfg.txt b/cfg.txt\n+path=" + HOME + "/cfg.xml\r\n" //$NON-NLS-1$ //$NON-NLS-2$
+            + "commit 0123abc\n    Moved files out of " + HOME + "\n" //$NON-NLS-1$ //$NON-NLS-2$
+            + "[main 0123abc] " + HOME + " cleanup\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        for (String subcommand : List.of("diff", "log", "show", "blame", "commit")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        {
+            assertEquals(subcommand, output,
+                GitProcess.withoutLocations(output, List.of("git", subcommand), new java.io.File("repo"))); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
+    public void testGitsOwnDiagnosticsAndLocationAnswersNameNoHostFolder()
+    {
+        String output = "+kept " + HOME + "/a\nfatal: '" + HOME + "/b' is outside repository\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String scrubbed = GitProcess.withoutLocations(output, List.of("git", "diff"), new java.io.File("repo")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(scrubbed, scrubbed.startsWith("+kept " + HOME + "/a\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(scrubbed, scrubbed.contains(HOME + "/b")); //$NON-NLS-1$
+        String operand = HOME + "/c"; //$NON-NLS-1$
+        assertEquals("fatal: '" + operand + "' is outside repository\n", GitProcess.withoutLocations( //$NON-NLS-1$ //$NON-NLS-2$
+            "fatal: '" + operand + "' is outside repository\n", List.of("git", "diff", operand), null)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        java.io.File tree = new java.io.File(HOME, "work-tree"); //$NON-NLS-1$
+        assertEquals("{repository}\n", GitProcess.withoutLocations(tree.getAbsolutePath() + "\n", //$NON-NLS-1$ //$NON-NLS-2$
+            List.of("git", "rev-parse", "--show-toplevel"), tree)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
 }

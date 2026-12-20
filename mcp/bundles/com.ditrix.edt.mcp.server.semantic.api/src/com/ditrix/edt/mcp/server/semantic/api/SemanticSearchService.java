@@ -188,6 +188,8 @@ public interface SemanticSearchService
 
     /** Search with the document prompt, excluding the selected declaration. */
     default SearchResult similar(SearchRequest request, Location selection) { throw new UnsupportedOperationException(); }
+    /** The absolute documentation and test folders the settings name; an answer names them by folder name. */
+    default List<String> configuredFolders() { return List.of(); }
     SearchResult search(SearchRequest request);
     String start();
     IndexStatus status();

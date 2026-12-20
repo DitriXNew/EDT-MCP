@@ -1680,6 +1680,96 @@ public class McpProtocolHandlerTest
         assertFalse(message, message.contains(HOME + java.io.File.separator + "x.bin")); //$NON-NLS-1$
     }
 
+    @Test
+    public void testAnOperandQuotedAloneFromACallersCommandIsKept()
+    {
+        String operand = HOME + "/outside"; //$NON-NLS-1$
+        registry.register(new FailingTool("operand_tool", ToolResult.error("'" + operand //$NON-NLS-1$ //$NON-NLS-2$
+            + "' points outside the repository; " + HOME + "/other is not the caller's.").toJson(), null)); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String response = handler.processRequest(callWithTarget("operand_tool", "diff " + operand)); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String error = allText(parseResponse(response).get("result")); //$NON-NLS-1$
+        assertTrue("a word of the caller's own command is kept: " + error, error.contains("'" + operand + "'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertFalse(error, error.contains(HOME + "/other")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testOnlyTheErrorMessageOfAnErrorAnswerIsScrubbed()
+    {
+        String payload = ToolResult.error("Failed in " + HOME + "/a.txt") //$NON-NLS-1$ //$NON-NLS-2$
+            .put("output", "+ line naming " + HOME + "/a.txt").toJson(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        registry.register(new FailingTool("data_error_tool", payload, null)); //$NON-NLS-1$
+
+        String response = handler.processRequest(TestFrames.call("1", "data_error_tool")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        String text = allText(parseResponse(response).get("result")); //$NON-NLS-1$
+        assertTrue("the tool's own data stays as it is: " + text, text.contains("+ line naming " + HOME + "/a.txt")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(text, text.contains("Failed in " + com.ditrix.edt.mcp.server.utils.LocationScrubber.HOME + "/a.txt")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testAnErrorMessageIsScrubbedAsDecodedJson()
+    {
+        // A serializer with HTML escaping writes the apostrophe of this folder as \u0027.
+        String folder = "C:\\Users\\O'Brien"; //$NON-NLS-1$
+        var scrubber = new com.ditrix.edt.mcp.server.utils.LocationScrubber(List.of(
+            com.ditrix.edt.mcp.server.utils.LocationScrubber.Root.of(folder, "{user home}"))); //$NON-NLS-1$
+        String payload = new com.google.gson.Gson().toJson(Map.of("success", false, //$NON-NLS-1$
+            "error", "Cannot open " + folder + "\\ws\\x.cf")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(payload, payload.contains("\\u0027")); //$NON-NLS-1$
+
+        String scrubbed = ToolInvocation.withoutPrivateLocations(payload, scrubber::scrub);
+
+        String error = JsonParser.parseString(scrubbed).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
+        assertEquals("Cannot open {user home}\\ws\\x.cf", error); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAJobFailureKeepsTheValuesOfTheCallThatStartedIt()
+    {
+        String target = HOME + java.io.File.separator + "chosen"; //$NON-NLS-1$
+        registry.register(new JobTool());
+
+        String response = handler.processRequest(callWithTarget("job_tool", target)); //$NON-NLS-1$
+
+        String text = allText(parseResponse(response).get("result")); //$NON-NLS-1$
+        assertTrue("the caller's own location stays: " + text, text.contains("bad " + target + ";")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(text, text.contains(HOME + java.io.File.separator + "other")); //$NON-NLS-1$
+    }
+
+    /** Starts a job that fails naming its target and another folder, and reports the failure as data. */
+    private static final class JobTool implements IMcpTool
+    {
+        @Override
+        public String getName() { return "job_tool"; } //$NON-NLS-1$
+
+        @Override
+        public String getDescription() { return "stub job tool"; } //$NON-NLS-1$
+
+        @Override
+        public String getInputSchema()
+        {
+            return JsonSchemaBuilder.object().stringProperty("target", "A folder.").build(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        @Override
+        public ResponseType getResponseType() { return ResponseType.JSON; }
+
+        @Override
+        public String execute(Map<String, String> params)
+        {
+            var jobs = com.ditrix.edt.mcp.server.utils.BackgroundJobs.shared();
+            String id = jobs.start("job_tool", 10_000, "start", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                throw new IllegalStateException("bad " + params.get("target") + "; and " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + HOME + java.io.File.separator + "other"); //$NON-NLS-1$
+            }).getId();
+            var done = com.ditrix.edt.mcp.server.utils.BackgroundJobPolling.await(jobs, id, 10);
+            // A success answer: the dispatch scrub leaves it alone, so only the job's own scrub acts.
+            return ToolResult.success().put("failure", String.valueOf(done.getErrorMessage())).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
     /** Every string of a JSON answer, decoded, one per line. */
     private static String allText(JsonElement element)
     {
