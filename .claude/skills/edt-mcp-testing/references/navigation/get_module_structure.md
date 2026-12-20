@@ -1,50 +1,34 @@
 # get_module_structure — how to test
 
-**Purpose.** Outline a single BSL module by `modulePath`: every procedure/function with its signature, line range, export flag, execution context (`&AtServer`/`&AtClient`), and containing region; optionally module-level variables and method doc-comments. Read-only — it never mutates the model.
+**Purpose.** Outline one BSL module, addressed by `fqn` (the owner object) + `moduleType` (omit when the owner has one module): every procedure/function with its signature, line range, export flag, execution context (`&AtServer`/`&AtClient`) and containing region; optionally module-level variables and method doc-comments. Read-only.
 
 **Preconditions.**
-- Project open and fully indexed in EDT (workspace `D:\WS\EDT`, MCP on `:8765`). Test project: `TestConfiguration`.
-- No open editor / cursor position required — the tool loads the `Module` from the BSL EMF model via `BslModuleModels.loadModule(project, modulePath)`, not from an editor. It does run on the SWT UI thread (`display.syncExec`), so avoid hammering other UI-thread tools concurrently.
-- `modulePath` is `src/`-relative, forward-slashed, and ends at the `.bsl` file, e.g. `CommonModules/MyModule/Module.bsl` or `Configuration/ManagedApplicationModule.bsl`.
+- Project open and fully indexed in EDT. Test project: `TestConfiguration`.
+- No open editor or cursor required — the tool loads the module from the BSL model. Avoid hammering other UI-thread tools concurrently.
 - Does NOT mutate — no revert needed.
 
-**Call (real).** Verified live against `TestConfiguration` (EDT 2026.1.1.1). The TestConfiguration CommonModules (`OK`, `Error`) are effectively empty, so use `Configuration/ManagedApplicationModule.bsl` for a populated result:
+**Call.** The TestConfiguration common modules (`OK`, `Error`) are effectively empty, so use the managed application module for a populated result:
 ```
-get_module_structure(
-  projectName="TestConfiguration",
-  modulePath="Configuration/ManagedApplicationModule.bsl"
-)
+get_module_structure(projectName="TestConfiguration", fqn="Configuration", moduleType="ManagedApplicationModule")
 ```
-Optional flags (both default `false`): `includeVariables=true` adds a `### Variables` table; `includeComments=true` adds a `Description` column to the methods table.
+Optional flags (both default `false`): `includeVariables=true` adds a `### Variables` table; `includeComments=true` adds a `Description` column. `responseFormat=detailed` adds the Parameters/Description columns (concise by default).
 
-**Result.** Markdown resource (`ResponseType.MARKDOWN`), delivered as `embedded://structure-<sanitized-modulepath>.md`. Real output captured:
+**Result.** Markdown (not a JSON envelope):
 ```markdown
-## Module Structure: Configuration/ManagedApplicationModule.bsl
+## Module Structure: Configuration ManagedApplicationModule
 
 **Total:** 2 procedures, 0 functions | **Lines:** 11
 
 ### Methods
 
-| # | Type | Name | Export | Context | Lines | Parameters | Region |
-|---|------|------|--------|---------|-------|------------|--------|
-| 1 | Procedure | BeforeStart | - | - | 2-4 | Cancel | - |
-| 2 | Procedure | OnStart | - | - | 6-11 | - | - |
+| # | Type | Name | Export | Context | Lines | Region |
+...
 ```
-Empty-module case (real, `CommonModules/OK/Module.bsl`):
-```markdown
-## Module Structure: CommonModules/OK/Module.bsl
-
-**Total:** 0 procedures, 0 functions | **Lines:** 1
-
-No methods found in this module.
-```
-Section order when present: header (`## Module Structure`) → `**Total:** … | **Lines:** …` → `### Regions` (one bullet per region, `name (line START-END)`) → `### Variables` (only with `includeVariables=true`) → `### Methods` table. The methods table columns are `# | Type | Name | Export | Context | Lines | Parameters | Region`, plus a trailing `Description` column only when `includeComments=true` and at least one method has a doc-comment.
+The heading names the module by its pair, never a path. Empty module (`fqn="CommonModule.OK"`): `**Total:** 0 procedures, 0 functions` and `No methods found in this module.` — a valid result.
 
 **Gotchas.**
-- **Success is a plain Markdown string, NOT a `{success:true,…}` JSON envelope.** Assert on Markdown substrings (`## Module Structure:`, `### Methods`, the method name). Do not look for a JSON `success` field on the happy path.
-- **Structured error contract.** Failures are JSON `{"success":false,"error":"…"}` with `isError:true`. Triggers: missing `projectName` → `"projectName is required"`; missing `modulePath` → `"modulePath is required. Example: …"`; unknown project → `"Project not found: <name>"`; module not loadable/indexed → `"BSL model is not available for '<modulePath>' …"`. A not-yet-indexed project surfaces as that last error, not an empty outline — re-check after indexing finishes.
-- **modulePath is the canonical, literal parameter.** It is the programmatic file path; it is NOT translated and is unrelated to synonyms. Object names in the path are programmatic (`CommonModules/<Name>`), never the bilingual synonym. Wrong slashes/casing or a missing `Module.bsl` suffix yield the "BSL model is not available" error.
-- **Bilingual regions handled at parse time.** Region names come from the AST (resolved for both `#Region`/`#Область`), and end lines are matched in the source against both `#EndRegion` and `#КонецОбласти`. You do not pass a dialect; the same call works for ru and en modules. (Region end-line is computed from source, not the AST, because the AST end line of a `RegionPreprocessor` spans to end-of-file.)
-- **Flaky output channel.** The result text can drop/garble (you may see a bare `Error`/`Done` instead of the Markdown). Do not retry-spam. Re-verify independently: the EDT log `D:\WS\EDT\.metadata\.log` records the full request/response, and re-issuing the single call once is fine. The call is read-only, so `git status` on `TestConfiguration` should stay clean regardless.
-- **`Lines:` total** comes from the module node's end line; a 1-line/empty module reports `Lines: 1` and `No methods found in this module.` — that is a valid result, not a failure.
-- **Execution context** column shows pragmas (`&AtServer`, `&AtClient`, joined by `, `) or `-`. CommonModule methods typically show `-` (context is set at the module level, not per-method).
+- **Success is Markdown, failure is JSON** `{"success":false,"error":"…"}` with `isError:true`: missing `projectName`/`fqn`; unknown project; an unknown owner or a kind it lacks (the refusal lists its kinds); a module never written (`... has no source file yet ...`); a not-yet-indexed project (`BSL model is not available for '<fqn> <moduleType>' ...`) — re-check after indexing.
+- **A retired `modulePath` is refused** as an unknown argument, with the `fqn` + `moduleType` advice.
+- **Bilingual.** TYPE and kind tokens accept Russian; Names are programmatic. Region names come from the AST for both `#Region`/`#Область`, and end lines are matched against both `#EndRegion` and `#КонецОбласти`.
+- **Execution context** shows pragmas (`&AtServer`, `&AtClient`) or `-`; common-module methods typically show `-`.
+- **Flaky output channel.** A bare `Error`/`Done` means a dropped payload — re-verify against the EDT log; the call is read-only, so `git status` on `TestConfiguration` stays clean.

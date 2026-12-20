@@ -1,18 +1,20 @@
 # read_module_source — how to test
 
-**Purpose.** Reads a BSL module by `modulePath` (relative to the project's `src/` folder), optionally a line range. Returns YAML frontmatter (`projectName`, `module`, `startLine`, `endLine`, `totalLines`; plus `truncated`/`nextStartLine`/`hint` when clamped) followed by clean source in a fenced ` ```bsl ` block (no line-number prefixes). Read-only — never mutates.
+**Purpose.** Reads a BSL module addressed by `fqn` (the owner object) + `moduleType` (omit when the owner has one module), optionally a line range. Returns YAML frontmatter (`projectName`, `fqn`, `moduleType`, `contentHash`, `startLine`, `endLine`, `totalLines`; plus `truncated`/`nextStartLine`/`hint` when clamped) followed by clean source in a fenced ` ```bsl ` block (no line-number prefixes). Read-only — never mutates.
 
-**Preconditions.** Project open in the workspace (e.g. `TestConfiguration`). No open editor, cursor position, or built index is required — the tool reads the file from the workspace/filesystem directly (`BslModuleText.readFileLines`, UTF-8 BOM aware), independent of any AST/BM model. Does not mutate; no revert needed.
+**Preconditions.** Project open in the workspace (e.g. `TestConfiguration`). The owner is resolved in the project's model by its programmatic Name; the text is read from the saved file (UTF-8 BOM aware). No open editor or cursor is needed. Does not mutate; no revert needed.
 
-**Call (real) — whole 1-line module:**
+**Call — whole 1-line module:**
 ```
-read_module_source(projectName="TestConfiguration", modulePath="CommonModules/Error/Module.bsl")
+read_module_source(projectName="TestConfiguration", fqn="CommonModule.Error")
 ```
-**Result** (MARKDOWN response → delivered as an embedded resource `embedded://source-<modulepath-dashed>.md`):
+**Result** (MARKDOWN response, delivered as an embedded resource):
 ```
 ---
 projectName: TestConfiguration
-module: CommonModules/Error/Module.bsl
+fqn: CommonModule.Error
+moduleType: Module
+contentHash: <hash>
 startLine: 1
 endLine: 1
 totalLines: 1
@@ -22,41 +24,19 @@ Error
 ```
 ```
 
-**Call (real) — empty module (edge case):**
-```
-read_module_source(projectName="TestConfiguration", modulePath="CommonModules/OK/Module.bsl")
-```
-**Result** — `startLine`/`endLine` are omitted, `totalLines: 0`, empty code fence:
-```
----
-projectName: TestConfiguration
-module: CommonModules/OK/Module.bsl
-totalLines: 0
----
-```bsl
-```
-```
+**Call — empty module (edge case):** `read_module_source(projectName="TestConfiguration", fqn="CommonModule.OK")` — `startLine`/`endLine` are omitted, `totalLines: 0`, empty code fence.
 
 **Call — line range (also exercises the truncation contract):**
 ```
-read_module_source(projectName="TestConfiguration", modulePath="CommonModules/Error/Module.bsl", startLine=1, endLine=200)
+read_module_source(projectName="TestConfiguration", fqn="CommonModule.Error", startLine=1, endLine=200)
 ```
-Range is clamped to actual line count; if a requested range exceeds the configured `maxLines` parameter (default 500), the output is truncated and frontmatter gains:
-```
-truncated: true
-nextStartLine: <to+1>
-hint: Output clamped to the configured line limit. To continue reading, call read_module_source again with the same projectName and modulePath and startLine=<to+1>. For an overview of procedures, functions and regions, call get_module_structure.
-```
-To page through a long module: re-call with `startLine=nextStartLine` until `truncated` is absent.
+The range is clamped to the actual line count; a range above the configured `maxLines` (default 500) is truncated and the frontmatter gains `truncated: true`, `nextStartLine: <to+1>` and a `hint` naming the same `fqn` and `moduleType` with `startLine=<to+1>`. Page by re-calling with `startLine=nextStartLine` until `truncated` is absent.
 
 **Gotchas.**
-- **Two output channels in one tool.** SUCCESS is MARKDOWN (frontmatter + bsl fence). FAILURE is JSON via `ToolResult.error(...).toJson()` → `{"success":false,"error":"..."}` with `isError:true`. Don't expect frontmatter on errors.
-- **Representative error (live not-found call returned a bare "Error" — flaky output channel, NOT retried).** From the source, a missing file yields:
-  ```json
-  {"success":false,"error":"File not found: src/CommonModules/DoesNotExist/Module.bsl. Use format like 'CommonModules/ModuleName/Module.bsl' or 'Documents/DocName/ObjectModule.bsl'"}
-  ```
-  Other validation errors (same JSON shape): `"projectName is required"`, `"modulePath is required. Example: 'CommonModules/MyModule/Module.bsl'"`, `"Project not found: <name>"`, `"Error reading file: <msg>"`. If you only see a bare `Error`/`Done`, that's the flaky tool-output channel — re-verify against the EDT log `D:\WS\EDT\.metadata\.log` (it records the full request/response); don't hammer the call.
-- **`modulePath` is `src/`-relative**, with `/` separators and **no leading `src/`** — e.g. `CommonModules/MyModule/Module.bsl`, `Documents/SalesOrder/ObjectModule.bsl`. The resolver tries `src/<modulePath>` first, then scans other top-level folders, so non-standard layouts still resolve. An absolute path, a network or device path, a URI, a `:` or a `..` segment is refused by its spelling, naming the value and `list_modules`.
-- **`startLine`/`endLine` are 1-based, inclusive.** They are clamped to `[1, totalLines]` and `endLine` is floored to `from`; out-of-range values silently clamp rather than error. Both optional; omit for the whole file.
-- **Object NAME in the path is programmatic, never translated** (bilingual 1C). The metadata TYPE token folder can appear as `CommonModules`/`ОбщиеМодули` etc. depending on the configuration's language, but the object's own name segment is literal. If unsure of the exact path, list it with `list_modules` / `get_module_structure` rather than guessing a translation.
-- **Resource filename** is derived from `modulePath`: slashes/backslashes → `-`, lowercased, prefixed `source-` and suffixed `.md` (e.g. `source-commonmodules-error-module.bsl.md`).
+- **Two output channels.** SUCCESS is MARKDOWN (frontmatter + bsl fence). FAILURE is JSON `{"success":false,"error":"..."}` with `isError:true`.
+- **Address refusals** name the value and the fix: an unknown owner (`No metadata object '...' in this project ...`), a kind the owner lacks (`'Catalog.Catalog' has no CommandModule; its modules: ...`), no kind on a multi-module owner (`... has several modules: ... Pass moduleType.`), a kind appended to the fqn (`... The kind is a separate value ...`). A module that was never written: `Module '<fqn> <moduleType>' has no source file yet ... Create it with write_module_source mode=replace.`
+- **A retired `modulePath` is refused** as an unknown argument, with the `fqn` + `moduleType` advice.
+- **Text templates are not read here**: a template `fqn` is refused with the advice to read it with `get_metadata_details` and edit it with `template_content`.
+- **Bilingual.** TYPE and kind tokens accept Russian (`ОбщийМодуль.Error`, `moduleType="МодульОбъекта"`); the Name is programmatic, never a synonym. The answer is canonical English.
+- **`startLine`/`endLine` are 1-based, inclusive**, clamped to `[1, totalLines]`; out-of-range values clamp rather than error.
+- **No file path** appears in the answer — only `fqn` + `moduleType`.

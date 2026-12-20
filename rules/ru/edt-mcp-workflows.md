@@ -20,18 +20,18 @@
 
 1. `get_metadata_details` с массивом FQN — свойства, реквизиты, табличные части.
 2. `list_modules` с `projectName` (фильтруй сам) — модули проекта/объекта.
-3. `get_module_structure` с `projectName`+`modulePath` — карта методов и регионов модуля.
-4. `read_method_source` с `projectName`+`modulePath`+`methodName` — конкретный метод. **Не** `read_module_source` целиком, если можно ограничиться методом или диапазоном строк (`startLine`/`endLine`).
+3. `get_module_structure` с `projectName`+`fqn`+`moduleType` — карта методов и регионов модуля.
+4. `read_method_source` с `projectName`+`fqn`+`moduleType`+`methodName` — конкретный метод. **Не** `read_module_source` целиком, если можно ограничиться методом или диапазоном строк (`startLine`/`endLine`).
 
 ## 3. Поиск использований и влияния
 
 Перед изменением метода или объекта:
 
 - **Объект метаданных (top-level)**: `find_references` с `objectFqn` — все ссылки в коде, формах, ролях, метаданных. Для вложенных (реквизиты, табличные части) этот инструмент **не работает**.
-- **BSL-метод**: `get_method_call_hierarchy` с `projectName`+`modulePath`+`methodName`+`direction` (`callers` | `callees`).
+- **BSL-метод**: `get_method_call_hierarchy` с `projectName`+`fqn`+`moduleType`+`methodName`+`direction` (`callers` | `callees`).
 - **Перейти к определению**: `go_to_definition` с `projectName`+`symbol` (имя метода или FQN объекта).
 - **Текстовый поиск по коду**: `search_in_code` с `outputMode: count` сначала (оценка масштаба), потом `full` для деталей.
-- **Тип/сигнатура на позиции**: `get_symbol_info` с `projectName`+`modulePath`+`line`+`column`.
+- **Тип/сигнатура на позиции**: `get_symbol_info` с `projectName`+`fqn`+`moduleType`+`line`+`column`.
 
 ## 4. Правка BSL-кода
 
@@ -131,8 +131,8 @@
 
 ## 11. Работа с формами
 
-1. `get_form_layout_snapshot` с `projectName`+`formPath`, `mode: compact` — структура формы как YAML.
-2. Если нужно визуально — `get_form_screenshot` с `projectName`+`formPath`.
+1. `get_form_layout_snapshot` с `projectName`+`fqn` (например, `Catalog.Products.Form.ItemForm`), `mode: compact` — структура формы как YAML.
+2. Если нужно визуально — `get_form_screenshot` с `projectName`+`fqn`.
 3. Для изменений используй структурные инструменты метаданных/форм. Прямая
    правка `.form` допустима только как явно разрешённый крайний вариант по
    `common-safety.md` и `edt-metadata.md`.
@@ -147,7 +147,7 @@
 ## 13. Справка платформы и подсказки кода
 
 - Документация типа платформы (методы, свойства, конструкторы): `get_platform_documentation`.
-- Подсказки в конкретной позиции BSL (после точки, имени переменной): `get_content_assist` с `projectName`+`filePath`+`line`+`column`. Файл должен быть сохранён.
+- Подсказки в конкретной позиции BSL (после точки, имени переменной): `get_content_assist` с `projectName`+`fqn`+`moduleType`+`line`+`column`. Модуль должен быть сохранён.
 - Тип/hover-инфо для символа: `get_symbol_info`.
 
 ## 14. Экспорт / импорт XML

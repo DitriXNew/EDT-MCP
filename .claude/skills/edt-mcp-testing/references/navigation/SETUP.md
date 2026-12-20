@@ -26,10 +26,10 @@ trust a result.
   a form). `IRP` is a large real config for heavier cases.
 
 ## 3. Module addressing
-- `modulePath` is the canonical module parameter (src-relative, e.g.
-  `CommonModules/Foo/Module.bsl`; absolute paths are refused). It is the same form the
-  read/navigation tools already use; the debug tools also accept it now
-  (`module` is a legacy alias).
+- A module is addressed by `fqn` (the owner object, e.g. `CommonModule.Foo`,
+  `Catalog.Catalog.Form.ItemForm`, `Configuration`) + `moduleType` (omit when the owner
+  has one module). No tool takes a file path; answers print the same pair, so a row of
+  `list_modules` pastes straight into the next call.
 
 ## 4. UI-thread / editor-backed tools
 - `get_symbol_info` and `get_content_assist` run on the SWT UI thread and resolve

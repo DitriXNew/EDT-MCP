@@ -15,7 +15,7 @@ To test the debug tools you need **executable code + an execution trigger + a br
        Message(Greeting + " | sum=" + Sum + " | total=" + Total);
    EndProcedure
    ```
-   Write: `write_module_source(projectName="TestConfiguration", modulePath="Configuration/ManagedApplicationModule.bsl", mode="replace", source=<code>)`.
+   Write: `write_module_source(projectName="TestConfiguration", fqn="Configuration", moduleType="ManagedApplicationModule", mode="replace", source=<code>)`.
 2. `set_breakpoint` on the line `Total = Sum * 10;`.
 3. `launch(launchConfigurationName="TestConfiguration Thin Client", updateBeforeLaunch=true)` — on start the client runs `OnStart` and stops at the breakpoint.
 4. Catch and inspect: `wait_for_break` → `get_variables` / `step` / `evaluate_expression` → `resume`.

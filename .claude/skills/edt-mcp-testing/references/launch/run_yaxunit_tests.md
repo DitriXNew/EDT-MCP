@@ -115,11 +115,11 @@ Report fields (from `JUnitTestResults` / `JUnitMarkdownFormatter`):
 
 ## Debug a single test
 
-Use the same launch configuration, preparation settings and filters as a normal run. Set a breakpoint on an executable line first. Substitute the actual module path, line number and test method.
+Use the same launch configuration, preparation settings and filters as a normal run. Set a breakpoint on an executable line first. Substitute the actual module, line number and test method.
 
 ```
 set_breakpoint(projectName="TestConfiguration",
-               modulePath="CommonModules/<ModuleUnderTest>/Module.bsl",
+               fqn="CommonModule.<ModuleUnderTest>",
                lineNumber=<executable-line>)
 run_yaxunit_tests(launchConfigurationName="TestConfiguration Thin Client",
                   tests=["<TestModule.TestMethod>"], debug=true, waitSeconds=30)

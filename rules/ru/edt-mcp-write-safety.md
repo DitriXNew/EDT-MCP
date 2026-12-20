@@ -17,7 +17,7 @@
 - При `append`/`searchReplace` файл должен уже существовать. Создать новый `.bsl` можно **только** через `replace`.
 - Перед записью переводы строк `\r\n` нормализуются в `\n`. UTF-8 BOM сохраняется (а для нового файла — добавляется).
 - Лимит на размер `source` — 500 000 символов.
-- В `modulePath` запрещён `..`; принимаются только пути на `.bsl`-файлы.
+- Модуль адресуется по `fqn` владельца + `moduleType`, никогда не по пути к файлу; владелец ищется по программному имени (Name).
 
 ## Правило №1: НИКОГДА не используй `replace` для одного метода
 
@@ -39,23 +39,18 @@
 - Модуль пустой или меньше ~50 строк, и ты передаёшь его полное содержимое.
 - Полная переработка модуля **после явного согласования с пользователем**.
 
-## Выбор модуля: `modulePath` vs `objectName + moduleType`
+## Выбор модуля: `fqn` + `moduleType`
 
-Можно указать либо `modulePath` (путь от `src/`, например `Documents/MyDoc/ObjectModule.bsl`), либо пару `objectName + moduleType`. Если задан `modulePath` — он имеет приоритет.
+`fqn` — владелец модуля: `CommonModule.Calc`, `Document.MyDoc`, `Catalog.Products.Form.ItemForm`, `Catalog.Products.Command.Fill`, `CommonForm.F`, `Configuration`. `list_modules` выводит оба значения для каждого модуля.
 
-`moduleType` (используется с `objectName`):
+Значения `moduleType`:
 - `ObjectModule` (по умолчанию для большинства типов: справочники, документы и т. п.)
 - `ManagerModule`
 - `RecordSetModule` (для регистров)
-- `FormModule` — **обязателен** `formName` (например, `ItemForm`); для `CommonForm` `formName` не нужен.
-- `CommandModule` — **обязателен** `commandName`; для `CommonCommand` `commandName` не нужен.
+- `FormModule` — с `fqn` формы (`Type.Object.Form.Name`).
+- `CommandModule` — с `fqn` команды (`Type.Object.Command.Name`).
 
-Особые случаи дефолта `moduleType` (если не указан явно):
-- `CommonModule`, `CommonForm`, `WebService`, `HTTPService` → внутренне ведёт к файлу `Module.bsl`.
-- `CommonCommand` → `CommandModule.bsl`.
-- Всё остальное → `ObjectModule.bsl`.
-
-Если правишь общий модуль — проще указывать `modulePath: CommonModules/<Name>/Module.bsl`, чтобы не зависеть от логики дефолтов.
+Не указывай `moduleType`, если у владельца ровно один модуль (общий модуль, общая форма, общая команда, форма, команда, веб-/HTTP-сервис); владелец с несколькими модулями отклоняет пустой `moduleType` и перечисляет свои модули.
 
 ## Что проверяет встроенный синтаксический контроль
 

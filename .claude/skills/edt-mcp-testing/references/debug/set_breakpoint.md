@@ -1,26 +1,25 @@
 # set_breakpoint — how to test
 
-**Purpose.** Place a line breakpoint on a BSL module (by its path relative to the project's `src/` folder).
+**Purpose.** Place a line breakpoint on a BSL module addressed by `fqn` (the owner object) + `moduleType` (omit when the owner has one module).
 
-**Precondition.** A live EDT + an open project. Code to stop on for the full cycle — see [SETUP](SETUP.md); but breakpoint resolution itself is verified even without a launch.
+**Precondition.** A live EDT + an open project. Code to stop on for the full cycle — see [SETUP](SETUP.md); breakpoint resolution itself is verified even without a launch.
 
-**Call (real):**
+**Call:**
 ```
 set_breakpoint(projectName="TestConfiguration",
-               modulePath="Configuration/ManagedApplicationModule.bsl",
+               fqn="Configuration", moduleType="ManagedApplicationModule",
                lineNumber=5)
 ```
 
 **Expected result:**
 ```json
-{"breakpointId":1863,"success":true,
- "modulePath":"Configuration/ManagedApplicationModule.bsl",
- "module":"Configuration/ManagedApplicationModule.bsl","lineNumber":5,
- "resolvedFile":"/TestConfiguration/src/Configuration/ManagedApplicationModule.bsl"}
+{"success":true,"breakpointId":1863,
+ "fqn":"Configuration","moduleType":"ManagedApplicationModule",
+ "lineNumber":5,"action":"created"}
 ```
-The key check is that `resolvedFile` points into `src/<module>` (the source-folder resolver). Also verified on `modulePath="CommonModules/Error/Module.bsl", lineNumber=1` → `resolvedFile:"/TestConfiguration/src/CommonModules/Error/Module.bsl"`.
+The key check is that the answer names the module by its canonical pair (no file path). Also check `fqn="CommonModule.Error", lineNumber=1`.
 
 **Gotchas.**
-- `modulePath` is relative to `src/` and `projectName` is required. An absolute path, a network share, a device path or a `..` segment is refused by its spelling, at once, naming the value and `list_modules`; no breakpoint is created.
-- The file is resolved through the shared `BslModuleFiles.resolveModuleFile` (first `src/`, then a fallback over other top-level folders); a module reached through a link or junction leading out of the project is refused.
-- A breakpoint can be placed even if the line never executes; it "fires" only when execution actually reaches it (a trigger is needed — see SETUP).
+- `projectName` is required. The owner is resolved by its programmatic Name in the project's model; an unknown owner or a kind it lacks is refused, naming the owner's kinds; no breakpoint is created. A retired `modulePath` is refused as an unknown argument.
+- TYPE and kind tokens accept Russian (`ОбщийМодуль.Error`); the answer is canonical English.
+- A breakpoint can be placed even if the line never executes; it fires only when execution reaches it (a trigger is needed — see SETUP).

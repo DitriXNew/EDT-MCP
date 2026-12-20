@@ -20,18 +20,18 @@ Before editing/analysing a specific object (document, catalog, common module):
 
 1. `get_metadata_details` with an array of FQNs — properties, attributes, tabular sections.
 2. `list_modules` with `projectName` (filter yourself) — modules of the project/object.
-3. `get_module_structure` with `projectName` + `modulePath` — map of methods and regions of the module.
-4. `read_method_source` with `projectName` + `modulePath` + `methodName` — a specific method. **Do not** call `read_module_source` for the whole module if a single method or a line range (`startLine` / `endLine`) is enough.
+3. `get_module_structure` with `projectName` + `fqn` + `moduleType` — map of methods and regions of the module.
+4. `read_method_source` with `projectName` + `fqn` + `moduleType` + `methodName` — a specific method. **Do not** call `read_module_source` for the whole module if a single method or a line range (`startLine` / `endLine`) is enough.
 
 ## 3. Finding usages and impact
 
 Before changing a method or object:
 
 - **Metadata object (top-level)**: `find_references` with `objectFqn` — all references in code, forms, roles, metadata. **Does not** work for nested objects (attributes, tabular sections).
-- **BSL method**: `get_method_call_hierarchy` with `projectName` + `modulePath` + `methodName` + `direction` (`callers` | `callees`).
+- **BSL method**: `get_method_call_hierarchy` with `projectName` + `fqn` + `moduleType` + `methodName` + `direction` (`callers` | `callees`).
 - **Jump to definition**: `go_to_definition` with `projectName` + `symbol` (method name or object FQN).
 - **Text search in code**: `search_in_code` with `outputMode: count` first (assess scope), then `full` for details.
-- **Type / signature at a position**: `get_symbol_info` with `projectName` + `modulePath` + `line` + `column`.
+- **Type / signature at a position**: `get_symbol_info` with `projectName` + `fqn` + `moduleType` + `line` + `column`.
 
 ## 4. Editing BSL code
 
@@ -129,8 +129,8 @@ Short form:
 
 ## 11. Working with forms
 
-1. `get_form_layout_snapshot` with `projectName` + `formPath`, `mode: compact` — form structure as YAML.
-2. If a visual view is needed — `get_form_screenshot` with `projectName` + `formPath`.
+1. `get_form_layout_snapshot` with `projectName` + `fqn` (e.g. `Catalog.Products.Form.ItemForm`), `mode: compact` — form structure as YAML.
+2. If a visual view is needed — `get_form_screenshot` with `projectName` + `fqn`.
 3. Use structured metadata/form operations for changes. Direct `.form` editing
    is only an explicitly authorized last resort under `common-safety.md` and
    `edt-metadata.md`.
@@ -145,7 +145,7 @@ Short form:
 ## 13. Platform reference and code hints
 
 - Platform type documentation (methods, properties, constructors): `get_platform_documentation`.
-- Hints at a concrete BSL position (after a dot, after a variable name): `get_content_assist` with `projectName` + `filePath` + `line` + `column`. The file must be saved on disk.
+- Hints at a concrete BSL position (after a dot, after a variable name): `get_content_assist` with `projectName` + `fqn` + `moduleType` + `line` + `column`. The module must be saved.
 - Type / hover info for a symbol: `get_symbol_info`.
 
 ## 14. XML export / import

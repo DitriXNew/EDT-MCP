@@ -6,7 +6,7 @@
 - Running MCP server (`:8765`), workspace `D:\WS\EDT`. Test project: `TestConfiguration`.
 - The project must be **fully indexed** before the counts are trustworthy — call `list_projects` first and require `State=ready`. Markers are produced by EDT validation; right after a `-clean` redeploy the index/validation is still rebuilding, so counts can read low or zero until validation settles.
 - `projectName` is **optional**. Omit it to summarize every project in the workspace; pass it to filter to one project (validated to exist before counting).
-- No open editor, no cursor, no `modulePath`. Does NOT mutate — no revert needed.
+- No open editor, no cursor, no module address. Does NOT mutate — no revert needed.
 
 **Call (real).** Verified live against `TestConfiguration` (EDT 2026.1.1):
 ```

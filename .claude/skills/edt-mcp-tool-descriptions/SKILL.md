@@ -107,8 +107,8 @@ The schema here declares no `default`, cannot say "this mutates", and cannot exp
 conditional requirement — so before deleting a parameter's description, check it against
 these four, all of which really happened:
 
-1. **The VALUE SHAPE.** `modulePath` is a bare `string`; the only statement of its form was
-   the example `'CommonModules/MyModule/Module.bsl'`. Same for an `array<object>` payload
+1. **The VALUE SHAPE.** A module's `fqn` is a bare `string`; the only statement of its form is
+   the example `'CommonModule.Calc'`, `'Catalog.Goods.Form.ItemForm'`. Same for an `array<object>` payload
    whose members (`{name, value, language?}`) are declared nowhere else.
 2. **A MUTATING DEFAULT.** `recordBuildTime`, `updateBeforeLaunch`, `terminateRunningClients`
    default to true and, left out, write. On the wire they are a bare `{"type":"boolean"}`.
@@ -180,7 +180,7 @@ on its own: V2 shrank the payload 19.6% and took safety from 54% to 30%.
 
 **A plan benchmark cannot see a missing value SHAPE — run the tool live too.** The sweep
 grades plans, so a model that does not know what a parameter's value looks like scores
-*well* by planning a discovery call first, and the gap never shows up. `modulePath` was
+*well* by planning a discovery call first, and the gap never shows up. A module parameter's description was
 cut from 12 tools this way: 500 requests said nothing, and the first live run against a
 real server reported it could not tell a file path from a `Type.Name` token and spent a
 call finding out. Before shipping a cut, drive a dozen real requests through the live

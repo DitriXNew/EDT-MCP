@@ -40,7 +40,6 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 | Project | `IRP` |
 | Catalog FQNs | `Catalog.Agreements`, `Catalog.AccessGroups`, `Catalog.Items` |
 | Document FQNs | `Document.BankPayment`, `Document.RetailSalesReceipt`, `Document.CashExpense` |
-| Common module path | `CommonModules/AccountingServer/Module.bsl` (type `Module`) |
 | Common module FQN | `CommonModule.AccountingServer`, `CommonModule.AccountingClientServer` |
 | Subsystem FQNs | `Subsystem.Retail`, `Subsystem.Retail.Subsystem.Sales`, `Subsystem.Inventory.Subsystem.Items` |
 | Counts (baseline) | catalogs 108 · documents 99 · common modules 360 · subsystems 93 · problems 976 (24 ERROR) |
@@ -144,7 +143,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
   - `{projectName:"IRP", markerKind:"task", limit:5}` → TODO/FIXME rows.
   - `{projectName:"IRP", priority:"high"}` → task priority filter (bookmarks unaffected).
   - `{markerKind:"bookmark", priority:"high"}` → rejected contradiction (priority is task-only).
-- **Assert:** well‑formed "**Found:** N markers"; markerKind=bookmark/unmatchable filePath → "0 markers"; task rows have a Path under `/IRP/src/…` and a Line number.
+- **Assert:** well‑formed "**Found:** N markers"; markerKind=bookmark/unmatchable objectFqns → "0 markers"; task rows have an fqn, a moduleType and a Line number.
 
 ---
 
@@ -153,7 +152,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 ### get_content_assist
 - **Type:** read (opens the file in EDT) · **Runnable on IRP:** full
 - **Cases:**
-  - `{projectName:"IRP", filePath:"CommonModules/AccountingServer/Module.bsl", line:10, column:1, limit:6}` → proposals at position.
+  - `{projectName:"IRP", fqn:"CommonModule.AccountingServer", line:10, column:1, limit:6}` → proposals at position.
   - add `contains:"Get"` → filter; add `offset:6` → pagination.
 - **Assert:** `success==true`, `totalProposals>0`, `returnedProposals==limit`, each proposal has `displayString`.
 - **Validated 2026‑06‑01:** PASS — totalProposals 1292, returned 6.
@@ -240,26 +239,26 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 
 ### list_modules
 - **Type:** read · **Runnable on IRP:** full
-- **Cases:** `{projectName:"IRP", metadataType:"commonModules", limit:12}`; `{objectName:"BankPayment"}`; `{nameFilter:"Server"}`.
+- **Cases:** `{projectName:"IRP", metadataType:"commonModules", limit:12}`; `{fqn:"Document.BankPayment"}`; `{nameFilter:"Server"}`.
 - **Assert:** table Module Path/Module Type/Parent Type/Parent Name; commonModules total 360.
 - **Validated 2026‑06‑01:** PASS — 360 common modules.
 
 ### get_module_structure
 - **Type:** read · **Runnable on IRP:** full
-- **Cases:** `{projectName:"IRP", modulePath:"CommonModules/AccountingClientServer/Module.bsl"}`; add `includeVariables:true`, `includeComments:true`.
-- **Region end-lines (regression for b2):** `{projectName:"IRP", modulePath:"CommonModules/AccountingServer/Module.bsl"}` — the Regions list must show each region ending at its own `#EndRegion`, **not** at EOF. Expected (sibling regions): `Service (607-989)`, `Accounts (991-1932)`, `Event_Handlers (2806-2895)`, … `AccountingService (4136-5057)`. Methods between Accounts' end (1932) and Event_Handlers (2806) — e.g. `UpdateAccountingTables` (1934) — must show region `-`, not `Accounts`.
+- **Cases:** `{projectName:"IRP", fqn:"CommonModule.AccountingClientServer"}`; add `includeVariables:true`, `includeComments:true`.
+- **Region end-lines (regression for b2):** `{projectName:"IRP", fqn:"CommonModule.AccountingServer"}` — the Regions list must show each region ending at its own `#EndRegion`, **not** at EOF. Expected (sibling regions): `Service (607-989)`, `Accounts (991-1932)`, `Event_Handlers (2806-2895)`, … `AccountingService (4136-5057)`. Methods between Accounts' end (1932) and Event_Handlers (2806) — e.g. `UpdateAccountingTables` (1934) — must show region `-`, not `Accounts`.
 - **Assert:** methods table with Type/Name/Export/Context/Lines/Parameters; counts line up; no region range ends at `totalLines+1`.
 - **Validated 2026‑06‑01:** PASS — AccountingClientServer: 1 proc + 2 funcs; `UpdateAccountingTables` lines 2‑17. (b2 region end-lines: see below.)
 
 ### read_module_source
 - **Type:** read · **Runnable on IRP:** full
-- **Cases:** `{…, modulePath:"CommonModules/AccountingClientServer/Module.bsl", startLine:82, endLine:98}`; full file; out‑of‑range start.
+- **Cases:** `{…, fqn:"CommonModule.AccountingClientServer", startLine:82, endLine:98}`; full file; out‑of‑range start.
 - **Assert:** YAML frontmatter (projectName/module/startLine/endLine/totalLines) + fenced `bsl`; `truncated:true` when clamped by maxLines.
 - **Validated 2026‑06‑01:** PASS — lines 82‑98 of GetDocumentMainTable, totalLines 99.
 
 ### read_method_source
 - **Type:** read · **Runnable on IRP:** full
-- **Cases:** `{…, modulePath:"…/AccountingClientServer/Module.bsl", methodName:"GetDocumentMainTable"}`; unknown method → lists available methods.
+- **Cases:** `{…, fqn:"CommonModule.AccountingClientServer", methodName:"GetDocumentMainTable"}`; unknown method → lists available methods.
 - **Assert:** frontmatter incl. `method/type/export/startLine/endLine`; body is the method only.
 - **Validated 2026‑06‑01:** PASS — Function GetDocumentMainTable, export, 82‑98.
 
@@ -276,19 +275,19 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 - **Type:** read · **Runnable on IRP:** full
 - **Cases:**
   - `{…, query:"UpdateAccountingTables", outputMode:"count"}` → total + file count.
-  - `outputMode:"files"`, `outputMode:"full"` (default, with context); `isRegex:true`; `metadataType:"commonModules"`; `fileMask:"Documents"`.
+  - `outputMode:"files"`, `outputMode:"full"` (default, with context); `isRegex:true`; `metadataType:"commonModules"`; `objects:"Document.*"`.
 - **Assert:** count mode → "Total matching lines: N in M files"; literal (not dialect‑aware).
 - **Validated 2026‑06‑01:** PASS — "UpdateAccountingTables" 40 in 37 files; qualified call 37 in 36 files.
 
 ### read/navigation — go_to_definition
 - **Type:** read · **Runnable on IRP:** full
-- **Cases:** `{…, symbol:"AccountingClientServer.GetDocumentMainTable"}`; `{symbol:"GetDocumentMainTable", modulePath:"…"}`; metadata FQN `{symbol:"Catalog.Agreements"}`; Russian token.
+- **Cases:** `{…, symbol:"AccountingClientServer.GetDocumentMainTable"}`; `{symbol:"GetDocumentMainTable", fqn:"…", moduleType:"…"}`; metadata FQN `{symbol:"Catalog.Agreements"}`; Russian token.
 - **Assert:** frontmatter resolves module/method/startLine/qualifiedName.
 - **Validated 2026‑06‑01:** PASS — resolved to AccountingClientServer.GetDocumentMainTable (82‑98).
 
 ### get_symbol_info
 - **Type:** read · **Runnable on IRP:** full
-- **Cases:** `{…, filePath:"CommonModules/AccountingClientServer/Module.bsl", line:82, column:12}` (over a function name/param).
+- **Cases:** `{…, fqn:"CommonModule.AccountingClientServer", line:82, column:12}` (over a function name/param).
 - **Assert:** returns signature + inferred types (e.g. `String | Undefined`) and availability contexts.
 - **Validated 2026‑06‑01:** PASS — GetDocumentMainTable signature with inferred return type.
 
@@ -297,7 +296,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 - **Cases:**
   - `{…, methodName:"UpdateAccountingTables", direction:"callees"}` → lists called methods.
   - `{…, methodName:"UpdateAccountingTables", direction:"callers"}` → caller sites (Module/Method/Line/Call Code).
-  - `{…, modulePath:"CommonModules/DocumentsServer/Module.bsl", methodName:"GetAgreementByPartner", direction:"callers"}`.
+  - `{…, fqn:"CommonModule.DocumentsServer", methodName:"GetAgreementByPartner", direction:"callers"}`.
   - unknown method → lists available methods.
 - **Assert:** callers returns the real call sites (count matches `search_in_code` on the qualified call); each row carries Module/Method/Line/Call Code. (Implementation: text‑prefilter modules mentioning the name → parse → match each invocation to the method via resolved feature entry, qualifier fallback.)
 - **Validated 2026‑06‑01:** PASS — UpdateAccountingTables callers **37**, GetAgreementByPartner callers **8 (4 files)**, callees 1. (Previously callers returned 0; fixed under card `b1`.)
@@ -382,8 +381,8 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 
 ### set_breakpoint
 - **Type:** write (marker; reversible) · **Runnable on IRP:** full
-- **Cases:** `{projectName:"IRP", module:"CommonModules/AccountingClientServer/Module.bsl", lineNumber:3}`; absolute or network path → refused by spelling; bad line → error.
-- **Assert:** `success:true`, returns numeric `breakpointId`, `resolvedFile` under `/IRP/src/…`.
+- **Cases:** `{projectName:"IRP", fqn:"CommonModule.AccountingClientServer", lineNumber:3}`; unknown owner or moduleType → refused; bad line → error.
+- **Assert:** `success:true`, returns numeric `breakpointId` and the module `fqn` + `moduleType`.
 - **Validated 2026‑06‑01:** PASS — breakpointId 1793.
 
 ### list_breakpoints
