@@ -72,7 +72,8 @@ public class SearchResultFormatterTest
     {
         Pattern pattern = Pattern.compile(Pattern.quote(query),
             Pattern.UNICODE_CHARACTER_CLASS | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-        ResourceTextSearch search = new ResourceTextSearch(pattern, ".bsl", null, null, 100, 1, details, reader); //$NON-NLS-1$
+        ResourceTextSearch search = new ResourceTextSearch(pattern, ".bsl", null, null, //$NON-NLS-1$
+            new ResourceTextSearch.Details(100, 1, details), reader);
         search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
         return search;
     }
@@ -146,7 +147,8 @@ public class SearchResultFormatterTest
         SearchResultFormatter formatter = templates();
         // Visit in reverse path order so this checks a stable page independent of resource walk order.
         ResourceTextSearch search = new ResourceTextSearch(Pattern.compile("needle", Pattern.CASE_INSENSITIVE), //$NON-NLS-1$
-            ".bsl", null, null, 2, 0, false, file -> java.util.List.of("needle")); //$NON-NLS-1$ //$NON-NLS-2$
+            ".bsl", null, null, new ResourceTextSearch.Details(2, 0, false), //$NON-NLS-1$
+            file -> java.util.List.of("needle")); //$NON-NLS-1$
         search.visit(module(beta));
         search.visit(module(alpha));
         search.finish();

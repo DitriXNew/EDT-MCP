@@ -160,7 +160,7 @@ public final class ModuleMarkers
          */
         public Entry(MarkerSeverity severity, String checkId, String checkUid, String message, Integer line)
         {
-            this(severity, checkId, checkUid, message, line, null, null, null);
+            this(severity, checkId, checkUid, message, line, Place.NONE);
         }
 
         /**
@@ -171,34 +171,34 @@ public final class ModuleMarkers
          * @param checkUid the marker's short check UID (comparison identity); {@code null} when unknown
          * @param message the marker message; {@code null} reads as empty
          * @param line the 1-based line, or {@code null}
-         * @param modulePath the src/-relative BSL module path, {@code null} for a marker of a metadata object
-         * @param location the object presentation, {@code null} when not described
-         * @param handle the platform marker, {@code null} when not kept
+         * @param place where the marker is and its platform marker
          */
         public Entry(MarkerSeverity severity, String checkId, String checkUid, String message, Integer line,
-            String modulePath, String location, Object handle)
+            Place place)
         {
-            this(severity, checkId, checkUid, message, line, modulePath, null, location, handle);
-        }
-
-        /**
-         * A marker of a whole-project reading, with the identity of the object it is about.
-         *
-         * @param objectId the stable id of the marked metadata object, {@code null} for a module marker or unknown
-         * @see #Entry(MarkerSeverity, String, String, String, Integer, String, String, Object)
-         */
-        public Entry(MarkerSeverity severity, String checkId, String checkUid, String message, Integer line,
-            String modulePath, String objectId, String location, Object handle)
-        {
-            this.modulePath = modulePath;
-            this.objectId = objectId;
-            this.location = location == null ? "" : location; //$NON-NLS-1$
-            this.handle = handle;
+            this.modulePath = place.modulePath();
+            this.objectId = place.objectId();
+            this.location = place.location() == null ? "" : place.location(); //$NON-NLS-1$
+            this.handle = place.handle();
             this.severity = severity;
             this.checkId = checkId == null ? "" : checkId; //$NON-NLS-1$
             this.checkUid = checkUid == null ? "" : checkUid; //$NON-NLS-1$
             this.message = message == null ? "" : message; //$NON-NLS-1$
             this.line = line;
+        }
+
+        /**
+         * Where a marker of a whole-project reading is.
+         *
+         * @param modulePath the src/-relative BSL module path, {@code null} for a marker of a metadata object
+         * @param objectId the stable id of the marked metadata object, {@code null} for a module marker or unknown
+         * @param location the object presentation, {@code null} when not described
+         * @param handle the platform marker, {@code null} when not kept
+         */
+        public record Place(String modulePath, String objectId, String location, Object handle)
+        {
+            /** No place: a marker of a single-module reading. */
+            static final Place NONE = new Place(null, null, null, null);
         }
 
         /**
@@ -218,13 +218,15 @@ public final class ModuleMarkers
         /** @return a copy with the module path replaced (the baseline of a rename, translated to the new names) */
         Entry withModulePath(String newModulePath)
         {
-            return new Entry(severity, checkId, checkUid, message, line, newModulePath, objectId, location, handle);
+            return new Entry(severity, checkId, checkUid, message, line,
+                new Place(newModulePath, objectId, location, handle));
         }
 
         /** @return a copy described by {@code where} */
         Entry withLocation(String where)
         {
-            return new Entry(severity, checkId, checkUid, message, line, modulePath, objectId, where, handle);
+            return new Entry(severity, checkId, checkUid, message, line,
+                new Place(modulePath, objectId, where, handle));
         }
     }
 
@@ -1416,8 +1418,8 @@ public final class ModuleMarkers
                 {
                     String checkId = row.checkId != null && !row.checkId.isEmpty() ? row.checkId : row.checkCode;
                     entries.add(new Entry(marker.getSeverity(), checkId, row.checkCode, row.message, row.line,
-                        row.modulePath, row.modulePath == null ? objectIdOf(marker) : null, null,
-                        keepHandles ? marker : null));
+                        new Entry.Place(row.modulePath, row.modulePath == null ? objectIdOf(marker) : null, null,
+                            keepHandles ? marker : null)));
                 }
             });
             return entries;

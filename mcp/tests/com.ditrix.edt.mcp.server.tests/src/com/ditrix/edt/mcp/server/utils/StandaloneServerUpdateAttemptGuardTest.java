@@ -206,8 +206,8 @@ public class StandaloneServerUpdateAttemptGuardTest
         try
         {
             StandaloneServerStateRecovery.updateWithRecovery(manager, mock(IProject.class),
-                mock(IApplication.class), "ServerApplication.S", null, null, null, //$NON-NLS-1$
-                () -> "refused"); //$NON-NLS-1$
+                mock(IApplication.class), "ServerApplication.S", //$NON-NLS-1$
+                new StandaloneServerStateRecovery.UpdateRequest(null, null, null), () -> "refused"); //$NON-NLS-1$
             fail("a guard refusal must throw"); //$NON-NLS-1$
         }
         catch (AttemptRefusedException e)
@@ -313,7 +313,8 @@ public class StandaloneServerUpdateAttemptGuardTest
         try
         {
             StandaloneServerStateRecovery.updateWithRecovery(manager, mock(IProject.class),
-                mock(IApplication.class), "ServerApplication.S", null, null, null, //$NON-NLS-1$
+                mock(IApplication.class), "ServerApplication.S", //$NON-NLS-1$
+                new StandaloneServerStateRecovery.UpdateRequest(null, null, null),
                 new OrderedGuard(events, "refused before the pre-flight")); //$NON-NLS-1$
             fail("a pre-flight refusal must throw"); //$NON-NLS-1$
         }

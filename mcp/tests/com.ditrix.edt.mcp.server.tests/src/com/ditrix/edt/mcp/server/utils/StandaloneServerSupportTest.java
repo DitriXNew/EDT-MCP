@@ -941,9 +941,10 @@ public class StandaloneServerSupportTest
         {
             result = StandaloneServerSupport.startServerGuarded(
                 new FakeStartService(org.eclipse.core.runtime.Status.OK_STATUS), new Object(),
-                "test: queued explicit start", "debug", null, null, //$NON-NLS-1$ //$NON-NLS-2$
-                StandaloneServerPortConflictPolicy.REASSIGN, 30_000L, 300_000L,
-                claimReleases::incrementAndGet, null, true);
+                "test: queued explicit start", "debug", //$NON-NLS-1$ //$NON-NLS-2$
+                new StandaloneServerSupport.ConflictGuard(null, null, StandaloneServerPortConflictPolicy.REASSIGN),
+                new StandaloneServerSupport.StartBounds(30_000L, 300_000L),
+                new StandaloneServerSupport.OperationClaim(claimReleases::incrementAndGet, null, true));
             assertTrue("a start the suspended manager holds may still run", result.mayStillRun()); //$NON-NLS-1$
             assertEquals("its auth-dialog suppression must stay armed for when it runs", //$NON-NLS-1$
                 before + 1, InfobaseAuthDialogSuppressor.inFlightCount());
@@ -973,8 +974,9 @@ public class StandaloneServerSupportTest
         {
             StandaloneServerSupport.startServerGuarded(
                 new FakeStartService(org.eclipse.core.runtime.Status.OK_STATUS), new Object(),
-                "test: queued capped start", "debug", null, null, //$NON-NLS-1$ //$NON-NLS-2$
-                StandaloneServerPortConflictPolicy.CANCEL, 30_000L, 300_000L);
+                "test: queued capped start", "debug", //$NON-NLS-1$ //$NON-NLS-2$
+                new StandaloneServerSupport.ConflictGuard(null, null, StandaloneServerPortConflictPolicy.CANCEL),
+                new StandaloneServerSupport.StartBounds(30_000L, 300_000L));
             assertEquals("the capped callers keep their established classification", before, //$NON-NLS-1$
                 InfobaseAuthDialogSuppressor.inFlightCount());
         }

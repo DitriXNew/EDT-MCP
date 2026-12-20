@@ -35,12 +35,12 @@ public class ProjectMarkerDiffTest
 
     private static Entry bsl(String path, String uid, String message)
     {
-        return new Entry(MarkerSeverity.MINOR, uid, uid, message, Integer.valueOf(3), path, null, null);
+        return new Entry(MarkerSeverity.MINOR, uid, uid, message, Integer.valueOf(3), new Entry.Place(path, null, null, null));
     }
 
     private static Entry object(String uid, String message)
     {
-        return new Entry(MarkerSeverity.MAJOR, uid, uid, message, null, null, null, "handle"); //$NON-NLS-1$
+        return new Entry(MarkerSeverity.MAJOR, uid, uid, message, null, new Entry.Place(null, null, null, "handle")); //$NON-NLS-1$
     }
 
     /** A scripted platform. */
@@ -221,7 +221,7 @@ public class ProjectMarkerDiffTest
 
     private static Entry objectWithId(String objectId, String uid, String message)
     {
-        return new Entry(MarkerSeverity.MAJOR, uid, uid, message, null, null, objectId, null, "handle"); //$NON-NLS-1$
+        return new Entry(MarkerSeverity.MAJOR, uid, uid, message, null, new Entry.Place(null, objectId, null, "handle")); //$NON-NLS-1$
     }
 
     @Test

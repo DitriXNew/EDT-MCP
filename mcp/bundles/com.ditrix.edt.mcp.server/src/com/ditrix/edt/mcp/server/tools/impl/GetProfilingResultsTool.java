@@ -110,7 +110,8 @@ public class GetProfilingResultsTool implements IMcpTool
             {
                 ICompareService compare = compareService();
                 IProfilingResult base = ProfilingSupport.select(results, baseId);
-                return ProfilingReport.compare(base, result, compare.compare(base, result), module, method, frequency, top, offset, limit) + state;
+                return ProfilingReport.compare(base, result, compare.compare(base, result),
+                    new ProfilingReport.LineFilter(module, method, frequency), top, offset, limit) + state;
             }
             List<ProfilingReport.Row> all = ProfilingReport.rows(result);
             List<ProfilingReport.Row> selected = ProfilingReport.filter(all, module, method, frequency);

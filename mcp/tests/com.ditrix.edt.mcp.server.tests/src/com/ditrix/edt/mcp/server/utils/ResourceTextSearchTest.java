@@ -54,7 +54,8 @@ public class ResourceTextSearchTest
         SearchScope scope = scope(objects);
         ResourceTextSearch search = reader == null
             ? new ResourceTextSearch(pattern, extension, scope, folderPrefix, limit, contextLines, details)
-            : new ResourceTextSearch(pattern, extension, scope, folderPrefix, limit, contextLines, details,
+            : new ResourceTextSearch(pattern, extension, scope, folderPrefix,
+                new ResourceTextSearch.Details(limit, contextLines, details),
                 reader);
         search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
         return search;
@@ -180,7 +181,8 @@ public class ResourceTextSearchTest
     public void testTheMatchedLineTextIsTheSourceLineNotTheMatchingTransform() throws CoreException
     {
         ResourceTextSearch search = new ResourceTextSearch(literal("SELECT NEEDLE", false), ".dcs", scope("Stock"), null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            100, 0, true, BslModuleText::readFileLines, line -> line.replace("<query>", "")); //$NON-NLS-1$ //$NON-NLS-2$
+            new ResourceTextSearch.Details(100, 0, true), BslModuleText::readFileLines,
+            line -> line.replace("<query>", "")); //$NON-NLS-1$ //$NON-NLS-2$
         search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
 
         ResourceTextSearch.Match match = search.getMatchesByFile().get("src/Reports/Stock/Templates/Main/Template.dcs").get(0); //$NON-NLS-1$
@@ -297,7 +299,7 @@ public class ResourceTextSearchTest
         fixture.file("src/CommonModules/Gamma/Module.bsl", "none\n"); //$NON-NLS-1$ //$NON-NLS-2$
         var clock = new java.util.concurrent.atomic.AtomicLong();
         ResourceTextSearch search = new ResourceTextSearch(RegexBudget.searchPattern("needle\\s*\\(?", true, false), //$NON-NLS-1$
-            ".bsl", null, null, 100, 0, true, file -> { //$NON-NLS-1$
+            ".bsl", null, null, new ResourceTextSearch.Details(100, 0, true), file -> { //$NON-NLS-1$
                 // Each read takes three seconds: three files outlast a five-second budget for the scan.
                 clock.addAndGet(3_000_000_000L);
                 return BslModuleText.readFileLines(file);
@@ -315,7 +317,8 @@ public class ResourceTextSearchTest
     {
         var clock = new java.util.concurrent.atomic.AtomicLong();
         ResourceTextSearch search = new ResourceTextSearch(RegexBudget.searchPattern("(a+)+$", true, false), //$NON-NLS-1$
-            ".bsl", null, null, 100, 0, true, file -> List.of("a".repeat(4096) + "!")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            ".bsl", null, null, new ResourceTextSearch.Details(100, 0, true), //$NON-NLS-1$
+            file -> List.of("a".repeat(4096) + "!")) //$NON-NLS-1$ //$NON-NLS-2$
             .regexClock(() -> clock.getAndAdd(600_000));
         org.junit.Assert.assertThrows(RegexBudget.Stopped.class,
             () -> search.scan(fixture.project().findMember("src"))); //$NON-NLS-1$

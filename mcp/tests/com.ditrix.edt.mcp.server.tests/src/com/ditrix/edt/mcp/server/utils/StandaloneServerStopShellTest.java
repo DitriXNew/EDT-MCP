@@ -104,7 +104,8 @@ public class StandaloneServerStopShellTest
             if (withinBound)
             {
                 StandaloneServerStateRecovery.ensureStartableWithinBound(project, application,
-                    server, APPLICATION_ID, manager, new NullProgressMonitor(), null, null);
+                    server, APPLICATION_ID, manager, new NullProgressMonitor(),
+                    new StandaloneServerStateRecovery.StaleStopHooks(null, null));
             }
             else
             {

@@ -1149,8 +1149,8 @@ public class StandaloneServerStateRecoveryTest
             try
             {
                 StandaloneServerStateRecovery.ensureStartableWithinBound(wedged.project,
-                    wedged.application, wedged.server, APPLICATION_ID, wedged.manager, null, null,
-                    null);
+                    wedged.application, wedged.server, APPLICATION_ID, wedged.manager, null,
+                    new StandaloneServerStateRecovery.StaleStopHooks(null, null));
                 throw new AssertionError("the bounded pre-flight must refuse a start while a " //$NON-NLS-1$
                     + "dispatched stop of the same server may still be running"); //$NON-NLS-1$
             }
@@ -1496,7 +1496,8 @@ public class StandaloneServerStateRecoveryTest
             assertHeldRefusal(() -> StandaloneServerStateRecovery.ensureStartable(app.project,
                 app.application, APPLICATION_ID, app.manager));
             assertHeldRefusal(() -> StandaloneServerStateRecovery.ensureStartableWithinBound(app.project,
-                app.application, app.server, APPLICATION_ID, app.manager, null, null, null));
+                app.application, app.server, APPLICATION_ID, app.manager, null,
+                new StandaloneServerStateRecovery.StaleStopHooks(null, null)));
             assertHeldRefusal(() -> StandaloneServerStateRecovery.claimStartWithinBound(app.project,
                 APPLICATION_ID, 1_000L, null));
 

@@ -353,18 +353,22 @@ public final class StandaloneServerStateRecovery
                     PublicationAdmission.refusal(publication.reservedBy(), target.projectName)
                         + " Nothing was launched.")); //$NON-NLS-1$
             }
-            return launchAdmitted(config, mode, monitor, abandonedMessage, onLaunched, target);
+            return launchAdmitted(new LaunchCall(config, mode, monitor, abandonedMessage, onLaunched), target);
         }
     }
 
-    private static ILaunch launchAdmitted(ILaunchConfiguration config, String mode,
-        IProgressMonitor monitor, Supplier<String> abandonedMessage,
-        java.util.function.Consumer<ILaunch> onLaunched, Target target) throws CoreException
+    /** One synchronous call of the launch delegate, as the caller asked for it. */
+    private record LaunchCall(ILaunchConfiguration config, String mode, IProgressMonitor monitor,
+        Supplier<String> abandonedMessage, Consumer<ILaunch> onLaunched)
+    {
+    }
+
+    private static ILaunch launchAdmitted(LaunchCall call, Target target) throws CoreException
     {
         beginOperation();
         try
         {
-            return attemptLaunch(config, mode, monitor, abandonedMessage, onLaunched, target);
+            return attemptLaunch(call, target);
         }
         catch (CoreException failure)
         {
@@ -392,9 +396,7 @@ public final class StandaloneServerStateRecovery
     }
 
     /** A refusal permits one retry after a stale stop. A cancelled delegate never does. */
-    private static ILaunch attemptLaunch(ILaunchConfiguration config, String mode,
-        IProgressMonitor monitor, Supplier<String> abandonedMessage,
-        java.util.function.Consumer<ILaunch> onLaunched, Target target) throws CoreException
+    private static ILaunch attemptLaunch(LaunchCall call, Target target) throws CoreException
     {
         try
         {
@@ -408,7 +410,7 @@ public final class StandaloneServerStateRecovery
         }
         try
         {
-            return launchOnce(config, mode, monitor, abandonedMessage, onLaunched);
+            return launchOnce(call);
         }
         catch (CoreException | RuntimeException e)
         {
@@ -421,25 +423,22 @@ public final class StandaloneServerStateRecovery
             {
                 throw e;
             }
-            return relaunchAfterStop(config, mode, monitor, abandonedMessage, onLaunched, e, refusal,
-                target);
+            return relaunchAfterStop(call, e, refusal, target);
         }
     }
 
     /** Runs one synchronous delegate call and rejects only a cancellation attributable to it. */
-    private static ILaunch launchOnce(ILaunchConfiguration config, String mode,
-        IProgressMonitor monitor, Supplier<String> abandonedMessage,
-        java.util.function.Consumer<ILaunch> onLaunched) throws CoreException
+    private static ILaunch launchOnce(LaunchCall call) throws CoreException
     {
-        AttributableCancel attributable = new AttributableCancel(monitor);
-        ILaunch launch = config.launch(mode, attributable);
-        if (onLaunched != null)
+        AttributableCancel attributable = new AttributableCancel(call.monitor());
+        ILaunch launch = call.config().launch(call.mode(), attributable);
+        if (call.onLaunched() != null)
         {
-            onLaunched.accept(launch);
+            call.onLaunched().accept(launch);
         }
         if (attributable.wasCanceledByLaunchingThread())
         {
-            String message = abandonedMessage == null ? null : abandonedMessage.get();
+            String message = call.abandonedMessage() == null ? null : call.abandonedMessage().get();
             if (message == null || message.isEmpty())
             {
                 message = "The launch delegate cancelled the launch."; //$NON-NLS-1$
@@ -453,9 +452,7 @@ public final class StandaloneServerStateRecovery
     /**
      * Stops the stale server and starts the launch again, once.
      *
-     * @param config the launch configuration
-     * @param mode the launch mode
-     * @param monitor the progress monitor (may be {@code null})
+     * @param call the launch configuration, mode, progress monitor and abandonment handling
      * @param failure the refused first attempt
      * @param refusal EDT's refusal message
      * @param target the launch's project and application id, resolved once by
@@ -463,11 +460,8 @@ public final class StandaloneServerStateRecovery
      * @return the launch started by the retry
      * @throws CoreException when the server could not be stopped or the retry failed too
      */
-    private static ILaunch relaunchAfterStop(ILaunchConfiguration config, String mode,
-        IProgressMonitor monitor, Supplier<String> abandonedMessage,
-        java.util.function.Consumer<ILaunch> onLaunched, Exception failure,
-        String refusal, Target target)
-        throws CoreException
+    private static ILaunch relaunchAfterStop(LaunchCall call, Exception failure, String refusal,
+        Target target) throws CoreException
     {
         String applicationId = target.applicationId;
         IProject project = target.project;
@@ -491,7 +485,7 @@ public final class StandaloneServerStateRecovery
         }
         try
         {
-            return launchOnce(config, mode, monitor, abandonedMessage, onLaunched);
+            return launchOnce(call);
         }
         catch (CoreException | RuntimeException retry)
         {
@@ -544,8 +538,20 @@ public final class StandaloneServerStateRecovery
         IProject project, IApplication application, String applicationId,
         ApplicationUpdateType updateType, ExecutionContext context, IProgressMonitor monitor)
     {
-        return updateWithRecovery(manager, project, application, applicationId, updateType, context,
-            monitor, null);
+        return updateWithRecovery(manager, project, application, applicationId,
+            new UpdateRequest(updateType, context, monitor), null);
+    }
+
+    /**
+     * EDT's own arguments of one application update.
+     *
+     * @param updateType the update type
+     * @param context the execution context
+     * @param monitor the progress monitor
+     */
+    public record UpdateRequest(ApplicationUpdateType updateType, ExecutionContext context,
+        IProgressMonitor monitor)
+    {
     }
 
     /**
@@ -563,12 +569,12 @@ public final class StandaloneServerStateRecovery
      * the application, and otherwise held - by the thread that runs the platform call, whatever bound its
      * caller waits with - until the update, its recovery stop and its retry have all returned.
      *
+     * @param request EDT's own arguments of the update
      * @param guard the pre-attempt check, or {@code null} for none
      * @return the update state EDT reported
      */
-    public static ApplicationUpdateState updateWithRecovery(IApplicationManager manager, // NOSONAR every argument is EDT's own update signature plus what the recovery needs
-        IProject project, IApplication application, String applicationId,
-        ApplicationUpdateType updateType, ExecutionContext context, IProgressMonitor monitor,
+    public static ApplicationUpdateState updateWithRecovery(IApplicationManager manager,
+        IProject project, IApplication application, String applicationId, UpdateRequest request,
         AttemptGuard guard)
     {
         try (PublicationAdmission.Publication publication = PublicationAdmission.shared().admitReading(
@@ -581,16 +587,17 @@ public final class StandaloneServerStateRecovery
                 throw new AttemptRefusedException(PublicationAdmission.refusal(publication.reservedBy(),
                     project == null ? null : project.getName()) + " Nothing was updated."); //$NON-NLS-1$
             }
-            return updateAdmitted(manager, project, application, applicationId, updateType, context, monitor,
-                guard);
+            return updateAdmitted(manager, project, application, applicationId, request, guard);
         }
     }
 
-    private static ApplicationUpdateState updateAdmitted(IApplicationManager manager, // NOSONAR every argument is EDT's own update signature plus what the recovery needs
-        IProject project, IApplication application, String applicationId,
-        ApplicationUpdateType updateType, ExecutionContext context, IProgressMonitor monitor,
+    private static ApplicationUpdateState updateAdmitted(IApplicationManager manager,
+        IProject project, IApplication application, String applicationId, UpdateRequest request,
         AttemptGuard guard)
     {
+        ApplicationUpdateType updateType = request.updateType();
+        ExecutionContext context = request.context();
+        IProgressMonitor monitor = request.monitor();
         beginOperation();
         try
         {
@@ -983,8 +990,8 @@ public final class StandaloneServerStateRecovery
         }
         try
         {
-            return stopUnderGuard(guard, project, application, applicationId, manager, policy,
-                deadline, beforeDispatch);
+            return stopUnderGuard(guard, project, application, applicationId, manager,
+                new StopRequest(policy, deadline, beforeDispatch));
         }
         finally
         {
@@ -992,10 +999,18 @@ public final class StandaloneServerStateRecovery
         }
     }
 
-    private static Recovery stopUnderGuard(RecoveryGuard guard, IProject project,
-        IApplication application, String applicationId, IApplicationManager manager, StopPolicy policy,
-        long deadline, Consumer<Object> beforeDispatch)
+    /**
+     * How a guarded stop runs: which states it acts on, its deadline, and the read handed the
+     * server right before the cleanup is dispatched ({@code null} for none).
+     */
+    private record StopRequest(StopPolicy policy, long deadline, Consumer<Object> beforeDispatch)
     {
+    }
+
+    private static Recovery stopUnderGuard(RecoveryGuard guard, IProject project,
+        IApplication application, String applicationId, IApplicationManager manager, StopRequest request)
+    {
+        long deadline = request.deadline();
         if (guard.startClaim.get() != null)
         {
             return Recovery.failed(ANOTHER_STANDALONE_START_CURRENTLY_CLAIM);
@@ -1039,13 +1054,12 @@ public final class StandaloneServerStateRecovery
             return Recovery.failed("its server could not be resolved, so stopping it would " //$NON-NLS-1$
                 + ACTED_ON_UNCONFIRMED_STATE);
         }
-        Recovery settled = checkStopState(guard, server, applicationId, policy, deadline);
+        Recovery settled = checkStopState(guard, server, applicationId, request.policy(), deadline);
         if (settled != null)
         {
             return settled;
         }
-        return dispatchStop(guard, server, resolvedApplication, applicationId, manager, policy,
-            deadline, beforeDispatch);
+        return dispatchStop(guard, server, resolvedApplication, applicationId, manager, request);
     }
 
     /** Returns the final result under the guard, or {@code null} when a stop must be dispatched. */
@@ -1099,8 +1113,10 @@ public final class StandaloneServerStateRecovery
     /** Publishes the in-flight record and any explicit hold while the caller owns the guard. */
     private static Recovery dispatchStop(RecoveryGuard guard, Object server,
         IApplication resolvedApplication, String applicationId, IApplicationManager manager,
-        StopPolicy policy, long deadline, Consumer<Object> beforeDispatch)
+        StopRequest request)
     {
+        StopPolicy policy = request.policy();
+        long deadline = request.deadline();
         long remainingMs = remainingRecoveryTimeMs(deadline);
         if (remainingMs <= 0L)
         {
@@ -1125,7 +1141,7 @@ public final class StandaloneServerStateRecovery
         Recovery outcome = null;
         try
         {
-            readBeforeDispatch(beforeDispatch, server, applicationId, stop);
+            readBeforeDispatch(request.beforeDispatch(), server, applicationId, stop);
             // The pre-dispatch read spends the same deadline: what is left of it after the
             // read, not before, bounds the cleanup. With nothing left nothing is dispatched.
             long dispatchMs = remainingRecoveryTimeMs(deadline);
@@ -1509,8 +1525,8 @@ public final class StandaloneServerStateRecovery
         }
         try
         {
-            return startUnderGuard(guard, project, application, applicationId, manager, service,
-                portPolicy, deadline);
+            return startUnderGuard(guard, project, application, applicationId, manager,
+                new StartRequest(service, portPolicy, deadline));
         }
         finally
         {
@@ -1518,10 +1534,18 @@ public final class StandaloneServerStateRecovery
         }
     }
 
-    private static StartOutcome startUnderGuard(RecoveryGuard guard, IProject project,
-        IApplication application, String applicationId, IApplicationManager manager, Object service,
-        StandaloneServerPortConflictPolicy portPolicy, long deadline)
+    /**
+     * How an explicit start runs: the EDT standalone-server service (reflective), the answer to
+     * EDT's port-conflict prompt, and the start's deadline.
+     */
+    private record StartRequest(Object service, StandaloneServerPortConflictPolicy portPolicy, long deadline)
     {
+    }
+
+    private static StartOutcome startUnderGuard(RecoveryGuard guard, IProject project,
+        IApplication application, String applicationId, IApplicationManager manager, StartRequest request)
+    {
+        long deadline = request.deadline();
         if (guard.startClaim.get() != null)
         {
             return StartOutcome.refused(ANOTHER_STANDALONE_START_CURRENTLY_CLAIM);
@@ -1547,8 +1571,7 @@ public final class StandaloneServerStateRecovery
         {
             return StartOutcome.refused("too little time remained to observe a start"); //$NON-NLS-1$
         }
-        return startWithClaim(guard, application, applicationId, service, server, portPolicy,
-            deadline, remainingMs);
+        return startWithClaim(guard, application, applicationId, request, server, remainingMs);
     }
 
     /** Returns {@code null} only if the server is confirmed stopped and a start may be attempted. */
@@ -1624,20 +1647,20 @@ public final class StandaloneServerStateRecovery
     }
 
     private static StartOutcome startWithClaim(RecoveryGuard guard, IApplication application,
-        String applicationId, Object service, Object server, StandaloneServerPortConflictPolicy portPolicy,
-        long deadline, long remainingMs)
+        String applicationId, StartRequest request, Object server, long remainingMs)
     {
         StartClaim claim = new StartClaim(guard);
         guard.startClaim.set(claim);
         try
         {
             StandaloneServerSupport.GuardedStartResult result =
-                StandaloneServerSupport.startServerGuarded(service, server,
+                StandaloneServerSupport.startServerGuarded(request.service(), server,
                     "Starting standalone server: " + applicationId, ILaunchManager.DEBUG_MODE, //$NON-NLS-1$
-                    LaunchAttribution.conflictAttributionName(application),
-                    StandaloneServerSupport.nameOfServer(server), portPolicy, remainingMs,
-                    explicitStartGuardCapMs, claim::close, claim::handoff, true);
-            return observeExplicitStart(guard, server, result, deadline);
+                    new StandaloneServerSupport.ConflictGuard(LaunchAttribution.conflictAttributionName(application),
+                        StandaloneServerSupport.nameOfServer(server), request.portPolicy()),
+                    new StandaloneServerSupport.StartBounds(remainingMs, explicitStartGuardCapMs),
+                    new StandaloneServerSupport.OperationClaim(claim::close, claim::handoff, true));
+            return observeExplicitStart(guard, server, result, request.deadline());
         }
         finally
         {
@@ -2454,8 +2477,8 @@ public final class StandaloneServerStateRecovery
                 applicationId, preparation.manager, remainingMs),
             (claim, remainingMs) -> startRestorationWithPortGuardOutcome(preparation.service,
                 preparation.lookup.server(), applicationId, preparation.lookup.infobaseName(),
-                preparation.lookup.serverName(), remainingMs,
-                StandaloneServerSupport.INCONCLUSIVE_START_GUARD_CAP_MS, claim));
+                preparation.lookup.serverName(), new StandaloneServerSupport.StartBounds(remainingMs,
+                    StandaloneServerSupport.INCONCLUSIVE_START_GUARD_CAP_MS), claim));
         return new RestorationAttempt(launchConfigurationName.get(), outcome);
     }
 
@@ -2767,7 +2790,7 @@ public final class StandaloneServerStateRecovery
         String infobaseName, String serverName, long timeoutMs, long cleanupCapMs)
     {
         return startRestorationWithPortGuardOutcome(service, server, applicationId, infobaseName,
-            serverName, timeoutMs, cleanupCapMs, null).failure;
+            serverName, new StandaloneServerSupport.StartBounds(timeoutMs, cleanupCapMs), null).failure;
     }
 
     /** Same guarded restoration while preserving whether its start is still in flight. */
@@ -2775,14 +2798,14 @@ public final class StandaloneServerStateRecovery
         Object server, String applicationId, String infobaseName, String serverName)
     {
         return startRestorationWithPortGuardOutcome(service, server, applicationId, infobaseName,
-            serverName, StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS,
-            StandaloneServerSupport.INCONCLUSIVE_START_GUARD_CAP_MS, null);
+            serverName, new StandaloneServerSupport.StartBounds(StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS,
+                StandaloneServerSupport.INCONCLUSIVE_START_GUARD_CAP_MS), null);
     }
 
     /** Runs restoration through the same bounded, composite-guard helper as the direct start. */
     private static RestorationStartOutcome startRestorationWithPortGuardOutcome(Object service,
         Object server, String applicationId, String infobaseName, String serverName,
-        long timeoutMs, long cleanupCapMs, StartClaim startClaim)
+        StandaloneServerSupport.StartBounds bounds, StartClaim startClaim)
     {
         StandaloneServerPortConflictPolicy portPolicy = StandaloneServerPortConflictPolicy.CANCEL;
         Runnable claimCleanup = startClaim == null ? null : startClaim::close;
@@ -2790,8 +2813,8 @@ public final class StandaloneServerStateRecovery
         StandaloneServerSupport.GuardedStartResult result =
             StandaloneServerSupport.startServerGuarded(service, server,
                 "Restoring standalone server: " + applicationId, ILaunchManager.DEBUG_MODE, //$NON-NLS-1$
-                infobaseName, serverName, portPolicy, timeoutMs, cleanupCapMs, claimCleanup,
-                claimHandoff);
+                new StandaloneServerSupport.ConflictGuard(infobaseName, serverName, portPolicy), bounds,
+                new StandaloneServerSupport.OperationClaim(claimCleanup, claimHandoff));
         return new RestorationStartOutcome(result.failure(), result.conclusive());
     }
 
@@ -3216,10 +3239,18 @@ public final class StandaloneServerStateRecovery
         return lookup.application();
     }
 
+    /**
+     * What the caller hears of a stale stop the bounded pre-flight runs: {@code starting} right
+     * before the stop, {@code completed} once it stopped the server; either may be {@code null}.
+     */
+    public record StaleStopHooks(Runnable starting, Runnable completed)
+    {
+    }
+
     /** Runs the same pre-flight directly inside a deadline already owned by the caller. */
     public static void ensureStartableWithinBound(IProject project, IApplication application,
         Object server, String applicationId, IApplicationManager manager, IProgressMonitor monitor,
-        Runnable stopStarting, Runnable stopCompleted)
+        StaleStopHooks hooks)
     {
         if (!canCheckStart(project, application, applicationId, manager, monitor))
         {
@@ -3240,7 +3271,7 @@ public final class StandaloneServerStateRecovery
             if (settledPreflight(server, applicationId, monitor) == Preflight.STOP_STALE)
             {
                 stopStaleServerBeforeStartWithinBound(project, application, applicationId,
-                    manager, monitor, stopStarting, stopCompleted);
+                    manager, monitor, hooks.starting(), hooks.completed());
             }
         }
         catch (ApplicationException abort)

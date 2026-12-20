@@ -1512,7 +1512,8 @@ public class BslModuleUtilsTest
                         }, e -> "mapped", work -> { //$NON-NLS-1$
                             try { host.submit(work).get(5, java.util.concurrent.TimeUnit.SECONDS); }
                             catch (Exception e) { throw new AssertionError(e); }
-                        }, (name, budget) -> List.of(), () -> true, ms -> true, () -> false, journal::evidence);
+                        }, new ReadToolExecution.RetrySeams((name, budget) -> List.of(), () -> true, ms -> true,
+                            () -> false, journal::evidence));
                     assertEquals("ok", answer); //$NON-NLS-1$
                     assertEquals(2, attempts[0]);
                     assertEquals(1, statuses.size());

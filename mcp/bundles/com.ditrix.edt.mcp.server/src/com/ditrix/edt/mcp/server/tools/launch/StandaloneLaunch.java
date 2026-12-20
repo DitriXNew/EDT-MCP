@@ -295,8 +295,9 @@ final class StandaloneLaunch
             {
                 StandaloneServerStateRecovery.ensureStartableWithinBound(context.project(),
                     lookup.application(), lookup.server(), resolvedId, manager, monitor,
-                    () -> stage.set(StandalonePreparationStage.STALE_STOP),
-                    () -> staleServerStopped.set(true));
+                    new StandaloneServerStateRecovery.StaleStopHooks(
+                        () -> stage.set(StandalonePreparationStage.STALE_STOP),
+                        () -> staleServerStopped.set(true)));
                 stage.set(StandalonePreparationStage.START_CLAIM);
                 startClaim = StandaloneServerStateRecovery.claimStartWithinBound(
                     context.project(), resolvedId, lookup.server(), monitor);

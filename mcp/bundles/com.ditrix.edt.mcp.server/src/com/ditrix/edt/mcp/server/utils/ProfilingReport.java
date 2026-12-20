@@ -458,9 +458,15 @@ public final class ProfilingReport
         return delta + " ms (" + relative + ")"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    /** The line filter of a comparison: the module and method filters and the minimum call count of a line. */
+    public record LineFilter(String module, String method, int frequency) { }
+
     public static String compare(IProfilingResult base, IProfilingResult compared, ICompareResult comparison,
-        String module, String method, int frequency, int top, int offset, int limit)
+        LineFilter filter, int top, int offset, int limit)
     {
+        String module = filter.module();
+        String method = filter.method();
+        int frequency = filter.frequency();
         List<Row> baseRows = rows(base);
         List<Row> comparedRows = rows(compared);
         StringBuilder out = new StringBuilder("Base → compared\n\n").append(identity(base)).append(unresolvedNotice(baseRows))
