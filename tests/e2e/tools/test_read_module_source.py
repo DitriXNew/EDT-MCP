@@ -193,7 +193,7 @@ def test_missing_fqn_errors_with_example():
     """Missing fqn -> the error names the param and shows owner examples."""
     r = call("read_module_source", {"projectName": PROJECT})
     err = assert_error(r, "missing required fqn")
-    assert_error_quality(err, names=["fqn is required"], suggests=["CommonModule"],
+    assert_error_quality(err, names=["fqn is required"], suggests=["get_metadata_objects"],
                          ctx="missing fqn names the param and shows an owner example")
     assert_no_diff("an invalid call must not touch the project on disk")
 

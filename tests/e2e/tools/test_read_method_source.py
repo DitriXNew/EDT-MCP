@@ -357,7 +357,7 @@ def test_missing_fqn_errors_clearly():
         "methodName": "Add",
     })
     e = assert_error(r, "missing fqn")
-    assert_error_quality(e, names=["fqn is required"], suggests=["CommonModule"],
+    assert_error_quality(e, names=["fqn is required"], suggests=["get_metadata_objects"],
                          ctx="missing fqn names the param and an owner example")
     assert_no_diff("an invalid call must not touch the project on disk")
 

@@ -49,13 +49,15 @@ def test_objects_substring_selects_the_module_in_both_languages():
 @e2e_test(tool="search_in_code", kind="read")
 def test_object_fqns_are_exact_and_bilingual():
     """An exact FQN with an English or a Russian type token selects the same module; a prefix
-    that is not a whole FQN selects nothing and is reported as not found."""
+    that is not a whole FQN selects nothing and is refused by name."""
     for fqn in ("CommonModule.Вычисление", "ОбщийМодуль.Вычисление"):
         r = _search("Маркер", objectFqns=[fqn], outputMode="count")
         assert_contains(r.text, "**Total matching lines:** 1 in **1** files", "exact FQN %s" % fqn)
-    r = _search("Маркер", objectFqns=["CommonModule.Вычисл"], outputMode="count")
-    assert_contains(r.text, "**Total matching lines:** 0 in **0** files", "no substring in exact mode")
-    assert_contains(r.text, "objectsNotFound: CommonModule.Вычисл", "the unknown FQN is named")
+    r = call("search_in_code", {"projectName": PROJECT, "query": "Маркер",
+                                "objectFqns": ["CommonModule.Вычисл"], "outputMode": "count"})
+    err = assert_error(r, "a prefix is not an exact FQN: nothing can be scanned")
+    assert_error_quality(err, names=["CommonModule.Вычисл"], suggests=["objects", "get_metadata_objects"],
+                         ctx="the unknown FQN is named with the loose filter as the way out")
     assert_no_diff("a read tool must not touch the project on disk")
 
 

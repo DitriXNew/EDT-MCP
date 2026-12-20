@@ -460,7 +460,7 @@ def test_module_input_contract_and_resolution_errors_are_actionable():
         ({"fqn": "CommonModule.Missing538"}, ["Missing538"], ["get_metadata_objects"]),
         ({"fqn": "Catalog.Catalog"}, ["Catalog.Catalog"], ["moduleType"]),
         ({"fqn": calc, "method": "Missing538"}, ["Missing538"], ["get_module_structure"]),
-        ({"fqn": "CommonModule.Calc"}, ["modulePath"], ["fqn", "moduleType"]),
+        ({"modulePath": "CommonModules/Calc/Module.bsl"}, ["modulePath"], ["fqn", "moduleType"]),
     ]:
         r = call("validate_query", {"projectName": PROJECT, **args})
         err = assert_error(r, "module input contract")

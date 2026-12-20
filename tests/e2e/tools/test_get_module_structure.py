@@ -321,7 +321,7 @@ def test_missing_fqn_errors_clearly():
     # Names the missing param and gives owner examples.
     assert_error_quality(e,
         names=["fqn is required"],
-        suggests=["CommonModule"])
+        suggests=["get_metadata_objects"])
     assert_no_diff("a rejected call must not change the project on disk")
 
 
