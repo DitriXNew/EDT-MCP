@@ -2,7 +2,7 @@ Clone a set of top objects (Catalog, Document, Report, DataProcessor, Constant, 
 
 ## Why not clone_metadata_object per object
 
-EDT's native paste copies one object at a time and keeps a link between two copied objects pointing at the source (or at a same-named object that does not exist yet), and two objects that reference each other cannot be cloned one by one at all. This tool copies every member with EDT's copier, then retargets the links between the members to their clones and checks that no link or string still points at the source. Only the extension's own objects of a source extension are cloned; adopted objects, external-objects projects, global common modules and nested members other than owned templates are refused.
+EDT's native paste copies one object at a time and keeps a link between two copied objects pointing at the source (or at a same-named object that does not exist yet), and two objects that reference each other cannot be cloned one by one at all. This tool copies every member with EDT's copier, then retargets the links between the members to their clones and checks that no link or string still points at the source. Only the extension's own objects of a source extension are cloned; adopted objects (except adopted templates, see Owned templates), external-objects projects, global common modules and nested members other than owned templates are refused.
 
 ## Parameters
 
@@ -47,7 +47,9 @@ The preview writes and reserves nothing. The hash covers the members, the destin
 
 ## Owned templates
 
-`fqns` may instead hold only owned templates, `Type.Owner.Template.Name` (or `Макет`), without prefixes. Each is added under its name to the same owner in the destination (in an extension, adopt the owner first); its content is copied byte for byte and verified after export. Refused: an adopted template (its replaced content cannot be carried), a data composition schema, a missing owner, a name the owner or its base already has.
+`fqns` may instead hold only owned templates, `Type.Owner.Template.Name` (or `Макет`), without prefixes. Each is added under its name to the same owner in the destination (in an extension, adopt the owner first); its content is copied byte for byte and verified after export. Refused: a data composition schema, a missing owner, a name the owner or its base already has.
+
+An ADOPTED SpreadsheetDocument template (its extension replaced the content) is cloned only into another extension of the same base configuration: in the apply's transaction EDT's adopter adopts the base template there (and its owner, when the destination lacks it; added objects are exported too), then the adopted content gets the source's content, including the base sheet it extends. The destination file is verified byte for byte against the source after export. Refused: a destination that is not an extension of the same base, a template the destination already has (adopted or own; clone never overwrites: remove it there with `delete_metadata` first, or edit it with `template_content`), any other template type, and content that references objects of the source extension the destination lacks (`missingReferences`: adopt them there first). A rollback leaves nothing: the adoption is part of the same BM transaction.
 
 Other refusals, all before any write: a new name that is taken in the destination or its base (or is a session parameter for a functional option), two members that would get the same name, two form attributes, commands or items (all items of a form share one scope) that would get the same name (compared without case), a BSL module that is not valid UTF-8, a vendor-supported destination, an invalid prefix, more than 100 objects.
 

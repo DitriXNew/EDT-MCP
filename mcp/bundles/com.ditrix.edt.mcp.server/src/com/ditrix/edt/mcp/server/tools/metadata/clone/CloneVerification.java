@@ -34,6 +34,9 @@ public final class CloneVerification
 {
     private static final String EXPECTED_ROOT = "expectedRoot";
     private static final String RLS_OBJECT = "rlsObject";
+    private static final String CONFIGURATION = "Configuration";
+    /** The answer member listing the registrations to find on disk; removed once verified. */
+    public static final String REGISTRATIONS = "registrations";
 
     private CloneVerification() { }
 
@@ -55,7 +58,13 @@ public final class CloneVerification
             @Override
             public MetadataRegistration.State registration(String file, String fqn)
             {
-                return MetadataRegistration.verify(project.getName(), file, "Configuration", fqn);
+                return registration(file, CONFIGURATION, fqn);
+            }
+
+            @Override
+            public MetadataRegistration.State registration(String file, String container, String fqn)
+            {
+                return MetadataRegistration.verify(project.getName(), file, container, fqn);
             }
         };
     }
@@ -66,7 +75,25 @@ public final class CloneVerification
         IBmModel model();
         IFile file(String path);
         MetadataRegistration.State registration(String file, String fqn);
+        /** Whether the exported {@code file} of {@code container} registers {@code fqn}. */
+        default MetadataRegistration.State registration(String file, String container, String fqn)
+        {
+            return CONFIGURATION.equals(container) ? registration(file, fqn) : MetadataRegistration.State.UNVERIFIABLE;
+        }
         default String decode(byte[] bytes) { return new String(bytes, StandardCharsets.UTF_8); }
+    }
+
+    /**
+     * The registrations a write whose model hashes are not pinned must find on disk: each entry names the exported
+     * {@code file}, the {@code container} it holds and the {@code fqn} it must register.
+     */
+    public static JsonObject registration(String file, String container, String fqn)
+    {
+        JsonObject entry = new JsonObject();
+        entry.addProperty("file", file);
+        entry.addProperty("container", container);
+        entry.addProperty("fqn", fqn);
+        return entry;
     }
 
     /** Verifies model hashes, copied bytes, root identities and Configuration.mdo registration after export. */
@@ -103,7 +130,10 @@ public final class CloneVerification
         }
     }
 
-    /** Verifies the exported models and copied bytes of a write that adds nothing to Configuration.mdo. */
+    /**
+     * Verifies the exported models and copied bytes of a write, and each of its {@link #REGISTRATIONS} in the
+     * exported file that must hold it.
+     */
     public static String verifyCommittedResources(JsonObject response,
         java.util.function.UnaryOperator<String> partial, Verification verification)
     {
@@ -116,6 +146,20 @@ public final class CloneVerification
             }
             checkModels(model, response);
             checkFiles(response, verification, null, null);
+            if (response.has(REGISTRATIONS))
+            {
+                for (JsonElement element : response.getAsJsonArray(REGISTRATIONS))
+                {
+                    JsonObject entry = element.getAsJsonObject();
+                    String file = entry.get("file").getAsString();
+                    String fqn = entry.get("fqn").getAsString();
+                    if (verification.registration(file, entry.get("container").getAsString(), fqn)
+                        != MetadataRegistration.State.PRESENT)
+                    {
+                        return partial.apply("the exported " + file + " does not register " + fqn);
+                    }
+                }
+            }
             return null;
         }
         catch (Exception e)

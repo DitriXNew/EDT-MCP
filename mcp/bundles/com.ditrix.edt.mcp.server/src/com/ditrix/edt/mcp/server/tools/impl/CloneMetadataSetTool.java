@@ -230,6 +230,7 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
             return failure;
         }
         response.remove(CloneTemplateSet.TEMPLATE_OWNERS);
+        response.remove(CloneVerification.REGISTRATIONS);
         response.addProperty("persisted", true);
         return GsonProvider.toJson(response);
     }

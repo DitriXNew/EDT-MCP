@@ -96,6 +96,19 @@ public final class AdoptionTransaction
         requested.clear(); // A deadlock retry executes the task again.
         EObject source = sourceResolver.get();
         if (source == null) throw com.ditrix.edt.mcp.server.utils.Refusals.state("Adoption source disappeared. Re-read get_metadata_details and retry.");
+        EObject inTx = adoptInTransaction(tx, adopter, source, target, requested);
+        return inTx == null ? null : Long.valueOf(((IBmObject)inTx).bmGetId());
+    }
+
+    /**
+     * Adopts {@code source} into {@code target} inside the caller's global-context write {@code tx}, which EDT's
+     * adopter joins. Adds the dirty top FQNs ({@link #dirtyFqns}) to {@code requested}.
+     *
+     * @return the adopted copy as an object of {@code tx}, or {@code null} when another writer adopted it first
+     */
+    public static EObject adoptInTransaction(IBmTransaction tx, IModelObjectAdopter adopter, EObject source,
+        IExtensionProject target, List<String> requested)
+    {
         Configuration root = configuration(tx, target);
         List<EObject> copies;
         WriteScope.recordUndeterminable("model-object adopter may mutate before throwing", //$NON-NLS-1$
@@ -116,10 +129,11 @@ public final class AdoptionTransaction
         EObject copy = copies.get(0);
         EObject inTx = AdoptionCopies.resolve(tx, adopter, target, source, copy);
         requested.addAll(dirtyFqns(inTx, root));
-        return Long.valueOf(((IBmObject)inTx).bmGetId());
+        return inTx;
     }
 
-    private static Set<Long> associated(BmAssociationEvent association)
+    /** The ids of the metadata objects a committed task attached, from its association event. */
+    public static Set<Long> associated(BmAssociationEvent association)
     {
         Set<Long> ids = new LinkedHashSet<>();
         if (association != null)
@@ -135,7 +149,11 @@ public final class AdoptionTransaction
         return ids;
     }
 
-    private static AdoptionChanges additions(IBmTransaction tx, Set<Long> ids, List<String> requested)
+    /**
+     * The export order of a committed adoption: {@code requested} (Configuration last) plus every top object the
+     * commit attached; the additions beyond {@code requested} are the cascade.
+     */
+    public static AdoptionChanges additions(IBmTransaction tx, Set<Long> ids, List<String> requested)
     {
         Set<String> added = new LinkedHashSet<>();
         for (long id : ids)

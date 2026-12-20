@@ -47,6 +47,20 @@ public class CloneTemplateSetTest
             "\u0421\u043f\u0440\u0430\u0432\u043e\u0447\u043d\u0438\u043a.Catalog.\u041c\u0430\u043a\u0435\u0442.tests_Probe")); //$NON-NLS-1$
     }
 
+    /** An adopted template is found by either language and is routed to the adoption, not refused. */
+    @Test
+    public void anAdoptedTemplateIsFoundInEitherLanguage()
+    {
+        Configuration config = FACTORY.createConfiguration();
+        Template template = template(config, "Invoice", ObjectBelonging.ADOPTED); //$NON-NLS-1$
+        template.setObjectBelonging(ObjectBelonging.ADOPTED);
+
+        assertSame(template, CloneTemplateSet.sourceTemplate(config,
+            "\u0421\u043f\u0440\u0430\u0432\u043e\u0447\u043d\u0438\u043a.Catalog.\u041c\u0430\u043a\u0435\u0442.Invoice")); //$NON-NLS-1$
+        assertSame(template, CloneTemplateSet.sourceTemplate(config, "Catalog.Catalog.Template.Invoice")); //$NON-NLS-1$
+        assertTrue(com.ditrix.edt.mcp.server.utils.ExtensionServices.isAdopted(template));
+    }
+
     /** A missing template names the call that lists its owner's templates. */
     @Test
     public void aMissingTemplateNamesTheOwnerToList()
