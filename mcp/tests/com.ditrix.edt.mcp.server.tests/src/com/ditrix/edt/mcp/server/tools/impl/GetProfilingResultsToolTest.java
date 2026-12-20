@@ -38,11 +38,13 @@ public class GetProfilingResultsToolTest
     private IProfilingResult first;
     private IProfilingResult second;
     private TestTool tool;
+    private com.ditrix.edt.mcp.server.utils.ProfilingModules.Resolver modules = com.ditrix.edt.mcp.server.utils.ProfilingModules.NONE;
 
     private class TestTool extends GetProfilingResultsTool
     {
         @Override protected IProfilingService profilingService() { return service; }
         @Override protected ICompareService compareService() { return compare; }
+        @Override protected com.ditrix.edt.mcp.server.utils.ProfilingModules.Resolver moduleResolver() { return modules; }
     }
 
     public static ILineProfilingResult line(String module, String method, int number, long calls, long nanos, long pure, String source)
@@ -168,10 +170,10 @@ public class GetProfilingResultsToolTest
         assertEquals(-1, ProfilingReport.rollups(rows, false).get(0).invocations());
         // A filter that drops the entry line keeps the whole-measurement estimate.
         assertEquals(2, ProfilingReport.rollups(ProfilingReport.filter(rows, null, null, 5), rows, true).get(0).invocations());
-        assertTrue(tool.execute(named("minFrequency", "5")).contains("| Module | Slow() | 2.000 | 6.000 | 2 | 10 |"));
+        assertTrue(tool.execute(named("minFrequency", "5")).contains("| Module | n/a | Slow() | 2.000 | 6.000 | 2 | 10 |"));
         String output = tool.execute(named());
         assertTrue(output, output.contains("Invocations (est.)") && output.contains("loop header"));
-        assertTrue(output, output.contains("| Module | Slow() | 6.000 | 14.000 | 2 | 12 |"));
+        assertTrue(output, output.contains("| Module | n/a | Slow() | 6.000 | 14.000 | 2 | 12 |"));
     }
     @Test public void callersListCallLinesByInclusiveTime()
     {
@@ -197,7 +199,7 @@ public class GetProfilingResultsToolTest
         output = tool.execute(named("mode", "callers", "methodFilter", "Slow()", "moduleFilter", "caller"));
         assertTrue(output, output.contains("Total over 1 call line(s)") && output.contains("Result = Slow(1)"));
         output = tool.execute(named("mode", "callers", "methodFilter", provesti + "(Cancel) Export"));
-        assertTrue(output, output.contains("Total over 1 call line(s)") && output.contains("| Doc | Post() | 7 |"));
+        assertTrue(output, output.contains("Total over 1 call line(s)") && output.contains("| Doc | n/a | Post() | 7 |"));
         error(tool.execute(named("mode", "callers")), "methodFilter is required for callers");
     }
     @Test public void sourceTruncationIsExplicitAndServerCallsAreSelected()
@@ -223,6 +225,26 @@ public class GetProfilingResultsToolTest
         when(first.getProfilingResults()).thenReturn(many);
         String output = tool.execute(named("mode", "lines", "limit", "1", "responseFormat", "detailed"));
         assertTrue(output, output.contains("line-201") && output.contains("Showing 1-1 of 201"));
+    }
+    @Test public void modulesAreNamedByFqnAndModuleType()
+    {
+        var calc = com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.ofSourcePath("CommonModules/Calc/Module.bsl");
+        var id = mock(com._1c.g5.v8.dt.debug.model.base.data.BSLModuleIdInternal.class);
+        for (ILineProfilingResult line : first.getProfilingResults())
+        {
+            if ("Module".equals(line.getModuleName())) { when(line.getModuleID()).thenReturn(id); }
+        }
+        modules = (project, moduleId) -> moduleId == id ? calc : null;
+        String output = tool.execute(named("mode", "lines", "responseFormat", "detailed"));
+        assertTrue(output, output.contains("| Project | fqn | moduleType | Method |"));
+        assertTrue(output, output.contains("| CommonModule.Calc | Module | Slow() |"));
+        assertTrue(output, output.contains("| Other | n/a | Fast() |") && output.contains("moduleType is n/a"));
+        String filtered = tool.execute(named("mode", "lines", "moduleFilter", "commonmodule.calc module"));
+        assertTrue(filtered, filtered.contains("Showing 1-2 of 2"));
+        String summary = tool.execute(named());
+        assertTrue(summary, summary.contains("| CommonModule.Calc | Module | 6.000 |"));
+        // An export keeps EDT's label: its files are read back by EDT.
+        assertEquals("Module", com.ditrix.edt.mcp.server.utils.ProfilingReport.rows(first).get(0).module());
     }
     @Test public void conciseDropsMethodAndCodeColumns()
     {
@@ -259,6 +281,8 @@ public class GetProfilingResultsToolTest
     }
     @Test public void unresolvedRowsExplainNaBelowTablesInEveryReadMode()
     {
+        var calc = com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.ofSourcePath("CommonModules/Calc/Module.bsl");
+        modules = (project, id) -> calc;
         assertFalse(tool.execute(named()).contains("\n\nn/a"));
         when(first.getProfilingResults().get(0).getModuleName()).thenReturn("<module not found>");
         for (String mode : List.of("summary", "lines"))

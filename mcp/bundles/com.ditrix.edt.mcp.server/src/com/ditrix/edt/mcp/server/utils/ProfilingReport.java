@@ -38,7 +38,8 @@ public final class ProfilingReport
     private static final String CALLS = "Calls";
     private static final String PURE_MS = "Pure ms";
     private static final String SOURCE_SHORTENED = "Source (shortened)";
-    private static final String MODULE = "Module";
+    private static final String PROJECT = "Project";
+    private static final String NA = "n/a";
     private static final String METHOD = "Method";
     private static final String ALL_TARGETS = "All targets";
     private static final String CLIENT = "Client";
@@ -49,16 +50,50 @@ public final class ProfilingReport
     private static final String COMPARED_PURE_MS = "Compared pure ms";
 
     private static final String NA_NOTICE = "n/a identifies methods/source unavailable in this workspace "
-        + "(platform modules or other projects); their records can aggregate under n/a. "
+        + "(platform modules or other projects); their records can aggregate under n/a. A module whose moduleType "
+        + "is n/a has no fqn address and is named by EDT's label or id. "
         + "This is not a defect of the measurement.\n\n";
     private ProfilingReport() { }
 
-    public record Row(String moduleKey, String module, String method, int line, long calls,
-        double time, double pure, double percent, double purePercent, ServerCallSignal signal,
-        String target, Map<String, Double> times, Map<String, Double> pureTimes, String source, boolean unresolved) { }
+    /**
+     * One line record. {@code module} is the module's fqn with its {@code moduleType}; a module without that
+     * address keeps EDT's label (or ids) in {@code module} and n/a in {@code moduleType}.
+     */
+    public record Row(String moduleKey, String project, String module, String moduleType, String method, int line,
+        long calls, double time, double pure, double percent, double purePercent, ServerCallSignal signal,
+        String target, Map<String, Double> times, Map<String, Double> pureTimes, String source, boolean unresolved)
+    {
+        /** @return the text {@code moduleFilter} matches: {@code fqn moduleType}, or EDT's label */
+        public String moduleLabel() { return label(module, moduleType); }
+        String[] moduleCells() { return new String[] { project, module, moduleType }; }
+    }
 
     /** {@code invocations} is the call count of the method's first recorded line; -1 when unknown. */
-    public record Rollup(String module, String method, double time, double pure, long lineCalls, long invocations) { }
+    public record Rollup(String project, String module, String moduleType, String method, double time, double pure,
+        long lineCalls, long invocations) { }
+
+    private static String label(String module, String moduleType)
+    {
+        return NA.equals(moduleType) ? module : module + ' ' + moduleType;
+    }
+
+    /** The module columns, then {@code after}. */
+    private static String header(String... after)
+    {
+        String[] columns = new String[after.length + 3];
+        columns[0] = PROJECT;
+        columns[1] = com.ditrix.edt.mcp.server.protocol.McpKeys.FQN;
+        columns[2] = com.ditrix.edt.mcp.server.protocol.McpKeys.MODULE_TYPE;
+        System.arraycopy(after, 0, columns, 3, after.length);
+        return MarkdownUtils.tableHeader(columns);
+    }
+
+    private static String row(String[] module, String... after)
+    {
+        String[] cells = Arrays.copyOf(module, module.length + after.length);
+        System.arraycopy(after, 0, cells, module.length, after.length);
+        return MarkdownUtils.tableRow(cells);
+    }
 
     public static String ms(double value) { return number(value) + " ms"; }
     public static String number(double value) { return String.format(Locale.ROOT, "%.3f", value); }
@@ -69,7 +104,14 @@ public final class ProfilingReport
         return duration == null ? 0 : duration.getSeconds() * 1000.0 + duration.getNano() / 1_000_000.0;
     }
 
+    /** Rows that keep EDT's module labels, as the exported files hold them. */
     public static List<Row> rows(IProfilingResult result)
+    {
+        return rows(result, ProfilingModules.NONE);
+    }
+
+    /** Rows whose modules {@code modules} names by fqn and moduleType where it can. */
+    public static List<Row> rows(IProfilingResult result, ProfilingModules.Resolver modules)
     {
         List<Row> rows = new ArrayList<>();
         for (ILineProfilingResult line : result.getProfilingResults())
@@ -81,12 +123,13 @@ public final class ProfilingReport
                 times.put(type.getName(), millis(line.getTimeForDebugTarget(type)));
                 pureTimes.put(type.getName(), millis(line.getPureTimeForDebugTarget(type)));
             }
-            String module = moduleName(line.getModuleName(), line.getModuleID(), line.getProject());
             boolean unresolved = missingLabel(line.getModuleName());
-            String project = line.getProject() == null ? "" : line.getProject().getName();
-            String identity = line.getModuleID() == null ? module
+            String[] module = moduleCells(line.getModuleName(), line.getModuleID(), line.getProject(), modules);
+            String project = module[0];
+            String identity = line.getModuleID() == null ? module[1]
                 : text(line.getModuleID().getObjectID()) + ":" + text(line.getModuleID().getPropertyID());
-            rows.add(new Row(project + ":" + identity, module, unresolved ? "n/a" : resolvedText(line.getMethodSignature()),
+            rows.add(new Row(project + ":" + identity, project, module[1], module[2],
+                unresolved ? NA : resolvedText(line.getMethodSignature()),
                 line.getLineNo(), line.getFrequency(), times.values().stream().mapToDouble(Double::doubleValue).sum(),
                 pureTimes.values().stream().mapToDouble(Double::doubleValue).sum(), line.getPercentage(),
                 line.getPurePercentage(), line.getServerCallSignal(), text(line.getDebugTargetType()),
@@ -111,9 +154,27 @@ public final class ProfilingReport
             + (id == null ? "n/a" : text(id.getPropertyID()));
     }
 
-    private static String compareModule(IElementCompareResult element, IProject project)
+    /** Project, then fqn and moduleType; a module without an address keeps EDT's label and n/a. */
+    private static String[] moduleCells(String label, BSLModuleIdInternal id, IProject project,
+        ProfilingModules.Resolver modules)
     {
-        return moduleName(element.getModuleName(), element.getModuleId(), project);
+        String projectName = project == null ? "" : project.getName();
+        ModuleAddressAnswer address = missingLabel(label) ? null : modules.resolve(project, id);
+        return address == null ? new String[] { projectName, moduleName(label, id, project), NA }
+            : new String[] { projectName, address.fqn(), address.moduleType() };
+    }
+
+    private static String[] compareModule(IElementCompareResult element, IProject project,
+        ProfilingModules.Resolver modules)
+    {
+        return moduleCells(element.getModuleName(), element.getModuleId(), project, modules);
+    }
+
+    private static String compareLabel(IElementCompareResult element, IProject project,
+        ProfilingModules.Resolver modules)
+    {
+        String[] cells = compareModule(element, project, modules);
+        return label(cells[1], cells[2]);
     }
 
     public static String unresolvedNotice(List<Row> rows)
@@ -130,7 +191,7 @@ public final class ProfilingReport
 
     public static List<Row> filter(List<Row> rows, String module, String method, int frequency)
     {
-        return rows.stream().filter(r -> matches(r.module(), module) && matches(r.method(), method)
+        return rows.stream().filter(r -> matches(r.moduleLabel(), module) && matches(r.method(), method)
             && r.calls() >= frequency).toList();
     }
 
@@ -156,8 +217,9 @@ public final class ProfilingReport
         for (Row row : rows)
         {
             List<String> key = List.of(row.moduleKey(), methods ? row.method() : "");
-            Rollup old = sums.getOrDefault(key, new Rollup(row.module(), methods ? row.method() : "", 0, 0, 0, 0));
-            sums.put(key, new Rollup(old.module(), old.method(), old.time() + row.time(),
+            Rollup old = sums.getOrDefault(key, new Rollup(row.project(), row.module(), row.moduleType(),
+                methods ? row.method() : "", 0, 0, 0, 0));
+            sums.put(key, new Rollup(old.project(), old.module(), old.moduleType(), old.method(), old.time() + row.time(),
                 old.pure() + row.pure(), old.lineCalls() + row.calls(), 0));
         }
         Map<List<String>, Integer> firstLines = new LinkedHashMap<>();
@@ -179,12 +241,13 @@ public final class ProfilingReport
         for (Map.Entry<List<String>, Rollup> sum : sums.entrySet())
         {
             Rollup r = sum.getValue();
-            boolean known = methods && !r.method().equals("n/a");
-            result.add(new Rollup(r.module(), r.method(), r.time(), r.pure(), r.lineCalls(),
+            boolean known = methods && !r.method().equals(NA);
+            result.add(new Rollup(r.project(), r.module(), r.moduleType(), r.method(), r.time(), r.pure(), r.lineCalls(),
                 known ? entries.getOrDefault(sum.getKey(), 0L) : -1));
         }
         return result.stream().sorted(Comparator.comparingDouble(Rollup::pure).reversed()
-            .thenComparing(Rollup::module).thenComparing(Rollup::method)).toList();
+            .thenComparing(Rollup::project).thenComparing(Rollup::module).thenComparing(Rollup::moduleType)
+            .thenComparing(Rollup::method)).toList();
     }
 
     /** The name a method signature declares, e.g. {@code Post} for {@code Post(Cancel) Export}. */
@@ -257,7 +320,7 @@ public final class ProfilingReport
         Pattern call = Pattern.compile("(?<![\\p{L}\\p{N}_])" + Pattern.quote(name)
             + "\\s*\\(", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
         List<Row> sites = all.stream()
-            .filter(r -> !r.unresolved() && matches(r.module(), module) && r.calls() >= frequency
+            .filter(r -> !r.unresolved() && matches(r.moduleLabel(), module) && r.calls() >= frequency
                 && callsOut(call, code(r.source()), methodName(r.method()).equalsIgnoreCase(name)))
             .sorted(Comparator.comparingDouble(Row::time).reversed().thenComparing(Row::moduleKey)
                 .thenComparingInt(Row::line).thenComparing(Row::target))
@@ -272,11 +335,10 @@ public final class ProfilingReport
             .append(sites.size()).append(" call line(s): ").append(ms(sites.stream().mapToDouble(Row::time).sum()))
             .append(" inclusive, ").append(sites.stream().mapToLong(Row::calls).sum()).append(" calls.\n\n")
             .append(pageCount(offset, shown.size(), sites.size()))
-            .append(MarkdownUtils.tableHeader("Caller module", "Caller method", "Line", TARGET, CALLS,
-                "Inclusive ms", PURE_MS, SOURCE_SHORTENED));
+            .append(header("Caller method", "Line", TARGET, CALLS, "Inclusive ms", PURE_MS, SOURCE_SHORTENED));
         for (Row row : shown)
         {
-            out.append(MarkdownUtils.tableRow(row.module(), row.method(), text(row.line()), row.target(),
+            out.append(row(row.moduleCells(), row.method(), text(row.line()), row.target(),
                 text(row.calls()), number(row.time()), number(row.pure()), source(row.source())));
         }
         return out.append('\n').toString();
@@ -320,21 +382,21 @@ public final class ProfilingReport
     public static String lineTable(List<Row> rows, boolean detailed)
     {
         StringBuilder out = new StringBuilder(detailed
-            ? MarkdownUtils.tableHeader(MODULE, METHOD, "Line", TARGET, CALLS, "Time ms", PURE_MS,
+            ? header(METHOD, "Line", TARGET, CALLS, "Time ms", PURE_MS,
                 "Avg pure/call ms", "%", "Pure %", "Server call", SOURCE_SHORTENED)
-            : MarkdownUtils.tableHeader(MODULE, "Line", TARGET, CALLS, "Time ms", PURE_MS, "Avg pure/call ms", "Server call"));
+            : header("Line", TARGET, CALLS, "Time ms", PURE_MS, "Avg pure/call ms", "Server call"));
         for (Row row : rows)
         {
             String average = row.calls() == 0 ? "n/a" : number(row.pure() / row.calls());
             out.append(detailed
-                ? MarkdownUtils.tableRow(row.module(), row.method(), text(row.line()), row.target(), text(row.calls()),
+                ? row(row.moduleCells(), row.method(), text(row.line()), row.target(), text(row.calls()),
                     number(row.time()), number(row.pure()), average, percentage(row.percent()), percentage(row.purePercent()),
                     text(row.signal()), source(row.source()))
-                : MarkdownUtils.tableRow(row.module(), text(row.line()), row.target(), text(row.calls()),
+                : row(row.moduleCells(), text(row.line()), row.target(), text(row.calls()),
                     number(row.time()), number(row.pure()), average, text(row.signal())));
         }
         out.append('\n');
-        if (rows.stream().anyMatch(r -> r.unresolved() || r.method().equals("n/a"))) out.append(NA_NOTICE);
+        if (rows.stream().anyMatch(r -> r.unresolved() || r.method().equals(NA) || r.moduleType().equals(NA))) out.append(NA_NOTICE);
         return out.toString();
     }
 
@@ -400,19 +462,20 @@ public final class ProfilingReport
         out.append("## ").append(title).append(count(Math.min(top, rows.size()), rows.size(),
             "Increase top (maximum 20), narrow moduleFilter/methodFilter, or export with manage_profiling_results."))
             .append(byMethod
-                ? MarkdownUtils.tableHeader(MODULE, METHOD, PURE_MS, "Inclusive line sum ms (may double-count)",
+                ? header(METHOD, PURE_MS, "Inclusive line sum ms (may double-count)",
                     "Invocations (est.)", "Line calls (sum, not method invocations)")
-                : MarkdownUtils.tableHeader(MODULE, PURE_MS, "Inclusive line sum ms (may double-count)", "Line calls (sum, not method invocations)"));
+                : header(PURE_MS, "Inclusive line sum ms (may double-count)", "Line calls (sum, not method invocations)"));
         for (Rollup row : page(rows, 0, top))
         {
+            String[] module = { row.project(), row.module(), row.moduleType() };
             if (byMethod)
             {
-                out.append(MarkdownUtils.tableRow(row.module(), row.method(), number(row.pure()), number(row.time()),
-                    row.invocations() < 0 ? "n/a" : text(row.invocations()), text(row.lineCalls()))); //$NON-NLS-1$
+                out.append(row(module, row.method(), number(row.pure()), number(row.time()),
+                    row.invocations() < 0 ? NA : text(row.invocations()), text(row.lineCalls())));
             }
             else
             {
-                out.append(MarkdownUtils.tableRow(row.module(), number(row.pure()), number(row.time()), text(row.lineCalls())));
+                out.append(row(module, number(row.pure()), number(row.time()), text(row.lineCalls())));
             }
         }
         out.append('\n');
@@ -421,7 +484,8 @@ public final class ProfilingReport
             out.append("Invocations (est.) are the calls of the method's first recorded line: exact unless that line "
                 + "is a loop header, which counts every iteration. For who calls a method, use mode=callers.\n\n");
         }
-        if (byMethod && page(rows, 0, top).stream().anyMatch(r -> r.method().equals("n/a"))) out.append(NA_NOTICE);
+        if (page(rows, 0, top).stream().anyMatch(r -> (byMethod && r.method().equals(NA)) || r.moduleType().equals(NA)))
+            out.append(NA_NOTICE);
     }
 
     public static String measurements(List<IProfilingResult> results, int offset, int limit)
@@ -461,6 +525,12 @@ public final class ProfilingReport
     public static String compare(IProfilingResult base, IProfilingResult compared, ICompareResult comparison,
         String module, String method, int frequency, int top, int offset, int limit)
     {
+        return compare(base, compared, comparison, module, method, frequency, top, offset, limit, ProfilingModules.NONE);
+    }
+
+    public static String compare(IProfilingResult base, IProfilingResult compared, ICompareResult comparison,
+        String module, String method, int frequency, int top, int offset, int limit, ProfilingModules.Resolver modules)
+    {
         List<Row> baseRows = rows(base);
         List<Row> comparedRows = rows(compared);
         StringBuilder out = new StringBuilder("Base → compared\n\n").append(identity(base)).append(unresolvedNotice(baseRows))
@@ -478,7 +548,7 @@ public final class ProfilingReport
         out.append('\n');
         List<IMethodCompareResult> methods = comparison.getMethodsCompareResults();
         List<IMethodCompareResult> matched = methods.stream().filter(m -> !(m instanceof IUnmatchedCompareResult))
-            .filter(m -> matches(compareModule(m, m.getProject()), module) && matches(resolvedText(m.getMethodName()), method)).toList();
+            .filter(m -> matches(compareLabel(m, m.getProject(), modules), module) && matches(resolvedText(m.getMethodName()), method)).toList();
         ToDoubleFunction<IMethodCompareResult> delta = m -> (m.getPureTime(CompareSide.COMPARED) - (double)m.getPureTime(CompareSide.BASE)) / 1_000_000;
         for (boolean slowed : List.of(true, false))
         {
@@ -486,13 +556,13 @@ public final class ProfilingReport
                 .sorted(slowed ? Comparator.comparingDouble(delta).reversed() : Comparator.comparingDouble(delta)).toList();
             out.append("\n## Top ").append(slowed ? "slowed-down" : "sped-up").append(" methods by absolute own-time change")
                 .append(count(Math.min(top, ranked.size()), ranked.size(), "Increase top, narrow filters, or compare exported measurements."))
-                .append(MarkdownUtils.tableHeader(MODULE, METHOD, BASE_PURE_MS, COMPARED_PURE_MS, CHANGE));
+                .append(header(METHOD, BASE_PURE_MS, COMPARED_PURE_MS, CHANGE));
             for (IMethodCompareResult item : page(ranked, 0, top))
             {
                 double b = item.getPureTime(CompareSide.BASE) / 1_000_000.0;
                 double c = item.getPureTime(CompareSide.COMPARED) / 1_000_000.0;
-                out.append(MarkdownUtils.tableRow(compareModule(item, item.getProject()),
-                    missingLabel(item.getModuleName()) ? "n/a" : resolvedText(item.getMethodName()), number(b), number(c), change(b, c)));
+                out.append(row(compareModule(item, item.getProject(), modules),
+                    missingLabel(item.getModuleName()) ? NA : resolvedText(item.getMethodName()), number(b), number(c), change(b, c)));
             }
             out.append('\n');
             if (page(ranked, 0, top).stream().anyMatch(m -> missingLabel(m.getModuleName()) || missingLabel(m.getMethodName())))
@@ -505,27 +575,27 @@ public final class ProfilingReport
             .append(". Unmatched elements are excluded from rankings.\n\nMethods match by name; lines match by number and trimmed text, so edits can shift lines and leave them unmatched.\n\n");
         if (module != null || method != null)
         {
-            List<ILineCompareResult> selected = allLines.stream().filter(l -> matches(compareModule(l, l.getProject()), module)
+            List<ILineCompareResult> selected = allLines.stream().filter(l -> matches(compareLabel(l, l.getProject(), modules), module)
                 && matches(resolvedText(l.getMethodName()), method)).filter(l -> l instanceof IUnmatchedCompareResult
                     || Math.max(l.getFrequency(CompareSide.BASE), l.getFrequency(CompareSide.COMPARED)) >= frequency)
                 .sorted(Comparator.comparingInt(ILineCompareResult::getLineNo).thenComparing(l -> text(l.getModuleName()))).toList();
             List<ILineCompareResult> shown = page(selected, offset, limit);
             out.append("## Compared lines\n\n").append(pageCount(offset, shown.size(), selected.size()))
-                .append(MarkdownUtils.tableHeader(MODULE, METHOD, "Line", "Base calls", "Compared calls", BASE_PURE_MS, COMPARED_PURE_MS, CHANGE, SOURCE_SHORTENED));
+                .append(header(METHOD, "Line", "Base calls", "Compared calls", BASE_PURE_MS, COMPARED_PURE_MS, CHANGE, SOURCE_SHORTENED));
             for (ILineCompareResult line : shown)
             {
-                String moduleName = compareModule(line, line.getProject());
+                String[] moduleName = compareModule(line, line.getProject(), modules);
                 String methodName = missingLabel(line.getModuleName()) ? "n/a" : resolvedText(line.getMethodName());
                 String code = missingLabel(line.getModuleName()) ? "n/a" : source(resolvedText(line.getLine()));
                 if (line instanceof IUnmatchedCompareResult)
                 {
-                    out.append(MarkdownUtils.tableRow(moduleName, methodName, text(line.getLineNo()),
+                    out.append(row(moduleName, methodName, text(line.getLineNo()),
                         "unmatched", "unmatched", "n/a", "n/a", "n/a", code));
                     continue;
                 }
                 double b = line.getPureTime(CompareSide.BASE) / 1_000_000.0;
                 double c = line.getPureTime(CompareSide.COMPARED) / 1_000_000.0;
-                out.append(MarkdownUtils.tableRow(moduleName, methodName, text(line.getLineNo()),
+                out.append(row(moduleName, methodName, text(line.getLineNo()),
                     text(line.getFrequency(CompareSide.BASE)), text(line.getFrequency(CompareSide.COMPARED)), number(b), number(c), change(b, c), code));
             }
             out.append('\n');
