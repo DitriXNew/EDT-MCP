@@ -32,18 +32,24 @@ public final class MetadataCloneEditors
             {
                 for (IEditorReference ref : page.getEditorReferences())
                 {
-                    IEditorPart editor = ref.getEditor(false);
-                    if (editor != null && editor.isDirty())
-                    {
-                        IResource resource = editor.getEditorInput().getAdapter(IResource.class);
-                        if (resource == null || project.equals(resource.getProject()))
-                        {
-                            throw new IllegalArgumentException("Unsaved editor '" + editor.getTitle()
-                                + "' may affect cloning in project '" + project.getName()
-                                + "'. Save or close it, wait for export, then preview again.");
-                        }
-                    }
+                    requireClean(project, ref);
                 }
+            }
+        }
+    }
+
+    /** Refuses when the editor of {@code ref} is dirty and may belong to {@code project}. */
+    private static void requireClean(IProject project, IEditorReference ref)
+    {
+        IEditorPart editor = ref.getEditor(false);
+        if (editor != null && editor.isDirty())
+        {
+            IResource resource = editor.getEditorInput().getAdapter(IResource.class);
+            if (resource == null || project.equals(resource.getProject()))
+            {
+                throw new IllegalArgumentException("Unsaved editor '" + editor.getTitle()
+                    + "' may affect cloning in project '" + project.getName()
+                    + "'. Save or close it, wait for export, then preview again.");
             }
         }
     }

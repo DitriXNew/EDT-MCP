@@ -432,35 +432,24 @@ public final class MetadataNodeResolver
         EStructuralFeature feature = object.eContainingFeature();
         if (container instanceof MdObject && !(container instanceof Configuration) && feature != null)
         {
-            if (strict && childFeature((MdObject)container, kindTokenForFeature(feature.getName())) != feature)
-            {
-                return null;
-            }
-            String owner = address((MdObject)container, strict);
-            if (owner == null)
-            {
-                return null;
-            }
-            return owner + '.' + kindTokenForFeature(feature.getName()) + '.' + object.getName();
+            return containedAddress(object, (MdObject)container, feature, strict);
         }
         if (container == null)
         {
-            for (Map.Entry<String, String> entry : ReferencedTopObjects.BACK_REFERENCE_BY_COLLECTION.entrySet())
+            MdObject parent = referencingParent(object);
+            if (parent != null)
             {
-                EStructuralFeature back = object.eClass().getEStructuralFeature(entry.getValue());
-                if (back != null && object.eGet(back) instanceof MdObject)
-                {
-                    MdObject parent = (MdObject)object.eGet(back);
-                    EReference collection = childFeature(parent, kindTokenForFeature(entry.getKey()));
-                    if (collection != null && collection.getEReferenceType().isSuperTypeOf(object.eClass()))
-                    {
-                        String owner = address(parent, strict);
-                        return owner == null ? null : ReferencedTopObjects.attachFqn(owner, object.eClass(),
-                            object.getName());
-                    }
-                }
+                String owner = address(parent, strict);
+                return owner == null ? null : ReferencedTopObjects.attachFqn(owner, object.eClass(),
+                    object.getName());
             }
         }
+        return topLevelAddress(object, container, strict);
+    }
+
+    /** The {@code Type.Name} address of a top-level object; in strict mode only for a configuration type. */
+    private static String topLevelAddress(MdObject object, EObject container, boolean strict)
+    {
         if (strict && container != null && !(container instanceof Configuration))
         {
             return null;
@@ -470,6 +459,44 @@ public final class MetadataNodeResolver
             return null;
         }
         return object.eClass().getName() + '.' + object.getName();
+    }
+
+    /** The address of a node held in a containment collection of a non-configuration metadata object. */
+    private static String containedAddress(MdObject object, MdObject container, EStructuralFeature feature,
+        boolean strict)
+    {
+        if (strict && childFeature(container, kindTokenForFeature(feature.getName())) != feature)
+        {
+            return null;
+        }
+        String owner = address(container, strict);
+        if (owner == null)
+        {
+            return null;
+        }
+        return owner + '.' + kindTokenForFeature(feature.getName()) + '.' + object.getName();
+    }
+
+    /**
+     * The first parent that references the uncontained {@code object} through a known back reference
+     * whose collection accepts its EClass, or {@code null} when none does.
+     */
+    private static MdObject referencingParent(MdObject object)
+    {
+        for (Map.Entry<String, String> entry : ReferencedTopObjects.BACK_REFERENCE_BY_COLLECTION.entrySet())
+        {
+            EStructuralFeature back = object.eClass().getEStructuralFeature(entry.getValue());
+            if (back != null && object.eGet(back) instanceof MdObject)
+            {
+                MdObject parent = (MdObject)object.eGet(back);
+                EReference collection = childFeature(parent, kindTokenForFeature(entry.getKey()));
+                if (collection != null && collection.getEReferenceType().isSuperTypeOf(object.eClass()))
+                {
+                    return parent;
+                }
+            }
+        }
+        return null;
     }
 
     /** Whether {@code object}'s EClass names a top-level configuration collection. */
@@ -575,14 +602,7 @@ public final class MetadataNodeResolver
         }
         if (parts.length == 2)
         {
-            // An external-objects root has no container: the object IS a top object of the project's
-            // own model, listed by no Configuration collection. Owner/feature stay null, and the
-            // callers that name a container file (the delete's re-export) then name nothing rather
-            // than the base configuration's Configuration.mdo, which does not register it.
-            Configuration config = scope.configuration();
-            EObject owner = scope.isExternalObjects() ? null : config;
-            EReference feature = scope.isExternalObjects() ? null : configFeature(config, parts[0]);
-            return new MetadataNode(top, owner, feature, true);
+            return topNode(scope, top, parts[0]);
         }
 
         EObject owner = top;
@@ -590,24 +610,12 @@ public final class MetadataNodeResolver
         EReference lastFeature = null;
         for (int i = 2; i + 1 < parts.length; i += 2)
         {
-            EReference ref = childFeature(current, parts[i]);
-            if (ref == null && unique)
-            {
-                // Forms are addressable but deliberately excluded from the creation grammar.
-                String feature = addressOnlyFeature(current, fqn, i == parts.length - 2);
-                if (feature != null && current.eClass().getEStructuralFeature(feature) instanceof EReference member)
-                {
-                    ref = member;
-                }
-            }
+            EReference ref = memberFeature(current, parts[i], fqn, unique, i == parts.length - 2);
             if (ref == null)
             {
                 return null;
             }
-            MdObject child = unique && current.eGet(ref) instanceof List<?> members
-                ? uniqueNameMatch(members.stream().filter(MdObject.class::isInstance)
-                    .map(MdObject.class::cast).toList(), parts[i + 1], fqn)
-                : findInList(current, ref, parts[i + 1]);
+            MdObject child = memberOf(current, ref, parts[i + 1], fqn, unique);
             if (child == null)
             {
                 return null;
@@ -617,6 +625,46 @@ public final class MetadataNodeResolver
             current = child;
         }
         return new MetadataNode(current, owner, lastFeature, false);
+    }
+
+    /**
+     * The node of a top object. An external-objects root has no container: the object IS a top object
+     * of the project's own model, listed by no Configuration collection. Owner/feature stay null, and the
+     * callers that name a container file (the delete's re-export) then name nothing rather than the base
+     * configuration's Configuration.mdo, which does not register it.
+     */
+    private static MetadataNode topNode(MetadataScope scope, MdObject top, String typeToken)
+    {
+        Configuration config = scope.configuration();
+        EObject owner = scope.isExternalObjects() ? null : config;
+        EReference feature = scope.isExternalObjects() ? null : configFeature(config, typeToken);
+        return new MetadataNode(top, owner, feature, true);
+    }
+
+    /** The containment feature of a kind token under {@code current}, or {@code null} when none resolves. */
+    private static EReference memberFeature(MdObject current, String kindToken, String fqn, boolean unique,
+        boolean lastPair)
+    {
+        EReference ref = childFeature(current, kindToken);
+        if (ref == null && unique)
+        {
+            // Forms are addressable but deliberately excluded from the creation grammar.
+            String feature = addressOnlyFeature(current, fqn, lastPair);
+            if (feature != null && current.eClass().getEStructuralFeature(feature) instanceof EReference member)
+            {
+                ref = member;
+            }
+        }
+        return ref;
+    }
+
+    /** The member named {@code name} in {@code current}'s {@code ref} collection, or {@code null}. */
+    private static MdObject memberOf(MdObject current, EReference ref, String name, String fqn, boolean unique)
+    {
+        return unique && current.eGet(ref) instanceof List<?> members
+            ? uniqueNameMatch(members.stream().filter(MdObject.class::isInstance)
+                .map(MdObject.class::cast).toList(), name, fqn)
+            : findInList(current, ref, name);
     }
 
     /** The addressable member feature the creation grammar leaves out (subsystems, forms), or {@code null}. */
@@ -1042,24 +1090,7 @@ public final class MetadataNodeResolver
 
         if (parts.length == 2)
         {
-            if (scope.isExternalObjects())
-            {
-                // An external-objects project has NO configuration to add a top object to; its
-                // roots are not collection entries. Handing back a target made createTopLevel
-                // treat this root as a Configuration and die with a raw ClassCastException.
-                return null;
-            }
-            String type = MetadataTypeUtils.toEnglishSingular(parts[0]);
-            if (type == null)
-            {
-                return null;
-            }
-            String configFeatureName = MetadataTypeUtils.getConfigReferenceName(type);
-            if (configFeatureName == null)
-            {
-                return null;
-            }
-            return CreateTarget.forTopLevel(type, configFeatureName, parts[1]);
+            return topLevelCreateTarget(scope, parts[0], parts[1]);
         }
 
         // Navigate to the OWNER of the leaf (everything up to, but excluding, the last pair).
@@ -1091,6 +1122,29 @@ public final class MetadataNodeResolver
         }
         return CreateTarget.forChild(owner, top, leafFeature, leafFeature.getEReferenceType(),
             parts[parts.length - 1]);
+    }
+
+    /** The create target of a {@code Type.Name} configuration entry, or {@code null} when none resolves. */
+    private static CreateTarget topLevelCreateTarget(MetadataScope scope, String typeToken, String name)
+    {
+        if (scope.isExternalObjects())
+        {
+            // An external-objects project has NO configuration to add a top object to; its
+            // roots are not collection entries. Handing back a target made createTopLevel
+            // treat this root as a Configuration and die with a raw ClassCastException.
+            return null;
+        }
+        String type = MetadataTypeUtils.toEnglishSingular(typeToken);
+        if (type == null)
+        {
+            return null;
+        }
+        String configFeatureName = MetadataTypeUtils.getConfigReferenceName(type);
+        if (configFeatureName == null)
+        {
+            return null;
+        }
+        return CreateTarget.forTopLevel(type, configFeatureName, name);
     }
 
     /**

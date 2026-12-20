@@ -181,7 +181,6 @@ public final class MetadataValueCodec
             return "fillValue cannot be a fixedArray. Use a scalar or ref; arrays belong in choiceParameters.";
         if ("undefined".equals(value.kind()) || type == null || type.getTypes().isEmpty()) return null;
         String expected = value.reference() == null ? value.kind() : value.reference().typeName();
-        boolean unknown = false;
         List<String> names = new ArrayList<>();
         List<TypeItem> effective;
         try
@@ -193,6 +192,15 @@ public final class MetadataValueCodec
             return null; // Unresolved derived types cannot prove a mismatch; EDT markers decide.
         }
         if (effective.isEmpty()) return null;
+        if (!provesMismatch(effective, expected, names)) return null;
+        return "fillValue '" + expected + "' does not match the member type " + names
+            + ". Pass a matching ValueSpec or change type in the same call.";
+    }
+
+    /** Whether no effective type can hold {@code expected}; collects the type names read into {@code names}. */
+    private static boolean provesMismatch(List<TypeItem> effective, String expected, List<String> names)
+    {
+        boolean unknown = false;
         for (TypeItem item : effective)
         {
             String name;
@@ -205,13 +213,12 @@ public final class MetadataValueCodec
                 unknown = true;
                 continue;
             }
-            if (name != null && name.equalsIgnoreCase(expected)) return null;
+            if (name != null && name.equalsIgnoreCase(expected)) return false;
             names.add(name == null ? "unresolved" : name);
             // A named type set can contain the requested primitive/reference. Do not guess its expansion.
             if (item instanceof TypeSet || name == null) unknown = true;
         }
-        return unknown ? null : "fillValue '" + expected + "' does not match the member type " + names
-            + ". Pass a matching ValueSpec or change type in the same call.";
+        return !unknown;
     }
 
     /** Returns the write grammar; an unsupported stored kind fails visibly rather than losing data. */
@@ -227,13 +234,7 @@ public final class MetadataValueCodec
         JsonObject result = new JsonObject();
         if (value instanceof ReferenceValue ref)
         {
-            EObject target = ref.getValue();
-            ISymbolicNameService names = ServiceAccess.get(ISymbolicNameService.class);
-            String canonical = names == null ? null
-                : names.generateSymbolicName(target, value, McorePackage.Literals.REFERENCE_VALUE__VALUE);
-            if (canonical == null && target instanceof MdObject)
-                canonical = MetadataNodeResolver.addressOf((MdObject)target);
-            if (canonical == null) throw new IllegalStateException("Cannot read the stored reference; retry after indexing.");
+            String canonical = referenceName(ref.getValue(), value);
             result.addProperty(ScalarValueCodec.KEY_KIND, "ref");
             result.addProperty("ref", canonical);
         }
@@ -269,5 +270,17 @@ public final class MetadataValueCodec
         else if (value instanceof NullValue) result.addProperty(ScalarValueCodec.KEY_KIND, "null");
         else throw new IllegalStateException("Cannot render stored Value kind " + value.eClass().getName());
         return result;
+    }
+
+    /** The symbolic name of a stored reference, falling back to the metadata address; fails when neither reads. */
+    private static String referenceName(EObject target, Value value)
+    {
+        ISymbolicNameService names = ServiceAccess.get(ISymbolicNameService.class);
+        String canonical = names == null ? null
+            : names.generateSymbolicName(target, value, McorePackage.Literals.REFERENCE_VALUE__VALUE);
+        if (canonical == null && target instanceof MdObject)
+            canonical = MetadataNodeResolver.addressOf((MdObject)target);
+        if (canonical == null) throw new IllegalStateException("Cannot read the stored reference; retry after indexing.");
+        return canonical;
     }
 }

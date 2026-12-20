@@ -102,19 +102,19 @@ public final class MetadataAutoSort
             for (Object value : top)
             {
                 EReference ref = (EReference)value;
-                if (allTop || prefs.node("top").getBoolean(ref.getName(), false))
+                String key = policyKey(allTop, TOP_OBJECTS, prefs, "top", ref); //$NON-NLS-1$
+                if (key != null)
                 {
-                    policies.put(ref, new Policy(true, ascending, natural,
-                        allTop ? TOP_OBJECTS : "top/" + ref.getName()));
+                    policies.put(ref, new Policy(true, ascending, natural, key));
                 }
             }
             for (Object value : subordinate)
             {
                 EReference ref = (EReference)value;
-                if (allSubordinate || prefs.node("subordinate").getBoolean(ref.getName(), false))
+                String key = policyKey(allSubordinate, SUBORDINATE_OBJECTS, prefs, "subordinate", ref); //$NON-NLS-1$
+                if (key != null)
                 {
-                    policies.put(ref, new Policy(true, ascending, natural,
-                        allSubordinate ? SUBORDINATE_OBJECTS : "subordinate/" + ref.getName()));
+                    policies.put(ref, new Policy(true, ascending, natural, key));
                 }
             }
             Map<EReference, Policy> snapshot = Map.copyOf(policies);
@@ -126,6 +126,18 @@ public final class MetadataAutoSort
                 + "check the project's V8 code style settings and plugin compatibility before ordering metadata ("
                 + e.getClass().getSimpleName() + ": " + e.getMessage() + ").");
         }
+    }
+
+    /** The preference key that activates sorting of {@code ref}, or {@code null} when none does. */
+    private static String policyKey(boolean all, String allKey, IEclipsePreferences prefs, String listNode,
+        EReference ref)
+    {
+        if (all)
+        {
+            return allKey;
+        }
+        boolean selected = prefs.node(listNode).getBoolean(ref.getName(), false);
+        return selected ? listNode + "/" + ref.getName() : null; //$NON-NLS-1$
     }
 
     public record Policy(boolean active, boolean ascending, boolean natural, String preferenceKey)
