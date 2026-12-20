@@ -2,6 +2,8 @@
 
 Poll any background job by the jobId its owning tool returned: state, progress journal and terminal result. Parameters and examples: get_tool_guide('get_job_status').
 
+Skill: `edt-long-operations`: load it by name, or resources/read `skill://edt-long-operations/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

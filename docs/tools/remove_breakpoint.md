@@ -2,6 +2,8 @@
 
 Stop pausing execution at a BSL source breakpoint. Address it EITHER by breakpointId OR by fqn (with moduleType) together with lineNumber - every field is optional on its own, and a call carrying neither pair is rejected. Parameters and examples: get_tool_guide('remove_breakpoint').
 
+Skills: `edt-module-address`, `edt-run-and-debug`: load one by name, or resources/read `skill://<name>/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

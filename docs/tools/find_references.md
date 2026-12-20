@@ -2,6 +2,8 @@
 
 Discover where a metadata object is used throughout the configuration and BSL code. Parameters and examples: get_tool_guide('find_references').
 
+Skill: `edt-bsl-code`: load it by name, or resources/read `skill://edt-bsl-code/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

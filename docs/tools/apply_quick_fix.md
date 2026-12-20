@@ -2,6 +2,8 @@
 
 Apply an EDT quick fix to a validation problem. Parameters and examples: get_tool_guide('apply_quick_fix').
 
+Skill: `edt-module-address`: load it by name, or resources/read `skill://edt-module-address/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

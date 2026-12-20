@@ -2,6 +2,8 @@
 
 Find valid BSL completion suggestions at a source-code position. Parameters and examples: get_tool_guide('get_content_assist').
 
+Skill: `edt-module-address`: load it by name, or resources/read `skill://edt-module-address/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

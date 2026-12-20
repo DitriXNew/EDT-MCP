@@ -2,6 +2,8 @@
 
 Clone a set of metadata objects into another project with EDT's native copy, optionally swapping a name prefix. Call without confirm to preview the plan, then repeat the same arguments with confirm=true and expectedHash. Every token starting with fromPrefix is rewritten in module text, strings and model strings; links between the objects follow. Full parameters and examples: call get_tool_guide('clone_metadata_set').
 
+Skill: `edt-metadata-changes`: load it by name, or resources/read `skill://edt-metadata-changes/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

@@ -2,6 +2,8 @@
 
 Retrieve detailed instructions for an MCP tool. mode=summary lists sections; section=<heading|#anchor>; query=<text>.
 
+Skill: `edt-work-through-tools`: load it by name, or resources/read `skill://edt-work-through-tools/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

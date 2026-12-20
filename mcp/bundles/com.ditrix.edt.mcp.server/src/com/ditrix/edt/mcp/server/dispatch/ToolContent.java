@@ -12,6 +12,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolCallResult;
 import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
+import com.ditrix.edt.mcp.server.skills.SkillCatalogue;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -186,7 +187,8 @@ final class ToolContent
 
     /**
      * The one-line pointer appended to a failing tool's error text, directing the
-     * caller to the full parameter list and examples via {@code get_tool_guide}.
+     * caller to the full parameter list and examples via {@code get_tool_guide}, then
+     * to the skills that cover the tool ({@link SkillCatalogue#errorPointer}).
      *
      * @param toolName the failing tool's name
      * @return the hint text (leading space so it reads as a continuation)
@@ -194,7 +196,7 @@ final class ToolContent
     static String guideHint(String toolName)
     {
         return " For full parameters and examples, call get_tool_guide(\"" //$NON-NLS-1$
-            + toolName + "\")."; //$NON-NLS-1$
+            + toolName + "\")." + SkillCatalogue.bundled().errorPointer(toolName); //$NON-NLS-1$
     }
 
     /**

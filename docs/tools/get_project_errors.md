@@ -2,6 +2,8 @@
 
 Find detailed validation errors and warnings in an EDT project. Parameters and examples: get_tool_guide('get_project_errors').
 
+Skill: `edt-work-through-tools`: load it by name, or resources/read `skill://edt-work-through-tools/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |

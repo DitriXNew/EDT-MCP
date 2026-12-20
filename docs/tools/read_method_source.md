@@ -2,6 +2,8 @@
 
 Inspect the source of one or more BSL procedures or functions. Parameters and examples: get_tool_guide('read_method_source').
 
+Skills: `edt-bsl-code`, `edt-module-address`: load one by name, or resources/read `skill://<name>/SKILL.md`.
+
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
