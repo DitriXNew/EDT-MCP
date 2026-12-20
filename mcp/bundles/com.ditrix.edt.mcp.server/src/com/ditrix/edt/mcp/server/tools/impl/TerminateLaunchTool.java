@@ -629,14 +629,20 @@ public class TerminateLaunchTool implements IMcpTool
                 }
             }
             TerminationResult result = terminator.terminate(launch, Math.max(1L, waitMs));
-            if (waitMs < timeoutMs && R_TIMEOUT.equals(result.code))
-            {
-                result.note = (result.note == null ? "" : result.note + " ") //$NON-NLS-1$ //$NON-NLS-2$
-                    + "Its wait was cut short by the call's total bound."; //$NON-NLS-1$
-            }
+            noteCutShortWait(result, waitMs, timeoutMs);
             results.add(result);
         }
         return results;
+    }
+
+    /** Says so in the note of a launch that timed out on a wait the total bound had shortened. */
+    private static void noteCutShortWait(TerminationResult result, long waitMs, long timeoutMs)
+    {
+        if (waitMs < timeoutMs && R_TIMEOUT.equals(result.code))
+        {
+            result.note = (result.note == null ? "" : result.note + " ") //$NON-NLS-1$ //$NON-NLS-2$
+                + "Its wait was cut short by the call's total bound."; //$NON-NLS-1$
+        }
     }
 
     /** A live launch the total bound left no time for: nothing was sent to it. */

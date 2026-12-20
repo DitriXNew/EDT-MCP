@@ -426,8 +426,7 @@ public class StandaloneServerTool implements IMcpTool
         }
         Integer state = StandaloneServerStateRecovery.serverState(server);
         Boolean liveLaunch = StandaloneServerStateRecovery.hasLiveLaunch(server);
-        boolean alreadyStopped = state != null && state.intValue() == WST_STOPPED
-            && !Boolean.TRUE.equals(liveLaunch);
+        boolean alreadyStopped = isStoppedWithoutLaunch(state, liveLaunch);
         Snapshot snapshot = alreadyStopped ? Snapshot.EMPTY : Snapshot.read(server, application, env);
 
         if (!request.confirm)
@@ -436,32 +435,13 @@ public class StandaloneServerTool implements IMcpTool
         }
         if (alreadyStopped)
         {
-            if (restart)
-            {
-                return start(request, manager, project, application, env, null);
-            }
-            // Under the recovery guard: a start that already claims the server is refused, and a
-            // server somebody started meanwhile is not stopped without a fresh preview and consent.
-            Recovery held = StandaloneServerStateRecovery.stopGuarded(project, application,
-                applicationId, manager, StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS,
-                StopPolicy.HOLD_ONLY);
-            if (!held.recovered())
-            {
-                return stopFailure(request, project, application, server, held);
-            }
-            return alreadyStoppedResult(request, project, application, server, env);
+            return confirmAlreadyStopped(request, manager, project, application, env, server, applicationId);
         }
 
-        ConsentPreview consentPreview = new ConsentPreview(
-            restart ? "Restart standalone server" : "Stop standalone server", //$NON-NLS-1$ //$NON-NLS-2$
-            application.getName() + " - " + snapshot.whatEnds(), //$NON-NLS-1$
-            snapshot.sessionCount(), snapshot.sessionNames());
-        ConsentDecision decision = env.consent(consentPreview);
-        if (decision != ConsentDecision.ALLOW)
+        String refused = stopConsentRefusal(request, application, env, snapshot, applicationId);
+        if (refused != null)
         {
-            return ToolResult.error(DestructiveConsentGate.consentDeniedMessage(decision, NAME))
-                .put(McpKeys.ACTION, request.action).put(McpKeys.PROJECT, request.projectName)
-                .put(McpKeys.APPLICATION_ID, applicationId).toJson();
+            return refused;
         }
 
         // Read again right before the stop: consent can take a person's time.
@@ -483,13 +463,7 @@ public class StandaloneServerTool implements IMcpTool
             return restart ? start(request, manager, project, application, env, null)
                 : alreadyStoppedResult(request, project, application, server, env);
         }
-        Boolean processAlive = null;
-        if (process != null)
-        {
-            boolean exited = StandaloneServerSupport.awaitProcessExit(process.alive(),
-                processExitTimeoutMs, StandaloneServerSupport.PROCESS_EXIT_POLL_MS);
-            processAlive = Boolean.valueOf(!exited);
-        }
+        Boolean processAlive = awaitExitOrNull(process);
         if (Boolean.TRUE.equals(processAlive))
         {
             return lingeringProcess(request, project, application, server, env, process.pid());
@@ -502,16 +476,85 @@ public class StandaloneServerTool implements IMcpTool
             }
             return start(request, manager, project, application, env, snapshot);
         }
+        return stoppedResult(request, project, application, server, env, snapshot, process);
+    }
+
+    /** Whether EDT reports the server STOPPED and no launch of it is alive. */
+    private static boolean isStoppedWithoutLaunch(Integer state, Boolean liveLaunch)
+    {
+        return state != null && state.intValue() == WST_STOPPED
+            && !Boolean.TRUE.equals(liveLaunch);
+    }
+
+    /** A confirmed stop or restart of a server that was already stopped at the preview read. */
+    private static String confirmAlreadyStopped(Request request, IApplicationManager manager, IProject project,
+        IApplication application, Environment env, Object server, String applicationId)
+    {
+        if (ACTION_RESTART.equals(request.action))
+        {
+            return start(request, manager, project, application, env, null);
+        }
+        // Under the recovery guard: a start that already claims the server is refused, and a
+        // server somebody started meanwhile is not stopped without a fresh preview and consent.
+        Recovery held = StandaloneServerStateRecovery.stopGuarded(project, application,
+            applicationId, manager, StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS,
+            StopPolicy.HOLD_ONLY);
+        if (!held.recovered())
+        {
+            return stopFailure(request, project, application, server, held);
+        }
+        return alreadyStoppedResult(request, project, application, server, env);
+    }
+
+    /** Asks consent for the stop or restart; the refusal answer, or null when it was allowed. */
+    private static String stopConsentRefusal(Request request, IApplication application, Environment env,
+        Snapshot snapshot, String applicationId)
+    {
+        boolean restart = ACTION_RESTART.equals(request.action);
+        ConsentPreview consentPreview = new ConsentPreview(
+            restart ? "Restart standalone server" : "Stop standalone server", //$NON-NLS-1$ //$NON-NLS-2$
+            application.getName() + " - " + snapshot.whatEnds(), //$NON-NLS-1$
+            snapshot.sessionCount(), snapshot.sessionNames());
+        ConsentDecision decision = env.consent(consentPreview);
+        if (decision != ConsentDecision.ALLOW)
+        {
+            return ToolResult.error(DestructiveConsentGate.consentDeniedMessage(decision, NAME))
+                .put(McpKeys.ACTION, request.action).put(McpKeys.PROJECT, request.projectName)
+                .put(McpKeys.APPLICATION_ID, applicationId).toJson();
+        }
+        return null;
+    }
+
+    /** Waits for the stopped process to exit: whether it is still alive, or null when no process was read. */
+    private static Boolean awaitExitOrNull(LiveProcess process)
+    {
+        Boolean processAlive = null;
+        if (process != null)
+        {
+            boolean exited = StandaloneServerSupport.awaitProcessExit(process.alive(),
+                processExitTimeoutMs, StandaloneServerSupport.PROCESS_EXIT_POLL_MS);
+            processAlive = Boolean.valueOf(!exited);
+        }
+        return processAlive;
+    }
+
+    /**
+     * The answer of a completed stop. Reached only when the process (if one was read) has exited,
+     * so a non-null {@code process} is a verified exit and a null one an unverified exit.
+     */
+    private static String stoppedResult(Request request, IProject project, IApplication application,
+        Object server, Environment env, Snapshot snapshot, LiveProcess process)
+    {
         ToolResult result = base(ToolResult.success(), ACTION_STOP, request, application, server)
             .put(KEY_MUTATION_COMMITTED, true);
         snapshot.putInto(result);
         describeServer(result, project, application, server, env, false);
-        if (processAlive != null)
+        if (process != null)
         {
             result.put(KEY_PROCESS_ALIVE, false).put(KEY_PID, process.pid());
         }
         return result.put(McpKeys.MESSAGE, "The standalone server is stopped" //$NON-NLS-1$
-                + (processAlive == null ? ". Its process id could not be read, so its exit was not " //$NON-NLS-1$
+                + (process == null ? ". Its process id could not be read, so its exit was not " //$NON-NLS-1$
                     + "verified separately. " : " and its ibsrv process has exited. ") //$NON-NLS-1$ //$NON-NLS-2$
             + (Boolean.TRUE.equals(env.fileInfobase(application))
                 ? "EDT's hold on the file infobase is released; other processes using it were not " //$NON-NLS-1$
@@ -650,32 +693,7 @@ public class StandaloneServerTool implements IMcpTool
         {
         case STARTED:
         case ALREADY_RUNNING:
-        {
-            boolean already = outcome.kind() == StandaloneServerStateRecovery.StartKind.ALREADY_RUNNING;
-            ToolResult result = base(ToolResult.success(), request.action, request, application, server);
-            if (already)
-            {
-                result.put(KEY_ALREADY_RUNNING, true);
-            }
-            else
-            {
-                result.put(KEY_MUTATION_COMMITTED, true);
-            }
-            if (outcome.portsReassigned())
-            {
-                result.put(KEY_PORTS_REASSIGNED, true);
-            }
-            if (stopped != null)
-            {
-                stopped.putInto(result);
-            }
-            describeServer(result, project, application, server, env, true);
-            return result.put(McpKeys.MESSAGE, startedOpening(already, restart)
-                + "The stop hold is released, so plugin-driven starts proceed again." //$NON-NLS-1$
-                + (outcome.portsReassigned()
-                    ? " EDT moved it to other ports (its configuration was rewritten)." : "")) //$NON-NLS-1$ //$NON-NLS-2$
-                .toJson();
-        }
+            return startedResult(request, project, application, server, env, stopped, outcome);
         case REFUSED:
         {
             ToolResult result = restart && stopped != null
@@ -695,27 +713,60 @@ public class StandaloneServerTool implements IMcpTool
             String text = (stoppedPrefix.isEmpty() ? "Starting the standalone server of '" //$NON-NLS-1$
                 + applicationId + "' failed: " : stoppedPrefix + "starting it again failed: ") //$NON-NLS-1$ //$NON-NLS-2$
                 + outcome.detail() + "."; //$NON-NLS-1$
-            ToolResult result;
-            if (!outcome.conclusive())
-            {
-                result = ToolResult.errorWithUnknownMutationOutcome(text
-                    + " The start may still be running; wait, then call " + NAME //$NON-NLS-1$
-                    + "(action='status')." //$NON-NLS-1$
-                    + (outcome.portReassignmentOutcomeUnknown()
-                        ? " It may still move the server to other ports." : "")); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            else
-            {
-                String retry = " It stays held stopped; fix the cause and call " + NAME //$NON-NLS-1$
-                    + ACTION_START_2;
-                result = stopped != null ? ToolResult.errorAfterMutation(text + retry)
-                    : ToolResult.error(text + retry);
-            }
+            ToolResult result = failedStartResult(text, outcome, stopped);
             result.put(KEY_STATE, stateOf(server));
             return heldFlag(base(result, request.action, request, application, server), project,
                 applicationId).toJson();
         }
         }
+    }
+
+    /** The answer of a start that found the server running or started it. */
+    private static String startedResult(Request request, IProject project, IApplication application,
+        Object server, Environment env, Snapshot stopped, StartOutcome outcome)
+    {
+        boolean restart = ACTION_RESTART.equals(request.action);
+        boolean already = outcome.kind() == StandaloneServerStateRecovery.StartKind.ALREADY_RUNNING;
+        ToolResult result = base(ToolResult.success(), request.action, request, application, server);
+        if (already)
+        {
+            result.put(KEY_ALREADY_RUNNING, true);
+        }
+        else
+        {
+            result.put(KEY_MUTATION_COMMITTED, true);
+        }
+        if (outcome.portsReassigned())
+        {
+            result.put(KEY_PORTS_REASSIGNED, true);
+        }
+        if (stopped != null)
+        {
+            stopped.putInto(result);
+        }
+        describeServer(result, project, application, server, env, true);
+        return result.put(McpKeys.MESSAGE, startedOpening(already, restart)
+            + "The stop hold is released, so plugin-driven starts proceed again." //$NON-NLS-1$
+            + (outcome.portsReassigned()
+                ? " EDT moved it to other ports (its configuration was rewritten)." : "")) //$NON-NLS-1$ //$NON-NLS-2$
+            .toJson();
+    }
+
+    /** The error of a failed start: unknown outcome while it may still run, else held stopped. */
+    private static ToolResult failedStartResult(String text, StartOutcome outcome, Snapshot stopped)
+    {
+        if (!outcome.conclusive())
+        {
+            return ToolResult.errorWithUnknownMutationOutcome(text
+                + " The start may still be running; wait, then call " + NAME //$NON-NLS-1$
+                + "(action='status')." //$NON-NLS-1$
+                + (outcome.portReassignmentOutcomeUnknown()
+                    ? " It may still move the server to other ports." : "")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        String retry = " It stays held stopped; fix the cause and call " + NAME //$NON-NLS-1$
+            + ACTION_START_2;
+        return stopped != null ? ToolResult.errorAfterMutation(text + retry)
+            : ToolResult.error(text + retry);
     }
 
     // ==================== shared rendering ====================

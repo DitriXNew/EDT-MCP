@@ -164,34 +164,8 @@ public class SemanticSearchTool implements IMcpTool
         out.append("\n\n").append(MarkdownUtils.tableHeader("Source", "Project", "Location", "Lines", "Title / locator", "Text"));
         for (var hit : result.hits()) {
             var location = hit.location();
-            String title;
-            if (hit instanceof MethodHit method) {
-                title = method.signature() + (method.deprecated() ? " [deprecated]" : "")
-                    + "; methodName=" + method.methodName() + "; declaration=" + method.declarationOrdinal()
-                    + "; hash=" + method.contentHash() + "; read with "
-                    + (method.duplicateName() ? "read_module_source startLine/endLine" : "read_method_source")
-                    + " by the module's fqn and moduleType";
-            } else if (hit instanceof DocumentationHit doc) {
-                title = String.join(" > ", doc.headings());
-            } else {
-                var test = (TestHit) hit;
-                title = "scenario: " + test.feature() + " > " + test.scenario() + " tags=" + test.tags()
-                    + "; steps are not indexed: read the file at these lines";
-            }
-            Float similarity = null;
-            String match = null;
-            if (hit instanceof DocumentationHit doc) {
-                similarity = doc.similarity();
-                match = doc.match();
-            } else if (hit instanceof TestHit test) {
-                similarity = test.similarity();
-                match = test.match();
-            }
-            String separator = similarity == null ? "" : "; "; //$NON-NLS-1$ //$NON-NLS-2$
-            String score = similarity == null ? "" : "KNN score: " + similarity; //$NON-NLS-1$ //$NON-NLS-2$
-            String evidence = match == null ? "" : match + separator; //$NON-NLS-1$
-            String text = match == null && similarity == null ? hit.text()
-                : evidence + score + "\n" + hit.text(); //$NON-NLS-1$
+            String title = hitTitle(hit);
+            String text = hitText(hit);
             out.append(MarkdownUtils.tableRow(hit.source().name(), location.projectName(), locationOf(hit, scrubber),
                 location.startLine() + "-" + location.endLine(), title, text));
         }
@@ -210,5 +184,42 @@ public class SemanticSearchTool implements IMcpTool
             return ModuleAddressAnswer.ofSourcePath(path).label();
         }
         return scrubber.apply(path);
+    }
+
+    /** The title/locator cell of one hit: the method locator, the doc headings or the test scenario. */
+    private static String hitTitle(Hit hit)
+    {
+        if (hit instanceof MethodHit method) {
+            return method.signature() + (method.deprecated() ? " [deprecated]" : "")
+                + "; methodName=" + method.methodName() + "; declaration=" + method.declarationOrdinal()
+                + "; hash=" + method.contentHash() + "; read with "
+                + (method.duplicateName() ? "read_module_source startLine/endLine" : "read_method_source")
+                + " by the module's fqn and moduleType";
+        }
+        if (hit instanceof DocumentationHit doc) {
+            return String.join(" > ", doc.headings());
+        }
+        var test = (TestHit) hit;
+        return "scenario: " + test.feature() + " > " + test.scenario() + " tags=" + test.tags()
+            + "; steps are not indexed: read the file at these lines";
+    }
+
+    /** The text cell of one hit, led by its match evidence and KNN score when it has them. */
+    private static String hitText(Hit hit)
+    {
+        Float similarity = null;
+        String match = null;
+        if (hit instanceof DocumentationHit doc) {
+            similarity = doc.similarity();
+            match = doc.match();
+        } else if (hit instanceof TestHit test) {
+            similarity = test.similarity();
+            match = test.match();
+        }
+        String separator = similarity == null ? "" : "; "; //$NON-NLS-1$ //$NON-NLS-2$
+        String score = similarity == null ? "" : "KNN score: " + similarity; //$NON-NLS-1$ //$NON-NLS-2$
+        String evidence = match == null ? "" : match + separator; //$NON-NLS-1$
+        return match == null && similarity == null ? hit.text()
+            : evidence + score + "\n" + hit.text(); //$NON-NLS-1$
     }
 }

@@ -173,19 +173,7 @@ public class ManageTechLogTool implements IMcpTool
                 var reads = new TechLogReader.ReadSession(TechLogReader.MAX_BUDGET_MB, TechLogReader.MAX_BUDGET_SECONDS))
             {
                 created = true; writer.write('\ufeff');
-                if (kind.equals(EVENTS))
-                {
-                    writer.write("occurrenceId,ts,event,durationMs,properties\r\n");
-                    for (var event : index.events) row(writer, event.id(), event.end().toString(), event.name(),
-                        TechLogAnalysis.ms(event.durationUs()), com.ditrix.edt.mcp.server.protocol.GsonProvider.toJson(reads.read(event.pointer())));
-                }
-                else
-                {
-                    writer.write("groupId,problemId,pattern,count,totalMs,avgMs,maxMs,memoryPeakBytes\r\n");
-                    for (var group : TechLogAnalysis.ranked(index)) row(writer, group.id, group.problem, group.key,
-                        "" + group.occurrences.size(), TechLogAnalysis.ms(group.totalUs),
-                        TechLogAnalysis.ms(group.totalUs / group.occurrences.size()), TechLogAnalysis.ms(group.maxUs), "" + group.memoryPeak);
-                }
+                writeCsv(writer, reads, kind, index);
             }
         }
         catch (Exception e)
@@ -194,6 +182,33 @@ public class ManageTechLogTool implements IMcpTool
             throw e;
         }
         return "CSV exported with UTF-8 BOM to " + output + ". Rows: " + (kind.equals(EVENTS) ? index.events.size() : index.groups.size()) + ".";
+    }
+
+    /** Writes the header and the rows of the chosen export kind. */
+    private static void writeCsv(BufferedWriter writer, TechLogReader.ReadSession reads, String kind,
+        TechLogReader.Index index) throws IOException
+    {
+        if (kind.equals(EVENTS))
+        {
+            writer.write("occurrenceId,ts,event,durationMs,properties\r\n");
+            for (var event : index.events)
+            {
+                row(writer, event.id(), event.end().toString(), event.name(),
+                    TechLogAnalysis.ms(event.durationUs()),
+                    com.ditrix.edt.mcp.server.protocol.GsonProvider.toJson(reads.read(event.pointer())));
+            }
+        }
+        else
+        {
+            writer.write("groupId,problemId,pattern,count,totalMs,avgMs,maxMs,memoryPeakBytes\r\n");
+            for (var group : TechLogAnalysis.ranked(index))
+            {
+                row(writer, group.id, group.problem, group.key,
+                    "" + group.occurrences.size(), TechLogAnalysis.ms(group.totalUs),
+                    TechLogAnalysis.ms(group.totalUs / group.occurrences.size()), TechLogAnalysis.ms(group.maxUs),
+                    "" + group.memoryPeak);
+            }
+        }
     }
 
     /** What to do about an export input that was capped, ends mid-record or has rejected records. */

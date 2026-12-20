@@ -161,6 +161,13 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
         {
             throw new IllegalArgumentException("Pass expectedHash from the preview (contentHash)."); //$NON-NLS-1$
         }
+        validateObjectFqns(params);
+        return new Request(project, operation, fqns == null ? List.of() : fqns, confirm, expected, offset, limit);
+    }
+
+    /** Refuses an objectFqns argument that is present but not a nonempty array of nonblank strings. */
+    private static void validateObjectFqns(Map<String, String> params)
+    {
         if (params.containsKey(OBJECT_FQNS))
         {
             try
@@ -181,7 +188,6 @@ public class SetExtensionObjectMappingTool extends AbstractMetadataWriteTool
                         + "objectFqns for all adopted objects.", failure); //$NON-NLS-1$
             }
         }
-        return new Request(project, operation, fqns == null ? List.of() : fqns, confirm, expected, offset, limit);
     }
 
     record Request(String project, String operation, List<String> objectFqns, boolean confirm,

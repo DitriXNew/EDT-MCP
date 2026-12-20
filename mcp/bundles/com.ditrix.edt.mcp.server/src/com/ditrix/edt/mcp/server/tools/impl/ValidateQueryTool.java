@@ -135,9 +135,7 @@ public class ValidateQueryTool implements IMcpTool
         String moduleType = JsonUtils.extractStringArgument(params, McpKeys.MODULE_TYPE);
         String method = JsonUtils.extractStringArgument(params, METHOD);
         boolean dcsMode = JsonUtils.extractBooleanArgument(params, DCS_MODE, false);
-        String rawFields = params == null ? null : params.get(INCLUDE_FIELDS);
-        Boolean includeFields = rawFields == null || rawFields.isEmpty() ? null
-            : JsonUtils.extractBooleanArgument(params, INCLUDE_FIELDS, false);
+        Boolean includeFields = includeFieldsArgument(params);
 
         String err = JsonUtils.requireArguments(params, PROJECT_NAME);
         if (err != null)
@@ -145,29 +143,18 @@ public class ValidateQueryTool implements IMcpTool
             return err;
         }
         boolean hasModule = fqn != null && !fqn.isBlank();
-        if (method != null && !hasModule)
-            return ToolResult.error("method requires fqn, the object whose module declares it. Pass fqn (and moduleType "
-                + "when the object has several modules), or remove method to validate queryText.").toJson();
-        if (moduleType != null && !hasModule)
-            return ToolResult.error("moduleType requires fqn, the object that owns the module. Pass fqn, "
-                + "or remove moduleType to validate queryText.").toJson();
-        boolean hasQuery = queryText != null && !queryText.isEmpty();
-        if (queryText != null && fqn != null || hasQuery == hasModule)
-            return ToolResult.error("Pass exactly one of queryText or fqn. Use queryText for a complete query, "
-                + "or fqn (+ moduleType) for the query literals of a stored module; list_modules lists them.").toJson();
-        if (method != null && method.isBlank())
-            return ToolResult.error("method must be a non-blank procedure/function name. "
-                + "Use get_module_structure to choose a name or omit method to scan the module.").toJson();
+        String combinationError = argumentCombinationError(queryText, fqn, moduleType, method, hasModule);
+        if (combinationError != null)
+        {
+            return combinationError;
+        }
         
         // Find the project
         ProjectContext ctx = ProjectContext.of(projectName);
-        if (!ctx.exists())
+        String projectError = projectError(ctx, projectName);
+        if (projectError != null)
         {
-            return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
-        }
-        if (!ctx.isOpen())
-        {
-            return ToolResult.error("Project is closed: " + projectName).toJson(); //$NON-NLS-1$
+            return projectError;
         }
 
         IFile moduleFile = null;
@@ -189,6 +176,56 @@ public class ValidateQueryTool implements IMcpTool
             () -> call != null && call.isResponseDelivered(), cancel -> hasModule
                 ? doValidateModule(ctx.project(), module, method, dcsMode, cancel, progress, includeFields)
                 : doValidateQuery(ctx.project(), queryText, dcsMode, cancel, includeFields), progress);
+    }
+
+    /** The includeFields argument: null when absent or empty, else its boolean value. */
+    private static Boolean includeFieldsArgument(Map<String, String> params)
+    {
+        String rawFields = params == null ? null : params.get(INCLUDE_FIELDS);
+        return rawFields == null || rawFields.isEmpty() ? null
+            : JsonUtils.extractBooleanArgument(params, INCLUDE_FIELDS, false);
+    }
+
+    /** The error for a queryText/fqn/moduleType/method combination that cannot be validated, or null. */
+    private static String argumentCombinationError(String queryText, String fqn, String moduleType, String method,
+        boolean hasModule)
+    {
+        if (method != null && !hasModule)
+        {
+            return ToolResult.error("method requires fqn, the object whose module declares it. Pass fqn (and moduleType "
+                + "when the object has several modules), or remove method to validate queryText.").toJson();
+        }
+        if (moduleType != null && !hasModule)
+        {
+            return ToolResult.error("moduleType requires fqn, the object that owns the module. Pass fqn, "
+                + "or remove moduleType to validate queryText.").toJson();
+        }
+        boolean hasQuery = queryText != null && !queryText.isEmpty();
+        if (queryText != null && fqn != null || hasQuery == hasModule)
+        {
+            return ToolResult.error("Pass exactly one of queryText or fqn. Use queryText for a complete query, "
+                + "or fqn (+ moduleType) for the query literals of a stored module; list_modules lists them.").toJson();
+        }
+        if (method != null && method.isBlank())
+        {
+            return ToolResult.error("method must be a non-blank procedure/function name. "
+                + "Use get_module_structure to choose a name or omit method to scan the module.").toJson();
+        }
+        return null;
+    }
+
+    /** The error for a project that does not exist or is closed, or null. */
+    private static String projectError(ProjectContext ctx, String projectName)
+    {
+        if (!ctx.exists())
+        {
+            return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
+        }
+        if (!ctx.isOpen())
+        {
+            return ToolResult.error("Project is closed: " + projectName).toJson(); //$NON-NLS-1$
+        }
+        return null;
     }
 
     /** Waits for the whole tool, not for each literal separately. Writer preflight stays synchronous. */

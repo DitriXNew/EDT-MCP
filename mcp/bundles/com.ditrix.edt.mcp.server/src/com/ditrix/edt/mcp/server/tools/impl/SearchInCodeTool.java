@@ -237,27 +237,14 @@ public class SearchInCodeTool implements IMcpTool
             return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS,
                 params.get(KEY_WAIT_SECONDS), DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         }
-        if (includeTextTemplates && isRegex)
+        String templateOptionsError = textTemplateOptionsError(includeTextTemplates, isRegex, metadataType);
+        if (templateOptionsError != null)
         {
-            return ToolResult.error(
-                "includeTextTemplates=true requires literal search: set isRegex=false, " //$NON-NLS-1$
-                + "or set includeTextTemplates=false to search BSL with a regex.").toJson(); //$NON-NLS-1$
-        }
-        if (!includeTextTemplates && "commonTemplates".equalsIgnoreCase(metadataType)) //$NON-NLS-1$
-        {
-            return ToolResult.error("metadataType='" + metadataType //$NON-NLS-1$
-                + "' requires includeTextTemplates=true. Set includeTextTemplates=true " //$NON-NLS-1$
-                + "and isRegex=false to search saved TextDocument templates.").toJson(); //$NON-NLS-1$
+            return templateOptionsError;
         }
 
-        // Normalize output mode
-        if (outputMode == null || outputMode.isEmpty())
-        {
-            outputMode = MODE_FULL;
-        }
-        outputMode = outputMode.toLowerCase(Locale.ROOT);
-        if (!MODE_FULL.equals(outputMode) && !SearchResultFormatter.MODE_LINES.equals(outputMode)
-            && !MODE_COUNT.equals(outputMode) && !MODE_FILES.equals(outputMode))
+        outputMode = normalizeOutputMode(outputMode);
+        if (outputMode == null)
         {
             return ToolResult.error("outputMode must be 'full', 'lines', 'count', or 'files'").toJson(); //$NON-NLS-1$
         }
@@ -324,6 +311,42 @@ public class SearchInCodeTool implements IMcpTool
         int finalMaxResults = maxResults;
         return startOrInline(waitSeconds, () -> runSearch(srcFolder, search, scope, finalOutputMode, query,
             finalMaxResults, offset));
+    }
+
+    /** The error for an includeTextTemplates combination that cannot run, or null when it can. */
+    private static String textTemplateOptionsError(boolean includeTextTemplates, boolean isRegex,
+        String metadataType)
+    {
+        if (includeTextTemplates && isRegex)
+        {
+            return ToolResult.error(
+                "includeTextTemplates=true requires literal search: set isRegex=false, " //$NON-NLS-1$
+                + "or set includeTextTemplates=false to search BSL with a regex.").toJson(); //$NON-NLS-1$
+        }
+        if (!includeTextTemplates && "commonTemplates".equalsIgnoreCase(metadataType)) //$NON-NLS-1$
+        {
+            return ToolResult.error("metadataType='" + metadataType //$NON-NLS-1$
+                + "' requires includeTextTemplates=true. Set includeTextTemplates=true " //$NON-NLS-1$
+                + "and isRegex=false to search saved TextDocument templates.").toJson(); //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /** The lower-cased output mode (full when absent), or null when it is not a known mode. */
+    private static String normalizeOutputMode(String requested)
+    {
+        String outputMode = requested;
+        if (outputMode == null || outputMode.isEmpty())
+        {
+            outputMode = MODE_FULL;
+        }
+        outputMode = outputMode.toLowerCase(Locale.ROOT);
+        if (!MODE_FULL.equals(outputMode) && !SearchResultFormatter.MODE_LINES.equals(outputMode)
+            && !MODE_COUNT.equals(outputMode) && !MODE_FILES.equals(outputMode))
+        {
+            return null;
+        }
+        return outputMode;
     }
 
     /** Scans and renders; the one body shared by the inline and the background path. */

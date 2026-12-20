@@ -505,23 +505,8 @@ public class InfobaseSessionsTool implements IMcpTool
                 .put(McpKeys.MESSAGE, emptySelectionMessage(current.sessions())).toJson();
         }
 
-        List<String> targets = new ArrayList<>();
-        for (SessionInfo session : selection.sessions)
-        {
-            targets.add(displayId(session));
-        }
-        boolean designerSelected = selection.sessions.stream()
-            .anyMatch(InfobaseSessionSupport::isDesignerSession);
-        ConsentPreview preview = new ConsentPreview("Terminate infobase sessions", //$NON-NLS-1$
-            "This terminates " + (designerSelected
-                ? "the exact Designer/configurator session" //$NON-NLS-1$
-                : selection.sessions.size() + " live non-agent session(s)") + " on " //$NON-NLS-1$ //$NON-NLS-2$
-                + "application '" + application.getName() + "'" //$NON-NLS-1$ //$NON-NLS-2$
-                + (inheritedFromProject == null ? "" //$NON-NLS-1$
-                    : " of base project '" + inheritedFromProject + "' (project '" + projectName //$NON-NLS-1$ //$NON-NLS-2$
-                        + "' has no applications of its own, so this is the base infobase's session list)") //$NON-NLS-1$
-                + ".", //$NON-NLS-1$
-            selection.sessions.size(), targets);
+        ConsentPreview preview = terminatePreview(selection.sessions, application, inheritedFromProject,
+            projectName);
         DestructiveConsentGate.ConsentDecision decision =
             DestructiveConsentGate.getInstance().requireConsent(NAME, preview);
         if (decision != DestructiveConsentGate.ConsentDecision.ALLOW)
@@ -572,6 +557,29 @@ public class InfobaseSessionsTool implements IMcpTool
         ReadResult after = InfobaseSessionSupport.listSessions(application);
         return terminationReadBackResult(projectName, application.getId(), attempted, after,
             notAttempted, all);
+    }
+
+    /** Builds the consent preview naming the selected sessions and the application they run on. */
+    private static ConsentPreview terminatePreview(List<SessionInfo> sessions, IApplication application,
+        String inheritedFromProject, String projectName)
+    {
+        List<String> targets = new ArrayList<>();
+        for (SessionInfo session : sessions)
+        {
+            targets.add(displayId(session));
+        }
+        boolean designerSelected = sessions.stream()
+            .anyMatch(InfobaseSessionSupport::isDesignerSession);
+        return new ConsentPreview("Terminate infobase sessions", //$NON-NLS-1$
+            "This terminates " + (designerSelected
+                ? "the exact Designer/configurator session" //$NON-NLS-1$
+                : sessions.size() + " live non-agent session(s)") + " on " //$NON-NLS-1$ //$NON-NLS-2$
+                + "application '" + application.getName() + "'" //$NON-NLS-1$ //$NON-NLS-2$
+                + (inheritedFromProject == null ? "" //$NON-NLS-1$
+                    : " of base project '" + inheritedFromProject + "' (project '" + projectName //$NON-NLS-1$ //$NON-NLS-2$
+                        + "' has no applications of its own, so this is the base infobase's session list)") //$NON-NLS-1$
+                + ".", //$NON-NLS-1$
+            sessions.size(), targets);
     }
 
     /**

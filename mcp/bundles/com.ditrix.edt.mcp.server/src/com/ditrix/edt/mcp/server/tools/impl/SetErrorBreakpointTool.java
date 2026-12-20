@@ -119,57 +119,10 @@ public class SetErrorBreakpointTool implements IMcpTool
                 // breakpoint without a marker has no id to contribute.
                 .put("breakpointIds", change.getConfiguredIds()) //$NON-NLS-1$
                 .put("configuredCount", change.getConfiguredCount()); //$NON-NLS-1$
-            // ONE warning, assembled from every reason there is: the same markerless entry can
-            // make the filter unverified AND leave ids missing, and two put() calls on the same
-            // key would have left only the second reason visible.
-            List<String> warnings = new ArrayList<>();
-            if (change.getFilterAgreement() == BreakpointUtils.FilterAgreement.UNVERIFIED)
-            {
-                // No promise about list_breakpoints here: when the cause is a markerless entry,
-                // that listing skips it too, so pointing at it would send the caller nowhere.
-                warnings.add("the filter of at least one affected breakpoint could not be read " //$NON-NLS-1$
-                    + "back, so no filter is reported for this call; inspect it in EDT's " //$NON-NLS-1$
-                    + "Breakpoints view"); //$NON-NLS-1$
-            }
-            int unaddressable = change.getConfiguredCount() - change.getConfiguredIds().size();
-            if (unaddressable > 0)
-            {
-                warnings.add(unaddressable + " of the affected exception breakpoint(s) have no " //$NON-NLS-1$
-                    + "marker, so they are not in breakpointIds and remove_breakpoint cannot " //$NON-NLS-1$
-                    + "address them; clear those in the EDT Breakpoints view"); //$NON-NLS-1$
-            }
-            if (!warnings.isEmpty())
-            {
-                result.put("warning", String.join("; ", warnings) + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            }
+            putWarning(result, change);
             if (enabled)
             {
-                // Taken from what describe() already READ, not by reading the marker again: this
-                // runs after every breakpoint has been mutated, and a marker that went stale in
-                // between would throw here - past the reporting guard - and the generic handler
-                // would answer with none of the ids this change is holding.
-                List<Long> configured = change.getConfiguredIds();
-                // OMITTED when there is none, rather than -1: that is not a marker id, and a
-                // caller following the documented singular cleanup field would hand it to
-                // remove_breakpoint, which rejects it and removes nothing. The markerless case is
-                // already described by configuredCount and the warning.
-                if (!configured.isEmpty())
-                {
-                    result.put("breakpointId", configured.get(0)); //$NON-NLS-1$
-                }
-                // The filter is described only when every configured breakpoint carries the
-                // same one. Legacy duplicates may hold different filters, and an enable that
-                // omits exceptionMessage preserves each - so reporting the first member's
-                // state as THE state would say "errors are filtered" while another catches
-                // everything. When they disagree, breakpointIds is the honest answer.
-                if (change.getFilterAgreement() == BreakpointUtils.FilterAgreement.SAME)
-                {
-                    result.put("catchAllExceptions", change.isCatchAll()); //$NON-NLS-1$
-                    if (change.getExceptionMessage() != null)
-                    {
-                        result.put(KEY_EXCEPTION_MESSAGE, change.getExceptionMessage());
-                    }
-                }
+                putEnabledState(result, change);
             }
             else
             {
@@ -200,6 +153,65 @@ public class SetErrorBreakpointTool implements IMcpTool
             return ToolResult.error("Failed to set workspace-wide error breakpoint: " //$NON-NLS-1$
                 + endSentence(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())
                 + " Verify EDT's debug core is active, then retry.").toJson(); //$NON-NLS-1$
+        }
+    }
+
+    /** Puts ONE warning naming every reason the answer is incomplete, if there is any. */
+    private static void putWarning(ToolResult result, BreakpointUtils.ExceptionBreakpointChange change)
+    {
+        // ONE warning, assembled from every reason there is: the same markerless entry can
+        // make the filter unverified AND leave ids missing, and two put() calls on the same
+        // key would have left only the second reason visible.
+        List<String> warnings = new ArrayList<>();
+        if (change.getFilterAgreement() == BreakpointUtils.FilterAgreement.UNVERIFIED)
+        {
+            // No promise about list_breakpoints here: when the cause is a markerless entry,
+            // that listing skips it too, so pointing at it would send the caller nowhere.
+            warnings.add("the filter of at least one affected breakpoint could not be read " //$NON-NLS-1$
+                + "back, so no filter is reported for this call; inspect it in EDT's " //$NON-NLS-1$
+                + "Breakpoints view"); //$NON-NLS-1$
+        }
+        int unaddressable = change.getConfiguredCount() - change.getConfiguredIds().size();
+        if (unaddressable > 0)
+        {
+            warnings.add(unaddressable + " of the affected exception breakpoint(s) have no " //$NON-NLS-1$
+                + "marker, so they are not in breakpointIds and remove_breakpoint cannot " //$NON-NLS-1$
+                + "address them; clear those in the EDT Breakpoints view"); //$NON-NLS-1$
+        }
+        if (!warnings.isEmpty())
+        {
+            result.put("warning", String.join("; ", warnings) + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
+
+    /** Puts the singular cleanup id and, when every breakpoint agrees, the filter of an enable. */
+    private static void putEnabledState(ToolResult result, BreakpointUtils.ExceptionBreakpointChange change)
+    {
+        // Taken from what describe() already READ, not by reading the marker again: this
+        // runs after every breakpoint has been mutated, and a marker that went stale in
+        // between would throw here - past the reporting guard - and the generic handler
+        // would answer with none of the ids this change is holding.
+        List<Long> configured = change.getConfiguredIds();
+        // OMITTED when there is none, rather than -1: that is not a marker id, and a
+        // caller following the documented singular cleanup field would hand it to
+        // remove_breakpoint, which rejects it and removes nothing. The markerless case is
+        // already described by configuredCount and the warning.
+        if (!configured.isEmpty())
+        {
+            result.put("breakpointId", configured.get(0)); //$NON-NLS-1$
+        }
+        // The filter is described only when every configured breakpoint carries the
+        // same one. Legacy duplicates may hold different filters, and an enable that
+        // omits exceptionMessage preserves each - so reporting the first member's
+        // state as THE state would say "errors are filtered" while another catches
+        // everything. When they disagree, breakpointIds is the honest answer.
+        if (change.getFilterAgreement() == BreakpointUtils.FilterAgreement.SAME)
+        {
+            result.put("catchAllExceptions", change.isCatchAll()); //$NON-NLS-1$
+            if (change.getExceptionMessage() != null)
+            {
+                result.put(KEY_EXCEPTION_MESSAGE, change.getExceptionMessage());
+            }
         }
     }
 

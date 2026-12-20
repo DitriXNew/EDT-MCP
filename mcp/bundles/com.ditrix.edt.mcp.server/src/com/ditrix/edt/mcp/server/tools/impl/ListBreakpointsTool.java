@@ -86,52 +86,58 @@ public class ListBreakpointsTool implements IMcpTool
         IBreakpointManager bpManager = debugPlugin.getBreakpointManager();
         List<Map<String, Object>> out = new ArrayList<>();
 
-        for (IBreakpoint bp : bpManager.getBreakpoints()) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
+        for (IBreakpoint bp : bpManager.getBreakpoints())
         {
-            // GUARDED, because this lookup can throw: the platform recognises a breakpoint by
-            // interface, and its marker may be stale by the time the listing runs. Unguarded,
-            // one such entry threw out of the loop and the whole call failed - the caller lost
-            // every OTHER breakpoint over one it could not have named anyway.
-            IMarker m;
-            try
-            {
-                m = bp.getMarker();
-            }
-            catch (Exception unreadable) // NOSONAR: an entry this tool cannot name is skipped
-            {
-                continue;
-            }
-            if (m == null || m.getResource() == null)
-            {
-                continue;
-            }
-            if (BreakpointUtils.isExceptionBreakpoint(bp))
-            {
-                out.add(createExceptionBreakpointDto(bp, m));
-                continue;
-            }
-            // This tool advertises BSL breakpoints. Another Eclipse debug model may contribute a
-            // method, watch or custom breakpoint on a project resource; labelling one of those
-            // 'line' would hand the caller something that is not a BSL source line at all.
-            if (!BreakpointUtils.isBslLineBreakpoint(bp))
-            {
-                continue;
-            }
-            // IResource.getProject() is null for a marker on the workspace root —
-            // non-exception root markers are outside this tool's BSL breakpoint surface.
-            IProject project = m.getResource().getProject();
-            if (project == null)
-            {
-                continue;
-            }
-            if (projectFilter != null && !projectFilter.isEmpty()
-                && !projectFilter.equals(project.getName()))
-            {
-                continue;
-            }
-            out.add(createLineBreakpointDto(bp, m, project));
+            addBreakpointDto(bp, projectFilter, out);
         }
         return ToolResult.success().put("breakpoints", out).put("count", out.size()).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Adds one breakpoint's entry to {@code out} unless it is unreadable, foreign or filtered out. */
+    private static void addBreakpointDto(IBreakpoint bp, String projectFilter, List<Map<String, Object>> out)
+    {
+        // GUARDED, because this lookup can throw: the platform recognises a breakpoint by
+        // interface, and its marker may be stale by the time the listing runs. Unguarded,
+        // one such entry threw out of the loop and the whole call failed - the caller lost
+        // every OTHER breakpoint over one it could not have named anyway.
+        IMarker m;
+        try
+        {
+            m = bp.getMarker();
+        }
+        catch (Exception unreadable) // NOSONAR: an entry this tool cannot name is skipped
+        {
+            return;
+        }
+        if (m == null || m.getResource() == null)
+        {
+            return;
+        }
+        if (BreakpointUtils.isExceptionBreakpoint(bp))
+        {
+            out.add(createExceptionBreakpointDto(bp, m));
+            return;
+        }
+        // This tool advertises BSL breakpoints. Another Eclipse debug model may contribute a
+        // method, watch or custom breakpoint on a project resource; labelling one of those
+        // 'line' would hand the caller something that is not a BSL source line at all.
+        if (!BreakpointUtils.isBslLineBreakpoint(bp))
+        {
+            return;
+        }
+        // IResource.getProject() is null for a marker on the workspace root —
+        // non-exception root markers are outside this tool's BSL breakpoint surface.
+        IProject project = m.getResource().getProject();
+        if (project == null)
+        {
+            return;
+        }
+        if (projectFilter != null && !projectFilter.isEmpty()
+            && !projectFilter.equals(project.getName()))
+        {
+            return;
+        }
+        out.add(createLineBreakpointDto(bp, m, project));
     }
 
     static Map<String, Object> createLineBreakpointDto(IBreakpoint bp, IMarker marker,
