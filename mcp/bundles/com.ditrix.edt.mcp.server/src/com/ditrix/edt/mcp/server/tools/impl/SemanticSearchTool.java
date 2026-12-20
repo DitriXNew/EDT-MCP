@@ -15,7 +15,9 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.tools.semantic.SemanticToolSupport;
 
@@ -134,6 +136,7 @@ public class SemanticSearchTool implements IMcpTool
 
     private static String render(SearchResult result, int offset, int top)
     {
+        var scrubber = LocationScrubber.current();
         var out = new StringBuilder();
         if (result.coverage().message() != null && result.coverage().message().startsWith("Keyword-only (BM25): the query model is starting")) {
             out.append("Ranking: keyword-only for this call (the query model is starting); repeat the call in a few seconds\n\n");
@@ -143,7 +146,8 @@ public class SemanticSearchTool implements IMcpTool
         if (dropped >= 0) {
             int end = message.indexOf(". ", dropped);
             out.append("Ranking: dense only for this call; hybrid not applied: ")
-                .append(SemanticToolSupport.prose(message.substring(dropped + HYBRID_DROPPED.length(), end < 0 ? message.length() : end)))
+                .append(SemanticToolSupport.prose(scrubber.scrub(
+                    message.substring(dropped + HYBRID_DROPPED.length(), end < 0 ? message.length() : end))))
                 .append("\n\n");
         }
         result.coverage().sources().stream()
@@ -151,7 +155,7 @@ public class SemanticSearchTool implements IMcpTool
             .findFirst().ifPresent(source -> out.append("Scope: the requested moduleKinds/visibility include methods the index does not hold (indexed scope ")
                 .append(source.scope()).append("); ask the user to widen Preferences > MCP Server > Semantic search > General > Indexing > Scope, or find them with search_in_code\n\n"));
         out.append("# Semantic search\n\n");
-        out.append(SemanticToolSupport.coverage(result.coverage()));
+        out.append(SemanticToolSupport.coverage(result.coverage(), scrubber));
         out.append("\n**Found:** ").append(result.total())
             .append(" (exact-name matches plus at most top=").append(top).append(" ranked hits)");
         if (result.hits().isEmpty() && offset >= result.total() && offset > 0) {
@@ -159,7 +163,7 @@ public class SemanticSearchTool implements IMcpTool
         } else {
             out.append(Pagination.pageNotice(offset, result.hits().size(), result.total()));
         }
-        out.append("\n\n").append(MarkdownUtils.tableHeader("Source", "Project", "Path", "Lines", "Title / locator", "Text"));
+        out.append("\n\n").append(MarkdownUtils.tableHeader("Source", "Project", "Location", "Lines", "Title / locator", "Text"));
         for (var hit : result.hits()) {
             var location = hit.location();
             String title;
@@ -167,7 +171,8 @@ public class SemanticSearchTool implements IMcpTool
                 title = method.signature() + (method.deprecated() ? " [deprecated]" : "")
                     + "; methodName=" + method.methodName() + "; declaration=" + method.declarationOrdinal()
                     + "; hash=" + method.contentHash() + "; read with "
-                    + (method.duplicateName() ? "read_module_source startLine/endLine" : "read_method_source");
+                    + (method.duplicateName() ? "read_module_source startLine/endLine" : "read_method_source")
+                    + " by the module's fqn and moduleType";
             } else if (hit instanceof DocumentationHit doc) {
                 title = String.join(" > ", doc.headings());
             } else {
@@ -189,9 +194,23 @@ public class SemanticSearchTool implements IMcpTool
             String evidence = match == null ? "" : match + separator; //$NON-NLS-1$
             String text = match == null && similarity == null ? hit.text()
                 : evidence + score + "\n" + hit.text(); //$NON-NLS-1$
-            out.append(MarkdownUtils.tableRow(hit.source().name(), location.projectName(), location.path(),
+            out.append(MarkdownUtils.tableRow(hit.source().name(), location.projectName(), locationOf(hit, scrubber),
                 location.startLine() + "-" + location.endLine(), title, text));
         }
         return out.toString();
+    }
+
+    /**
+     * Where a hit is: a method by its module's {@code fqn moduleType}; a document or scenario by its file, a project
+     * folder named by the project, and no other private location shown. Index content is read as stored.
+     */
+    static String locationOf(Hit hit, LocationScrubber scrubber)
+    {
+        String path = hit.location().path();
+        if (hit instanceof MethodHit && path != null && !path.isEmpty())
+        {
+            return ModuleAddressAnswer.ofSourcePath(path).label();
+        }
+        return scrubber.scrub(path);
     }
 }

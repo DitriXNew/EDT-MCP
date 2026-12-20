@@ -88,6 +88,24 @@ public final class SemanticToolSupport
 
     public static String coverage(SemanticSearchService.Coverage coverage)
     {
+        return coverage(coverage, com.ditrix.edt.mcp.server.utils.LocationScrubber.current());
+    }
+
+    /**
+     * The coverage section. Its folder lists, missing entries and problems come from the stored index: the private
+     * locations in them (a project folder, the workspace, the home) are replaced by name when rendered, so an index
+     * built before needs no new pass.
+     */
+    public static String coverage(SemanticSearchService.Coverage coverage,
+        com.ditrix.edt.mcp.server.utils.LocationScrubber scrubber)
+    {
+        // Raw values first, before Markdown escaping alters their spelling; then the rendered rest.
+        return scrubber.scrub(coverageText(coverage, scrubber::scrub));
+    }
+
+    private static String coverageText(SemanticSearchService.Coverage coverage,
+        java.util.function.UnaryOperator<String> scrub)
+    {
         var result = new StringBuilder("## Coverage\n\n");
         boolean enabled = indexingToolsEnabled();
         String index = indexLine(coverage, System.currentTimeMillis(), java.time.ZoneId.systemDefault(), enabled);
@@ -105,7 +123,7 @@ public final class SemanticToolSupport
             result.append("For documentation and tests, write queries in the document's own language.\n\n");
         }
         if (coverage.message() != null) {
-            result.append(prose(guidance(coverage.message(), enabled))).append("\n\n");
+            result.append(prose(guidance(scrub.apply(coverage.message()), enabled))).append("\n\n");
         }
         if (coverage.readiness() == SemanticSearchService.Readiness.notIndexed) {
             result.append(enabled ? "Start indexing with `semantic_index action=start` or the indicator.\n\n"
@@ -119,8 +137,8 @@ public final class SemanticToolSupport
         }
         result.append(MarkdownUtils.tableHeader("Source", "Scope", "Indexed", "Pending", "Skipped", "Detail"));
         for (var source : coverage.sources()) {
-            result.append(MarkdownUtils.tableRow(source.source().name(), source.scope(), Long.toString(source.indexed()),
-                Long.toString(source.pending()), Long.toString(source.skipped()), guidance(source.detail(), enabled)));
+            result.append(MarkdownUtils.tableRow(source.source().name(), scrub.apply(source.scope()), Long.toString(source.indexed()),
+                Long.toString(source.pending()), Long.toString(source.skipped()), guidance(scrub.apply(source.detail()), enabled)));
         }
         return result.toString();
     }
