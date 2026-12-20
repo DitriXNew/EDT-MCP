@@ -34,8 +34,8 @@ An optional first argument overrides the URL. Keep guided workflows off for this
 The runner uses conformance 0.2.0 for `--spec-version 2026-07-28`. The legacy CI package
 0.1.16 predates that wire format.
 
-CI runs the two jobs in parallel on separate fresh EDT workspaces using the
-same plugin artifact. The modern job installs the lockfile in
+CI runs the two suites one after the other against the same EDT, and the second
+runs even when the first failed. The modern step installs the lockfile in
 `.github/conformance-modern` and passes `--locked` after the URL. Its baseline
 is `baseline-2026-07-28.yml`. The composite `server-stateless` pin covers
 missing diagnostic tools. The script also runs
@@ -51,8 +51,8 @@ One real bug was found and fixed during the first run: `ping` returned
 
 ## CI
 `.github/workflows/conformance.yml` runs this on **stock GitHub-hosted runners**
-(`ubuntu-24.04`). The `build` job builds the plugin once. The `conformance` and
-`modern` jobs each run against **EDT 2026.2**. The [`setup-edt`](../../.github/actions/setup-edt/action.yml)
+(`ubuntu-24.04`). The `build` job builds the plugin once. The `conformance` job
+runs both suites against one **EDT 2026.2**; the 2026-07-28 suite runs even when the earlier one failed. The [`setup-edt`](../../.github/actions/setup-edt/action.yml)
 composite action materializes Eclipse + 1C:EDT of that version (from the public p2
 via `p2 director`) + the built plugin and boots EDT headless under Xvfb, so the
 conformance client can hit the local `:8765`. Protocol-only conformance needs no
