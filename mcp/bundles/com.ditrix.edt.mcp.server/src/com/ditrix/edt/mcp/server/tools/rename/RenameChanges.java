@@ -23,6 +23,7 @@ import com._1c.g5.v8.dt.refactoring.core.RefactoringStatus;
 import com._1c.g5.v8.dt.refactoring.core.ltk.BmObjectTextContentChange;
 import com._1c.g5.v8.dt.refactoring.core.ltk.BmObjectTextContentCompositeChange;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.ChangePoint;
+import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.ChangePointState;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.ChangePointIdentity;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.CodeLocation;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.ExactMatchInfo;
@@ -95,8 +96,8 @@ final class RenameChanges
                 // from here, so promising a skip would be promising something we cannot deliver.
                 allChanges.add(new ChangePoint(
                     indexCounter[0]++, "rename", "rename", //$NON-NLS-1$
-                    item.getName(), false, item.isChecked(),
-                    null, CodeLocation.of(null, null), ChangePointIdentity.forPlainItem(item)));
+                    item.getName(), new ChangePointState(false, item.isChecked(), null),
+                    CodeLocation.of(null, null), ChangePointIdentity.forPlainItem(item)));
             }
         }
     }
@@ -242,8 +243,7 @@ final class RenameChanges
         // pointing disableIndices at a different change point than the caller saw. (issue #388)
         ctx.result().add(new ChangePoint(
             leafIndex, MetadataRenameService.BSL_REF, RenameTextOccurrences.changeKind(change),
-            change.getName(), ctx.optional(), change.isEnabled(),
-            Boolean.valueOf(ctx.nativeItemChecked()), CodeLocation.of(scan.fqn, scan.project),
+            change.getName(), ctx.stateOf(change), CodeLocation.of(scan.fqn, scan.project),
             scan.signatureIdentity));
     }
 }

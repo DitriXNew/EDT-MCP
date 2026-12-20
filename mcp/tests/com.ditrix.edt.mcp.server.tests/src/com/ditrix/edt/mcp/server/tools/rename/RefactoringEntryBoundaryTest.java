@@ -58,7 +58,7 @@ public class RefactoringEntryBoundaryTest
             });
             String result = new MdClassRename(new MetadataRenameService(false, ignored -> null)).prepareMdClassRename(fixture.project(),
                 "CommonModule.EnglishName", "Renamed", fixture.config.getCommonModules().get(0),
-                false, null, null, 0, null, service, BmModelResolver.resolve(fixture.project()));
+                new RenameRun(false, null, null, 0, null), service, BmModelResolver.resolve(fixture.project()));
             assertEquals(1, entries[0]);
             assertTrue(result, result.contains("Nothing was renamed; no cascade started"));
             assertTrue(result, result.contains("CommonModule.EnglishName"));
@@ -134,12 +134,11 @@ public class RefactoringEntryBoundaryTest
             Method rename = FormRename.class.getDeclaredMethod("renameFormMember",
                 org.eclipse.core.resources.IProject.class,
                 com.ditrix.edt.mcp.server.utils.MetadataScope.class, String.class, String.class,
-                boolean.class, DisableRequest.class, String.class, int.class,
-                RenameProgress.class, FormElementWriter.FormMemberRef.class);
+                RenameRun.class, FormElementWriter.FormMemberRef.class);
             String fqn = "CommonForm.BoundaryForm.Group.Before";
             String result = (String)invoke(rename, new FormRename(new MetadataRenameService(false, ignored -> null)), fixture.project(),
-                com.ditrix.edt.mcp.server.utils.MetadataScope.ofConfiguration(fixture.config), fqn, "After", false,
-                null, null, 0, null, FormMemberAddress.parse(fqn));
+                com.ditrix.edt.mcp.server.utils.MetadataScope.ofConfiguration(fixture.config), fqn, "After",
+                new RenameRun(false, null, null, 0, null), FormMemberAddress.parse(fqn));
             assertEquals(1, entries[0]);
             assertTrue(result, result.contains(fqn));
             assertTrue(result, result.contains("Nothing was renamed"));

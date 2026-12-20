@@ -175,6 +175,30 @@ final class ProblemMarkers
     }
 
     /**
+     * The marker filters of one call: severity, checkId, the objects filter (one set for every project, or one
+     * per project for an exact-address call), the {@code modulePaths} keys and the objects match mode.
+     *
+     * @param severity the severity to keep, or {@code null} for every severity
+     * @param checkId the checkId filter, or {@code null}
+     * @param objects the objects filter variants, applied to every project when {@code objectsByProject} is
+     *     {@code null}
+     * @param objectsByProject PER-PROJECT object filters, or {@code null} when {@code objects} applies to every
+     *     project (only an exact-address call sets it)
+     * @param modulePathKeys the {@code modulePaths} keys ({@link MarkerRows#modulePathKeys}); {@code null} or
+     *     empty = no module filter
+     * @param exactScope segment-boundary instead of substring matching of the objects filter
+     */
+    record ProblemFilter(MarkerSeverity severity, String checkId, Set<String> objects,
+        Map<String, Set<String>> objectsByProject, Set<String> modulePathKeys, boolean exactScope)
+    {
+        /** A {@code null} {@code modulePathKeys} is no module filter. */
+        ProblemFilter
+        {
+            modulePathKeys = modulePathKeys != null ? modulePathKeys : Collections.<String> emptySet();
+        }
+    }
+
+    /**
      * Immutable holder for the per-call collection context threaded through {@link #collectErrors}:
      * the severity / checkId / objects filters, the check repository, the result {@code limit} and
      * the two unresolved-marker out-counters. The {@code int[]} counters are shared references whose
@@ -205,32 +229,27 @@ final class ProblemMarkers
         /** Out-counter: how many problems match the filters, over every page. */
         final int[] matchCount = new int[1];
 
-        CollectContext(MarkerSeverity severityFilter, String checkId, Set<String> objects,
-            ICheckRepository checkRepository, IFixRepository fixRepository, int limit,
-            int[] unresolvedShown, int[] unresolvedFilteredOut, boolean exactScope,
-            Map<String, Set<String>> objectsByProject, Set<String> modulePathKeys)
+        CollectContext(ProblemFilter filter, ICheckRepository checkRepository, IFixRepository fixRepository,
+            int limit, int[] unresolvedShown, int[] unresolvedFilteredOut)
         {
-            this(severityFilter, checkId, objects, checkRepository, fixRepository, limit, unresolvedShown,
-                unresolvedFilteredOut, exactScope, objectsByProject, modulePathKeys, 0);
+            this(filter, checkRepository, fixRepository, limit, 0, unresolvedShown, unresolvedFilteredOut);
         }
 
-        CollectContext(MarkerSeverity severityFilter, String checkId, Set<String> objects,
-            ICheckRepository checkRepository, IFixRepository fixRepository, int limit,
-            int[] unresolvedShown, int[] unresolvedFilteredOut, boolean exactScope,
-            Map<String, Set<String>> objectsByProject, Set<String> modulePathKeys, int offset)
+        CollectContext(ProblemFilter filter, ICheckRepository checkRepository, IFixRepository fixRepository,
+            int limit, int offset, int[] unresolvedShown, int[] unresolvedFilteredOut)
         {
             this.offset = Math.max(0, offset);
-            this.modulePathKeys = modulePathKeys != null ? modulePathKeys : Collections.<String> emptySet();
-            this.severityFilter = severityFilter;
-            this.checkId = checkId;
-            this.objects = objects;
+            this.modulePathKeys = filter.modulePathKeys();
+            this.severityFilter = filter.severity();
+            this.checkId = filter.checkId();
+            this.objects = filter.objects();
             this.checkRepository = checkRepository;
             this.fixRepository = fixRepository;
             this.limit = limit;
             this.unresolvedShown = unresolvedShown;
             this.unresolvedFilteredOut = unresolvedFilteredOut;
-            this.exactScope = exactScope;
-            this.objectsByProject = objectsByProject;
+            this.exactScope = filter.exactScope();
+            this.objectsByProject = filter.objectsByProject();
         }
 
         /**
@@ -274,29 +293,18 @@ final class ProblemMarkers
     }
 
     /**
-     * Applies the severity/checkId/objects filters to a single marker and, if it passes, builds its
-     * {@link ErrorInfo}; {@code null} when filtered out. Must run inside a BM read transaction. The
-     * row building lives in {@link MarkerRows#buildIfMatches}.
+     * Applies the severity/module-path/checkId/objects filters of {@code filter} to a single marker and, if it
+     * passes, builds its {@link ErrorInfo}; {@code null} when filtered out. One marker has no project scope, so
+     * {@code filter.objectsByProject()} does not apply here. Must run inside a BM read transaction. The row
+     * building lives in {@link MarkerRows#buildIfMatches}; {@code filter.exactScope()} selects segment-boundary
+     * vs substring matching (see {@link com.ditrix.edt.mcp.server.utils.ObjectScopeFilter#excludes}).
      */
-    static ErrorInfo buildIfMatches(Marker marker, MarkerSeverity severityFilter, String checkId,
-        Set<String> objects, ICheckRepository checkRepository, IFixRepository fixRepository,
-        int[] unresolvedShown, int[] unresolvedFilteredOut)
+    static ErrorInfo buildIfMatches(Marker marker, ProblemFilter filter, ICheckRepository checkRepository,
+        IFixRepository fixRepository, int[] unresolvedShown, int[] unresolvedFilteredOut)
     {
-        return buildIfMatches(marker, severityFilter, checkId, objects, checkRepository, fixRepository,
-            unresolvedShown, unresolvedFilteredOut, false);
-    }
-
-    /**
-     * As {@link #buildIfMatches(Marker, MarkerSeverity, String, Set, ICheckRepository, IFixRepository, int[], int[])}
-     * but threading {@code exactScope} into the objects filter (segment-boundary vs substring - see
-     * {@link com.ditrix.edt.mcp.server.utils.ObjectScopeFilter#excludes}).
-     */
-    static ErrorInfo buildIfMatches(Marker marker, MarkerSeverity severityFilter, String checkId,
-        Set<String> objects, ICheckRepository checkRepository, IFixRepository fixRepository,
-        int[] unresolvedShown, int[] unresolvedFilteredOut, boolean exactScope)
-    {
-        return MarkerRows.buildIfMatches(marker, severityFilter, checkId, objects, checkRepository,
-            fixRepository, unresolvedShown, unresolvedFilteredOut, exactScope, ErrorInfo::new);
+        return MarkerRows.buildIfMatches(marker, filter.severity(), filter.checkId(), filter.objects(),
+            filter.modulePathKeys(), checkRepository, fixRepository, unresolvedShown, unresolvedFilteredOut,
+            filter.exactScope(), ErrorInfo::new);
     }
 
     /**

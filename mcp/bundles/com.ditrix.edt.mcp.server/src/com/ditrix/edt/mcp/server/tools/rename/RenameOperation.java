@@ -105,7 +105,7 @@ public final class RenameOperation
         // Resolve the workbench only INSIDE the bounded action. Preview settling, the hand-off and
         // the unchanged EDT pipeline all belong to the registry worker, never the HTTP caller.
         RenameWork rename = (progress, monitor) -> new MetadataRenameService(excludeText).rename(projectName,
-            objectFqn, newName, confirm, disableRequest, expectedHash, maxResults, progress, monitor);
+            objectFqn, newName, new RenameRun(confirm, disableRequest, expectedHash, maxResults, progress), monitor);
         // #1106: the confirm's rename is dispatched to the UI thread and may wait there while a restart begins, so
         // the cheap UI-thread lifecycle re-check runs inside that body, right before the rename.
         AtomicBoolean registeredAtLateCheck = new AtomicBoolean();

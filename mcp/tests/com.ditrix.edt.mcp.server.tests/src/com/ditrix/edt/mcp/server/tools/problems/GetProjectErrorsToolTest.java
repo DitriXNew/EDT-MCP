@@ -243,8 +243,8 @@ public class GetProjectErrorsToolTest
         int[] shown = {0};
         int[] filteredOut = {0};
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            singleton("catalog.foo"), null, null, shown, filteredOut); //$NON-NLS-1$
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            singleton("catalog.foo")), null, null, shown, filteredOut); //$NON-NLS-1$
 
         assertNull(error);
         assertEquals(0, shown[0]);
@@ -260,8 +260,8 @@ public class GetProjectErrorsToolTest
         int[] shown = {0};
         int[] filteredOut = {0};
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            Collections.emptySet(), null, null, shown, filteredOut);
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            Collections.emptySet()), null, null, shown, filteredOut);
 
         assertNotNull(error);
         assertEquals("<unresolved: Proj>", error.objectPresentation); //$NON-NLS-1$
@@ -280,8 +280,8 @@ public class GetProjectErrorsToolTest
         int[] shown = {0};
         int[] filteredOut = {0};
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            Collections.emptySet(), null, null, shown, filteredOut);
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            Collections.emptySet()), null, null, shown, filteredOut);
 
         assertNotNull(error);
         assertEquals("Catalog.Foo", error.objectPresentation); //$NON-NLS-1$
@@ -298,8 +298,8 @@ public class GetProjectErrorsToolTest
         int[] shown = {0};
         int[] filteredOut = {0};
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            singleton("catalog.foo"), null, null, shown, filteredOut); //$NON-NLS-1$
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            singleton("catalog.foo")), null, null, shown, filteredOut); //$NON-NLS-1$
 
         assertNull(error);
         assertEquals(0, shown[0]);
@@ -321,8 +321,8 @@ public class GetProjectErrorsToolTest
         int[] shown = {0};
         int[] filteredOut = {0};
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            Collections.emptySet(), checkRepository, fixRepository, shown, filteredOut);
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            Collections.emptySet()), checkRepository, fixRepository, shown, filteredOut);
 
         assertNotNull(error);
         assertTrue(error.hasQuickFix);
@@ -341,8 +341,8 @@ public class GetProjectErrorsToolTest
         int[] shown = {0};
         int[] filteredOut = {0};
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            Collections.emptySet(), checkRepository, fixRepository, shown, filteredOut);
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            Collections.emptySet()), checkRepository, fixRepository, shown, filteredOut);
 
         assertNotNull(error);
         assertFalse(error.hasQuickFix);
@@ -359,8 +359,8 @@ public class GetProjectErrorsToolTest
         int[] shown = {0};
         int[] filteredOut = {0};
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            Collections.emptySet(), checkRepository, null, shown, filteredOut);
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            Collections.emptySet()), checkRepository, null, shown, filteredOut);
 
         assertNotNull(error);
         assertFalse(error.hasQuickFix);
@@ -376,8 +376,8 @@ public class GetProjectErrorsToolTest
         int[] shown = {0};
         int[] filteredOut = {0};
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            Collections.emptySet(), null, fixRepository, shown, filteredOut);
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            Collections.emptySet()), null, fixRepository, shown, filteredOut);
 
         assertNotNull(error);
         assertFalse(error.hasQuickFix);
@@ -399,8 +399,8 @@ public class GetProjectErrorsToolTest
         int[] shown = {0};
         int[] filteredOut = {0};
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            Collections.emptySet(), checkRepository, fixRepository, shown, filteredOut);
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            Collections.emptySet()), checkRepository, fixRepository, shown, filteredOut);
 
         assertNotNull(error);
         assertFalse(error.hasQuickFix);
@@ -416,8 +416,8 @@ public class GetProjectErrorsToolTest
         int[] shown = {0};
         int[] filteredOut = {0};
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, MarkerSeverity.MAJOR, null,
-            Collections.emptySet(), null, null, shown, filteredOut);
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(MarkerSeverity.MAJOR, null,
+            Collections.emptySet()), null, null, shown, filteredOut);
 
         assertNull(error);
         assertEquals(0, shown[0]);
@@ -430,8 +430,8 @@ public class GetProjectErrorsToolTest
         Marker marker = marker(MarkerSeverity.MINOR, "SU23", "msg", "Proj"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         when(marker.getObjectPresentation()).thenReturn("Catalog.Foo"); //$NON-NLS-1$
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            singleton("catalog.foo"), null, null, new int[]{0}, new int[]{0}); //$NON-NLS-1$
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            singleton("catalog.foo")), null, null, new int[]{0}, new int[]{0}); //$NON-NLS-1$
 
         assertNotNull(error);
     }
@@ -442,8 +442,8 @@ public class GetProjectErrorsToolTest
         Marker marker = marker(MarkerSeverity.MINOR, "SU23", "msg", "Proj"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         when(marker.getObjectPresentation()).thenReturn("Catalog.Foo"); //$NON-NLS-1$
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            singleton("catalog.bar"), null, null, new int[]{0}, new int[]{0}); //$NON-NLS-1$
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            singleton("catalog.bar")), null, null, new int[]{0}, new int[]{0}); //$NON-NLS-1$
 
         assertNull(error);
     }
@@ -454,8 +454,8 @@ public class GetProjectErrorsToolTest
         Marker marker = marker(MarkerSeverity.MINOR, "SU23", "msg", "Proj"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         when(marker.getObjectPresentation()).thenReturn("Catalog.Foo"); //$NON-NLS-1$
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, "su2",
-            Collections.emptySet(), null, null, new int[]{0}, new int[]{0}); //$NON-NLS-1$
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, "su2",
+            Collections.emptySet()), null, null, new int[]{0}, new int[]{0}); //$NON-NLS-1$
 
         assertNotNull(error);
     }
@@ -476,8 +476,8 @@ public class GetProjectErrorsToolTest
         ICheckRepository repo = mock(ICheckRepository.class);
         when(repo.getUidForShortUid(eq("SU23"), any(IProject.class))).thenReturn(uid); //$NON-NLS-1$
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, "temp",
-            Collections.emptySet(), repo, null, new int[]{0}, new int[]{0}); //$NON-NLS-1$
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, "temp",
+            Collections.emptySet()), repo, null, new int[]{0}, new int[]{0}); //$NON-NLS-1$
 
         assertNotNull(error);
         assertEquals("SU23", error.checkCode); //$NON-NLS-1$
@@ -492,8 +492,8 @@ public class GetProjectErrorsToolTest
         int[] filteredOut = {0};
 
         // checkId does not match -> null before the presentation is read; no counter touched.
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, "zzz",
-            Collections.emptySet(), null, null, shown, filteredOut); //$NON-NLS-1$
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, "zzz",
+            Collections.emptySet()), null, null, shown, filteredOut); //$NON-NLS-1$
 
         assertNull(error);
         assertEquals(0, shown[0]);
@@ -642,8 +642,8 @@ public class GetProjectErrorsToolTest
         when(marker.getExtraInfo()).thenReturn(extraInfo(
             "platform:/resource/Proj/src/CommonModules/MyModule/Module.bsl#/0", "13")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            Collections.emptySet(), null, null, new int[]{0}, new int[]{0});
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            Collections.emptySet()), null, null, new int[]{0}, new int[]{0});
 
         assertNotNull(error);
         assertEquals("CommonModules/MyModule/Module.bsl", error.modulePath); //$NON-NLS-1$
@@ -658,8 +658,8 @@ public class GetProjectErrorsToolTest
         when(marker.getObjectPresentation()).thenReturn("Catalog.Products"); //$NON-NLS-1$
         // getExtraInfo() is left unstubbed -> returns null -> no locator.
 
-        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, null, null,
-            Collections.emptySet(), null, null, new int[]{0}, new int[]{0});
+        ErrorInfo error = ProblemMarkers.buildIfMatches(marker, looseFilter(null, null,
+            Collections.emptySet()), null, null, new int[]{0}, new int[]{0});
 
         assertNotNull(error);
         assertNull(error.modulePath);
@@ -958,14 +958,21 @@ public class GetProjectErrorsToolTest
     private static final String MODULE_A = "CommonModules/A/Module.bsl"; //$NON-NLS-1$
     private static final String MODULE_B = "CommonModules/B/Module.bsl"; //$NON-NLS-1$
 
+    /** The filter of a loose {@code objects} call: substring matching, no per-project scope, no module filter. */
+    private static ProblemMarkers.ProblemFilter looseFilter(MarkerSeverity severity, String checkId, Set<String> objects)
+    {
+        return new ProblemMarkers.ProblemFilter(severity, checkId, objects, null, null, false);
+    }
+
     /** Runs the real collector (no BM model: the best-effort branch) over one project's markers. */
     private static List<ErrorInfo> collect(int limit, List<String> modulePaths, Marker... markers)
     {
         Map<IProject, List<Marker>> byProject = new LinkedHashMap<>();
         byProject.put(project("P"), Arrays.asList(markers)); //$NON-NLS-1$
-        ProblemMarkers.CollectContext context = new ProblemMarkers.CollectContext(null, null,
-            Collections.<String> emptySet(), null, null, limit, new int[1], new int[1], false, null,
-            com.ditrix.edt.mcp.server.utils.MarkerRows.modulePathKeys(modulePaths));
+        ProblemMarkers.CollectContext context = new ProblemMarkers.CollectContext(
+            new ProblemMarkers.ProblemFilter(null, null, Collections.<String> emptySet(), null,
+                com.ditrix.edt.mcp.server.utils.MarkerRows.modulePathKeys(modulePaths), false),
+            null, null, limit, new int[1], new int[1]);
         return ProblemMarkers.collectErrors(byProject, null, context);
     }
 
@@ -1243,8 +1250,9 @@ public class GetProjectErrorsToolTest
         AddressLookup.AddressResolution resolution = new AddressLookup.AddressResolution();
         resolution.resolved.add("CommonModule.Probe");
         List<ErrorInfo> rows = Arrays.asList(row, new ErrorInfo());
-        String detailed = AddressProblemReport.assembleAddressReport(rows, "P", null,
-            resolution.resolved, 2, true, resolution, new int[] {1}, new int[] {1});
+        String detailed = AddressProblemReport.assembleAddressReport(rows,
+            new AddressProblemReport.AddressRequest("P", null, resolution.resolved), 2, true, resolution,
+            new int[] {1}, new int[] {1});
         assertTrue(detailed.contains("| Offset | Length |"));
         assertTrue(detailed, detailed.contains("| CommonModule.Probe | CommonModule.Probe | Module | 3 | 27 | 0 |"));
         assertFalse(detailed, detailed.contains("CommonModules/Probe"));
@@ -1256,7 +1264,8 @@ public class GetProjectErrorsToolTest
         assertTrue(detailed.contains("1 marker(s) were excluded from the object filter"));
         assertTrue(detailed.contains("|  |  |  |  |  |  |  | `` |  | false |"));
         String concise = AddressProblemReport.assembleAddressReport(Collections.singletonList(row),
-            "P", null, resolution.resolved, 100, false, resolution, new int[] {0}, new int[] {0});
+            new AddressProblemReport.AddressRequest("P", null, resolution.resolved), 100, false, resolution,
+            new int[] {0}, new int[] {0});
         assertTrue(concise.contains("| Description | Location | fqn | moduleType | Line | Check code | Fix registered |"));
         assertFalse(concise.contains("Offset"));
         assertFalse(concise.contains("Length"));
@@ -2773,8 +2782,8 @@ public class GetProjectErrorsToolTest
         r.incompleteFor.put("Catalog.Products", singleton("Archived")); //$NON-NLS-1$ //$NON-NLS-2$
 
         String report = AddressProblemReport.assembleAddressReport(
-            Collections.<ErrorInfo> emptyList(), "P", null, //$NON-NLS-1$
-            Arrays.asList("Catalog.Products", "Catalog.Typo"), 100, false, r, //$NON-NLS-1$ //$NON-NLS-2$
+            Collections.<ErrorInfo> emptyList(), new AddressProblemReport.AddressRequest("P", null, //$NON-NLS-1$
+                Arrays.asList("Catalog.Products", "Catalog.Typo")), 100, false, r, //$NON-NLS-1$ //$NON-NLS-2$
             new int[] {0}, new int[] {0});
 
         assertTrue("the missing address must be named", report.contains("objectsNotFound")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2788,8 +2797,8 @@ public class GetProjectErrorsToolTest
             new AddressLookup.AddressResolution();
         complete.resolved.add("Catalog.Products"); //$NON-NLS-1$
         String clean = AddressProblemReport.assembleAddressReport(
-            Collections.<ErrorInfo> emptyList(), "P", null, //$NON-NLS-1$
-            Collections.singletonList("Catalog.Products"), 100, false, complete, //$NON-NLS-1$
+            Collections.<ErrorInfo> emptyList(), new AddressProblemReport.AddressRequest("P", null, //$NON-NLS-1$
+                Collections.singletonList("Catalog.Products")), 100, false, complete, //$NON-NLS-1$
             new int[] {0}, new int[] {0});
         assertFalse(clean.contains("Partial answer for")); //$NON-NLS-1$
     }
@@ -2805,7 +2814,8 @@ public class GetProjectErrorsToolTest
         resolution.unsupported.add(unsupportedEntry(unsupported, "why")); //$NON-NLS-1$
 
         String report = AddressProblemReport.assembleAddressReport(
-            Collections.<ErrorInfo> emptyList(), "P", null, Arrays.asList(missing, unsupported), //$NON-NLS-1$
+            Collections.<ErrorInfo> emptyList(),
+            new AddressProblemReport.AddressRequest("P", null, Arrays.asList(missing, unsupported)), //$NON-NLS-1$
             100, false, resolution, new int[] {0}, new int[] {0});
 
         assertEquals("the refusal must be propagated as the resolution error", //$NON-NLS-1$
@@ -2833,8 +2843,8 @@ public class GetProjectErrorsToolTest
             unsupportedEntry(unsupported, "call validate_xdto_package instead")); //$NON-NLS-1$
 
         String report = AddressProblemReport.assembleAddressReport(
-            Collections.<ErrorInfo> emptyList(), "P", null, //$NON-NLS-1$
-            Collections.singletonList(unsupported), 100, false, resolution,
+            Collections.<ErrorInfo> emptyList(), new AddressProblemReport.AddressRequest("P", null, //$NON-NLS-1$
+                Collections.singletonList(unsupported)), 100, false, resolution,
             new int[] {0}, new int[] {0});
 
         assertTrue("the response must be a ToolResult refusal", //$NON-NLS-1$
