@@ -2585,6 +2585,34 @@ def read_disk(relpath):
         return f.read()
 
 
+class ModuleFile(str):
+    """A module a test names twice, both stated by the test: the src-relative path its disk checks read (the string
+    itself) and the {fqn, moduleType} pair its tool calls take. Nothing derives one from the other - the server owns
+    the path grammar."""
+
+    def __new__(cls, path, fqn, module_type):
+        value = super().__new__(cls, path)
+        value.fqn = fqn
+        value.module_type = module_type
+        return value
+
+
+def module_file(path, fqn, module_type):
+    """A ModuleFile: ``path`` for the disk, ``fqn`` + ``module_type`` for the call (``module_type`` None omits it)."""
+    return ModuleFile(path, fqn, module_type)
+
+
+def module_address(module, copy_source=False):
+    """The tool-call address of a ModuleFile: {"fqn", "moduleType"}, or write_module_source's copy-source keys
+    (fromFqn, fromModuleType) with copy_source=True. A bare path string is refused: the test states the pair."""
+    assert isinstance(module, ModuleFile), "state the module's fqn and moduleType with module_file(): %r" % (module,)
+    keys = ("fromFqn", "fromModuleType") if copy_source else ("fqn", "moduleType")
+    address = {keys[0]: module.fqn}
+    if module.module_type is not None:
+        address[keys[1]] = module.module_type
+    return address
+
+
 def metadata_collection_state(project_name, fqn):
     """Read one actual model EList and its optional V8 code style autosort policy."""
     result = call("sort_metadata", {"projectName": project_name, "fqn": fqn, "mode": "list"})
@@ -4232,31 +4260,47 @@ def project_error_rows(fqn, project=PROJECT, include_modules=False, loose=False)
     loose=True sends `objects` (a case-insensitive substring of the reported location) instead of the
     exact `objectFqns`: the project's root has no addressable FQN for the exact filter.
 
-    BSL-module rows (a non-empty Module path cell) are left out unless asked for: they are keyed
-    by module URI and are outside the write tools' per-object slice."""
+    BSL-module rows (a module in the fqn / moduleType cells) are left out unless asked for: they are
+    keyed by module URI and are outside the write tools' per-object slice."""
     r = call("get_project_errors", {"projectName": project, "objects" if loose else "objectFqns": [fqn],
                                     "limit": 1000})
     assert_ok(r, "get_project_errors %s=[%s]" % ("objects" if loose else "objectFqns", fqn))
     structured = r.structured if isinstance(r.structured, dict) else {}
     report = structured.get("report") if isinstance(structured.get("report"), str) else (r.text or "")
     rows = []
-    header_seen = False
-    for line in report.splitlines():
+    for row in problem_table_rows(report):
+        if is_module_problem_row(row) and not include_modules:
+            continue
+        rows.append((row["Check code"].strip("`"), row["Description"], row["Location"]))
+    return rows
+
+
+def problem_table_rows(report):
+    """The rows of a get_project_errors problem table as {header: cell} dicts, read by header name."""
+    rows = []
+    headers = None
+    for line in (report or "").splitlines():
         cells = split_markdown_row(line)
         if not cells:
             continue
-        if not header_seen:
-            header_seen = cells[0] == "Description"
+        if headers is None:
+            if cells[0] == "Description":
+                headers = cells
             continue
         if set("".join(cells)) <= set("-: "):
             continue  # the separator row
-        if len(cells) < 5:
+        if len(cells) != len(headers):
             continue
-        message, location, module_path, check = cells[0], cells[1], cells[2], cells[4]
-        if module_path and not include_modules:
-            continue
-        rows.append((check.strip("`"), message, location))
+        rows.append(dict(zip(headers, cells)))
     return rows
+
+
+def is_module_problem_row(row):
+    """Whether a problem row is in a BSL module: a module pair, or a base form's module outside metadata."""
+    module_type = row.get("moduleType", "")
+    if module_type == "outsideMetadata":
+        return row.get("fqn", "").endswith(".bsl")
+    return bool(module_type)
 
 
 def poll_project_error_check(fqn, check_id, timeout=60, project=PROJECT):

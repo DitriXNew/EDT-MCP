@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemFields;
 import com.ditrix.edt.mcp.server.tools.problems.ProjectProblems;
 import com.ditrix.edt.mcp.server.tools.problems.AddressProblemReport;
+import com.ditrix.edt.mcp.server.tools.problems.ProblemModules;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -23,7 +24,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.utils.MarkerRows;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 
@@ -59,7 +60,7 @@ public class GetProjectErrorsTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        JsonSchemaBuilder schema = JsonSchemaBuilder.object()
             .stringProperty("projectName", "Filter by EDT project name; omit to scan all projects (optional)") //$NON-NLS-1$ //$NON-NLS-2$
             .enumProperty("severity", "Filter by one exact severity (optional); NONE is the level of a marker " //$NON-NLS-1$ //$NON-NLS-2$
                 + "EDT stores without a severity, not 'all levels' - omit severity for every level", //$NON-NLS-1$
@@ -72,15 +73,12 @@ public class GetProjectErrorsTool implements IMcpTool
                     + "(Catalog.Products.Attribute.Weight) widens the scan to its OWNING object - " //$NON-NLS-1$
                     + "EDT indexes the marker there - so the result can carry problems from " //$NON-NLS-1$
                     + "elsewhere in that object. Returns objectsNotFound / objectsUnsupported." ) //$NON-NLS-1$
-            .stringArrayProperty(ProblemFields.PARAM_MODULE_PATHS,
-                "Exact module paths as shown in the Module path column, e.g. 'CommonModules/X/Module.bsl'; " //$NON-NLS-1$
-                    + "AND-ed with the other filters.") //$NON-NLS-1$
             .integerProperty(McpKeys.LIMIT, "Max problems per page; default 100, max 1000 (optional)") //$NON-NLS-1$
             .integerProperty(ProblemFields.PARAM_OFFSET, "Skip this many matching problems - the next page; default 0 (optional)") //$NON-NLS-1$
             .enumProperty("responseFormat", //$NON-NLS-1$
                 "Output verbosity (optional): concise (default) = leaner table; detailed = adds stored Offset/Length and 'Has docs'", //$NON-NLS-1$
-                "concise", "detailed") //$NON-NLS-1$ //$NON-NLS-2$
-            .build();
+                "concise", "detailed"); //$NON-NLS-1$ //$NON-NLS-2$
+        return ModuleAddressSchema.addModuleList(schema, false).build();
     }
 
     /**
@@ -150,14 +148,6 @@ public class GetProjectErrorsTool implements IMcpTool
                 + String.join(", ", ProblemFields.SEVERITY_VALUES)).toJson(); //$NON-NLS-1$
         }
 
-        // A non-blank modulePaths entry that normalises to nothing would silently widen the scope.
-        String unusablePaths = MarkerRows.unusableModulePathsError(
-            JsonArrayArguments.extractArrayArgument(params, ProblemFields.PARAM_MODULE_PATHS));
-        if (unusablePaths != null)
-        {
-            return ToolResult.error(unusablePaths).toJson();
-        }
-
         // Refuse only the transient BUILDING state (buildingErrorOrNull skips a
         // null/empty name itself); a missing/closed project falls through to the
         // value-naming "Project not found: <name>" in getProjectErrors instead of a
@@ -166,6 +156,12 @@ public class GetProjectErrorsTool implements IMcpTool
         if (building != null)
         {
             return ToolResult.error(building).toJson();
+        }
+        // The modules are resolved in the project's model: an unknown owner or kind is refused, not ignored.
+        ProblemModules.Outcome modules = ProblemModules.read(params, projectName);
+        if (modules.errorJson() != null)
+        {
+            return modules.errorJson();
         }
 
         // Both object filters accept a JSON array (["Catalog.Products"]) or a comma-separated
@@ -193,29 +189,12 @@ public class GetProjectErrorsTool implements IMcpTool
         limit = Pagination.clampLimit(limit, 1000);
         int offset = Math.max(0, JsonUtils.extractIntArgument(params, ProblemFields.PARAM_OFFSET, 0));
 
-        List<String> modulePaths = modulePathsOf(params);
-
         if (!objectFqns.isEmpty())
         {
             return AddressProblemReport.getProjectErrorsByAddress(projectName, severity, checkId, objectFqns, limit,
-                detailed, modulePaths, offset);
+                detailed, modules.modules(), offset);
         }
-        return ProjectProblems.getProjectErrors(projectName, severity, checkId, objects, limit, detailed, false, modulePaths,
-            offset);
-    }
-
-    /** The normalised, non-blank {@code modulePaths} entries of a call, in request order (never {@code null}). */
-    public static List<String> modulePathsOf(Map<String, String> params)
-    {
-        List<String> paths = new ArrayList<>();
-        for (String entry : cleanedEntries(JsonArrayArguments.extractArrayArgument(params, ProblemFields.PARAM_MODULE_PATHS)))
-        {
-            String normalized = MarkerRows.normalizeModulePath(entry);
-            if (normalized != null)
-            {
-                paths.add(normalized);
-            }
-        }
-        return paths;
+        return ProjectProblems.getProjectErrors(projectName, severity, checkId, objects, limit, detailed, false,
+            modules.modules(), offset);
     }
 }

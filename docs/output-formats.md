@@ -36,8 +36,8 @@ Errors are reported the same way regardless of a tool's normal format — see th
 
 ## Saved-module query validation
 
-`validate_query` requires `projectName` and exactly one of `queryText` or `modulePath`.
-Use `modulePath="CommonModules/MyModule/Module.bsl"` to scan saved BSL, with optional
+`validate_query` requires `projectName` and exactly one of `queryText` or a module (`fqn` + `moduleType`).
+Use `fqn="CommonModule.MyModule"` to scan saved BSL, with optional
 case-insensitive `method="BuildQuery"` to restrict the scan. It extracts standalone
 SELECT/ВЫБРАТЬ literals, decodes continuations and escaped quotes, and returns per-literal
 verdicts in `queries` with diagnostics mapped to module lines. `skipped` reports dynamic

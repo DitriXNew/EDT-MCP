@@ -19,7 +19,7 @@ modify_metadata … → validate_form_model → read findings → fix → valida
 
 - `projectName` — the EDT project. Works on a configuration, on an extension and on an
   external-objects project.
-- `formFqn` — `Type.Object.Form.FormName` (for example `Catalog.Goods.Form.ItemForm`) or
+- `fqn` — `Type.Object.Form.FormName` (for example `Catalog.Goods.Form.ItemForm`) or
   `CommonForm.Name`. Bilingual: `Справочник.Товары.Форма.ФормаЭлемента` resolves to the same form.
 
 ### What it checks
@@ -64,7 +64,7 @@ problems and then discards them: the form loads, and a rejected value silently b
 The model therefore cannot show them - `get_metadata_details` reports such a property at its default,
 exactly like one the file never set. A re-save (`resync_to_disk` with `objects` or `fullExport`, or
 any form edit) writes the model back and loses the value for good, so fix the file first. Their
-`path` is a file location, `<file>:<line>:<column>`.
+`path` is a location in the form content, `<fqn>.Form:<line>:<column>`.
 
 ### What it deliberately does NOT check
 
@@ -87,7 +87,7 @@ into `get_metadata_details` or `modify_metadata`.
 Three kinds of finding carry a LOCATION rather than an address, and that is inherent: a table
 addition and an additional column have no address in that vocabulary at all, and a duplicate name is
 ambiguous by definition — which is exactly what the finding reports. The source-file findings point
-into the file instead (see above).
+into the form content instead (see above).
 
 ### Not the same tool as `get_project_errors`
 

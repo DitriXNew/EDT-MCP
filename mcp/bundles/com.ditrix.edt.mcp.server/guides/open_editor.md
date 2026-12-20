@@ -10,17 +10,18 @@ to the `code` toolset. Enabling a toolset does not grant UI navigation permissio
 
 ### Select a target
 
-Pass `projectName` and exactly one of:
+Pass `projectName` and `fqn`:
 
-- `fqn`: metadata object/member, e.g. `Catalog.Products`, `Catalog.Products.Attribute.Price`,
+- `fqn` alone opens the object's own editor: a metadata object/member, e.g. `Catalog.Products`, `Catalog.Products.Attribute.Price`,
   `Catalog.Products.Form.Item`, or `CommonForm.Main`. EDT chooses its native editor and
   handles selection of a member inside its owner. Only type/kind tokens are bilingual;
   names are programmatic identifiers, not synonyms. Managed forms are supported; ordinary
   forms are refused. Use `get_metadata_objects` / `get_metadata_details` to discover names.
-- `modulePath`: a BSL path relative to `src/`, e.g. `CommonModules/Utilities/Module.bsl`.
-  Absolute paths are accepted only for BSL files belonging to the named project.
-  Use `list_modules` to discover paths. Optionally pass either `line` (positive, 1-based)
-  or `methodName` (procedure/function name, case-insensitive). Without either, select line 1.
+- `fqn` with `moduleType`, `line` or `methodName` opens the owner's BSL module instead,
+  e.g. `CommonModule.Utilities`, or `Catalog.Products` + `moduleType: "ManagerModule"`
+  (omit `moduleType` when the owner has one module). Use `list_modules` to discover modules.
+  Optionally pass either `line` (positive, 1-based) or `methodName` (procedure/function name,
+  case-insensitive). Without either, select line 1.
   Method lookup uses the shared BSL text parser and selects the declaration line.
 
 Examples:
@@ -28,8 +29,8 @@ Examples:
 ```json
 {"projectName":"TestConfiguration","fqn":"Catalog.Catalog"}
 {"projectName":"TestConfiguration","fqn":"CommonForm.Form"}
-{"projectName":"TestConfiguration","modulePath":"CommonModules/OK/Module.bsl","line":1}
-{"projectName":"TestConfiguration","modulePath":"CommonModules/Calc/Module.bsl","methodName":"Add"}
+{"projectName":"TestConfiguration","fqn":"CommonModule.OK","line":1}
+{"projectName":"TestConfiguration","fqn":"CommonModule.Calc","methodName":"Add"}
 ```
 
 ### Availability and timeouts

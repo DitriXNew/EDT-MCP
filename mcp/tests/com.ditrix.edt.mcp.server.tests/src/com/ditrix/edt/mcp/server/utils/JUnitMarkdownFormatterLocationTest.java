@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -32,19 +33,19 @@ public class JUnitMarkdownFormatterLocationTest
 
         FrameLocation loc = JUnitMarkdownFormatter.firstUserFrameLocation(trace);
 
-        assertEquals("CommonModules/tests_SampleTests/Module.bsl", loc.modulePath);
+        assertEquals("CommonModule.tests_SampleTests Module", loc.address.describe());
         assertEquals(51, loc.line);
         assertEquals("tests", loc.extension);
     }
 
-    /** Russian platform tokens (ОбщийМодуль/Модуль) still resolve; the file name stays English. */
+    /** Russian platform tokens (ОбщийМодуль/Модуль) still resolve; the address is canonical English. */
     @Test
     public void testRussianPlatformTokens()
     {
         FrameLocation loc = JUnitMarkdownFormatter.firstUserFrameLocation(
             "{tests ОбщийМодуль.tests_SampleTests.Модуль(51)}:ЮТест.ОжидаетЧто(2 + 2).Равно(5);");
 
-        assertEquals("CommonModules/tests_SampleTests/Module.bsl", loc.modulePath);
+        assertEquals("CommonModule.tests_SampleTests Module", loc.address.describe());
         assertEquals(51, loc.line);
         assertEquals("tests", loc.extension);
     }
@@ -56,7 +57,7 @@ public class JUnitMarkdownFormatterLocationTest
         FrameLocation loc = JUnitMarkdownFormatter.firstUserFrameLocation(
             "{CommonModule.Calc.Module(10)}:Возврат а - б;");
 
-        assertEquals("CommonModules/Calc/Module.bsl", loc.modulePath);
+        assertEquals("CommonModule.Calc Module", loc.address.describe());
         assertEquals(10, loc.line);
         assertNull(loc.extension);
     }
@@ -71,16 +72,27 @@ public class JUnitMarkdownFormatterLocationTest
 
         FrameLocation loc = JUnitMarkdownFormatter.firstUserFrameLocation(trace);
 
-        assertEquals("CommonModules/tests_SampleTests/Module.bsl", loc.modulePath);
+        assertEquals("CommonModule.tests_SampleTests Module", loc.address.describe());
         assertEquals(60, loc.line);
     }
 
-    /** No common-module frame at all → no fabricated CommonModules path. */
+    /** No common-module frame at all → no fabricated address. */
     @Test
     public void testOnlyNonCommonModuleFrameReturnsNull()
     {
         assertNull(JUnitMarkdownFormatter.firstUserFrameLocation(
             "{Catalog.Products.ManagerModule(3)}:ВызватьИсключение;"));
+    }
+
+    /** A Cyrillic module Name keeps its spelling; a name no object can carry is no location. */
+    @Test
+    public void testCyrillicNameAndAnUnaddressableName()
+    {
+        FrameLocation loc = JUnitMarkdownFormatter.firstUserFrameLocation(
+            "{ОбщийМодуль.ТестыРасчета.Модуль(7)}:ЮТест.ОжидаетЧто(1).Равно(2);");
+        assertEquals("CommonModule.ТестыРасчета", loc.address.fqn());
+        assertEquals(BslModuleAddress.Kind.MODULE, loc.address.kind());
+        assertNull(JUnitMarkdownFormatter.firstUserFrameLocation("{CommonModule. .Module(7)}:x;"));
     }
 
     @Test
@@ -111,8 +123,9 @@ public class JUnitMarkdownFormatterLocationTest
 
         String md = JUnitMarkdownFormatter.format(results);
 
-        assertTrue("report must surface the failing source location",
-            md.contains("**Location:** CommonModules/tests_SampleTests/Module.bsl:51"));
+        assertTrue("report must surface the failing source location as the set_breakpoint pair: " + md,
+            md.contains("**Location:** fqn `CommonModule.tests_SampleTests`, moduleType `Module`, line 51"));
+        assertFalse("never a module path: " + md, md.contains("CommonModules/") || md.contains(".bsl"));
         assertTrue("location should note the owning extension",
             md.contains("(extension: tests)"));
     }

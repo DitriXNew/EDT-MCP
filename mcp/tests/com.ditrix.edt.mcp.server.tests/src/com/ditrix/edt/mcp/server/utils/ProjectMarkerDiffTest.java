@@ -274,8 +274,10 @@ public class ProjectMarkerDiffTest
         assertEquals(1, onOld.newMarkerCount());
         assertEquals("fresh", onOld.newMarkers.get(0).message); //$NON-NLS-1$
         assertEquals(NEW_MODULE, onOld.newMarkers.get(0).modulePath);
-        assertTrue(ProjectMarkerDiff.markdown(onOld).contains(NEW_MODULE));
-        assertFalse(ProjectMarkerDiff.markdown(onOld).contains(OLD_MODULE));
+        // The row names the module by its pair after the rename, never the old one, never a path.
+        assertTrue(ProjectMarkerDiff.markdown(onOld).contains("| CommonModule.ErrorMoved Module |")); //$NON-NLS-1$
+        assertFalse(ProjectMarkerDiff.markdown(onOld).contains("CommonModule.Error Module")); //$NON-NLS-1$
+        assertFalse(ProjectMarkerDiff.markdown(onOld).contains(NEW_MODULE));
 
         Report onNew = run(new Scripted(), before,
             Arrays.asList(bsl(OLD_MODULE, "u", "m"), bsl(NEW_MODULE, "u3", "fresh"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -664,15 +666,18 @@ public class ProjectMarkerDiffTest
     public void testMarkdownEscapesCellsAndCapsRows()
     {
         List<Entry> after = new ArrayList<>();
-        after.add(bsl("A/Module.bsl", "u0", "a|b\nc")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        after.add(bsl("CommonModules/A/Module.bsl", "u0", "a|b\nc")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         for (int i = 1; i < 25; i++)
         {
-            after.add(bsl("A/Module.bsl", "u" + i, "m" + i)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            after.add(bsl("CommonModules/A/Module.bsl", "u" + i, "m" + i)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         Report report = run(new Scripted(), Collections.<Entry> emptyList(), after);
         String md = ProjectMarkerDiff.markdown(report);
         assertTrue(md.contains("**New markers (25)** - showing 20")); //$NON-NLS-1$
         assertTrue(md.contains("| Severity | Check | Location | Line | Message |")); //$NON-NLS-1$
+        // A module is named by its pair, never by its path.
+        assertTrue(md, md.contains("| CommonModule.A Module |")); //$NON-NLS-1$
+        assertFalse(md, md.contains("CommonModules/A")); //$NON-NLS-1$
         assertTrue(md.contains("a\\|b")); //$NON-NLS-1$
         assertFalse(md.contains("a|b\n")); //$NON-NLS-1$
         assertTrue(md.contains("parallel edits")); //$NON-NLS-1$

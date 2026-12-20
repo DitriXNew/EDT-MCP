@@ -34,12 +34,16 @@ import com.ditrix.edt.mcp.server.tools.impl.DeleteInfobaseTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.ExportConfigurationToFileTool;
 import com.ditrix.edt.mcp.server.tools.impl.ExportConfigurationToXmlTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetMarkersTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetMethodCallHierarchyTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetProblemSummaryTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetProjectErrorsTool;
 import com.ditrix.edt.mcp.server.tools.launch.LaunchTool;
 import com.ditrix.edt.mcp.server.tools.impl.ModifyMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.RenameMetadataObjectTool;
 import com.ditrix.edt.mcp.server.tools.impl.ResyncToDiskTool;
+import com.ditrix.edt.mcp.server.tools.impl.SearchInCodeTool;
+import com.ditrix.edt.mcp.server.tools.impl.SearchInDcsTool;
 import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
@@ -340,10 +344,14 @@ public class SchemaExecuteParamParityTest
         Map.entry(ExportConfigurationToFileTool.class, List.of("fileexport/FileExport")),
         Map.entry(ExportConfigurationToXmlTool.class, List.of("exportxml/XmlExport")),
         Map.entry(GetMethodCallHierarchyTool.class, List.of("hierarchy/CallHierarchyService", "hierarchy/HierarchyRequest")),
-        Map.entry(GetProjectErrorsTool.class, List.of("problems/ProblemFields")),
+        Map.entry(GetMarkersTool.class, List.of("problems/ProblemFields")),
+        Map.entry(GetProblemSummaryTool.class, List.of("problems/ProblemModules")),
+        Map.entry(GetProjectErrorsTool.class, List.of("problems/ProblemFields", "problems/ProblemModules")),
         Map.entry(LaunchTool.class, List.of("launch/LaunchRequest")),
         Map.entry(ModifyMetadataTool.class, List.of("metadata/write/ModificationRequest")),
         Map.entry(RenameMetadataObjectTool.class, List.of("rename/RenameOperation", "rename/RenameOptions")),
+        Map.entry(SearchInCodeTool.class, List.of("search/SearchScopeArguments", "problems/ProblemFields")),
+        Map.entry(SearchInDcsTool.class, List.of("search/SearchScopeArguments", "problems/ProblemFields")),
         Map.entry(ResyncToDiskTool.class, List.of("resync/ResyncFields",
             "resync/ResyncGuards",
             "resync/ResyncRefresh",

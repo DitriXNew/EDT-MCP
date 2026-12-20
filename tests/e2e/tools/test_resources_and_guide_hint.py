@@ -101,7 +101,7 @@ def test_error_text_points_to_get_tool_guide():
     Mutation thinking: if the hint were dropped (or appended to the wrong channel),
     the get_tool_guide token would be absent from the error text and this would FAIL.
     """
-    r = call(KNOWN_TOOL, {"modulePath": "CommonModules/Error/Module.bsl"})
+    r = call(KNOWN_TOOL, {"fqn": "CommonModule.Error"})
     # It must be a tool-level error (missing required projectName).
     assert_error(r, "missing required projectName must be an error")
     # The hint lands on the human-readable text channel, naming the tool to call.

@@ -12,7 +12,7 @@
 
 2. **Read the method, not the module.** Use `read_method_source` instead of `read_module_source`. For SSL modules (6000+ lines) this saves tens of times the tokens. Use `read_module_source` only when the method depends on a `#Region`/`#Область` or on module-level variables.
 
-3. **Use the filters the tool provides.** Do not request everything intending to "filter on your end" — that is the worst token antipattern. See the table below: almost every tool has `nameFilter` / `metadataType` / `severity` / `objects` / `contains` / `checkId` / `fileMask`.
+3. **Use the filters the tool provides.** Do not request everything intending to "filter on your end" — that is the worst token antipattern. See the table below: almost every tool has `nameFilter` / `metadataType` / `severity` / `objects` / `contains` / `checkId` / `objectFqns`.
 
 4. **Do not repeat requests.** If the answer is already in the session context — do not call again. If you are worried about "forgetting" — save the result to a temporary project file (`.cache/edt-mcp/...` or similar) and read from there. This is especially relevant for large maps: `get_module_structure`, `list_modules`, `get_metadata_objects`.
 
@@ -38,7 +38,7 @@
 
 - The count parameter is called **`maxResults`** (not `limit`): default 100, max 500.
 - `outputMode`: `count` (number only), `files` (files + counts), `full` (with context, default). Use in this order.
-- `metadataType` is more precise than `fileMask`. If you only need common modules — `metadataType: commonModules`.
+- `objectFqns` / `objects` narrow to specific objects; `metadataType` to a whole type. If you only need common modules — `metadataType: commonModules`.
 - `contextLines` — default 2, max 5. No reason to raise it without need.
 - This is the **replacement for `Grep` over `.bsl` files**. Do not read a whole module for one line.
 
@@ -63,8 +63,8 @@
 ### `list_modules`
 
 - A large configuration has thousands of modules. Always filter.
-- `metadataType` (e.g. `documents`) or `objectName` (e.g. `Products`) — narrows sharply.
-- `nameFilter` — substring of the path.
+- `metadataType` (e.g. `documents`) or `fqn` (e.g. `Catalog.Products`, its forms and commands included) — narrows sharply.
+- `nameFilter` — substring of `<fqn> <moduleType>`.
 - `limit` default 200.
 
 ### `get_metadata_objects`
@@ -119,6 +119,6 @@ If the same large slices are needed many times in a session (project map, list o
 
 - [ ] Do I already know the answer from the session context or from a cache file?
 - [ ] Is there a "cheap" tool of the same class that gives 80% of the answer? (`*_summary`, `*_structure`, `outputMode: count`)
-- [ ] Have I applied every available filter (`metadataType`, `nameFilter`, `severity`, `objects`, `contains`, `fileMask`)?
+- [ ] Have I applied every available filter (`metadataType`, `nameFilter`, `severity`, `objects`, `objectFqns`, `contains`)?
 - [ ] Do I need the full object, or is a method / summary / line range enough?
 - [ ] This is the second call with the same parameters this session — why?

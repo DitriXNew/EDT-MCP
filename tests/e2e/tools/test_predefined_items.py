@@ -491,7 +491,7 @@ def test_rename_predefined_item_keeps_its_uuid_and_rewrites_bsl_references():
               "\tB = PredefinedValue(\"Catalog.%s.Anchor\");\n"
               "\tReturn A;\n"
               "EndFunction\n" % (catalog, catalog))
-    assert_ok(call("write_module_source", {"projectName": PROJECT, "objectName": module_fqn,
+    assert_ok(call("write_module_source", {"projectName": PROJECT, "fqn": module_fqn,
                                            "moduleType": "Module", "mode": "replace", "overwrite": True,
                                            "source": source}), "write the referencing BSL")
     settle_or_fail("the predefined-item rename (it needs the module indexed)")
@@ -708,7 +708,7 @@ def test_predefined_item_bsl_reference_blocks_delete_without_force():
         )
         rw = call("write_module_source", {
             "projectName": PROJECT,
-            "objectName": module_fqn,
+            "fqn": module_fqn,
             "moduleType": "Module",
             "mode": "replace",
             "overwrite": True,

@@ -8,7 +8,7 @@ by checkId + message against the module's markers read just before the write - n
 the `New markers` and `Markers` tables. The write is not blocked or rolled back by markers unless
 `rejectOnNewMarkers` asks for it (#1067, part B; the tests at the end of this file).
 
-Anti-cheat: every claim is cross-checked against a SEPARATE tool, get_project_errors modulePaths on the same
+Anti-cheat: every claim is cross-checked against a SEPARATE tool, get_project_errors modules on the same
 module - the tool's own report cannot vouch for itself, and a stub that always answered "no markers" or
 "everything is new" fails the before/after counts.
 
@@ -22,12 +22,14 @@ import re
 import time
 
 from harness import (
+    module_address,
+    module_file,
     call, assert_ok, assert_contains, assert_error, assert_no_diff, e2e_test, E2EAssertion, E2ESkip, PROJECT,
-    split_markdown_row,
-    poll_disk_path_gone, PROJECT_DIR,
+    split_markdown_row, problem_table_rows,
+    poll_disk_path_gone, PROJECT_DIR, read_disk,
 )
 
-MODULE = "CommonModules/\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435/Module.bsl"
+MODULE = module_file("CommonModules/\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435/Module.bsl", "CommonModule.\u0412\u044b\u0447\u0438\u0441\u043b\u0435\u043d\u0438\u0435", "Module")
 BAD = "\nE2eMarkersProbeXyz\n"
 
 
@@ -66,27 +68,16 @@ def _module_errors(module=MODULE, severity=None):
 
     The columns are found by their header names: the detailed format adds Offset/Length/Has docs columns, so a
     fixed column count or position would silently match nothing."""
-    args = {"projectName": PROJECT, "modulePaths": [module], "limit": 1000}
+    owner = module.fqn
+    args = {"projectName": PROJECT, "modules": [{"fqn": owner}], "limit": 1000}
     if severity is not None:
         args["severity"] = severity
     r = call("get_project_errors", args)
     assert_ok(r, "get_project_errors of the module")
     structured = r.structured if isinstance(r.structured, dict) else {}
     text = structured.get("report") if isinstance(structured.get("report"), str) else (r.text or "")
-    rows = []
-    index = None
-    for line in text.splitlines():
-        cells = split_markdown_row(line)
-        if not cells:
-            continue
-        if "Module path" in cells and "Check code" in cells and "Line" in cells:
-            index = (cells.index("Module path"), cells.index("Check code"), cells.index("Line"))
-            continue
-        if index is None or set("".join(cells)) <= set("-: ") or len(cells) <= max(index):
-            continue
-        if cells[index[0]] == module:
-            rows.append((cells[index[1]].strip("`"), cells[index[2]]))
-    return rows
+    return [(row["Check code"].strip("`"), row["Line"]) for row in problem_table_rows(text)
+            if row.get("fqn") == owner and row.get("moduleType") == "Module"]
 
 
 def _write(mode, must_finish=False, module=MODULE, **args):
@@ -98,7 +89,7 @@ def _write(mode, must_finish=False, module=MODULE, **args):
     alone; it only changes the skip text, so the test never turns into an empty pass - it either asserts the
     markers or skips with an explicit validationPending.
     """
-    r = call("write_module_source", dict({"projectName": PROJECT, "modulePath": module, "mode": mode}, **args))
+    r = call("write_module_source", dict({"projectName": PROJECT, **module_address(module), "mode": mode}, **args))
     assert_ok(r, "write_module_source %s" % mode)
     if _field(r.text, "markersIncomplete") != "false":
         reason = _field(r.text, "markersIncompleteReason")
@@ -135,7 +126,7 @@ def test_a_write_that_adds_a_marker_reports_it_as_a_new_marker():
     assert_contains(r.text, "EDT validation of the written module finished: %d markers (%d new)." % (count, new_count),
                     "the closing sentence")
     # The write was not blocked: the text is in the module.
-    read = call("read_module_source", {"projectName": PROJECT, "modulePath": MODULE})
+    read = call("read_module_source", {"projectName": PROJECT, **module_address(MODULE)})
     assert_ok(read, "read the module back")
     assert_contains(read.text, "E2eMarkersProbeXyz", "the write landed in spite of the marker")
 
@@ -182,7 +173,7 @@ def test_a_harmless_write_does_not_turn_the_modules_old_markers_into_new_ones():
         raise E2EAssertion("markerCount %s != %d markers before the write" % (_field(r.text, "markerCount"), len(before)))
 
 
-CALC = "CommonModules/Calc/Module.bsl"
+CALC = module_file("CommonModules/Calc/Module.bsl", "CommonModule.Calc", "Module")
 SECOND_ADD = "\n\u0424\u0443\u043d\u043a\u0446\u0438\u044f add(A, B)\n\t\u0412\u043e\u0437\u0432\u0440\u0430\u0442 0;\n" \
              "\u041a\u043e\u043d\u0435\u0446\u0424\u0443\u043d\u043a\u0446\u0438\u0438\n"
 
@@ -203,7 +194,7 @@ def test_a_validation_marker_that_is_not_a_syntax_error_is_reported_as_new():
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_await_markers_false_returns_without_reading_markers():
-    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append",
+    r = call("write_module_source", {"projectName": PROJECT, **module_address(MODULE), "mode": "append",
                                      "source": BAD, "awaitMarkers": False})
     assert_ok(r, "write with awaitMarkers=false")
     assert_contains(r.text, "markersSkipped: true", "the response says the markers were skipped")
@@ -228,7 +219,7 @@ _HASH = r'contentHash:\s*"?([0-9a-f]{16})"?'
 
 
 def _read(module=MODULE):
-    r = call("read_module_source", {"projectName": PROJECT, "modulePath": module})
+    r = call("read_module_source", {"projectName": PROJECT, **module_address(module)})
     assert_ok(r, "read_module_source")
     m = re.search(_HASH, r.text or "")
     if not m:
@@ -254,7 +245,7 @@ def _assert_raw_unchanged(before, module=MODULE, ctx="the module"):
 def _reject(mode, level, module=MODULE, **args):
     """A write with rejectOnNewMarkers=level. A kept write whose check could not decide because the validation was
     still pending SKIPS the test (the contract allows it on a busy stand); anything else is returned."""
-    r = call("write_module_source", dict({"projectName": PROJECT, "modulePath": module, "mode": mode,
+    r = call("write_module_source", dict({"projectName": PROJECT, **module_address(module), "mode": mode,
                                           "rejectOnNewMarkers": level}, **args))
     if not r.is_error and _field(r.text, "newMarkerCheck") == "undecided":
         reason = _field(r.text, "newMarkerCheckReason")
@@ -347,6 +338,10 @@ def _assert_rejected_and_restored(response, before_hash, before_raw, before_chec
         raise E2EAssertion("expected rejected/done: %s" % data)
     if data.get("mutationCommitted"):
         raise E2EAssertion("a proven rollback must not claim a committed mutation: %s" % data)
+    address = module_address(module)
+    if data.get("fqn") != address["fqn"] or data.get("moduleType") != address["moduleType"] \
+            or "modulePath" in data:
+        raise E2EAssertion("the rejection must name the module by fqn + moduleType, not a path: %s" % data)
     _assert_raw_unchanged(before_raw, module, "rejected write, before another MCP call")
     if data.get("contentHash") != before_hash or _read(module)[0] != before_hash:
         raise E2EAssertion("rollback did not restore the hash: %s" % data)
@@ -464,7 +459,7 @@ def _large_write(await_markers):
     if len(source.splitlines()) < 2000 or b"E2eBulk00" in _raw(CALC):
         raise E2EAssertion("large-write fixture would not prove a new 2000-line write")
     started = time.monotonic()
-    r = call("write_module_source", {"projectName": PROJECT, "modulePath": CALC, "mode": "replace",
+    r = call("write_module_source", {"projectName": PROJECT, **module_address(CALC), "mode": "replace",
                                    "overwrite": True, "source": source, "awaitMarkers": await_markers,
                                    "rejectOnNewMarkers": "none"})
     elapsed = time.monotonic() - started
@@ -475,7 +470,7 @@ def _large_write(await_markers):
     expected = source.rstrip("\n")
     if _raw(CALC).decode("utf-8-sig").replace("\r\n", "\n").rstrip("\n") != expected:
         raise E2EAssertion("large module on disk differs from supplied text")
-    read = call("read_module_source", {"projectName": PROJECT, "modulePath": CALC, "startLine": 2000})
+    read = call("read_module_source", {"projectName": PROJECT, **module_address(CALC), "startLine": 2000})
     assert_ok(read, "read back the end of the large module")
     if int(_field(read.text, "totalLines") or "0") < 2000:
         raise E2EAssertion("read_module_source does not confirm 2000+ lines")
@@ -586,25 +581,30 @@ def test_reject_on_all_keeps_a_harmless_write():
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
-def test_reject_removes_a_new_module_and_the_folder_it_created():
-    module = "CommonModules/E2E1067New/Module.bsl"
+def test_reject_removes_a_new_module():
+    """Catalog.Catalog exists without an object module: the rejected creation removes the new file again and
+    leaves the owner's folder and its .mdo as they were."""
+    module = module_file("Catalogs/Catalog/ObjectModule.bsl", "Catalog.Catalog", "ObjectModule")
     r = _reject("replace", "errors", module=module, skipSyntaxCheck=True, source=PARSE_ERROR.lstrip("\n"))
     data = _error_json(r)
     if data.get("status") != "rejected" or data.get("rollback") != "done" or data.get("newFile") is not True:
         raise E2EAssertion("expected a rejected new module:\n%s" % json.dumps(data)[:800])
     if "contentHash" in data:
         raise E2EAssertion("a removed new module has no contentHash:\n%s" % json.dumps(data)[:800])
+    if data.get("fqn") != "Catalog.Catalog" or data.get("moduleType") != "ObjectModule" or "modulePath" in data:
+        raise E2EAssertion("the rejection must name the module by fqn + moduleType:\n%s" % json.dumps(data)[:800])
     poll_disk_path_gone("src/" + module, ctx="the rejected new module")
-    poll_disk_path_gone("src/CommonModules/E2E1067New", ctx="the folder the rejected write created")
-    read = call("read_module_source", {"projectName": PROJECT, "modulePath": module})
+    read_disk("src/Catalogs/Catalog/Catalog.mdo")
+    read = call("read_module_source", {"projectName": PROJECT, "fqn": "Catalog.Catalog", "moduleType": "ObjectModule"})
     if not read.is_error:
         raise E2EAssertion("the rejected new module can still be read:\n%s" % (read.text or "")[:400])
+    assert_contains(read.text, "never written", "the read names a module whose file does not exist")
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_reject_works_for_a_method_targeted_mode_too():
     """Every mode takes the same locked write: a replaceAll that adds a marker is undone like an append."""
-    seeded = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append",
+    seeded = call("write_module_source", {"projectName": PROJECT, **module_address(MODULE), "mode": "append",
                                           "source": "\n// e2e-seed-1067\n", "awaitMarkers": False})
     assert_ok(seeded, "seed a comment")
     before_hash, _ = _read()
@@ -623,11 +623,11 @@ def test_reject_works_for_a_method_targeted_mode_too():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_reject_arguments_are_refused_before_anything_is_written():
     before_hash, _ = _read()
-    r = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append", "source": BAD,
+    r = call("write_module_source", {"projectName": PROJECT, **module_address(MODULE), "mode": "append", "source": BAD,
                                      "rejectOnNewMarkers": "errors", "awaitMarkers": False})
     err = assert_error(r, "an explicit level without awaitMarkers")
     assert_contains(err, "awaitMarkers=true", "the error names the needed setting")
-    bogus = call("write_module_source", {"projectName": PROJECT, "modulePath": MODULE, "mode": "append",
+    bogus = call("write_module_source", {"projectName": PROJECT, **module_address(MODULE), "mode": "append",
                                          "source": BAD, "rejectOnNewMarkers": "bogus"})
     err = assert_error(bogus, "an unknown level")
     assert_contains(err, "'none', 'errors', 'major', 'all'", "the error lists the values")

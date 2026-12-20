@@ -747,27 +747,6 @@ public final class AdoptedModuleState
     }
 
     /**
-     * Whether a module path names a module kind its owner's type has, read off the path alone
-     * ({@link BslModuleAddress#ofPath}), for a top object, the configuration, an object's form or command.
-     * Pure: a misspelled file name answers {@code false}.
-     *
-     * @param projectRelativePath the module path, with or without the leading {@code src/}
-     * @return whether the file name is a module of that kind of owner
-     */
-    public static boolean namesAModuleKind(String projectRelativePath)
-    {
-        // A recalculation and an external data source's table, cube or their forms answer false.
-        BslModuleAddress address = BslModuleAddress.ofPath(projectRelativePath);
-        if (address == null)
-        {
-            return false;
-        }
-        String nested = address.nestedKind();
-        return nested == null || address.ownerSegments().size() == 4
-            && ("Form".equals(nested) || "Command".equals(nested)); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    /**
      * The project-relative {@code .mdo} of a top object, named by the model's own FQN of it - the object
      * the export writes: the root's special case, then {@link MetadataPathResolver#resolveTopObjectMdoPath},
      * as DeleteMetadataTool names a registering container's file.

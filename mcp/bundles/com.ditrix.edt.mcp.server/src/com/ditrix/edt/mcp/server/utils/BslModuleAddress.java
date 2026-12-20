@@ -6,6 +6,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
@@ -146,6 +147,16 @@ public final class BslModuleAddress
             }
             return null;
         }
+    }
+
+    /** The argument names a refusal tells the caller to pass: the module's own, or a copy source's. */
+    public record Arguments(String fqn, String moduleType)
+    {
+        /** {@code fqn} + {@code moduleType}. */
+        public static final Arguments MODULE = new Arguments("fqn", "moduleType"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        /** {@code fromFqn} + {@code fromModuleType}. */
+        public static final Arguments COPY_SOURCE = new Arguments("fromFqn", "fromModuleType"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static final Map<EClass, List<Kind>> KINDS_BY_CLASS = new ConcurrentHashMap<>();
@@ -362,9 +373,23 @@ public final class BslModuleAddress
      */
     public static BslModuleAddress parse(String fqn, String moduleType)
     {
-        List<String> segments = canonicalSegments(fqn);
+        return parse(fqn, moduleType, Arguments.MODULE);
+    }
+
+    /**
+     * {@link #parse(String, String)} whose refusals name the given arguments.
+     *
+     * @param fqn the owner's FQN
+     * @param moduleType the module kind token, or {@code null} / blank
+     * @param names the argument names the refusals name
+     * @return the canonical address
+     * @throws IllegalArgumentException an actionable refusal ({@link Refusals#argument})
+     */
+    public static BslModuleAddress parse(String fqn, String moduleType, Arguments names)
+    {
+        List<String> segments = canonicalSegments(fqn, names);
         return new BslModuleAddress(segments, pickKind(String.join(".", segments), //$NON-NLS-1$
-            kindsOf(ownerClass(segments)), moduleType));
+            kindsOf(ownerClass(segments)), moduleType, names));
     }
 
     /**
@@ -380,7 +405,22 @@ public final class BslModuleAddress
      */
     public static BslModuleAddress resolve(MetadataScope scope, String fqn, String moduleType)
     {
-        List<String> segments = canonicalSegments(fqn);
+        return resolve(scope, fqn, moduleType, Arguments.MODULE);
+    }
+
+    /**
+     * {@link #resolve(MetadataScope, String, String)} whose refusals name the given arguments.
+     *
+     * @param scope the project's metadata root
+     * @param fqn the owner's FQN
+     * @param moduleType the module kind token, or {@code null} / blank
+     * @param names the argument names the refusals name
+     * @return the address with the Names as the model spells them
+     * @throws IllegalArgumentException an actionable refusal
+     */
+    public static BslModuleAddress resolve(MetadataScope scope, String fqn, String moduleType, Arguments names)
+    {
+        List<String> segments = canonicalSegments(fqn, names);
         String requested = String.join(".", segments); //$NON-NLS-1$
         if (kindsOf(ownerClass(segments)).isEmpty())
         {
@@ -411,15 +451,16 @@ public final class BslModuleAddress
             canonical = List.of(MetadataNodeResolver.addressOf(owner).split("\\.")); //$NON-NLS-1$
         }
         return new BslModuleAddress(canonical, pickKind(String.join(".", canonical), kindsOf(ownerClass), //$NON-NLS-1$
-            moduleType));
+            moduleType, names));
     }
 
     /** The canonical segments of a requested owner FQN, or a refusal naming what is wrong with it. */
-    private static List<String> canonicalSegments(String fqn)
+    private static List<String> canonicalSegments(String fqn, Arguments names)
     {
         if (fqn == null || fqn.isBlank())
         {
-            throw Refusals.argument("fqn is required: the metadata object that owns the module, " + EXAMPLES + '.'); //$NON-NLS-1$
+            throw Refusals.argument(names.fqn() + " is required: the metadata object that owns the module, " //$NON-NLS-1$
+                + EXAMPLES + '.');
         }
         String trimmed = fqn.trim();
         if (ConfigurationRoot.isAddress(trimmed))
@@ -444,7 +485,7 @@ public final class BslModuleAddress
             Kind trailing = Kind.ofToken(parts[parts.length - 1]);
             if (trailing != null && parts.length > 2)
             {
-                throw Refusals.argument(trailingKindMessage(trimmed, trailing));
+                throw Refusals.argument(trailingKindMessage(trimmed, trailing, names));
             }
             throw Refusals.argument(malformedMessage(trimmed));
         }
@@ -477,17 +518,18 @@ public final class BslModuleAddress
     }
 
     /** An FQN with a kind appended: name the owner and the kinds it really has. */
-    private static String trailingKindMessage(String fqn, Kind trailing)
+    private static String trailingKindMessage(String fqn, Kind trailing, Arguments names)
     {
         String owner = fqn.substring(0, fqn.lastIndexOf('.'));
-        List<Kind> kinds = kindsOf(ownerClass(canonicalSegments(owner)));
+        List<Kind> kinds = kindsOf(ownerClass(canonicalSegments(owner, names)));
         if (kinds.isEmpty())
         {
             return malformedMessage(fqn);
         }
-        String head = "'" + fqn + "' ends with a module kind. The kind is a separate value: pass fqn '" + owner; //$NON-NLS-1$ //$NON-NLS-2$
-        return kinds.contains(trailing) ? head + "' and moduleType '" + trailing.token() + "'." //$NON-NLS-1$ //$NON-NLS-2$
-            : head + "' and its moduleType: " + tokens(kinds) + '.'; //$NON-NLS-1$
+        String head = "'" + fqn + "' ends with a module kind. The kind is a separate value: pass " + names.fqn() //$NON-NLS-1$ //$NON-NLS-2$
+            + " '" + owner; //$NON-NLS-1$
+        return kinds.contains(trailing) ? head + "' and " + names.moduleType() + " '" + trailing.token() + "'." //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            : head + "' and its " + names.moduleType() + ": " + tokens(kinds) + '.'; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static String malformedMessage(String fqn)
@@ -503,7 +545,7 @@ public final class BslModuleAddress
     }
 
     /** The requested kind, or the owner's only one when none was named; a refusal lists the owner's kinds. */
-    private static Kind pickKind(String fqn, List<Kind> kinds, String moduleType)
+    private static Kind pickKind(String fqn, List<Kind> kinds, String moduleType, Arguments names)
     {
         if (kinds.isEmpty())
         {
@@ -516,12 +558,13 @@ public final class BslModuleAddress
                 return kinds.get(0);
             }
             throw Refusals.argument("'" + fqn + "' has several modules: " + tokens(kinds) //$NON-NLS-1$ //$NON-NLS-2$
-                + ". Pass moduleType."); //$NON-NLS-1$
+                + ". Pass " + names.moduleType() + '.'); //$NON-NLS-1$
         }
         Kind kind = Kind.ofToken(moduleType);
         if (kind == null)
         {
-            throw Refusals.argument("Unknown moduleType '" + PathSpelling.display(moduleType.trim()) + "'. '" //$NON-NLS-1$ //$NON-NLS-2$
+            throw Refusals.argument("Unknown " + names.moduleType() + " '" + PathSpelling.display(moduleType.trim()) //$NON-NLS-1$ //$NON-NLS-2$
+                + "'. '" //$NON-NLS-1$
                 + fqn + "' has: " + tokens(kinds) + '.'); //$NON-NLS-1$
         }
         if (!kinds.contains(kind))
@@ -555,30 +598,55 @@ public final class BslModuleAddress
      */
     public static BslModuleAddress ofPath(String path)
     {
-        if (path == null)
+        String[] parts = treeParts(path);
+        if (parts.length == 0)
         {
             return null;
         }
+        String file = parts[parts.length - 1];
+        Kind kind = file.endsWith(BSL_EXTENSION)
+            ? Kind.ofStem(file.substring(0, file.length() - BSL_EXTENSION.length())) : null;
+        List<String> segments = kind == null ? null : ownerOfFolder(parts, 0);
+        return segments != null && kindsOf(ownerClass(segments)).contains(kind)
+            ? new BslModuleAddress(segments, kind) : null;
+    }
+
+    /**
+     * The FQN of the metadata object a file of the tree belongs to, read off its folders by the layout {@link #ofPath}
+     * reads: {@code Configuration/<file>} names {@code Configuration}, {@code <TypeDir>/<Name>[/<Kind>s/<Name>]/<file>}
+     * names {@code Type.Name[.Kind.Name]} - a nested owner too, such as an external data source table's form.
+     *
+     * @param path the path relative to the project ({@code src/...}) or to {@code src}; either separator
+     * @return the owner FQN, or {@code null} when the folders are not that layout
+     */
+    public static String ownerFqnOfFile(String path)
+    {
+        String[] parts = treeParts(path);
+        List<String> segments = parts.length == 0 ? null : ownerOfFolder(parts, 0);
+        return segments == null ? null : String.join(".", segments); //$NON-NLS-1$
+    }
+
+    /** The segments below {@code src}: at least a folder and a file, none empty; empty otherwise. */
+    private static String[] treeParts(String path)
+    {
+        if (path == null)
+        {
+            return new String[0];
+        }
         String[] parts = path.replace('\\', '/').split("/", -1); //$NON-NLS-1$
         int start = parts.length > 0 && BslModuleUtils.SOURCE_FOLDER.equals(parts[0]) ? 1 : 0;
-        int count = parts.length - start;
-        if (count < 2)
+        if (parts.length - start < 2)
         {
-            return null;
+            return new String[0];
         }
         for (int i = start; i < parts.length; i++)
         {
             if (parts[i].isEmpty())
             {
-                return null;
+                return new String[0];
             }
         }
-        String file = parts[parts.length - 1];
-        Kind kind = file.endsWith(BSL_EXTENSION)
-            ? Kind.ofStem(file.substring(0, file.length() - BSL_EXTENSION.length())) : null;
-        List<String> segments = kind == null ? null : ownerOfFolder(parts, start);
-        return segments != null && kindsOf(ownerClass(segments)).contains(kind)
-            ? new BslModuleAddress(segments, kind) : null;
+        return Arrays.copyOfRange(parts, start, parts.length);
     }
 
     /**

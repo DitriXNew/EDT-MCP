@@ -69,6 +69,15 @@ public final class ModuleAddressAnswer
     }
 
     /**
+     * @param sourceRelativePath a path relative to the {@code src} folder, e.g. {@code CommonModules/Calc/Module.bsl}
+     * @return the answer for that file of the metadata tree
+     */
+    public static ModuleAddressAnswer ofSourcePath(String sourceRelativePath)
+    {
+        return ofPath(BslModuleUtils.SOURCE_FOLDER + '/' + sourceRelativePath);
+    }
+
+    /**
      * @param file a workspace file
      * @return the answer for its project-relative path
      */

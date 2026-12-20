@@ -106,7 +106,7 @@ public final class BslMethodTransfer
     {
         if (names == null || names.isEmpty())
         {
-            return "methodNames is required with fromModulePath and with mode=deleteMethods: " //$NON-NLS-1$
+            return "methodNames is required with fromFqn and with mode=deleteMethods: " //$NON-NLS-1$
                 + "pass the names of the methods as an array."; //$NON-NLS-1$
         }
         if (names.size() > MAX_METHOD_NAMES)
@@ -153,13 +153,13 @@ public final class BslMethodTransfer
     public static Result extract(List<String> sourceLines, List<String> names, String sourceLabel,
         String interceptionVeto)
     {
-        String unaddressable = unaddressableModule(sourceLines, "fromModulePath '" + sourceLabel + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+        String unaddressable = unaddressableModule(sourceLines, "copy source '" + sourceLabel + "'"); //$NON-NLS-1$ //$NON-NLS-2$
         if (unaddressable != null)
         {
             return Result.refused(unaddressable);
         }
         List<BslModuleUtils.MethodSpan> spans = BslModuleUtils.findMethodSpansViaText(sourceLines);
-        Lookup lookup = lookup(spans, names, "fromModulePath '" + sourceLabel + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+        Lookup lookup = lookup(spans, names, "copy source '" + sourceLabel + "'"); //$NON-NLS-1$ //$NON-NLS-2$
         if (lookup.error != null)
         {
             return Result.refused(lookup.error);
@@ -197,7 +197,7 @@ public final class BslMethodTransfer
                         + "' carries an interception annotation (" + sourceLines.get(line).trim() //$NON-NLS-1$
                         + ") that binds it to a method of the extended module, so it is copied only into the same " //$NON-NLS-1$
                         + "module of another extension of the same configuration (projectName = that extension, " //$NON-NLS-1$
-                        + "modulePath = this module, fromProjectName = this project), and here " + interceptionVeto //$NON-NLS-1$
+                        + "fqn and moduleType = this module, fromProjectName = this project), and here " + interceptionVeto //$NON-NLS-1$
                         + ". Nothing was written."); //$NON-NLS-1$
                 }
             }

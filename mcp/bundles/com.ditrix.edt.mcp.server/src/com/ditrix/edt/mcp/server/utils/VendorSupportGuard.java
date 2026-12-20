@@ -253,12 +253,18 @@ public final class VendorSupportGuard
     public static String refusalForModule(IProject project, MetadataScope scope, String projectRelativePath,
         EObject module)
     {
+        return refusalForModule(project, scope, projectRelativePath, projectRelativePath, module);
+    }
+
+    private static String refusalForModule(IProject project, MetadataScope scope, String projectRelativePath,
+        String callerAddress, EObject module)
+    {
         if (scope == null || scope.isExternalObjects())
         {
             return null;
         }
         String verb = "written"; //$NON-NLS-1$
-        return inModelRead(project, projectRelativePath, verb, () -> {
+        return inModelRead(project, callerAddress, verb, () -> {
             Configuration configuration = scope.configuration();
             String ownerFqn = moduleOwnerFqn(projectRelativePath);
             EObject owner;
@@ -282,12 +288,12 @@ public final class VendorSupportGuard
                 label = configurationLabel(configuration);
             }
             String refusal = owner == null ? null
-                : check(owner, false, label, configuration, projectRelativePath, verb, REMEDY);
+                : check(owner, false, label, configuration, callerAddress, verb, REMEDY);
             if (refusal != null || module == null)
             {
                 return refusal;
             }
-            return check(module, false, "the module", configuration, projectRelativePath, verb, REMEDY); //$NON-NLS-1$
+            return check(module, false, "the module", configuration, callerAddress, verb, REMEDY); //$NON-NLS-1$
         });
     }
 
@@ -320,7 +326,8 @@ public final class VendorSupportGuard
         }
         EObject module = file.exists() ? BslModuleModels.loadModule(file) : null;
         String path = sourceRelative ? BslModuleFiles.sourceRelativePath(file) : file.getProjectRelativePath().toString();
-        return refusalForModule(project, scope, path, module);
+        // The message names the module by its address, never by its file.
+        return refusalForModule(project, scope, path, ModuleAddressAnswer.ofFile(file).label(), module);
     }
 
     /**

@@ -102,11 +102,11 @@ public final class HostToolCapabilities
         define("stop_profiling", Capability.HEADLESS, CORE_FILE_SERVICE_PATH_PLATFORM);
         define("manage_profiling_results", Capability.HEADLESS, "Typed core/file services; consent uses the existing host gate");
         define("get_profiling_results", Capability.HEADLESS, CORE_FILE_SERVICE_PATH_PLATFORM);
-        define("read_module_source", Capability.HEADLESS_DEGRADED, "ReadModuleSourceToolTest verifies whole/range reads of English/Cyrillic paths without entering the UI footer; optional interception enrichment remains windowed");
+        define("read_module_source", Capability.HEADLESS_DEGRADED, "ReadModuleSourceToolTest verifies whole/range reads by English/Cyrillic addresses without entering the UI footer; optional interception enrichment remains windowed");
         define("open_editor", Capability.WINDOWED_ONLY, "Real headless call with navigation enabled fails in EditorNavigation.open -> BoundedUiCall.workbenchExecutorOrNull: EDT UI is unavailable");
         define("write_module_source", Capability.HEADLESS, CORE_FILE_SERVICE_PATH_PLATFORM);
         define("get_module_structure", Capability.HEADLESS, EDT_2026_2_2_REAL);
-        define("list_modules", Capability.HEADLESS, "ListModulesToolTest verifies filtered BM reads and filesystem enumeration for English/Cyrillic Names without a workbench; stdio contracts pin windowed output");
+        define("list_modules", Capability.HEADLESS, "ListModulesToolTest verifies owner resolution and filesystem enumeration for English/Cyrillic Names without a workbench; stdio contracts pin windowed output");
         define("semantic_search", Capability.HEADLESS, "Optional service uses core BM/file boundaries");
         define("semantic_index", Capability.HEADLESS, "Optional service uses core BM/file boundaries");
         define("search_in_code", Capability.HEADLESS, CORE_FILE_SERVICE_PATH_PLATFORM);

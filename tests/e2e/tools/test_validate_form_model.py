@@ -42,7 +42,7 @@ def test_arbitrary_and_typed_parameters_pass_the_type_picker_validation():
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}),
               "declare an arbitrary parameter")
     poll_diff_contains("<name>E2EValidateParameterType</name>", ctx="untyped parameter reaches disk")
-    arbitrary = call("validate_form_model", {"projectName": PROJECT, "formFqn": FORM})
+    arbitrary = call("validate_form_model", {"projectName": PROJECT, "fqn": FORM})
     assert_ok(arbitrary, "validate the arbitrary parameter")
     assert arbitrary.structured.get("valid") is True, arbitrary.structured
     assert_ok(call("modify_metadata", {
@@ -58,7 +58,7 @@ def test_arbitrary_and_typed_parameters_pass_the_type_picker_validation():
     })
     assert_ok(details, "read back the typed parameter")
     assert "String" in details.text, details.text
-    typed = call("validate_form_model", {"projectName": PROJECT, "formFqn": FORM})
+    typed = call("validate_form_model", {"projectName": PROJECT, "fqn": FORM})
     assert_ok(typed, "validate the typed parameter")
     assert typed.structured.get("valid") is True, typed.structured
 
@@ -92,7 +92,7 @@ def test_existing_form_parameter_with_array_type_is_an_error():
     })
     assert_ok(details, "confirm that EDT loaded the legacy Array type")
     assert "Array" in details.text, details.text
-    result = call("validate_form_model", {"projectName": PROJECT, "formFqn": FORM})
+    result = call("validate_form_model", {"projectName": PROJECT, "fqn": FORM})
     assert_ok(result, "audit the legacy form")
     assert result.structured.get("valid") is False, result.structured
     assert result.structured.get("errors", 0) >= 1, result.structured
@@ -111,7 +111,7 @@ def _findings(result):
 @e2e_test(tool="validate_form_model", kind="write-metadata")
 def test_an_unknown_enum_literal_in_the_source_file_is_an_error():
     """EDT loads the default in place of a literal it does not know and says nothing; the model then
-    looks valid. The source re-read reports it at its file, line and column, names the feature, the
+    looks valid. The source re-read reports it at its line and column of the form content, names the feature, the
     bad value and the allowed literals."""
     path = "src/Catalogs/Catalog/Forms/ItemForm/Form.form"
     wait_for_project_ready()
@@ -126,15 +126,17 @@ def test_an_unknown_enum_literal_in_the_source_file_is_an_error():
     assert_ok(clean_call({"projectName": PROJECT}), "reload the form from disk")
     wait_for_project_ready()
 
-    result = call("validate_form_model", {"projectName": PROJECT, "formFqn": FORM})
+    result = call("validate_form_model", {"projectName": PROJECT, "fqn": FORM})
     assert_ok(result, "audit the form whose file carries an unknown literal")
     assert result.structured.get("valid") is False, result.structured
     findings = [f for f in _findings(result) if f.get("code") == "invalid-source-value"]
     assert len(findings) == 1, _findings(result)
     finding = findings[0]
     assert finding.get("severity") == "error", finding
-    assert re.fullmatch(re.escape(path) + r":%d:\d+" % line, finding.get("path", "")), \
-        "the finding must point at the seeded line %d: %r" % (line, finding)
+    assert re.fullmatch(re.escape(FORM + ".Form") + r":%d:\d+" % line, finding.get("path", "")), \
+        "the finding must point at the seeded line of the form content %d: %r" % (line, finding)
+    assert "src/" not in str(finding) and "Form.form" not in str(finding), \
+        "a finding names the form content, never the file: %r" % (finding,)
     message = finding.get("message", "")
     for part in ("'Leftmost'", "horizontalAlign", "Decoration1ExtendedTooltip", "Left", "re-save"):
         assert part in message, "the message must name %r: %r" % (part, message)
@@ -184,7 +186,7 @@ def test_a_retyped_html_field_gets_edt_sizes_and_a_zero_size_is_named():
     assert _ext_info_sizes(form_file, "HtmlFieldExtInfo") == (50, 10), \
         "the file must carry EDT's default size, not 0 x 0: %r" % (_ext_info_sizes(form_file, "HtmlFieldExtInfo"),)
 
-    sound = call("validate_form_model", {"projectName": PROJECT, "formFqn": form})
+    sound = call("validate_form_model", {"projectName": PROJECT, "fqn": form})
     assert_ok(sound, "validate the retyped form")
     assert not [f for f in _findings(sound) if f.get("code") == "non-positive-ext-info-size"], \
         "EDT's default size is sound: %r" % (_findings(sound),)
@@ -199,7 +201,7 @@ def test_a_retyped_html_field_gets_edt_sizes_and_a_zero_size_is_named():
                                        "properties": [{"name": "width", "value": 0}]}),
               "write a zero width back")
     wait_for_project_ready()
-    broken = call("validate_form_model", {"projectName": PROJECT, "formFqn": form})
+    broken = call("validate_form_model", {"projectName": PROJECT, "fqn": form})
     assert_ok(broken, "validate the zero-width form")
     assert (broken.structured or {}).get("valid") is False, \
         "a zero width must make the form invalid: %r" % (_findings(broken),)
@@ -221,7 +223,7 @@ def test_a_retyped_html_field_gets_edt_sizes_and_a_zero_size_is_named():
                                        "properties": [{"name": "width", "value": 60}]}),
               "set a positive width")
     wait_for_project_ready()
-    fixed = call("validate_form_model", {"projectName": PROJECT, "formFqn": form})
+    fixed = call("validate_form_model", {"projectName": PROJECT, "fqn": form})
     assert_ok(fixed, "validate after the fix")
     assert not [f for f in _findings(fixed) if f.get("code") == "non-positive-ext-info-size"], \
         "a positive width clears the finding: %r" % (_findings(fixed),)
@@ -229,7 +231,7 @@ def test_a_retyped_html_field_gets_edt_sizes_and_a_zero_size_is_named():
 
 @e2e_test(tool="validate_form_model", kind="read")
 def test_a_clean_form_reports_no_errors():
-    r = call("validate_form_model", {"projectName": PROJECT, "formFqn": FORM})
+    r = call("validate_form_model", {"projectName": PROJECT, "fqn": FORM})
     assert_ok(r, "validate the fixture's catalog item form")
     sc = r.structured or {}
     assert sc.get("valid") is True, \
@@ -238,13 +240,22 @@ def test_a_clean_form_reports_no_errors():
         "invalid-source-value", "unreadable-source-content", "source-load-warning", "source-not-checked")]
     assert not source, "the fixture's Form.form must load cleanly and be checked: %r" % (source,)
     assert sc.get("errors") == 0, "a valid form carries no errors: %r" % (sc.get("errors"),)
-    assert sc.get("formPath") == FORM, \
-        "the result must name the form it validated: %r" % (sc.get("formPath"),)
+    assert sc.get("fqn") == FORM, \
+        "the result must name the form it validated: %r" % (sc.get("fqn"),)
+    assert "formPath" not in sc, "the retired answer field is gone: %r" % (sorted(sc),)
+
+
+@e2e_test(tool="validate_form_model", kind="read")
+def test_russian_tokens_address_the_same_form_and_the_answer_is_canonical():
+    r = call("validate_form_model", {"projectName": PROJECT, "fqn": "Справочник.Catalog.Форма.ItemForm"})
+    assert_ok(r, "Russian type and kind tokens address the same form")
+    assert (r.structured or {}).get("fqn") == FORM, \
+        "the answer is the canonical English FQN: %r" % ((r.structured or {}).get("fqn"),)
 
 
 @e2e_test(tool="validate_form_model", kind="read")
 def test_a_common_form_validates_too():
-    r = call("validate_form_model", {"projectName": PROJECT, "formFqn": "CommonForm.Form"})
+    r = call("validate_form_model", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
     assert_ok(r, "a CommonForm is addressed by its own two-part FQN")
     assert (r.structured or {}).get("valid") is True, \
         "the fixture's common form must be valid: %r" % (_findings(r),)
@@ -266,7 +277,7 @@ def test_a_deleted_command_leaves_the_button_pointing_at_nothing():
               "seed a button bound to it")
     wait_for_project_ready()
 
-    clean = call("validate_form_model", {"projectName": PROJECT, "formFqn": FORM})
+    clean = call("validate_form_model", {"projectName": PROJECT, "fqn": FORM})
     assert_ok(clean, "the form is still sound while the command exists")
     assert (clean.structured or {}).get("valid") is True, \
         "a bound button is not a defect: %r" % (_findings(clean),)
@@ -275,7 +286,7 @@ def test_a_deleted_command_leaves_the_button_pointing_at_nothing():
               "delete the command the button runs")
     wait_for_project_ready()
 
-    broken = call("validate_form_model", {"projectName": PROJECT, "formFqn": FORM})
+    broken = call("validate_form_model", {"projectName": PROJECT, "fqn": FORM})
     assert_ok(broken, "validate after the delete")
     sc = broken.structured or {}
     assert sc.get("valid") is False, \
@@ -306,7 +317,7 @@ def test_a_real_event_binding_is_not_called_foreign():
               "bind an event the form root really publishes")
     wait_for_project_ready()
 
-    r = call("validate_form_model", {"projectName": PROJECT, "formFqn": FORM})
+    r = call("validate_form_model", {"projectName": PROJECT, "fqn": FORM})
     assert_ok(r, "validate the form carrying a real binding")
     codes = [f.get("code") for f in _findings(r)]
     assert "foreign-event-reference" not in codes, \
@@ -355,7 +366,7 @@ def test_writer_output_satisfies_the_new_ext_info_and_presentation_checks():
     assert 'xsi:type="form:DynamicListTableExtInfo"' not in value_table_xml, \
         "a ValueTable-bound table must not gain a dynamic-list node: %s" % value_table_xml
 
-    result = call("validate_form_model", {"projectName": PROJECT, "formFqn": form})
+    result = call("validate_form_model", {"projectName": PROJECT, "fqn": form})
     assert_ok(result, "validate the writer-produced form")
     findings = _findings(result)
     assert not [f for f in findings if f.get("code") == "missing-presentation-flag"], \
@@ -411,15 +422,15 @@ def test_a_dynamic_list_table_gets_its_ext_info_on_disk():
 @e2e_test(tool="validate_form_model", kind="read")
 def test_an_unknown_form_is_refused_with_the_address_shape():
     r = call("validate_form_model",
-             {"projectName": PROJECT, "formFqn": "Catalog.Catalog.Form.NoSuchForm"})
+             {"projectName": PROJECT, "fqn": "Catalog.Catalog.Form.NoSuchForm"})
     err = assert_error(r, "a form that does not exist")
-    assert_error_quality(err, names=["NoSuchForm"], suggests=["CommonForm", "get_metadata_objects"],
+    assert_error_quality(err, names=["NoSuchForm"], suggests=["get_metadata_details", "get_metadata_objects"],
                          ctx="the refusal must name the value and how to address a form")
 
 
 @e2e_test(tool="validate_form_model", kind="read")
 def test_a_non_form_fqn_is_refused():
-    r = call("validate_form_model", {"projectName": PROJECT, "formFqn": "Catalog.Catalog"})
+    r = call("validate_form_model", {"projectName": PROJECT, "fqn": "Catalog.Catalog"})
     err = assert_error(r, "an object FQN that is not a form")
     assert "Catalog.Catalog" in err, "the refusal must name the value: %s" % (err,)
 
@@ -428,4 +439,11 @@ def test_a_non_form_fqn_is_refused():
 def test_the_form_fqn_is_required():
     r = call("validate_form_model", {"projectName": PROJECT})
     err = assert_error(r, "a call with no form")
-    assert "formFqn" in err, "the refusal must name the missing parameter: %s" % (err,)
+    assert "fqn" in err, "the refusal must name the missing parameter: %s" % (err,)
+
+
+@e2e_test(tool="validate_form_model", kind="read")
+def test_the_retired_form_fqn_parameter_is_not_a_parameter():
+    r = call("validate_form_model", {"projectName": PROJECT, "formFqn": FORM})
+    err = assert_error(r, "the retired formFqn does not name the form")
+    assert "fqn" in err, "the refusal must name the parameter to use: %s" % (err,)

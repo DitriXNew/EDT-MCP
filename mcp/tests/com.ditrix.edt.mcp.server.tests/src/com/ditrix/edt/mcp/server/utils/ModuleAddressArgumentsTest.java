@@ -285,9 +285,28 @@ public class ModuleAddressArgumentsTest
         }
         catch (IllegalArgumentException e)
         {
-            assertTrue(e.getMessage(), e.getMessage().startsWith("Copy source (fromFqn, fromModuleType): Module 'Catalog." //$NON-NLS-1$
+            assertTrue(e.getMessage(), e.getMessage().startsWith("Copy source: Module 'Catalog." //$NON-NLS-1$
                 + GOODS + " ManagerModule' has no source file yet")); //$NON-NLS-1$
         }
+    }
+
+    @Test
+    public void copySourceRefusalsNameTheCopySourceArguments()
+    {
+        assertEquals("Copy source: 'Catalog.Goods' has several modules: ObjectModule, ManagerModule. Pass " //$NON-NLS-1$
+            + "fromModuleType.", ModuleAddressArguments.validateWithoutModel(ModuleAddressArguments.copyRequestOf( //$NON-NLS-1$
+                Map.of("fromFqn", "Catalog.Goods")).requests())); //$NON-NLS-1$ //$NON-NLS-2$
+        String kindInFqn = ModuleAddressArguments.validateWithoutModel(ModuleAddressArguments.copyRequestOf(
+            Map.of("fromFqn", "CommonModule.Calc.Module")).requests()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Copy source: 'CommonModule.Calc.Module' ends with a module kind. The kind is a separate " //$NON-NLS-1$
+            + "value: pass fromFqn 'CommonModule.Calc' and fromModuleType 'Module'.", kindInFqn); //$NON-NLS-1$
+        String unknown = ModuleAddressArguments.validateWithoutModel(ModuleAddressArguments.copyRequestOf(
+            Map.of("fromFqn", "Catalog.Goods", "fromModuleType", "Bogus")).requests()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(unknown, unknown.startsWith("Copy source: Unknown fromModuleType 'Bogus'.")); //$NON-NLS-1$
+        // The target's own refusals keep naming fqn and moduleType.
+        assertEquals("'Catalog.Goods' has several modules: ObjectModule, ManagerModule. Pass moduleType.", //$NON-NLS-1$
+            ModuleAddressArguments.validateWithoutModel(ModuleAddressArguments.requestOf(
+                Map.of("fqn", "Catalog.Goods")).requests())); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ==================== the public entry, before any model access ====================
