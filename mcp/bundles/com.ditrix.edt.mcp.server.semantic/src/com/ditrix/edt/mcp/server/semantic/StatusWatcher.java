@@ -65,22 +65,25 @@ final class StatusWatcher implements AutoCloseable {
             } finally {
                 boolean retry = failed;
                 List<Row> snapshot = List.copyOf(rows);
-                if (!display.isDisposed()) { display.asyncExec(() -> {
-                    if (closed || control.isDisposed()) { return; }
-                    running = false;
-                    try { if (!retry) { receiver.accept(snapshot); } }
-                    finally {
-                        if (pending) { pending = false; refresh(); }
-                        else if (retry || snapshot.stream().anyMatch(r -> r.status() != null && r.status().jobId() != null)) {
-                            display.timerExec(1000, timer);
-                        } else if (snapshot.stream().anyMatch(r -> r.status() == null || r.status().coverage().message().contains("still loading"))) {
-                            // A project not ready at startup emits no event when it becomes ready.
-                            display.timerExec(5000, timer);
-                        }
-                    }
-                }); }
+                if (!display.isDisposed()) { display.asyncExec(() -> deliver(retry, snapshot)); }
             }
         });
+    }
+    // On the UI thread: hands the rows to the receiver, then runs a pending refresh or schedules the next one.
+    private void deliver(boolean retry, List<Row> snapshot) {
+        if (closed || control.isDisposed()) { return; }
+        running = false;
+        try { if (!retry) { receiver.accept(snapshot); } }
+        finally { scheduleNext(retry, snapshot); }
+    }
+    private void scheduleNext(boolean retry, List<Row> snapshot) {
+        if (pending) { pending = false; refresh(); }
+        else if (retry || snapshot.stream().anyMatch(r -> r.status() != null && r.status().jobId() != null)) {
+            display.timerExec(1000, timer);
+        } else if (snapshot.stream().anyMatch(r -> r.status() == null || r.status().coverage().message().contains("still loading"))) {
+            // A project not ready at startup emits no event when it becomes ready.
+            display.timerExec(5000, timer);
+        }
     }
     /** The workspace row; a failed status read becomes a row carrying its message. */
     private static Row workspaceRow(java.util.function.Supplier<IndexStatus> status) {

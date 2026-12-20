@@ -180,32 +180,40 @@ final class SidecarStore {
         synchronized (IN_USE) {
             UseLock current = IN_USE.get(path);
             if (current != null) { current.references++; }
-            else {
-                var channel = openUseLock(path);
-                try {
-                    var lock = channel.tryLock(0, Long.MAX_VALUE, true);
-                    if (lock == null) { throw new IOException("Sidecar version is being retired; retry indexing"); }
-                    IN_USE.put(path, new UseLock(channel, lock));
-                } catch (IOException | RuntimeException e) {
-                    channel.close();
-                    throw new IOException("Cannot acquire sidecar version lease: " + path, e);
-                }
-            }
+            else { lockShared(path); }
         }
         var released = new java.util.concurrent.atomic.AtomicBoolean();
         return () -> {
             if (!released.compareAndSet(false, true)) { return; }
-            synchronized (IN_USE) {
-                UseLock current = IN_USE.get(path);
-                if (--current.references == 0) {
-                    IN_USE.remove(path);
-                    try { current.lock.release(); }
-                    catch (IOException e) { /* Closing the channel also releases the lock. */ }
-                    try { current.channel.close(); }
-                    catch (IOException e) { /* Best effort during process teardown. */ }
-                }
-            }
+            releaseUse(path);
         };
+    }
+
+    // Called holding IN_USE: takes the shared OS lock of a version not yet in use and registers it.
+    private static void lockShared(Path path) throws IOException {
+        var channel = openUseLock(path);
+        try {
+            var lock = channel.tryLock(0, Long.MAX_VALUE, true);
+            if (lock == null) { throw new IOException("Sidecar version is being retired; retry indexing"); }
+            IN_USE.put(path, new UseLock(channel, lock));
+        } catch (IOException | RuntimeException e) {
+            channel.close();
+            throw new IOException("Cannot acquire sidecar version lease: " + path, e);
+        }
+    }
+
+    // Drops one reference to a version's lease; the last one releases the OS lock and closes its file.
+    private static void releaseUse(Path path) {
+        synchronized (IN_USE) {
+            UseLock current = IN_USE.get(path);
+            if (--current.references == 0) {
+                IN_USE.remove(path);
+                try { current.lock.release(); }
+                catch (IOException e) { /* Closing the channel also releases the lock. */ }
+                try { current.channel.close(); }
+                catch (IOException e) { /* Best effort during process teardown. */ }
+            }
+        }
     }
 
     static String executableName(boolean windows) { return windows ? "rcore-sidecar.exe" : "rcore-sidecar"; }
@@ -261,45 +269,53 @@ final class SidecarStore {
         try {
             // One lock across all platforms and versions: cleanup cannot race
             // another downloader's extraction or publication.
-            downloader.locked(directory.getParent().getParent(), cancelled, progress, () -> {
-                if (present()) { return; }
-                cleanup(progress);
-                var archive = archives().resolve(asset.name());
-                if (!cachedArchive()) {
-                    if (!download) { throw new IOException(missingReason()); }
-                    downloader.download(asset, archive, cancelled, progress);
-                }
-                progress.accept("extracting verified sidecar " + asset.name());
-                var stage = Files.createTempDirectory(directory.getParent(), ".sidecar-");
-                try {
-                    extract(archive, stage, windows, cancelled);
-                    var exe = stage.resolve(executable().getFileName());
-                    if (!Files.isRegularFile(exe, LinkOption.NOFOLLOW_LINKS)) { throw new IOException("Archive lacks " + exe.getFileName()); }
-                    if (!windows && !exe.toFile().setExecutable(true, true)) { throw new IOException("Cannot make sidecar executable"); }
-                    var hashes = archiveHashes();
-                    checkFiles(stage, hashes);
-                    synchronized (this) { verified.keySet().removeIf(path -> path.startsWith(stage)); }
-                    Files.writeString(stage.resolve(RECEIPT), receipt(hashes), StandardOpenOption.CREATE_NEW);
-                    // Never publish a partly extracted directory. Move a corrupt old installation out of the way.
-                    if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
-                        Path retired = directory.resolveSibling(directory.getFileName() + INVALID + UUID.randomUUID());
-                        retryMove(() -> Files.move(directory, retired, StandardCopyOption.ATOMIC_MOVE));
-                        try { retryMove(() -> Files.move(stage, directory, StandardCopyOption.ATOMIC_MOVE)); }
-                        catch (IOException e) {
-                            try { retryMove(() -> Files.move(retired, directory, StandardCopyOption.ATOMIC_MOVE)); }
-                            catch (IOException rollback) { e.addSuppressed(rollback); }
-                            throw e;
-                        }
-                        bestEffortDelete(retired, progress);
-                    } else { retryMove(() -> Files.move(stage, directory, StandardCopyOption.ATOMIC_MOVE)); }
-                } finally { bestEffortDelete(stage, progress); }
-            });
+            downloader.locked(directory.getParent().getParent(), cancelled, progress,
+                () -> install(download, cancelled, progress));
             failure = null;
         } catch (IOException | RuntimeException e) {
             // Only a fetch can fail as a download; a local install keeps the not-downloaded reason.
             if (download) { failure = String.valueOf(e.getMessage()); }
             throw new IOException(missingReason(), e);
         }
+    }
+
+    // Under the download lock: fetches the archive if needed, then extracts, verifies and publishes it.
+    private void install(boolean download, BooleanSupplier cancelled, Consumer<String> progress) throws IOException {
+        if (present()) { return; }
+        cleanup(progress);
+        var archive = archives().resolve(asset.name());
+        if (!cachedArchive()) {
+            if (!download) { throw new IOException(missingReason()); }
+            downloader.download(asset, archive, cancelled, progress);
+        }
+        progress.accept("extracting verified sidecar " + asset.name());
+        var stage = Files.createTempDirectory(directory.getParent(), ".sidecar-");
+        try {
+            extract(archive, stage, windows, cancelled);
+            var exe = stage.resolve(executable().getFileName());
+            if (!Files.isRegularFile(exe, LinkOption.NOFOLLOW_LINKS)) { throw new IOException("Archive lacks " + exe.getFileName()); }
+            if (!windows && !exe.toFile().setExecutable(true, true)) { throw new IOException("Cannot make sidecar executable"); }
+            var hashes = archiveHashes();
+            checkFiles(stage, hashes);
+            synchronized (this) { verified.keySet().removeIf(path -> path.startsWith(stage)); }
+            Files.writeString(stage.resolve(RECEIPT), receipt(hashes), StandardOpenOption.CREATE_NEW);
+            publish(stage, progress);
+        } finally { bestEffortDelete(stage, progress); }
+    }
+
+    // Never publish a partly extracted directory. Move a corrupt old installation out of the way.
+    private void publish(Path stage, Consumer<String> progress) throws IOException {
+        if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            Path retired = directory.resolveSibling(directory.getFileName() + INVALID + UUID.randomUUID());
+            retryMove(() -> Files.move(directory, retired, StandardCopyOption.ATOMIC_MOVE));
+            try { retryMove(() -> Files.move(stage, directory, StandardCopyOption.ATOMIC_MOVE)); }
+            catch (IOException e) {
+                try { retryMove(() -> Files.move(retired, directory, StandardCopyOption.ATOMIC_MOVE)); }
+                catch (IOException rollback) { e.addSuppressed(rollback); }
+                throw e;
+            }
+            bestEffortDelete(retired, progress);
+        } else { retryMove(() -> Files.move(stage, directory, StandardCopyOption.ATOMIC_MOVE)); }
     }
 
     static void retryMove(PinnedDownload.Action move) throws IOException {
@@ -417,30 +433,35 @@ final class SidecarStore {
     // bits for ZIP and link/type/checksum information for TAR. Never materialize
     // links, devices or special entries.
     private static void walkArchive(Path archive, boolean windows, ArchiveVisitor visitor) throws IOException {
-        if (windows) {
-            try (var zip = ZipFile.builder().setPath(archive).get()) {
-                var entries = zip.getEntries();
-                while (entries.hasMoreElements()) {
-                    var e = entries.nextElement();
-                    int mode = e.getUnixMode() & 0170000;
-                    if (e.isUnixSymlink() || (mode != 0 && mode != 0100000 && mode != 0040000)
-                        || !zip.canReadEntryData(e)) {
-                        throw new IOException("Unsupported ZIP entry (links are forbidden): " + e.getName());
-                    }
-                    try (var input = zip.getInputStream(e)) {
-                        visitor.visit(e.getName(), e.isDirectory(), input, e.getSize());
-                    }
+        if (windows) { walkZip(archive, visitor); }
+        else { walkTar(archive, visitor); }
+    }
+
+    private static void walkZip(Path archive, ArchiveVisitor visitor) throws IOException {
+        try (var zip = ZipFile.builder().setPath(archive).get()) {
+            var entries = zip.getEntries();
+            while (entries.hasMoreElements()) {
+                var e = entries.nextElement();
+                int mode = e.getUnixMode() & 0170000;
+                if (e.isUnixSymlink() || (mode != 0 && mode != 0100000 && mode != 0040000)
+                    || !zip.canReadEntryData(e)) {
+                    throw new IOException("Unsupported ZIP entry (links are forbidden): " + e.getName());
+                }
+                try (var input = zip.getInputStream(e)) {
+                    visitor.visit(e.getName(), e.isDirectory(), input, e.getSize());
                 }
             }
-        } else {
-            try (var tar = new TarArchiveInputStream(new GZIPInputStream(Files.newInputStream(archive)))) {
-                for (var e = tar.getNextEntry(); e != null; e = tar.getNextEntry()) {
-                    if (!e.isCheckSumOK() || e.isLink() || e.isSymbolicLink() || e.isSparse()
-                        || !(e.isFile() || e.isDirectory()) || !tar.canReadEntryData(e)) {
-                        throw new IOException("Unsupported TAR entry (links are forbidden): " + e.getName());
-                    }
-                    visitor.visit(e.getName(), e.isDirectory(), tar, e.getSize());
+        }
+    }
+
+    private static void walkTar(Path archive, ArchiveVisitor visitor) throws IOException {
+        try (var tar = new TarArchiveInputStream(new GZIPInputStream(Files.newInputStream(archive)))) {
+            for (var e = tar.getNextEntry(); e != null; e = tar.getNextEntry()) {
+                if (!e.isCheckSumOK() || e.isLink() || e.isSymbolicLink() || e.isSparse()
+                    || !(e.isFile() || e.isDirectory()) || !tar.canReadEntryData(e)) {
+                    throw new IOException("Unsupported TAR entry (links are forbidden): " + e.getName());
                 }
+                visitor.visit(e.getName(), e.isDirectory(), tar, e.getSize());
             }
         }
     }
@@ -457,20 +478,25 @@ final class SidecarStore {
                 if (size != 0) { throw new IOException("Nonempty archive directory: " + name); }
                 Files.createDirectories(path);
             } else {
-                if (size < 0 || size > 1024L * 1024 * 1024) { throw new IOException("Invalid archive entry size"); }
-                Files.createDirectories(path.getParent());
-                try (var out = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW)) {
-                    byte[] buffer = new byte[65536];
-                    long remaining = size;
-                    while (remaining > 0) {
-                        ModelStore.checkCancelled(cancelled);
-                        int n = input.read(buffer, 0, (int)Math.min(remaining, buffer.length));
-                        if (n < 0) { throw new EOFException("Truncated archive entry: " + name); }
-                        out.write(buffer, 0, n);
-                        remaining -= n;
-                    }
-                }
+                writeEntry(path, name, input, size, cancelled);
             }
         });
+    }
+
+    // Copies one file entry of a known size to a new file, checking for cancellation between reads.
+    private static void writeEntry(Path path, String name, InputStream input, long size, BooleanSupplier cancelled) throws IOException {
+        if (size < 0 || size > 1024L * 1024 * 1024) { throw new IOException("Invalid archive entry size"); }
+        Files.createDirectories(path.getParent());
+        try (var out = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW)) {
+            byte[] buffer = new byte[65536];
+            long remaining = size;
+            while (remaining > 0) {
+                ModelStore.checkCancelled(cancelled);
+                int n = input.read(buffer, 0, (int)Math.min(remaining, buffer.length));
+                if (n < 0) { throw new EOFException("Truncated archive entry: " + name); }
+                out.write(buffer, 0, n);
+                remaining -= n;
+            }
+        }
     }
 }

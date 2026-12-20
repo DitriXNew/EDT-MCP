@@ -144,16 +144,19 @@ final class SemanticUi {
             CacheStatus status;
             try { status = service.cacheStatus(); }
             catch (java.io.IOException e) { throw new IllegalStateException(e.getMessage()); }
-            display.asyncExec(() -> {
-                if (!owner.isDisposed() && MessageDialog.openConfirm(owner.getShell(), text("clearCache"), UiState.clearMessage(status))) {
-                    async(owner, () -> {
-                        try { service.clearCache(); }
-                        catch (java.io.IOException e) { throw new IllegalStateException(e.getMessage()); }
-                        display.asyncExec(() -> { if (!owner.isDisposed()) { refreshed.run(); } });
-                    });
-                }
-            });
+            display.asyncExec(() -> confirmClear(owner, display, service, status, refreshed));
         });
+    }
+    // On the UI thread: asks before clearing the cache, then clears it in the background.
+    private static void confirmClear(Control owner, Display display, KeywordSearchService service, CacheStatus status,
+        Runnable refreshed) {
+        if (!owner.isDisposed() && MessageDialog.openConfirm(owner.getShell(), text("clearCache"), UiState.clearMessage(status))) {
+            async(owner, () -> {
+                try { service.clearCache(); }
+                catch (java.io.IOException e) { throw new IllegalStateException(e.getMessage()); }
+                display.asyncExec(() -> { if (!owner.isDisposed()) { refreshed.run(); } });
+            });
+        }
     }
     static SemanticSearchView show(IWorkbenchWindow window) {
         if (!PlatformUI.isWorkbenchRunning() || window == null || window.getActivePage() == null) { return null; }
@@ -388,8 +391,9 @@ final class SemanticUi {
         return call + "(" + String.join(", ", parameters(method.signature())) + ")";
     }
     static List<String> parameters(String signature) {
-        int open = signature == null ? -1 : signature.indexOf('(');
-        int close = signature == null ? -1 : signature.lastIndexOf(')');
+        if (signature == null) { return List.of(); }
+        int open = signature.indexOf('(');
+        int close = signature.lastIndexOf(')');
         if (open < 0 || close <= open) { return List.of(); }
         var result = new ArrayList<String>();
         int depth = 0, start = open + 1;
@@ -400,15 +404,19 @@ final class SemanticUi {
             else if (!quoted && c == '(') { depth++; }
             else if (!quoted && c == ')' && depth > 0) { depth--; }
             else if (!quoted && depth == 0 && (c == ',' || i == close)) {
-                String parameter = signature.substring(start, i).split("=", 2)[0].strip();
-                String lower = parameter.toLowerCase(Locale.ROOT);
-                if (lower.startsWith("val ")) { parameter = parameter.substring(4).strip(); }
-                else if (lower.startsWith("\u0437\u043d\u0430\u0447 ")) { parameter = parameter.substring(5).strip(); }
-                if (!parameter.isEmpty()) { result.add(parameter); }
+                addParameter(result, signature.substring(start, i));
                 start = i + 1;
             }
         }
         return result;
+    }
+    // Adds a parameter's name, without its default value and its Val keyword (either language), unless it is empty.
+    private static void addParameter(List<String> result, String declaration) {
+        String parameter = declaration.split("=", 2)[0].strip();
+        String lower = parameter.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("val ")) { parameter = parameter.substring(4).strip(); }
+        else if (lower.startsWith("\u0437\u043d\u0430\u0447 ")) { parameter = parameter.substring(5).strip(); }
+        if (!parameter.isEmpty()) { result.add(parameter); }
     }
     static Path projectLocation(String project) {
         if (project.isEmpty()) { return null; }

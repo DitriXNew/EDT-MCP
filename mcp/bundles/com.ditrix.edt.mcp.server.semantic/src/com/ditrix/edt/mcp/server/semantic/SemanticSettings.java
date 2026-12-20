@@ -173,9 +173,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         var values = new HashMap<String, String>();
         var sources = new HashMap<String, String>();
         var problems = new ArrayList<Problem>();
-        String provider = explicitPreferences.get("provider");
-        if (provider == null) { provider = property.apply(PROPERTY_PREFIX + "provider"); }
-        if (provider == null) { provider = env.get(PREFIX + PROVIDER); }
+        String provider = resolveProvider(env, property, explicitPreferences);
         // The default (including invalid provider fallback) is built-in. Dormant IDE
         // endpoint preferences remain stored, but never mask operator overrides.
         boolean builtin = !OPENAI.equals(provider) && !"none".equals(provider);
@@ -188,12 +186,7 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
             String value = env.get(key);
             String source = "environment variable " + key;
             if (API_KEY.equals(name)) {
-                if (systemValue != null) {
-                    problems.add(new Problem(propertyName + " system property refused; API key must use the headless environment or IDE secure storage, never plaintext 1cedt.ini", false));
-                }
-                if (preference != null) {
-                    problems.add(new Problem(key + " plaintext plugin preference refused; use IDE secure storage", true));
-                }
+                refusePlaintextApiKey(key, propertyName, systemValue, preference, problems);
             } else if (preference != null) {
                 value = preference;
                 source = "plugin preference " + camel;
@@ -210,9 +203,63 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
         validate(values, sources, problems, SCOPES, "default, exported or all", Set.of(SCOPE_DEFAULT, "exported", "all")::contains);
         validate(values, sources, problems, MAX_RUN_MINUTES, "positive integer minutes", v -> Long.parseLong(v) > 0 && Long.parseLong(v) <= Long.MAX_VALUE / 60_000);
         validate(values, sources, problems, PROVIDER, "builtin, openai or none", Set.of("builtin", OPENAI, "none")::contains);
-        validate(values, sources, problems, BULK_SESSIONS, "integer 1..4", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 4);
+        validate(values, sources, problems, BULK_SESSIONS, "integer 1..4", intRange(1, 4));
         validate(values, sources, problems, INTRA_THREADS, "positive integer up to available processors",
-            v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= cores);
+            intRange(1, cores));
+        limitParallelism(values, sources, problems, cores);
+        validate(values, sources, problems, IDLE_MINUTES, "integer 1..1440", intRange(1, 1440));
+        validate(values, sources, problems, DEVICE, "auto, cpu or gpu", Set.of("auto", "cpu", "gpu")::contains);
+        validate(values, sources, problems, GPU_BATCH, "integer 1..32", intRange(1, 32));
+        validate(values, sources, problems, MIN_RELATIVE_SCORE, "integer 0..100", intRange(0, 100));
+        validate(values, sources, problems, SIDECAR_DIR, VALID_FILESYSTEM_PATH, SemanticSettings::validPath);
+        validate(values, sources, problems, MODEL_DIR, VALID_FILESYSTEM_PATH, SemanticSettings::validPath);
+        for (String mirror : List.of(MODEL_MIRROR, SIDECAR_MIRROR)) {
+            validate(values, sources, problems, mirror, "HTTP(S) URL without credentials, query or fragment",
+                SemanticSettings::validHttpUrl);
+        }
+        validate(values, sources, problems, REMOTE_DIRTY_CAP, "non-negative integer", v -> Integer.parseInt(v) >= 0);
+        validate(values, sources, problems, BATCH_SIZE, "integer 1..256", intRange(1, 256));
+        validate(values, sources, problems, REMOTE_PARALLELISM, "integer 1..32", intRange(1, 32));
+        validate(values, sources, problems, QUERY_TIMEOUT_SECONDS, "integer 1..30", intRange(1, 30));
+        validate(values, sources, problems, TIMEOUT_SECONDS, "integer 1..3600", intRange(1, 3600));
+        validate(values, sources, problems, MODEL, "non-empty model identifier", v -> !v.isBlank());
+        validate(values, sources, problems, CACHE_DIR, VALID_FILESYSTEM_PATH, SemanticSettings::validPath);
+        validate(values, sources, problems, URL, "HTTP(S) base URL without credentials, query or fragment",
+            SemanticSettings::validHttpUrl);
+        validate(values, sources, problems, OUTPUT_DIM, "positive integer", v -> Integer.parseInt(v) > 0);
+        String model = values.getOrDefault(PREFIX + MODEL, ProviderDescriptor.USER2.model());
+        int output = outputDimension(model, values);
+        validate(values, sources, problems, TRUNCATE_DIM, "integer 1.." + Math.min(1024, output),
+            intRange(1, Math.min(1024, output)));
+        return new SemanticSettings(Boolean.parseBoolean(values.getOrDefault(PREFIX + ENABLED, "true")),
+            Scope.valueOf(values.getOrDefault(PREFIX + SCOPES, SCOPE_DEFAULT).toUpperCase(java.util.Locale.ROOT)),
+            Duration.ofMinutes(Long.parseLong(values.getOrDefault(PREFIX + MAX_RUN_MINUTES, "360"))),
+            Map.copyOf(values), List.copyOf(problems), Map.copyOf(sources), cores);
+    }
+
+    // The provider as the settings resolve it: an explicit preference, then a system property, then the environment.
+    private static String resolveProvider(Map<String, String> env, java.util.function.UnaryOperator<String> property,
+        Map<String, String> explicitPreferences) {
+        String provider = explicitPreferences.get("provider");
+        if (provider == null) { provider = property.apply(PROPERTY_PREFIX + "provider"); }
+        if (provider == null) { provider = env.get(PREFIX + PROVIDER); }
+        return provider;
+    }
+
+    // The API key is never read from a system property or a plaintext preference; report either one.
+    private static void refusePlaintextApiKey(String key, String propertyName, String systemValue, String preference,
+        List<Problem> problems) {
+        if (systemValue != null) {
+            problems.add(new Problem(propertyName + " system property refused; API key must use the headless environment or IDE secure storage, never plaintext 1cedt.ini", false));
+        }
+        if (preference != null) {
+            problems.add(new Problem(key + " plaintext plugin preference refused; use IDE secure storage", true));
+        }
+    }
+
+    // Drops both parallelism settings when together they exceed twice the available processors.
+    private static void limitParallelism(Map<String, String> values, Map<String, String> sources, List<Problem> problems,
+        int cores) {
         int sessions = Integer.parseInt(values.getOrDefault(PREFIX + BULK_SESSIONS,
             Integer.toString(defaultSessions(cores))));
         int threads = Integer.parseInt(values.getOrDefault(PREFIX + INTRA_THREADS, Integer.toString(defaultThreads(cores))));
@@ -226,40 +273,22 @@ record SemanticSettings(boolean enabled, Scope scope, Duration maximumRun, Map<S
             sources.remove(PREFIX + BULK_SESSIONS);
             sources.remove(PREFIX + INTRA_THREADS);
         }
-        validate(values, sources, problems, IDLE_MINUTES, "integer 1..1440", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 1440);
-        validate(values, sources, problems, DEVICE, "auto, cpu or gpu", Set.of("auto", "cpu", "gpu")::contains);
-        validate(values, sources, problems, GPU_BATCH, "integer 1..32", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 32);
-        validate(values, sources, problems, MIN_RELATIVE_SCORE, "integer 0..100", v -> Integer.parseInt(v) >= 0 && Integer.parseInt(v) <= 100);
-        validate(values, sources, problems, SIDECAR_DIR, VALID_FILESYSTEM_PATH, v -> !v.isBlank() && java.nio.file.Path.of(v) != null);
-        validate(values, sources, problems, MODEL_DIR, VALID_FILESYSTEM_PATH, v -> !v.isBlank() && java.nio.file.Path.of(v) != null);
-        for (String mirror : List.of(MODEL_MIRROR, SIDECAR_MIRROR)) {
-            validate(values, sources, problems, mirror, "HTTP(S) URL without credentials, query or fragment", v -> {
-                var uri = java.net.URI.create(v);
-                return uri.getHost() != null && uri.getUserInfo() == null && uri.getQuery() == null && uri.getFragment() == null
-                    && Set.of("http", "https").contains(uri.getScheme());
-            });
-        }
-        validate(values, sources, problems, REMOTE_DIRTY_CAP, "non-negative integer", v -> Integer.parseInt(v) >= 0);
-        validate(values, sources, problems, BATCH_SIZE, "integer 1..256", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 256);
-        validate(values, sources, problems, REMOTE_PARALLELISM, "integer 1..32", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 32);
-        validate(values, sources, problems, QUERY_TIMEOUT_SECONDS, "integer 1..30", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 30);
-        validate(values, sources, problems, TIMEOUT_SECONDS, "integer 1..3600", v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= 3600);
-        validate(values, sources, problems, MODEL, "non-empty model identifier", v -> !v.isBlank());
-        validate(values, sources, problems, CACHE_DIR, VALID_FILESYSTEM_PATH, v -> !v.isBlank() && java.nio.file.Path.of(v) != null);
-        validate(values, sources, problems, URL, "HTTP(S) base URL without credentials, query or fragment", v -> {
-            var uri = java.net.URI.create(v);
-            return uri.getHost() != null && uri.getUserInfo() == null && uri.getQuery() == null && uri.getFragment() == null
-                && Set.of("http", "https").contains(uri.getScheme());
-        });
-        validate(values, sources, problems, OUTPUT_DIM, "positive integer", v -> Integer.parseInt(v) > 0);
-        String model = values.getOrDefault(PREFIX + MODEL, ProviderDescriptor.USER2.model());
-        int output = outputDimension(model, values);
-        validate(values, sources, problems, TRUNCATE_DIM, "integer 1.." + Math.min(1024, output),
-            v -> Integer.parseInt(v) >= 1 && Integer.parseInt(v) <= Math.min(1024, output));
-        return new SemanticSettings(Boolean.parseBoolean(values.getOrDefault(PREFIX + ENABLED, "true")),
-            Scope.valueOf(values.getOrDefault(PREFIX + SCOPES, SCOPE_DEFAULT).toUpperCase(java.util.Locale.ROOT)),
-            Duration.ofMinutes(Long.parseLong(values.getOrDefault(PREFIX + MAX_RUN_MINUTES, "360"))),
-            Map.copyOf(values), List.copyOf(problems), Map.copyOf(sources), cores);
+    }
+
+    // An integer in min..max inclusive.
+    private static java.util.function.Predicate<String> intRange(int min, int max) {
+        return v -> {
+            int number = Integer.parseInt(v);
+            return number >= min && number <= max;
+        };
+    }
+
+    private static boolean validPath(String v) { return !v.isBlank() && java.nio.file.Path.of(v) != null; }
+
+    private static boolean validHttpUrl(String v) {
+        var uri = java.net.URI.create(v);
+        return uri.getHost() != null && uri.getUserInfo() == null && uri.getQuery() == null && uri.getFragment() == null
+            && Set.of("http", "https").contains(uri.getScheme());
     }
 
     // The output dimension of a built-in model, else the configured one.
