@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.McpVersions;
 import com.google.gson.JsonObject;
 
 /** Only an admitted HTTP request can opt into stateless processing. */
@@ -12,11 +13,11 @@ public final class McpRevision
 {
     private McpRevision() {}
 
-    public static final String VERSION = "2026-07-28";
+    public static final String VERSION = McpVersions.MODERN;
     public static final String DISCOVER = "server/discover";
-    public static final String NS = "io.modelcontextprotocol/";
-    public static final String PROTOCOL = NS + "protocolVersion";
-    public static final String CAPABILITIES = NS + "clientCapabilities";
+    public static final String NS = McpVersions.NS;
+    public static final String PROTOCOL = McpVersions.PROTOCOL;
+    public static final String CAPABILITIES = McpVersions.CAPABILITIES;
     public static final String META = "_meta";
 
     public static List<String> supported()

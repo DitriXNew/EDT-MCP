@@ -8,6 +8,7 @@ import java.util.Base64;
 import java.util.Map;
 
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
+import com.ditrix.edt.mcp.server.protocol.McpVersions;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
@@ -42,12 +43,9 @@ final class HttpRevision
             && request.getParams().get(McpRevision.META) instanceof Map<?, ?> fields ? fields : Map.of();
         String headerVersion = single(headers, McpConstants.HEADER_PROTOCOL_VERSION);
         // Legacy clients can send metadata. An explicit stateless version still needs a matching header.
-        if (McpConstants.isSupportedVersion(headerVersion) && !McpRevision.VERSION.equals(meta.get(McpRevision.PROTOCOL)))
-        {
-            return true;
-        }
-        if (!meta.containsKey(McpRevision.PROTOCOL) && !meta.containsKey(McpRevision.CAPABILITIES)
-            && !modernHeader(headers))
+        if (!McpVersions.stateless(headerVersion, modernHeader(headers),
+            meta.containsKey(McpRevision.PROTOCOL) || meta.containsKey(McpRevision.CAPABILITIES),
+            meta.get(McpRevision.PROTOCOL)))
         {
             return true;
         }

@@ -20,7 +20,10 @@ The MCP server is a **local developer tool** and is secured for that model:
 - **Module and regex inputs.** Module addresses (`modulePath`, `fromModulePath`, breakpoint modules) are relative to the project's `src` folder and are judged by their spelling first: an absolute path, a network share, a device path, a URI, a `:`, a `..` segment, control characters, a reserved device name and a non-BSL file are refused before any file is opened. A module that resolves outside its project through a linked folder, a symbolic link or a junction is refused too, and project-wide walks skip such folders. A breakpoint module needs `projectName`. `search_in_code` and `search_in_dcs` accept regular expressions up to 2,000 UTF-16 code units and give each line a five-second matching budget, so reading a large project's files does not count against it. Use `isRegex=false` for literal search. PII rules share the same limit and a separate budget per response. Cancellation or exhaustion during redaction withholds the result.
 - **The in-process bridge skips the HTTP layer.** EDT-MCP registers an OSGi service (`IEdtMcpBridge`, also a `BiFunction`/`Supplier` with `edt.mcp.bridge=v1`) that any bundle or script in the EDT JVM can call: no token, `Origin` or session check applies to it. Tool enablement, host availability and destructive consent still apply, its calls are recorded in the call history, and its `listTools` shows only the tools a call would run. See [Workmate bridge](workmate-bridge.md).
 - **The multi-EDT proxy** checks Host and Origin before dispatch, including shutdown, and requires
-  JSON POSTs. Configure a separate random token for each backend. A token-protected backend must
+  JSON POSTs. Stateless requests select one backend on each call. Use the same
+  [workspace selector](../proxy/README.md#stateless-posts-2026-07-28) for discovery and calls.
+  A selector only routes a request. It confers no permissions.
+  Configure a separate random token for each backend. A token-protected backend must
   prove knowledge of that token on a fresh health challenge. Unauthenticated ports still rely on
   local process trust. The challenge cannot encrypt HTTP or prevent a relay or port handover
   between requests. A previously accepted tool catalog can outlive a disconnected backend.
