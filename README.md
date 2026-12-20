@@ -175,8 +175,13 @@ EDT attaches on MCP 2026-07-28.
 | `edt-work-through-tools` | Any task: discover, read, change through write tools, check errors; what to do when the tools cannot do it |
 | `edt-metadata-changes` | Creating, modifying, deleting, renaming, cloning or adopting metadata by FQN |
 | `edt-bsl-code` | Reading, searching and writing BSL module code |
+| `edt-module-address` | Passing a module as `fqn` + `moduleType`, and a refused module address |
 | `edt-long-operations` | Job mode: `jobId`, polling, cancelling, an unknown outcome and safe retries |
 | `edt-run-and-debug` | Launching, updating an infobase, breakpoints and YAXUnit runs |
+
+A skill lists the tools it covers in its frontmatter (`metadata.edt-mcp-tools`). The guide of each listed tool and
+its error text name the skill. The **Skills** tab of the plugin preferences shows every skill with its description,
+tools and text.
 
 On MCP 2026-07-28 all three transports declare `io.modelcontextprotocol/skills` in `server/discover`.
 Clients can list the skills with `skills/list`, load a manifest with `skills/get` and read each file
