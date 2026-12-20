@@ -70,6 +70,8 @@ public final class SkillCatalogue
     private static final String FENCE = "---"; //$NON-NLS-1$
     private static final String NESTED_INDENT = "  "; //$NON-NLS-1$
     private static final String KEY_PATTERN = "[a-z][a-z0-9-]*"; //$NON-NLS-1$
+    private static final String NON_STRING_WORDS = "(?i)~|null|true|false|yes|no|on|off|y|n|=|<<"; //$NON-NLS-1$
+    private static final String NUMBER_LIKE = "[-+.0-9][-+.0-9_:eExXoOa-fA-FtTzZ ]*|[-+]?\\.(?i:inf|nan)"; //$NON-NLS-1$
 
     /**
      * One served skill: its {@code SKILL.md} text and what the manifest says of those bytes.
@@ -396,7 +398,8 @@ public final class SkillCatalogue
             }
             requireFilled(nested, line);
             nested = null;
-            if (line.endsWith(":") && line.substring(0, line.length() - 1).matches(KEY_PATTERN)) //$NON-NLS-1$
+            if (line.endsWith(":") && line.substring(0, line.length() - 1).matches(KEY_PATTERN) //$NON-NLS-1$
+                && isYamlString(line.substring(0, line.length() - 1)))
             {
                 nested = new LinkedHashMap<>();
                 putValue(fields, line.substring(0, line.length() - 1), nested, line);
@@ -413,7 +416,7 @@ public final class SkillCatalogue
     private static String key(String entry, String line)
     {
         int colon = entry.indexOf(": "); //$NON-NLS-1$
-        if (colon <= 0 || !entry.substring(0, colon).matches(KEY_PATTERN))
+        if (colon <= 0 || !entry.substring(0, colon).matches(KEY_PATTERN) || !isYamlString(entry.substring(0, colon)))
         {
             throw new IllegalArgumentException("frontmatter line is not 'key: value': " + line); //$NON-NLS-1$
         }
@@ -447,13 +450,22 @@ public final class SkillCatalogue
             }
             return inner;
         }
-        // A plain YAML scalar: no indicator first, and no ": " or " #" that YAML would read differently.
+        // A plain YAML scalar: no indicator first, no ": " or " #", and nothing YAML reads as a non-string.
         if (value.isEmpty() || "-?:,[]{}#&*!|>'\"%@`".indexOf(value.charAt(0)) >= 0 //$NON-NLS-1$
-            || value.contains(": ") || value.contains(" #")) //$NON-NLS-1$ //$NON-NLS-2$
+            || value.contains(": ") || value.contains(" #") || !isYamlString(value)) //$NON-NLS-1$ //$NON-NLS-2$
         {
             throw new IllegalArgumentException("frontmatter value is not a plain scalar: " + line); //$NON-NLS-1$
         }
         return value;
+    }
+
+    /**
+     * Whether YAML reads this unquoted text as a string: not a null, boolean, merge or value word, and not shaped
+     * like a number or a date (digits, signs, dots and the letters those forms use only).
+     */
+    private static boolean isYamlString(String plain)
+    {
+        return !plain.matches(NON_STRING_WORDS) && !plain.matches(NUMBER_LIKE);
     }
 
     private static String sha256(byte[] bytes)

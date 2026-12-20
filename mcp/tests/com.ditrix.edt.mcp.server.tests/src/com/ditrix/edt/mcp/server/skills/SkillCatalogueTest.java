@@ -175,6 +175,39 @@ public class SkillCatalogueTest
         }
     }
 
+    /** A value or key YAML types as something other than a string is refused; what is accepted reads the same. */
+    @Test
+    public void testImplicitlyTypedScalarsAreRefusedOrReadAsYamlDoes()
+    {
+        Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
+        Gson gson = new Gson();
+        for (String typed : List.of("true", "False", "yes", "No", "on", "OFF", "null", "Null", "~", "123", "-7", "+1",
+            "0x1F", "0o17", "017", "1_000", "1.5", "-.5", "1e3", ".inf", "-.INF", ".nan", "2026-01-02",
+            "2026-01-02T03:04:05Z", "2026-01-02 03:04:05", "190:20:30", "=", "<<"))
+        {
+            String nested = "---\nname: a\nmetadata:\n  other: " + typed + "\n---\n"; //$NON-NLS-1$ //$NON-NLS-2$
+            assertThrows(nested, IllegalArgumentException.class, () -> SkillCatalogue.frontmatter(nested));
+            String top = "---\nname: a\ndescription: " + typed + "\n---\n"; //$NON-NLS-1$ //$NON-NLS-2$
+            assertThrows(top, IllegalArgumentException.class, () -> SkillCatalogue.frontmatter(top));
+        }
+        for (String key : List.of("true", "false", "null", "yes", "no", "on", "off", "y", "n"))
+        {
+            String nested = "---\nname: a\nmetadata:\n  " + key + ": x\n---\n"; //$NON-NLS-1$ //$NON-NLS-2$
+            assertThrows(nested, IllegalArgumentException.class, () -> SkillCatalogue.frontmatter(nested));
+            String top = "---\nname: a\n" + key + ": x\n---\n"; //$NON-NLS-1$ //$NON-NLS-2$
+            assertThrows(top, IllegalArgumentException.class, () -> SkillCatalogue.frontmatter(top));
+            String map = "---\nname: a\n" + key + ":\n  other: x\n---\n"; //$NON-NLS-1$ //$NON-NLS-2$
+            assertThrows(map, IllegalArgumentException.class, () -> SkillCatalogue.frontmatter(map));
+        }
+        for (String text : List.of("3 ways to read a module", "truely", "nothing", "one", "x 123", "v1.2", "\"true\"",
+            "\"123\"", "none", "0 or more tools"))
+        {
+            String fields = "name: a\ndescription: " + text + "\nmetadata:\n  other: " + text + "\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertEquals(fields, gson.toJsonTree(yaml.load(fields)),
+                SkillCatalogue.frontmatterJson(SkillCatalogue.frontmatter("---\n" + fields + "---\n"))); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
     @Test
     public void testToolsAreTheSpaceSeparatedMetadataEntry()
     {
