@@ -689,7 +689,8 @@ def test_clone_set_of_an_adopted_template_into_another_extension():
         data = _apply(preview, _from=TESTS_PROJECT, _to=extension_b, **scope)
         assert [row["fqn"] for row in data["objects"]] == [_INVOICE], data["objects"]
         assert [row["file"] for row in data["resources"]] == [_INVOICE_FILE], data["resources"]
-        assert "templateOwners" not in data, data
+        assert "templateOwners" not in data and "registrations" not in data, data
+        assert data["persisted"] is True, data
 
         with open(os.path.join(root_b, *_INVOICE_FILE.split("/")), "rb") as stream:
             assert stream.read() == _ext_bytes(_INVOICE_FILE), "the content is the source's, byte for byte"

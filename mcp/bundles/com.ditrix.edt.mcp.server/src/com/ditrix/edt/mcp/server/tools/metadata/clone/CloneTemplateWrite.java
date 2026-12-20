@@ -149,6 +149,7 @@ final class CloneTemplateWrite
         started.set(true);
         evidence.plan(current.members.stream().map(member -> member.fqn).toList());
         JsonArray resources = new JsonArray();
+        JsonArray registrations = new JsonArray();
         Set<String> exports = new LinkedHashSet<>();
         Set<String> owners = new LinkedHashSet<>();
         adoption.clear(); // A deadlock retry executes the task again.
@@ -162,8 +163,17 @@ final class CloneTemplateWrite
                 created.add(member.fqn);
                 owners.add(member.ownerFqn);
                 exports.add(((IBmObject)adopted.getTemplate()).bmGetFqn());
-                // The adopted owner's own model settles after the commit, so its hash is no check; the bytes are.
+                // The adopted owner's own model settles after the commit, so its hash is no check; the bytes and
+                // the exported registrations are.
                 resources.add(CloneAdoptedTemplate.resource(s, member, adopted.getTemplate()));
+                registrations.add(CloneVerification.registration(
+                    s.targetFs().getFile(adopted.eContainer()).getProjectRelativePath().toPortableString(),
+                    member.ownerFqn, member.fqn));
+                if (member.owner == null)
+                {
+                    registrations.add(CloneVerification.registration(s.targetFs().getFile(current.destination)
+                        .getProjectRelativePath().toPortableString(), CONFIGURATION, member.ownerFqn));
+                }
                 continue;
             }
             NativeMetadataClone copier = NativeMetadataClone.create(tx, s.model(), current.destination,
@@ -201,10 +211,15 @@ final class CloneTemplateWrite
         }
         dirty.set(new ArrayList<>(exports));
         JsonArray objects = current.objects;
-        return ToolResult.success().put("action", "cloned").put(McpKeys.PROJECT_NAME, projectName)
+        ToolResult answer = ToolResult.success().put("action", "cloned").put(McpKeys.PROJECT_NAME, projectName)
             .put(TARGET_PROJECT_NAME, targetName).put("objects", objects).put("resources", resources)
             .put(CloneTemplateSet.TEMPLATE_OWNERS, new ArrayList<>(owners)).put("persisted", false)
-            .put("warning", warning).toJson();
+            .put("warning", warning);
+        if (!registrations.isEmpty())
+        {
+            answer.put(CloneVerification.REGISTRATIONS, registrations);
+        }
+        return answer.toJson();
     }
 
     /** Each planned content file must land at the same path under the destination owner, byte-verified later. */
