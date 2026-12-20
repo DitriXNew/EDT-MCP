@@ -68,13 +68,29 @@ final class ProblemProjects
     static ProjectResolution projectDecision(IProject project, IBmModel bmModel,
         MetadataScope metadataScope, List<String> candidates)
     {
+        return projectDecision(project, bmModel, metadataScope, candidates, AddressLookup.Scoping.MARKER_OWNER);
+    }
+
+    /**
+     * {@link #projectDecision(IProject, IBmModel, MetadataScope, List)} with the given scoping.
+     *
+     * @param project the project in scope
+     * @param bmModel its BM model, or {@code null} when it could not be obtained
+     * @param metadataScope its metadata root, or {@code null} when it could not be resolved
+     * @param candidates the addresses this request is asking about
+     * @param scoping what a resolved address scopes the scan to
+     * @return this project's decision, or {@code null} when it contributes nothing at all
+     */
+    static ProjectResolution projectDecision(IProject project, IBmModel bmModel,
+        MetadataScope metadataScope, List<String> candidates, AddressLookup.Scoping scoping)
+    {
         if (bmModel == null || metadataScope == null || metadataScope.externalRootUnavailable()
             || (!metadataScope.isExternalObjects() && metadataScope.configuration() == null))
         {
             // It cannot answer - but WHY decides everything (see unreadableProjectDecision).
             return unreadableProjectDecision(project, metadataScope, candidates);
         }
-        return ProjectAddressLookup.resolveInProject(project, bmModel, metadataScope, candidates);
+        return ProjectAddressLookup.resolveInProject(project, bmModel, metadataScope, candidates, scoping);
     }
 
     /**

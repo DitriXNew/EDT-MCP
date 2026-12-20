@@ -221,7 +221,7 @@ public class GetMarkersTool implements IMcpTool
                 projects = ProjectContext.allProjects();
             }
 
-            ExactObjectScope exact = objectFqns.isEmpty() ? null : ExactObjectScope.resolve(projectName, objectFqns);
+            ExactObjectScope exact = objectFqns.isEmpty() ? null : ExactObjectScope.forMarkers(projectName, objectFqns);
             if (exact != null && exact.errorJson() != null)
             {
                 return exact.errorJson();

@@ -396,3 +396,47 @@ def test_the_old_file_mask_parameter_is_refused():
                      "the retired fileMask parameter")
     assert_error_quality(e, names=["fileMask"], suggests=["objectFqns"], ctx="retired fileMask")
     assert_no_diff("a refused call must not touch the project on disk")
+
+
+def _seed_owned_template(owner, name, marker):
+    """A second DCS template of ``owner``, retyped to a schema, its query carrying ``marker``."""
+    fqn = owner + ".Template." + name
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "seed " + fqn)
+    wait_for_project_ready()
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": fqn,
+              "properties": [{"name": "templateType", "value": "DataCompositionSchema"}]}), "declare " + fqn + " a DCS")
+    wait_for_project_ready()
+    assert_ok(call("dcs", _with_read_hash({
+        "projectName": PROJECT,
+        "fqn": fqn,
+        "action": "upsert",
+        "type": "schema",
+        "body": {"dataSets": [{
+            "name": "DataSet1",
+            "type": "query",
+            "query": 'SELECT "%s" AS Amount' % marker,
+            "autoFillFields": False,
+            "fields": [{"dataPath": "Amount"}],
+        }]},
+    })), "author the DCS of " + fqn)
+    wait_for_project_ready()
+    return fqn
+
+
+@e2e_test(tool="search_in_dcs", kind="write-metadata")
+def test_object_fqns_naming_one_template_excludes_its_sibling():
+    """objectFqns is the address and its descendants: one of a report's two templates selects that template
+    only - never its sibling, as the problems tools' owner widening would."""
+    owner = "Report.E2EDcsTwoTemplates"
+    main = _fqn_of(_seed_report("E2EDcsTwoTemplates", MARKER + "MAIN"))
+    extra = _seed_owned_template(owner, "Extra", MARKER + "EXTRA")
+    _poll_dcs_with(os.path.join("src", "Reports", "E2EDcsTwoTemplates", "Templates", "Extra"), MARKER + "EXTRA")
+    assert main != extra, main
+    both = _search(MARKER, outputMode="files", objectFqns=[owner])
+    assert_ok(both, "objectFqns on the owner")
+    assert set(_files_rows(both.text)) == {main, extra}, "the owner selects both templates:\n" + both.text
+    for selected, sibling in ((main, extra), (extra, main)):
+        one = _search(MARKER, outputMode="files", objectFqns=[selected])
+        assert_ok(one, "objectFqns " + selected)
+        assert set(_files_rows(one.text)) == {selected}, \
+            "%s selects itself, not %s:\n%s" % (selected, sibling, one.text)

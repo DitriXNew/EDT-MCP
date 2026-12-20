@@ -108,7 +108,7 @@ public final class SearchScopeArguments
             return new SearchScopeArguments(SearchScope.of(ObjectScopeFilter.variants(objects, false), false, kinds),
                 null, null);
         }
-        ExactObjectScope exact = ExactObjectScope.resolve(projectName, objectFqns);
+        ExactObjectScope exact = ExactObjectScope.forSearch(projectName, objectFqns);
         if (exact.errorJson() != null)
         {
             return new SearchScopeArguments(null, exact, exact.errorJson());

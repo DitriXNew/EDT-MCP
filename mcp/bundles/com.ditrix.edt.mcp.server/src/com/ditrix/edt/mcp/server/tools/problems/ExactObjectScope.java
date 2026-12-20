@@ -20,7 +20,8 @@ import com.ditrix.edt.mcp.server.tools.problems.AddressLookup.AddressResolution;
  * The {@code objectFqns} filter for a tool outside get_project_errors: each address is resolved against the
  * model of every project in scope (bilingual tokens, programmatic Names, the yo fallback), and each project is then
  * matched by the spellings that resolved THERE, at a segment boundary, through {@link ObjectScopeFilter}. The
- * verdicts are get_project_errors' own.
+ * verdicts are get_project_errors' own. A marker scope also takes the owner a member's markers are reported on; a
+ * search scope is the address and its descendants only.
  */
 public final class ExactObjectScope
 {
@@ -36,16 +37,35 @@ public final class ExactObjectScope
     }
 
     /**
-     * Resolves the addresses in the named project, or in every workspace project. Opens its own BM reads.
+     * Resolves the addresses for a marker scan, in the named project or in every workspace project. Opens its own BM
+     * reads.
      *
      * @param projectName the project, or {@code null}/empty for every project
      * @param objectFqns the requested addresses, cleaned, in request order
      * @return the scope; check {@link #errorJson()} first
      */
-    public static ExactObjectScope resolve(String projectName, List<String> objectFqns)
+    public static ExactObjectScope forMarkers(String projectName, List<String> objectFqns)
+    {
+        return resolve(projectName, objectFqns, AddressLookup.Scoping.MARKER_OWNER);
+    }
+
+    /**
+     * Resolves the addresses for a search: a template does not select its sibling. Opens its own BM reads.
+     *
+     * @param projectName the project, or {@code null}/empty for every project
+     * @param objectFqns the requested addresses, cleaned, in request order
+     * @return the scope; check {@link #errorJson()} first
+     */
+    public static ExactObjectScope forSearch(String projectName, List<String> objectFqns)
+    {
+        return resolve(projectName, objectFqns, AddressLookup.Scoping.EXACT);
+    }
+
+    private static ExactObjectScope resolve(String projectName, List<String> objectFqns,
+        AddressLookup.Scoping scoping)
     {
         AddressResolution resolution = AddressLookup.resolveAddresses(objectFqns,
-            AddressLookup.exactScopeProjects(projectName), EdtAccess.projects().getBmModelManager());
+            AddressLookup.exactScopeProjects(projectName), EdtAccess.projects().getBmModelManager(), scoping);
         String error = resolution.error;
         if (error == null && resolution.resolved.isEmpty()
             && (!resolution.notFound.isEmpty() || !resolution.unsupported.isEmpty()))
