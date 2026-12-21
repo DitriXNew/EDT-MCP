@@ -105,17 +105,10 @@ public class DebugStatusTool implements IMcpTool
 
         String diagnostics = JsonUtils.extractStringArgument(params, WINDOW_DIAGNOSTICS);
         String windowId = JsonUtils.extractStringArgument(params, "windowId");
-        if (diagnostics != null && !"text".equals(diagnostics) && !"screenshot".equals(diagnostics))
+        String argumentError = validateDiagnostics(diagnostics, filterAppId, windowId);
+        if (argumentError != null)
         {
-            return ToolResult.error("Unknown windowDiagnostics. Use text or screenshot.").toJson();
-        }
-        if (diagnostics != null && (filterAppId == null || filterAppId.isBlank()))
-        {
-            return ToolResult.error("Specify applicationId for windowDiagnostics. List launches with debug_status first.").toJson();
-        }
-        if ("screenshot".equals(diagnostics) ? windowId == null || windowId.isBlank() : windowId != null)
-        {
-            return ToolResult.error("Supply windowId only with screenshot. Get it from windowDiagnostics=text.").toJson();
+            return argumentError;
         }
 
         DebugSessionRegistry.get().ensureListenerRegistered();
@@ -129,28 +122,9 @@ public class DebugStatusTool implements IMcpTool
             }
             ILaunchManager mgr = debugPlugin.getLaunchManager();
 
-            List<Map<String, Object>> launches = new ArrayList<>();
-            ILaunch selected = null;
-            for (ILaunch launch : mgr.getLaunches()) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
-            {
-                if (launch.isTerminated())
-                {
-                    continue;
-                }
-                String appId = DebugSessionRegistry.findApplicationIdFor(launch);
-                // Skip non-EDT launches entirely (e.g. Java apps, Ant tasks).
-                if (appId == null)
-                {
-                    continue;
-                }
-                if (filterAppId != null && !filterAppId.isEmpty() && !filterAppId.equals(appId))
-                {
-                    continue;
-                }
-
-                selected = launch;
-                launches.add(buildLaunchEntry(launch, appId));
-            }
+            LaunchSelection selection = selectLaunches(mgr, filterAppId);
+            List<Map<String, Object>> launches = selection.launches();
+            ILaunch selected = selection.selected();
 
             if (diagnostics != null)
             {
@@ -181,6 +155,57 @@ public class DebugStatusTool implements IMcpTool
             Log.error("Error in debug_status", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
+    }
+
+    /** Validates windowDiagnostics, applicationId and windowId together; a ready error, or null when valid. */
+    private static String validateDiagnostics(String diagnostics, String filterAppId, String windowId)
+    {
+        if (diagnostics != null && !"text".equals(diagnostics) && !"screenshot".equals(diagnostics))
+        {
+            return ToolResult.error("Unknown windowDiagnostics. Use text or screenshot.").toJson();
+        }
+        if (diagnostics != null && (filterAppId == null || filterAppId.isBlank()))
+        {
+            return ToolResult.error("Specify applicationId for windowDiagnostics. List launches with debug_status first.").toJson();
+        }
+        if ("screenshot".equals(diagnostics) ? windowId == null || windowId.isBlank() : windowId != null)
+        {
+            return ToolResult.error("Supply windowId only with screenshot. Get it from windowDiagnostics=text.").toJson();
+        }
+        return null;
+    }
+
+    /** The active EDT launches' entries, and the last such launch (or {@code null} when there is none). */
+    private record LaunchSelection(List<Map<String, Object>> launches, ILaunch selected)
+    {
+    }
+
+    /** Collects the non-terminated EDT launches, narrowed to {@code filterAppId} when one is given. */
+    private static LaunchSelection selectLaunches(ILaunchManager mgr, String filterAppId)
+    {
+        List<Map<String, Object>> launches = new ArrayList<>();
+        ILaunch selected = null;
+        for (ILaunch launch : mgr.getLaunches()) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
+        {
+            if (launch.isTerminated())
+            {
+                continue;
+            }
+            String appId = DebugSessionRegistry.findApplicationIdFor(launch);
+            // Skip non-EDT launches entirely (e.g. Java apps, Ant tasks).
+            if (appId == null)
+            {
+                continue;
+            }
+            if (filterAppId != null && !filterAppId.isEmpty() && !filterAppId.equals(appId))
+            {
+                continue;
+            }
+
+            selected = launch;
+            launches.add(buildLaunchEntry(launch, appId));
+        }
+        return new LaunchSelection(launches, selected);
     }
 
     /**

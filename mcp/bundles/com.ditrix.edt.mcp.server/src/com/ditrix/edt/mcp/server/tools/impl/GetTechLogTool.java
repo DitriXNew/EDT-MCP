@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 DitriX
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -90,13 +91,7 @@ public class GetTechLogTool implements IMcpTool
             int seconds = JsonNumbers.extractStrictInt(params, "readBudgetSeconds", 10, 1, TechLogReader.MAX_BUDGET_SECONDS);
             if (mode.equals("describe"))
             {
-                List<String> categories = new ArrayList<>(), ids = new ArrayList<>();
-                if (present(event)) { categories.add(EVENTS); ids.add(event); }
-                if (present(property)) { categories.add("properties"); ids.add(property); }
-                if (present(profile)) { categories.add("profiles"); ids.add(profile); }
-                if (present(problem)) { categories.add("problems"); ids.add(problem); }
-                if (ids.size() > 1) throw new IllegalArgumentException("describe accepts one of event, property, profile, problem; call it separately for each entry.");
-                return warning + TechLogKnowledge.describe(ids.isEmpty() ? "" : categories.get(0), ids.isEmpty() ? "" : ids.get(0));
+                return warning + describe(event, property, profile, problem);
             }
             if (!List.of(SUMMARY, DETAILS, CHAIN, EVENTS).contains(mode))
                 throw new IllegalArgumentException("Unknown mode '" + mode + "'; use describe, summary, details, chain or events.");
@@ -108,27 +103,20 @@ public class GetTechLogTool implements IMcpTool
             {
                 if (mode.equals(DETAILS))
                 {
-                    if (!present(groupId)) throw new IllegalArgumentException("groupId is required in details; get it from summary for the same path and filters.");
-                    return header + TechLogEventTable.renderEvents(TechLogAnalysis.details(index, groupId), limit, offset, reads);
+                    return header + detailsPage(index, groupId, limit, offset, reads);
                 }
                 if (mode.equals(CHAIN))
                 {
-                    if (!present(occurrenceId)) throw new IllegalArgumentException("occurrenceId is required in chain; get it from details or events.");
-                    var chain = TechLogAnalysis.chain(index, occurrenceId);
-                    var anchor = chain.events().stream().filter(e -> e.id().equals(occurrenceId)).findFirst().orElseThrow();
-                    return header + chain.completeness() + "\n\n" + TechLogEventTable.renderEvents(chain.events(), limit, offset, reads, anchor.start());
+                    return header + chainPage(index, occurrenceId, limit, offset, reads);
                 }
                 if (present(contains) && !present(property))
                     throw new IllegalArgumentException("contains requires property in events; for example property=Context, contains=Module.");
                 List<TechLogReader.Event> matches = new ArrayList<>();
-                LocalDateTime lower = present(from) ? TechLogReader.time(from) : LocalDateTime.MIN;
-                LocalDateTime upper = present(to) ? TechLogReader.time(to) : LocalDateTime.MAX;
+                LocalDateTime lower = timeOr(from, LocalDateTime.MIN);
+                LocalDateTime upper = timeOr(to, LocalDateTime.MAX);
                 for (var e : index.events)
                 {
-                    if (present(event) && !e.name().equalsIgnoreCase(event) || e.durationUs() < minDuration * 1000L
-                        || present(session) && !e.session().equals(session) || e.end().isBefore(lower) || e.end().isAfter(upper)) continue;
-                    if (!present(contains) || TechLogReader.get(reads.read(e.pointer()), property)
-                        .toLowerCase(java.util.Locale.ROOT).contains(contains.toLowerCase(java.util.Locale.ROOT)))
+                    if (!filteredOut(e, event, minDuration, session, lower, upper) && containsMatch(reads, e, property, contains))
                     {
                         matches.add(e);
                     }
@@ -138,6 +126,59 @@ public class GetTechLogTool implements IMcpTool
         }
         catch (Exception e) { return ToolResult.error(warning + "get_tech_log: " + e.getMessage()
             + ". Use mode=describe or get_tool_guide('get_tech_log') for supported inputs.").toJson(); }
+    }
+
+    /** The describe answer for the one given reference; empty category and id when none is given. */
+    private static String describe(String event, String property, String profile, String problem)
+    {
+        List<String> categories = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
+        if (present(event)) { categories.add(EVENTS); ids.add(event); }
+        if (present(property)) { categories.add("properties"); ids.add(property); }
+        if (present(profile)) { categories.add("profiles"); ids.add(profile); }
+        if (present(problem)) { categories.add("problems"); ids.add(problem); }
+        if (ids.size() > 1) throw new IllegalArgumentException("describe accepts one of event, property, profile, problem; call it separately for each entry.");
+        return TechLogKnowledge.describe(ids.isEmpty() ? "" : categories.get(0), ids.isEmpty() ? "" : ids.get(0));
+    }
+
+    /** The details page of one summary group. */
+    private static String detailsPage(TechLogReader.Index index, String groupId, int limit, int offset,
+        TechLogReader.ReadSession reads) throws IOException
+    {
+        if (!present(groupId)) throw new IllegalArgumentException("groupId is required in details; get it from summary for the same path and filters.");
+        return TechLogEventTable.renderEvents(TechLogAnalysis.details(index, groupId), limit, offset, reads);
+    }
+
+    /** The correlated chain around one occurrence, anchored at that occurrence's start. */
+    private static String chainPage(TechLogReader.Index index, String occurrenceId, int limit, int offset,
+        TechLogReader.ReadSession reads) throws IOException
+    {
+        if (!present(occurrenceId)) throw new IllegalArgumentException("occurrenceId is required in chain; get it from details or events.");
+        var chain = TechLogAnalysis.chain(index, occurrenceId);
+        var anchor = chain.events().stream().filter(e -> e.id().equals(occurrenceId)).findFirst().orElseThrow();
+        return chain.completeness() + "\n\n" + TechLogEventTable.renderEvents(chain.events(), limit, offset, reads, anchor.start());
+    }
+
+    /** The parsed time bound, or {@code fallback} when none is given. */
+    private static LocalDateTime timeOr(String value, LocalDateTime fallback)
+    {
+        return present(value) ? TechLogReader.time(value) : fallback;
+    }
+
+    /** Whether an event fails the events-mode name, duration, session or time-window filter. */
+    private static boolean filteredOut(TechLogReader.Event e, String event, int minDuration, String session,
+        LocalDateTime lower, LocalDateTime upper)
+    {
+        return present(event) && !e.name().equalsIgnoreCase(event) || e.durationUs() < minDuration * 1000L
+            || present(session) && !e.session().equals(session) || e.end().isBefore(lower) || e.end().isAfter(upper);
+    }
+
+    /** Whether the event's property contains the substring, case-insensitively; true when no substring is given. */
+    private static boolean containsMatch(TechLogReader.ReadSession reads, TechLogReader.Event e, String property,
+        String contains) throws IOException
+    {
+        return !present(contains) || TechLogReader.get(reads.read(e.pointer()), property)
+            .toLowerCase(java.util.Locale.ROOT).contains(contains.toLowerCase(java.util.Locale.ROOT));
     }
 
     private static boolean present(String value) { return value != null && !value.isBlank(); }

@@ -880,22 +880,7 @@ public class BuildExternalObjectsTool implements IMcpTool
             // when recordBuildTime=false, so the build leaves the object (and its .mdo) untouched.
             if (bc.recordBuildTime)
             {
-                if (!support.stampBuildTime(bc, target))
-                {
-                    // The object left the model between enumeration and this transaction: nothing was
-                    // stamped, so no stamp fact is recorded and the object is not dumped.
-                    throw new IllegalStateException("External object '" + target.name //$NON-NLS-1$
-                        + "' is no longer in the model (it may have been deleted); it was not stamped or built."); //$NON-NLS-1$
-                }
-                // The BM transaction found the object and returned successfully. Everything below (export,
-                // re-resolve and runtime dump) can fail after this committed model change.
-                bc.mutationCommitted.set(true);
-                result.put(RES_BUILD_TIME_RECORDED, true);
-                if (!support.exportStamp(bc, target))
-                {
-                    // The stamp stays in the model; only its .mdo save was not accepted. Reported, not fatal.
-                    result.put(RES_STAMP_EXPORT_REFUSED, true);
-                }
+                stampAndExport(bc, target, result);
             }
             // Re-resolve the object handle inside a SHORT read transaction, then dump OUTSIDE it (see
             // Support#resolveObject). null = the object was deleted between enumeration and the dump.
@@ -940,6 +925,27 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
         result.put(RES_DURATION_MS, System.currentTimeMillis() - startMs);
         return result;
+    }
+
+    /** Stamps the build time into the object's Comment and exports the .mdo, recording both facts in {@code result}. */
+    private void stampAndExport(BuildContext bc, Target target, Map<String, Object> result)
+    {
+        if (!support.stampBuildTime(bc, target))
+        {
+            // The object left the model between enumeration and this transaction: nothing was
+            // stamped, so no stamp fact is recorded and the object is not dumped.
+            throw new IllegalStateException("External object '" + target.name //$NON-NLS-1$
+                + "' is no longer in the model (it may have been deleted); it was not stamped or built."); //$NON-NLS-1$
+        }
+        // The BM transaction found the object and returned successfully. Everything below (export,
+        // re-resolve and runtime dump) can fail after this committed model change.
+        bc.mutationCommitted.set(true);
+        result.put(RES_BUILD_TIME_RECORDED, true);
+        if (!support.exportStamp(bc, target))
+        {
+            // The stamp stays in the model; only its .mdo save was not accepted. Reported, not fatal.
+            result.put(RES_STAMP_EXPORT_REFUSED, true);
+        }
     }
 
     /**

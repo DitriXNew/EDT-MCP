@@ -20,6 +20,7 @@ import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.bp.scheme.model.GraphicalScheme;
 import com._1c.g5.v8.dt.bp.scheme.model.GraphicalSchemeConnection;
 import com._1c.g5.v8.dt.bp.scheme.model.GraphicalSchemeFigure;
+import com._1c.g5.v8.dt.bp.scheme.model.GraphicalSchemeItem;
 import com._1c.g5.v8.dt.bp.scheme.model.GraphicalSchemeItemType;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupportProvider;
 import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
@@ -41,6 +42,7 @@ import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataLanguageUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
+import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
@@ -252,112 +254,134 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
             return ToolResult.error("BM model unavailable for '" + args.projectName()
                 + REFRESH_THE_PROJECT_AND_RETRY).toJson();
         }
-        Snapshot snapshot = BmTransactions.read(model, "ReadBusinessProcessRouteMap", (tx, pm) -> {
-            var currentScope = transactionScope(ctx, tx);
-            var node = MetadataNodeResolver.resolveExisting(currentScope, args.fqn());
-            BusinessProcess owner = requireBusinessProcess(node == null ? null : node.object,
-                node != null && node.topLevel, args.fqn());
-            requireSupportedOwner(owner);
-            if (!args.action().equals("get"))
-            {
-                String refusal = VendorSupportGuard.refusalForFqn(currentScope, args.fqn(),
-                    VendorSupportGuard.Intent.MODIFY);
-                if (refusal != null)
-                {
-                    throw Refusals.argument(refusal);
-                }
-            }
-            Content content = readContent(tx, owner, EdtAccess.projects().getTopObjectFqnGenerator());
-            String schemeFqn = content.fqn();
-            var filesystem = MdPlugin.getDefault().getInjector().getInstance(IProjectFileSystemSupportProvider.class)
-                .getProjectFileSystemSupport(ctx.project);
-            IPath file = filesystem == null ? null
-                : filesystem.getPath(owner, MdClassPackage.Literals.BUSINESS_PROCESS__FLOWCHART);
-            if (file == null)
-            {
-                throw Refusals.state("Cannot resolve the route-map file for '" + args.fqn()
-                    + REFRESH_THE_PROJECT_AND_RETRY);
-            }
-            GraphicalScheme existing = content.scheme();
-            String language = MetadataLanguageUtils.resolveLanguageCode(currentScope.configuration(), args.language());
-            if (args.request() != null)
-            {
-                boolean titles = args.request().points().stream().anyMatch(point -> point.title() != null)
-                    || args.request().connections().stream().anyMatch(connection -> connection.title() != null);
-                if (titles)
-                {
-                    language = MetadataLanguageUtils.resolveSynonymLanguage(currentScope.configuration(), "title", args.language(),
-                        "route-map titles");
-                }
-            }
-            JsonObject result = RouteMapReader.read(existing, language);
-            result.addProperty("success", true);
-            result.addProperty(McpKeys.ACTION, args.action());
-            result.addProperty("fqn", ((IBmObject)owner).bmGetFqn());
-            result.addProperty(ROUTE_MAP_FQN, schemeFqn);
-            result.addProperty("file", file.toPortableString());
-            if (language != null)
-            {
-                result.addProperty(LANGUAGE, language);
-            }
-            return new Snapshot(((IBmObject)owner).bmGetId(), ((IBmObject)owner).bmGetFqn(), schemeFqn,
-                file.toPortableString(), language,
-                existing == null ? null : EcoreUtil.copy(existing), result);
-        });
+        Snapshot snapshot = BmTransactions.read(model, "ReadBusinessProcessRouteMap",
+            (tx, pm) -> readSnapshot(tx, ctx, args));
         if (args.action().equals("get"))
         {
             WriteScope.recordNothingQueued();
             return GsonProvider.toJson(snapshot.result());
         }
         MapPreview preview = mapPreview(snapshot.previous());
-        return consentAndWrite(args.action(), snapshot.ownerFqn(), preview, () -> {
-                BmTransactions.BmOperation<Void> mutation = (tx, pm) -> {
-                    BusinessProcess owner = requireBusinessProcess((EObject)tx.getObjectById(snapshot.ownerId()),
-                        true, snapshot.ownerFqn());
-                    requireSupportedOwner(owner);
-                    GraphicalScheme scheme = RouteMapWriter.existing(tx, snapshot.schemeFqn());
-                    if (!EcoreUtil.equals(snapshot.previous(), scheme))
-                    {
-                        throw Refusals.argument("Route map of '" + snapshot.ownerFqn()
-                            + "' changed during consent. Call action='get' and retry.");
-                    }
-                    if (args.action().equals(REMOVE))
-                    {
-                        tx.detachTopObject((IBmObject)scheme);
-                    }
-                    else
-                    {
-                        if (scheme == null)
-                        {
-                            var manager = EdtAccess.projects().getV8ProjectManager();
-                            var project = manager == null ? null : manager.getProject(ctx.project);
-                            if (project == null)
-                            {
-                                throw Refusals.state("Cannot resolve the runtime version for '"
-                                    + args.projectName() + REFRESH_THE_PROJECT_AND_RETRY);
-                            }
-                            scheme = RouteMapWriter.attach(tx, snapshot.schemeFqn(), project.getVersion());
-                        }
-                        RouteMapWriter.replace(scheme, args.request(), snapshot.language(), owner);
-                    }
-                    return null;
-                };
-                applyMutation(model, args.action(), mutation);
-                boolean persisted = false;
-                if (args.action().equals(REMOVE))
+        return consentAndWrite(args.action(), snapshot.ownerFqn(), preview,
+            () -> writeRouteMap(model, ctx, args, snapshot, preview));
+    }
+
+    /** The read transaction's body: resolves the owner, its route map and file, and the answer for get. */
+    private static Snapshot readSnapshot(IBmTransaction tx, ProjectContext ctx, Inputs args)
+    {
+        var currentScope = transactionScope(ctx, tx);
+        var node = MetadataNodeResolver.resolveExisting(currentScope, args.fqn());
+        BusinessProcess owner = requireBusinessProcess(node == null ? null : node.object,
+            node != null && node.topLevel, args.fqn());
+        requireSupportedOwner(owner);
+        if (!args.action().equals("get"))
+        {
+            String refusal = VendorSupportGuard.refusalForFqn(currentScope, args.fqn(),
+                VendorSupportGuard.Intent.MODIFY);
+            if (refusal != null)
+            {
+                throw Refusals.argument(refusal);
+            }
+        }
+        Content content = readContent(tx, owner, EdtAccess.projects().getTopObjectFqnGenerator());
+        String schemeFqn = content.fqn();
+        var filesystem = MdPlugin.getDefault().getInjector().getInstance(IProjectFileSystemSupportProvider.class)
+            .getProjectFileSystemSupport(ctx.project);
+        IPath file = filesystem == null ? null
+            : filesystem.getPath(owner, MdClassPackage.Literals.BUSINESS_PROCESS__FLOWCHART);
+        if (file == null)
+        {
+            throw Refusals.state("Cannot resolve the route-map file for '" + args.fqn()
+                + REFRESH_THE_PROJECT_AND_RETRY);
+        }
+        GraphicalScheme existing = content.scheme();
+        String language = snapshotLanguage(currentScope, args);
+        JsonObject result = RouteMapReader.read(existing, language);
+        result.addProperty("success", true);
+        result.addProperty(McpKeys.ACTION, args.action());
+        result.addProperty("fqn", ((IBmObject)owner).bmGetFqn());
+        result.addProperty(ROUTE_MAP_FQN, schemeFqn);
+        result.addProperty("file", file.toPortableString());
+        if (language != null)
+        {
+            result.addProperty(LANGUAGE, language);
+        }
+        return new Snapshot(((IBmObject)owner).bmGetId(), ((IBmObject)owner).bmGetFqn(), schemeFqn,
+            file.toPortableString(), language,
+            existing == null ? null : EcoreUtil.copy(existing), result);
+    }
+
+    /** The language code for the answer; a request with titles needs a declared synonym language. */
+    private static String snapshotLanguage(MetadataScope currentScope, Inputs args)
+    {
+        String language = MetadataLanguageUtils.resolveLanguageCode(currentScope.configuration(), args.language());
+        if (args.request() != null)
+        {
+            boolean titles = args.request().points().stream().anyMatch(point -> point.title() != null)
+                || args.request().connections().stream().anyMatch(connection -> connection.title() != null);
+            if (titles)
+            {
+                language = MetadataLanguageUtils.resolveSynonymLanguage(currentScope.configuration(), "title", args.language(),
+                    "route-map titles");
+            }
+        }
+        return language;
+    }
+
+    /** The write after consent: mutates the route map, then exports it, and returns the answer. */
+    private static String writeRouteMap(IBmModel model, ProjectContext ctx, Inputs args, Snapshot snapshot,
+        MapPreview preview)
+    {
+        BmTransactions.BmOperation<Void> mutation = (tx, pm) -> mutateRouteMap(tx, ctx, args, snapshot);
+        applyMutation(model, args.action(), mutation);
+        boolean persisted = false;
+        if (args.action().equals(REMOVE))
+        {
+            // The global commit deletes detached content; there is no scheme left to export.
+            // The owner's flowchart reference is transient, so its .mdo is unchanged.
+            WriteScope.recordWrite(ctx.project);
+        }
+        else
+        {
+            persisted = BmTransactions.forceExportToDisk(ctx.project, snapshot.schemeFqn());
+        }
+        return writeResult(args.action(), preview, args.request()).put("fqn", snapshot.ownerFqn())
+            .put(ROUTE_MAP_FQN, snapshot.schemeFqn()).put("file", snapshot.file())
+            .put(PERSISTED, persisted).toJson();
+    }
+
+    /** The write transaction's body: removes or replaces the route map read in {@code snapshot}. */
+    private static Void mutateRouteMap(IBmTransaction tx, ProjectContext ctx, Inputs args, Snapshot snapshot)
+    {
+        BusinessProcess owner = requireBusinessProcess((EObject)tx.getObjectById(snapshot.ownerId()),
+            true, snapshot.ownerFqn());
+        requireSupportedOwner(owner);
+        GraphicalScheme scheme = RouteMapWriter.existing(tx, snapshot.schemeFqn());
+        if (!EcoreUtil.equals(snapshot.previous(), scheme))
+        {
+            throw Refusals.argument("Route map of '" + snapshot.ownerFqn()
+                + "' changed during consent. Call action='get' and retry.");
+        }
+        if (args.action().equals(REMOVE))
+        {
+            tx.detachTopObject((IBmObject)scheme);
+        }
+        else
+        {
+            if (scheme == null)
+            {
+                var manager = EdtAccess.projects().getV8ProjectManager();
+                var project = manager == null ? null : manager.getProject(ctx.project);
+                if (project == null)
                 {
-                    // The global commit deletes detached content; there is no scheme left to export.
-                    // The owner's flowchart reference is transient, so its .mdo is unchanged.
-                    WriteScope.recordWrite(ctx.project);
+                    throw Refusals.state("Cannot resolve the runtime version for '"
+                        + args.projectName() + REFRESH_THE_PROJECT_AND_RETRY);
                 }
-                else
-                {
-                    persisted = BmTransactions.forceExportToDisk(ctx.project, snapshot.schemeFqn());
-                }
-                return writeResult(args.action(), preview, args.request()).put("fqn", snapshot.ownerFqn())
-                    .put(ROUTE_MAP_FQN, snapshot.schemeFqn()).put("file", snapshot.file())
-                    .put(PERSISTED, persisted).toJson();
-            });
+                scheme = RouteMapWriter.attach(tx, snapshot.schemeFqn(), project.getVersion());
+            }
+            RouteMapWriter.replace(scheme, args.request(), snapshot.language(), owner);
+        }
+        return null;
     }
 
     record Content(String fqn, GraphicalScheme scheme) { }
@@ -430,17 +454,28 @@ public class BusinessProcessRouteMapTool extends AbstractMetadataWriteTool
             }
             else
             {
-                String kind = item.getItemType() == null ? item.eClass().getName() : item.getItemType().getLiteral();
-                otherKinds.merge(kind + " item", 1, Integer::sum);
+                otherKinds.merge(itemKind(item) + " item", 1, Integer::sum);
             }
         }
+        return new MapPreview(true, previous.getItems().size(), points, connections, names,
+            discardedItems(points - decorations, connections, otherKinds));
+    }
+
+    /** A non-figure, non-connection item's kind: its item type literal, else its EClass name. */
+    private static String itemKind(GraphicalSchemeItem item)
+    {
+        return item.getItemType() == null ? item.eClass().getName() : item.getItemType().getLiteral();
+    }
+
+    /** The consent's list of discarded items: plain points, connections, then each other kind. */
+    private static String discardedItems(int plainPoints, int connections, Map<String, Integer> otherKinds)
+    {
         // Keep figure counts for get/remove's projection; consent lists decorations separately.
         List<String> discarded = new ArrayList<>();
-        discarded.add((points - decorations) + " points");
+        discarded.add(plainPoints + " points");
         discarded.add(connections + " connections");
         otherKinds.forEach((kind, count) -> discarded.add(count + " " + kind + (count == 1 ? "" : "s")));
-        return new MapPreview(true, previous.getItems().size(), points, connections, names,
-            String.join(" and ", discarded));
+        return String.join(" and ", discarded);
     }
 
     /** The count fields describe written items for replace and discarded items for remove. */

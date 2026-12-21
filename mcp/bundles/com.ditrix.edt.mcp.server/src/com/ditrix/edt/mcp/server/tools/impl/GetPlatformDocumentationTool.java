@@ -229,14 +229,7 @@ public class GetPlatformDocumentationTool implements IMcpTool
             // The "Type Info" bullets ("- Iterable: ...") look like parameter bullets,
             // so track the block explicitly: it opens on its header and closes at the
             // next blank line.
-            if (trimmed.equals("**Type Info:**")) //$NON-NLS-1$
-            {
-                inTypeInfo = true;
-            }
-            else if (trimmed.isEmpty())
-            {
-                inTypeInfo = false;
-            }
+            inTypeInfo = typeInfoAfter(inTypeInfo, trimmed);
             // A system enumeration's values are bullets under "## Values" and ARE the inventory, so
             // unlike a parameter list they must survive the concise rendering. The block opens on
             // its heading and closes on the next one.
@@ -253,21 +246,28 @@ public class GetPlatformDocumentationTool implements IMcpTool
             }
 
             // Collapse runs of blank lines so dropped bodies do not leave gaps.
-            if (trimmed.isEmpty())
+            if (trimmed.isEmpty() && (lastBlank || out.length() == 0))
             {
-                if (lastBlank || out.length() == 0)
-                {
-                    continue;
-                }
-                lastBlank = true;
+                continue;
             }
-            else
-            {
-                lastBlank = false;
-            }
+            lastBlank = trimmed.isEmpty();
             out.append(line).append("\n"); //$NON-NLS-1$
         }
         return out.toString();
+    }
+
+    /** Whether the {@code **Type Info:**} block is open after {@code trimmed}: its header opens it, a blank line closes it. */
+    private static boolean typeInfoAfter(boolean inTypeInfo, String trimmed)
+    {
+        if (trimmed.equals("**Type Info:**")) //$NON-NLS-1$
+        {
+            return true;
+        }
+        if (trimmed.isEmpty())
+        {
+            return false;
+        }
+        return inTypeInfo;
     }
 
     /**

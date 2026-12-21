@@ -212,18 +212,12 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
             return ctx.error;
         }
         IProject project = ctx.project;
-        String modulePath = null;
-        if (given(params, McpKeys.FQN) || given(params, McpKeys.MODULE_TYPE))
+        ModuleLocator moduleLocator = readModuleLocator(params, projectName);
+        if (moduleLocator.error() != null)
         {
-            ModuleAddressArguments.Outcome module = ModuleAddressArguments.read(params,
-                com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName),
-                ModuleAddressArguments.Need.EXISTING_FILE);
-            if (!module.ok())
-            {
-                return module.errorJson();
-            }
-            modulePath = BslModuleFiles.sourceRelativePath(module.module().file());
+            return moduleLocator.error();
         }
+        String modulePath = moduleLocator.modulePath();
 
         IMarkerManager markerManager = EdtAccess.validation().getMarkerManager();
         IFixManager fixManager = EdtAccess.validation().getFixManager();
@@ -289,6 +283,28 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
             return locked;
         }
         return applyFix(fixManager, dtProject, chosen, variant, projectName);
+    }
+
+    /** The optional module locator ({@code fqn}/{@code moduleType}): a source-relative path, or a ready error. */
+    private record ModuleLocator(String modulePath, String error)
+    {
+    }
+
+    /** Reads the optional module locator; a {@code null} path when neither locator argument is given. */
+    private static ModuleLocator readModuleLocator(Map<String, String> params, String projectName)
+    {
+        if (given(params, McpKeys.FQN) || given(params, McpKeys.MODULE_TYPE))
+        {
+            ModuleAddressArguments.Outcome module = ModuleAddressArguments.read(params,
+                com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName),
+                ModuleAddressArguments.Need.EXISTING_FILE);
+            if (!module.ok())
+            {
+                return new ModuleLocator(null, module.errorJson());
+            }
+            return new ModuleLocator(BslModuleFiles.sourceRelativePath(module.module().file()), null);
+        }
+        return new ModuleLocator(null, null);
     }
 
     /**
@@ -375,36 +391,47 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
     {
         List<MarkerMatch> matches = new ArrayList<>();
         MarkerRows.indexedMarkers(markerManager, project, null).forEach(marker -> {
-            IProject markerProject = marker.getProject();
-            if (markerProject == null || !markerProject.equals(project))
+            MarkerMatch match = matchOf(marker, checkRepository, project, checkId, modulePath, line);
+            if (match != null)
             {
-                return;
+                matches.add(match);
             }
-            String shortUid = marker.getCheckId() != null ? marker.getCheckId() : ""; //$NON-NLS-1$
-            String symbolic = MarkerCheckIds.resolveSymbolicCheckId(marker, shortUid, checkRepository);
-            if (!MarkerCheckIds.checkIdMatchesExact(shortUid, symbolic, checkId))
-            {
-                return;
-            }
-            MarkerRows.Row loc = new MarkerRows.Row();
-            MarkerRows.populateModuleLocation(marker, loc);
-            // Case-insensitive, like the checkId half of the same locator (checkIdMatchesExact) -
-            // a caller reconstructing the locator rather than copying it verbatim should not be
-            // rejected by a module-path case mismatch the checkId half would have tolerated.
-            if (modulePath != null && !modulePath.isEmpty()
-                && (loc.modulePath == null || !modulePath.equalsIgnoreCase(loc.modulePath)))
-            {
-                return;
-            }
-            if (line >= 1 && (loc.line == null || loc.line.intValue() != line))
-            {
-                return;
-            }
-            matches.add(new MarkerMatch(marker, symbolic != null ? symbolic : shortUid,
-                loc.modulePath, loc.line, marker.getMessage() != null ? marker.getMessage() : "")); //$NON-NLS-1$
         });
         matches.sort(MarkerMatch.DETERMINISTIC_ORDER);
         return matches;
+    }
+
+    /** One marker as a {@link MarkerMatch} when it fits the project and locator, else {@code null}. */
+    private static MarkerMatch matchOf(Marker marker, ICheckRepository checkRepository, IProject project,
+        String checkId, String modulePath, int line)
+    {
+        IProject markerProject = marker.getProject();
+        if (markerProject == null || !markerProject.equals(project))
+        {
+            return null;
+        }
+        String shortUid = marker.getCheckId() != null ? marker.getCheckId() : ""; //$NON-NLS-1$
+        String symbolic = MarkerCheckIds.resolveSymbolicCheckId(marker, shortUid, checkRepository);
+        if (!MarkerCheckIds.checkIdMatchesExact(shortUid, symbolic, checkId))
+        {
+            return null;
+        }
+        MarkerRows.Row loc = new MarkerRows.Row();
+        MarkerRows.populateModuleLocation(marker, loc);
+        // Case-insensitive, like the checkId half of the same locator (checkIdMatchesExact) -
+        // a caller reconstructing the locator rather than copying it verbatim should not be
+        // rejected by a module-path case mismatch the checkId half would have tolerated.
+        if (modulePath != null && !modulePath.isEmpty()
+            && (loc.modulePath == null || !modulePath.equalsIgnoreCase(loc.modulePath)))
+        {
+            return null;
+        }
+        if (line >= 1 && (loc.line == null || loc.line.intValue() != line))
+        {
+            return null;
+        }
+        return new MarkerMatch(marker, symbolic != null ? symbolic : shortUid,
+            loc.modulePath, loc.line, marker.getMessage() != null ? marker.getMessage() : ""); //$NON-NLS-1$
     }
 
     /**

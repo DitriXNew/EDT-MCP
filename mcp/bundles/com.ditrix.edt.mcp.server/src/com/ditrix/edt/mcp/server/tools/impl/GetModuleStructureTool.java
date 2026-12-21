@@ -207,19 +207,8 @@ public class GetModuleStructureTool implements IMcpTool
         List<VariableInfo> variables = includeVariables ? collectVariables(module, regions) : null;
 
         // Count procedures and functions
-        int procCount = 0;
-        int funcCount = 0;
-        for (MethodInfo m : methods)
-        {
-            if (m.isFunction)
-            {
-                funcCount++;
-            }
-            else
-            {
-                procCount++;
-            }
-        }
+        int funcCount = countFunctions(methods);
+        int procCount = methods.size() - funcCount;
 
         // Get total line count
         int totalLines = 0;
@@ -234,24 +223,7 @@ public class GetModuleStructureTool implements IMcpTool
         sb.append("## Module Structure: ").append(label).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         if (syntax != null || recovered || corrected)
         {
-            sb.append("> **Incomplete EDT parse.** EDT model methods: ").append(modelMethods.size()) //$NON-NLS-1$
-                .append(". Saved text declarations: ").append(text == null ? "unavailable" : text.spans().size()) //$NON-NLS-1$ //$NON-NLS-2$
-                .append('.');
-            if (syntax != null && syntax.message() != null)
-            {
-                sb.append(" First syntax error at line ").append(syntax.line()).append(": ") //$NON-NLS-1$ //$NON-NLS-2$
-                    .append(syntax.message().replace('\n', ' ').replace('\r', ' '))
-                    .append(". EDT could not reliably parse past this error."); //$NON-NLS-1$
-            }
-            else if (syntax != null)
-            {
-                sb.append(" EDT reported syntax errors without a location."); //$NON-NLS-1$
-            }
-            if (recovered && !text.addressable())
-            {
-                sb.append(" Methods recovered from text have no end line: ").append(text.undelimited()).append('.'); //$NON-NLS-1$
-            }
-            sb.append("\n\n"); //$NON-NLS-1$
+            appendIncompleteParseNotice(sb, modelMethods.size(), text, syntax, recovered);
             if (sourceLines != null)
             {
                 totalLines = sourceLines.size();
@@ -262,17 +234,7 @@ public class GetModuleStructureTool implements IMcpTool
         appendDuplicateNames(sb, sourceLines, methods);
 
         // Regions section
-        if (!regions.isEmpty())
-        {
-            sb.append("### Regions\n\n"); //$NON-NLS-1$
-            for (RegionInfo region : regions)
-            {
-                sb.append("- ").append(region.name) //$NON-NLS-1$
-                  .append(" (line ").append(region.startLine) //$NON-NLS-1$
-                  .append("-").append(region.endLine).append(")\n"); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            sb.append("\n"); //$NON-NLS-1$
-        }
+        appendRegions(sb, regions);
 
         // Variables section
         if (variables != null && !variables.isEmpty())
@@ -301,6 +263,73 @@ public class GetModuleStructureTool implements IMcpTool
         return sb.toString();
     }
 
+    /** The number of functions among {@code methods}; the rest are procedures. */
+    private static int countFunctions(List<MethodInfo> methods)
+    {
+        int funcCount = 0;
+        for (MethodInfo m : methods)
+        {
+            if (m.isFunction)
+            {
+                funcCount++;
+            }
+        }
+        return funcCount;
+    }
+
+    /** The notice that EDT's parse is incomplete: model and text counts, the first syntax error, undelimited methods. */
+    private static void appendIncompleteParseNotice(StringBuilder sb, int modelMethodCount,
+        BslMethodRecovery.TextScan text, BslMethodRecovery.SyntaxIssue syntax, boolean recovered)
+    {
+        sb.append("> **Incomplete EDT parse.** EDT model methods: ").append(modelMethodCount) //$NON-NLS-1$
+            .append(". Saved text declarations: ").append(text == null ? "unavailable" : text.spans().size()) //$NON-NLS-1$ //$NON-NLS-2$
+            .append('.');
+        if (syntax != null && syntax.message() != null)
+        {
+            sb.append(" First syntax error at line ").append(syntax.line()).append(": ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(syntax.message().replace('\n', ' ').replace('\r', ' '))
+                .append(". EDT could not reliably parse past this error."); //$NON-NLS-1$
+        }
+        else if (syntax != null)
+        {
+            sb.append(" EDT reported syntax errors without a location."); //$NON-NLS-1$
+        }
+        if (recovered && !text.addressable())
+        {
+            sb.append(" Methods recovered from text have no end line: ").append(text.undelimited()).append('.'); //$NON-NLS-1$
+        }
+        sb.append("\n\n"); //$NON-NLS-1$
+    }
+
+    /** The Regions section; nothing when the module has no region. */
+    private static void appendRegions(StringBuilder sb, List<RegionInfo> regions)
+    {
+        if (!regions.isEmpty())
+        {
+            sb.append("### Regions\n\n"); //$NON-NLS-1$
+            for (RegionInfo region : regions)
+            {
+                sb.append("- ").append(region.name) //$NON-NLS-1$
+                  .append(" (line ").append(region.startLine) //$NON-NLS-1$
+                  .append("-").append(region.endLine).append(")\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            sb.append("\n"); //$NON-NLS-1$
+        }
+    }
+
+    /** Each named method's start lines, keyed by name, case-insensitively. */
+    private static Map<String, List<Integer>> startLinesByName(List<MethodInfo> methods)
+    {
+        Map<String, List<Integer>> byName = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (MethodInfo method : methods)
+        {
+            if (method.name != null)
+            {
+                byName.computeIfAbsent(method.name, name -> new ArrayList<>()).add(method.startLine);
+            }
+        }
+        return byName;
+    }
 
     /**
      * The notice of the names the module declares more than once (#987), above the table that lists each of them:
@@ -320,14 +349,7 @@ public class GetModuleStructureTool implements IMcpTool
         }
         else
         {
-            Map<String, List<Integer>> byName = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-            for (MethodInfo method : methods)
-            {
-                if (method.name != null)
-                {
-                    byName.computeIfAbsent(method.name, name -> new ArrayList<>()).add(method.startLine);
-                }
-            }
+            Map<String, List<Integer>> byName = startLinesByName(methods);
             for (Map.Entry<String, List<Integer>> entry : byName.entrySet())
             {
                 if (entry.getValue().size() > 1)
@@ -680,14 +702,7 @@ public class GetModuleStructureTool implements IMcpTool
     private static boolean recoverMethods(List<MethodInfo> methods, BslMethodRecovery.TextScan text,
         List<String> interception)
     {
-        Map<String, List<Integer>> modelStarts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        for (MethodInfo method : methods)
-        {
-            if (method.name != null)
-            {
-                modelStarts.computeIfAbsent(method.name, name -> new ArrayList<>()).add(method.startLine);
-            }
-        }
+        Map<String, List<Integer>> modelStarts = startLinesByName(methods);
         List<BslModuleUtils.MethodSpan> missing = text.missing(modelStarts);
         if (missing.isEmpty())
         {
@@ -696,36 +711,50 @@ public class GetModuleStructureTool implements IMcpTool
         Map<Integer, String> recoveredRegions = text.regions(missing);
         for (BslModuleUtils.MethodSpan span : missing)
         {
-            MethodInfo info = new MethodInfo();
-            info.name = span.name;
-            info.isFunction = span.isFunction;
-            info.isExport = text.exported(span);
-            info.startLine = text.firstCodeLine(span) + 1;
-            // A text the line scanner cannot delimit gives no end: a span would borrow another method's.
-            info.endLine = text.addressable() ? span.endLine + 1 : UNKNOWN_END;
-            List<BslMethodRecovery.Annotation> annotations = text.annotations(span);
-            info.executionContext = annotations.isEmpty() ? null
-                : annotations.stream().map(a -> "&" + a.name()).collect(Collectors.joining(", ")); //$NON-NLS-1$ //$NON-NLS-2$
-            for (BslMethodRecovery.Annotation annotation : annotations)
-            {
-                if (annotation.interception())
-                {
-                    interception.add("`" + span.name + "` -> intercepts core method `" //$NON-NLS-1$ //$NON-NLS-2$
-                        + (annotation.value() == null || annotation.value().isEmpty() ? "?" : annotation.value()) //$NON-NLS-1$
-                        + "` via `&" + annotation.name() + "` (read from saved text; EDT did not resolve it)"); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-            }
-            info.region = recoveredRegions.get(span.declarationLine);
-            info.recovered = span.complete ? " _(recovered from text)_" //$NON-NLS-1$
-                : " _(recovered from text, missing terminator)_"; //$NON-NLS-1$
-            if (!text.addressable())
-            {
-                info.recovered = " _(recovered from text, end line unknown)_"; //$NON-NLS-1$
-            }
-            methods.add(info);
+            methods.add(recoveredMethod(span, text, recoveredRegions, interception));
         }
         methods.sort(Comparator.comparingInt(method -> method.startLine));
         return true;
+    }
+
+    /** A method the model lacks, as its saved text declares it; its interception links go to {@code interception}. */
+    private static MethodInfo recoveredMethod(BslModuleUtils.MethodSpan span, BslMethodRecovery.TextScan text,
+        Map<Integer, String> recoveredRegions, List<String> interception)
+    {
+        MethodInfo info = new MethodInfo();
+        info.name = span.name;
+        info.isFunction = span.isFunction;
+        info.isExport = text.exported(span);
+        info.startLine = text.firstCodeLine(span) + 1;
+        // A text the line scanner cannot delimit gives no end: a span would borrow another method's.
+        info.endLine = text.addressable() ? span.endLine + 1 : UNKNOWN_END;
+        List<BslMethodRecovery.Annotation> annotations = text.annotations(span);
+        info.executionContext = annotations.isEmpty() ? null
+            : annotations.stream().map(a -> "&" + a.name()).collect(Collectors.joining(", ")); //$NON-NLS-1$ //$NON-NLS-2$
+        addInterceptions(span.name, annotations, interception);
+        info.region = recoveredRegions.get(span.declarationLine);
+        info.recovered = span.complete ? " _(recovered from text)_" //$NON-NLS-1$
+            : " _(recovered from text, missing terminator)_"; //$NON-NLS-1$
+        if (!text.addressable())
+        {
+            info.recovered = " _(recovered from text, end line unknown)_"; //$NON-NLS-1$
+        }
+        return info;
+    }
+
+    /** Adds one interception link per intercepting annotation of the recovered method {@code spanName}. */
+    private static void addInterceptions(String spanName, List<BslMethodRecovery.Annotation> annotations,
+        List<String> interception)
+    {
+        for (BslMethodRecovery.Annotation annotation : annotations)
+        {
+            if (annotation.interception())
+            {
+                interception.add("`" + spanName + "` -> intercepts core method `" //$NON-NLS-1$ //$NON-NLS-2$
+                    + (annotation.value() == null || annotation.value().isEmpty() ? "?" : annotation.value()) //$NON-NLS-1$
+                    + "` via `&" + annotation.name() + "` (read from saved text; EDT did not resolve it)"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
     }
     private String collectPragmas(Method method)
     {

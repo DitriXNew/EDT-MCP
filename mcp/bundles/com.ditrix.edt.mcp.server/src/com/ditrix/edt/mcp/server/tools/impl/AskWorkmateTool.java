@@ -466,34 +466,20 @@ public class AskWorkmateTool implements IMcpTool
             return positiveIntegerError(KEY_MAX_TOOL_ROUNDS, params.get(KEY_MAX_TOOL_ROUNDS));
         }
 
-        int timeoutSeconds = DEFAULT_TIMEOUT_SECONDS;
-        if (params.containsKey(KEY_TIMEOUT_SECONDS))
+        TimeoutArgument timeout = readTimeoutSeconds(params);
+        if (timeout.error() != null)
         {
-            Integer parsedTimeout = optionalPositiveInt(params, KEY_TIMEOUT_SECONDS);
-            if (parsedTimeout == null || parsedTimeout.intValue() > MAX_TIMEOUT_SECONDS)
-            {
-                return timeoutSecondsError(params.get(KEY_TIMEOUT_SECONDS));
-            }
-            timeoutSeconds = parsedTimeout.intValue();
+            return timeout.error();
         }
+        int timeoutSeconds = timeout.seconds();
 
         String projectName = trimToNull(JsonUtils.extractStringArgument(params, KEY_PROJECT_NAME));
-        IProject project = null;
-        if (projectName != null)
+        ProjectArgument projectArgument = resolveOptionalProject(projectName);
+        if (projectArgument.error() != null)
         {
-            ProjectContext context = ProjectContext.of(projectName);
-            if (!context.exists())
-            {
-                return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
-            }
-            if (!context.isOpen())
-            {
-                return ToolResult.error("Project '" + projectName //$NON-NLS-1$
-                    + "' is closed. Open it in EDT or omit projectName, then retry ask_workmate.") //$NON-NLS-1$
-                    .toJson();
-            }
-            project = context.project();
+            return projectArgument.error();
         }
+        IProject project = projectArgument.project();
 
         String skillName = trimToNull(JsonUtils.extractStringArgument(params, KEY_SKILL_NAME));
         String mode = trimToNull(JsonUtils.extractStringArgument(params, KEY_MODE));
@@ -529,36 +515,8 @@ public class AskWorkmateTool implements IMcpTool
         {
             JobSnapshot started = jobs.start(NAME, TimeUnit.SECONDS.toMillis(jobTimeoutSeconds),
                 MAX_CONCURRENT_JOBS,
-                "Accepted the question.", progress -> { //$NON-NLS-1$
-                    // Not progress::add: every path below reaches a point after which its
-                    // request can no longer be taken back - the chat hand-off, and equally the
-                    // facade and direct-tool dispatches, because Workmate's tools change this
-                    // configuration. Past that point the job must never be published as a
-                    // retryable failure, or the retry performs the same work twice.
-                    ProgressListener listener = jobProgress(progress);
-                    try
-                    {
-                        if (chatMode)
-                        {
-                            gateway.pushToChat(jobProject, jobQuestion, listener);
-                            return new WorkmateResponse(chatHandoffAnswer(), null);
-                        }
-                        WorkmateResponse response = gateway.ask(jobProject, jobQuestion,
-                            maxToolRounds, skillName,
-                            remainingBudgetMillis(progress, jobTimeoutSeconds), listener);
-                        if (response == null || trimToNull(response.getText()) == null)
-                        {
-                            throw new WorkmateJobException(emptyAnswerMessage(
-                                response == null ? 0 : response.getContinuations()));
-                        }
-                        return response;
-                    }
-                    catch (GatewayException e)
-                    {
-                        throw new WorkmateJobException(
-                            actionableMessage(e, jobTimeoutSeconds), e);
-                    }
-                });
+                "Accepted the question.", progress -> runQuestion(progress, chatMode, jobProject, //$NON-NLS-1$
+                    jobQuestion, maxToolRounds, skillName, jobTimeoutSeconds));
             if (started == null)
             {
                 return tooManyJobsError();
@@ -574,6 +532,87 @@ public class AskWorkmateTool implements IMcpTool
                     + "get_job_status and retry, or " //$NON-NLS-1$
                     + "restart EDT if the bundle is stopping.").toJson(); //$NON-NLS-1$
         }
+    }
+
+    /** The background job's body for {@link #start}: runs on the job's worker thread. */
+    private WorkmateResponse runQuestion(ProgressReporter progress, boolean chatMode, IProject jobProject,
+        String jobQuestion, Integer maxToolRounds, String skillName, int jobTimeoutSeconds)
+        throws WorkmateJobException
+    {
+        // Not progress::add: every path below reaches a point after which its
+        // request can no longer be taken back - the chat hand-off, and equally the
+        // facade and direct-tool dispatches, because Workmate's tools change this
+        // configuration. Past that point the job must never be published as a
+        // retryable failure, or the retry performs the same work twice.
+        ProgressListener listener = jobProgress(progress);
+        try
+        {
+            if (chatMode)
+            {
+                gateway.pushToChat(jobProject, jobQuestion, listener);
+                return new WorkmateResponse(chatHandoffAnswer(), null);
+            }
+            WorkmateResponse response = gateway.ask(jobProject, jobQuestion,
+                maxToolRounds, skillName,
+                remainingBudgetMillis(progress, jobTimeoutSeconds), listener);
+            if (response == null || trimToNull(response.getText()) == null)
+            {
+                throw new WorkmateJobException(emptyAnswerMessage(
+                    response == null ? 0 : response.getContinuations()));
+            }
+            return response;
+        }
+        catch (GatewayException e)
+        {
+            throw new WorkmateJobException(
+                actionableMessage(e, jobTimeoutSeconds), e);
+        }
+    }
+
+    /** The {@code timeoutSeconds} argument: its value (the default when absent), or a ready error. */
+    private record TimeoutArgument(int seconds, String error)
+    {
+    }
+
+    /** Reads and bounds {@code timeoutSeconds}; an absent argument yields the default. */
+    private static TimeoutArgument readTimeoutSeconds(Map<String, String> params)
+    {
+        if (params.containsKey(KEY_TIMEOUT_SECONDS))
+        {
+            Integer parsedTimeout = optionalPositiveInt(params, KEY_TIMEOUT_SECONDS);
+            if (parsedTimeout == null || parsedTimeout.intValue() > MAX_TIMEOUT_SECONDS)
+            {
+                return new TimeoutArgument(0, timeoutSecondsError(params.get(KEY_TIMEOUT_SECONDS)));
+            }
+            return new TimeoutArgument(parsedTimeout.intValue(), null);
+        }
+        return new TimeoutArgument(DEFAULT_TIMEOUT_SECONDS, null);
+    }
+
+    /** The optional {@code projectName}: the open project ({@code null} when not given), or a ready error. */
+    private record ProjectArgument(IProject project, String error)
+    {
+    }
+
+    /** Resolves an optional project name to an existing, open project. */
+    private static ProjectArgument resolveOptionalProject(String projectName)
+    {
+        if (projectName == null)
+        {
+            return new ProjectArgument(null, null);
+        }
+        ProjectContext context = ProjectContext.of(projectName);
+        if (!context.exists())
+        {
+            return new ProjectArgument(null, ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson());
+        }
+        if (!context.isOpen())
+        {
+            return new ProjectArgument(null, ToolResult.error("Project '" + projectName //$NON-NLS-1$
+                + "' is closed. Open it in EDT or omit projectName, then retry ask_workmate.") //$NON-NLS-1$
+                .toJson());
+        }
+        return new ProjectArgument(context.project(), null);
     }
 
     private static Integer optionalPositiveInt(Map<String, String> params, String key)

@@ -267,24 +267,29 @@ public class GetMarkersTool implements IMcpTool
             {
                 continue;
             }
-            ResourceFilter filter = new ResourceFilter(variants, scan.exact);
-
-            if (scan.includeBookmarks && rows.size() < scan.limit)
-            {
-                collectBookmarks(project, rows, filter, scan.limit);
-            }
-            if (scan.includeTasks && rows.size() < scan.limit)
-            {
-                collectTasks(project, TASK_MARKER_TYPE, rows, seenTasks, filter, scan.priorityFilter, scan.limit);
-                if (rows.size() < scan.limit)
-                {
-                    collectTasks(project, XTEXT_TASK_MARKER_TYPE, rows, seenTasks, filter, scan.priorityFilter, scan.limit);
-                }
-            }
+            collectProjectRows(project, new ResourceFilter(variants, scan.exact), scan, rows, seenTasks);
 
             if (rows.size() >= scan.limit)
             {
                 break;
+            }
+        }
+    }
+
+    /** Appends one project's bookmark, then task rows to {@code rows}, while under {@code scan.limit}. */
+    private static void collectProjectRows(IProject project, ResourceFilter filter, MarkerScan scan,
+        List<MarkerRow> rows, Set<String> seenTasks)
+    {
+        if (scan.includeBookmarks && rows.size() < scan.limit)
+        {
+            collectBookmarks(project, rows, filter, scan.limit);
+        }
+        if (scan.includeTasks && rows.size() < scan.limit)
+        {
+            collectTasks(project, TASK_MARKER_TYPE, rows, seenTasks, filter, scan.priorityFilter, scan.limit);
+            if (rows.size() < scan.limit)
+            {
+                collectTasks(project, XTEXT_TASK_MARKER_TYPE, rows, seenTasks, filter, scan.priorityFilter, scan.limit);
             }
         }
     }

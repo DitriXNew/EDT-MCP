@@ -125,47 +125,10 @@ public class CancelJobTool implements IMcpTool
         boolean confirm = JsonUtils.extractBooleanArgument(params, KEY_CONFIRM, false);
         if (!confirm)
         {
-            JobSnapshot snapshot = jobs.get(jobId);
-            if (snapshot == null && validations != null)
-            {
-                snapshot = validations.await(jobId, 0);
-            }
-            for (int i = 0; snapshot == null && i < dedicated.size(); i++)
-            {
-                snapshot = dedicated.get(i).get(jobId);
-            }
-            if (snapshot == null)
-            {
-                try { snapshot = SemanticJobs.await(jobId, 0); }
-                catch (RuntimeException e) { return ToolResult.error("Semantic job '" + jobId
-                    + "' is unavailable: " + PlatformFailures.describe(e) + ". Retry get_job_status for this project.").toJson(); }
-            }
-            if (snapshot == null)
-            {
-                return unknownJobError(jobId);
-            }
-            String capabilityWarning = snapshot.getCancellationPreview();
-            String destructivePreview = capabilityWarning == null ? "" //$NON-NLS-1$
-                : "\n\n**Destructive committed-run cancellation:** " //$NON-NLS-1$
-                    + capabilityWarning;
-            return "# Background job cancellation: preview\n\n" //$NON-NLS-1$
-                + "No change was made. This would request cancellation of job `" + jobId //$NON-NLS-1$
-                + "`, owned by `" + snapshot.getOwningTool() + "`, while its current state is `" //$NON-NLS-1$ //$NON-NLS-2$
-                + snapshot.getStatus().value() + "`." + destructivePreview //$NON-NLS-1$
-                + "\n\nRe-call cancel_job with the same jobId and " //$NON-NLS-1$
-                + "confirm=true to act.\n\n" //$NON-NLS-1$
-                + BackgroundJobRenderer.render(snapshot);
+            return preview(jobId, validations, dedicated);
         }
 
-        CancellationResult cancellation = jobs.cancel(jobId);
-        if (cancellation == null && validations != null)
-        {
-            cancellation = validations.cancel(jobId);
-        }
-        for (int i = 0; cancellation == null && i < dedicated.size(); i++)
-        {
-            cancellation = dedicated.get(i).cancel(jobId);
-        }
+        CancellationResult cancellation = cancelInRegistries(jobId, validations, dedicated);
         boolean semantic = cancellation == null;
         if (semantic)
         {
@@ -178,6 +141,64 @@ public class CancelJobTool implements IMcpTool
             return unknownJobError(jobId);
         }
         return renderOutcome(cancellation, semantic);
+    }
+
+    /** The confirm=false answer: the job's state and what cancelling it would do, with no change. */
+    private String preview(String jobId, QueryValidationJobs validations, List<BackgroundJobs> dedicated)
+    {
+        JobSnapshot snapshot = findInRegistries(jobId, validations, dedicated);
+        if (snapshot == null)
+        {
+            try { snapshot = SemanticJobs.await(jobId, 0); }
+            catch (RuntimeException e) { return ToolResult.error("Semantic job '" + jobId
+                + "' is unavailable: " + PlatformFailures.describe(e) + ". Retry get_job_status for this project.").toJson(); }
+        }
+        if (snapshot == null)
+        {
+            return unknownJobError(jobId);
+        }
+        String capabilityWarning = snapshot.getCancellationPreview();
+        String destructivePreview = capabilityWarning == null ? "" //$NON-NLS-1$
+            : "\n\n**Destructive committed-run cancellation:** " //$NON-NLS-1$
+                + capabilityWarning;
+        return "# Background job cancellation: preview\n\n" //$NON-NLS-1$
+            + "No change was made. This would request cancellation of job `" + jobId //$NON-NLS-1$
+            + "`, owned by `" + snapshot.getOwningTool() + "`, while its current state is `" //$NON-NLS-1$ //$NON-NLS-2$
+            + snapshot.getStatus().value() + "`." + destructivePreview //$NON-NLS-1$
+            + "\n\nRe-call cancel_job with the same jobId and " //$NON-NLS-1$
+            + "confirm=true to act.\n\n" //$NON-NLS-1$
+            + BackgroundJobRenderer.render(snapshot);
+    }
+
+    /** The job's snapshot from the general, query-validation and dedicated registries, in that order. */
+    private JobSnapshot findInRegistries(String jobId, QueryValidationJobs validations, List<BackgroundJobs> dedicated)
+    {
+        JobSnapshot snapshot = jobs.get(jobId);
+        if (snapshot == null && validations != null)
+        {
+            snapshot = validations.await(jobId, 0);
+        }
+        for (int i = 0; snapshot == null && i < dedicated.size(); i++)
+        {
+            snapshot = dedicated.get(i).get(jobId);
+        }
+        return snapshot;
+    }
+
+    /** Cancels the job in the first of the general, query-validation and dedicated registries that knows it. */
+    private CancellationResult cancelInRegistries(String jobId, QueryValidationJobs validations,
+        List<BackgroundJobs> dedicated)
+    {
+        CancellationResult cancellation = jobs.cancel(jobId);
+        if (cancellation == null && validations != null)
+        {
+            cancellation = validations.cancel(jobId);
+        }
+        for (int i = 0; cancellation == null && i < dedicated.size(); i++)
+        {
+            cancellation = dedicated.get(i).cancel(jobId);
+        }
+        return cancellation;
     }
 
     /** The message of a {@link CancellationOutcome#CANCELLED} outcome: still running, a semantic job, or any other job. */
