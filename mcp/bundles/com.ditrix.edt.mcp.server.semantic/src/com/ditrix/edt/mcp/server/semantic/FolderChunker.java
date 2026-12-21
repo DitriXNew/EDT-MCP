@@ -128,6 +128,7 @@ final class FolderChunker {
     static List<TextDocument> markdown(String project, String folder, String relative, String content) {
         var result = new ArrayList<TextDocument>();
         var ordinals = new java.util.HashMap<List<String>, Integer>();
+        var file = new MarkdownFile(project, folder, relative);
         String[] lines = content.split("\\R", -1);
         int start = lines.length > 0 && lines[0].equals("---") ? frontMatterEnd(lines) : 0;
         var chain = new ArrayList<String>();
@@ -162,7 +163,7 @@ final class FolderChunker {
                 && !lines[i].strip().matches("[-=]+") && i + 1 < lines.length
                 && lines[i + 1].matches(" {0,3}(=+|-+)[ \t]*");
             if (fence == null && (atx || setext)) {
-                markdownSection(result, ordinals, project, folder, relative, chain, lines, section, i);
+                markdownSection(result, ordinals, file, chain, lines, section, i);
                 int depth = atx ? heading.depth() : setextDepth(lines[i + 1]);
                 while (depths.get(depths.size() - 1) >= depth) { chain.remove(chain.size() - 1); depths.remove(depths.size() - 1); }
                 depths.add(depth);
@@ -173,7 +174,7 @@ final class FolderChunker {
             }
             i++;
         }
-        markdownSection(result, ordinals, project, folder, relative, chain, lines, section, lines.length);
+        markdownSection(result, ordinals, file, chain, lines, section, lines.length);
         return result;
     }
     /** The heading depth a setext underline gives: 1 for a line of '=', else 2. */
@@ -193,12 +194,14 @@ final class FolderChunker {
         }
         return 0;
     }
-    private static void markdownSection(List<TextDocument> result, java.util.Map<List<String>, Integer> ordinals, String project, String folder, String relative,
+    /** The project, folder and relative path every section of one Markdown file carries. */
+    private record MarkdownFile(String project, String folder, String relative) {}
+    private static void markdownSection(List<TextDocument> result, java.util.Map<List<String>, Integer> ordinals, MarkdownFile file,
         List<String> chain, String[] lines, int start, int end) {
         var key = List.copyOf(chain);
         int part = ordinals.getOrDefault(key, 0);
-        for (var b : chunks(paragraphs(lines, start, end), true, TextDocument.bodyBudget(relative + "\n" + String.join(" > ", chain) + "\n", ""))) {
-            result.add(new TextDocument(Source.documentation, project, folder, relative, chain, "", "", List.of(),
+        for (var b : chunks(paragraphs(lines, start, end), true, TextDocument.bodyBudget(file.relative() + "\n" + String.join(" > ", chain) + "\n", ""))) {
+            result.add(new TextDocument(Source.documentation, file.project(), file.folder(), file.relative(), chain, "", "", List.of(),
                 0, part++, b.start(), b.end(), b.text(), "", language(b.text())));
         }
         ordinals.put(key, part);

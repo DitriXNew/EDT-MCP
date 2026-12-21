@@ -63,27 +63,30 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         }
     }
 
+    /** The embeddings API base URL and the key sent to it; {@code toString} leaves the key out. */
+    record Api(String url, String key) {
+        @Override public String toString() { return "Api[url=" + url + "]"; }
+    }
+
+    /** The request timeout, and whether it scales with the batch because no override sets it. */
+    record TimeoutPolicy(Duration timeout, boolean scale) {}
+
     OpenAiEmbeddingProvider(ProviderDescriptor descriptor, String url, String key, int batch,
         HttpClient client, Duration timeout, Delay delay) {
-        this(descriptor, url, key, batch, client, timeout, false, delay);
+        this(descriptor, new Api(url, key), batch, client, new TimeoutPolicy(timeout, false), delay, 1);
     }
 
-    OpenAiEmbeddingProvider(ProviderDescriptor descriptor, String url, String key, int batch,
-        HttpClient client, Duration timeout, boolean scaleTimeout, Delay delay) {
-        this(descriptor, url, key, batch, client, timeout, scaleTimeout, delay, 1);
-    }
-
-    OpenAiEmbeddingProvider(ProviderDescriptor descriptor, String url, String key, int batch,
-        HttpClient client, Duration timeout, boolean scaleTimeout, Delay delay, int parallelism) {
+    OpenAiEmbeddingProvider(ProviderDescriptor descriptor, Api api, int batch,
+        HttpClient client, TimeoutPolicy timeoutPolicy, Delay delay, int parallelism) {
         this.descriptor = descriptor;
-        this.key = key;
+        this.key = api.key();
         this.batch = batch;
         this.client = client;
-        this.timeout = timeout;
-        this.scaleTimeout = scaleTimeout;
+        this.timeout = timeoutPolicy.timeout();
+        this.scaleTimeout = timeoutPolicy.scale();
         this.delay = delay;
         try {
-            endpoint = URI.create(withoutTrailingSlashes(url) + "/embeddings");
+            endpoint = URI.create(withoutTrailingSlashes(api.url()) + "/embeddings");
             if (endpoint.getHost() == null || endpoint.getUserInfo() != null || endpoint.getQuery() != null
                 || endpoint.getFragment() != null || !List.of("http", "https").contains(endpoint.getScheme())) {
                 throw new IllegalArgumentException();
