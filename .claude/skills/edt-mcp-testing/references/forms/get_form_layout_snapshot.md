@@ -8,7 +8,7 @@ It can **open and activate a form automatically** when `fqn` is given, otherwise
 the currently active form editor. Implemented by `GetFormLayoutSnapshotTool`
 (`ResponseType.TEXT`, output serialized with SnakeYAML block style — NOT JSON).
 
-This is the structured/numeric sibling of `get_form_screenshot` (which returns a PNG). Use it
+This is the structured/numeric sibling of `get_form_screenshot` (PNG on EDT 2026.2). Use it
 when you want element positions and properties as data instead of an image. It does **not**
 mutate the model (it only opens an editor and reads layout projections via reflection), so no
 git revert is needed.
@@ -25,20 +25,8 @@ git revert is needed.
   event loop with sleeps (it waits up to ~15 retries × 500ms for the WYSIWYG page, plus refresh
   pauses), so a cold first call can take several seconds. Do not fire it concurrently with other
   UI-thread tools (`get_form_screenshot`, `get_symbol_info`, `get_content_assist`).
-- **JVM-flag dependency / render mode (read this before "fixing" empty bounds).** EDT renders
-  forms in two modes:
-  - **Native render mode** — `-DnativeFormLayoutRender=true`, the EDT **default**. A C++
-    visualizer computes the layout and returns only **form-level** metrics. The Java-side
-    `layoutProjection` / `viewProjection` per-element bounds populate **only when
-    `!isNativeRender()`**. So in the default native mode you typically get the `formSize` and the
-    element tree, but most/all elements have **no per-element `bounds`** → `elementsWithBounds: 0`
-    and the warning `"No calculated element bounds were found…"`. This is **expected**, not a bug.
-  - **Java render mode** — native render disabled. Then the layout/view projections are populated
-    and per-element `bounds` appear. To get rich per-element bounds, run EDT with
-    `-DnativeFormLayoutRender=false` in `1cedt.ini` `-vmargs`.
-  - Both form tools only read EDT's render modes. The `nativeFormBufferedLayoutRender`
-    buffered-screenshot launch flag is a separate concern and does not change whether per-element
-    bounds are computed. Changing a launch flag requires an EDT restart. Do not confuse the two flags.
+- Read `get_server_status.formRenderFlags.nativeFormLayoutRender`. On EDT 2026.2 use `atStartup`. On EDT 2027.1 use `current` and change form preferences unless overridden. Restart with `-DnativeFormLayoutRender=false` for Java rendering when using launch arguments.
+- Expect positive Java bounds. Native rendering gives zero bounds and a structural warning. EDT 2027.1 has no form image or form size.
 - Does NOT mutate — no `git checkout`/`git clean` revert needed.
 
 **Call (documented from source — NOT live-called; UI-thread / heavy / render-mode-dependent).**
@@ -66,48 +54,12 @@ Parameters (every one below is declared in `getInputSchema()` and read in `execu
   `"full"` returns **all** layout nodes (even without bounds) and all non-containment properties
   (plus decoded HippoLayouter `categories`). Any other value → error `"Invalid mode: <x>. Expected
   'compact' or 'full'."`.
-- `refresh` — `true` (default) forces a WYSIWYG refresh + form-image-size extraction before the
-  snapshot; `false` skips the refresh and falls back to the control image for `formSize`.
+- `refresh` defaults to `true` and requests a new layout. Set it to `false` to read the current layout.
 
 **Result.** Plain-text **YAML** (not a JSON envelope, not an embedded resource). Representative
 *success* shape, assembled from the source field-by-field (`captureLayoutSnapshot` →
-`boundsMap` → `createElementItem`). In the default **native render mode** most elements have no
-per-element `bounds`, so a realistic compact result looks like:
-```yaml
-success: true
-projectName: TestConfiguration
-fqn: Catalog.Catalog.Form.ItemForm
-mode: compact
-formSize:
-  left: 0
-  top: 0
-  width: 400
-  height: 300
-  right: 400
-  bottom: 300
-elementCount: 12
-elementsWithBounds: 0
-boundsCoordinateSpace: form WYSIWYG pixels
-warnings:
-- No calculated element bounds were found. The form may not be fully rendered yet.
-elements:
-- layoutType: hippoLayout:HippoLayForm
-  formEntityType: form:Form
-  name: Form
-  children:
-  - layoutType: hippoLayout:HippoLayField
-    formEntityType: form:FormField
-    name: Description
-    title: Description
-    formEntity:
-      type: form:FormField
-      name: Description
-    bounds: null
-    boundsSource: null
-    properties:
-      visible: true
-      enabled: true
-```
+`boundsMap` → `createElementItem`). In native mode check `elementsWithBounds: 0` and the warning explaining why refresh cannot help. Use full mode to inspect structural nodes.
+
 With **Java render mode** (`!isNativeRender()`) the leaf elements carry real bounds and a source,
 e.g.:
 ```yaml
@@ -132,15 +84,9 @@ Top-level keys are always, in order: `success`, `projectName`, `fqn`, `mode`, `f
 `elementCount` (total nodes in the tree), `elementsWithBounds`, `boundsCoordinateSpace`
 (`"form WYSIWYG pixels"`), `warnings` (list), `elements` (the recursive tree; children under a
 `children` key only when non-empty). `compact` mode prunes any element without positive `bounds`
-(its children are hoisted up), so in native mode a compact snapshot can legitimately be a short
-tree or essentially just the form root.
+(its children are hoisted up), so in native mode a compact snapshot can legitimately be an empty tree.
 
 **Gotchas.**
-- **Empty/zero `bounds` ≠ a code bug — it's the render mode.** Native render mode
-  (`-DnativeFormLayoutRender=true`, default) gives form-level metrics only; per-element bounds need
-  `!isNativeRender()` (Java render mode). If you need positions, switch render mode, do **not**
-  "fix" the tool. `elementsWithBounds: 0` + the no-bounds warning is the documented native-mode
-  outcome.
 - **`compatibilityMode` (configuration) vs `ClientInterfaceVariant` (form) are unrelated.** The
   configuration's `compatibilityMode` (e.g. `8.5.1`) is a platform-version compatibility setting; a
   form's `ClientInterfaceVariant` (`TAXI` vs `VERSION8_5`) is its managed-form interface flavor.
@@ -174,6 +120,6 @@ tree or essentially just the form root.
   `Catalog.Catalog.Form.ItemForm`. The `Form` kind token
   is bilingual too. A wrong name or a non-existent form yields a "not a form FQN" /
   "Could not resolve form" error, not an empty snapshot.
-- **`refresh=false` changes only `formSize` sourcing**, not whether per-element bounds exist: with
+- On EDT 2026.2, with
   `refresh=true` `formSize` comes from `getFormImageData()` (rebuilt), otherwise from the control
   image; either way bounds population is governed by render mode.

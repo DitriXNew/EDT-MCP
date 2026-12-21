@@ -32,15 +32,7 @@ CRITICAL CONTRACT FACTS (verified against the Java, not assumed)
    #   (or declare ResponseType.YAML and emit a JSON-detectable error payload) so
    #   the wire isError flag reflects the failure.
 
-3. **Render-flag dependency (documented, not a bug).** A populated snapshot needs
-   EDT launched with -DnativeFormBufferedLayoutRender=true. Without it (or while the
-   form is still rendering) the tool returns a *render-availability* sentinel such
-   as "WYSIWYG ... is not available" / "WYSIWYG page is not available ... try again".
-   A blank/empty snapshot is NOT a bad call. The happy-path test below therefore
-   accepts EITHER a real snapshot (success:true + the snapshot scaffold keyed to our
-   call) OR a known render-availability sentinel — but it still FAILS if a VALID call
-   produces an *argument* failure (is not a form FQN / not found / Project not
-   found), because that would mean the tool mishandled good input.
+3. Native rendering gives structural data. Java rendering must provide positive bounds.
 
 Fixture truth (TestConfiguration, English Names):
   - CommonForm "Form" -> FQN "CommonForm.Form", resolved through the model.
@@ -55,6 +47,7 @@ import re
 
 from harness import (
     native_form_layout_render_mode,
+    buffered_form_render_at_startup,
     call,
     assert_ok,
     assert_error,
@@ -71,17 +64,6 @@ from harness import (
 # These do NOT re-implement harness logic — they only adapt the YAML body so the
 # shared assert_error_quality() can judge the message.
 # ──────────────────────────────────────────────────────────────────────────────
-
-# Error-availability sentinels that mean "the form was resolved & opened, but the
-# WYSIWYG layout is not rendered" (render-flag dependency / still loading). These are
-# the ONLY acceptable failures for an otherwise-valid call.
-_RENDER_UNAVAILABLE_SENTINELS = (
-    "WYSIWYG page is not available",          # editorPage resolved, page not ready
-    "WYSIWYG viewer is not available",
-    "WYSIWYG representation is not available",
-    "WYSIWYG layout model is not available",
-    "No active form editor page found",       # active-editor mode, nothing open
-)
 
 # Argument-level failures: if a VALID call hits one of these, the tool mishandled
 # good input -> that IS a bug and the happy path must fail.
@@ -128,21 +110,19 @@ def _assert_is_failure(r, ctx):
 
 
 def _assert_zero_bounds_warning_is_a_real_diagnosis(body):
-    """#506: when a snapshot comes back with zero Java-side bounds, the warning must
-    name the actual cause instead of always blaming an unfinished render.
-
-    Pins the warning to exactly ONE of the three render-mode diagnoses and requires
-    that whichever one is emitted is internally coherent (a structural verdict must
-    not also tell the caller to retry, and vice versa).
-
-    Not cross-checked against get_server_status here: this helper pins each diagnosis's
-    own coherence. Since #522 formRenderFlags.*.atStartup reads EDT's own mode, and the
-    showElement test below branches on it (harness.native_form_layout_render_mode).
-
-    Anti-cheat: a pre-#506 server emits the unconditional "The form may not be fully
-    rendered yet" wording in every mode, so it fails the first assertion whichever
-    render mode the stand happens to be in."""
-    if "elementsWithBounds: 0" not in body:
+    """Require real Java bounds or the native diagnosis for the reported generation."""
+    count = re.search(r"elementsWithBounds: (\d+)", body)
+    assert count, body[:1000]
+    if native_form_layout_render_mode() == "off":
+        assert int(count.group(1)) > 0, body[:1000]
+        return
+    assert int(count.group(1)) == 0, body[:1000]
+    if buffered_form_render_at_startup() is None:
+        normalized = " ".join(body.split())
+        for clause in ("EDT 2027.1 returns no per-element bounds", "will not help",
+                       "form preferences", "get_metadata_details", "-DnativeFormLayoutRender=false"):
+            assert clause in normalized, body[:1200]
+        assert "get_form_screenshot" not in normalized and "nativeFormBuffered" not in normalized
         return
 
     # SnakeYAML may wrap the long warning at its configured width. Collapse only
@@ -152,46 +132,11 @@ def _assert_zero_bounds_warning_is_a_real_diagnosis(body):
         "the unconditional pre-#506 retry diagnosis must be gone in every render "
         "mode:\n%s" % body[:1200])
 
-    native = "does not produce Java-side per-element bounds in native render mode" in normalized
-    java = "Native render mode is off" in normalized
-    unknown = "effective native render mode could not be read" in normalized
-    assert sum((native, java, unknown)) == 1, (
-        "the zero-bounds warning must be exactly one of the three render-mode "
-        "diagnoses:\n%s" % body[:1200])
-
-    if native:
-        # Structural: retrying cannot help, and the caller is owed a fallback that does.
-        assert "structural rather than transient" in normalized, (
-            "native-render warning must say the result is not transient:\n%s" % body[:1200])
-        assert "will not help" in normalized, (
-            "native-render warning must explicitly rule out retries/refresh:\n%s" % body[:1200])
-        assert "get_metadata_details" in normalized, (
-            "native-render warning must name the fallback that does answer:\n%s" % body[:1200])
-        assert "Retry the call" not in normalized, (
-            "native-render warning must not tell the caller to retry:\n%s" % body[:1200])
-    elif java:
-        # Transient: retrying IS the right advice, and must not be contradicted.
-        assert "may not have finished rendering" in normalized, (
-            "Java-render warning must retain the transient-render diagnosis:\n%s" % body[:1200])
-        assert "Retry the call" in normalized and "refresh is true" in normalized, (
-            "Java-render warning must suggest retry/refresh:\n%s" % body[:1200])
-        assert "will not help" not in normalized, (
-            "Java-render warning must not claim retries are structurally useless:\n%s"
-            % body[:1200])
-    else:
-        # Unknown: it must name both causes, commit to neither, and offer a
-        # render-mode-independent way to inspect the element tree.
-        assert ("when native render mode is on" in normalized
-                and "when native render mode is off" in normalized), (
-            "unknown-mode warning must name both possible causes:\n%s" % body[:1200])
-        assert "Retry the call" not in normalized and "will not help" not in normalized, (
-            "unknown-mode warning must not assert either cause:\n%s" % body[:1200])
-        assert "get_metadata_details" in normalized and "form FQN" in normalized, (
-            "unknown-mode warning must offer render-independent element-tree advice:\n%s"
-            % body[:1200])
-        assert "get_server_status" not in normalized, (
-            "unknown-mode warning must not use requested render flags as an effective-mode oracle:\n%s"
-            % body[:1200])
+    for clause in ("does not produce Java-side per-element bounds in native render mode",
+                   "structural rather than transient", "will not help", "get_metadata_details"):
+        assert clause in normalized, body[:1200]
+    assert "Retry the call" not in normalized and "Native render mode is off" not in normalized
+    assert "effective native render mode could not be read" not in normalized
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -199,15 +144,7 @@ def _assert_zero_bounds_warning_is_a_real_diagnosis(body):
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
 def test_snapshot_common_form_returns_render_dependent_yaml():
-    """Address the real fixture CommonForm by FQN. Because the result is
-    render-flag dependent (module docstring fact 3) we accept EITHER a real
-    snapshot OR a render-availability sentinel — but a VALID call must NEVER yield
-    an argument-level failure (that would mean the form/project was mishandled).
-
-    Mutation sensitivity: if the tool were broken so that a good FQN produced
-    "is not a form FQN"/"not found"/"Project not found", this test fails. If it
-    produced a populated snapshot, we assert the snapshot scaffold is really keyed to
-    OUR call (fqn echoed, mode echoed) — not a canned blob."""
+    """Require a compact snapshot for the known form in either mode."""
     r = call("get_form_layout_snapshot", {
         "projectName": PROJECT,
         "fqn": "CommonForm.Form",
@@ -227,43 +164,30 @@ def test_snapshot_common_form_returns_render_dependent_yaml():
             "body:\n%s" % (marker, body[:500])
         )
 
-    if "success: true" in body:
-        # Real snapshot path: assert the scaffold is keyed to our request, proving the
-        # tool actually built the YAML for THIS form (not an echo / canned response).
-        assert_contains(body, "fqn: CommonForm.Form",
-                        "snapshot must echo the requested form as fqn")
-        assert "formPath:" not in body, "the retired answer field is gone:\n%s" % body[:400]
-        assert_contains(body, "mode: compact",
-                        "default mode must be 'compact' and echoed in the snapshot")
-        # Structural keys only the real builder emits (FormLayoutSnapshotService).
-        assert_contains(body, "elementCount:",
-                        "a real snapshot carries an elementCount")
-        assert_contains(body, "boundsCoordinateSpace: form WYSIWYG pixels",
-                        "a real snapshot states its bounds coordinate space")
-        # #506: an empty-bounds snapshot must explain WHY, not always blame rendering.
-        _assert_zero_bounds_warning_is_a_real_diagnosis(body)
-        # #1246: an undefined value is not a failed layout-member read.
-        assert "HippoLayModelSession.getOriginalFormEntity" not in body, body[:1200]
-    else:
-        # Render-unavailable path (flag missing / still rendering): DOCUMENTED, not a
-        # bug. Must be one of the known render sentinels, not a random failure.
-        msg = _assert_is_failure(r, "render-unavailable sentinel")
-        assert any(s in msg for s in _RENDER_UNAVAILABLE_SENTINELS), (
-            "render-unavailable result must be a known WYSIWYG sentinel "
-            "(missing -DnativeFormBufferedLayoutRender flag?), got: %r" % (msg,)
-        )
+    assert "success: true" in body, body[:1000]
+    # Real snapshot path: assert the scaffold is keyed to our request, proving the
+    # tool actually built the YAML for THIS form (not an echo / canned response).
+    assert_contains(body, "fqn: CommonForm.Form",
+                    "snapshot must echo the requested form as fqn")
+    assert "formPath:" not in body, "the retired answer field is gone:\n%s" % body[:400]
+    assert_contains(body, "mode: compact",
+                    "default mode must be 'compact' and echoed in the snapshot")
+    # Structural keys only the real builder emits (FormLayoutSnapshotService).
+    assert_contains(body, "elementCount:",
+                    "a real snapshot carries an elementCount")
+    assert_contains(body, "boundsCoordinateSpace: form WYSIWYG pixels",
+                    "a real snapshot states its bounds coordinate space")
+    # #506: an empty-bounds snapshot must explain WHY, not always blame rendering.
+    _assert_zero_bounds_warning_is_a_real_diagnosis(body)
+    # #1246: an undefined value is not a failed layout-member read.
+    assert "HippoLayModelSession.getOriginalFormEntity" not in body, body[:1200]
 
     assert_no_diff("snapshotting a form is read-only; nothing may change on disk")
 
 
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
 def test_full_mode_is_honoured_and_echoed():
-    """mode='full' is a real branch (FormLayoutSnapshotService MODE_FULL): on a
-    rendered form it echoes 'mode: full' and emits all layout nodes. On a
-    render-unavailable environment it falls back to the same WYSIWYG sentinel.
-    Either way the call is valid -> no argument-level failure, no disk change. The
-    discriminator: if a snapshot is produced, it must echo 'mode: full' (NOT
-    'compact'), proving the enum value was read and honoured rather than dropped."""
+    """Require a structural tree even when native rendering returns no bounds."""
     r = call("get_form_layout_snapshot", {
         "projectName": PROJECT,
         "fqn": "CommonForm.Form",
@@ -275,23 +199,20 @@ def test_full_mode_is_honoured_and_echoed():
         assert marker not in body, \
             "valid full-mode call must not fail with %r; body:\n%s" % (marker, body[:500])
 
-    if "success: true" in body:
-        assert_contains(body, "mode: full",
-                        "full mode must round-trip into the snapshot, not fall back to compact")
-        assert "mode: compact" not in body, \
-            "full mode must NOT be silently downgraded to compact:\n%s" % body[:400]
-        _assert_zero_bounds_warning_is_a_real_diagnosis(body)
-        # #1246: an undefined value is not a failed layout-member read.
-        assert "HippoLayModelSession.getOriginalFormEntity" not in body, body[:1200]
-        # #1155: the full walk reaches items of a rolled-back BM transaction; they are
-        # unreadable, not EDT members the tool failed to read.
-        unread = re.search(r"EDT members could not be read: ([^']*)", " ".join(body.split()))
-        assert not (unread and re.search(r"\.get(Name|Id)\b", unread.group(1))), \
-            "a rolled-back item must not be reported as an unreadable member: %s" % unread.group(1)
-    else:
-        msg = _assert_is_failure(r, "full-mode render-unavailable")
-        assert any(s in msg for s in _RENDER_UNAVAILABLE_SENTINELS), \
-            "full-mode render-unavailable must be a known WYSIWYG sentinel, got: %r" % (msg,)
+    assert "success: true" in body, body[:1000]
+    assert re.search(r"elementCount: [1-9]\d*", body), body[:800]
+    assert_contains(body, "mode: full",
+                    "full mode must round-trip into the snapshot, not fall back to compact")
+    assert "mode: compact" not in body, \
+        "full mode must NOT be silently downgraded to compact:\n%s" % body[:400]
+    _assert_zero_bounds_warning_is_a_real_diagnosis(body)
+    # #1246: an undefined value is not a failed layout-member read.
+    assert "HippoLayModelSession.getOriginalFormEntity" not in body, body[:1200]
+    # #1155: the full walk reaches items of a rolled-back BM transaction; they are
+    # unreadable, not EDT members the tool failed to read.
+    unread = re.search(r"EDT members could not be read: ([^']*)", " ".join(body.split()))
+    assert not (unread and re.search(r"\.get(Name|Id)\b", unread.group(1))), \
+        "a rolled-back item must not be reported as an unreadable member: %s" % unread.group(1)
 
     assert_no_diff("snapshotting a form is read-only; nothing may change on disk")
 
@@ -451,7 +372,7 @@ def test_show_element_on_a_non_default_page_has_bounds_in_java_render_and_is_ref
         the same bounds the element tree gives ExtraPageLabel (a snapshot that always
         answered "no calculated bounds" fails here);
       * native render: no element has bounds on any page, so the call MUST be the
-        explicit refusal pointing at get_form_screenshot.
+        explicit refusal with release-specific advice.
     Neither branch needs a form image, so an editor that cannot be opened fails, and an
     unreadable render mode fails the prerequisite check."""
     mode = native_form_layout_render_mode()
@@ -466,10 +387,11 @@ def test_show_element_on_a_non_default_page_has_bounds_in_java_render_and_is_ref
 
     if mode == "on":
         _assert_is_failure(r, "showElement in native render mode")
-        assert "cannot change get_form_layout_snapshot in native render mode" in body, (
-            "native render mode must refuse showElement explicitly:\n%s" % body[:600])
-        assert "get_form_screenshot with showElement" in body, (
-            "the native-render refusal must name the tool that shows the page:\n%s" % body[:600])
+        assert "cannot change get_form_layout_snapshot" in body and "native render mode" in body, body[:600]
+        if buffered_form_render_at_startup() is None:
+            assert "form preferences" in body and "get_form_screenshot" not in body, body[:600]
+        else:
+            assert "get_form_screenshot with showElement" in body, body[:600]
         assert_no_diff("snapshotting a form is read-only; nothing may change on disk")
         return
 
@@ -512,9 +434,7 @@ def test_russian_tokens_address_the_same_form_and_the_answer_is_canonical():
     for marker in _ARG_FAILURE_MARKERS:
         assert marker not in body, "a Russian token must resolve the form, not fail with %r:\n%s" % (
             marker, body[:500])
-    if "success: true" in body:
-        assert_contains(body, "fqn: CommonForm.Form", "the answer is the canonical English FQN")
-    else:
-        msg = _assert_is_failure(r, "render-unavailable sentinel")
-        assert any(s in msg for s in _RENDER_UNAVAILABLE_SENTINELS), msg
+    assert "success: true" in body, body[:1000]
+    assert_contains(body, "fqn: CommonForm.Form", "the answer is the canonical English FQN")
+    _assert_zero_bounds_warning_is_a_real_diagnosis(body)
     assert_no_diff("snapshotting a form is read-only; nothing may change on disk")

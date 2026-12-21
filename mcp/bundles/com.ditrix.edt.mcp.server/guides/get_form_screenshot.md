@@ -1,4 +1,6 @@
-Captures a **PNG screenshot** of a form's WYSIWYG editor as rendered by EDT. The response type is IMAGE - the tool returns the PNG, not text.
+**EDT 2027.1** exposes no form image in either view. Known names and regular captures fail immediately. Unknown names still get a name error. Use `get_form_layout_snapshot` in Java mode for bounds.
+
+**EDT 2026.2 only**. Captures a **PNG screenshot** of a form's WYSIWYG editor as rendered by EDT. The response type is IMAGE - the tool returns the PNG, not text.
 
 ## When to use
 - See what a form looks like rendered, verify a layout/visibility change visually, or attach a before/after image.

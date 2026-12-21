@@ -235,11 +235,20 @@ public class GetServerStatusToolTest
                 .parseString(new GetServerStatusTool().execute(java.util.Collections.emptyMap()))
                 .getAsJsonObject().getAsJsonObject("formRenderFlags"); //$NON-NLS-1$
             assertEffectiveState(flags, nativeKey);
-            assertEffectiveState(flags, bufferedKey);
+
             assertFalse("native requested must be absent when unset", //$NON-NLS-1$
                 flags.getAsJsonObject(nativeKey).has("requested")); //$NON-NLS-1$
-            assertFalse("buffered requested must be absent when unset", //$NON-NLS-1$
-                flags.getAsJsonObject(bufferedKey).has("requested")); //$NON-NLS-1$
+            if (NativeRenderModeProbe.hasRenderingPreferences())
+            {
+                assertFalse(flags.has(bufferedKey));
+                assertFalse(flags.getAsJsonObject(nativeKey).get("overridden").getAsBoolean());
+            }
+            else
+            {
+                assertEffectiveState(flags, bufferedKey);
+                assertFalse("buffered requested must be absent when unset", //$NON-NLS-1$
+                    flags.getAsJsonObject(bufferedKey).has("requested"));
+            }
         }
         finally
         {
@@ -264,7 +273,14 @@ public class GetServerStatusToolTest
                 .parseString(new GetServerStatusTool().execute(java.util.Collections.emptyMap()))
                 .getAsJsonObject().getAsJsonObject("formRenderFlags"); //$NON-NLS-1$
             assertRequestedString(flags, nativeKey, "false"); //$NON-NLS-1$
-            assertRequestedString(flags, bufferedKey, "true"); //$NON-NLS-1$
+            if (NativeRenderModeProbe.hasRenderingPreferences())
+            {
+                assertFalse(flags.has(bufferedKey));
+                assertTrue(flags.getAsJsonObject(nativeKey).get("overridden").getAsBoolean());
+                assertEquals("off", flags.getAsJsonObject(nativeKey).get("current").getAsString());
+            }
+            else
+                assertRequestedString(flags, bufferedKey, "true"); //$NON-NLS-1$
         }
         finally
         {
@@ -277,8 +293,9 @@ public class GetServerStatusToolTest
     public void testFormRenderFlagsOmitRuntimeMutationMarker()
     {
         NativeRenderModeProbe.captureStartupModes();
-        assertEquals(NativeRenderModeProbe.getStartupNativeRenderMode(),
-            NativeRenderModeProbe.getNativeRenderMode());
+        if (!NativeRenderModeProbe.hasRenderingPreferences())
+            assertEquals(NativeRenderModeProbe.getStartupNativeRenderMode(),
+                NativeRenderModeProbe.getNativeRenderMode());
         assertEquals(NativeRenderModeProbe.getStartupBufferedRenderMode(),
             NativeRenderModeProbe.getBufferedRenderMode());
 
@@ -288,8 +305,8 @@ public class GetServerStatusToolTest
 
         assertFalse("native mode has no runtime mutation marker", //$NON-NLS-1$
             flags.getAsJsonObject("nativeFormLayoutRender").has("forcedAtRuntime")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse("buffered mode has no runtime mutation marker", //$NON-NLS-1$
-            flags.getAsJsonObject("nativeFormBufferedLayoutRender").has("forcedAtRuntime")); //$NON-NLS-1$ //$NON-NLS-2$
+        for (String key : flags.keySet())
+            assertFalse(flags.getAsJsonObject(key).has("forcedAtRuntime"));
     }
 
     private static void assertEffectiveState(JsonObject flags, String key)

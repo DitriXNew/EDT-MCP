@@ -3715,39 +3715,32 @@ def restore_extension_fixture(ctx):
 # ──────────────────────────────────────────────────────────────────────────────
 # Form render mode (an independent oracle for render-dependent form tests)
 # ──────────────────────────────────────────────────────────────────────────────
-def _form_render_flag(flag):
-    """formRenderFlags[flag] from get_server_status; fails the test when it cannot be read.
-
-    A prerequisite that cannot be established is a failure, not a skip: only a
-    positively reported missing prerequisite may skip a test."""
+def form_render_flags():
+    """Only a complete capability answer can select a render contract."""
     r = call("get_server_status", {})
     if r.is_error or not isinstance(r.structured, dict):
         _fail("form render prerequisites: get_server_status failed: %s" % (r.error_text() or "")[:300])
     flags = r.structured.get("formRenderFlags")
-    state = flags.get(flag) if isinstance(flags, dict) else None
-    if not isinstance(state, dict) or state.get("atStartup") not in ("on", "off"):
-        _fail("form render prerequisites: get_server_status reports no readable formRenderFlags.%s "
-              "(got %r)" % (flag, state))
-    return state
+    legacy = {"nativeFormLayoutRender", "nativeFormBufferedLayoutRender"}
+    modern = {"nativeFormLayoutRender", "nativeFormLayoutCalculation", "nativeFormStandaloneWindow"}
+    if not isinstance(flags, dict) or set(flags) not in (legacy, modern):
+        _fail("unexpected formRenderFlags: %r" % flags)
+    fields = ("atStartup", "current") if set(flags) == modern else ("atStartup",)
+    for name, state in flags.items():
+        for field in fields:
+            if not isinstance(state, dict) or state.get(field) not in ("on", "off"):
+                _fail("unreadable formRenderFlags.%s.%s: %r" % (name, field, state))
+    return flags
 
 
 def native_form_layout_render_mode():
-    """EDT's native form layout render mode, 'on' or 'off'; fails the test when unreadable.
-
-    formRenderFlags.nativeFormLayoutRender.atStartup is EDT's own
-    NativeRenderService.isNativeRender() at plugin activation, so EDT's default (native
-    when the property is absent) is reported correctly. Tests branch on this instead of
-    accepting whichever outcome a form tool happens to return. Opening an editor and
-    resolving a name need no particular mode."""
-    return _form_render_flag("nativeFormLayoutRender")["atStartup"]
+    state = form_render_flags()["nativeFormLayoutRender"]
+    return state.get("current", state["atStartup"])
 
 
 def buffered_form_render_at_startup():
-    """-DnativeFormBufferedLayoutRender at plugin activation, 'on' or 'off'; fails the
-    test when unreadable. Only the startup value counts: EDT builds its offscreen buffer
-    once, so changing the launch flag requires an EDT restart. It governs
-    the IMAGE only - an editor opens and resolves names without it."""
-    return _form_render_flag("nativeFormBufferedLayoutRender")["atStartup"]
+    """EDT 2026.2 returns on/off. EDT 2027.1 has no buffered image source."""
+    return form_render_flags().get("nativeFormBufferedLayoutRender", {}).get("atStartup")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

@@ -9,7 +9,7 @@ r.text — for a JSON tool r.text is just the placeholder/content text).
 It returns a fixed snapshot of the running server:
   port, running, transports { http, ipc }, protocolVersion, pluginVersion, edtVersion,
   enabledTools, totalTools, plainTextMode, checksFolderConfigured, authEnabled,
-  formRenderFlags { nativeFormLayoutRender, nativeFormBufferedLayoutRender },
+  release-specific formRenderFlags,
   activeCalls [ {tool, projectName?, startedAtMs, elapsedMs, responseSent?} ] and
   runningJobs [ {jobId, tool, startedAtMs, elapsedMs} ] (#993: what is running now).
 
@@ -19,11 +19,8 @@ Stable, code-anchored expectations (from the real impl, verified against source)
     and server.isRunning() must be true; a broken tool that hardcodes the
     headless `false` branch would fail here)
   - totalTools / enabledTools are positive ints (registry is populated)
-  - formRenderFlags carries BOTH named JVM-flag keys, each with the render mode
-    sampled at plugin activation (the diagnostic for a blank form screenshot).
-    EDT binds the modes and its offscreen handler once at class initialization.
-    atStartup records the mode at MCP activation; optional requested is the raw
-    current system property. Changing the launch configuration requires an EDT restart.
+  - formRenderFlags reports startup values, raw launch requests when set, and
+    current values and override indicators on preference-based EDT.
 
 NEGATIVE MATRIX — why it is minimal (documented, not fudged):
   The tool has NO parameters: no required param to omit, no enum to violate, no
@@ -126,33 +123,27 @@ def test_returns_live_server_snapshot_and_does_not_mutate():
             raise AssertionError(
                 "expected boolean %s, got %r" % (key, s.get(key)))
 
-    # --- formRenderFlags: the blank-screenshot diagnostic. BOTH named keys are the
-    # load-bearing contract; each must expose the render mode at plugin activation.
     flags = s.get("formRenderFlags")
-    if not isinstance(flags, dict):
-        raise AssertionError("expected formRenderFlags object, got %r" % (flags,))
-    for fk in ("nativeFormLayoutRender", "nativeFormBufferedLayoutRender"):
-        if fk not in flags:
-            raise AssertionError(
-                "formRenderFlags must contain key %r; got keys %r"
-                % (fk, sorted(flags.keys())))
-        state = flags[fk]
-        if not isinstance(state, dict):
-            raise AssertionError(
-                "formRenderFlags[%r] must be an object, got %r" % (fk, state))
-        if state.get("atStartup") not in {"on", "off", "unknown"}:
-            raise AssertionError(
-                "formRenderFlags[%r].atStartup must be on, off, or unknown; got %r"
-                % (fk, state.get("atStartup")))
-        if "effective" in state:
-            raise AssertionError(
-                "formRenderFlags[%r] must NOT claim an effective mode: the renderer binds it at "
-                "HippoLayoutService class-init and this tool cannot observe that moment; got %r"
-                % (fk, state))
-        if "requested" in state and not isinstance(state["requested"], str):
-            raise AssertionError(
-                "formRenderFlags[%r].requested must be a string when present; got %r"
-                % (fk, state["requested"]))
+    assert isinstance(flags, dict), flags
+    modern = "nativeFormStandaloneWindow" in flags
+    expected = ({"nativeFormLayoutCalculation", "nativeFormStandaloneWindow"} if modern
+                else {"nativeFormBufferedLayoutRender"})
+    assert set(flags) == expected | {"nativeFormLayoutRender"}, flags
+    for name, state in flags.items():
+        assert isinstance(state, dict), (name, state)
+        keys = {"atStartup"}
+        startup_modes = ("on", "off", "unknown") if s.get("hostKind") == "HEADLESS" else ("on", "off")
+        assert state.get("atStartup") in startup_modes, (name, state)
+        if "requested" in state:
+            keys.add("requested")
+            assert isinstance(state["requested"], str), state
+        if modern:
+            keys.update(("current", "overridden"))
+            assert state.get("current") in ("on", "off"), state
+            assert state.get("overridden") is ("requested" in state), state
+            if state["overridden"]:
+                assert (state["current"] == "on") == (state["requested"].lower() == "true"), state
+        assert set(state) == keys, (name, state)
 
     # SECURITY contract: the snapshot must NEVER leak the raw auth token or the
     # checks-folder path — only the derived booleans above. Assert no token/path

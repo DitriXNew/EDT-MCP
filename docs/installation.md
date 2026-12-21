@@ -64,6 +64,10 @@ the published files. EDT does not run these commands during automatic updates.
 
 ## Required JVM flag for form screenshots
 
+EDT 2027.1 exposes no form image to `get_form_screenshot`. The buffered flag has no effect. For element bounds disable native rendering in form preferences, or restart with `-DnativeFormLayoutRender=false` if overridden.
+
+### EDT 2026.2 only
+
 **ATTENTION:** `get_form_screenshot` is **disabled by default**. Enable it in
 **Window > Preferences > MCP Server > Tools**. On **Windows**, it works only when EDT starts
 with this option after `-vmargs` in `1cedt.ini`:

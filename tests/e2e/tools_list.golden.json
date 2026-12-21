@@ -3446,7 +3446,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Visually inspect an EDT form. ATTENTION: disabled by default; on Windows it needs EDT started with -DnativeFormBufferedLayoutRender=true in 1cedt.ini, which makes EDT's form designer show a grey rectangle instead of the form for the whole session (EDT behaviour); changing the flag needs an EDT restart. Parameters and examples: get_tool_guide('get_form_screenshot').",
+    "description": "Visually inspect an EDT form. ATTENTION: disabled by default. EDT 2027.1 exposes no form image. On EDT 2026.2 on Windows it needs EDT started with -DnativeFormBufferedLayoutRender=true in 1cedt.ini, which makes EDT's form designer show a grey rectangle instead of the form for the whole session (EDT behaviour); changing the flag needs an EDT restart. Parameters and examples: get_tool_guide('get_form_screenshot').",
     "inputSchema": {
       "properties": {
         "fqn": {
@@ -4204,7 +4204,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Diagnose the EDT MCP server: its configuration and the tool calls and background jobs running right now. Parameters and examples: get_tool_guide('get_server_status').",
+    "description": "Diagnose the EDT MCP server: its configuration, form render settings and the tool calls and background jobs running right now. Parameters and examples: get_tool_guide('get_server_status').",
     "inputSchema": {
       "properties": {},
       "required": [],
@@ -4241,6 +4241,163 @@
           "type": "integer"
         },
         "formRenderFlags": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "nativeFormBufferedLayoutRender": {
+                  "properties": {
+                    "atStartup": {
+                      "enum": [
+                        "on",
+                        "off",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "requested": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "atStartup"
+                  ],
+                  "type": "object"
+                },
+                "nativeFormLayoutRender": {
+                  "properties": {
+                    "atStartup": {
+                      "enum": [
+                        "on",
+                        "off",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "requested": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "atStartup"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "nativeFormLayoutRender",
+                "nativeFormBufferedLayoutRender"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "nativeFormLayoutCalculation": {
+                  "properties": {
+                    "atStartup": {
+                      "enum": [
+                        "on",
+                        "off",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "current": {
+                      "enum": [
+                        "on",
+                        "off",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "overridden": {
+                      "type": "boolean"
+                    },
+                    "requested": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "atStartup",
+                    "current",
+                    "overridden"
+                  ],
+                  "type": "object"
+                },
+                "nativeFormLayoutRender": {
+                  "properties": {
+                    "atStartup": {
+                      "enum": [
+                        "on",
+                        "off",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "current": {
+                      "enum": [
+                        "on",
+                        "off",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "overridden": {
+                      "type": "boolean"
+                    },
+                    "requested": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "atStartup",
+                    "current",
+                    "overridden"
+                  ],
+                  "type": "object"
+                },
+                "nativeFormStandaloneWindow": {
+                  "properties": {
+                    "atStartup": {
+                      "enum": [
+                        "on",
+                        "off",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "current": {
+                      "enum": [
+                        "on",
+                        "off",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "overridden": {
+                      "type": "boolean"
+                    },
+                    "requested": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "atStartup",
+                    "current",
+                    "overridden"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "nativeFormLayoutRender",
+                "nativeFormLayoutCalculation",
+                "nativeFormStandaloneWindow"
+              ],
+              "type": "object"
+            }
+          ],
           "type": "object"
         },
         "hostKind": {

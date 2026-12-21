@@ -82,13 +82,22 @@ public class FormScreenshotStartupContractTest
     }
 
     @Test
-    public void testStatusSchemaDescribesOnlyStartupAndRequestedStates()
+    public void testStatusSchemaDescribesBothGenerations()
     {
         String schema = new GetServerStatusTool().getOutputSchema();
         assertFalse(schema, schema.contains("forcedAtRuntime"));
         JsonObject flags = JsonParser.parseString(new GetServerStatusTool().execute(Map.of()))
             .getAsJsonObject().getAsJsonObject("formRenderFlags");
-        for (String flag : new String[] { "nativeFormLayoutRender", "nativeFormBufferedLayoutRender" })
+        assertTrue(schema.contains("current") && schema.contains("overridden"));
+        var shapes = JsonParser.parseString(schema).getAsJsonObject().getAsJsonObject("properties")
+            .getAsJsonObject("formRenderFlags").getAsJsonArray("oneOf");
+        assertEquals(2, shapes.size());
+        assertEquals(2, shapes.get(0).getAsJsonObject().getAsJsonArray("required").size());
+        assertEquals(3, shapes.get(1).getAsJsonObject().getAsJsonArray("required").size());
+        assertEquals(NativeRenderModeProbe.hasRenderingPreferences()
+            ? java.util.Set.of("nativeFormLayoutRender", "nativeFormStandaloneWindow", "nativeFormLayoutCalculation")
+            : java.util.Set.of("nativeFormLayoutRender", "nativeFormBufferedLayoutRender"), flags.keySet());
+        for (String flag : flags.keySet())
         {
             JsonObject state = flags.getAsJsonObject(flag);
             assertTrue(state.has("atStartup"));

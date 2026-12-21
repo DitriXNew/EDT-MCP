@@ -252,6 +252,13 @@ public class GetFormLayoutSnapshotToolTest
         assertTrue(refusal, refusal.contains("get_form_screenshot with showElement")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("-DnativeFormLayoutRender=false")); //$NON-NLS-1$
 
+        String modern = FormLayoutSnapshotService.checkShowElement(formWithPages(), russianPage, NativeRenderMode.ON, true);
+        assertTrue(modern, modern.contains("EDT 2027.1 returns no per-element bounds"));
+        assertTrue(modern, modern.contains("form preferences"));
+        assertFalse(modern, modern.contains("get_form_screenshot"));
+        assertTrue(FormLayoutSnapshotService.checkShowElement(formWithPages(), "Missing", NativeRenderMode.ON, true)
+            .contains("'Missing' was not found"));
+        assertNull(FormLayoutSnapshotService.checkShowElement(formWithPages(), russianPage, NativeRenderMode.OFF, true));
         assertNull(FormLayoutSnapshotService.checkShowElement(formWithPages(), russianPage, NativeRenderMode.OFF));
         assertNull(FormLayoutSnapshotService.checkShowElement(formWithPages(), "pagemain", NativeRenderMode.UNKNOWN)); //$NON-NLS-1$
     }

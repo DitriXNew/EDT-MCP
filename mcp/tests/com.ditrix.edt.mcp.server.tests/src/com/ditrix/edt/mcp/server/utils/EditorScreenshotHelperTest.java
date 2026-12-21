@@ -799,4 +799,32 @@ public class EditorScreenshotHelperTest
         org.junit.Assert.assertNull(method.invoke(null, new Object()));
         org.junit.Assert.assertNull(method.invoke(null, com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory.eINSTANCE.createCommonForm()));
     }
+
+    @SuppressWarnings("unused") // accessed by reflection
+    private static class ModernEditor
+    {
+        Object form = new Object();
+        Object hippoSession = new Object();
+        FakeMappingController controller = new FakeMappingController();
+        boolean scheduled;
+
+        public void rebuild() { scheduled = true; }
+
+        private void rebuildInternal(Object input, FakeCommandInterfaceMapping root)
+        {
+            if (scheduled && input == form && root != null)
+                hippoSession = new Object();
+        }
+    }
+
+    @Test
+    public void modernRebuildRequiresANewSession() throws Exception
+    {
+        var editor = new ModernEditor();
+        assertEquals(EditorScreenshotHelper.RenderOutcome.NOT_READY,
+            EditorScreenshotHelper.renderRequestedFormSynchronously(editor, null, false).outcome);
+        EditorScreenshotHelper.invokeRebuild(editor);
+        assertEquals(EditorScreenshotHelper.RenderOutcome.RENDERED,
+            EditorScreenshotHelper.renderRequestedFormSynchronously(editor, null, false).outcome);
+    }
 }

@@ -47,6 +47,7 @@ import com._1c.g5.v8.bm.core.IBmObject;
 public final class EditorScreenshotHelper
 {
     private static final java.util.Set<Class<?>> BM_FQN_WARNED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final java.util.Set<String> MISSING_RENDER_MEMBERS = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final String FORM_EDITOR_CLASS = "com._1c.g5.v8.dt.form.ui.editor.FormEditor"; //$NON-NLS-1$
     private static final String FORM_EDITOR_ID = "com._1c.g5.v8.dt.form.ui.formEditor"; //$NON-NLS-1$
     private static final String FORM_MAIN_PAGE_ID = "editors.form.pages.main"; //$NON-NLS-1$
@@ -211,8 +212,7 @@ public final class EditorScreenshotHelper
         try
         {
             // Close an editor already open on this form, then reopen it below with the granular input
-            // resolved above, so the identity guards run against an editor built from that input. The
-            // render mode cannot change at runtime, so this is not about the render mode. The form
+            // resolved above, so the identity guards run against an editor built from that input. The form
             // editor matching strategy recognizes a FileEditorInput for an already-open granular editor.
             // The close passes save=false: unsaved designer edits in that editor are discarded.
             IEditorPart existingEditor = page.findEditor(new FileEditorInput(formFile));
@@ -1309,11 +1309,16 @@ public final class EditorScreenshotHelper
             Object controller = ReflectionUtils.getFieldValue(representation, REPRESENTATION_CONTROLLER_FIELD);
             Method rebuildInternal = findMethodByNameAndArity(representation.getClass(),
                 REBUILD_INTERNAL_METHOD, 4);
+            if (rebuildInternal == null && selectedIds == null)
+                rebuildInternal = findMethodByNameAndArity(representation.getClass(), REBUILD_INTERNAL_METHOD, 2);
             Method getMappingRoot = controller == null ? null
                 : ReflectionUtils.findMethod(controller.getClass(), GET_MAPPING_ROOT_METHOD, Class.class);
             if (controller == null || rebuildInternal == null || getMappingRoot == null)
             {
-                // This EDT does not expose the synchronous render hooks; signal the async fallback.
+                if (rebuildInternal == null && selectedIds == null)
+                    warnMissingRenderMember(REBUILD_INTERNAL_METHOD);
+                if (controller != null && getMappingRoot == null)
+                    warnMissingRenderMember(GET_MAPPING_ROOT_METHOD);
                 return SyncRender.of(RenderOutcome.UNREACHABLE);
             }
             // The platform classes come from rebuildInternal's OWN parameter types — resolved by the
@@ -1322,14 +1327,13 @@ public final class EditorScreenshotHelper
             // Class.forName here used OUR bundle classloader, which does not (and must not) import
             // those packages, so it always failed and the whole synchronous path was dead.
             Class<?>[] paramTypes = rebuildInternal.getParameterTypes();
-            if (paramTypes[3] != boolean.class && paramTypes[3] != Boolean.class)
+            if (paramTypes.length == 4 && paramTypes[3] != boolean.class && paramTypes[3] != Boolean.class)
             {
                 // Not the rebuildInternal(Form, CommandInterfaceMapping, NativeRenderEvent, boolean)
                 // shape this path drives; treat the hooks as absent rather than mis-invoke.
                 return SyncRender.of(RenderOutcome.UNREACHABLE);
             }
             Class<?> cmiMappingClass = paramTypes[1];
-            Class<?> nativeRenderEventClass = paramTypes[2];
             if (form == null)
             {
                 // Hooks exist but the form is not set yet; let the caller retry once it loads.
@@ -1346,6 +1350,18 @@ public final class EditorScreenshotHelper
                 return SyncRender.of(RenderOutcome.NOT_READY);
             }
 
+            rebuildInternal.setAccessible(true); // NOSONAR EDT internals
+            Object sessionBefore = getHippoSession(representation);
+            if (paramTypes.length == 2)
+            {
+                invoked = true;
+                rebuildInternal.invoke(representation, form, cmiMapping);
+                Object session = getHippoSession(representation);
+                return SyncRender.of(session != null && session != sessionBefore
+                    ? RenderOutcome.RENDERED : RenderOutcome.NOT_READY);
+            }
+
+            Class<?> nativeRenderEventClass = paramTypes[2];
             // NativeRenderEvent.buildUpdateEvent() — the same event rebuild(boolean) constructs — or the
             // select-by-id event the editor sends when an element is selected.
             Object event = selectedIds == null
@@ -1353,10 +1369,6 @@ public final class EditorScreenshotHelper
                 : nativeRenderEventClass.getMethod(BUILD_SELECT_BY_ID_EVENT_METHOD, long.class, int[].class)
                     .invoke(null, 0L, selectedIds);
 
-            // Invoke the private rebuildInternal(Form, CommandInterfaceMapping, NativeRenderEvent,
-            // boolean) directly: this is the synchronous body the async handler would have run.
-            rebuildInternal.setAccessible(true); // NOSONAR reflective access is required (EDT internals, no Require-Bundle)
-            Object sessionBefore = getHippoSession(representation);
             invoked = true;
             rebuildInternal.invoke(representation, form, cmiMapping, event, Boolean.valueOf(updateOnly));
             if (sessionBefore != null && getHippoSession(representation) == sessionBefore)
@@ -1736,9 +1748,7 @@ public final class EditorScreenshotHelper
     }
 
     /**
-     * Triggers a full rebuild of the WYSIWYG representation so the native layout/render
-     * pipeline recomputes element bounds and the form image. Pumps a few UI cycles so the
-     * asynchronous native render can deliver its result.
+     * Schedules a rebuild and pumps a few UI cycles for the current editor view.
      *
      * @param representation the {@code FormWysiwygRepresentation} instance
      */
@@ -1750,9 +1760,7 @@ public final class EditorScreenshotHelper
         }
         try
         {
-            Method rebuildMethod = representation.getClass().getDeclaredMethod(REBUILD_METHOD, boolean.class);
-            rebuildMethod.setAccessible(true); // NOSONAR reflective access is required (EDT internals, no Require-Bundle)
-            rebuildMethod.invoke(representation, true);
+            invokeRebuild(representation);
 
             Display display = Display.getCurrent();
             for (int i = 0; i < 5; i++)
@@ -1765,6 +1773,30 @@ public final class EditorScreenshotHelper
         {
             Log.warning("Could not rebuild WYSIWYG representation: " + e.getMessage()); //$NON-NLS-1$
         }
+    }
+
+    static void invokeRebuild(Object representation) throws ReflectiveOperationException
+    {
+        Method method = ReflectionUtils.findMethod(representation.getClass(), REBUILD_METHOD);
+        Object[] arguments = {};
+        if (method == null)
+        {
+            method = ReflectionUtils.findMethod(representation.getClass(), REBUILD_METHOD, boolean.class);
+            arguments = new Object[] { true };
+        }
+        if (method == null)
+        {
+            warnMissingRenderMember(REBUILD_METHOD);
+            return;
+        }
+        method.setAccessible(true); // NOSONAR EDT internals
+        method.invoke(representation, arguments);
+    }
+
+    public static void warnMissingRenderMember(String member)
+    {
+        if (MISSING_RENDER_MEMBERS.add(member))
+            Log.warning("EDT form rendering member unavailable: " + member);
     }
 
     /**

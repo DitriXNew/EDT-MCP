@@ -8,6 +8,9 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.Map;
 
 import org.junit.Test;
 
@@ -20,23 +23,24 @@ import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe.NativeRenderMode;
  * platform, so EDT's {@code NativeRenderService} IS on the classpath and the probe answers with
  * whatever this installation is actually configured to do - which differs between a developer
  * machine and a CI runner. Asserting a value would make the test a statement about the
- * environment; what the probe owes its callers is that it always ANSWERS: one of the three
+ * environment; what the probe owes its callers is that it always ANSWERS: one of the
  * documented states, never null, never a thrown reflection failure leaking out.
  */
 public class NativeRenderModeProbeTest
 {
     @Test
-    public void testNativeRenderModeIsAlwaysOneOfTheThreeDocumentedStates()
+    public void testNativeRenderModeIsAlwaysDocumented()
     {
         NativeRenderMode mode = NativeRenderModeProbe.getNativeRenderMode();
 
-        assertNotNull("the probe must never answer null", mode); //$NON-NLS-1$
+        assertTrue("native mode must be readable on both targets: " + mode,
+            mode == NativeRenderMode.ON || mode == NativeRenderMode.OFF); //$NON-NLS-1$
         assertEquals("the mode must round-trip through the enum: " + mode, //$NON-NLS-1$
             mode, NativeRenderMode.valueOf(mode.name()));
     }
 
     @Test
-    public void testBufferedRenderModeIsAlwaysOneOfTheThreeDocumentedStates()
+    public void testBufferedRenderModeIsAlwaysDocumented()
     {
         NativeRenderMode mode = NativeRenderModeProbe.getBufferedRenderMode();
 
@@ -46,7 +50,7 @@ public class NativeRenderModeProbeTest
     }
 
     @Test
-    public void testStartupRenderModesAreAlwaysOneOfTheThreeDocumentedStates()
+    public void testStartupRenderModesAreAlwaysDocumented()
     {
         NativeRenderModeProbe.captureStartupModes();
 
@@ -107,5 +111,63 @@ public class NativeRenderModeProbeTest
         assertNotNull("the startup snapshot must never answer null", mode); //$NON-NLS-1$
         assertEquals("the startup mode must round-trip through the enum: " + mode, //$NON-NLS-1$
             mode, NativeRenderMode.valueOf(mode.name()));
+    }
+
+    @Test
+    public void missingBufferedGetterCannotMaskNativeMode()
+    {
+        var modes = NativeRenderModeProbe.probe(NativeOnly.class, Preferences.class);
+        assertEquals(NativeRenderMode.ON, modes.nativeMode());
+        assertEquals(NativeRenderMode.ABSENT, modes.buffered());
+        assertEquals(NativeRenderMode.UNKNOWN, modes.standalone());
+        assertEquals(NativeRenderMode.OFF, modes.calculation());
+    }
+
+    public static class NativeOnly
+    {
+        public static boolean isNativeRender() { return true; }
+        public static Map<String, String> renderingPreferencesSnapshot() { throw new AssertionError(); }
+    }
+
+    public static class Legacy
+    {
+        public static boolean isNativeRender() { return true; }
+        public static boolean isBufferedRender() { return false; }
+    }
+
+    public static class Preferences
+    {
+        public static boolean isNativeRender() { return false; }
+        public static boolean isStandaloneWindowPreferred() { return true; }
+        public static boolean isNativeTransformator() { return false; }
+    }
+
+    public static class Broken extends Preferences
+    {
+        public static boolean isStandaloneWindowPreferred() { throw new IllegalStateException(); }
+        public static boolean isNativeRender() { return true; }
+    }
+
+    @Test
+    public void legacyStatusKeepsOnlyStartupAndRequestedInOrder()
+    {
+        var modes = NativeRenderModeProbe.probe(Legacy.class, null);
+        assertEquals(NativeRenderMode.ABSENT, modes.standalone());
+        assertEquals("{nativeFormLayoutRender={atStartup=on}, nativeFormBufferedLayoutRender={atStartup=off, requested=false}}",
+            modes.status(modes, key -> key.contains("Buffered") ? "false" : null).toString());
+    }
+
+    @Test
+    public void failedPreferenceDoesNotHideCurrentNativeModeOrChangeStartup()
+    {
+        var initial = NativeRenderModeProbe.probe(Preferences.class, Preferences.class);
+        var now = NativeRenderModeProbe.probe(Broken.class, Preferences.class);
+        assertEquals(NativeRenderMode.ABSENT, now.buffered());
+        assertEquals(NativeRenderMode.UNKNOWN, now.standalone());
+        assertEquals(Map.of(
+            "nativeFormLayoutRender", Map.of("atStartup", "off", "current", "on", "overridden", true, "requested", "TRUE"),
+            "nativeFormLayoutCalculation", Map.of("atStartup", "off", "current", "off", "overridden", false),
+            "nativeFormStandaloneWindow", Map.of("atStartup", "on", "current", "unknown", "overridden", false)),
+            now.status(initial, key -> key.equals("nativeFormLayoutRender") ? "TRUE" : null));
     }
 }
