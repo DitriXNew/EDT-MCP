@@ -197,40 +197,45 @@ public class TagService implements IResourceChangeListener {
      */
     public boolean updateTag(IProject project, String oldName, String newName,
             String color, String description) {
-        boolean result = store.update(project, storage -> {
-            Tag tag = storage.getTagByName(oldName);
-            if (tag == null) {
-                return false;
-            }
-
-            // Check if renaming would conflict
-            if (newName != null && !newName.equals(oldName)
-                    && storage.getTagByName(newName) != null) {
-                return false;
-            }
-
-            // Update assignments if renaming
-            if (newName != null && !newName.equals(oldName)) {
-                Set<String> objects = storage.getObjectsByTag(oldName);
-                tag.setName(newName);
-                for (String fqn : objects) {
-                    storage.unassignTag(fqn, oldName);
-                    storage.assignTag(fqn, newName);
-                }
-            }
-
-            if (color != null) {
-                tag.setColor(color);
-            }
-            if (description != null) {
-                tag.setDescription(description);
-            }
-            return true;
-        }, Boolean.TRUE::equals);
+        boolean result = store.update(project,
+                storage -> applyUpdate(storage, oldName, newName, color, description), Boolean.TRUE::equals);
         if (result) {
             fireTagsChanged(project);
         }
         return result;
+    }
+
+    /** Applies {@link #updateTag} to the storage; false when the tag is missing or the new name is taken. */
+    private static boolean applyUpdate(TagStorage storage, String oldName, String newName,
+            String color, String description) {
+        Tag tag = storage.getTagByName(oldName);
+        if (tag == null) {
+            return false;
+        }
+
+        // Check if renaming would conflict
+        if (newName != null && !newName.equals(oldName)
+                && storage.getTagByName(newName) != null) {
+            return false;
+        }
+
+        // Update assignments if renaming
+        if (newName != null && !newName.equals(oldName)) {
+            Set<String> objects = storage.getObjectsByTag(oldName);
+            tag.setName(newName);
+            for (String fqn : objects) {
+                storage.unassignTag(fqn, oldName);
+                storage.assignTag(fqn, newName);
+            }
+        }
+
+        if (color != null) {
+            tag.setColor(color);
+        }
+        if (description != null) {
+            tag.setDescription(description);
+        }
+        return true;
     }
 
     /**

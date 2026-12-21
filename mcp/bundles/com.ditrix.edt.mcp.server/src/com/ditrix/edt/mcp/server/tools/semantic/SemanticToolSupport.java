@@ -187,15 +187,22 @@ public final class SemanticToolSupport
             case disabled -> "Index: semantic search is disabled (EDT_MCP_SEMANTIC_ENABLED).";
             case needsIndexing -> "Index: needs indexing (" + prose(guidance(String.join("; ", freshness.reasons()), indexingToolsEnabled)) + ")"
                 + (last == null ? "" : "; last completed " + last) + ". Results may be stale; " + start;
-            case indexing -> "Index: indexing now, job " + MarkdownUtils.inlineCode(freshness.jobId()) + " ("
-                + (freshness.automaticJob() ? "an automatic refresh after a change" : "an explicit start: the user, or a semantic_index call")
-                + ")" + (freshness.queuedJobId() == null ? ""
-                    : "; an explicit pass " + MarkdownUtils.inlineCode(freshness.queuedJobId()) + " is queued after it")
-                + "; " + finish(coverage, nowMs, zone) + ". Results come from the last published index"
-                + (last == null ? "" : " (completed " + last + ")")
-                + " until it ends. Do not start another pass; " + (indexingToolsEnabled
-                    ? "poll get_job_status with this jobId to know when it ends." : "watch the Semantic status-bar indicator.");
+            case indexing -> indexingLine(coverage, freshness, nowMs, zone, last, indexingToolsEnabled);
         };
+    }
+
+    /** The verdict while a pass runs: its job, a queued explicit pass, the estimated finish and what to do meanwhile. */
+    private static String indexingLine(SemanticSearchService.Coverage coverage, SemanticSearchService.Freshness freshness,
+        long nowMs, java.time.ZoneId zone, String last, boolean indexingToolsEnabled)
+    {
+        return "Index: indexing now, job " + MarkdownUtils.inlineCode(freshness.jobId()) + " ("
+            + (freshness.automaticJob() ? "an automatic refresh after a change" : "an explicit start: the user, or a semantic_index call")
+            + ")" + (freshness.queuedJobId() == null ? ""
+                : "; an explicit pass " + MarkdownUtils.inlineCode(freshness.queuedJobId()) + " is queued after it")
+            + "; " + finish(coverage, nowMs, zone) + ". Results come from the last published index"
+            + (last == null ? "" : " (completed " + last + ")")
+            + " until it ends. Do not start another pass; " + (indexingToolsEnabled
+                ? "poll get_job_status with this jobId to know when it ends." : "watch the Semantic status-bar indicator.");
     }
 
     // The later of the keyword and vector estimates: both phases must end.

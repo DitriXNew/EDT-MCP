@@ -57,12 +57,31 @@ final class DesignerOutputParser
     static DesignerOutcome parse(int exitCode, boolean timedOut, String log, boolean logCut, String processOutput,
         SecretScrubber scrubber)
     {
-        List<DesignerOutcome.LockedObject> locked = new ArrayList<>();
-        List<String> unknown = new ArrayList<>();
-        boolean notChanged = false;
-        boolean infobaseBusy = false;
-        int unknownCount = 0;
+        Scan scan = new Scan();
         for (String line : lines(log, logCut, processOutput, scrubber))
+        {
+            scan.accept(line, scrubber);
+        }
+        Verdict verdict = verdict(exitCode, timedOut, log, logCut, scan);
+        return new DesignerOutcome(verdict.status(), exitCode, timedOut, scan.locked, scan.notChanged,
+            scan.infobaseBusy, scan.unknown, verdict.reason());
+    }
+
+    /** The status of a launch and why. */
+    private record Verdict(DesignerOutcome.Status status, String reason)
+    {
+    }
+
+    /** What the lines of a launch reported: locked objects, known messages and the unknown lines. */
+    private static final class Scan
+    {
+        private final List<DesignerOutcome.LockedObject> locked = new ArrayList<>();
+        private final List<String> unknown = new ArrayList<>();
+        private boolean notChanged;
+        private boolean infobaseBusy;
+        private int unknownCount;
+
+        void accept(String line, SecretScrubber scrubber)
         {
             Matcher matcher = LOCKED_BY_OTHER.matcher(line);
             if (matcher.matches())
@@ -88,58 +107,58 @@ final class DesignerOutputParser
                 }
             }
         }
+    }
 
-        DesignerOutcome.Status status;
-        String reason;
+    private static Verdict verdict(int exitCode, boolean timedOut, String log, boolean logCut, Scan scan)
+    {
         if (timedOut)
         {
-            status = DesignerOutcome.Status.UNKNOWN;
-            reason = "Designer ran past its time limit and was stopped, together with any Designer child process that " //$NON-NLS-1$
-                + "may have been running; the repository may have been changed in part."; //$NON-NLS-1$
+            return new Verdict(DesignerOutcome.Status.UNKNOWN,
+                "Designer ran past its time limit and was stopped, together with any Designer child process that " //$NON-NLS-1$
+                + "may have been running; the repository may have been changed in part."); //$NON-NLS-1$
         }
-        else if (log == null)
+        if (log == null)
         {
-            status = DesignerOutcome.Status.UNKNOWN;
-            reason = DESIGNER_EXITED_WITH_CODE + exitCode + " and left no output log, so its result cannot " //$NON-NLS-1$
-                + "be confirmed."; //$NON-NLS-1$
+            return new Verdict(DesignerOutcome.Status.UNKNOWN,
+                DESIGNER_EXITED_WITH_CODE + exitCode + " and left no output log, so its result cannot " //$NON-NLS-1$
+                + "be confirmed."); //$NON-NLS-1$
         }
-        else if (logCut)
+        if (logCut)
         {
-            status = DesignerOutcome.Status.UNKNOWN;
-            reason = "The Designer output log is larger than the reader takes, so its result cannot be confirmed."; //$NON-NLS-1$
+            return new Verdict(DesignerOutcome.Status.UNKNOWN,
+                "The Designer output log is larger than the reader takes, so its result cannot be confirmed."); //$NON-NLS-1$
         }
-        else if (unknownCount > 0)
+        if (scan.unknownCount > 0)
         {
-            status = DesignerOutcome.Status.UNKNOWN;
-            reason = DESIGNER_EXITED_WITH_CODE + exitCode + " and printed " + unknownCount //$NON-NLS-1$
-                + " line(s) that match no known English message, so its result cannot be confirmed."; //$NON-NLS-1$
+            return new Verdict(DesignerOutcome.Status.UNKNOWN,
+                DESIGNER_EXITED_WITH_CODE + exitCode + " and printed " + scan.unknownCount //$NON-NLS-1$
+                + " line(s) that match no known English message, so its result cannot be confirmed."); //$NON-NLS-1$
         }
-        else if (exitCode == 0)
+        if (exitCode == 0)
         {
-            if (!locked.isEmpty() || infobaseBusy)
-            {
-                status = DesignerOutcome.Status.UNKNOWN;
-                reason = "Designer exited with code 0 but reported a failure, so its result cannot be confirmed."; //$NON-NLS-1$
-            }
-            else
-            {
-                status = DesignerOutcome.Status.SUCCEEDED;
-                reason = notChanged ? "Designer reported that the object is not changed." //$NON-NLS-1$
-                    : "Designer exited with code 0."; //$NON-NLS-1$
-            }
+            return exitZeroVerdict(scan);
         }
-        else if (!locked.isEmpty() || infobaseBusy || notChanged)
+        if (!scan.locked.isEmpty() || scan.infobaseBusy || scan.notChanged)
         {
-            status = DesignerOutcome.Status.FAILED;
-            reason = failureReason(exitCode, locked.size(), infobaseBusy, notChanged);
+            return new Verdict(DesignerOutcome.Status.FAILED,
+                failureReason(exitCode, scan.locked.size(), scan.infobaseBusy, scan.notChanged));
         }
-        else
+        return new Verdict(DesignerOutcome.Status.UNKNOWN,
+            DESIGNER_EXITED_WITH_CODE + exitCode + " without a message, so its result cannot be " //$NON-NLS-1$
+            + "confirmed."); //$NON-NLS-1$
+    }
+
+    /** A clean exit with every line known: success, unless a line reported a failure. */
+    private static Verdict exitZeroVerdict(Scan scan)
+    {
+        if (!scan.locked.isEmpty() || scan.infobaseBusy)
         {
-            status = DesignerOutcome.Status.UNKNOWN;
-            reason = DESIGNER_EXITED_WITH_CODE + exitCode + " without a message, so its result cannot be " //$NON-NLS-1$
-                + "confirmed."; //$NON-NLS-1$
+            return new Verdict(DesignerOutcome.Status.UNKNOWN,
+                "Designer exited with code 0 but reported a failure, so its result cannot be confirmed."); //$NON-NLS-1$
         }
-        return new DesignerOutcome(status, exitCode, timedOut, locked, notChanged, infobaseBusy, unknown, reason);
+        return new Verdict(DesignerOutcome.Status.SUCCEEDED,
+            scan.notChanged ? "Designer reported that the object is not changed." //$NON-NLS-1$
+                : "Designer exited with code 0."); //$NON-NLS-1$
     }
 
     /**
@@ -207,12 +226,7 @@ final class DesignerOutputParser
             {
                 // The last line of a cut log may end inside a credential: guard against a secret cut in two.
                 boolean tail = logCut && isLog && i == parts.length - 1;
-                String line = parts[i];
-                String stripped = (tail ? scrubber.scrubCutTail(line) : scrubber.scrub(line)).strip();
-                if (!stripped.isEmpty() && stripped.charAt(0) == '\uFEFF')
-                {
-                    stripped = stripped.substring(1).strip();
-                }
+                String stripped = scrubbed(parts[i], tail, scrubber);
                 if (!stripped.isEmpty())
                 {
                     lines.add(stripped);
@@ -220,5 +234,16 @@ final class DesignerOutputParser
             }
         }
         return lines;
+    }
+
+    /** A line scrubbed (a cut log's last line as a possibly cut tail) and stripped, without a leading BOM. */
+    private static String scrubbed(String line, boolean tail, SecretScrubber scrubber)
+    {
+        String stripped = (tail ? scrubber.scrubCutTail(line) : scrubber.scrub(line)).strip();
+        if (!stripped.isEmpty() && stripped.charAt(0) == '\uFEFF')
+        {
+            stripped = stripped.substring(1).strip();
+        }
+        return stripped;
     }
 }

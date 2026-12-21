@@ -139,14 +139,23 @@ public record ShellSnapshot(String title, String message, Map<String, List<Butto
         if (best != null && preferred.test(best)) { return best; }
         if (control instanceof Composite composite)
         {
-            for (Control child : composite.getChildren())
-            {
-                String found = findBodyText(child, depth + 1, maxDepth, preferred);
-                if (found != null && preferred.test(found)) { return found; }
-                if (best == null) { best = found; }
-            }
+            return childBodyText(composite, depth, maxDepth, preferred, best);
         }
         return best;
+    }
+
+    /** The first preferred text among the children, else {@code best}, else the first text found among them. */
+    private static String childBodyText(Composite composite, int depth, int maxDepth,
+        java.util.function.Predicate<String> preferred, String best)
+    {
+        String result = best;
+        for (Control child : composite.getChildren())
+        {
+            String found = findBodyText(child, depth + 1, maxDepth, preferred);
+            if (found != null && preferred.test(found)) { return found; }
+            if (result == null) { result = found; }
+        }
+        return result;
     }
 
     public static Button findButton(Control control, int depth, int maxDepth,

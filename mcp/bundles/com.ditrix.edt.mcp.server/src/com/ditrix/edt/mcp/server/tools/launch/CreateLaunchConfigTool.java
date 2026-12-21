@@ -229,10 +229,7 @@ public class CreateLaunchConfigTool implements IMcpTool
             return ToolResult.error("debugServerUrl and infobaseAlias require clientType=attach.").toJson();
         }
         String automatedTestingPortInput = JsonUtils.extractStringArgument(params, KEY_AUTOMATED_TESTING_PORT);
-        LaunchOverrides testingOverrides = LaunchOverrides.of(null, null, null,
-            JsonUtils.extractStringArgument(params, KEY_AUTOMATED_TESTING_MODE),
-            params != null && params.containsKey(KEY_AUTOMATED_TESTING_PORT)
-                ? JsonUtils.extractIntArgument(params, KEY_AUTOMATED_TESTING_PORT, 0) : null);
+        LaunchOverrides testingOverrides = testingOverrides(params);
         LaunchOverrides.Prepared testing = testingOverrides.prepare(automatedTestingPortInput);
         if (testing.errorJson != null)
         {
@@ -315,14 +312,7 @@ public class CreateLaunchConfigTool implements IMcpTool
                     + ") for project '" + projectName + "'. Use launch or " //$NON-NLS-1$ //$NON-NLS-2$
                     + "run_yaxunit_tests with launchConfigurationName='" + saved.getName() //$NON-NLS-1$
                     + "' to launch it."); //$NON-NLS-1$
-            if (testingOverrides.automatedTestingMode() != null)
-            {
-                result.put(KEY_AUTOMATED_TESTING_MODE, testingOverrides.automatedTestingMode());
-                if (LaunchConfigUtils.VALUE_AUTOMATED_TESTING_TEST_CLIENT.equals(testingOverrides.automatedTestingMode()))
-                {
-                    putAutomatedTestingPort(result, testingOverrides, saved);
-                }
-            }
+            putAutomatedTesting(result, testingOverrides, saved);
             return result.toJson();
         }
         catch (CoreException e)
@@ -330,6 +320,29 @@ public class CreateLaunchConfigTool implements IMcpTool
             Log.error("Error creating launch config: " + effectiveName, e); //$NON-NLS-1$
             return ToolResult.error("Failed to create launch configuration '" + effectiveName //$NON-NLS-1$
                 + "': " + e.getMessage()).toJson(); //$NON-NLS-1$
+        }
+    }
+
+    /** The automated-testing overrides the call asks for: its mode and, when given, its port. */
+    private static LaunchOverrides testingOverrides(Map<String, String> params)
+    {
+        return LaunchOverrides.of(null, null, null,
+            JsonUtils.extractStringArgument(params, KEY_AUTOMATED_TESTING_MODE),
+            params != null && params.containsKey(KEY_AUTOMATED_TESTING_PORT)
+                ? JsonUtils.extractIntArgument(params, KEY_AUTOMATED_TESTING_PORT, 0) : null);
+    }
+
+    /** Adds the requested automated-testing mode and, for a test client, its saved port. */
+    private static void putAutomatedTesting(ToolResult result, LaunchOverrides testingOverrides,
+        ILaunchConfiguration saved)
+    {
+        if (testingOverrides.automatedTestingMode() != null)
+        {
+            result.put(KEY_AUTOMATED_TESTING_MODE, testingOverrides.automatedTestingMode());
+            if (LaunchConfigUtils.VALUE_AUTOMATED_TESTING_TEST_CLIENT.equals(testingOverrides.automatedTestingMode()))
+            {
+                putAutomatedTestingPort(result, testingOverrides, saved);
+            }
         }
     }
 
