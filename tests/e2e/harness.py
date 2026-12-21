@@ -1233,6 +1233,7 @@ READ_ONLY_MODEL_ACTIONS = {
     "edt_dialog": frozenset({"list"}),
     "dcs": frozenset({"get", "options"}),
     "business_process_route_map": frozenset({"get"}),
+    "adopt_metadata_object": frozenset({"status"}),
 }
 
 

@@ -20,18 +20,24 @@ import com._1c.g5.wiring.ServiceAccess;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
+import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptedUpdate;
 import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionProjects.TargetChoice;
 import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionResults;
 import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionService;
 import com.ditrix.edt.mcp.server.tools.metadata.adopt.AdoptionSource;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.utils.MetadataRegistration;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
+import com.ditrix.edt.mcp.server.utils.ServerTiming;
+import com.ditrix.edt.mcp.server.utils.WriteExportBarrier;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
 
 /**
@@ -52,6 +58,11 @@ import com.ditrix.edt.mcp.server.utils.WriteScope;
  * tool resolves the source object and the target extension, calls that service, and then
  * force-exports the new {@code .mdo} (+ the extension's {@code Configuration.mdo}
  * registration) so the change survives a refresh / clean_project / EDT restart.
+ * <p>
+ * {@code action='status'} and {@code action='update'} work on an object that is already adopted: whether its copy
+ * is behind its source, and EDT's own update of the copy from the source ({@link AdoptedUpdate}). They are modes
+ * of this tool because EDT offers the update at the same place: "Add To Extension" on an adopted object asks
+ * whether to update it.
  */
 public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
 {
@@ -91,8 +102,10 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
     @Override
     public String getDescription()
     {
-        return "Add a base-configuration object or member to an extension for customization. Parameters and " //$NON-NLS-1$
-            + "examples: get_tool_guide('adopt_metadata_object')."; //$NON-NLS-1$
+        return "Add a base-configuration object or member to an extension for customization (action='adopt'), or " //$NON-NLS-1$
+            + "bring an adopted copy up to date with its changed source: call action='status' first to see what " //$NON-NLS-1$
+            + "differs, then action='update' to apply it. Parameters and examples: " //$NON-NLS-1$
+            + "get_tool_guide('adopt_metadata_object')."; //$NON-NLS-1$
     }
 
     @Override
@@ -111,6 +124,10 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
                     + "the configuration (otherwise the single extension is used automatically)") //$NON-NLS-1$
             .booleanProperty("includeReferencedPictures", //$NON-NLS-1$
                 "Adopt referenced CommonPicture dependencies; forms only, default false") //$NON-NLS-1$
+            .enumProperty(McpKeys.ACTION,
+                "Default adopt. status: is the adopted copy behind its source (read-only); update: refresh the " //$NON-NLS-1$
+                    + "adopted copy from its source", //$NON-NLS-1$
+                ACTION_ADOPT, AdoptedUpdate.STATUS, AdoptedUpdate.UPDATE)
             .build();
     }
 
@@ -119,7 +136,7 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(McpKeys.ACTION, "'adopted' or 'alreadyAdopted'") //$NON-NLS-1$
+            .stringProperty(McpKeys.ACTION, "'adopted' or 'alreadyAdopted'; 'status' or 'updated' for those actions") //$NON-NLS-1$
             .stringProperty("fqn", "FQN of the adopted object in the extension") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(AdoptionResults.KEY_EXTENSION_PROJECT, "The extension the object was adopted into") //$NON-NLS-1$
             .stringProperty(AdoptionResults.KEY_OBJECT_BELONGING, "ADOPTED (the object is now an adopted copy)") //$NON-NLS-1$
@@ -148,6 +165,19 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
                 "unavailable") //$NON-NLS-1$
             .stringProperty(AdoptionResults.KEY_WARNING,
                 "Post-commit cascade attribution warning; inspect the extension instead of retrying adoption") //$NON-NLS-1$
+            .stringProperty(AdoptedUpdate.KEY_KIND, "status/update: what kind of object the address names") //$NON-NLS-1$
+            .booleanProperty(AdoptedUpdate.KEY_UPDATABLE, "status: whether EDT can update the adopted copy") //$NON-NLS-1$
+            .enumProperty(AdoptedUpdate.KEY_STALENESS,
+                "status/update: whether the adopted copy matches its source; notTracked when EDT keeps no copy of " //$NON-NLS-1$
+                    + "the source for this kind", //$NON-NLS-1$
+                AdoptedUpdate.UP_TO_DATE, AdoptedUpdate.BEHIND, AdoptedUpdate.NOT_TRACKED)
+            .integerProperty(AdoptedUpdate.KEY_DIFFERENCE_COUNT, "status: how many differences there are") //$NON-NLS-1$
+            .objectArrayProperty(AdoptedUpdate.KEY_DIFFERENCES,
+                "status: up to 50 differences {path, change, source, base}; change is added, removed, changed " //$NON-NLS-1$
+                    + "or reordered, source is the current source, base the copy kept at adoption") //$NON-NLS-1$
+            .integerProperty(AdoptedUpdate.KEY_APPLIED_COUNT, "update: how many differences the update addressed") //$NON-NLS-1$
+            .objectArrayProperty(AdoptedUpdate.KEY_APPLIED,
+                "update: up to 50 of the differences found before the update, shaped like differences") //$NON-NLS-1$
             .stringProperty(McpKeys.MESSAGE,
                 "Present when the object was already adopted, and when the adopted copy carries no " //$NON-NLS-1$
                     + "extendedConfigurationObject link, so it is mapped to the base by name rather than by ID (it " //$NON-NLS-1$
@@ -155,11 +185,127 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
             .build();
     }
 
+    private static final String ACTION_ADOPT = "adopt"; //$NON-NLS-1$
+
+    /** How long an update waits for the extension's pending export: EDT's form merge reads the stored copy from disk. */
+    private static final long EXPORT_SETTLE_MS = 15_000L;
+
+    /** How long a caller waits for an update's UI-thread work, whatever that thread is dispatching meanwhile. */
+    static final long UPDATE_BOUND_MS = ServerTiming.CLIENT_ANSWER_BUDGET_MS;
+
+    @Override
+    protected long uiThreadBoundMs(Map<String, String> params)
+    {
+        return isUpdate(params) ? UPDATE_BOUND_MS : super.uiThreadBoundMs(params);
+    }
+
+    @Override
+    protected String uiThreadBoundError(Map<String, String> params, long timeoutMs, BoundedJob.Outcome outcome)
+    {
+        if (isUpdate(params) && (outcome == BoundedJob.Outcome.TIMED_OUT || outcome == BoundedJob.Outcome.INTERRUPTED))
+        {
+            return ToolResult.error(AdoptedUpdate.timeoutText(Math.max(1L, Math.round(timeoutMs / 1000.0)))).toJson();
+        }
+        return super.uiThreadBoundError(params, timeoutMs, outcome);
+    }
+
+    private static boolean isUpdate(Map<String, String> params)
+    {
+        return AdoptedUpdate.UPDATE.equals(AdoptedUpdate.action(JsonUtils.extractStringArgument(params, McpKeys.ACTION)));
+    }
+
+    @Override
+    protected boolean mutatingCall(Map<String, String> params)
+    {
+        return !AdoptedUpdate.STATUS.equals(AdoptedUpdate.action(JsonUtils.extractStringArgument(params, McpKeys.ACTION)));
+    }
+
+    @Override
+    protected boolean reportsWrittenObjectMarkers(Map<String, String> params)
+    {
+        return AdoptedUpdate.UPDATE.equals(AdoptedUpdate.action(JsonUtils.extractStringArgument(params, McpKeys.ACTION)));
+    }
+
     @Override
     protected String beforeUiThreadOrError(Map<String, String> params)
     {
-        return ReferencedTopObjects.memberOperationRefusal(NAME,
-            JsonUtils.extractStringArgument(params, "fqn")); //$NON-NLS-1$
+        String refusal = actionRefusal(params);
+        if (refusal != null)
+        {
+            return refusal;
+        }
+        refusal = ReferencedTopObjects.memberOperationRefusal(NAME, JsonUtils.extractStringArgument(params, "fqn")); //$NON-NLS-1$
+        if (refusal != null || !AdoptedUpdate.UPDATE.equals(
+            AdoptedUpdate.action(JsonUtils.extractStringArgument(params, McpKeys.ACTION))))
+        {
+            return refusal;
+        }
+        return pendingExportRefusal(params);
+    }
+
+    /** The refusal for an unknown action or an option the action does not take, or {@code null}. */
+    static String actionRefusal(Map<String, String> params)
+    {
+        String raw = JsonUtils.extractStringArgument(params, McpKeys.ACTION);
+        String action = AdoptedUpdate.action(raw);
+        if (action == null)
+        {
+            return "Unknown action '" + raw + "'. Use 'adopt' (the default), 'status' or 'update'."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (!ACTION_ADOPT.equals(action) && JsonUtils.extractBooleanArgument(params, "includeReferencedPictures", false)) //$NON-NLS-1$
+        {
+            return "includeReferencedPictures applies to action='adopt' only. Omit it for action='" + action + "'."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return null;
+    }
+
+    /**
+     * Off the UI thread: an update waits, bounded, until the extension's earlier changes are on disk, and refuses
+     * unless that is observed - EDT's form merge reads its common ancestor from the stored base copy on disk.
+     */
+    private String pendingExportRefusal(Map<String, String> params)
+    {
+        String extension = extensionToSettle(params);
+        if (extension == null)
+        {
+            return null; // the main path names the problem
+        }
+        BuildUtils.DiskExportState state = exportProbe().waitForDiskExport(extension, EXPORT_SETTLE_MS);
+        if (state == BuildUtils.DiskExportState.DRAINED)
+        {
+            return null;
+        }
+        if (state == BuildUtils.DiskExportState.PENDING)
+        {
+            return AdoptedUpdate.notBegun("extension '" + extension + "' is still writing earlier changes to disk, " //$NON-NLS-1$ //$NON-NLS-2$
+                + "and EDT's update reads the adopted form's stored base copy from disk") + " " //$NON-NLS-1$ //$NON-NLS-2$
+                + McpConstants.RETRY_SAME_CALL + " once list_projects reports the extension ready."; //$NON-NLS-1$
+        }
+        return AdoptedUpdate.notBegun("it could not be confirmed that extension '" + extension //$NON-NLS-1$
+            + "' has written its earlier changes to disk, and EDT's update reads the adopted form's stored base copy " //$NON-NLS-1$
+            + "from disk") + " " + McpConstants.RETRY_SAME_CALL_LATER //$NON-NLS-1$ //$NON-NLS-2$
+            + " If this persists, run resync_to_disk on the extension first."; //$NON-NLS-1$
+    }
+
+    /** Test seam: the extension an update writes into, or {@code null} when the main path will refuse anyway. */
+    String extensionToSettle(Map<String, String> params)
+    {
+        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
+        com.ditrix.edt.mcp.server.utils.ProjectContext base = com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName);
+        IV8ProjectManager v8pm = EdtAccess.projects().getV8ProjectManager();
+        if (!base.exists() || v8pm == null)
+        {
+            return null;
+        }
+        TargetChoice choice = chooseTarget(v8pm.getProjects(IExtensionProject.class), base.project(), projectName,
+            JsonUtils.extractStringArgument(params, "extensionProjectName")); //$NON-NLS-1$
+        return choice.error() != null ? null : choice.target().getProject().getName();
+    }
+
+    /** Test seam: how the extension's export queue is observed. */
+    WriteExportBarrier.Environment exportProbe()
+    {
+        return WriteExportBarrier.PLATFORM;
     }
 
     @Override
@@ -174,6 +320,12 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
         String fqn = JsonUtils.extractStringArgument(params, "fqn"); //$NON-NLS-1$
         String extensionProjectName = JsonUtils.extractStringArgument(params, "extensionProjectName"); //$NON-NLS-1$
         boolean includeReferencedPictures = JsonUtils.extractBooleanArgument(params, "includeReferencedPictures", false); //$NON-NLS-1$
+        String actionRefusal = actionRefusal(params);
+        if (actionRefusal != null)
+        {
+            return ToolResult.error(actionRefusal).toJson();
+        }
+        String action = AdoptedUpdate.action(JsonUtils.extractStringArgument(params, McpKeys.ACTION));
         if (includeReferencedPictures && !isFormFqn(fqn))
         {
             return ToolResult.error("includeReferencedPictures=true requires a form FQN, got '" + fqn //$NON-NLS-1$
@@ -196,7 +348,34 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
             return ToolResult.error(projectKindError).toJson();
         }
 
+        if (!ACTION_ADOPT.equals(action))
+        {
+            return statusOrUpdate(ctx, projectName, fqn, extensionProjectName, action);
+        }
         return adopt(ctx, projectName, fqn, extensionProjectName, includeReferencedPictures);
+    }
+
+    private String statusOrUpdate(ProjectContext ctx, String projectName, String fqn, String extensionProjectName,
+        String action)
+    {
+        TargetAndAdopter resolved = targetAndAdopter(ctx, projectName, extensionProjectName);
+        if (resolved.error() != null)
+        {
+            return resolved.error();
+        }
+        IExtensionProject target = resolved.target();
+        IModelObjectAdopter adopter = resolved.adopter();
+        String normFqn = MetadataTypeUtils.normalizeFqn(fqn);
+        if (AdoptedUpdate.STATUS.equals(action))
+        {
+            return AdoptedUpdate.status(ctx.project, () -> preparationScope(ctx), normFqn, target, adopter);
+        }
+        String extensionReload = ProjectStateChecker.checkoutReloadErrorOrNull(target.getProject());
+        if (extensionReload != null)
+        {
+            return ToolResult.error(extensionReload).toJson();
+        }
+        return AdoptedUpdate.update(ctx.project, () -> preparationScope(ctx), normFqn, target, adopter);
     }
 
     private String adopt(ProjectContext ctx, String projectName, String fqn, String extensionProjectName,
@@ -213,26 +392,13 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
             return ToolResult.error(sourceNotFound(normFqn)).toJson();
         }
 
-        // Resolve the target extension: the configuration extensions whose parent is this config project.
-        IV8ProjectManager v8pm = EdtAccess.projects().getV8ProjectManager();
-        if (v8pm == null)
+        TargetAndAdopter resolved = targetAndAdopter(ctx, projectName, extensionProjectName);
+        if (resolved.error() != null)
         {
-            return ToolResult.error("V8 project manager not available").toJson(); //$NON-NLS-1$
+            return resolved.error();
         }
-        TargetChoice choice = chooseTarget(v8pm.getProjects(IExtensionProject.class), ctx.project, projectName,
-            extensionProjectName);
-        if (choice.error() != null)
-        {
-            return ToolResult.error(choice.error()).toJson();
-        }
-        IExtensionProject target = choice.target();
-
-        IModelObjectAdopter adopter = ServiceAccess.get(IModelObjectAdopter.class);
-        if (adopter == null)
-        {
-            return ToolResult.error("Model object adopter service not available " //$NON-NLS-1$
-                + "(the md.extension bundle may be inactive).").toJson(); //$NON-NLS-1$
-        }
+        IExtensionProject target = resolved.target();
+        IModelObjectAdopter adopter = resolved.adopter();
 
         if (!readPreparation(ctx.project, () -> adopter.isAdoptable(sourceInRead(ctx.project, source.fqn, source.object))))
         {
@@ -250,6 +416,34 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
 
         return AdoptionService.adopt(ctx.project, ctx.scope, () -> preparationScope(ctx), source, target,
             adopter, extName, includeReferencedPictures);
+    }
+
+    /** The target extension and EDT's adopter, or the error JSON that names what is missing. */
+    private record TargetAndAdopter(IExtensionProject target, IModelObjectAdopter adopter, String error)
+    {
+    }
+
+    private static TargetAndAdopter targetAndAdopter(ProjectContext ctx, String projectName, String extensionProjectName)
+    {
+        // The configuration extensions whose parent is this config project.
+        IV8ProjectManager v8pm = EdtAccess.projects().getV8ProjectManager();
+        if (v8pm == null)
+        {
+            return new TargetAndAdopter(null, null, ToolResult.error("V8 project manager not available").toJson()); //$NON-NLS-1$
+        }
+        TargetChoice choice = chooseTarget(v8pm.getProjects(IExtensionProject.class), ctx.project, projectName,
+            extensionProjectName);
+        if (choice.error() != null)
+        {
+            return new TargetAndAdopter(null, null, ToolResult.error(choice.error()).toJson());
+        }
+        IModelObjectAdopter adopter = ServiceAccess.get(IModelObjectAdopter.class);
+        if (adopter == null)
+        {
+            return new TargetAndAdopter(null, null, ToolResult.error("Model object adopter service not available " //$NON-NLS-1$
+                + "(the md.extension bundle may be inactive).").toJson()); //$NON-NLS-1$
+        }
+        return new TargetAndAdopter(choice.target(), adopter, null);
     }
 
     /** Validate the address before any project/model work; type tokens are bilingual. */

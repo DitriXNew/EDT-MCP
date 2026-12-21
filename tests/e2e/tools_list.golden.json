@@ -5,9 +5,17 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Add a base-configuration object or member to an extension for customization. Parameters and examples: get_tool_guide('adopt_metadata_object').",
+    "description": "Add a base-configuration object or member to an extension for customization (action='adopt'), or bring an adopted copy up to date with its changed source: call action='status' first to see what differs, then action='update' to apply it. Parameters and examples: get_tool_guide('adopt_metadata_object').",
     "inputSchema": {
       "properties": {
+        "action": {
+          "enum": [
+            "adopt",
+            "status",
+            "update"
+          ],
+          "type": "string"
+        },
         "extensionProjectName": {
           "description": "Target extension EDT project name; REQUIRED only when more than one extension extends the configuration (otherwise the single extension is used automatically)",
           "type": "string"
@@ -35,6 +43,15 @@
       "properties": {
         "action": {
           "type": "string"
+        },
+        "appliedDifferenceCount": {
+          "type": "integer"
+        },
+        "appliedDifferences": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
         },
         "cascadeAttribution": {
           "enum": [
@@ -94,6 +111,15 @@
           ],
           "type": "object"
         },
+        "differenceCount": {
+          "type": "integer"
+        },
+        "differences": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
         "extensionProject": {
           "type": "string"
         },
@@ -101,6 +127,9 @@
           "type": "boolean"
         },
         "fqn": {
+          "type": "string"
+        },
+        "kind": {
           "type": "string"
         },
         "message": {
@@ -112,7 +141,18 @@
         "persisted": {
           "type": "boolean"
         },
+        "staleness": {
+          "enum": [
+            "upToDate",
+            "behind",
+            "notTracked"
+          ],
+          "type": "string"
+        },
         "success": {
+          "type": "boolean"
+        },
+        "updatable": {
           "type": "boolean"
         },
         "warning": {

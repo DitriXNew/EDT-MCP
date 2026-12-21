@@ -52,6 +52,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
  * {@code SubsystemUtilsTest}.
  */
 import java.util.Collections;
+import java.util.Map;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -692,5 +693,74 @@ public class AdoptMetadataObjectToolTest
         Configuration configuration = mock(Configuration.class, withSettings().extraInterfaces(IBmObject.class));
         when(((IBmObject)configuration).bmGetFqn()).thenReturn("Configuration"); //$NON-NLS-1$
         return configuration;
+    }
+
+    // ==================== status and update (#1429) ====================
+
+    @Test
+    public void testTheActionParameterIsAnOptionalEnum()
+    {
+        JsonObject schema = JsonParser.parseString(new AdoptMetadataObjectTool().getInputSchema()).getAsJsonObject();
+        JsonObject action = schema.getAsJsonObject("properties").getAsJsonObject("action"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull("action is declared", action); //$NON-NLS-1$
+        assertEquals("[\"adopt\",\"status\",\"update\"]", action.get("enum").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("action is optional", schema.get("required").toString().contains("\"action\"")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void testTheOutputSchemaDeclaresTheStatusFields()
+    {
+        JsonObject properties = JsonParser.parseString(new AdoptMetadataObjectTool().getOutputSchema()).getAsJsonObject()
+            .getAsJsonObject("properties"); //$NON-NLS-1$
+        for (String key : new String[] { "kind", "updatable", "staleness", "differences", "differenceCount", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "appliedDifferences", "appliedDifferenceCount" }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            assertTrue(key, properties.has(key));
+        }
+        assertEquals("[\"upToDate\",\"behind\",\"notTracked\"]", //$NON-NLS-1$
+            properties.getAsJsonObject("staleness").get("enum").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testAnUnknownActionIsRefusedWithTheValidOnes()
+    {
+        assertEquals("Unknown action 'refresh'. Use 'adopt' (the default), 'status' or 'update'.", //$NON-NLS-1$
+            AdoptMetadataObjectTool.actionRefusal(Map.of("action", "refresh"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(AdoptMetadataObjectTool.actionRefusal(Map.of()));
+        assertNull(AdoptMetadataObjectTool.actionRefusal(Map.of("action", "status"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(AdoptMetadataObjectTool.actionRefusal(Map.of("action", "update"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(AdoptMetadataObjectTool.actionRefusal(
+            Map.of("action", "adopt", "includeReferencedPictures", "true"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    @Test
+    public void testPicturesAreAnAdoptOption()
+    {
+        for (String action : new String[] { "status", "update" }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            assertEquals("includeReferencedPictures applies to action='adopt' only. Omit it for action='" + action //$NON-NLS-1$
+                + "'.", AdoptMetadataObjectTool.actionRefusal( //$NON-NLS-1$
+                    Map.of("action", action, "includeReferencedPictures", "true"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
+
+    @Test
+    public void testOnlyStatusIsReadOnly()
+    {
+        AdoptMetadataObjectTool tool = new AdoptMetadataObjectTool();
+        assertFalse(tool.mutatingCall(Map.of("action", "status"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(tool.mutatingCall(Map.of("action", "update"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(tool.mutatingCall(Map.of()));
+        assertTrue(tool.reportsWrittenObjectMarkers(Map.of("action", "update"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(tool.reportsWrittenObjectMarkers(Map.of()));
+    }
+
+    @Test
+    public void testTheGuideExplainsStatusAndUpdate()
+    {
+        String guide = new AdoptMetadataObjectTool().getGuide();
+        assertTrue(guide, guide.contains("## Keeping an adopted copy up to date")); //$NON-NLS-1$
+        assertTrue(guide, guide.contains("action='status'")); //$NON-NLS-1$
+        assertTrue(guide, guide.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
     }
 }
