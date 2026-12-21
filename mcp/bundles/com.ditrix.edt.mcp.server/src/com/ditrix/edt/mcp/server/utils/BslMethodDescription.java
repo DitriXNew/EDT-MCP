@@ -135,7 +135,7 @@ public final class BslMethodDescription
 
     /**
      * Builds a full method signature string from EMF Method model.
-     * E.g. "Function MyFunc(Param1, Val Param2 = 0) Export"
+     * E.g. "Function MyFunc(Param1, Val Param2 = 0) Export", "Async Procedure Run()"
      *
      * @param method the BSL method
      * @return formatted signature string
@@ -143,9 +143,13 @@ public final class BslMethodDescription
     public static String buildSignature(Method method)
     {
         StringBuilder sb = new StringBuilder();
+        if (method.isAsync())
+        {
+            sb.append("Async "); //$NON-NLS-1$
+        }
         sb.append(method instanceof Function ? "Function " : "Procedure "); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append(method.getName()).append("("); //$NON-NLS-1$
-        sb.append(buildParamsString(method));
+        sb.append(paramsText(method));
         sb.append(")"); //$NON-NLS-1$
         if (method.isExport())
         {
@@ -159,9 +163,16 @@ public final class BslMethodDescription
      * E.g. "Param1, Val Param2 = 0"
      *
      * @param method the BSL method
-     * @return formatted parameters string, or "-" if no parameters
+     * @return formatted parameters string, or "-" (a table cell placeholder) if no parameters
      */
     public static String buildParamsString(Method method)
+    {
+        String params = paramsText(method);
+        return params.isEmpty() ? "-" : params; //$NON-NLS-1$
+    }
+
+    /** The parameter list as written between the parentheses; empty when there are none. */
+    private static String paramsText(Method method)
     {
         StringBuilder paramsBuilder = new StringBuilder();
         EList<FormalParam> formalParams = method.getFormalParams();
@@ -177,7 +188,7 @@ public final class BslMethodDescription
                 paramsBuilder.append(formatFormalParam(param));
             }
         }
-        return paramsBuilder.length() > 0 ? paramsBuilder.toString() : "-"; //$NON-NLS-1$
+        return paramsBuilder.toString();
     }
 
     /**
