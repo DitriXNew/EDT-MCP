@@ -25,8 +25,9 @@ def _surface():
 @e2e_test(tool="_workmate", kind="read")
 def test_workmate_registry_and_help():
     registered, listed = _surface()
-    excluded = {"execute", "jshell", "jshellsession", "jshellmanual", "fetch"}
-    assert not {name[len(WORKMATE_PREFIX):].lower() for name in registered | set(listed)} & excluded
+    names = {name[len(WORKMATE_PREFIX):].lower() for name in registered | set(listed)}
+    excluded = {name for name in names if name in ("execute", "fetch") or name.startswith("jshell")}
+    assert not excluded, excluded
     expected = registered - {os.environ.get("EDT_MCP_WORKMATE_DISABLED")}
     assert set(listed) == expected, (expected - set(listed), set(listed) - expected)
     assert {WORKMATE_EDIT, "workmate_Read", "workmate_Write", "workmate_Glob"} <= registered
