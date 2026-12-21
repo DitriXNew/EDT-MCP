@@ -371,12 +371,13 @@ public final class McpConstants
             + "export_configuration_to_xml into a fresh directory."; //$NON-NLS-1$
 
     /**
-     * EDT refuses every XML export while it lists a project it has not started: a format of those projects. Nothing of
-     * the export ran.
+     * EDT refuses every XML export while it lists a project whose start was abandoned: a format of the unstarted
+     * projects and of EDT's failure. Nothing of the export ran.
      */
     public static final String EXPORT_BLOCKED_BY_UNSTARTED_PROJECT =
-        "The export did not start: EDT lists a temporary comparison project that is not started: %s. EDT locks every " //$NON-NLS-1$
-            + "project it lists before an XML export, and this one cannot be locked. Nothing is in flight and " //$NON-NLS-1$
+        "The export did not start: EDT failed before it wrote anything, and it lists a temporary comparison project " //$NON-NLS-1$
+            + "that is not started: %s. EDT's failure: %s. EDT locks every project it lists before an XML export, and " //$NON-NLS-1$
+            + "a project whose start was abandoned cannot be locked. Nothing is in flight and " //$NON-NLS-1$
             + "outputPath is unchanged. If a comparison is being opened right now, retry when it is up. Otherwise the " //$NON-NLS-1$
             + "project was left behind by a comparison stopped while it was starting, and every XML export fails " //$NON-NLS-1$
             + "until EDT is restarted: restart EDT, then retry."; //$NON-NLS-1$

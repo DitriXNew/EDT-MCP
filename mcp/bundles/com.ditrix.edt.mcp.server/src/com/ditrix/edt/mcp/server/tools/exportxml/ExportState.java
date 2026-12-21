@@ -76,10 +76,6 @@ final class ExportState
     {
         revoked = true;
         Throwable observed = cause == null ? failure.get() : cause;
-        if (settledResult != null)
-        {
-            return settledResult;
-        }
         if (!entered)
         {
             ToolResult result = ToolResult.error(XmlExport.noRun(observed == null
@@ -90,6 +86,10 @@ final class ExportState
                 result.put("filesystemPrepared", true); //$NON-NLS-1$
             }
             return result.toJson();
+        }
+        if (settledResult != null)
+        {
+            return settledResult;
         }
         String detail = observed == null ? "" : ": " + PlatformFailures.describe(observed); //$NON-NLS-1$ //$NON-NLS-2$
         ToolResult result = ToolResult.errorWithUnknownMutationOutcome(

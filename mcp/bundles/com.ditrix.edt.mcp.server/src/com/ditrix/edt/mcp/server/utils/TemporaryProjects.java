@@ -14,8 +14,8 @@ import com._1c.g5.v8.dt.core.platform.IWorkspaceOrchestrator;
 /**
  * The projects EDT keeps outside the workspace, which it makes for comparisons.
  * <p>
- * EDT operations that lock every listed project fail on one that is listed but not started. That state is normal for
- * the moment a comparison opens, and permanent when the start was abandoned.
+ * One that is listed but not started is normal while a comparison opens, and EDT operations wait for it. It is permanent
+ * when the start was abandoned, and then every operation that locks all listed projects fails.
  */
 public final class TemporaryProjects
 {

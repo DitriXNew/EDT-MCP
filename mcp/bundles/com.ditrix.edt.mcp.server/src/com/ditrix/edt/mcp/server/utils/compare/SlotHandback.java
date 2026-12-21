@@ -230,11 +230,14 @@ public final class SlotHandback
 
     private final Verdict verdict;
     private final String comparisonId;
+    /** Whether the owner keeps a withheld stop and delivers it itself. */
+    private final boolean stopRecorded;
 
-    private SlotHandback(Verdict verdict, String comparisonId)
+    private SlotHandback(Verdict verdict, String comparisonId, boolean stopRecorded)
     {
         this.verdict = verdict;
         this.comparisonId = comparisonId;
+        this.stopRecorded = stopRecorded;
     }
 
     /**
@@ -246,7 +249,13 @@ public final class SlotHandback
      */
     static SlotHandback of(Verdict verdict, String comparisonId)
     {
-        return new SlotHandback(verdict, comparisonId);
+        return new SlotHandback(verdict, comparisonId, false);
+    }
+
+    /** @return this withheld hand-back, saying that the owner delivers the stop later */
+    SlotHandback withStopRecorded()
+    {
+        return new SlotHandback(verdict, comparisonId, true);
     }
 
     /**
@@ -386,16 +395,12 @@ public final class SlotHandback
                 return "EDT is not running comparison '" + comparisonId + "' YET, and ending a " //$NON-NLS-1$ //$NON-NLS-2$
                     + "comparison in that state leaves EDT unable to run ANY comparison until it " //$NON-NLS-1$
                     + "is restarted - so nothing was asked of the platform and comparison '" //$NON-NLS-1$
-                    + comparisonId + "' may still be about to start. Its record here is KEPT: " //$NON-NLS-1$
-                    + "repeat the request, or use compare_configurations with " //$NON-NLS-1$
-                    + "releaseComparisonId='" + comparisonId + "' once it is under way."; //$NON-NLS-1$ //$NON-NLS-2$
+                    + comparisonId + "' may still be about to start. " + afterWithholding(); //$NON-NLS-1$
             case STILL_OPENING:
                 return "EDT is still starting the temporary projects of comparison '" + comparisonId //$NON-NLS-1$
                     + "', and a comparison stopped at that moment leaves one of them behind, which makes every " //$NON-NLS-1$
                     + "XML export fail until EDT is restarted - so nothing was asked of the platform and the " //$NON-NLS-1$
-                    + "comparison goes on. Its record here is KEPT: repeat the request, or use " //$NON-NLS-1$
-                    + "compare_configurations with releaseComparisonId='" + comparisonId //$NON-NLS-1$
-                    + "' once it is under way."; //$NON-NLS-1$
+                    + "comparison goes on. " + afterWithholding(); //$NON-NLS-1$
             case NOT_FREED:
                 return "EDT still held comparison '" + comparisonId + "' and ending it did NOT " //$NON-NLS-1$ //$NON-NLS-2$
                     + "complete - the failure is in the EDT error log. Its record here is KEPT, " //$NON-NLS-1$
@@ -408,6 +413,18 @@ public final class SlotHandback
                     + "releaseComparisonId='" + comparisonId + "' retries it once EDT has " //$NON-NLS-1$ //$NON-NLS-2$
                     + "finished starting."; //$NON-NLS-1$
         }
+    }
+
+    /** Who ends the comparison after a withheld hand-back. */
+    private String afterWithholding()
+    {
+        if (stopRecorded)
+        {
+            return "The stop is recorded and this server delivers it as soon as EDT can take it; until then the " //$NON-NLS-1$
+                + "comparison holds EDT's single comparison slot."; //$NON-NLS-1$
+        }
+        return "Its record here is KEPT: repeat the request, or use compare_configurations with " //$NON-NLS-1$
+            + "releaseComparisonId='" + comparisonId + "' once it is under way."; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Override

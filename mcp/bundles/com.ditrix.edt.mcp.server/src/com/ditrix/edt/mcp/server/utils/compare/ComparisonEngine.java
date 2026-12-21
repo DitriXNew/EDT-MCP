@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.prefs.InvalidPreferencesFormatException;
@@ -29,6 +30,7 @@ import com._1c.g5.v8.dt.compare.model.ComparisonSide;
 import com._1c.g5.v8.dt.compare.settings.model.RestoredMergeSettings;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
+import com.ditrix.edt.mcp.server.host.DaemonThreads;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
@@ -104,6 +106,9 @@ public final class ComparisonEngine
      * {@code EdtServices} calls when the bundle starts and stops.
      */
     private static final AtomicReference<ComparisonEngine> INSTANCE = new AtomicReference<>();
+
+    /** One thread per recorded stop, for as long as EDT cannot take it; EDT runs one comparison at a time. */
+    private static final ThreadFactory DELIVERY_THREADS = DaemonThreads.named("edt-mcp-comparison-stop"); //$NON-NLS-1$
 
     /**
      * The merge-free shape of {@code IComparisonManager} that the rest of this class sees.
@@ -386,7 +391,8 @@ public final class ComparisonEngine
         // the idle TTL, the wait for a launch to begin - is a span of ELAPSED time, and a clock
         // correction moves a wall-clock reading in both directions. See ElapsedTime.
         this.sessions = new ComparisonSessionRegistry(System::nanoTime, idleTtlMillis,
-            this::end, backend::handles, inspection::stageOnPlatform, Thread::sleep);
+            this::end, backend::handles, inspection::stageOnPlatform, Thread::sleep,
+            delivery -> DELIVERY_THREADS.newThread(delivery).start());
     }
 
     /**

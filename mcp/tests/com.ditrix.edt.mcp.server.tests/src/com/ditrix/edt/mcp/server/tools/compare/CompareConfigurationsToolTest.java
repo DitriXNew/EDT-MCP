@@ -13,8 +13,12 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.nio.file.Files;
@@ -52,12 +56,14 @@ import com._1c.g5.v8.dt.compare.core.ComparisonProcessStatus;
 import com._1c.g5.v8.dt.compare.core.ComparisonScope;
 import com._1c.g5.v8.dt.compare.core.IComparisonManager;
 import com._1c.g5.v8.dt.compare.core.IComparisonSession;
+import com._1c.g5.v8.dt.compare.datasource.IComparisonDataSource;
 import com._1c.g5.v8.dt.compare.matching.MatchingStrategy;
 import com._1c.g5.v8.dt.compare.model.ComparisonNode;
 import com._1c.g5.v8.dt.compare.model.ComparisonNodeStatus;
 import com._1c.g5.v8.dt.compare.model.ComparisonSide;
 import com._1c.g5.v8.dt.compare.model.RootComparisonNode;
 import com._1c.g5.v8.dt.compare.model.TopComparisonNode;
+import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
@@ -3352,6 +3358,9 @@ public class CompareConfigurationsToolTest
         /** The comparison finishes, and its job reports, while a withheld hand-back is being answered. */
         private volatile boolean finishDuringWithheldHandBack;
         private final CountDownLatch reported = new CountDownLatch(1);
+        /** The production backend that owns {@link #enginesComparisonId}; {@code null} keeps every answer scripted. */
+        private Backend engine;
+        private String enginesComparisonId;
         private volatile List<String> liveComparisonIds = List.of();
         private final List<String> reports = new ArrayList<>();
         private volatile String report = "# Comparison: TestConfiguration"; //$NON-NLS-1$
@@ -3446,7 +3455,8 @@ public class CompareConfigurationsToolTest
                 started.countDown();
                 throw new ComparisonException(failure);
             }
-            String id = "cmp-" + starts.incrementAndGet(); //$NON-NLS-1$
+            starts.incrementAndGet();
+            String id = engine != null ? enginesComparisonId : "cmp-" + starts.get(); //$NON-NLS-1$
             lastComparisonId.set(id);
             // The claim becomes the session, exactly as adoptClaim does it: from here on there is
             // nothing to withdraw, and a test that saw a withdrawal here would be seeing a record
@@ -3469,6 +3479,10 @@ public class CompareConfigurationsToolTest
                 // hit it on purpose.
                 handOver.handOverStop();
             }
+            if (engine != null)
+            {
+                return engine.poll(comparisonId);
+            }
             Progress queued = pollAnswers.poll();
             return queued == null ? pollAnswer.get() : queued;
         }
@@ -3487,6 +3501,10 @@ public class CompareConfigurationsToolTest
             lastHandedBack.set(comparisonId);
             lastEnding.set(ending);
             handBacks.incrementAndGet();
+            if (engine != null)
+            {
+                return engine.handBack(comparisonId, ending);
+            }
             if (startingProjects)
             {
                 if (finishDuringWithheldHandBack)
@@ -3502,9 +3520,15 @@ public class CompareConfigurationsToolTest
         }
 
         @Override
+        public SlotHandback handBackWhenPossible(String comparisonId, Ending ending)
+        {
+            return engine != null ? engine.handBackWhenPossible(comparisonId, ending) : handBack(comparisonId, ending);
+        }
+
+        @Override
         public boolean isStarting(String comparisonId)
         {
-            return startingProjects;
+            return engine != null ? engine.isStarting(comparisonId) : startingProjects;
         }
 
         private void awaitReported()
@@ -4229,6 +4253,59 @@ public class CompareConfigurationsToolTest
 
         assertEquals(result.getDetail(), 1, backend.platformStops.get());
         assertContains(result.getDetail(), "was ended and its temporary workspace released"); //$NON-NLS-1$
+    }
+
+    /** The job runs out of its budget while EDT is still starting the projects, and its stop outlives it. */
+    @Test
+    public void testAStopOwedByAJobOutOfTimeIsDeliveredOnceTheStartIsOver() throws Exception
+    {
+        AtomicReference<IDtProject> otherProject = new AtomicReference<>();
+        IComparisonDataSource other = mock(IComparisonDataSource.class);
+        when(other.getDtProject()).thenAnswer(invocation -> otherProject.get());
+        IComparisonSession session = mock(IComparisonSession.class);
+        when(session.getDataSource(ComparisonSide.OTHER)).thenReturn(other);
+        IComparisonManager manager = mock(IComparisonManager.class);
+        when(manager.getComparisonSession(any())).thenReturn(session);
+        when(manager.getStatus(any()))
+            .thenReturn(ComparisonProcessStatus.COMPARISON_PROCESS_INITIALIZATION_STARTED);
+        CountDownLatch stopped = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            stopped.countDown();
+            return null;
+        }).when(manager).cancel(any());
+        ComparisonEngine.install(() -> manager);
+        try
+        {
+            String id = ComparisonSessionRegistry.shared().registration().register(comparisonHandle(),
+                new CompareMergeProcessBatch(List.of()));
+            backend.engine = new EngineBackend();
+            backend.enginesComparisonId = id;
+            Launch launch = new Launch();
+            backend.requestStopDuringStart(launch);
+            backend.handOverDuringFirstPoll(launch);
+            try
+            {
+                quickTool().job().runComparison(launchRequest(), reporter(0L), launch);
+                fail("the cancelled comparison has no report"); //$NON-NLS-1$
+            }
+            catch (ComparisonException e)
+            {
+                assertContains(e.getMessage(), "is NOT stopped yet"); //$NON-NLS-1$
+                assertContains(e.getMessage(), "The stop is recorded"); //$NON-NLS-1$
+            }
+            verify(manager, never()).cancel(any());
+
+            otherProject.set(mock(IDtProject.class));
+
+            assertTrue("nobody delivered the stop the job left behind", stopped.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+            assertFalse(ComparisonSessionRegistry.shared().lookup().find(id).isPresent());
+            verify(manager, times(1)).cancel(any());
+            verify(manager, never()).stop(any());
+        }
+        finally
+        {
+            ComparisonEngine.uninstall();
+        }
     }
 
     @Test

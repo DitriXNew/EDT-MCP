@@ -672,37 +672,57 @@ public class ExportConfigurationToXmlStagingTest
     }
 
     @Test
-    public void aProjectEdtNeverStartedRefusesTheExportBeforeItIsHandedOver() throws Exception
+    public void aProjectEdtNeverStartedIsNamedWhenItsExportFailsAtTheLock() throws Exception
     {
         try (Fixture f = new Fixture(30_000);
             PluginLog errors = PluginLog.of(status -> status.getSeverity() == IStatus.ERROR))
         {
             f.seedPrevious();
             f.unstarted = () -> List.of(LEFTOVER);
+            f.lockFailure = () -> new IllegalStateException("cannot lock"); //$NON-NLS-1$
 
             String result = f.done(f.call());
 
             assertBlockedByLeftover(result);
-            assertFalse(result, result.contains("filesystemPrepared")); //$NON-NLS-1$
-            assertEquals("EDT must not be asked for an export it is going to fail", 0, f.calls.get()); //$NON-NLS-1$
+            assertEquals(1, f.calls.get());
+            assertFalse(Files.exists(f.staging));
             f.assertPrevious(f.output);
             f.assertOnlyOutput();
             assertEquals(List.of(), errors.records());
         }
     }
 
-    /** A comparison that opens normally lists its projects for a moment before they are up. */
+    /** EDT waits by itself for a project that is starting, so the export takes that long and is never refused. */
     @Test
-    public void aProjectThatIsOnlyStartingDelaysTheExport() throws Exception
+    public void aProjectThatKeepsStartingIsLeftToEdtHoweverLongItTakes() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.unstarted = () -> List.of(LEFTOVER);
+            f.holdNative = true;
+            String pending = f.call();
+            assertTrue("the export must reach EDT", f.entered.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
+
+            f.release.countDown();
+
+            String result = f.done(pending);
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+        }
+    }
+
+    /** A project that comes up after the failed call was not the cause of it. */
+    @Test
+    public void aFailureWhileAProjectWasOnlyStartingIsNotPutDownToIt() throws Exception
     {
         try (Fixture f = new Fixture(30_000))
         {
             AtomicInteger readings = new AtomicInteger();
             f.unstarted = () -> readings.incrementAndGet() < 4 ? List.of(LEFTOVER) : List.of();
+            f.lockFailure = () -> new IllegalStateException("cannot lock"); //$NON-NLS-1$
 
             String result = f.done(f.call());
 
-            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            assertTrue(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
             assertEquals(4, readings.get());
         }
     }
@@ -715,31 +735,28 @@ public class ExportConfigurationToXmlStagingTest
         {
             AtomicInteger readings = new AtomicInteger();
             f.unstarted = () -> List.of("p" + readings.incrementAndGet()); //$NON-NLS-1$
+            f.lockFailure = () -> new IllegalStateException("cannot lock"); //$NON-NLS-1$
 
             String result = f.done(f.call());
 
-            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            assertTrue(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
         }
     }
 
+    /** The first call ran and wrote files, so a retry that fails at the lock cannot say that nothing started. */
     @Test
-    public void aProjectLeftBehindWhileEdtPreparedTheExportIsNamedAfterTheFailedCall() throws Exception
+    public void aRetryThatFailsAtTheLockKeepsTheUnknownOutcomeOfTheFirstCall() throws Exception
     {
-        try (Fixture f = new Fixture(30_000);
-            PluginLog errors = PluginLog.of(status -> status.getSeverity() == IStatus.ERROR))
+        try (Fixture f = new Fixture(30_000))
         {
-            f.lockFailure = () -> {
-                f.unstarted = () -> List.of(LEFTOVER);
-                return new IllegalArgumentException("cannot lock"); //$NON-NLS-1$
-            };
+            f.unstarted = () -> List.of(LEFTOVER);
+            f.omitRootAndFailRetry = true;
 
             String result = f.done(f.call());
 
-            assertBlockedByLeftover(result);
-            assertEquals(1, f.calls.get());
-            assertFalse(Files.exists(f.output));
-            assertFalse(Files.exists(f.staging));
-            assertEquals(List.of(), errors.records());
+            assertEquals(2, f.calls.get());
+            assertTrue(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertFalse(result, result.contains("The export did not start")); //$NON-NLS-1$
         }
     }
 
@@ -762,7 +779,8 @@ public class ExportConfigurationToXmlStagingTest
 
     private static void assertBlockedByLeftover(String result)
     {
-        assertEquals(String.format(McpConstants.EXPORT_BLOCKED_BY_UNSTARTED_PROJECT, LEFTOVER), errorMessage(result));
+        assertEquals(String.format(McpConstants.EXPORT_BLOCKED_BY_UNSTARTED_PROJECT, LEFTOVER, "cannot lock"), //$NON-NLS-1$
+            errorMessage(result));
         assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
         assertFalse(result, result.contains("operationError")); //$NON-NLS-1$
     }
@@ -821,6 +839,12 @@ public class ExportConfigurationToXmlStagingTest
         {
             fixture.calls.incrementAndGet();
             if (fixture.lockFailure != null) { throw fixture.lockFailure.get(); }
+            if (fixture.omitRootAndFailRetry)
+            {
+                if (fixture.calls.get() > 1) { throw new IllegalStateException("cannot lock"); } //$NON-NLS-1$
+                Files.writeString(output.resolve("Catalog.xml"), "child"); //$NON-NLS-1$ //$NON-NLS-2$
+                return;
+            }
             Files.writeString(output.resolve("Catalog.xml"), "child"); //$NON-NLS-1$ //$NON-NLS-2$
             fixture.entered.countDown();
             if (fixture.holdNative) { awaitIgnoringInterrupt(fixture.release); }
@@ -861,6 +885,8 @@ public class ExportConfigurationToXmlStagingTest
         volatile Supplier<List<String>> unstarted = List::of;
         /** EDT's failure to lock the listed projects, thrown before anything is written. */
         Supplier<RuntimeException> lockFailure;
+        /** The first call writes a child file without the root, the retry fails before it writes. */
+        boolean omitRootAndFailRetry;
         List<Path> guarded = List.of();
         Path home;
         String deniedAccess;

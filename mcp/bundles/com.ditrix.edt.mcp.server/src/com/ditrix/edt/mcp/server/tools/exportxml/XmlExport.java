@@ -43,7 +43,7 @@ public final class XmlExport
      */
     public static final long RETRY_PAUSE_MS = 750L;
 
-    /** How often a temporary project EDT has not started is read before the export is refused over it. */
+    /** How often a temporary project EDT has not started is read before a failed call is put down to it. */
     static final int PROJECT_START_READS = 13;
 
     /** Pause between two of those readings. */

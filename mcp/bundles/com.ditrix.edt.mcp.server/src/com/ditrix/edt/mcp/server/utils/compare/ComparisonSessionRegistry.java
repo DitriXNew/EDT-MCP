@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Executor;
 
 import com._1c.g5.v8.dt.compare.core.CompareMergeProcessBatch;
 import com._1c.g5.v8.dt.compare.core.ComparisonProcessHandle;
@@ -408,7 +409,12 @@ public final class ComparisonSessionRegistry
         }, projectName -> PlatformAnswer.of(Collections.emptyList()),
         session -> PlatformAnswer.unavailable(), millis -> {
             // nothing can be registered here, so nothing is ever waited for
+        }, delivery -> {
+            // nor is any stop ever owed
         }, false);
+
+    /** How often EDT is re-asked while a recorded stop waits for it; that wait can take minutes. */
+    private static final long DELIVERY_POLL_MILLIS = 500L;
 
     private final Map<String, ComparisonSession> sessions = new LinkedHashMap<>();
     private final ElapsedTime clock;
@@ -417,6 +423,7 @@ public final class ComparisonSessionRegistry
     private final LiveHandles liveHandles;
     private final LaunchProgress launchProgress;
     private final Pause pause;
+    private final Executor deliveries;
     private final boolean attached;
 
     /**
@@ -429,15 +436,16 @@ public final class ComparisonSessionRegistry
      * @param launchProgress asks EDT how far it has got with a launch it accepted
      * @param pause how {@link ComparisonSessionRegistry#handBack(String, SlotHandback.Ending)} waits between two of those
      *     questions
+     * @param deliveries runs the wait for a stop EDT cannot take yet, off the calling thread
      */
     ComparisonSessionRegistry(ElapsedTime.Ticker ticker, long idleTtlMillis, Releaser releaser,
-        LiveHandles liveHandles, LaunchProgress launchProgress, Pause pause)
+        LiveHandles liveHandles, LaunchProgress launchProgress, Pause pause, Executor deliveries)
     {
-        this(ticker, idleTtlMillis, releaser, liveHandles, launchProgress, pause, true);
+        this(ticker, idleTtlMillis, releaser, liveHandles, launchProgress, pause, deliveries, true);
     }
 
-    private ComparisonSessionRegistry(ElapsedTime.Ticker ticker, long idleTtlMillis, Releaser releaser,
-        LiveHandles liveHandles, LaunchProgress launchProgress, Pause pause, boolean attached)
+    private ComparisonSessionRegistry(ElapsedTime.Ticker ticker, long idleTtlMillis, Releaser releaser, // NOSONAR the seams of one constructor
+        LiveHandles liveHandles, LaunchProgress launchProgress, Pause pause, Executor deliveries, boolean attached)
     {
         this.clock = new ElapsedTime(ticker);
         this.idleTtlMillis = idleTtlMillis;
@@ -445,6 +453,7 @@ public final class ComparisonSessionRegistry
         this.liveHandles = liveHandles;
         this.launchProgress = launchProgress;
         this.pause = pause;
+        this.deliveries = deliveries;
         this.attached = attached;
     }
 
@@ -513,6 +522,57 @@ public final class ComparisonSessionRegistry
         }
         return handBackNow(session, ending);
         }
+    }
+
+    /**
+     * {@link #handBack} for a caller that will not come back: a hand-back withheld because EDT is still starting
+     * the comparison stays owed by this registry, which delivers it once EDT can take it.
+     *
+     * @param comparisonId the id issued by {@link Registration#register}
+     * @param ending why it is being ended
+     * @return what the hand-back observed now; a withheld one says that the stop is recorded
+     */
+    public SlotHandback handBackWhenPossible(String comparisonId, SlotHandback.Ending ending)
+    {
+        SlotHandback handback = handBack(comparisonId, ending);
+        if (!handback.withheldWhileStarting())
+        {
+            return handback;
+        }
+        deliveries.execute(() -> deliver(comparisonId, ending));
+        return handback.withStopRecorded();
+    }
+
+    /** Ends the comparison once EDT can take it, unless its record goes first: another hand-back or the shutdown. */
+    private void deliver(String comparisonId, SlotHandback.Ending ending)
+    {
+        try
+        {
+            while (!deliveredOrGone(comparisonId, ending))
+            {
+                pause.millis(DELIVERY_POLL_MILLIS);
+            }
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private synchronized boolean deliveredOrGone(String comparisonId, SlotHandback.Ending ending)
+    {
+        ComparisonSession session = sessions.get(comparisonId);
+        if (session == null)
+        {
+            return true;
+        }
+        if (launches.stage(session) == null)
+        {
+            // EDT's comparison service cannot be asked at the moment, so it could not take the stop either.
+            return false;
+        }
+        SlotHandback handback = handBackNow(session, ending);
+        return handback.slotIsFree() || handback.verdict() == SlotHandback.Verdict.NOT_FREED;
     }
 
     /**

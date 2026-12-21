@@ -177,6 +177,8 @@ public class ComparisonSessionRegistryTest
         LaunchStage before = LaunchStage.ACCEPTED;
         /** Whether EDT can be asked at all; when it cannot, there is no answer to give. */
         boolean reachable = true;
+        /** After how many questions an unreachable EDT answers again. */
+        int reachableAfterAsks = Integer.MAX_VALUE;
         int asked;
         /** How many times the wait may ask before the answer flips to "begun". */
         int beginsAfterAsks = -1;
@@ -185,7 +187,7 @@ public class ComparisonSessionRegistryTest
         public PlatformAnswer<LaunchStage> stage(ComparisonSession session)
         {
             asked++;
-            if (!reachable)
+            if (!reachable && asked <= reachableAfterAsks)
             {
                 return PlatformAnswer.unavailable();
             }
@@ -234,11 +236,13 @@ public class ComparisonSessionRegistryTest
     private final FakeLiveHandles liveHandles = new FakeLiveHandles();
     private final FakeLaunchProgress launchProgress = new FakeLaunchProgress();
     private final FakePause pause = new FakePause(clock);
+    /** The recorded stops, run by the test in place of their thread. */
+    private final List<Runnable> deliveries = new ArrayList<>();
 
     private ComparisonSessionRegistry registry()
     {
         return new ComparisonSessionRegistry(clock.ticker(), TTL, releaser, liveHandles,
-            launchProgress, pause);
+            launchProgress, pause, deliveries::add);
     }
 
     // ==================== The slot is CLAIMED, not merely found free ====================
@@ -796,6 +800,72 @@ public class ComparisonSessionRegistryTest
         assertFalse("an unknown comparison is not starting", registry.isStarting("cmp-nope")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(0, pause.paused);
         assertTrue(releaser.released.isEmpty());
+    }
+
+    /** The caller is gone after this, so the registry itself keeps the stop until EDT can take it. */
+    @Test
+    public void testAWithheldLastStopIsDeliveredOnceTheProjectsAreUp()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+
+        SlotHandback handback = registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED);
+
+        assertEquals(SlotHandback.Verdict.STILL_OPENING, handback.verdict());
+        assertTrue(handback.sentence(), handback.sentence().contains("The stop is recorded")); //$NON-NLS-1$
+        assertFalse(handback.sentence(), handback.sentence().contains("repeat the request")); //$NON-NLS-1$
+        assertTrue(releaser.released.isEmpty());
+        assertEquals(1, deliveries.size());
+
+        int before = launchProgress.asked;
+        launchProgress.beginsAfterAsks = before + 5;
+        deliveries.get(0).run();
+
+        assertTrue("the delivery has to wait the start out", launchProgress.asked > before + 5); //$NON-NLS-1$
+        assertEquals(Collections.singletonList(id), releaser.released);
+        assertEquals(Collections.singletonList(SlotHandback.Ending.CANCELLED), releaser.endings);
+        assertFalse(registry.lookup().find(id).isPresent());
+    }
+
+    @Test
+    public void testARecordedStopDoesNotRepeatWhatAnotherHandBackDid()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+        registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED);
+        launchProgress.begun = Boolean.TRUE;
+        assertTrue(registry.handBack(id, SlotHandback.Ending.CLOSED).slotIsFree());
+
+        deliveries.get(0).run();
+
+        assertEquals(Collections.singletonList(id), releaser.released);
+    }
+
+    @Test
+    public void testARecordedStopSurvivesAGapInEdtsComparisonService()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+        registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED);
+        launchProgress.begun = Boolean.TRUE;
+        launchProgress.reachable = false;
+        launchProgress.reachableAfterAsks = launchProgress.asked + 3;
+
+        deliveries.get(0).run();
+
+        assertEquals(Collections.singletonList(id), releaser.released);
+    }
+
+    @Test
+    public void testAStopEdtTookAtOnceIsNotRecorded()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+        launchProgress.begun = Boolean.TRUE;
+
+        assertTrue(registry.handBackWhenPossible(id, SlotHandback.Ending.CLOSED).slotIsFree());
+
+        assertTrue(deliveries.isEmpty());
     }
 
     @Test

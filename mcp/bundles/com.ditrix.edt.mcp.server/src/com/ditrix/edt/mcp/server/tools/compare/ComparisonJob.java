@@ -305,8 +305,11 @@ final class ComparisonJob
             progress.add("Comparison finished; reading the tree."); //$NON-NLS-1$
             return backend.report(id, request);
         }
-        SlotHandback handback = backend.handBack(id,
-            owesStop || conclusion.kind().endsItEarly() ? Ending.CANCELLED : Ending.CLOSED);
+        Ending ending = owesStop || conclusion.kind().endsItEarly() ? Ending.CANCELLED : Ending.CLOSED;
+        // The job is the last party to this ending, so a stop EDT cannot take yet must outlive it. The exception is a
+        // comparison that has not begun and that nobody cancelled: its answer hands the id to the caller.
+        SlotHandback handback = owesStop || conclusion.kind() != Conclusion.Kind.NEVER_STARTED
+            ? backend.handBackWhenPossible(id, ending) : backend.handBack(id, ending);
         if (owesStop)
         {
             String because = conclusion.kind() == Conclusion.Kind.FINISHED
@@ -316,7 +319,7 @@ final class ComparisonJob
             // Also a progress line: a cancelled job keeps no failure text, and this is what became of the slot.
             progress.add(handback.sentence());
             throw new ComparisonException(COMPARISON + id
-                + (handback.withheldWhileStarting() ? "' was NOT cancelled: " : "' was cancelled: ") + because //$NON-NLS-1$ //$NON-NLS-2$
+                + (handback.withheldWhileStarting() ? "' is NOT stopped yet: " : "' was cancelled: ") + because //$NON-NLS-1$ //$NON-NLS-2$
                 + ' ' + handback.sentence() + " Start " + NAME + " again when you want one."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return describeEnding(id, launch, conclusion, handback);
@@ -516,8 +519,12 @@ final class ComparisonJob
                     + "take minutes. Poll get_job_status until the job is cancelled before starting " //$NON-NLS-1$
                     + "another comparison.", null); //$NON-NLS-1$
             }
-            // The job ended while the stop was withheld, so the start is over too and the stop can be taken now.
-            handback = backend.handBack(id, Ending.CANCELLED);
+            // The job ended while the stop was withheld, so nobody after this handler would deliver it.
+            handback = backend.handBackWhenPossible(id, Ending.CANCELLED);
+            if (handback.withheldWhileStarting())
+            {
+                return CommittedCancellation.stopInitiated(handback.sentence(), null);
+            }
         }
         if (handback.slotIsFree())
         {

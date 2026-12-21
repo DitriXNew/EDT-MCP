@@ -25,6 +25,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 import com.ditrix.edt.mcp.server.utils.CliReflectionErrors;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.tools.exportxml.ExportPublication.PublicationRefusedException;
 
@@ -42,6 +43,8 @@ final class ExportAttempt
 
     // Confined to one worker. Ownership transfers only after a successful publication.
     private Path staging;
+    /** A call returned, so EDT did run an export and may have written: a later failure is no refusal to start. */
+    private boolean callReturned;
 
     /** How the single retry waits: the pause before it and the settle of the project's snapshot. */
     record RetryPacing(LongPredicate pause, BiFunction<String, Long, List<String>> settle)
@@ -74,11 +77,6 @@ final class ExportAttempt
         try
         {
             checkBudget(monitor);
-            if (refusedByUnstartedProject())
-            {
-                return;
-            }
-            checkBudget(monitor);
             staging = support.prepareStage(outputPath, () -> state.filesystemPrepared = true);
             progress.add("Exporting configuration to XML files."); //$NON-NLS-1$
             checkBudget(monitor);
@@ -87,6 +85,7 @@ final class ExportAttempt
                 return;
             }
             invokeExport(method, api, projectName, staging);
+            callReturned = true;
             List<String> roots = expectedRoots(kind);
             boolean rootsRefused = kind.externalObjects() && roots == null;
             if (rootsRefused || !confirmRoot(roots, method, api))
@@ -108,8 +107,7 @@ final class ExportAttempt
         }
         catch (Exception e)
         {
-            // A project can be left behind while EDT was still preparing the export; EDT locks before it writes.
-            if (interrupts(e) || !nothingWritten() || !refusedByUnstartedProject())
+            if (interrupts(e) || !nothingWritten() || !refusedByUnstartedProject(e))
             {
                 recordFailure(e);
             }
@@ -125,10 +123,10 @@ final class ExportAttempt
     }
 
     /**
-     * Settles the refusal when EDT keeps listing a temporary project it does not start: one that is only starting gets
-     * {@link XmlExport#PROJECT_START_READS} readings to finish.
+     * Settles the refusal when EDT failed before it wrote anything and keeps listing a temporary project it does not
+     * start. Read only after EDT's own failure: EDT waits by itself for a project that is starting, however long it takes.
      */
-    private boolean refusedByUnstartedProject()
+    private boolean refusedByUnstartedProject(Exception failure)
     {
         List<String> unstarted = support.unstartedTemporaryProjects();
         for (int reading = 1; !unstarted.isEmpty() && reading < XmlExport.PROJECT_START_READS; reading++)
@@ -144,16 +142,17 @@ final class ExportAttempt
             return false;
         }
         state.observeSettled(ToolResult.error(String.format(Locale.ROOT,
-            McpConstants.EXPORT_BLOCKED_BY_UNSTARTED_PROJECT, String.join(", ", unstarted))).toJson()); //$NON-NLS-1$
+            McpConstants.EXPORT_BLOCKED_BY_UNSTARTED_PROJECT, String.join(", ", unstarted), //$NON-NLS-1$
+            PlatformFailures.describe(failure))).toJson());
         return true;
     }
 
-    /** Whether the failed attempt left nothing in its staging directory. */
+    /** Whether EDT failed in its first call and left nothing in the staging directory. */
     private boolean nothingWritten()
     {
         try
         {
-            return staging != null && ExportDestination.isEmptyDirectory(staging);
+            return !callReturned && staging != null && ExportDestination.isEmptyDirectory(staging);
         }
         catch (IOException unreadable)
         {

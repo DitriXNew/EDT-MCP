@@ -875,6 +875,15 @@ public class CompareConfigurationsTool implements IMcpTool
         SlotHandback handBack(String comparisonId, Ending ending);
 
         /**
+         * {@link #handBack} for a job that ends with it: a stop EDT cannot take yet is delivered later without the job.
+         *
+         * @param comparisonId the started comparison
+         * @param ending why the comparison is ending
+         * @return what was observed now; never {@code null}
+         */
+        SlotHandback handBackWhenPossible(String comparisonId, Ending ending);
+
+        /**
          * @param comparisonId the comparison
          * @return {@code true} while EDT is still starting it, so a hand-back would be withheld
          */
