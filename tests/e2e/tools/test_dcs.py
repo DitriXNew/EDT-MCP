@@ -15,6 +15,12 @@ import xml.etree.ElementTree as ET
 from harness import (
     PROJECT,
     PROJECT_DIR,
+    TESTS_PROJECT,
+    TESTS_PROJECT_REL,
+    E2ECallTimeout,
+    read_fixture_file,
+    restore_extension_fixture,
+    settle_or_fail,
     assert_contains,
     assert_error,
     assert_error_quality,
@@ -571,12 +577,12 @@ def _read_all_xml(fqn, limit=None):
     return document, pages
 
 
-def _read_all_fenced_scalar(fqn, target_type, *, limit):
+def _read_all_fenced_scalar(fqn, target_type, *, limit, project=PROJECT):
     """Read and concatenate every character page from one advertised scalar address."""
     offset = 0
     chunks = []
     while True:
-        page = _get(fqn, target_type, limit=limit, offset=offset)
+        page = _get(fqn, target_type, limit=limit, offset=offset, projectName=project)
         assert_ok(page, "read scalar page at offset %d" % offset)
         count = re.search(r"\*\*Page characters:\*\* (\d+)", page.text)
         opening = re.search(r"(?m)^(`{3,})sql\n", page.text)
@@ -3983,6 +3989,39 @@ def test_query_edits_insert_lines_and_refuse_without_changing_disk_or_model():
     validation = invalid.structured["queryValidation"][0]
     assert validation["path"] == "body/query", validation
     assert any(issue["severity"] == "ERROR" and issue["line"] == 2 for issue in validation["issues"]), validation
+
+
+@e2e_test(tool="dcs", kind="write-metadata")
+def test_extension_dataset_accepts_and_preserves_projected_reference():
+    name = "tests_E2EProjected1444"
+    root = "Report." + name
+    query = ("SELECT K.Ref AS R INTO T FROM Catalog.Catalog AS K;\n"
+             "SELECT T.R.Attribute AS InheritedValue FROM T AS T")
+    try:
+        assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": root}),
+                  "seed an extension-owned report")
+        settle_or_fail("creating the extension report")
+        saved = _write(root, "upsert", "dataSet", {
+            "name": "Projected", "query": query, "autoFillFields": False,
+            "fields": [{"dataPath": "InheritedValue"}],
+        }, projectName=TESTS_PROJECT)
+        assert_ok(saved, "write the inherited field through the DCS validation gate")
+        assert_contains(saved.text, "**Query validation:** `VALID`", "complete validation before write")
+        assert_contains(saved.text, "**Export drained:** `true`", "synchronous extension export")
+        path = "src/Reports/%s/Templates/%s/Template.dcs" % (name, MAIN_DCS_TEMPLATE)
+        disk = ET.fromstring(read_fixture_file(TESTS_PROJECT_REL, path))
+        assert disk.findtext("{*}dataSet/{*}name") == "Projected", ET.tostring(disk)
+        assert disk.findtext("{*}dataSet/{*}query") == query, ET.tostring(disk)
+        address = root + "#/dataSets/Projected/query"
+        assert _read_all_fenced_scalar(address, "dataSet", limit=None, project=TESTS_PROJECT) == query
+        assert_no_diff("extension report must leave the base fixture unchanged")
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture("writing a projected reference into the extension DCS")
+        raise
+    else:
+        restore_extension_fixture("writing a projected reference into the extension DCS")
 
 
 @e2e_test(tool="dcs", kind="write-metadata")

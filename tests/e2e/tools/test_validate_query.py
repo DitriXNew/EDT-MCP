@@ -157,6 +157,57 @@ def test_extension_union_resolves_own_and_adopted_fields_together_in_both_dialec
 
 
 @e2e_test(tool="validate_query", kind="read")
+def test_extension_projected_reference_members_in_both_modes():
+    source = " FROM Catalog.Catalog AS K"
+    placement = " AS R INTO T" + source
+    first = "SELECT K.Ref" + placement
+    read = ";\nSELECT T.R.Description, T.R.Attribute FROM T AS T"
+    union = first + " UNION ALL SELECT B.Ref FROM Catalog.Catalog AS B"
+    russian = (" КАК С ПОМЕСТИТЬ ВТ ИЗ Справочник.Catalog КАК К;\n"
+               "ВЫБРАТЬ ВТ.С.Наименование, ВТ.С.Attribute ИЗ ВТ КАК ВТ")
+    queries = (
+        first + read,
+        "SELECT T.R.Description, T.R.Attribute FROM (SELECT K.Ref AS R" + source + ") AS T",
+        first + ";\nSELECT T.R AS R INTO T2 FROM T AS T;\nSELECT T2.R.Attribute FROM T2 AS T2",
+        union + read,
+        "SELECT CASE WHEN TRUE THEN K.Ref ELSE VALUE(Catalog.Catalog.EmptyRef) END" + placement + read,
+        "SELECT ISNULL(K.Ref, UNDEFINED)" + placement + read,
+        "SELECT E.Ref AS R INTO T FROM Catalog.tests_ExtOnly AS E UNION ALL SELECT K.Ref" + source
+        + ";\nSELECT T.R.Attribute, T.R.ExtValue FROM T AS T",
+        first + ";\nSELECT T.R.Ref.Attribute FROM T AS T",
+        first + ";\nSELECT T.R.Ref AS P INTO T2 FROM T AS T;\nSELECT T2.P.Attribute FROM T2 AS T2",
+        first + ';\nSELECT T.R FROM T AS T WHERE T.R.Attribute = ""',
+        "ВЫБРАТЬ К.Ссылка" + russian,
+        "ВЫБРАТЬ ВЫБОР КОГДА ИСТИНА ТОГДА К.Ссылка ИНАЧЕ ЗНАЧЕНИЕ(Справочник.Catalog.ПустаяСсылка) КОНЕЦ" + russian,
+        "ВЫБРАТЬ ЕСТЬNULL(К.Ссылка, НЕОПРЕДЕЛЕНО)" + russian,
+        "ВЫБРАТЬ П.С.Наименование, П.С.Attribute ИЗ (ВЫБРАТЬ К.Ссылка КАК С ИЗ Справочник.Catalog КАК К) КАК П",
+    )
+    for mode in (False, True):
+        for query in queries:
+            r = call("validate_query", {"projectName": TESTS_PROJECT, "queryText": query, "dcsMode": mode})
+            assert_ok(r, query)
+            result = r.structured
+            assert isinstance(result, dict) and result["dcsMode"] is mode, (query, result)
+            assert result["validationState"] == "VALID" and result["valid"] is True, (query, result)
+            assert result["validationComplete"] is True and result["errorCount"] == 0, (query, result)
+            assert result["sources"] and result["unresolvedSources"] == [], (query, result)
+        for wrong in ("NoSuch1444", "ExtValue"):
+            query = first + ";\nSELECT T.R.Attribute, T.R." + wrong + " FROM T AS T"
+            r = call("validate_query", {"projectName": TESTS_PROJECT, "queryText": query, "dcsMode": mode})
+            assert_ok(r, query)
+            result = r.structured
+            assert isinstance(result, dict) and result["dcsMode"] is mode, result
+            assert result["validationState"] == "INVALID" and result["valid"] is False, result
+            assert result["validationComplete"] is True and result["errorCount"] == 1, result
+            errors = [issue for issue in result["issues"] if issue["severity"] == "ERROR"]
+            assert len(errors) == 1 and errors[0]["code"] == "Field not found", result
+            assert errors[0]["origin"] == "validator" and errors[0]["line"] == 2, result
+            assert "T.R." + wrong in errors[0]["message"], result
+    assert_no_diff()
+    assert_no_diff_rel(FIXTURE_REL_BY_PROJECT[TESTS_PROJECT])
+
+
+@e2e_test(tool="validate_query", kind="read")
 def test_extension_owned_object_still_rejects_unknown_field():
     r = call("validate_query", {
         "projectName": TESTS_PROJECT,

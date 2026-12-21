@@ -241,6 +241,7 @@ public class QueryValidationService
         List<Problem> problems = new ArrayList<>();
         // Validation installs derived state before the source census.
         List<Issue> nativeIssues = validator.validate(resource, CheckMode.ALL, indicator);
+        nativeIssues = ProjectedReferenceRetry.retry(resource, nativeIssues, validator, computer, indicator);
         if (indicator.isCanceled()) return canceled(dcsMode);
         for (Resource.Diagnostic diagnostic : resource.getErrors())
             problems.add(new Problem(ERROR_2, diagnostic.getMessage(), diagnostic.getLine(),
