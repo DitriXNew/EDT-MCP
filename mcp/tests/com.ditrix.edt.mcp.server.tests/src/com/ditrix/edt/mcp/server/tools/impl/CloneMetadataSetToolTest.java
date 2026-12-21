@@ -183,9 +183,9 @@ public class CloneMetadataSetToolTest
     {
         assertNull(CloneSetValidation.requestError("Source", "Target",
             List.of("Справочник.Доп_Вид", "CommonModule.X"),
-            true, "Доп_", true, "ИИ_", false, null));
+            new CloneSetValidation.RequestedPrefixes(true, "Доп_", true, "ИИ_"), false, null));
         assertNull(CloneSetValidation.requestError("Source", "Target", List.of("Catalog.A"),
-            false, null, false, null, true, "abc"));
+            new CloneSetValidation.RequestedPrefixes(false, null, false, null), true, "abc"));
     }
 
     @Test
@@ -200,13 +200,14 @@ public class CloneMetadataSetToolTest
         assertFalse(CloneTemplateSet.address("Report.R.Template.T.Extra"));
 
         assertNull(CloneSetValidation.requestError("Source", "Target",
-            List.of("DataProcessor.P.Template.T", "Обработка.Печать.Макет.ПФ"), false, null, false, null, false,
-            null));
+            List.of("DataProcessor.P.Template.T", "Обработка.Печать.Макет.ПФ"),
+            new CloneSetValidation.RequestedPrefixes(false, null, false, null), false, null));
         String mixed = CloneSetValidation.requestError("Source", "Target",
-            List.of("Catalog.A", "DataProcessor.P.Template.T"), false, null, false, null, false, null);
+            List.of("Catalog.A", "DataProcessor.P.Template.T"),
+            new CloneSetValidation.RequestedPrefixes(false, null, false, null), false, null);
         assertTrue(mixed, mixed.contains("two calls"));
         String renamed = CloneSetValidation.requestError("Source", "Target", List.of("DataProcessor.P.Template.T"),
-            true, "Old_", true, "New_", false, null);
+            new CloneSetValidation.RequestedPrefixes(true, "Old_", true, "New_"), false, null);
         assertTrue(renamed, renamed.contains("keeps its name"));
         assertTrue(refusal(params("fqns", "[\"Catalog.A.Attribute.T\"]")).contains("Catalog.Name"));
     }

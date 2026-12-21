@@ -218,14 +218,18 @@ final class MetadataDetailsView
         // Type.Name only, so otherwise it would render the owner even for a missing member (#731).
         String normalizedFqn = Objects.requireNonNull(MetadataTypeUtils.normalizeFqn(fqn));
         MetadataNodeResolver.MetadataNode referenced = MetadataNodeResolver.resolveExisting(ctx.scope, normalizedFqn);
-        boolean referencedTop = referenced != null
-            && ReferencedTopObjects.isReferencedTopCollection(referenced.feature);
-        if (nestedChain == null && !referencedTop && normalizedFqn.split("\\.", -1).length > 2) //$NON-NLS-1$
+        if (nestedChain == null && !isReferencedTop(referenced) && normalizedFqn.split("\\.", -1).length > 2) //$NON-NLS-1$
         {
             appendMemberAddress(fqn, sb, failures, ctx, normalizedFqn, referenced);
             return;
         }
-        appendTop(fqn, sb, failures, ctx, content, nestedChain, referencedTop, referenced);
+        appendTop(fqn, sb, failures, ctx, content, nestedChain, referenced);
+    }
+
+    /** Whether {@code referenced} is a top object its owner only refers to (resolved as a whole object). */
+    private static boolean isReferencedTop(MetadataNodeResolver.MetadataNode referenced)
+    {
+        return referenced != null && ReferencedTopObjects.isReferencedTopCollection(referenced.feature);
     }
 
     private static void appendMemberAddress(String fqn, StringBuilder sb, List<String[]> failures, RenderContext ctx,
@@ -241,7 +245,7 @@ final class MetadataDetailsView
     }
 
     private static void appendTop(String fqn, StringBuilder sb, List<String[]> failures, RenderContext ctx,
-        LazyContent content, String[] nestedChain, boolean referencedTop, MetadataNodeResolver.MetadataNode referenced)
+        LazyContent content, String[] nestedChain, MetadataNodeResolver.MetadataNode referenced)
     {
         MdObject mdObject;
         if (nestedChain != null)
@@ -250,7 +254,7 @@ final class MetadataDetailsView
         }
         else
         {
-            mdObject = referencedTop ? referenced.object : MetadataResolution.resolveObject(ctx.scope, fqn);
+            mdObject = isReferencedTop(referenced) ? referenced.object : MetadataResolution.resolveObject(ctx.scope, fqn);
         }
         if (mdObject == null)
         {

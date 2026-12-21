@@ -68,7 +68,7 @@ public class LaunchJobsTest
     @Test
     public void aLaunchFinishedWithinTheWaitAnswersAsTheInlineLaunch()
     {
-        String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, RestartTermination.State.NONE, "Cfg", 10, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String answer = new LaunchJobs.Registries(jobs, updates).run(null, lease("P", "app"), true, RestartTermination.State.NONE, "Cfg", 10, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             held -> DONE);
         assertEquals(DONE, answer);
     }
@@ -77,7 +77,7 @@ public class LaunchJobsTest
     public void aLongLaunchReturnsItsJobAsTheTargetsUpdateJobAndFinishesThroughThePoll() throws Exception
     {
         CountDownLatch release = new CountDownLatch(1);
-        String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, RestartTermination.State.NONE, "Cfg", 0, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String answer = new LaunchJobs.Registries(jobs, updates).run(null, lease("P", "app"), true, RestartTermination.State.NONE, "Cfg", 0, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             await(release);
             return DONE;
         });
@@ -104,7 +104,7 @@ public class LaunchJobsTest
         CountDownLatch release = new CountDownLatch(1);
         try
         {
-            String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), false, RestartTermination.State.NONE, "Cfg", 0, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String answer = new LaunchJobs.Registries(jobs, updates).run(null, lease("P", "app"), false, RestartTermination.State.NONE, "Cfg", 0, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 await(release);
                 return DONE;
             });
@@ -131,7 +131,7 @@ public class LaunchJobsTest
         try
         {
             AtomicBoolean dispatched = new AtomicBoolean();
-            String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, RestartTermination.State.NONE, "Cfg", 5, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String answer = new LaunchJobs.Registries(jobs, updates).run(null, lease("P", "app"), true, RestartTermination.State.NONE, "Cfg", 5, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 dispatched.set(true);
                 return DONE;
             });
@@ -158,7 +158,7 @@ public class LaunchJobsTest
         try
         {
             AtomicBoolean dispatched = new AtomicBoolean();
-            String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, RestartTermination.State.CONFIRMED, "Cfg", 5, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String answer = new LaunchJobs.Registries(jobs, updates).run(null, lease("P", "app"), true, RestartTermination.State.CONFIRMED, "Cfg", 5, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 dispatched.set(true);
                 return DONE;
             });
@@ -194,7 +194,7 @@ public class LaunchJobsTest
         });
         try
         {
-            String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), true, terminated.state(), "Cfg", 5, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String answer = new LaunchJobs.Registries(jobs, updates).run(null, lease("P", "app"), true, terminated.state(), "Cfg", 5, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 held -> DONE);
             JsonObject json = JsonParser.parseString(answer).getAsJsonObject();
             assertTrue(answer, ToolResult.isErrorPayload(answer));
@@ -242,7 +242,7 @@ public class LaunchJobsTest
     @Test
     public void aDispatchFailureInTheJobIsAnUnknownOutcome()
     {
-        String answer = LaunchJobs.run(jobs, updates, null, lease("P", "app"), false, RestartTermination.State.NONE, "Cfg", 10, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String answer = new LaunchJobs.Registries(jobs, updates).run(null, lease("P", "app"), false, RestartTermination.State.NONE, "Cfg", 10, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             throw new IllegalStateException("delegate broke"); //$NON-NLS-1$
         });
         JsonObject json = JsonParser.parseString(answer).getAsJsonObject();
@@ -317,7 +317,7 @@ public class LaunchJobsTest
             AtomicBoolean dispatched = new AtomicBoolean();
             try
             {
-                String answer = LaunchJobs.run(jobs, updates, held, new LaunchJobs.Lease(project, app, () -> {
+                String answer = new LaunchJobs.Registries(jobs, updates).run(held, new LaunchJobs.Lease(project, app, () -> {
                     retaking.countDown();
                     await(competitorHolds);
                     return LaunchLifecycleUtils.tryLaunchOperation(project, app);
@@ -363,7 +363,7 @@ public class LaunchJobsTest
                     assertTrue(occupied.await(10, TimeUnit.SECONDS));
                     AtomicBoolean dispatched = new AtomicBoolean();
                     String project = "Q_" + UUID.randomUUID(); //$NON-NLS-1$
-                    String pending = LaunchJobs.run(jobs, updates, null, lease(project, "app"), updating, state, "Cfg", //$NON-NLS-1$ //$NON-NLS-2$
+                    String pending = new LaunchJobs.Registries(jobs, updates).run(null, lease(project, "app"), updating, state, "Cfg", //$NON-NLS-1$ //$NON-NLS-2$
                         0, held -> {
                             dispatched.set(true);
                             return DONE;

@@ -20,9 +20,21 @@ public final class CloneSetValidation
 {
     private CloneSetValidation() { }
 
+    /**
+     * The rename prefixes as the request passed them: whether each argument is present, and its value.
+     *
+     * @param fromPresent whether fromPrefix was passed
+     * @param from the fromPrefix value
+     * @param toPresent whether toPrefix was passed
+     * @param to the toPrefix value
+     */
+    public record RequestedPrefixes(boolean fromPresent, String from, boolean toPresent, String to)
+    {
+    }
+
     /** The refusal text of a malformed request, {@code null} when it may go on. */
-    public static String requestError(String projectName, String target, List<String> fqns, boolean fromPresent,
-        String from, boolean toPresent, String to, boolean confirm, String expectedHash)
+    public static String requestError(String projectName, String target, List<String> fqns,
+        RequestedPrefixes prefixes, boolean confirm, String expectedHash)
     {
         if (target == null || target.isBlank())
         {
@@ -35,11 +47,11 @@ public final class CloneSetValidation
         }
         String error = validateMembers(fqns);
         if (error != null) return error;
-        if (fromPresent && CloneTemplateSet.address(fqns.get(0)))
+        if (prefixes.fromPresent() && CloneTemplateSet.address(fqns.get(0)))
         {
             return "fromPrefix and toPrefix rename top objects; an owned template keeps its name. Omit both.";
         }
-        error = validatePrefixes(fromPresent, from, toPresent, to);
+        error = validatePrefixes(prefixes.fromPresent(), prefixes.from(), prefixes.toPresent(), prefixes.to());
         if (error != null) return error;
         if (confirm && (expectedHash == null || expectedHash.isBlank()))
         {

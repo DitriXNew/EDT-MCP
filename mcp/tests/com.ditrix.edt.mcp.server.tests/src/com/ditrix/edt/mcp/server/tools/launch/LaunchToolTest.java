@@ -1536,8 +1536,9 @@ public class LaunchToolTest
             assertTrue(entered.await(5, TimeUnit.SECONDS));
             assertEquals(BoundedJob.Outcome.TIMED_OUT, bounded.getOutcome());
             StandalonePreparation preparation =
-                StandaloneLaunchPublication.finishIncompleteStandalonePreparation(project,
-                    "ServerApplication.Test", true, StandalonePreparationStage.START_CLAIM, //$NON-NLS-1$
+                StandaloneLaunchPublication.finishIncompleteStandalonePreparation(
+                    new StandaloneLaunchPublication.PreparationProgress(project,
+                        "ServerApplication.Test", true, StandalonePreparationStage.START_CLAIM), //$NON-NLS-1$
                     "Standalone", "TestProject", 250L, bounded); //$NON-NLS-1$ //$NON-NLS-2$
 
             StandaloneStart.startStandaloneServerGuarded("Standalone", project, //$NON-NLS-1$
@@ -1602,8 +1603,8 @@ public class LaunchToolTest
         try
         {
             StartOutcome outcome = StandaloneStart.startStandaloneServerWithPolicy(
-                new FakeStandaloneStartService(refusal), new Object(), "Standalone", //$NON-NLS-1$
-                ILaunchManager.DEBUG_MODE, null, null, StandaloneServerPortConflictPolicy.CANCEL,
+                new StandaloneStart.StartTarget(new FakeStandaloneStartService(refusal), new Object(), null, null),
+                "Standalone", ILaunchManager.DEBUG_MODE, StandaloneServerPortConflictPolicy.CANCEL, //$NON-NLS-1$
                 5_000L, 5_000L);
 
             assertNotNull(outcome.failure());
@@ -1645,8 +1646,9 @@ public class LaunchToolTest
         Thread caller = new Thread(() -> {
             try
             {
-                answer.set(StandaloneStart.startStandaloneServerWithPolicy(service, new Object(),
-                    "Standalone", ILaunchManager.DEBUG_MODE, null, null, //$NON-NLS-1$
+                answer.set(StandaloneStart.startStandaloneServerWithPolicy(
+                    new StandaloneStart.StartTarget(service, new Object(), null, null),
+                    "Standalone", ILaunchManager.DEBUG_MODE, //$NON-NLS-1$
                     StandaloneServerPortConflictPolicy.REASSIGN, 100L, 5_000L));
             }
             catch (Throwable t)

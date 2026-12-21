@@ -144,14 +144,11 @@ public class GetMetadataDetailsTool implements IMcpTool
 
         // Preserve windowed dispatch; headless reads stay on the calling thread.
         final List<String> fqns = objectFqns;
-        final boolean fullMode = full;
-        final boolean assignableMode = assignable;
-        final String lang = language;
-        final int roleOffset = roleObjectOffset;
+        final MetadataDetailsRead.ReadOptions options = new MetadataDetailsRead.ReadOptions(full, assignable, language,
+            roleObjectOffset, limit, offset);
 
         return ReadToolExecution.dispatchReadTool(projectName, "Error getting metadata details", //$NON-NLS-1$
-            () -> MetadataDetailsRead.getMetadataDetailsInternal(projectName, fqns, fullMode, assignableMode, lang,
-                roleOffset, page, limit, offset),
+            () -> MetadataDetailsRead.getMetadataDetailsInternal(projectName, fqns, options, page),
             e -> ToolResult.error(PlatformFailures.describe(e)).toJson());
     }
 }
