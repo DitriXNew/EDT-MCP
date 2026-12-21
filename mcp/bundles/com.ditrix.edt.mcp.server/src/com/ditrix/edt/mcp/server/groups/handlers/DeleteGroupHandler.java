@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.groups.handlers;
 
+import java.util.List;
+
 import org.eclipse.core.commands.ExecutionEvent;
 import org.eclipse.core.commands.ExecutionException;
 import org.eclipse.jface.dialogs.MessageDialog;
@@ -29,16 +31,10 @@ public class DeleteGroupHandler extends AbstractGroupHandler {
         
         Group group = sel.group;
         
-        // Confirm deletion
-        String message = "Are you sure you want to delete the group '" + group.getName() + "'?";
-        if (!group.getChildren().isEmpty()) {
-            message += "\n\n" + group.getChildren().size() + " object(s) will return to their original location.";
-        }
-        
         boolean confirmed = MessageDialog.openConfirm(
             sel.shell,
             "Delete Group",
-            message
+            confirmation(group, getGroupService().getGroupStorage(sel.project).getSubtree(group.getFullPath()))
         );
         
         if (!confirmed) {
@@ -58,5 +54,25 @@ public class DeleteGroupHandler extends AbstractGroupHandler {
         }
         
         return null;
+    }
+
+    /**
+     * The confirmation text: nested groups are deleted with the group, and the objects of all of them return.
+     *
+     * @param group the group to delete
+     * @param subtree the group and its nested groups, as {@code GroupStorage.getSubtree} returns them
+     */
+    static String confirmation(Group group, List<Group> subtree) {
+        String message = "Are you sure you want to delete the group '" + group.getName() + "'?";
+        int nested = Math.max(subtree.size() - 1, 0);
+        if (nested > 0) {
+            message += "\n\n" + nested + " nested group(s) will be deleted with it.";
+        }
+        int objects = subtree.isEmpty() ? group.getChildren().size()
+            : subtree.stream().mapToInt(g -> g.getChildren().size()).sum();
+        if (objects > 0) {
+            message += "\n\n" + objects + " object(s) will return to their original location.";
+        }
+        return message;
     }
 }
