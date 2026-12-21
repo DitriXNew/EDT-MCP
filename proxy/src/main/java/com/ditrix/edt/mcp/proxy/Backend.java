@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.proxy;
 
 import com.ditrix.edt.mcp.server.protocol.EndpointProof;
+import com.ditrix.edt.mcp.server.protocol.McpVersions;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -53,6 +54,12 @@ public final class Backend
 {
     /** MCP protocol version this proxy speaks to its backends. */
     static final String PROTOCOL_VERSION = "2025-11-25"; //$NON-NLS-1$
+
+    /**
+     * The protocol versions the proxy accepts from a client in {@code initialize}, latest first: the plugin's
+     * {@code McpConstants.SUPPORTED_VERSIONS}, which is {@link McpVersions#LEGACY} ({@code MirroredSourcesTest}).
+     */
+    static final List<String> SUPPORTED_PROTOCOL_VERSIONS = List.copyOf(McpVersions.LEGACY);
 
     static final String HEADER_PROTOCOL_VERSION = "MCP-Protocol-Version"; //$NON-NLS-1$
     static final String ACCEPT_JSON_AND_SSE = McpWire.APPLICATION_JSON + ", " + McpWire.TEXT_EVENT_STREAM; //$NON-NLS-1$

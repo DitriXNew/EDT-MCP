@@ -283,6 +283,81 @@ public class ProxyRoutingIT
     }
 
     /**
+     * {@code tools/list} for a client that declined {@code structuredContent}: its tool results carry no structured
+     * payload, so a descriptor that still declared an {@code outputSchema} would make a strict client reject them.
+     * The proxy serves the list from one shared backend session, so it has to drop the schema itself - from a live
+     * answer and from the cached one - while a default client keeps it.
+     */
+    @Test
+    public void testStructuredContentOptOutDropsOutputSchemaFromToolsList() throws Exception
+    {
+        McpTestClient optedOut = new McpTestClient(proxy.port());
+        optedOut.handshake(McpTestClient.structuredContentOptOut());
+
+        assertEquals("a default client keeps the backend's outputSchema", ECHO_PORT_OUTPUT_SCHEMA, //$NON-NLS-1$
+            echoPortDescriptor(client.listTools()).get("outputSchema")); //$NON-NLS-1$
+        assertOutputSchemaDropped("live", optedOut.listTools()); //$NON-NLS-1$
+
+        // The same from the cache: no backend left to ask.
+        backendA.stop();
+        backendB.stop();
+        assertOutputSchemaDropped("cached", optedOut.listTools()); //$NON-NLS-1$
+        assertEquals("the cached list keeps the schema for a default client", ECHO_PORT_OUTPUT_SCHEMA, //$NON-NLS-1$
+            echoPortDescriptor(client.listTools()).get("outputSchema")); //$NON-NLS-1$
+    }
+
+    /**
+     * {@code initialize} answers the client's protocol version only when the proxy supports it, as the plugin does; an
+     * unknown one gets the proxy's latest instead of an echo of a protocol it does not speak.
+     */
+    @Test
+    public void testInitializeNegotiatesTheProtocolVersion() throws Exception
+    {
+        assertEquals("an unknown version gets the latest", Backend.PROTOCOL_VERSION, //$NON-NLS-1$
+            initializedVersion("2099-01-01")); //$NON-NLS-1$
+        assertEquals("a supported older version is kept", "2025-06-18", initializedVersion("2025-06-18")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("no version gets the latest", Backend.PROTOCOL_VERSION, initializedVersion(null)); //$NON-NLS-1$
+    }
+
+    private String initializedVersion(String requested) throws Exception
+    {
+        JsonObject params = McpTestClient.initializeParams(new JsonObject());
+        params.remove("protocolVersion"); //$NON-NLS-1$
+        if (requested != null)
+        {
+            params.addProperty("protocolVersion", requested); //$NON-NLS-1$
+        }
+        JsonObject answer = new McpTestClient(proxy.port()).request("initialize", params); //$NON-NLS-1$
+        return answer.getAsJsonObject("result").get("protocolVersion").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** The {@code outputSchema} {@link FakeBackend} declares for {@code echo_port}. */
+    private static final JsonElement ECHO_PORT_OUTPUT_SCHEMA = JsonParser.parseString("{\"type\":\"object\"}"); //$NON-NLS-1$
+
+    private static void assertOutputSchemaDropped(String which, JsonObject toolsList)
+    {
+        assertTrue("the " + which + " list still names the tool: " + toolsList, //$NON-NLS-1$ //$NON-NLS-2$
+            toolNames(toolsList).contains(TOOL_ECHO_PORT));
+        for (JsonElement tool : toolsList.getAsJsonObject("result").getAsJsonArray("tools")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            assertFalse("an opted-out client gets no outputSchema in the " + which + " list: " + tool, //$NON-NLS-1$ //$NON-NLS-2$
+                tool.getAsJsonObject().has("outputSchema")); //$NON-NLS-1$
+        }
+    }
+
+    private static JsonObject echoPortDescriptor(JsonObject toolsList)
+    {
+        for (JsonElement tool : toolsList.getAsJsonObject("result").getAsJsonArray("tools")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            if (TOOL_ECHO_PORT.equals(tool.getAsJsonObject().get("name").getAsString())) //$NON-NLS-1$
+            {
+                return tool.getAsJsonObject();
+            }
+        }
+        throw new AssertionError("no " + TOOL_ECHO_PORT + " in " + toolsList); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
      * An event whose payload arrives as SEVERAL {@code data:} lines (the SSE spec allows it, the
      * client joins them with a newline) must be rewritten as ONE envelope - parsing the fragments
      * separately would parse nothing and the opted-out field would survive. CRLF bodies too.
