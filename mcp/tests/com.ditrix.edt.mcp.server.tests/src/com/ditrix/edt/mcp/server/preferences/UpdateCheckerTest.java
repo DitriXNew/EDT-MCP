@@ -8,6 +8,7 @@ import java.util.List;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
@@ -173,5 +174,22 @@ public class UpdateCheckerTest
         full.set(1, release("v2.3.4", false, false));
         assertEquals("2.3.4", UpdateChecker.fetchReleaseInfo(fetcher).version());
         assertEquals(expected, requests);
+    }
+
+    /** Issue #1382: switching to "never" cancels the schedule already running, not only a future one. */
+    @Test public void neverStopsTheRunningSchedule()
+    {
+        UpdateChecker checker = UpdateChecker.getInstance();
+        try
+        {
+            checker.schedule(PreferenceConstants.UPDATE_CHECK_HOURLY);
+            assertTrue(checker.isScheduled());
+            checker.schedule(PreferenceConstants.UPDATE_CHECK_NEVER);
+            assertFalse(checker.isScheduled());
+        }
+        finally
+        {
+            checker.stopScheduler();
+        }
     }
 }

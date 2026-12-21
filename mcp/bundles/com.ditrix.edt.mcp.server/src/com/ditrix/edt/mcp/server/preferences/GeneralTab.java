@@ -863,7 +863,13 @@ public class GeneralTab
         int intervalIdx = updateCheckCombo.getSelectionIndex();
         if (intervalIdx >= 0 && intervalIdx < UPDATE_INTERVALS.length)
         {
-            store.setValue(PreferenceConstants.PREF_UPDATE_CHECK_INTERVAL, UPDATE_INTERVALS[intervalIdx][1]);
+            String interval = UPDATE_INTERVALS[intervalIdx][1];
+            boolean intervalChanged = !interval.equals(store.getString(PreferenceConstants.PREF_UPDATE_CHECK_INTERVAL));
+            store.setValue(PreferenceConstants.PREF_UPDATE_CHECK_INTERVAL, interval);
+            if (intervalChanged)
+            {
+                UpdateChecker.getInstance().scheduleCheck();
+            }
         }
 
         int consentIdx = consentLevelCombo.getSelectionIndex();

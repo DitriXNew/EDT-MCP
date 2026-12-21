@@ -177,6 +177,30 @@ public class GeneralTabTest
         verify(server, times(1)).start(anyInt(), any());
     }
 
+    /** Issue #1382: a changed update interval takes effect on Apply, without a restart. */
+    @Test
+    public void applyingAnUpdateIntervalReschedulesTheCheck() throws Exception
+    {
+        Combo interval = field("updateCheckCombo", Combo.class);
+        UpdateChecker checker = UpdateChecker.getInstance();
+        checker.stopScheduler();
+        try
+        {
+            interval.select(interval.indexOf(Messages.GeneralTab_UpdateInterval_Hourly));
+            tab.performOk();
+            assertEquals(PreferenceConstants.UPDATE_CHECK_HOURLY,
+                store.getString(PreferenceConstants.PREF_UPDATE_CHECK_INTERVAL));
+            assertTrue("hourly is scheduled on Apply", checker.isScheduled()); //$NON-NLS-1$
+            interval.select(interval.indexOf(Messages.GeneralTab_UpdateInterval_Never));
+            tab.performOk();
+            assertFalse("never stops the running schedule on Apply", checker.isScheduled()); //$NON-NLS-1$
+        }
+        finally
+        {
+            checker.stopScheduler();
+        }
+    }
+
     @Test
     public void failedEnableThenCorrectedApplyRetriesAndSuccessfulStartClearsPending() throws Exception
     {
