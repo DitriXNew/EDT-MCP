@@ -7,18 +7,20 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Block edits of a BSL module (#1430): every edit is a splice of the module AS READ - its lines
- * {@code [start, end)} become new lines - so several edits of one call compose without seeing each other.
- * Also the method-boundary rule: a text or line edit stays inside one method or outside all of them and leaves
- * the module's method declarations as they were. Pure: no I/O. Method structure comes from the line scanner of
- * {@link BslModuleUtils#findMethodSpansViaText}, which masks string literals and comments first.
+ * Block edits of a BSL module (#1430). A call's edits name ranges of the module AS READ; each is applied as an
+ * ordinary single edit, in module order, to the text the earlier ones produced. Here: the ranges an edit claims
+ * and when two of them conflict, and the method-boundary rule - a text or line edit stays inside one method or
+ * outside all of them and keeps every declaration and terminator where it is. Pure: no I/O. Method structure
+ * comes from the line scanner of {@link BslModuleUtils#findMethodSpansViaText}, which masks string literals and
+ * comments first.
  */
 public final class BslBlockEdits
 {
@@ -32,11 +34,9 @@ public final class BslBlockEdits
     {
     }
 
-    /** One edit's effect on the module as read: lines {@code [start, end)} become {@link #lines}. */
+    /** One edit's effect on a module: lines {@code [start, end)} become {@link #lines}. */
     public static final class Splice
     {
-        /** The edit's position in the call ({@code edits[index]}); 0 for a single edit. */
-        public final int index;
         /** First replaced line, 0-based. */
         public final int start;
         /** Line after the last replaced one, 0-based; equal to {@link #start} for an insertion. */
@@ -44,253 +44,111 @@ public final class BslBlockEdits
         /** The lines put in their place. */
         public final List<String> lines;
 
-        public Splice(int index, int start, int end, List<String> lines)
+        public Splice(int start, int end, List<String> lines)
         {
-            this.index = index;
             this.start = start;
             this.end = end;
             this.lines = List.copyOf(lines);
         }
 
         /**
-         * The splice of an edit that asked for lines {@code [from, to)} of {@code original}: that range, widened
-         * only where {@code result} differs outside it, so repeated lines never move the edit. A negative
-         * {@code from} means no range is known: the smallest splice.
+         * The splice that turns {@code before} into {@code after} for an edit that named lines {@code [from, to)}:
+         * that range, widened only where {@code after} differs outside it, so repeated lines never move the edit.
          */
-        public static Splice covering(int index, List<String> original, List<String> result, int from, int to)
+        public static Splice covering(List<String> before, List<String> after, int from, int to)
         {
-            if (from < 0)
-            {
-                return between(index, original, result);
-            }
-            int limit = Math.min(original.size(), result.size());
+            int limit = Math.min(before.size(), after.size());
             int prefix = 0;
-            while (prefix < from && prefix < limit && original.get(prefix).equals(result.get(prefix)))
+            while (prefix < from && prefix < limit && before.get(prefix).equals(after.get(prefix)))
             {
                 prefix++;
             }
             int suffix = 0;
-            while (suffix < original.size() - to && suffix < limit - prefix
-                && original.get(original.size() - 1 - suffix).equals(result.get(result.size() - 1 - suffix)))
+            while (suffix < before.size() - to && suffix < limit - prefix
+                && before.get(before.size() - 1 - suffix).equals(after.get(after.size() - 1 - suffix)))
             {
                 suffix++;
             }
-            return new Splice(index, prefix, original.size() - suffix,
-                result.subList(prefix, result.size() - suffix));
-        }
-
-        /** The smallest splice that turns {@code original} into {@code result}. */
-        public static Splice between(int index, List<String> original, List<String> result)
-        {
-            int limit = Math.min(original.size(), result.size());
-            int prefix = 0;
-            while (prefix < limit && original.get(prefix).equals(result.get(prefix)))
-            {
-                prefix++;
-            }
-            int suffix = 0;
-            while (suffix < limit - prefix
-                && original.get(original.size() - 1 - suffix).equals(result.get(result.size() - 1 - suffix)))
-            {
-                suffix++;
-            }
-            return new Splice(index, prefix, original.size() - suffix,
-                result.subList(prefix, result.size() - suffix));
+            return new Splice(prefix, before.size() - suffix, after.subList(prefix, after.size() - suffix));
         }
 
         boolean isInsertion()
         {
             return start == end;
         }
-
-        /** The splice's place in the module as read, for a message: 1-based lines. */
-        String where()
-        {
-            return isInsertion() ? "an insertion after line " + start //$NON-NLS-1$
-                : start + 1 == end ? "line " + end //$NON-NLS-1$
-                : "lines " + (start + 1) + '-' + end; //$NON-NLS-1$
-        }
     }
 
-    /** The module after all splices, or why they cannot be applied together. */
-    public static final class Composition
+    /** A place of the module as read, for a message: 1-based lines. */
+    static String where(int start, int end)
     {
-        /** The refusal, or {@code null}. */
-        public final String error;
-        /** The module's lines after every splice. */
-        public final List<String> lines;
-        /** Per edit index: how far the edit's own lines moved in the result (final line minus line as read). */
-        public final Map<Integer, Integer> shifts;
-        /** Per edit index: the 1-based lines it occupies in the result, e.g. {@code 12-15}, or "none". */
-        public final Map<Integer, String> placed;
-        /** Per splice, in the order given: the 0-based result line its first emitted line landed on. */
-        final int[] at;
-        /** Per splice: how many of its leading lines were dropped (a blank between two insertions at one point). */
-        final int[] trimmed;
-        /** Per line of the module as read: its 0-based line in the result, or -1 when a splice replaced it. */
-        final int[] map;
+        return start == end ? "an insertion after line " + start //$NON-NLS-1$
+            : start + 1 == end ? "line " + end //$NON-NLS-1$
+            : "lines " + (start + 1) + '-' + end; //$NON-NLS-1$
+    }
 
-        private Composition(String error, List<String> lines, Map<Integer, Integer> shifts, Map<Integer, String> placed,
-            int[] at, int[] trimmed, int[] map)
+    /**
+     * The lines {@code [from, to)} of the module as read one change of an edit may rewrite; {@code from == to} for
+     * an insertion between lines. A method insertion or deletion ({@link #seam}) claims the blank lines around its
+     * place too, which it collapses to one.
+     */
+    public static final class Claim
+    {
+        /** The edit's position in the call ({@code edits[index]}). */
+        public final int index;
+        public final int from;
+        public final int to;
+        public final boolean seam;
+
+        public Claim(int index, int from, int to, boolean seam)
         {
-            this.error = error;
-            this.lines = lines;
-            this.shifts = shifts;
-            this.placed = placed;
-            this.at = at;
-            this.trimmed = trimmed;
-            this.map = map;
+            this.index = index;
+            this.from = from;
+            this.to = to;
+            this.seam = seam;
         }
 
-        /** The 0-based result line a 0-based line of splice {@code k}'s own lines landed on. */
-        public int placedLine(int k, int lineOfSplice)
+        /** Whether this claim and another edit's cannot both be applied at the places they name. */
+        boolean conflicts(Claim other)
         {
-            return at[k] + lineOfSplice - trimmed[k];
-        }
-
-        /** How many leading lines of splice {@code k} were dropped. */
-        public int trimmedOf(int k)
-        {
-            return trimmed[k];
+            if (index == other.index || seam && other.seam)
+            {
+                // Method insertions and deletions only share blank lines, which each collapses again.
+                return false;
+            }
+            if (from == to || other.from == other.to)
+            {
+                Claim point = from == to ? this : other;
+                Claim range = point == this ? other : this;
+                return range.from < point.from && point.from < range.to;
+            }
+            return from < other.to && other.from < to;
         }
     }
 
     /**
-     * Applies splices of one module as read, in module order whatever their order in the call. Two splices that
-     * replace a common line, or an insertion strictly inside a replaced range, are refused by both indexes;
-     * insertions at one point go in call order.
+     * The refusal of two edits whose claims conflict, or {@code null}: every edit is applied at the place it named
+     * in the module as read, so two of them may not rewrite one line.
      */
-    public static Composition compose(List<String> original, List<Splice> splices)
+    public static String conflict(List<Claim> claims)
     {
-        for (int i = 0; i < splices.size(); i++)
+        for (int i = 0; i < claims.size(); i++)
         {
-            for (int j = i + 1; j < splices.size(); j++)
+            for (int j = i + 1; j < claims.size(); j++)
             {
-                if (overlap(splices.get(i), splices.get(j)))
+                Claim a = claims.get(i);
+                Claim b = claims.get(j);
+                if (a.conflicts(b))
                 {
-                    Splice a = splices.get(i);
-                    Splice b = splices.get(j);
-                    return new Composition("edits[" + a.index + "] (" + a.where() + ") and edits[" + b.index //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                        + "] (" + b.where() + ") overlap in the module as read. Nothing was written. Every position " //$NON-NLS-1$ //$NON-NLS-2$
-                        + "refers to the module as read: merge the two into one edit (deleteMethods takes several " //$NON-NLS-1$
-                        + "names), or make them touch different lines.", null, null, null, null, null, null); //$NON-NLS-1$
+                    Claim first = a.index <= b.index ? a : b;
+                    Claim second = first == a ? b : a;
+                    return "edits[" + first.index + "] (" + where(first.from, first.to) + ") and edits[" //$NON-NLS-1$ //$NON-NLS-2$
+                        + second.index + "] (" + where(second.from, second.to) + ") overlap in the module as read. " //$NON-NLS-1$ //$NON-NLS-2$
+                        + "Nothing was written. Every position refers to the module as read: merge the two into one " //$NON-NLS-1$
+                        + "edit (deleteMethods takes several names), or make them touch different lines."; //$NON-NLS-1$
                 }
             }
         }
-        List<Integer> ordered = new ArrayList<>();
-        for (int k = 0; k < splices.size(); k++)
-        {
-            ordered.add(k);
-        }
-        ordered.sort(Comparator.<Integer> comparingInt(k -> splices.get(k).start)
-            .thenComparingInt(k -> splices.get(k).isInsertion() ? 0 : 1).thenComparingInt(k -> splices.get(k).index)
-            .thenComparingInt(k -> k));
-        List<String> out = new ArrayList<>();
-        Map<Integer, Integer> shifts = new LinkedHashMap<>();
-        Map<Integer, String> placed = new LinkedHashMap<>();
-        int[] at = new int[splices.size()];
-        int[] trimmed = new int[splices.size()];
-        int[] map = new int[original.size()];
-        java.util.Arrays.fill(map, -1);
-        int cursor = 0;
-        Splice previous = null;
-        for (int k : ordered)
-        {
-            Splice splice = splices.get(k);
-            for (int i = cursor; i < splice.start; i++)
-            {
-                map[i] = out.size();
-                out.add(original.get(i));
-            }
-            List<String> lines = splice.lines;
-            // Two insertions at one point: one blank line between them, not two.
-            if (previous != null && previous.isInsertion() && splice.isInsertion() && previous.start == splice.start
-                && !lines.isEmpty() && lines.get(0).isBlank() && !out.isEmpty() && out.get(out.size() - 1).isBlank())
-            {
-                lines = lines.subList(1, lines.size());
-                trimmed[k] = 1;
-            }
-            at[k] = out.size();
-            shifts.put(splice.index, out.size() - splice.start + (lines.size() - splice.lines.size()));
-            placed.merge(splice.index, lines.isEmpty() ? "none" //$NON-NLS-1$
-                : (out.size() + 1) + "-" + (out.size() + lines.size()), //$NON-NLS-1$
-                (a, b) -> "none".equals(a) ? b : "none".equals(b) ? a : a + ", " + b); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            out.addAll(lines);
-            cursor = Math.max(cursor, splice.end);
-            previous = splice;
-        }
-        for (int i = Math.min(cursor, original.size()); i < original.size(); i++)
-        {
-            map[i] = out.size();
-            out.add(original.get(i));
-        }
-        return new Composition(null, out, shifts, placed, at, trimmed, map);
-    }
-
-    /**
-     * The splices of a deletion: one per contiguous run of the module as read that the result no longer holds,
-     * so a deletion of A and C leaves B to other edits. {@code null} when the result is not the module with lines
-     * removed.
-     *
-     * @param removed lines the deletion removes for certain (the deleted methods), as {@code [first, last]} pairs
-     */
-    public static List<Splice> deletions(int index, List<String> original, List<String> result, List<int[]> removed)
-    {
-        boolean[] gone = new boolean[original.size()];
-        for (int[] range : removed)
-        {
-            for (int i = range[0]; i <= range[1] && i < gone.length; i++)
-            {
-                gone[i] = true;
-            }
-        }
-        int j = 0;
-        for (int i = 0; i < original.size(); i++)
-        {
-            if (!gone[i] && j < result.size() && original.get(i).equals(result.get(j)))
-            {
-                j++;
-            }
-            else
-            {
-                gone[i] = true;
-            }
-        }
-        if (j != result.size())
-        {
-            return null;
-        }
-        List<Splice> splices = new ArrayList<>();
-        for (int i = 0; i < gone.length; i++)
-        {
-            if (gone[i])
-            {
-                int start = i;
-                while (i < gone.length && gone[i])
-                {
-                    i++;
-                }
-                splices.add(new Splice(index, start, i, List.of()));
-            }
-        }
-        return splices;
-    }
-
-    private static boolean overlap(Splice a, Splice b)
-    {
-        if (a.isInsertion() && b.isInsertion())
-        {
-            return false;
-        }
-        if (a.isInsertion())
-        {
-            return b.start < a.start && a.start < b.end;
-        }
-        if (b.isInsertion())
-        {
-            return a.start < b.start && b.start < a.end;
-        }
-        return a.start < b.end && b.start < a.end;
+        return null;
     }
 
     /**
@@ -321,18 +179,35 @@ public final class BslBlockEdits
     }
 
     /**
-     * The boundary rule of a text or line edit: the lines it replaces lie inside one method (its documentation
-     * and annotations included) or outside every method, and the module declares the same methods after it.
+     * The refusal of an edit that turns a module the method scan can read into one it cannot, or {@code null}.
      *
-     * @param original the module as read; {@link #unjudgeable} must have passed on it
+     * @param after the module after the edit; the module before it was judgeable
+     * @param label how a message names the edit
+     */
+    public static String judgeabilityLost(List<String> after, String label)
+    {
+        String why = unjudgeable(after);
+        return why == null ? null
+            : label + " leaves a module the method scan cannot read: " + why + ". Nothing was written. Put every " //$NON-NLS-1$ //$NON-NLS-2$
+                + "method declaration and every EndProcedure/EndFunction on a line of its own."; //$NON-NLS-1$
+    }
+
+    /**
+     * The boundary rule of a text or line edit: the lines it replaces lie inside one method (its documentation
+     * and annotations included) or outside every method, every method keeps its declaration and terminator where
+     * they were, and no code leaves a method for the module level.
+     *
+     * @param before the module the edit applies to; judgeable
      * @param splice the edit's splice of it
-     * @param result the module after this edit alone
+     * @param after the module after the edit; judgeable
      * @param label how a message names the edit, e.g. {@code "edits[2] (searchReplace)"}
+     * @param shift how far {@code before} moved from the module as read at the splice, for the message
      * @return the refusal, or {@code null}
      */
-    public static String boundaryViolation(List<String> original, Splice splice, List<String> result, String label)
+    public static String boundaryViolation(List<String> before, Splice splice, List<String> after, String label,
+        int shift)
     {
-        List<BslModuleUtils.MethodSpan> spans = BslModuleUtils.findMethodSpansViaText(original);
+        List<BslModuleUtils.MethodSpan> spans = BslModuleUtils.findMethodSpansViaText(before);
         if (!splice.isInsertion())
         {
             int first = splice.start;
@@ -349,36 +224,28 @@ public final class BslBlockEdits
             }
             if (touched.size() > 1 || touched.size() == 1 && !inside)
             {
-                return label + " changes " + splice.where() + " of the module as read, which crosses the " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "boundary of method " + String.join(", ", touched) //$NON-NLS-1$ //$NON-NLS-2$
+                return label + " changes " + where(splice.start - shift, splice.end - shift) //$NON-NLS-1$
+                    + " of the module as read, which crosses the boundary of method " + String.join(", ", touched) //$NON-NLS-1$ //$NON-NLS-2$
                     + ". Nothing was written. A text or line edit stays inside one method or outside all of " //$NON-NLS-1$
                     + "them: " + METHOD_ROUTES; //$NON-NLS-1$
             }
         }
-        String after = unjudgeable(result);
-        if (after != null)
-        {
-            return label + " leaves a module the method scan cannot read: " + after //$NON-NLS-1$
-                + ". Nothing was written. " + METHOD_ROUTES; //$NON-NLS-1$
-        }
-        List<BslModuleUtils.MethodSpan> resultSpans = BslModuleUtils.findMethodSpansViaText(result);
-        Composition alone = compose(original, List.of(splice));
-        String moved = positionViolation(original, List.of(splice), java.util.Collections.singletonList(null),
-            new boolean[] { true }, alone, result);
+        List<BslModuleUtils.MethodSpan> afterSpans = BslModuleUtils.findMethodSpansViaText(after);
+        String moved = positionViolation(spans, splice, afterSpans);
         if (moved != null)
         {
-            List<String> before = signature(spans);
-            List<String> now = signature(resultSpans);
-            if (!before.equals(now))
+            List<String> was = signature(spans);
+            List<String> now = signature(afterSpans);
+            if (!was.equals(now))
             {
-                return label + " changes the module's method declarations (" + difference(before, now) //$NON-NLS-1$
-                    + ")" + duplicates(spans, resultSpans) //$NON-NLS-1$
+                return label + " changes the module's method declarations (" + difference(was, now) //$NON-NLS-1$
+                    + ")" + duplicates(spans, afterSpans) //$NON-NLS-1$
                     + ". Nothing was written. A text or line edit keeps every method as declared: " + METHOD_ROUTES; //$NON-NLS-1$
             }
             return label + " moves the declaration or the end of a method (" + moved + "). Nothing was written. " //$NON-NLS-1$ //$NON-NLS-2$
                 + "A text or line edit keeps every declaration and terminator where it is: " + METHOD_ROUTES; //$NON-NLS-1$
         }
-        String outside = moduleCodeGrows(original, spans, splice, result, resultSpans);
+        String outside = moduleCodeGrows(before, spans, splice, after, afterSpans);
         if (outside != null)
         {
             return label + " puts code outside method " + outside + ". Nothing was written. A text or line edit " //$NON-NLS-1$ //$NON-NLS-2$
@@ -388,63 +255,25 @@ public final class BslBlockEdits
     }
 
     /**
-     * The positional invariant (#1430): every method of the module as read that no method edit replaced keeps its
-     * kind, name, declaration and terminator at the lines the splices move them to - an anchor a text edit
-     * replaces stays at its offset from that edit's start (a declaration) or end (a terminator) - and the methods
-     * a method edit wrote land where its splice did. Nothing else declares a method.
+     * The positional invariant of one splice: every method keeps its kind and name, its declaration stays at its
+     * offset from the splice's start and its terminator at its offset from the splice's end, and nothing else is
+     * declared.
      *
-     * @param results per splice, the module after its edit alone (method edits; {@code null} for a text edit)
-     * @param textEdit per splice, whether it is a text or line edit
-     * @param composition the splices composed
-     * @param actual the module as it would be written
      * @return the first difference, or {@code null}
      */
-    public static String positionViolation(List<String> original, List<Splice> splices, List<List<String>> results,
-        boolean[] textEdit, Composition composition, List<String> actual)
+    static String positionViolation(List<BslModuleUtils.MethodSpan> spans, Splice splice,
+        List<BslModuleUtils.MethodSpan> afterSpans)
     {
-        List<String> expected = new ArrayList<>();
-        List<Integer> order = new ArrayList<>();
-        for (BslModuleUtils.MethodSpan span : BslModuleUtils.findMethodSpansViaText(original))
-        {
-            int declaration = place(span.declarationLine, true, splices, textEdit, composition);
-            int end = place(span.endLine, false, splices, textEdit, composition);
-            if (declaration != DROPPED && end != DROPPED)
-            {
-                expected.add(anchor(span, declaration, end));
-                order.add(declaration);
-            }
-        }
-        for (int k = 0; k < splices.size(); k++)
-        {
-            Splice splice = splices.get(k);
-            if (textEdit[k] || results.get(k) == null)
-            {
-                continue;
-            }
-            for (BslModuleUtils.MethodSpan span : BslModuleUtils.findMethodSpansViaText(results.get(k)))
-            {
-                int line = span.declarationLine - splice.start;
-                if (line >= composition.trimmed[k] && line < splice.lines.size())
-                {
-                    int declaration = composition.placedLine(k, line);
-                    expected.add(anchor(span, declaration, composition.placedLine(k, span.endLine - splice.start)));
-                    order.add(declaration);
-                }
-            }
-        }
-        List<Integer> sorted = new ArrayList<>();
-        for (int i = 0; i < expected.size(); i++)
-        {
-            sorted.add(i);
-        }
-        sorted.sort(Comparator.comparingInt(order::get));
+        int delta = splice.lines.size() - (splice.end - splice.start);
         List<String> wanted = new ArrayList<>();
-        for (int i : sorted)
+        for (BslModuleUtils.MethodSpan span : spans)
         {
-            wanted.add(expected.get(i));
+            int declaration = span.declarationLine < splice.end ? span.declarationLine : span.declarationLine + delta;
+            int end = span.endLine < splice.start ? span.endLine : span.endLine + delta;
+            wanted.add(anchor(span, declaration, end));
         }
         List<String> found = new ArrayList<>();
-        for (BslModuleUtils.MethodSpan span : BslModuleUtils.findMethodSpansViaText(actual))
+        for (BslModuleUtils.MethodSpan span : afterSpans)
         {
             found.add(anchor(span, span.declarationLine, span.endLine));
         }
@@ -461,32 +290,6 @@ public final class BslBlockEdits
         return null;
     }
 
-    private static final int DROPPED = Integer.MIN_VALUE;
-
-    /** Where a declaration or terminator line of the module as read lands, or {@link #DROPPED}. */
-    private static int place(int line, boolean declaration, List<Splice> splices, boolean[] textEdit,
-        Composition composition)
-    {
-        if (composition.map[line] >= 0)
-        {
-            return composition.map[line];
-        }
-        for (int k = 0; k < splices.size(); k++)
-        {
-            Splice splice = splices.get(k);
-            if (splice.start <= line && line < splice.end)
-            {
-                if (!textEdit[k])
-                {
-                    return DROPPED;
-                }
-                return declaration ? composition.placedLine(k, line - splice.start)
-                    : composition.placedLine(k, splice.lines.size() - (splice.end - line));
-            }
-        }
-        return DROPPED;
-    }
-
     private static String anchor(BslModuleUtils.MethodSpan span, int declaration, int end)
     {
         return (span.isFunction ? "Function " : "Procedure ") + span.name.toLowerCase(Locale.ROOT) //$NON-NLS-1$ //$NON-NLS-2$
@@ -494,11 +297,11 @@ public final class BslBlockEdits
     }
 
     /**
-     * An edit inside a method may not leave more code outside every method than the module as read had: the
-     * method it is in, when it does, or {@code null}.
+     * An edit inside a method may not leave more code outside every method than the module had: the method it is
+     * in, when it does, or {@code null}.
      */
-    private static String moduleCodeGrows(List<String> original, List<BslModuleUtils.MethodSpan> spans, Splice splice,
-        List<String> result, List<BslModuleUtils.MethodSpan> resultSpans)
+    private static String moduleCodeGrows(List<String> before, List<BslModuleUtils.MethodSpan> spans, Splice splice,
+        List<String> after, List<BslModuleUtils.MethodSpan> afterSpans)
     {
         String inside = null;
         for (BslModuleUtils.MethodSpan span : spans)
@@ -510,7 +313,7 @@ public final class BslBlockEdits
                 inside = span.name;
             }
         }
-        if (inside == null || moduleCode(result, resultSpans) <= moduleCode(original, spans))
+        if (inside == null || moduleCode(after, afterSpans) <= moduleCode(before, spans))
         {
             return null;
         }
@@ -540,17 +343,14 @@ public final class BslBlockEdits
         return count;
     }
 
-    /** Names the result declares more often than the module as read did, with the line each is declared at now. */
+    /** Names the result declares more often than the module did, with the line each was declared at. */
     private static String duplicates(List<BslModuleUtils.MethodSpan> before, List<BslModuleUtils.MethodSpan> after)
     {
         Map<String, Integer> counts = new LinkedHashMap<>();
-        for (BslModuleUtils.MethodSpan span : before)
-        {
-            counts.merge(span.name.toLowerCase(Locale.ROOT), 1, Integer::sum);
-        }
         Map<String, BslModuleUtils.MethodSpan> declared = new LinkedHashMap<>();
         for (BslModuleUtils.MethodSpan span : before)
         {
+            counts.merge(span.name.toLowerCase(Locale.ROOT), 1, Integer::sum);
             declared.putIfAbsent(span.name.toLowerCase(Locale.ROOT), span);
         }
         List<String> named = new ArrayList<>();
@@ -572,26 +372,6 @@ public final class BslBlockEdits
     /** Where a method-level change goes instead of a text or line edit. */
     private static final String METHOD_ROUTES = "add a method with insertBefore, insertAfter or append, remove one " //$NON-NLS-1$
         + "with deleteMethods, replace a whole method with replaceMethod."; //$NON-NLS-1$
-
-    /**
-     * The batch's own check: the module as written holds every method at the line the splices put it on (see
-     * {@link #positionViolation}), judged on the written text after normalization.
-     *
-     * @return the refusal, or {@code null}
-     */
-    public static String compositionViolation(List<String> original, List<Splice> splices, List<List<String>> results,
-        boolean[] textEdit, Composition composition, List<String> written)
-    {
-        String after = unjudgeable(written);
-        String moved = after != null ? after
-            : positionViolation(original, splices, results, textEdit, composition, written);
-        if (moved == null)
-        {
-            return null;
-        }
-        return "the edits together leave the methods elsewhere than each of them alone (" + moved //$NON-NLS-1$
-            + "). Nothing was written. Split the edits so a method is opened and closed by one edit."; //$NON-NLS-1$
-    }
 
     private static List<String> signature(List<BslModuleUtils.MethodSpan> spans)
     {
@@ -671,14 +451,28 @@ public final class BslBlockEdits
     }
 
     /**
-     * The calls left behind by methods a batch deleted, judged on the module after all edits.
+     * The calls left behind by deleted methods, judged on the module after all edits: a name the module still
+     * declares (a method a batch moved) is not deleted.
      *
-     * @param composed the module after all edits
+     * @param result the module after all edits
      * @param deleted the deleted methods as declared
      * @return the names still called, each with its first line
      */
-    public static List<String> stillCalled(List<String> composed, List<String> deleted)
+    public static List<String> stillCalled(List<String> result, List<String> deleted)
     {
-        return BslMethodTransfer.remainingCalls(composed, deleted);
+        Set<String> declared = new HashSet<>();
+        for (BslModuleUtils.MethodSpan span : BslModuleUtils.findMethodSpansViaText(result))
+        {
+            declared.add(span.name.toLowerCase(Locale.ROOT));
+        }
+        List<String> gone = new ArrayList<>();
+        for (String name : deleted)
+        {
+            if (!declared.contains(name.toLowerCase(Locale.ROOT)))
+            {
+                gone.add(name);
+            }
+        }
+        return BslMethodTransfer.remainingCalls(result, gone);
     }
 }

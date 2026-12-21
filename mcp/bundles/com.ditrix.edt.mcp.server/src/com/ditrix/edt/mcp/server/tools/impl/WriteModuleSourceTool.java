@@ -3161,122 +3161,145 @@ public class WriteModuleSourceTool implements IMcpTool
             + "several at once in edits. To empty it, delete its methods and lines with edits.").toJson(); //$NON-NLS-1$
     }
 
-    /** What one block edit does to the module as read, or why it cannot. */
-    private static final class EditOutcome
+    /**
+     * One change of a block edit, resolved on the module as read (#1430): the lines it names and the lines it may
+     * rewrite. deleteMethods gives one per method.
+     */
+    private static final class Planned
+    {
+        final BlockEdit edit;
+        final BslBlockEdits.Claim claim;
+        /** Lines {@code [at, end)} of the module as read the change names; {@code at == end} for an insertion. */
+        final int at;
+        final int end;
+        /** It adds lines without replacing any, so it goes before a change that starts where it does. */
+        final boolean insertion;
+        /** A method change: the name of the method it replaces or deletes. */
+        String method;
+        /** searchReplace: the match - its line, column and text. */
+        int line;
+        int column;
+        String oldText;
+
+        Planned(BlockEdit edit, BslBlockEdits.Claim claim, int at, int end, boolean insertion)
+        {
+            this.edit = edit;
+            this.claim = claim;
+            this.at = at;
+            this.end = end;
+            this.insertion = insertion;
+        }
+
+        String asRead()
+        {
+            return at == end ? "inserted after line " + at : "lines " + (at + 1) + "-" + end; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
+
+    /** One change applied: the module after it and its normalization report, or the refusal. */
+    private static final class Step
     {
         final String error;
         final List<String> lines;
-        /** deleteMethods: the methods as declared. */
-        final List<String> deleted;
-        /** The lines {@code [from, to)} of the module as read the edit asked to change; -1 when unknown. */
-        int from = -1;
-        int to = -1;
-        /** searchReplace: its result text and where the supplied source sits in it; null for whole lines. */
-        String resultText;
-        int suppliedFrom;
-        int suppliedTo;
+        final InvalidFileCharacters.Result characters;
 
-        EditOutcome(String error, List<String> lines, List<String> deleted)
+        Step(String error, List<String> lines, InvalidFileCharacters.Result characters)
         {
             this.error = error;
             this.lines = lines;
-            this.deleted = deleted;
+            this.characters = characters;
         }
 
-        static EditOutcome refused(String error)
+        static Step refused(String error)
         {
-            return new EditOutcome(error, null, null);
-        }
-
-        EditOutcome at(int start, int end)
-        {
-            this.from = start;
-            this.to = end;
-            return this;
+            return new Step(error, null, null);
         }
     }
 
     /**
-     * The block edits of a call (#1430) - its single edit, or every item of {@code edits} - through one engine:
-     * each edit is applied alone to the module as read, a text or line edit is held to the method boundaries, and
-     * the splices are composed in module order. Supplied characters are normalized once, in the composed module,
-     * and the batch is judged again on the text that would be written. All or nothing: the first refusal stops the
-     * call.
+     * The block edits of a call (#1430) - its single edit, or every item of {@code edits}. Each edit is resolved on
+     * the module as read and two that rewrite one line are refused; then each is applied as an ordinary single
+     * edit, in module order, to the text the edits above it produced, so its normalization reads the real literal
+     * context and its place is the one it named, moved by the line counts above. A text or line edit is held to
+     * the method boundaries, and no edit may leave a module the method scan cannot read. All or nothing.
      */
     private static NewLinesResult applyBlockEdits(WriteRequest req, List<String> original, String currentText)
     {
         List<BlockEdit> edits = req.blockEdits();
         boolean batch = req.isEdits();
-        boolean normalize = req.normalizeInvalidCharacters;
         String unjudgeable = BslBlockEdits.unjudgeable(original);
-        // A batch may re-add a method it deletes (a move): the duplicate check then judges the composed module.
-        java.util.Set<String> freed = batch ? deletedNames(edits) : java.util.Set.of();
-        List<BslBlockEdits.Splice> splices = new ArrayList<>();
-        List<List<String>> spliceResults = new ArrayList<>();
-        List<Boolean> spliceText = new ArrayList<>();
-        List<EditOutcome> spliceOutcomes = new ArrayList<>();
-        List<List<BslBlockEdits.Splice>> perEdit = new ArrayList<>();
+        boolean trailingBreak = currentText != null && endsWithSeparator(currentText);
+        String text = joined(original, trailingBreak);
+        List<Planned> planned = new ArrayList<>();
+        List<BslBlockEdits.Claim> claims = new ArrayList<>();
         List<String> deleted = null;
-        boolean textEdit = false;
         for (BlockEdit edit : edits)
         {
-            EditOutcome outcome = applyBlockEdit(edit, normalize, original, currentText, freed, false);
-            if (outcome.error != null)
+            List<Planned> own = new ArrayList<>();
+            String error = resolve(edit, original, text, own);
+            if (error != null)
             {
-                return new NewLinesResult(batch ? labelled(outcome.error, edit.label()) : outcome.error, null);
+                return new NewLinesResult(batch ? labelled(error, edit.label()) : error, null);
             }
-            List<BslBlockEdits.Splice> own = splicesOf(edit, original, outcome);
-            textEdit |= edit.isTextEdit();
-            if (edit.isTextEdit() && unjudgeable == null)
+            for (Planned change : own)
             {
-                String crossing = BslBlockEdits.boundaryViolation(original, own.get(0), outcome.lines, edit.label());
-                if (crossing != null)
+                planned.add(change);
+                claims.add(change.claim);
+                if (change.method != null && MODE_DELETE_METHODS.equals(edit.mode))
                 {
-                    return new NewLinesResult(ToolResult.error(crossing).toJson(), null);
+                    deleted = deleted == null ? new ArrayList<>() : deleted;
+                    deleted.add(change.method);
                 }
             }
-            // What is written: the edit as sent, normalized below in the composed module.
-            EditOutcome sent = normalize ? applyBlockEdit(edit, false, original, currentText, freed, true) : outcome;
-            List<BslBlockEdits.Splice> written = normalize ? splicesOf(edit, original, sent) : own;
-            for (BslBlockEdits.Splice splice : written)
-            {
-                splices.add(splice);
-                spliceResults.add(edit.isTextEdit() ? null : sent.lines);
-                spliceText.add(edit.isTextEdit());
-                spliceOutcomes.add(sent);
-            }
-            perEdit.add(written);
-            if (outcome.deleted != null)
-            {
-                deleted = deleted == null ? new ArrayList<>() : deleted;
-                deleted.addAll(outcome.deleted);
-            }
         }
-        BslBlockEdits.Composition composed = BslBlockEdits.compose(original, splices);
-        if (composed.error != null)
+        String overlap = BslBlockEdits.conflict(claims);
+        if (overlap != null)
         {
-            return new NewLinesResult(ToolResult.error(composed.error).toJson(), null);
+            return new NewLinesResult(ToolResult.error(overlap).toJson(), null);
         }
-        String text = String.join("\n", composed.lines); //$NON-NLS-1$
-        InvalidFileCharacters.Result characters = InvalidFileCharacters.normalizeSupplied(text,
-            suppliedPositions(composed, splices, spliceOutcomes), normalize);
-        List<String> lines = composed.lines.isEmpty() ? new ArrayList<>()
-            : new ArrayList<>(Arrays.asList(characters.text().split("\n", -1))); //$NON-NLS-1$
-        if (batch && unjudgeable == null)
+        List<Planned> ordered = new ArrayList<>(planned);
+        ordered.sort(java.util.Comparator.<Planned> comparingInt(change -> change.claim.from)
+            .thenComparing(change -> !change.insertion).thenComparingInt(change -> change.claim.index));
+        // A batch may re-add a method it deletes (a move): the duplicate check then judges the module written.
+        java.util.Set<String> freed = batch ? deletedNames(edits) : java.util.Set.of();
+        List<String> current = original;
+        List<int[]> done = new ArrayList<>();
+        Map<Planned, String> placed = new java.util.IdentityHashMap<>();
+        InvalidFileCharacters.Result characters = null;
+        boolean textEdit = false;
+        for (Planned change : ordered)
         {
-            boolean[] texts = new boolean[spliceText.size()];
-            for (int k = 0; k < texts.length; k++)
+            int shift = 0;
+            for (int[] earlier : done)
             {
-                texts[k] = spliceText.get(k);
+                shift += earlier[0] <= change.at ? earlier[1] : 0;
             }
-            String mixed = BslBlockEdits.compositionViolation(original, splices, spliceResults, texts, composed, lines);
-            if (mixed != null)
+            String label = change.edit.label();
+            Step step = applyPlanned(change, current, shift, req.normalizeInvalidCharacters, freed, trailingBreak);
+            if (step.error != null)
             {
-                return new NewLinesResult(ToolResult.error(mixed).toJson(), null);
+                return new NewLinesResult(batch ? labelled(step.error, label) : step.error, null);
             }
+            BslBlockEdits.Splice splice =
+                BslBlockEdits.Splice.covering(current, step.lines, change.at + shift, change.end + shift);
+            String refusal = unjudgeable != null ? null : BslBlockEdits.judgeabilityLost(step.lines, label);
+            if (refusal == null && unjudgeable == null && change.edit.isTextEdit())
+            {
+                refusal = BslBlockEdits.boundaryViolation(current, splice, step.lines, label, shift);
+            }
+            if (refusal != null)
+            {
+                return new NewLinesResult(ToolResult.error(refusal).toJson(), null);
+            }
+            textEdit |= change.edit.isTextEdit();
+            placed.put(change, splice.lines.isEmpty() ? "none" //$NON-NLS-1$
+                : (splice.start + 1) + "-" + (splice.start + splice.lines.size())); //$NON-NLS-1$
+            characters = characters == null ? step.characters : characters.and(step.characters);
+            done.add(new int[] { change.claim.to, step.lines.size() - current.size() });
+            current = step.lines;
         }
-        NewLinesResult result = new NewLinesResult(null, lines, deleted,
-            deleted == null ? null : BslBlockEdits.stillCalled(lines, deleted));
+        NewLinesResult result = new NewLinesResult(null, current, deleted,
+            deleted == null ? null : BslBlockEdits.stillCalled(current, deleted));
         result.characters = characters;
         if (textEdit && unjudgeable != null)
         {
@@ -3285,7 +3308,7 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         if (batch)
         {
-            result.editReport = editReport(edits, perEdit, composed);
+            result.editReport = editReport(edits, planned, placed);
         }
         return result;
     }
@@ -3307,119 +3330,27 @@ public class WriteModuleSourceTool implements IMcpTool
         return names;
     }
 
-    /** An edit's splices of the module as read: its requested range, or one per deleted run of deleteMethods. */
-    private static List<BslBlockEdits.Splice> splicesOf(BlockEdit edit, List<String> original, EditOutcome outcome)
-    {
-        if (outcome.deleted != null)
-        {
-            List<int[]> ranges = new ArrayList<>();
-            for (BslModuleUtils.MethodSpan span : BslModuleUtils.findMethodSpansViaText(original))
-            {
-                if (outcome.deleted.contains(span.name))
-                {
-                    ranges.add(new int[] { span.startLine, span.endLine });
-                }
-            }
-            List<BslBlockEdits.Splice> runs =
-                BslBlockEdits.deletions(edit.spliceIndex(), original, outcome.lines, ranges);
-            if (runs != null)
-            {
-                return runs;
-            }
-        }
-        return List.of(BslBlockEdits.Splice.covering(edit.spliceIndex(), original, outcome.lines, outcome.from,
-            outcome.to));
-    }
-
-    /**
-     * The positions of the composed module that came from the callers' sources: every line a splice put there,
-     * except the module text a searchReplace keeps around its match on the first and last of them.
-     */
-    private static BitSet suppliedPositions(BslBlockEdits.Composition composed, List<BslBlockEdits.Splice> splices,
-        List<EditOutcome> outcomes)
-    {
-        int[] offsets = new int[composed.lines.size() + 1];
-        for (int i = 0; i < composed.lines.size(); i++)
-        {
-            offsets[i + 1] = offsets[i] + composed.lines.get(i).length() + 1;
-        }
-        BitSet supplied = new BitSet();
-        for (int k = 0; k < splices.size(); k++)
-        {
-            BslBlockEdits.Splice splice = splices.get(k);
-            int first = composed.placedLine(k, Math.min(composed.trimmedOf(k), splice.lines.size()));
-            int last = composed.placedLine(k, splice.lines.size());
-            if (first >= last)
-            {
-                continue;
-            }
-            int from = offsets[first];
-            int to = offsets[last] - 1;
-            EditOutcome outcome = outcomes.get(k);
-            if (outcome.resultText != null)
-            {
-                int[] start = lineAndColumn(outcome.resultText, outcome.suppliedFrom);
-                int[] end = lineAndColumn(outcome.resultText, outcome.suppliedTo);
-                from = Math.max(from, position(composed, offsets, k, splice, start, true));
-                to = Math.min(to, position(composed, offsets, k, splice, end, false));
-            }
-            if (from < to)
-            {
-                supplied.set(from, to);
-            }
-        }
-        return supplied;
-    }
-
-    /** A line and column of an edit's own result as an offset of the composed text, clamped to its splice. */
-    private static int position(BslBlockEdits.Composition composed, int[] offsets, int k, BslBlockEdits.Splice splice,
-        int[] lineAndColumn, boolean start)
-    {
-        int line = lineAndColumn[0] - splice.start;
-        if (line < composed.trimmedOf(k))
-        {
-            return start ? 0 : -1;
-        }
-        if (line >= splice.lines.size())
-        {
-            return Integer.MAX_VALUE;
-        }
-        int placed = composed.placedLine(k, line);
-        return offsets[placed] + Math.min(lineAndColumn[1], composed.lines.get(placed).length());
-    }
-
-    /** The 0-based line and column of an offset in text, every line separator counted once. */
-    private static int[] lineAndColumn(String text, int offset)
-    {
-        int line = 0;
-        int lineStart = 0;
-        for (int i = 0; i < offset && i < text.length(); i++)
-        {
-            char c = text.charAt(i);
-            if (c == '\n' || c == '\r' && (i + 1 >= text.length() || text.charAt(i + 1) != '\n'))
-            {
-                line++;
-                lineStart = i + 1;
-            }
-        }
-        return new int[] { line, offset - lineStart };
-    }
-
-    /** One line per edit for the answer: what it changed in the module as read, and where it landed. */
-    private static List<String> editReport(List<BlockEdit> edits, List<List<BslBlockEdits.Splice>> splices,
-        BslBlockEdits.Composition composed)
+    /** One line per edit for the answer: what it named in the module as read, and where it landed. */
+    private static List<String> editReport(List<BlockEdit> edits, List<Planned> planned, Map<Planned, String> placed)
     {
         List<String> report = new ArrayList<>();
         for (int i = 0; i < edits.size(); i++)
         {
             List<String> before = new ArrayList<>();
-            for (BslBlockEdits.Splice splice : splices.get(i))
+            List<String> after = new ArrayList<>();
+            for (Planned change : planned)
             {
-                before.add(splice.start == splice.end ? "inserted after line " + splice.start //$NON-NLS-1$
-                    : "lines " + (splice.start + 1) + "-" + splice.end); //$NON-NLS-1$ //$NON-NLS-2$
+                if (change.edit == edits.get(i))
+                {
+                    before.add(change.asRead());
+                    if (!"none".equals(placed.get(change))) //$NON-NLS-1$
+                    {
+                        after.add(placed.get(change));
+                    }
+                }
             }
             report.add(i + " " + edits.get(i).mode + ": " + String.join(", ", before) + " -> " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                + composed.placed.get(edits.get(i).spliceIndex()));
+                + (after.isEmpty() ? "none" : String.join(", ", after))); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return report;
     }
@@ -3442,75 +3373,86 @@ public class WriteModuleSourceTool implements IMcpTool
         return errorJson;
     }
 
-    /** One block edit applied alone to the module as read. */
-    private static EditOutcome applyBlockEdit(BlockEdit edit, boolean normalize, List<String> original,
-        String currentText, java.util.Set<String> freed, boolean keepBreaks)
+    /** The module's lines as one LF text: the lines of the reader, so a line number means one line everywhere. */
+    private static String joined(List<String> lines, boolean trailingBreak)
     {
-        // The text to be normalized later, in the composed module: its line breaks split as they will be.
-        String source = keepBreaks ? InvalidFileCharacters.keepLineBreaksWhole(edit.source) : edit.source;
+        return String.join("\n", lines) + (trailingBreak && !lines.isEmpty() ? "\n" : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /** The blank lines {@code [left, right)} around {@code line}: those a method insertion or deletion collapses. */
+    private static int[] blankRun(List<String> lines, int line)
+    {
+        int left = line;
+        while (left > 0 && lines.get(left - 1).isBlank())
+        {
+            left--;
+        }
+        int right = line;
+        while (right < lines.size() && lines.get(right).isBlank())
+        {
+            right++;
+        }
+        return new int[] { left, right };
+    }
+
+    /** Resolves an edit on the module as read into its changes, or returns its refusal. */
+    private static String resolve(BlockEdit edit, List<String> original, String text, List<Planned> into)
+    {
+        int index = edit.spliceIndex();
         switch (edit.mode)
         {
             case MODE_APPEND:
-            {
-                SourceNormalization fragment = normalizeSourceInModule(original, original.size(),
-                    original.size(), source, normalize);
-                return new EditOutcome(null, appendLines(original, fragment.source), null)
-                    .at(original.size(), original.size());
-            }
+                into.add(new Planned(edit, new BslBlockEdits.Claim(index, original.size(), original.size(), false),
+                    original.size(), original.size(), true));
+                return null;
 
             case MODE_SEARCH_REPLACE:
+                return resolveSearchReplace(edit, original, text, into);
+
+            case MODE_INSERT_LINES:
             {
-                // Normalize oldSource
-                String oldSource = edit.oldSource.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
-
-                // Read the raw file content (preserves the trailing newline that
-                // writeFile always adds). Reconstructing it from originalLines via
-                // String.join dropped that final newline, so an oldSource fragment
-                // that ended at EOF (including the final newline) was reported
-                // "not found".
-                String currentContent = currentText.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
-
-                SearchReplaceResult sr = applySearchReplace(currentContent, oldSource, source);
-                if (sr.occurrences == 0)
+                String error = BslBlockEdits.afterLineError(edit.label(), edit.afterLine, original.size());
+                if (error != null)
                 {
-                    return EditOutcome.refused(ToolResult.error("oldSource not found in current file content. " + //$NON-NLS-1$
-                        "The file may have changed since last read, or the oldSource text " + //$NON-NLS-1$
-                        "does not match exactly. Please read the file again with read_module_source.").toJson()); //$NON-NLS-1$
+                    return ToolResult.error(error).toJson();
                 }
-                if (sr.occurrences > 1)
-                {
-                    return EditOutcome.refused(ToolResult.error("oldSource found multiple times in the file (" + //$NON-NLS-1$
-                        sr.occurrences +
-                        " occurrences). Provide a larger, more specific oldSource fragment " + //$NON-NLS-1$
-                        "that matches exactly one location.").toJson()); //$NON-NLS-1$
-                }
-
-                BitSet supplied = new BitSet();
-                int start = currentContent.indexOf(oldSource);
-                supplied.set(start, start + source.length());
-                InvalidFileCharacters.Result characters =
-                    InvalidFileCharacters.normalizeSupplied(sr.newContent, supplied, normalize);
-                // The lines the match spans, so the splice keeps the matched place.
-                int firstLine = lineOf(currentContent, start);
-                int lastLine = lineOf(currentContent, start + oldSource.length() - 1);
-                EditOutcome replaced = new EditOutcome(null, splitSourceLines(characters.text()), null)
-                    .at(firstLine, lastLine + 1);
-                replaced.resultText = sr.newContent;
-                replaced.suppliedFrom = start;
-                replaced.suppliedTo = start + source.length();
-                return replaced;
+                into.add(new Planned(edit, new BslBlockEdits.Claim(index, edit.afterLine, edit.afterLine, false),
+                    edit.afterLine, edit.afterLine, true));
+                return null;
             }
 
             case MODE_REPLACE_LINES:
-            case MODE_INSERT_LINES:
             case MODE_DELETE_LINES:
-                return applyLineEdit(edit, normalize, original);
+            {
+                String error = BslBlockEdits.lineRangeError(edit.label(), edit.startLine, edit.endLine, original.size());
+                if (error != null)
+                {
+                    return ToolResult.error(error).toJson();
+                }
+                into.add(new Planned(edit, new BslBlockEdits.Claim(index, edit.startLine - 1, edit.endLine, false),
+                    edit.startLine - 1, edit.endLine, false));
+                return null;
+            }
 
             case MODE_DELETE_METHODS:
             {
                 BslMethodTransfer.Result removed = BslMethodTransfer.remove(original, edit.methodNames);
-                return removed.failed() ? EditOutcome.refused(ToolResult.error(removed.error).toJson())
-                    : new EditOutcome(null, removed.lines, removed.methods);
+                if (removed.failed())
+                {
+                    return ToolResult.error(removed.error).toJson();
+                }
+                for (BslModuleUtils.MethodSpan span : BslModuleUtils.findMethodSpansViaText(original))
+                {
+                    if (removed.methods.contains(span.name))
+                    {
+                        int[] run = { blankRun(original, span.startLine)[0], blankRun(original, span.endLine + 1)[1] };
+                        Planned change = new Planned(edit, new BslBlockEdits.Claim(index, run[0], run[1], true),
+                            span.startLine, span.endLine + 1, false);
+                        change.method = span.name;
+                        into.add(change);
+                    }
+                }
+                return null;
             }
 
             default:
@@ -3523,76 +3465,191 @@ public class WriteModuleSourceTool implements IMcpTool
                 Anchor anchor = findAnchor(original, edit.methodName);
                 if (anchor.error != null)
                 {
-                    return EditOutcome.refused(anchor.error);
+                    return anchor.error;
                 }
-                int start = MODE_INSERT_AFTER.equals(edit.mode) ? anchor.target.endLine + 1 : anchor.target.startLine;
-                int end = MODE_REPLACE_METHOD.equals(edit.mode) ? anchor.target.endLine + 1 : start;
-                SourceNormalization fragment = normalizeSourceInModule(original, start, end, source, normalize);
-                List<BslModuleUtils.MethodSpan> taken = new ArrayList<>(anchor.moduleSpans);
-                taken.removeIf(span -> freed.contains(span.name.toLowerCase(Locale.ROOT)));
-                MethodEditResult applied = applyToAnchor(original, edit.mode, edit.methodName, fragment.source,
-                    taken, anchor.target);
-                return applied.error != null ? EditOutcome.refused(applied.error)
-                    : new EditOutcome(null, applied.newLines, null).at(start, end);
+                BslModuleUtils.MethodSpan target = anchor.target;
+                Planned change;
+                if (MODE_REPLACE_METHOD.equals(edit.mode))
+                {
+                    change = new Planned(edit, new BslBlockEdits.Claim(index, target.startLine, target.endLine + 1,
+                        false), target.startLine, target.endLine + 1, false);
+                    change.method = target.name;
+                }
+                else
+                {
+                    // Anywhere in the blank run around the anchor is one place: the insertion collapses the run.
+                    int[] run = blankRun(original,
+                        MODE_INSERT_AFTER.equals(edit.mode) ? target.endLine + 1 : target.startLine);
+                    change = new Planned(edit, new BslBlockEdits.Claim(index, run[0], run[1], true), run[1], run[1],
+                        true);
+                }
+                into.add(change);
+                return null;
             }
         }
     }
 
-    /** A line mode: 1-based lines of the module as read become the source's lines. */
-    private static EditOutcome applyLineEdit(BlockEdit edit, boolean normalize, List<String> original)
+    /** searchReplace: the one match in the module as read and the lines its replacement changes. */
+    private static String resolveSearchReplace(BlockEdit edit, List<String> original, String text, List<Planned> into)
     {
-        int start;
-        int end;
-        if (MODE_INSERT_LINES.equals(edit.mode))
+        String oldSource = edit.oldSource.replace("\r\n", "\n").replace('\r', '\n'); //$NON-NLS-1$ //$NON-NLS-2$
+        SearchReplaceResult sr = applySearchReplace(text, oldSource, edit.source);
+        if (sr.occurrences == 0)
         {
-            String error = BslBlockEdits.afterLineError(edit.label(), edit.afterLine, original.size());
-            if (error != null)
-            {
-                return EditOutcome.refused(ToolResult.error(error).toJson());
-            }
-            start = edit.afterLine;
-            end = start;
+            return ToolResult.error("oldSource not found in current file content. " + //$NON-NLS-1$
+                "The file may have changed since last read, or the oldSource text " + //$NON-NLS-1$
+                "does not match exactly. Please read the file again with read_module_source.").toJson(); //$NON-NLS-1$
         }
-        else
+        if (sr.occurrences > 1)
         {
-            String error = BslBlockEdits.lineRangeError(edit.label(), edit.startLine, edit.endLine, original.size());
-            if (error != null)
-            {
-                return EditOutcome.refused(ToolResult.error(error).toJson());
-            }
-            start = edit.startLine - 1;
-            end = edit.endLine;
+            return ToolResult.error("oldSource found multiple times in the file (" + //$NON-NLS-1$
+                sr.occurrences +
+                " occurrences). Provide a larger, more specific oldSource fragment " + //$NON-NLS-1$
+                "that matches exactly one location.").toJson(); //$NON-NLS-1$
         }
-        String source = MODE_DELETE_LINES.equals(edit.mode) || edit.source == null ? "" : edit.source; //$NON-NLS-1$
-        SourceNormalization fragment = normalizeSourceInModule(original, start, end, source, normalize);
-        List<String> lines = new ArrayList<>(original.subList(0, start));
-        lines.addAll(splitSourceLines(fragment.source));
-        lines.addAll(original.subList(end, original.size()));
-        return new EditOutcome(null, lines, null).at(start, end);
-    }
-
-    /** 0-based line of a character offset of LF text. */
-    private static int lineOf(String text, int offset)
-    {
+        int start = text.indexOf(oldSource);
         int line = 0;
-        for (int i = 0; i < offset && i < text.length(); i++)
+        int lineStart = 0;
+        for (int i = 0; i < start; i++)
         {
             if (text.charAt(i) == '\n')
             {
                 line++;
+                lineStart = i + 1;
             }
         }
-        return line;
+        int last = line;
+        for (int i = start; i < start + oldSource.length() - 1; i++)
+        {
+            last += text.charAt(i) == '\n' ? 1 : 0;
+        }
+        BslBlockEdits.Splice changed =
+            BslBlockEdits.Splice.covering(original, splitSourceLines(sr.newContent), line, last + 1);
+        Planned change = new Planned(edit, new BslBlockEdits.Claim(edit.spliceIndex(), changed.start, changed.end,
+            false), changed.start, changed.end, false);
+        change.line = line;
+        change.column = start - lineStart;
+        change.oldText = oldSource;
+        into.add(change);
+        return null;
+    }
+
+    /** The method of {@code lines} whose span starts at {@code line} and has {@code name}, or {@code null}. */
+    private static BslModuleUtils.MethodSpan spanAt(List<String> lines, int line, String name)
+    {
+        for (BslModuleUtils.MethodSpan span : BslModuleUtils.findMethodSpansViaText(lines))
+        {
+            if (span.startLine == line && span.name.equalsIgnoreCase(name))
+            {
+                return span;
+            }
+        }
+        return null;
+    }
+
+    /** A change applied as a single edit to {@code current}, its place moved by {@code shift} lines. */
+    private static Step applyPlanned(Planned change, List<String> current, int shift, boolean normalize,
+        java.util.Set<String> freed, boolean trailingBreak)
+    {
+        BlockEdit edit = change.edit;
+        int at = change.at + shift;
+        switch (edit.mode)
+        {
+            case MODE_APPEND:
+            {
+                SourceNormalization fragment =
+                    normalizeSourceInModule(current, current.size(), current.size(), edit.source, normalize);
+                return new Step(null, appendLines(current, fragment.source), fragment.characters);
+            }
+
+            case MODE_SEARCH_REPLACE:
+            {
+                String text = joined(current, trailingBreak);
+                int offset = 0;
+                for (int line = 0; line < change.line + shift; line++)
+                {
+                    offset = text.indexOf('\n', offset) + 1;
+                }
+                offset += change.column;
+                if (!text.startsWith(change.oldText, offset))
+                {
+                    return Step.refused(ToolResult.error("oldSource is no longer where the module as read had it. " //$NON-NLS-1$
+                        + "Nothing was written. Make the edits touch different lines.").toJson()); //$NON-NLS-1$
+                }
+                String replaced = text.substring(0, offset) + edit.source
+                    + text.substring(offset + change.oldText.length());
+                BitSet supplied = new BitSet();
+                supplied.set(offset, offset + edit.source.length());
+                InvalidFileCharacters.Result characters =
+                    InvalidFileCharacters.normalizeSupplied(replaced, supplied, normalize);
+                return new Step(null, splitSourceLines(characters.text()), characters);
+            }
+
+            case MODE_REPLACE_LINES:
+            case MODE_INSERT_LINES:
+            case MODE_DELETE_LINES:
+            {
+                int end = change.end + shift;
+                String source = MODE_DELETE_LINES.equals(edit.mode) || edit.source == null ? "" : edit.source; //$NON-NLS-1$
+                SourceNormalization fragment = normalizeSourceInModule(current, at, end, source, normalize);
+                List<String> lines = new ArrayList<>(current.subList(0, at));
+                lines.addAll(splitSourceLines(fragment.source));
+                lines.addAll(current.subList(end, current.size()));
+                return new Step(null, lines, fragment.characters);
+            }
+
+            case MODE_DELETE_METHODS:
+            {
+                BslModuleUtils.MethodSpan span = spanAt(current, at, change.method);
+                if (span == null)
+                {
+                    return Step.refused(movedMethod(change.method));
+                }
+                return new Step(null, BslMethodTransfer.removeSpans(current, List.of(span)),
+                    InvalidFileCharacters.unchanged(null));
+            }
+
+            default:
+            {
+                BslModuleUtils.MethodSpan target = null;
+                int end = at;
+                if (MODE_REPLACE_METHOD.equals(edit.mode))
+                {
+                    target = spanAt(current, at, change.method);
+                    if (target == null)
+                    {
+                        return Step.refused(movedMethod(change.method));
+                    }
+                    end = target.endLine + 1;
+                }
+                SourceNormalization fragment = normalizeSourceInModule(current, at, end, edit.source, normalize);
+                List<BslModuleUtils.MethodSpan> taken = new ArrayList<>(BslModuleUtils.findMethodSpansViaText(current));
+                taken.removeIf(span -> freed.contains(span.name.toLowerCase(Locale.ROOT)));
+                MethodEditResult applied =
+                    applyToAnchor(current, edit.mode, edit.methodName, fragment.source, taken, target, at);
+                return applied.error != null ? Step.refused(applied.error)
+                    : new Step(null, applied.newLines, fragment.characters.shiftLines(applied.sourceLineShift - at));
+            }
+        }
+    }
+
+    /** A method an earlier edit of the batch moved out of the place this one named. */
+    private static String movedMethod(String name)
+    {
+        return ToolResult.error("method '" + name + "' is no longer where the module as read had it. Nothing was " //$NON-NLS-1$ //$NON-NLS-2$
+            + "written. Make the edits touch different methods.").toJson(); //$NON-NLS-1$
     }
 
     /** The payload normalized with the module's incoming literal state and untouched surrounding text. */
     private static final class SourceNormalization
     {
         final String source;
+        final InvalidFileCharacters.Result characters;
 
-        SourceNormalization(String source)
+        SourceNormalization(String source, InvalidFileCharacters.Result characters)
         {
             this.source = source;
+            this.characters = characters;
         }
     }
 
@@ -3613,7 +3670,8 @@ public class WriteModuleSourceTool implements IMcpTool
         InvalidFileCharacters.Result characters =
             InvalidFileCharacters.normalizeSupplied(prefix + source + suffix, supplied, enabled);
         String normalized = characters.text();
-        return new SourceNormalization(normalized.substring(prefix.length(), normalized.length() - suffix.length()));
+        return new SourceNormalization(normalized.substring(prefix.length(), normalized.length() - suffix.length()),
+            characters);
     }
 
     /** Attach the report, adjusting only for blank lines collapsed by the method splice. */
@@ -3638,6 +3696,8 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         final String error;
         final List<String> newLines;
+        /** Where the source's first line landed, less its own line: for the normalization report's lines. */
+        int sourceLineShift;
 
         MethodEditResult(String error, List<String> newLines)
         {
@@ -3660,7 +3720,8 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return new MethodEditResult(anchor.error, null);
         }
-        return applyToAnchor(originalLines, mode, methodName, source, anchor.moduleSpans, anchor.target);
+        int at = MODE_INSERT_AFTER.equals(mode) ? anchor.target.endLine + 1 : anchor.target.startLine;
+        return applyToAnchor(originalLines, mode, methodName, source, anchor.moduleSpans, anchor.target, at);
     }
 
     /**
@@ -3786,10 +3847,11 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
-     * The method-targeted splice of {@code source} at an anchor already found by {@link #findAnchor}.
+     * The method-targeted splice of {@code source} at line {@code at}: the replaced method's first line, or the
+     * insertion point. {@code anchorSpan} is the replaced method; an insertion needs none.
      */
-    private static MethodEditResult applyToAnchor(List<String> originalLines, String mode, String methodName,
-        String source, List<BslModuleUtils.MethodSpan> moduleSpans, BslModuleUtils.MethodSpan anchorSpan)
+    private static MethodEditResult applyToAnchor(List<String> originalLines, String mode, String methodName, // NOSONAR one splice's facts
+        String source, List<BslModuleUtils.MethodSpan> moduleSpans, BslModuleUtils.MethodSpan anchorSpan, int at)
     {
 
         List<String> sourceLines = splitSourceLines(source);
@@ -3880,10 +3942,25 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         else
         {
-            int insertionLine = MODE_INSERT_BEFORE.equals(mode) ? target.startLine : target.endLine + 1;
-            result = BslMethodInsertion.insertMethodLines(originalLines, insertionLine, sourceLines);
+            result = BslMethodInsertion.insertMethodLines(originalLines, at, sourceLines);
         }
-        return new MethodEditResult(null, result);
+        MethodEditResult edit = new MethodEditResult(null, result);
+        edit.sourceLineShift = at;
+        if (!MODE_REPLACE_METHOD.equals(mode))
+        {
+            int left = at;
+            while (left > 0 && originalLines.get(left - 1).isBlank())
+            {
+                left--;
+            }
+            int first = 0;
+            while (first < sourceLines.size() && sourceLines.get(first).isBlank())
+            {
+                first++;
+            }
+            edit.sourceLineShift = left + (left > 0 ? 1 : 0) - first;
+        }
+        return edit;
     }
 
     private static MethodEditResult methodEditError(String message)

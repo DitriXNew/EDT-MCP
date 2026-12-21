@@ -56,8 +56,21 @@ public class BslBlockEditsTest
 
     private static String boundary(List<String> original, List<String> result)
     {
-        BslBlockEdits.Splice splice = BslBlockEdits.Splice.between(0, original, result);
-        return BslBlockEdits.boundaryViolation(original, splice, result, "mode=replaceLines");
+        int limit = Math.min(original.size(), result.size());
+        int prefix = 0;
+        while (prefix < limit && original.get(prefix).equals(result.get(prefix)))
+        {
+            prefix++;
+        }
+        int suffix = 0;
+        while (suffix < limit - prefix
+            && original.get(original.size() - 1 - suffix).equals(result.get(result.size() - 1 - suffix)))
+        {
+            suffix++;
+        }
+        BslBlockEdits.Splice splice = new BslBlockEdits.Splice(prefix, original.size() - suffix,
+            result.subList(prefix, result.size() - suffix));
+        return BslBlockEdits.boundaryViolation(original, splice, result, "mode=replaceLines", 0);
     }
 
     /** An edit's own range anchors its splice: deleting the first of two equal lines is not the second. */
@@ -66,25 +79,18 @@ public class BslBlockEditsTest
     {
         List<String> original = List.of("Procedure A()", "\tX = 1;", "\tX = 1;", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         List<String> result = List.of("Procedure A()", "\tX = 1;", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals(2, BslBlockEdits.Splice.between(0, original, result).start);
-        BslBlockEdits.Splice first = BslBlockEdits.Splice.covering(0, original, result, 1, 2);
+        BslBlockEdits.Splice first = BslBlockEdits.Splice.covering(original, result, 1, 2);
         assertEquals(1, first.start);
         assertEquals(2, first.end);
         assertTrue(first.lines.isEmpty());
         // Widened only where the result differs outside the range.
-        BslBlockEdits.Splice wider = BslBlockEdits.Splice.covering(0, original, List.of("Procedure A()"), 1, 2); //$NON-NLS-1$
+        BslBlockEdits.Splice wider = BslBlockEdits.Splice.covering(original, List.of("Procedure A()"), 1, 2); //$NON-NLS-1$
         assertEquals(1, wider.start);
         assertEquals(4, wider.end);
-    }
-
-    @Test
-    public void theSpliceIsTheSmallestChangedRange()
-    {
-        BslBlockEdits.Splice splice = BslBlockEdits.Splice.between(3, MODULE, with(MODULE, 4, "    X = 5;"));
-        assertEquals(3, splice.index);
-        assertEquals(4, splice.start);
-        assertEquals(5, splice.end);
-        assertEquals(List.of("    X = 5;"), splice.lines);
+        BslBlockEdits.Splice one = BslBlockEdits.Splice.covering(MODULE, with(MODULE, 4, "    X = 5;"), 4, 5);
+        assertEquals(4, one.start);
+        assertEquals(5, one.end);
+        assertEquals(List.of("    X = 5;"), one.lines);
     }
 
     @Test
@@ -197,69 +203,61 @@ public class BslBlockEditsTest
         assertTrue(why, why.contains("no terminator"));
     }
 
+    /** Two edits that rewrite one line are refused by both indexes, an insertion inside a range too. */
     @Test
-    public void composeAppliesInModuleOrderWhateverTheCallOrder()
+    public void conflictingClaimsAreRefusedNamingBothIndexes()
     {
-        BslBlockEdits.Splice first = BslBlockEdits.Splice.between(0, MODULE, with(MODULE, 0, "Var Total;"));
-        BslBlockEdits.Splice second = BslBlockEdits.Splice.between(1, MODULE, with(MODULE, 4, "    X = 7;"));
-        BslBlockEdits.Splice third = BslBlockEdits.Splice.between(2, MODULE, with(MODULE, 8, "    Return 9;"));
-        List<String> expected = with(with(with(MODULE, 0, "Var Total;"), 4, "    X = 7;"), 8, "    Return 9;");
-        assertEquals(expected, BslBlockEdits.compose(MODULE, List.of(first, second, third)).lines);
-        assertEquals(expected, BslBlockEdits.compose(MODULE, List.of(third, second, first)).lines);
-        assertEquals(expected, BslBlockEdits.compose(MODULE, List.of(second, third, first)).lines);
-    }
-
-    @Test
-    public void compositionOfLineCountChangesKeepsOriginalPositions()
-    {
-        BslBlockEdits.Splice grow = new BslBlockEdits.Splice(0, 4, 5, List.of("    X = 1;", "    X = 2;", "    X = 3;"));
-        BslBlockEdits.Splice shrink = new BslBlockEdits.Splice(1, 8, 9, List.of());
-        BslBlockEdits.Composition composed = BslBlockEdits.compose(MODULE, List.of(shrink, grow));
-        assertNull(composed.error);
-        assertEquals(11, composed.lines.size());
-        assertEquals("    X = 3;", composed.lines.get(6));
-        assertEquals("Function B()", composed.lines.get(9));
-        assertEquals("EndFunction", composed.lines.get(10));
-        assertEquals("5-7", composed.placed.get(0));
-        assertEquals("none", composed.placed.get(1));
-    }
-
-    @Test
-    public void overlappingSplicesAreRefusedNamingBothIndexes()
-    {
-        BslBlockEdits.Splice a = new BslBlockEdits.Splice(0, 3, 6, List.of("x"));
-        BslBlockEdits.Splice b = new BslBlockEdits.Splice(4, 5, 7, List.of("y"));
-        String error = BslBlockEdits.compose(MODULE, List.of(a, b)).error;
+        BslBlockEdits.Claim a = new BslBlockEdits.Claim(0, 3, 6, false);
+        BslBlockEdits.Claim b = new BslBlockEdits.Claim(4, 5, 7, false);
+        String error = BslBlockEdits.conflict(List.of(b, a));
         assertNotNull(error);
         assertTrue(error, error.contains("edits[0] (lines 4-6) and edits[4] (lines 6-7) overlap"));
-        BslBlockEdits.Splice inside = new BslBlockEdits.Splice(2, 4, 4, List.of("z"));
-        assertNotNull(BslBlockEdits.compose(MODULE, List.of(a, inside)).error);
+        assertNotNull(BslBlockEdits.conflict(List.of(a, new BslBlockEdits.Claim(2, 4, 4, false))));
     }
 
+    /** Adjacent ranges, insertions at one point or at a range's edge, and parts of one edit do not conflict. */
     @Test
-    public void adjacentSplicesAndInsertionsAtOnePointCompose()
+    public void adjacentClaimsAndInsertionsAtOnePointDoNotConflict()
     {
-        BslBlockEdits.Splice a = new BslBlockEdits.Splice(0, 3, 4, List.of("Procedure A() // x"));
-        BslBlockEdits.Splice b = new BslBlockEdits.Splice(1, 4, 5, List.of("    X = 2;"));
-        BslBlockEdits.Splice atEnd = new BslBlockEdits.Splice(2, 5, 5, List.of("    Y = 1;"));
-        BslBlockEdits.Splice atEndToo = new BslBlockEdits.Splice(3, 5, 5, List.of("    Z = 1;"));
-        BslBlockEdits.Composition composed = BslBlockEdits.compose(MODULE, List.of(atEndToo, b, atEnd, a));
-        assertNull(composed.error);
-        assertEquals(List.of("Procedure A() // x", "    X = 2;", "    Y = 1;", "    Z = 1;", "EndProcedure"),
-            composed.lines.subList(3, 8));
+        assertNull(BslBlockEdits.conflict(List.of(new BslBlockEdits.Claim(0, 3, 4, false),
+            new BslBlockEdits.Claim(1, 4, 5, false), new BslBlockEdits.Claim(2, 5, 5, false),
+            new BslBlockEdits.Claim(3, 5, 5, false), new BslBlockEdits.Claim(4, 3, 3, false))));
+        assertNull(BslBlockEdits.conflict(List.of(new BslBlockEdits.Claim(0, 0, 4, true),
+            new BslBlockEdits.Claim(0, 2, 6, true))));
     }
 
+    /** Method insertions and deletions share the blank lines between methods; a line edit of them does not. */
     @Test
-    public void aBatchThatSplitsAMethodBetweenTwoEditsIsRefused()
+    public void methodSeamsShareBlankLinesOnly()
     {
-        // Together the two edits declare a method neither declares alone: the composition is judged as well.
-        List<String> openOnly = with(MODULE, 0, "Var Counter;", "Procedure C()");
-        List<String> closeOnly = with(MODULE, 1, "EndProcedure");
-        BslBlockEdits.Splice open = BslBlockEdits.Splice.between(0, MODULE, openOnly);
-        BslBlockEdits.Splice close = BslBlockEdits.Splice.between(1, MODULE, closeOnly);
-        BslBlockEdits.Composition composed = BslBlockEdits.compose(MODULE, List.of(open, close));
-        assertNotNull(BslBlockEdits.compositionViolation(MODULE, List.of(open, close), java.util.Arrays.asList(null, null),
-            new boolean[] { true, true }, composed, composed.lines));
+        BslBlockEdits.Claim insertion = new BslBlockEdits.Claim(0, 6, 7, true);
+        assertNull(BslBlockEdits.conflict(List.of(insertion, new BslBlockEdits.Claim(1, 6, 7, true))));
+        assertNull(BslBlockEdits.conflict(List.of(insertion, new BslBlockEdits.Claim(1, 6, 10, true))));
+        assertNotNull(BslBlockEdits.conflict(List.of(insertion, new BslBlockEdits.Claim(1, 6, 7, false))));
+    }
+
+    /** An edit that opens a method it does not close leaves a module the scan cannot read: refused. */
+    @Test
+    public void anEditThatLeavesAMethodOpenLosesJudgeability()
+    {
+        assertNull(BslBlockEdits.judgeabilityLost(MODULE, "mode=insertLines"));
+        String error = BslBlockEdits.judgeabilityLost(with(MODULE, 0, "Var Counter;", "Procedure C()"),
+            "mode=insertLines");
+        assertNotNull(error);
+        assertTrue(error, error.contains("on a line of its own"));
+        String inline = BslBlockEdits.judgeabilityLost(with(MODULE, 9, "EndFunction", "", "Procedure C() EndProcedure"),
+            "mode=append");
+        assertNotNull(inline);
+        assertTrue(inline, inline.startsWith("mode=append leaves a module the method scan cannot read"));
+    }
+
+    /** A deleted method the module still declares (a batch moved it) is not reported as still called. */
+    @Test
+    public void aMovedMethodIsNotStillCalled()
+    {
+        List<String> moved = List.of("Procedure B()", "    A();", "EndProcedure", "", "Procedure A()", "EndProcedure");
+        assertTrue(BslBlockEdits.stillCalled(moved, List.of("A")).isEmpty());
+        assertEquals(1, BslBlockEdits.stillCalled(moved.subList(0, 3), List.of("A")).size());
     }
 
     @Test

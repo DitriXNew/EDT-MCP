@@ -346,12 +346,76 @@ public class WriteModuleSourceBlockEditsTest
         IFile file = tree.module("src/" + MODULE, "Procedure A()\nEndProcedure\n\nProcedure B()\nEndProcedure\n"); //$NON-NLS-1$
         String edits = "[{\"mode\":\"deleteMethods\",\"methodNames\":[\"A\"]}," //$NON-NLS-1$
             + "{\"mode\":\"insertAfter\",\"methodName\":\"B\",\"source\":\"Procedure A()\\nEndProcedure\"}]"; //$NON-NLS-1$
-        hashOf(write(Map.of("edits", edits, "expectedHash", readHash()))); //$NON-NLS-1$ //$NON-NLS-2$
+        String response = write(Map.of("edits", edits, "expectedHash", readHash())); //$NON-NLS-1$ //$NON-NLS-2$
+        hashOf(response);
         assertEquals("Procedure B()\nEndProcedure\n\nProcedure A()\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
+        // A is declared in the module written: the move deleted nothing that is still called.
+        assertFalse(response, response.contains("still called")); //$NON-NLS-1$
         // Alone, the insertion of a taken name is still refused.
         String message = error(write(Map.of("mode", "insertAfter", "methodName", "A", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "source", "Procedure B()\nEndProcedure", "expectedHash", readHash()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(message, message.contains("cannot insert method 'B'")); //$NON-NLS-1$
+    }
+
+    /** Two insertions after one method share the blank lines after it, however many there are. */
+    @Test
+    public void twoInsertionsAfterOneMethodShareALongBlankRun() throws Exception
+    {
+        IFile file = tree.module("src/" + MODULE, "Procedure A()\nEndProcedure\n\n\nProcedure B()\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        String edits = "[{\"mode\":\"insertAfter\",\"methodName\":\"A\",\"source\":\"Procedure C()\\nEndProcedure\"}," //$NON-NLS-1$
+            + "{\"mode\":\"insertAfter\",\"methodName\":\"A\",\"source\":\"Procedure D()\\nEndProcedure\"}]"; //$NON-NLS-1$
+        hashOf(write(Map.of("edits", edits, "expectedHash", readHash()))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Procedure A()\nEndProcedure\n\nProcedure C()\nEndProcedure\n\nProcedure D()\nEndProcedure\n\n" //$NON-NLS-1$
+            + "Procedure B()\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
+    }
+
+    /**
+     * A method written with its terminator on the declaration line is valid BSL the method scan cannot read: the
+     * append is refused, so the next line edit is still judged by the boundary rule.
+     */
+    @Test
+    public void anEditThatLeavesTheModuleUnreadableIsRefused() throws Exception
+    {
+        String module = "Procedure A()\nEndProcedure\n"; //$NON-NLS-1$
+        IFile file = tree.module("src/" + MODULE, module); //$NON-NLS-1$
+        String message = error(write(Map.of("mode", "append", "source", "\nProcedure B() EndProcedure"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(message, message.contains("mode=append leaves a module the method scan cannot read")); //$NON-NLS-1$
+        assertTrue(message, message.contains("on a line of its own")); //$NON-NLS-1$
+        assertEquals(module, tree.text(file));
+        String crossing = error(write(Map.of("mode", "replaceLines", "startLine", "1", "endLine", "2", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            "source", "Procedure A()\nEndProcedure\nProcedure C()\nEndProcedure", "expectedHash", readHash()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(crossing, crossing.contains("changes the module's method declarations")); //$NON-NLS-1$
+        String batch = error(write(Map.of("edits", "[{\"mode\":\"append\",\"source\":\"Procedure B() EndProcedure\"}]", //$NON-NLS-1$ //$NON-NLS-2$
+            "expectedHash", readHash()))); //$NON-NLS-1$
+        assertTrue(batch, batch.startsWith("edits[0] (append) leaves a module the method scan cannot read")); //$NON-NLS-1$
+        assertEquals(module, tree.text(file));
+    }
+
+    /** A no-break space in a replaced method's declaration is normalized before the method is read. */
+    @Test
+    public void aReplacedMethodWithANoBreakSpaceInItsDeclarationIsWritten() throws Exception
+    {
+        IFile file = tree.module("src/" + MODULE, "Procedure A()\n\tX = 1;\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        String response = write(Map.of("mode", "replaceMethod", "methodName", "A", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "source", "Procedure\u00a0A()\n\tX = 2;\nEndProce\u00addure", "expectedHash", readHash())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        hashOf(response);
+        assertEquals("Procedure A()\n\tX = 2;\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
+        String batch = write(Map.of("edits", "[{\"mode\":\"replaceMethod\",\"methodName\":\"A\"," //$NON-NLS-1$ //$NON-NLS-2$
+            + "\"source\":\"Procedure\u00a0A()\\n\\tX = 3;\\nEndProcedure\"}]", "expectedHash", readHash())); //$NON-NLS-1$ //$NON-NLS-2$
+        hashOf(batch);
+        assertEquals("Procedure A()\n\tX = 3;\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
+    }
+
+    /** In a module separated by bare carriage returns, a searchReplace lands on the line the reader counts. */
+    @Test
+    public void aSearchReplaceInACarriageReturnModuleCountsItsLines() throws Exception
+    {
+        IFile file = tree.module("src/" + MODULE, //$NON-NLS-1$
+            "Procedure A()\r\tX = 1;\rEndProcedure\r\rProcedure B()\r\tY = 1;\rEndProcedure\r"); //$NON-NLS-1$
+        hashOf(write(Map.of("oldSource", "Y = 1;", "source", "Y = 2;"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        // The module has no LF to keep, so the project's separator writes it: compare the lines.
+        assertEquals("Procedure A()\n\tX = 1;\nEndProcedure\n\nProcedure B()\n\tY = 2;\nEndProcedure\n", //$NON-NLS-1$
+            tree.text(file).replace("\r\n", "\n").replace('\r', '\n')); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** Two edits of one line are refused by both indexes; nothing is written. */

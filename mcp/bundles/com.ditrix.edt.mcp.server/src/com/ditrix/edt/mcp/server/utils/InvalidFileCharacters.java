@@ -102,42 +102,6 @@ public final class InvalidFileCharacters
     }
 
     /**
-     * Moves characters normalization removes from between a CR and an LF to before the CR, so the source splits
-     * into the lines it has once they are gone; they are still normalized and counted where they land.
-     *
-     * @param source the text as sent; {@code null} stays {@code null}
-     * @return the text with every such line break whole
-     */
-    public static String keepLineBreaksWhole(String source)
-    {
-        if (source == null || source.indexOf('\r') < 0)
-        {
-            return source;
-        }
-        StringBuilder out = new StringBuilder(source.length());
-        int i = 0;
-        while (i < source.length())
-        {
-            char c = source.charAt(i);
-            int j = i + 1;
-            while (c == '\r' && j < source.length() && REPLACEMENTS.get(source.charAt(j)) != null
-                && REPLACEMENTS.get(source.charAt(j)).charValue() == REMOVE)
-            {
-                j++;
-            }
-            if (c == '\r' && j > i + 1 && j < source.length() && source.charAt(j) == '\n')
-            {
-                out.append(source, i + 1, j).append('\r');
-                i = j;
-                continue;
-            }
-            out.append(c);
-            i++;
-        }
-        return out.toString();
-    }
-
-    /**
      * Whether the text carries any character the rule forbids.
      *
      * @param text the text to inspect (may be {@code null})
@@ -398,6 +362,22 @@ public final class InvalidFileCharacters
                 shifted.add(line + shift);
             }
             return new Result(text, counts, kept, shifted, enabled);
+        }
+
+        /**
+         * This report followed by a later one of the same write: counts and retained lines together, the later
+         * text.
+         */
+        public Result and(Result later)
+        {
+            Map<Character, Long> allCounts = new LinkedHashMap<>(counts);
+            later.counts.forEach((c, n) -> allCounts.merge(c, n, Long::sum));
+            Map<Character, Long> allKept = new LinkedHashMap<>(kept);
+            later.kept.forEach((c, n) -> allKept.merge(c, n, Long::sum));
+            java.util.TreeSet<Integer> lines = new java.util.TreeSet<>(keptLines);
+            lines.addAll(later.keptLines);
+            List<Integer> first = new ArrayList<>(lines).subList(0, Math.min(20, lines.size()));
+            return new Result(later.text, allCounts, allKept, first, enabled && later.enabled, later.length);
         }
 
         /** @return one warning about retained data, or null when every forbidden character was replaced */
