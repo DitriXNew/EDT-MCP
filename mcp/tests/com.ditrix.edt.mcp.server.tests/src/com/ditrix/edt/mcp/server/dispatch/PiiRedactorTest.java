@@ -119,6 +119,20 @@ public class PiiRedactorTest
     }
 
     @Test
+    public void aPolledReportKeepsItsJobIdUnderADigitRule()
+    {
+        PiiRuleSet rules = PiiRuleSet.of(valueRule("\\d{4,}", MASK, false));
+        String id = "12345678-1234-1234-1234-123456789012";
+        String report = "# Background job: running\n\n| Field | Value |\n| --- | --- |\n| jobId | " + id
+            + " |\n| elapsed | 1 s |\n\n## Progress\n\n- phone 5551234\n";
+        String redacted = PiiRedactor.apply(report, rules, SALT);
+        assertTrue(redacted, redacted.contains("| jobId | " + id + " |\n"));
+        assertFalse(redacted, redacted.contains("5551234"));
+        String forged = report.replace(id, "5551234");
+        assertFalse("only a job handle is kept", PiiRedactor.apply(forged, rules, SALT).contains("5551234"));
+    }
+
+    @Test
     public void noMatchReturnsSameReference()
     {
         // A number that no rule targets: the walk masks nothing, so the ORIGINAL string

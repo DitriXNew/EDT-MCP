@@ -85,6 +85,10 @@ public final class PiiRedactor
     /** The top-level field of a running job's answer that names the job. */
     private static final String KEY_JOB_ID = BackgroundJobPolling.KEY_JOB_ID;
 
+    /** The row of a job report that names the job: the server's own handle, as {@link #KEY_JOB_ID} is in JSON. */
+    private static final Pattern JOB_ID_ROW = Pattern.compile(
+        "(?m)^\\| " + KEY_JOB_ID + " \\| [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12} \\|$"); //$NON-NLS-1$ //$NON-NLS-2$
+
     /** Fallback tool name for the audit line when a tool reports none. */
     private static final String UNKNOWN_TOOL = "<unknown>"; //$NON-NLS-1$
 
@@ -225,8 +229,16 @@ public final class PiiRedactor
     private static Outcome redactText(String result, PiiRuleSet ruleSet, String salt)
     {
         RuleEngine engine = new RuleEngine(ruleSet, new Pseudonymizer(salt));
-        SpanResult spans = engine.redactValueSpans(result, MarkdownUtils::escapeForTable);
-        return new Outcome(spans.count == 0 ? result : spans.text, spans.count);
+        Matcher handle = JOB_ID_ROW.matcher(result);
+        if (!handle.find())
+        {
+            SpanResult spans = engine.redactValueSpans(result, MarkdownUtils::escapeForTable);
+            return new Outcome(spans.count == 0 ? result : spans.text, spans.count);
+        }
+        SpanResult before = engine.redactValueSpans(result.substring(0, handle.start()), MarkdownUtils::escapeForTable);
+        SpanResult after = engine.redactValueSpans(result.substring(handle.end()), MarkdownUtils::escapeForTable);
+        int count = before.count + after.count;
+        return new Outcome(count == 0 ? result : before.text + handle.group() + after.text, count);
     }
 
     /**
