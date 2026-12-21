@@ -132,7 +132,7 @@ def test_common_form_row_round_trips_into_read_module_source():
     """A common form's module is CommonForm.<Name> + Module: the row list_modules prints is the address
     read_module_source takes. The fixture's CommonForm.Form has no module file, so it is written first."""
     source = "&AtClient\nProcedure E2ECommonFormRoundTrip()\nEndProcedure\n"
-    w = call("write_module_source", {"projectName": PROJECT, "fqn": "CommonForm.Form", "mode": "replace",
+    w = call("write_module_source", {"projectName": PROJECT, "fqn": "CommonForm.Form", "mode": "create",
                                      "source": source, "awaitMarkers": False})
     assert_ok(w, "create the common form's module")
     r = call("list_modules", {"projectName": PROJECT, "metadataType": "commonForms"})

@@ -23,7 +23,7 @@ import re
 
 from harness import (
     call, assert_ok, assert_error, assert_error_quality,
-    assert_contains, assert_not_contains, assert_no_diff, e2e_test, read_disk, module_address,
+    assert_contains, assert_not_contains, assert_no_diff, e2e_test, read_disk, module_address, rewrite_module,
     module_file, PROJECT,
 )
 
@@ -84,16 +84,14 @@ MARKER_SOURCE = """// Комментарий метода.
 
 @contextmanager
 def temporary_module_source(path, original, source, *, skip_syntax_check=False):
-    args = {"projectName": PROJECT, **module_address(path), "mode": "replace"}
     disk_path = "src/" + path
-    assert_ok(call("write_module_source", {**args, "expectedSource": original, "source": source,
-        "skipSyntaxCheck": skip_syntax_check}), "install temporary BSL fixture")
+    assert_ok(rewrite_module(module_address(path), source, skipSyntaxCheck=skip_syntax_check),
+              "install temporary BSL fixture")
     try:
         assert read_disk(disk_path).removeprefix("\ufeff") == source
         yield
     finally:
-        assert_ok(call("write_module_source", {**args, "expectedSource": source,
-            "source": original}), "restore temporary BSL fixture")
+        assert_ok(rewrite_module(module_address(path), original), "restore temporary BSL fixture")
         assert read_disk(disk_path).removeprefix("\ufeff") == original
 
 

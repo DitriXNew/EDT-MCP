@@ -15,6 +15,7 @@ import re
 
 from harness import (
     module_address,
+    rewrite_module,
     module_file,
     call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_not_contains,
     read_disk, tree_snapshot, assert_tree_unchanged, e2e_test, E2EAssertion, PROJECT,
@@ -42,9 +43,7 @@ RU_SEED = ("\u041f\u0440\u043e\u0446\u0435\u0434\u0443\u0440\u0430 E2E996Ru() \u
 
 
 def _seed(text):
-    r = call("write_module_source", {
-        "projectName": PROJECT, **module_address(MODULE), "mode": "replace", "overwrite": True, "source": text,
-    })
+    r = rewrite_module(module_address(MODULE), text)
     assert_ok(r, "seed the module")
     disk = read_disk("src/" + MODULE).replace("\r\n", "\n").lstrip("\ufeff")
     if disk != text:

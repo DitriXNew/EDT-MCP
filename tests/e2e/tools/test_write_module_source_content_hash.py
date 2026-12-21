@@ -53,10 +53,10 @@ def test_write_answers_the_content_hash_read_module_source_reports():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_method_edits_chain_on_the_returned_hashes_without_a_read():
     seed = call("write_module_source", {
-        "projectName": PROJECT, **module_address(MODULE), "mode": "replace", "overwrite": True,
+        "projectName": PROJECT, **module_address(MODULE), "mode": "create",
         "source": "Procedure Target() Export\n\tValue = 1;\nEndProcedure\n",
     })
-    token = _hash_of(seed, "the seeding replace answers a contentHash")
+    token = _hash_of(seed, "the seeding create answers a contentHash")
     # No read between the writes: each guarded edit carries the token the previous write answered.
     replaced = call("write_module_source", {
         "projectName": PROJECT, **module_address(MODULE), "mode": "replaceMethod", "methodName": "Target",
@@ -81,7 +81,7 @@ def test_method_edits_chain_on_the_returned_hashes_without_a_read():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_the_returned_hash_goes_stale_once_the_module_changes_again():
     first = call("write_module_source", {
-        "projectName": PROJECT, **module_address(MODULE), "mode": "replace", "overwrite": True,
+        "projectName": PROJECT, **module_address(MODULE), "mode": "create",
         "source": "Procedure Target() Export\nEndProcedure\n",
     })
     stale = _hash_of(first, "the first write answers a contentHash")

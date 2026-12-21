@@ -151,7 +151,7 @@ public class ModuleAddressArgumentsTest
     {
         String message = refusal("Catalog." + GOODS, "ManagerModule", Need.EXISTING_FILE); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Module 'Catalog." + GOODS + " ManagerModule' has no source file yet: its object exists, " //$NON-NLS-1$ //$NON-NLS-2$
-            + "the module was never written. Create it with write_module_source mode=replace.", message); //$NON-NLS-1$
+            + "the module was never written. Create it with write_module_source mode=create.", message); //$NON-NLS-1$
         assertFalse("no path in the answer", message.contains(".bsl")); //$NON-NLS-1$ //$NON-NLS-2$
 
         Module write = one("Catalog." + GOODS, "ManagerModule", Need.FILE_MAY_BE_MISSING); //$NON-NLS-1$ //$NON-NLS-2$

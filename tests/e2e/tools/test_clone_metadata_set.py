@@ -54,7 +54,7 @@ def _ref_type(fqn, target, ctx):
 
 
 def _module(path, source, ctx):
-    return ("write_module_source", {**module_address(path), "mode": "replace", "source": source, "overwrite": True}, ctx)
+    return ("write_module_source", {**module_address(path), "mode": "create", "source": source}, ctx)
 
 
 def _source_bytes(path):

@@ -3763,7 +3763,7 @@ def test_scheduled_job_method_name_not_exported_is_error():
     wait_for_project_ready()
     assert_ok(call("write_module_source", {
         "projectName": PROJECT, "fqn": "CommonModule." + module, "moduleType": "Module",
-        "mode": "replace", "overwrite": True,
+        "mode": "create",
         "source": "Procedure Foo()\nEndProcedure\n",
     }), "seed a NON-exported procedure")
     wait_for_project_ready()
@@ -3794,7 +3794,7 @@ def test_scheduled_job_method_name_non_server_module_is_error():
     wait_for_project_ready()
     assert_ok(call("write_module_source", {
         "projectName": PROJECT, "fqn": "CommonModule." + module, "moduleType": "Module",
-        "mode": "replace", "overwrite": True,
+        "mode": "create",
         "source": "Procedure Foo() Export\nEndProcedure\n",
     }), "seed an EXPORTED procedure on the non-server module")
     wait_for_project_ready()

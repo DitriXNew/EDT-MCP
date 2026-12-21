@@ -514,6 +514,7 @@ public class ModulePathCaseRoundTwoTest
             when(file.getProjectRelativePath()).thenReturn(relative);
             when(file.getParent()).thenAnswer(call -> folders.get(relative.removeLastSegments(1).toString()));
             when(file.exists()).thenAnswer(call -> bytes.get() != null);
+            when(file.isSynchronized(org.mockito.ArgumentMatchers.anyInt())).thenReturn(true);
             when(file.getContents()).thenAnswer(call -> new ByteArrayInputStream(bytes.get()));
             doAnswer(call -> { bytes.set(((InputStream)call.getArgument(0)).readAllBytes()); return null; })
                 .when(file).setContents(any(InputStream.class), anyInt(), isNull());

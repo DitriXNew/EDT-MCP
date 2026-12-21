@@ -347,7 +347,8 @@ public class WriteModuleSourceContentHashTest
         Map<String, String> params = new HashMap<>(extra);
         params.put("projectName", PROJECT); //$NON-NLS-1$
         params.putIfAbsent("fqn", OWNER); //$NON-NLS-1$
-        return new WriteModuleSourceTool().execute(params);
+        // The whole-module replaces here hash a rewrite: the deprecated overwrite is on (#1430).
+        return new WriteModuleSourceTool(true).execute(params);
     }
 
     /**
@@ -473,6 +474,7 @@ public class WriteModuleSourceContentHashTest
             when(file.getProjectRelativePath()).thenReturn(relative);
             when(file.getParent()).thenAnswer(call -> folders.get(relative.removeLastSegments(1).toString()));
             when(file.exists()).thenAnswer(call -> bytes.get() != null);
+            when(file.isSynchronized(org.mockito.ArgumentMatchers.anyInt())).thenReturn(true);
             when(file.getContents()).thenAnswer(call -> new ByteArrayInputStream(bytes.get()));
             doAnswer(call -> {
                 bytes.set(((InputStream) call.getArgument(0)).readAllBytes());

@@ -85,9 +85,12 @@ Extension main sections accept only own commands; their order and base commands 
 | [`validate_query`](tools/validate_query.md) | Validate `queryText` OR the saved module `fqn` + `moduleType`, optionally restricted by case-insensitive `method`; `dcsMode` defaults to false. Text mode returns a verdict, module mode per-literal verdicts/mapped issues and skips; VALID/INVALID/PARTIAL describe validation, not query execution. |
 | [`write_module_source`](tools/write_module_source.md) | Edits BSL; reports markers; preserves string literals. |
 
-`write_module_source` writes `source` to the module `fqn` + `moduleType`; its default
-`mode=searchReplace` requires one `oldSource` match. Whole-file replace needs a lost-update guard or
-explicit overwrite for existing content; method modes require `methodName` and `expectedHash`.
+`write_module_source` edits the module `fqn` + `moduleType` in blocks; its default
+`mode=searchReplace` requires one `oldSource` match of at most 500 characters. Line modes
+(`replaceLines`, `insertLines`, `deleteLines`) and method modes require `expectedHash`; `edits` applies
+several block edits of one module in one write. A text or line edit stays inside one method or outside
+all of them. `create` writes only a missing or blank module; the deprecated whole-module `replace` is
+off unless the server enables it (`EDT_MCP_WHOLE_MODULE_OVERWRITE=on`).
 Syntax checking and forbidden-character normalization are enabled by default. Normalization affects
 supplied code/comments; string data is preserved and reported with retained-character lines. A write
 not finished within `waitSeconds=20` (0..45) returns a jobId to poll with `get_job_status`.

@@ -22,6 +22,7 @@ import re
 import time
 
 from harness import (
+    empty_module,
     module_address,
     module_file,
     call, assert_ok, assert_contains, assert_error, assert_no_diff, e2e_test, E2EAssertion, E2ESkip, PROJECT,
@@ -458,9 +459,10 @@ def _large_write(await_markers):
     source = _large_module_source()
     if len(source.splitlines()) < 2000 or b"E2eBulk00" in _raw(CALC):
         raise E2EAssertion("large-write fixture would not prove a new 2000-line write")
+    empty_module(module_address(CALC))
     started = time.monotonic()
-    r = call("write_module_source", {"projectName": PROJECT, **module_address(CALC), "mode": "replace",
-                                   "overwrite": True, "source": source, "awaitMarkers": await_markers,
+    r = call("write_module_source", {"projectName": PROJECT, **module_address(CALC), "mode": "create",
+                                   "source": source, "awaitMarkers": await_markers,
                                    "rejectOnNewMarkers": "none"})
     elapsed = time.monotonic() - started
     assert_ok(r, "large module write")
@@ -603,14 +605,15 @@ def test_reject_removes_a_new_module():
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_reject_works_for_a_method_targeted_mode_too():
-    """Every mode takes the same locked write: a replaceAll that adds a marker is undone like an append."""
+    """Every mode takes the same locked write: a searchReplace that adds a marker is undone like an append."""
     seeded = call("write_module_source", {"projectName": PROJECT, **module_address(MODULE), "mode": "append",
                                           "source": "\n// e2e-seed-1067\n", "awaitMarkers": False})
     assert_ok(seeded, "seed a comment")
     before_hash, _ = _read()
     before_raw = _raw()
+    # A statement outside every method: the edit keeps the declarations, so only the marker gate refuses it.
     r = _reject("searchReplace", "errors", oldSource="// e2e-seed-1067", skipSyntaxCheck=True,
-                source=PARSE_ERROR.strip("\n"))
+                source="E2eMarkersProbeXyz = (1 + ;")
     data = _error_json(r)
     if data.get("status") != "rejected" or data.get("rollback") != "done":
         raise E2EAssertion("expected a rejected searchReplace:\n%s" % json.dumps(data)[:800])

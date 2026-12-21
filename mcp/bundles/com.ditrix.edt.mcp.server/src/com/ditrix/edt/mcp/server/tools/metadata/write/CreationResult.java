@@ -72,7 +72,7 @@ public final class CreationResult
     {
         return kind == MdClassPackage.Literals.COMMON_MODULE
             ? ". Its module has no source file yet: create it with write_module_source fqn=CommonModule." + name //$NON-NLS-1$
-                + " mode=replace" : ""; //$NON-NLS-1$ //$NON-NLS-2$
+                + " mode=create" : ""; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** Names the properties a subsystem create set by modify_metadata's rules (issue #930); empty when none. */

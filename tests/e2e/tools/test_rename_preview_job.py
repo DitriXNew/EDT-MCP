@@ -185,8 +185,8 @@ def _seed_modules():
             settle_or_fail("write the disposable common module")
             path = module_file("CommonModules/%s/Module.bsl" % name, "CommonModule." + name, "Module")
             assert_ok(call("write_module_source", {
-                "projectName": PROJECT, **module_address(path), "mode": "replace",
-                "overwrite": True, "source": source,
+                "projectName": PROJECT, **module_address(path), "mode": "create",
+                "source": source,
             }), "seed disposable module source " + name)
             poll_disk_contains("src/" + path, "End", timeout=30,
                                ctx="the seeded module must be exported before preview")
@@ -394,8 +394,8 @@ def _seed_busy_modules():
             settle_or_fail("write the disposable common module")
             path = module_file("CommonModules/%s/Module.bsl" % name, "CommonModule." + name, "Module")
             assert_ok(call("write_module_source", {
-                "projectName": PROJECT, **module_address(path), "mode": "replace",
-                "overwrite": True, "source": source,
+                "projectName": PROJECT, **module_address(path), "mode": "create",
+                "source": source,
             }), "seed disposable module source " + name)
             poll_disk_contains("src/" + path, "End", timeout=60,
                                ctx="the seeded module must be exported before preview")

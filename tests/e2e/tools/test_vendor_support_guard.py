@@ -285,8 +285,8 @@ def test_vendor_module_write_refused_for_a_locked_owner():
               "source": "// e2e vendor\n"},
              ["CommonModule.Locked"], "append to a locked common module")
     err = _refused("write_module_source",
-                   {"fqn": "Catalog.Locked", "moduleType": "ObjectModule", "mode": "replace",
-                    "source": "// e2e vendor\n", "overwrite": True},
+                   {"fqn": "Catalog.Locked", "moduleType": "ObjectModule", "mode": "create",
+                    "source": "// e2e vendor\n"},
                    ["Catalog.Locked"], "replace a locked catalog's object module")
     assert_contains(err, "cannot be written", "the refusal names the operation")
     _assert_byte_identical(before, "refused module writes")
@@ -299,13 +299,13 @@ def test_vendor_module_write_through_another_projects_name_refused():
     The locked module is never written."""
     before = _start()
     target = os.path.join(SUPPORTED_DIR, "src", "CommonModules", "Locked", "Module.bsl")
-    r = call("write_module_source", {"projectName": PROJECT, "modulePath": target, "mode": "replace",
-                                     "source": "// e2e vendor\n", "overwrite": True})
+    r = call("write_module_source", {"projectName": PROJECT, "modulePath": target, "mode": "create",
+                                     "source": "// e2e vendor\n"})
     err = assert_error(r, "write another project's module by its file path")
     assert_error_quality(err, names=["modulePath"], suggests=["fqn", "moduleType"],
                          ctx="a retired path argument")
-    r = call("write_module_source", {"projectName": PROJECT, "fqn": "CommonModule.Locked", "mode": "replace",
-                                     "source": "// e2e vendor\n", "overwrite": True})
+    r = call("write_module_source", {"projectName": PROJECT, "fqn": "CommonModule.Locked", "mode": "create",
+                                     "source": "// e2e vendor\n"})
     err = assert_error(r, "write a locked module under another project's name")
     assert_error_quality(err, names=["CommonModule.Locked"], suggests=["get_metadata_objects"],
                          ctx="an object of another project")

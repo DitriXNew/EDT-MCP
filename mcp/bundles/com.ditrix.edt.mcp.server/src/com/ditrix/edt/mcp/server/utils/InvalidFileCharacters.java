@@ -102,6 +102,42 @@ public final class InvalidFileCharacters
     }
 
     /**
+     * Moves characters normalization removes from between a CR and an LF to before the CR, so the source splits
+     * into the lines it has once they are gone; they are still normalized and counted where they land.
+     *
+     * @param source the text as sent; {@code null} stays {@code null}
+     * @return the text with every such line break whole
+     */
+    public static String keepLineBreaksWhole(String source)
+    {
+        if (source == null || source.indexOf('\r') < 0)
+        {
+            return source;
+        }
+        StringBuilder out = new StringBuilder(source.length());
+        int i = 0;
+        while (i < source.length())
+        {
+            char c = source.charAt(i);
+            int j = i + 1;
+            while (c == '\r' && j < source.length() && REPLACEMENTS.get(source.charAt(j)) != null
+                && REPLACEMENTS.get(source.charAt(j)).charValue() == REMOVE)
+            {
+                j++;
+            }
+            if (c == '\r' && j > i + 1 && j < source.length() && source.charAt(j) == '\n')
+            {
+                out.append(source, i + 1, j).append('\r');
+                i = j;
+                continue;
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
+
+    /**
      * Whether the text carries any character the rule forbids.
      *
      * @param text the text to inspect (may be {@code null})

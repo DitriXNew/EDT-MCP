@@ -45,8 +45,10 @@ import org.eclipse.swt.widgets.Display;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
+import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
@@ -59,6 +61,8 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
+import com.ditrix.edt.mcp.server.settings.WholeModuleOverwrite;
+import com.ditrix.edt.mcp.server.utils.BslBlockEdits;
 import com.ditrix.edt.mcp.server.utils.BslDuplicateMethods;
 import com.ditrix.edt.mcp.server.utils.BslMethodTransfer;
 import com.ditrix.edt.mcp.server.utils.BslMethodInsertion;
@@ -93,6 +97,9 @@ import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
 import com.ditrix.edt.mcp.server.utils.WriteStartGate;
 import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * Tool to write BSL source code to 1C metadata object modules.
@@ -119,6 +126,26 @@ public class WriteModuleSourceTool implements IMcpTool
     private static final String MODE_DELETE_MODULE = "deleteModule"; //$NON-NLS-1$
     /** Replaces every whole-word occurrence of {@code oldSource} with {@code source} (#996). */
     private static final String MODE_REPLACE_ALL = "replaceAll"; //$NON-NLS-1$
+    /** Writes a module that does not exist yet or is blank (#1430). */
+    private static final String MODE_CREATE = "create"; //$NON-NLS-1$
+    /** Line modes (#1430): 1-based lines of the module as read, guarded by expectedHash. */
+    private static final String MODE_REPLACE_LINES = "replaceLines"; //$NON-NLS-1$
+    private static final String MODE_INSERT_LINES = "insertLines"; //$NON-NLS-1$
+    private static final String MODE_DELETE_LINES = "deleteLines"; //$NON-NLS-1$
+    /** The answer's mode of a call that carries {@code edits} (#1430); never a value of the mode parameter. */
+    private static final String MODE_EDITS = "edits"; //$NON-NLS-1$
+    /** The modes an {@code edits} item may name: every block edit of one module. */
+    private static final List<String> EDIT_MODES = List.of(MODE_SEARCH_REPLACE, MODE_REPLACE_LINES,
+        MODE_INSERT_LINES, MODE_DELETE_LINES, MODE_REPLACE_METHOD, MODE_INSERT_BEFORE, MODE_INSERT_AFTER,
+        MODE_DELETE_METHODS, MODE_APPEND);
+    private static final String START_LINE = "startLine"; //$NON-NLS-1$
+    private static final String END_LINE = "endLine"; //$NON-NLS-1$
+    private static final String AFTER_LINE = "afterLine"; //$NON-NLS-1$
+    private static final String EDITS = "edits"; //$NON-NLS-1$
+    private static final String SOURCE = "source"; //$NON-NLS-1$
+    private static final String OLD_SOURCE = "oldSource"; //$NON-NLS-1$
+    private static final String MODE = "mode"; //$NON-NLS-1$
+    private static final String METHOD_NAME_KEY = "methodName"; //$NON-NLS-1$
 
     private static final String PROJECT_NAME = "projectName"; //$NON-NLS-1$
     /** The open project holding the copy source; absent means {@code projectName} (#1400). */
@@ -169,6 +196,9 @@ public class WriteModuleSourceTool implements IMcpTool
     /** The registry the write jobs run in (#1341); only a test replaces it. */
     private final Supplier<BackgroundJobs> jobs;
 
+    /** Whether the deprecated whole-module overwrite ({@code mode=replace}) is offered (#1430). */
+    private final Supplier<Boolean> wholeModuleOverwrite;
+
     /** The tool over the live EDT. */
     public WriteModuleSourceTool()
     {
@@ -184,6 +214,17 @@ public class WriteModuleSourceTool implements IMcpTool
     WriteModuleSourceTool(ModuleMarkers.Environment markerEnvironment)
     {
         this(markerEnvironment, WriteModuleSourceTool::levelFromPreferences);
+    }
+
+    /**
+     * The tool over the live EDT with a given whole-module-overwrite switch (#1430); package-visible for tests.
+     *
+     * @param wholeModuleOverwrite whether the deprecated {@code mode=replace} is offered
+     */
+    WriteModuleSourceTool(boolean wholeModuleOverwrite)
+    {
+        this(ModuleMarkers.PLATFORM, WriteModuleSourceTool::levelFromPreferences,
+            DedicatedJobRegistry.MODULE_WRITES::shared, () -> wholeModuleOverwrite);
     }
 
     /**
@@ -206,9 +247,21 @@ public class WriteModuleSourceTool implements IMcpTool
     WriteModuleSourceTool(ModuleMarkers.Environment markerEnvironment, Supplier<RejectLevel> preferenceLevel,
         Supplier<BackgroundJobs> jobs)
     {
+        this(markerEnvironment, preferenceLevel, jobs, WholeModuleOverwrite::enabled);
+    }
+
+    /**
+     * The tool over a given whole-module-overwrite switch too; package-visible for tests.
+     *
+     * @param wholeModuleOverwrite whether the deprecated {@code mode=replace} is offered; read per call
+     */
+    WriteModuleSourceTool(ModuleMarkers.Environment markerEnvironment, Supplier<RejectLevel> preferenceLevel,
+        Supplier<BackgroundJobs> jobs, Supplier<Boolean> wholeModuleOverwrite)
+    {
         this.markerEnvironment = markerEnvironment;
         this.preferenceLevel = preferenceLevel;
         this.jobs = jobs;
+        this.wholeModuleOverwrite = wholeModuleOverwrite;
     }
 
     private static RejectLevel levelFromPreferences()
@@ -227,8 +280,9 @@ public class WriteModuleSourceTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT " //$NON-NLS-1$
-            + "markers and newMarkers. " //$NON-NLS-1$
+        return "Create or edit BSL source, or remove a blank object/manager module. Edit in blocks, not the whole " //$NON-NLS-1$
+            + "module: searchReplace, line or method modes, several in one call with edits; create writes only a " //$NON-NLS-1$
+            + "missing or blank module. Returns the module's EDT markers and newMarkers. " //$NON-NLS-1$
             + "Look for an existing method first: semantic_search when its index is ready, else search_in_code. " //$NON-NLS-1$
             + "Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. " //$NON-NLS-1$
             + "Parameters and examples: get_tool_guide('write_module_source')."; //$NON-NLS-1$
@@ -241,26 +295,50 @@ public class WriteModuleSourceTool implements IMcpTool
             .stringProperty(PROJECT_NAME,
                 "EDT project name (required)", true); //$NON-NLS-1$
         ModuleAddressSchema.addCopySource(ModuleAddressSchema.addModule(schema, true));
-        return schema
-            .stringProperty("source", //$NON-NLS-1$
-                "BSL source to write: full file for replace, new fragment for " + //$NON-NLS-1$
-                "searchReplace, text to add for append, or exactly one complete method for " + //$NON-NLS-1$
-                "a method-targeted mode. Required unless fromFqn, deleteMethods, or deleteModule.") //$NON-NLS-1$
+        boolean overwrite = wholeModuleOverwrite.get();
+        List<String> modes = new ArrayList<>(List.of(MODE_SEARCH_REPLACE, MODE_REPLACE_LINES, MODE_INSERT_LINES,
+            MODE_DELETE_LINES, MODE_REPLACE_METHOD, MODE_INSERT_BEFORE, MODE_INSERT_AFTER, MODE_DELETE_METHODS,
+            MODE_APPEND, MODE_CREATE, MODE_REPLACE_ALL, MODE_DELETE_MODULE));
+        if (overwrite)
+        {
+            modes.add(MODE_REPLACE);
+        }
+        schema
+            .stringProperty(SOURCE,
+                "BSL source to write: the new text for searchReplace and the line modes, text to add for append, " //$NON-NLS-1$
+                + "exactly one complete method for a method mode, the module for create" //$NON-NLS-1$
+                + (overwrite ? " or replace" : "") //$NON-NLS-1$ //$NON-NLS-2$
+                + ". Required unless fromFqn, deleteMethods, deleteLines, deleteModule or edits.") //$NON-NLS-1$
             .stringProperty(FROM_PROJECT_NAME,
                 "Another open project to read fromFqn from instead of projectName.") //$NON-NLS-1$
             .stringArrayProperty(METHOD_NAMES,
-                "Methods to copy (with fromFqn: modes append (default), insertBefore, insertAfter, replace of a new " //$NON-NLS-1$
-                + "module) or delete (mode=deleteMethods), up to " //$NON-NLS-1$
+                "Methods to copy (with fromFqn: modes append (default), insertBefore, insertAfter, create of a " //$NON-NLS-1$
+                + "missing or blank module) or delete (mode=deleteMethods), up to " //$NON-NLS-1$
                 + BslMethodTransfer.MAX_METHOD_NAMES + ".") //$NON-NLS-1$
-            .stringProperty("oldSource", //$NON-NLS-1$
-                "Fragment to find and replace; required for searchReplace (must match exactly once) and " //$NON-NLS-1$
+            .stringProperty(OLD_SOURCE,
+                "Fragment to find and replace; required for searchReplace (must match exactly once, at most " //$NON-NLS-1$
+                + BslBlockEdits.MAX_OLD_SOURCE_LENGTH + " characters: change a larger block with replaceLines) and " //$NON-NLS-1$
                 + "replaceAll (every whole-word occurrence).") //$NON-NLS-1$
-            .enumProperty("mode", //$NON-NLS-1$
-                "Write mode (default searchReplace).", //$NON-NLS-1$
-                MODE_SEARCH_REPLACE, MODE_REPLACE, MODE_APPEND,
-                MODE_REPLACE_METHOD, MODE_INSERT_BEFORE, MODE_INSERT_AFTER, MODE_DELETE_METHODS, MODE_REPLACE_ALL, MODE_DELETE_MODULE)
-            .stringProperty("methodName", //$NON-NLS-1$
+            .enumProperty(MODE,
+                "Write mode (default searchReplace). replaceLines/deleteLines take startLine..endLine, insertLines " //$NON-NLS-1$
+                + "takes afterLine (0 = top): 1-based lines of the module as read. A text or line edit stays inside " //$NON-NLS-1$
+                + "one method or outside all; add, remove or replace whole methods with the method modes. create " //$NON-NLS-1$
+                + "writes a missing or blank module." //$NON-NLS-1$
+                + (overwrite ? " replace (deprecated) rewrites a whole module." : ""), //$NON-NLS-1$ //$NON-NLS-2$
+                modes.toArray(new String[0]))
+            .stringProperty(METHOD_NAME_KEY,
                 "Existing anchor method; required for replaceMethod, insertBefore, and insertAfter.") //$NON-NLS-1$
+            .integerProperty(START_LINE,
+                "First line (1-based) for replaceLines and deleteLines.", 1, Integer.MAX_VALUE) //$NON-NLS-1$
+            .integerProperty(END_LINE,
+                "Last line (1-based, inclusive) for replaceLines and deleteLines.", 1, Integer.MAX_VALUE) //$NON-NLS-1$
+            .integerProperty(AFTER_LINE,
+                "insertLines: the line the source goes after, 0 for the top.", 0, Integer.MAX_VALUE) //$NON-NLS-1$
+            .objectArrayProperty(EDITS,
+                "Several block edits of this module in one call, 1.." + BslBlockEdits.MAX_EDITS //$NON-NLS-1$
+                + ": each {mode, ...its own arguments}; every position refers to the module as read, all or " //$NON-NLS-1$
+                + "nothing, with expectedHash. Without a top-level mode or edit arguments."); //$NON-NLS-1$
+        schema
             .booleanProperty("skipSyntaxCheck", //$NON-NLS-1$
                 "Skip blocking block-balance and duplicate-method-name checks (default false).") //$NON-NLS-1$
             .enumProperty(SYNTAX_ERRORS,
@@ -271,14 +349,20 @@ public class WriteModuleSourceTool implements IMcpTool
             .booleanProperty("normalizeInvalidCharacters", //$NON-NLS-1$
                 "Replace forbidden dashes/minus with '-', no-break space with space and drop soft hyphen " //$NON-NLS-1$
                 + "in supplied code/comments (default true). String literals are never changed; retained " //$NON-NLS-1$
-                + "characters are reported in keptInvalidCharacters. false writes source as sent.") //$NON-NLS-1$
-            .stringProperty("expectedSource", //$NON-NLS-1$
-                "Lost-update guard for mode=replace: the module content you last read; mismatch rejects.") //$NON-NLS-1$
-            .booleanProperty("overwrite", //$NON-NLS-1$
-                "Force mode=replace over an existing module without an expectedSource check (default false).") //$NON-NLS-1$
+                + "characters are reported in keptInvalidCharacters. false writes source as sent."); //$NON-NLS-1$
+        if (overwrite)
+        {
+            schema
+                .stringProperty("expectedSource", //$NON-NLS-1$
+                    "Lost-update guard for mode=replace: the module content you last read; mismatch rejects.") //$NON-NLS-1$
+                .booleanProperty("overwrite", //$NON-NLS-1$
+                    "Force mode=replace over an existing module without an expectedSource check (default false)."); //$NON-NLS-1$
+        }
+        String built = schema
             .stringProperty("expectedHash", //$NON-NLS-1$
                 "Lost-update guard: the hash from the read that produced your edit; a module changed since " //$NON-NLS-1$
-                + "is refused. Required for replaceMethod, insertBefore, insertAfter, deleteMethods, deleteModule.") //$NON-NLS-1$
+                + "is refused. Required for edits, the line modes, replaceMethod, insertBefore, insertAfter, " //$NON-NLS-1$
+                + "deleteMethods, deleteModule.") //$NON-NLS-1$
             .booleanProperty(AWAIT_MARKERS,
                 "Wait for EDT's validation and return the module's markers (default true); false returns at once.") //$NON-NLS-1$
             .enumProperty(REJECT_ON_NEW_MARKERS,
@@ -290,6 +374,29 @@ public class WriteModuleSourceTool implements IMcpTool
                 "Per-call wait before a jobId is returned, default " + WriteReadinessWait.DEFAULT_WAIT_SECONDS //$NON-NLS-1$
                     + ", 0 to " + WriteReadinessWait.MAX_WAIT_SECONDS + ".", 0, WriteReadinessWait.MAX_WAIT_SECONDS) //$NON-NLS-1$ //$NON-NLS-2$
             .build();
+        return withEditItems(built);
+    }
+
+    /** The {@code edits} items: one block edit each, with only the arguments its mode reads. */
+    private static String withEditItems(String schema)
+    {
+        JsonObject object = JsonParser.parseString(schema).getAsJsonObject();
+        JsonObject edits = object.getAsJsonObject("properties").getAsJsonObject(EDITS); //$NON-NLS-1$
+        edits.addProperty("minItems", 1); //$NON-NLS-1$
+        edits.addProperty("maxItems", BslBlockEdits.MAX_EDITS); //$NON-NLS-1$
+        JsonObject item = JsonParser.parseString(JsonSchemaBuilder.object()
+            .enumProperty(MODE, "The block edit", true, EDIT_MODES.toArray(new String[0])) //$NON-NLS-1$
+            .stringProperty(SOURCE, "As the top-level source") //$NON-NLS-1$
+            .stringProperty(OLD_SOURCE, "searchReplace: the fragment") //$NON-NLS-1$
+            .stringProperty(METHOD_NAME_KEY, "replaceMethod, insertBefore, insertAfter: the anchor") //$NON-NLS-1$
+            .stringArrayProperty(METHOD_NAMES, "deleteMethods: the methods") //$NON-NLS-1$
+            .integerProperty(START_LINE, "replaceLines, deleteLines: first line", 1, Integer.MAX_VALUE) //$NON-NLS-1$
+            .integerProperty(END_LINE, "replaceLines, deleteLines: last line", 1, Integer.MAX_VALUE) //$NON-NLS-1$
+            .integerProperty(AFTER_LINE, "insertLines: the line it goes after, 0 = top", 0, Integer.MAX_VALUE) //$NON-NLS-1$
+            .build()).getAsJsonObject();
+        item.addProperty("additionalProperties", false); //$NON-NLS-1$
+        edits.add("items", item); //$NON-NLS-1$
+        return GsonProvider.toJson(object);
     }
 
     @Override
@@ -465,6 +572,7 @@ public class WriteModuleSourceTool implements IMcpTool
         WriteStartGate gate)
     {
         req.startGate = gate;
+        req.overwriteEnabled = wholeModuleOverwrite.get();
         // 2. Validate required parameters
         String argError = validateWriteArguments(params, req);
         if (argError != null)
@@ -509,7 +617,7 @@ public class WriteModuleSourceTool implements IMcpTool
         AtomicReference<String> writtenHash = new AtomicReference<>();
         try
         {
-            // 5. Resolve the module address; a missing file is created by mode=replace only.
+            // 5. Resolve the module address; a missing file is created by mode=create (or replace) only.
             ModuleAddressArguments.Outcome target =
                 ModuleAddressArguments.read(params, ctx, ModuleAddressArguments.Need.FILE_MAY_BE_MISSING);
             if (!target.ok())
@@ -529,8 +637,8 @@ public class WriteModuleSourceTool implements IMcpTool
                 return orphan;
             }
 
-            // For non-replace modes, file must exist
-            if (!fileExists && !MODE_REPLACE.equals(req.mode))
+            // Only create (and the deprecated replace) writes a module that does not exist yet.
+            if (!fileExists && !req.isWhole())
             {
                 return ToolResult.error(ModuleAddressArguments.missingFileMessage(req.address)).toJson();
             }
@@ -644,11 +752,10 @@ public class WriteModuleSourceTool implements IMcpTool
     private static String prepareCopy(Map<String, String> params, WriteRequest req, IProject project, IFile target,
         boolean targetExists) throws Exception
     {
-        if (MODE_REPLACE.equals(req.mode) && targetExists)
+        // A copy never overwrites: create (or replace) only writes a module that is missing or blank (#1430).
+        if (req.isWhole() && targetExists && !BslModuleText.readFileText(target).isBlank())
         {
-            return ToolResult.error("fromFqn with mode=replace creates a new module, but '" //$NON-NLS-1$
-                + req.address.describe() + "' already exists. Nothing was written. Copy into it with mode=append, " //$NON-NLS-1$
-                + "insertBefore or insertAfter.").toJson(); //$NON-NLS-1$
+            return copyOverCodeRefusal(req);
         }
         IProject sourceProject = copySourceProject(req.fromProjectName, project);
         ModuleAddressArguments.Outcome from =
@@ -660,6 +767,14 @@ public class WriteModuleSourceTool implements IMcpTool
         BslModuleAddress source = from.module().address();
         return readCopySource(req, target, source, from.module().file(),
             interceptionVeto(sourceProject, project, source, req.address));
+    }
+
+    /** A copy with create or replace into a module that holds code: refused, naming the inserting modes. */
+    private static String copyOverCodeRefusal(WriteRequest req)
+    {
+        return ToolResult.error("fromFqn with mode=" + req.mode + " creates a new module, but '" //$NON-NLS-1$ //$NON-NLS-2$
+            + req.address.describe() + "' already exists. Nothing was written. Copy into it with mode=append, " //$NON-NLS-1$
+            + "insertBefore or insertAfter.").toJson(); //$NON-NLS-1$
     }
 
     /**
@@ -801,6 +916,18 @@ public class WriteModuleSourceTool implements IMcpTool
         final List<String> methodNames;
         /** The copy (fromFqn) of a validated request: the methods' lines, declared names and source token. */
         Copy copy;
+        /** The line arguments of a line mode, {@code null} when not sent (#1430). */
+        final Integer startLine;
+        final Integer endLine;
+        final Integer afterLine;
+        /** Why a line argument or {@code edits} cannot be read, or {@code null}. */
+        final String argumentError;
+        /** The {@code edits} of the call, or {@code null} when it sent none (#1430). */
+        final List<BlockEdit> edits;
+        /** Whether the deprecated whole-module overwrite is on for this call; set by {@link #executeObserved}. */
+        boolean overwriteEnabled;
+        /** Whether the call sent a mode at all. */
+        final boolean modeSent;
 
         private WriteRequest(Map<String, String> params)
         {
@@ -816,9 +943,18 @@ public class WriteModuleSourceTool implements IMcpTool
             this.source = JsonUtils.extractStringArgument(params, "source"); //$NON-NLS-1$
             this.oldSource = JsonUtils.extractStringArgument(params, "oldSource"); //$NON-NLS-1$
             String rawMode = JsonUtils.extractStringArgument(params, "mode"); //$NON-NLS-1$
+            String rawEdits = JsonUtils.extractStringArgument(params, "edits"); //$NON-NLS-1$
             // A copy appends by default: its methods are not a fragment to search for.
             String defaultMode = this.copyRequested ? MODE_APPEND : MODE_SEARCH_REPLACE;
-            this.mode = (rawMode == null || rawMode.isEmpty()) ? defaultMode : rawMode;
+            this.mode = rawEdits != null ? MODE_EDITS
+                : (rawMode == null || rawMode.isEmpty()) ? defaultMode : rawMode;
+            this.modeSent = rawMode != null;
+            List<String> errors = new ArrayList<>();
+            this.startLine = lineArgument(JsonUtils.extractStringArgument(params, "startLine"), START_LINE, errors); //$NON-NLS-1$
+            this.endLine = lineArgument(JsonUtils.extractStringArgument(params, "endLine"), END_LINE, errors); //$NON-NLS-1$
+            this.afterLine = lineArgument(JsonUtils.extractStringArgument(params, "afterLine"), AFTER_LINE, errors); //$NON-NLS-1$
+            this.edits = rawEdits == null ? null : BlockEdit.parseAll(rawEdits, errors);
+            this.argumentError = errors.isEmpty() ? null : errors.get(0);
             this.methodName = JsonUtils.extractStringArgument(params, "methodName"); //$NON-NLS-1$
             this.skipSyntaxCheck = JsonUtils.extractBooleanArgument(params, "skipSyntaxCheck", false); //$NON-NLS-1$
             this.syntaxErrors = JsonUtils.extractStringArgument(params, SYNTAX_ERRORS);
@@ -874,6 +1010,215 @@ public class WriteModuleSourceTool implements IMcpTool
         boolean isReplaceAll()
         {
             return MODE_REPLACE_ALL.equals(mode);
+        }
+
+        boolean isEdits()
+        {
+            return MODE_EDITS.equals(mode);
+        }
+
+        /** Whether the module is written whole: create, or the deprecated replace. */
+        boolean isWhole()
+        {
+            return MODE_CREATE.equals(mode) || MODE_REPLACE.equals(mode);
+        }
+
+        /** The block edits of the call: its {@code edits}, or its single block edit; empty for any other mode. */
+        List<BlockEdit> blockEdits()
+        {
+            if (edits != null)
+            {
+                return edits;
+            }
+            if (!EDIT_MODES.contains(mode))
+            {
+                return List.of();
+            }
+            return List.of(new BlockEdit(-1, mode, source, oldSource, methodName, methodNames, startLine, endLine,
+                afterLine));
+        }
+
+        private static Integer lineArgument(String raw, String name, List<String> errors)
+        {
+            if (raw == null)
+            {
+                return null;
+            }
+            Integer value = JsonNumbers.parseIntegralInt(raw);
+            if (value == null)
+            {
+                errors.add(name + " must be a whole number, got '" + raw + "'. Nothing was written."); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            return value;
+        }
+    }
+
+    /**
+     * One block edit (#1430): a single-edit call's own arguments, or one item of {@code edits}. Positions refer to
+     * the module as read.
+     */
+    static final class BlockEdit
+    {
+        private static final List<String> KEYS = List.of(MODE, SOURCE, OLD_SOURCE, METHOD_NAME_KEY, METHOD_NAMES,
+            START_LINE, END_LINE, AFTER_LINE);
+
+        /** The item's index in {@code edits}, or -1 for a single-edit call. */
+        final int index;
+        final String mode;
+        /** The new text, CRLF already turned into LF by {@link #normalized}. */
+        String source;
+        final String oldSource;
+        final String methodName;
+        final List<String> methodNames;
+        final Integer startLine;
+        final Integer endLine;
+        final Integer afterLine;
+
+        BlockEdit(int index, String mode, String source, String oldSource, String methodName, // NOSONAR one edit's arguments
+            List<String> methodNames, Integer startLine, Integer endLine, Integer afterLine)
+        {
+            this.index = index;
+            this.mode = mode;
+            this.source = source;
+            this.oldSource = oldSource;
+            this.methodName = methodName;
+            this.methodNames = methodNames;
+            this.startLine = startLine;
+            this.endLine = endLine;
+            this.afterLine = afterLine;
+        }
+
+        /** How a message names this edit. */
+        String label()
+        {
+            return index < 0 ? "mode=" + mode : "edits[" + index + "] (" + mode + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+
+        /** The index a splice carries: 0 for a single-edit call. */
+        int spliceIndex()
+        {
+            return Math.max(index, 0);
+        }
+
+        boolean isLineMode()
+        {
+            return MODE_REPLACE_LINES.equals(mode) || MODE_INSERT_LINES.equals(mode) || MODE_DELETE_LINES.equals(mode);
+        }
+
+        /** Whether the boundary rule judges this edit: a text or line edit. */
+        boolean isTextEdit()
+        {
+            return MODE_SEARCH_REPLACE.equals(mode) || isLineMode();
+        }
+
+        static List<BlockEdit> parseAll(String raw, List<String> errors)
+        {
+            JsonElement parsed;
+            try
+            {
+                parsed = JsonParser.parseString(raw);
+            }
+            catch (RuntimeException e)
+            {
+                errors.add("edits must be a JSON array of objects. Nothing was written."); //$NON-NLS-1$
+                return List.of();
+            }
+            if (!parsed.isJsonArray())
+            {
+                errors.add("edits must be a JSON array of objects. Nothing was written."); //$NON-NLS-1$
+                return List.of();
+            }
+            List<BlockEdit> edits = new ArrayList<>();
+            int index = 0;
+            for (JsonElement element : parsed.getAsJsonArray())
+            {
+                BlockEdit edit = element.isJsonObject() ? parse(index, element.getAsJsonObject(), errors) : null;
+                if (edit == null)
+                {
+                    if (!element.isJsonObject())
+                    {
+                        errors.add("edits[" + index + "] must be an object {mode, ...}. Nothing was written."); //$NON-NLS-1$ //$NON-NLS-2$
+                    }
+                    return List.of();
+                }
+                edits.add(edit);
+                index++;
+            }
+            return edits;
+        }
+
+        private static BlockEdit parse(int index, JsonObject item, List<String> errors)
+        {
+            String where = "edits[" + index + "]"; //$NON-NLS-1$ //$NON-NLS-2$
+            for (String key : item.keySet())
+            {
+                if (!KEYS.contains(key))
+                {
+                    errors.add(where + " has unknown key '" + key + "'. An item takes " + String.join(", ", KEYS) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                        + ". Nothing was written."); //$NON-NLS-1$
+                    return null;
+                }
+            }
+            try
+            {
+                List<String> names = null;
+                if (item.has(METHOD_NAMES))
+                {
+                    names = new ArrayList<>();
+                    for (JsonElement name : item.getAsJsonArray(METHOD_NAMES))
+                    {
+                        names.add(name.isJsonNull() ? "" : name.getAsString().trim()); //$NON-NLS-1$
+                    }
+                }
+                return new BlockEdit(index, text(item, MODE), text(item, SOURCE), text(item, OLD_SOURCE),
+                    text(item, METHOD_NAME_KEY), names, number(item, START_LINE), number(item, END_LINE),
+                    number(item, AFTER_LINE));
+            }
+            catch (RuntimeException e)
+            {
+                errors.add(where + " has a value of the wrong type: strings for mode, source, oldSource and " //$NON-NLS-1$
+                    + "methodName, an array of strings for methodNames, whole numbers for the lines. " //$NON-NLS-1$
+                    + "Nothing was written."); //$NON-NLS-1$
+                return null;
+            }
+        }
+
+        private static String text(JsonObject item, String key)
+        {
+            JsonElement value = item.get(key);
+            if (value == null || value.isJsonNull())
+            {
+                return null;
+            }
+            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())
+            {
+                throw new IllegalArgumentException(key);
+            }
+            return value.getAsString();
+        }
+
+        private static Integer number(JsonObject item, String key)
+        {
+            JsonElement value = item.get(key);
+            if (value == null || value.isJsonNull())
+            {
+                return null;
+            }
+            Integer number = value.isJsonPrimitive() ? JsonNumbers.parseIntegralInt(value.getAsString()) : null;
+            if (number == null)
+            {
+                throw new IllegalArgumentException(key);
+            }
+            return number;
+        }
+
+        /** This edit with CRLF in its text turned into LF, as the single-edit flow does. */
+        void normalized()
+        {
+            if (source != null)
+            {
+                source = source.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
         }
     }
 
@@ -934,6 +1279,10 @@ public class WriteModuleSourceTool implements IMcpTool
             req.source = ""; //$NON-NLS-1$
         }
         req.source = req.source.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (req.edits != null)
+        {
+            req.edits.forEach(BlockEdit::normalized);
+        }
 
         // Character normalization is part of planning: fragment context depends on the module revision.
         // Read the module, check the guards and compute the new lines. For a guarded write this is done once
@@ -1022,7 +1371,9 @@ public class WriteModuleSourceTool implements IMcpTool
                         req.skipSyntaxCheck, newLines, fileExists, totalOriginal),
                         new TextReport(contentHash, plan.characters == null ? null : plan.characters.summary(),
                             plan.characters, syntax),
-                        moduleState, methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll),
+                        moduleState,
+                        withBlock(methodFacts(req, deletedMethods, stillCalled, duplicateWarning, replaceAll),
+                            plan.editReport, plan.structureWarning),
                         markerReport,
                         setting.level == RejectLevel.NONE ? null : new Guard(setting, decision, req.modulePath));
                 }
@@ -1222,8 +1573,9 @@ public class WriteModuleSourceTool implements IMcpTool
      * stale module (nothing was written), anything else as the failure it is;</li>
      * <li>the rollback snapshot, holding the digest of the exact bytes written.</li>
      * </ol>
-     * Unguarded, the file is created with force and nothing is collected or removed, as ever. Either way every step
-     * runs inside ONE workspace operation holding {@link #creationRule}, whose wait the gate bounds (#1341).
+     * Unguarded, nothing is collected or removed. Either way a creation never overwrites (#1430): a file the
+     * workspace does not know yet is refreshed and refused, and the file is created without force. Every step runs
+     * inside ONE workspace operation holding {@link #creationRule}, whose wait the gate bounds (#1341).
      *
      * @param plan the plan of the write, computed for a module that does not exist
      * @param guarded whether the call asks for a marker check
@@ -1239,18 +1591,15 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
-     * The rule of the creation of a new module: the create rule of the file and of every folder it lacks, plus,
-     * guarded, the file's refresh rule and the folders' delete rules (an out-of-sync file is refreshed, and the
-     * folders of a creation that failed are removed). Package-visible for tests.
+     * The rule of the creation of a new module: the create and the refresh rule of the file (an out-of-sync file is
+     * refreshed), the create rule of every folder it lacks, plus, guarded, the folders' delete rules (the folders
+     * of a creation that failed are removed). Package-visible for tests.
      */
     static ISchedulingRule creationRule(IResourceRuleFactory rules, IFile file, boolean guarded)
     {
         List<ISchedulingRule> parts = new ArrayList<>();
         parts.add(rules.createRule(file));
-        if (guarded)
-        {
-            parts.add(rules.refreshRule(file));
-        }
+        parts.add(rules.refreshRule(file));
         for (IContainer folder = file.getParent(); folder instanceof IFolder && !folder.exists();
             folder = folder.getParent())
         {
@@ -1268,7 +1617,8 @@ public class WriteModuleSourceTool implements IMcpTool
     private static Landed createUnderRule(IFile file, WritePlan plan, boolean guarded, List<IFolder> createdFolders,
         WriteStartGate gate, WriteProgress progress) throws Exception
     {
-        if (guarded && !file.isSynchronized(IResource.DEPTH_ZERO))
+        // A module saved since the plan - on disk only, or already known - is never overwritten by a creation.
+        if (file.exists() || !file.isSynchronized(IResource.DEPTH_ZERO))
         {
             file.refreshLocal(IResource.DEPTH_ZERO, null);
             return Landed.refused(staleModuleError());
@@ -1286,12 +1636,11 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         catch (Exception e)
         {
-            if (!guarded)
+            if (guarded)
             {
-                throw e;
+                // The file was not created: the folders this call made for it must not stay behind.
+                removeEmptyFolders(createdFolders);
             }
-            // The file was not created: the folders this call made for it must not stay behind.
-            removeEmptyFolders(createdFolders);
             if (isStaleModuleRefusal(e))
             {
                 return Landed.refused(staleModuleError());
@@ -1720,6 +2069,9 @@ public class WriteModuleSourceTool implements IMcpTool
         private InvalidFileCharacters.Result characters;
         /** Planning text; the syntax baseline is refreshed at the final pre-write point. */
         private String originalText;
+        /** Block edits (#1430): the skipped boundary check's warning, and the per-edit report of edits. */
+        private String structureWarning;
+        private List<String> editReport;
         private BslSyntaxDiagnostics.Check syntaxCheck;
 
         WritePlan(String error, List<String> newLines, boolean hasBom, String lineDelimiter, int totalOriginal,
@@ -1810,7 +2162,10 @@ public class WriteModuleSourceTool implements IMcpTool
 
         // A replaceAll edits the text this plan read, so its guard vouches for that very text; every other mode reads
         // the module again for the guard, as before (local review of #999).
-        String hashError = checkExpectedHashGuard(req, file, fileExists, req.isReplaceAll() ? currentText : null);
+        // So do block edits (#1430): their line numbers and anchors mean the very text this plan read.
+        String hashError = checkExpectedHashGuard(req, file, fileExists,
+            req.isReplaceAll() || req.isEdits() || MODE_REPLACE_LINES.equals(req.mode)
+                || MODE_INSERT_LINES.equals(req.mode) || MODE_DELETE_LINES.equals(req.mode) ? currentText : null);
         if (hashError != null)
         {
             return WritePlan.refused(hashError);
@@ -1861,6 +2216,8 @@ public class WriteModuleSourceTool implements IMcpTool
             .withReadHash(currentText == null ? null : ContentHash.of(currentText));
         plan.characters = computed.characters;
         plan.originalText = currentText;
+        plan.structureWarning = computed.structureWarning;
+        plan.editReport = computed.editReport;
         return plan;
     }
 
@@ -1959,7 +2316,7 @@ public class WriteModuleSourceTool implements IMcpTool
             facts = MethodFacts.copied(req.copy.methods, req.copy.from, req.copy.fromContentHash)
                 .from(req.copy.fromProjectName);
         }
-        else if (req.isDelete())
+        else if (deletedMethods != null)
         {
             facts = MethodFacts.deleted(deletedMethods, stillCalled);
         }
@@ -1972,6 +2329,19 @@ public class WriteModuleSourceTool implements IMcpTool
             return facts;
         }
         return (facts == null ? MethodFacts.none() : facts).withDuplicateWarning(duplicateWarning);
+    }
+
+    /** The facts plus what block edits report (#1430): the edits list and a skipped boundary check. */
+    static MethodFacts withBlock(MethodFacts facts, List<String> edits, String structureWarning)
+    {
+        if (edits == null && structureWarning == null)
+        {
+            return facts;
+        }
+        MethodFacts block = facts == null ? MethodFacts.none() : facts;
+        block.edits = edits;
+        block.structureWarning = structureWarning;
+        return block;
     }
 
     /**
@@ -1993,6 +2363,10 @@ public class WriteModuleSourceTool implements IMcpTool
         final BslWholeWordReplace.Result replaceAll;
         /** A copy's source project when it is not the target's (#1400), or {@code null}. */
         String fromProjectName;
+        /** edits (#1430): one line per edit, or {@code null}. */
+        List<String> edits;
+        /** A block edit whose boundary check was skipped (#1430), or {@code null}. */
+        String structureWarning;
 
         private MethodFacts(List<String> copiedMethods, ModuleAddressAnswer from, String fromContentHash,
             List<String> deletedMethods, List<String> stillCalled, String duplicateWarning,
@@ -2033,8 +2407,11 @@ public class WriteModuleSourceTool implements IMcpTool
         /** These facts plus the repeated-method-name warning of the write (#987). */
         MethodFacts withDuplicateWarning(String warning)
         {
-            return new MethodFacts(copiedMethods, from, fromContentHash, deletedMethods, stillCalled,
+            MethodFacts copy = new MethodFacts(copiedMethods, from, fromContentHash, deletedMethods, stillCalled,
                 warning, replaceAll).from(fromProjectName);
+            copy.edits = edits;
+            copy.structureWarning = structureWarning;
+            return copy;
         }
 
         /** These facts with the copy's source project, {@code null} for the target's own (#1400). */
@@ -2213,16 +2590,25 @@ public class WriteModuleSourceTool implements IMcpTool
             return ToolResult.error("fromProjectName names the project fromFqn is read from; pass it with " //$NON-NLS-1$
                 + "fromFqn and methodNames, or drop it. Nothing was written.").toJson(); //$NON-NLS-1$
         }
+        if (req.argumentError != null)
+        {
+            return ToolResult.error(req.argumentError).toJson();
+        }
         if (req.isDeleteModule())
         {
             return validateDeleteModuleArguments(req);
+        }
+        if (req.isEdits())
+        {
+            String editsError = validateEditsArguments(req);
+            return editsError == null ? null : ToolResult.error(editsError).toJson();
         }
         String methodsError = validateMethodsArguments(req);
         if (methodsError != null)
         {
             return ToolResult.error(methodsError).toJson();
         }
-        if (req.source == null && !req.isCopy() && !req.isDelete())
+        if (req.source == null && !req.isCopy() && !req.isDelete() && !MODE_DELETE_LINES.equals(req.mode))
         {
             return ToolResult.error("source is required (or fromFqn + methodNames to copy methods, " //$NON-NLS-1$
                 + "or mode=deleteMethods + methodNames to delete them)").toJson(); //$NON-NLS-1$
@@ -2233,13 +2619,16 @@ public class WriteModuleSourceTool implements IMcpTool
         }
 
         // Validate mode
-        if (!MODE_REPLACE.equals(req.mode) && !MODE_APPEND.equals(req.mode)
-            && !MODE_SEARCH_REPLACE.equals(req.mode) && !isMethodTargetedMode(req.mode) && !req.isDelete()
-            && !req.isReplaceAll())
+        if (!EDIT_MODES.contains(req.mode) && !req.isWhole() && !req.isReplaceAll())
         {
             return ToolResult.error("invalid mode '" + req.mode + "'. " + //$NON-NLS-1$ //$NON-NLS-2$
-                "Allowed: searchReplace, replace, append, replaceMethod, insertBefore, " + //$NON-NLS-1$
-                "insertAfter, deleteMethods, replaceAll, deleteModule").toJson(); //$NON-NLS-1$
+                "Allowed: " + String.join(", ", EDIT_MODES) + ", create, replaceAll, deleteModule" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + (req.overwriteEnabled ? ", replace" : "")).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        String lineError = validateLineArguments(req);
+        if (lineError != null)
+        {
+            return ToolResult.error(lineError).toJson();
         }
         if (req.isDelete() && (req.expectedHash == null || req.expectedHash.trim().isEmpty()))
         {
@@ -2253,6 +2642,14 @@ public class WriteModuleSourceTool implements IMcpTool
             && (req.oldSource == null || req.oldSource.isEmpty()))
         {
             return ToolResult.error("oldSource is required for searchReplace mode").toJson(); //$NON-NLS-1$
+        }
+        if (MODE_SEARCH_REPLACE.equals(req.mode))
+        {
+            String tooLong = oldSourceTooLong(req.oldSource, "mode=searchReplace"); //$NON-NLS-1$
+            if (tooLong != null)
+            {
+                return ToolResult.error(tooLong).toJson();
+            }
         }
         if (req.isReplaceAll())
         {
@@ -2278,6 +2675,233 @@ public class WriteModuleSourceTool implements IMcpTool
         return null;
     }
 
+    /** The refusal of a searchReplace whose oldSource is over the cap, naming the line mode instead. */
+    static String oldSourceTooLong(String oldSource, String label)
+    {
+        int length = oldSource == null ? 0 : oldSource.replace("\r\n", "\n").length(); //$NON-NLS-1$ //$NON-NLS-2$
+        if (length <= BslBlockEdits.MAX_OLD_SOURCE_LENGTH)
+        {
+            return null;
+        }
+        return label + ": oldSource has " + length + " characters, more than the " //$NON-NLS-1$ //$NON-NLS-2$
+            + BslBlockEdits.MAX_OLD_SOURCE_LENGTH + " allowed. Nothing was written. Change a larger block with " //$NON-NLS-1$
+            + "mode=replaceLines (startLine, endLine and expectedHash from read_module_source), a whole method " //$NON-NLS-1$
+            + "with mode=replaceMethod."; //$NON-NLS-1$
+    }
+
+    /** The single-edit call's line arguments: only for a line mode, which takes all of its own. */
+    private static String validateLineArguments(WriteRequest req)
+    {
+        BlockEdit edit = new BlockEdit(-1, req.mode, req.source, null, null, null, req.startLine, req.endLine,
+            req.afterLine);
+        if (!edit.isLineMode())
+        {
+            return req.startLine != null || req.endLine != null || req.afterLine != null
+                ? "startLine, endLine and afterLine apply only to replaceLines, insertLines and deleteLines; mode=" //$NON-NLS-1$
+                    + req.mode + " does not read them. Nothing was written." //$NON-NLS-1$
+                : null;
+        }
+        if (req.isCopy())
+        {
+            return "fromFqn does not combine with mode=" + req.mode + ". Nothing was written."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (req.methodName != null || req.oldSource != null)
+        {
+            return "mode=" + req.mode + " takes line numbers, not methodName or oldSource. Nothing was written."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (MODE_DELETE_LINES.equals(req.mode) && req.source != null)
+        {
+            return "mode=deleteLines takes no source: it deletes startLine..endLine. To put text in their place use " //$NON-NLS-1$
+                + "mode=replaceLines. Nothing was written."; //$NON-NLS-1$
+        }
+        String own = validateBlockEdit(edit);
+        if (own != null)
+        {
+            return own;
+        }
+        if (req.expectedHash == null || req.expectedHash.isBlank())
+        {
+            return "expectedHash is required for mode=" + req.mode + ": line numbers mean the module as read. " //$NON-NLS-1$ //$NON-NLS-2$
+                + "Read it with read_module_source and pass its contentHash."; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /** The rules of {@code edits} (#1430): the items carry every edit argument, one expectedHash guards them all. */
+    private static String validateEditsArguments(WriteRequest req)
+    {
+        if (req.modeSent)
+        {
+            return "edits carries each edit's mode: drop the top-level mode. Nothing was written."; //$NON-NLS-1$
+        }
+        List<String> sent = new ArrayList<>();
+        addIfSent(sent, SOURCE, req.source);
+        addIfSent(sent, OLD_SOURCE, req.oldSource);
+        addIfSent(sent, METHOD_NAME_KEY, req.methodName);
+        addIfSent(sent, METHOD_NAMES, req.methodNames);
+        addIfSent(sent, START_LINE, req.startLine);
+        addIfSent(sent, END_LINE, req.endLine);
+        addIfSent(sent, AFTER_LINE, req.afterLine);
+        addIfSent(sent, "expectedSource", req.expectedSource); //$NON-NLS-1$
+        if (req.overwrite)
+        {
+            sent.add("overwrite"); //$NON-NLS-1$
+        }
+        if (req.isCopy())
+        {
+            sent.add(McpKeys.FROM_FQN);
+        }
+        if (!sent.isEmpty())
+        {
+            return "edits carries the edit arguments: drop the top-level " + String.join(", ", sent) //$NON-NLS-1$ //$NON-NLS-2$
+                + " or put them in an item. fromFqn copies are single calls. Nothing was written."; //$NON-NLS-1$
+        }
+        if (req.expectedHash == null || req.expectedHash.isBlank())
+        {
+            return "expectedHash is required with edits: every position refers to the module as read. Read it " //$NON-NLS-1$
+                + "with read_module_source and pass its contentHash."; //$NON-NLS-1$
+        }
+        if (req.edits.isEmpty() || req.edits.size() > BslBlockEdits.MAX_EDITS)
+        {
+            return "edits takes 1 to " + BslBlockEdits.MAX_EDITS + " items, got " + req.edits.size() //$NON-NLS-1$ //$NON-NLS-2$
+                + ". Nothing was written."; //$NON-NLS-1$
+        }
+        long total = 0;
+        for (BlockEdit edit : req.edits)
+        {
+            String error = validateBlockEdit(edit);
+            if (error != null)
+            {
+                return error;
+            }
+            total += edit.source == null ? 0 : edit.source.length();
+        }
+        if (total > MAX_SOURCE_LENGTH)
+        {
+            return "the sources of edits have " + total + " characters together, more than the " //$NON-NLS-1$ //$NON-NLS-2$
+                + MAX_SOURCE_LENGTH + " allowed. Nothing was written."; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    private static void addIfSent(List<String> sent, String key, Object value)
+    {
+        if (value != null)
+        {
+            sent.add(key);
+        }
+    }
+
+    /**
+     * One block edit's own arguments: its mode is a block edit, it has every argument the mode reads and, in
+     * {@code edits}, nothing else.
+     *
+     * @return the refusal, or {@code null}
+     */
+    static String validateBlockEdit(BlockEdit edit)
+    {
+        String label = edit.label();
+        if (edit.mode == null || !EDIT_MODES.contains(edit.mode))
+        {
+            return (edit.index < 0 ? "mode '" + edit.mode + "'" : "edits[" + edit.index + "] mode '" + edit.mode + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+                + " is not a block edit: use one of " + String.join(", ", EDIT_MODES) //$NON-NLS-1$ //$NON-NLS-2$
+                + ". create, replaceAll and deleteModule are calls of their own. Nothing was written."; //$NON-NLS-1$
+        }
+        List<String> takes = takenArguments(edit.mode);
+        if (edit.index >= 0)
+        {
+            List<String> extra = new ArrayList<>();
+            addIfSent(extra, SOURCE, takes.contains(SOURCE) ? null : edit.source);
+            addIfSent(extra, OLD_SOURCE, takes.contains(OLD_SOURCE) ? null : edit.oldSource);
+            addIfSent(extra, METHOD_NAME_KEY, takes.contains(METHOD_NAME_KEY) ? null : edit.methodName);
+            addIfSent(extra, METHOD_NAMES, takes.contains(METHOD_NAMES) ? null : edit.methodNames);
+            addIfSent(extra, START_LINE, takes.contains(START_LINE) ? null : edit.startLine);
+            addIfSent(extra, END_LINE, takes.contains(END_LINE) ? null : edit.endLine);
+            addIfSent(extra, AFTER_LINE, takes.contains(AFTER_LINE) ? null : edit.afterLine);
+            if (!extra.isEmpty())
+            {
+                return label + " takes " + String.join(", ", takes) + ", not " + String.join(", ", extra) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                    + ". Nothing was written."; //$NON-NLS-1$
+            }
+        }
+        List<String> missing = new ArrayList<>();
+        for (String key : takes)
+        {
+            if (argument(edit, key) == null)
+            {
+                missing.add(key);
+            }
+        }
+        if (!missing.isEmpty())
+        {
+            return label + " needs " + String.join(", ", missing) + ". Nothing was written."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        if (MODE_SEARCH_REPLACE.equals(edit.mode) && edit.oldSource.isEmpty())
+        {
+            return label + " needs a non-empty oldSource. Nothing was written."; //$NON-NLS-1$
+        }
+        if (MODE_SEARCH_REPLACE.equals(edit.mode))
+        {
+            return oldSourceTooLong(edit.oldSource, label);
+        }
+        if (MODE_INSERT_LINES.equals(edit.mode) && edit.source.isEmpty())
+        {
+            return label + " needs a non-empty source: the lines to insert. Nothing was written."; //$NON-NLS-1$
+        }
+        if (MODE_DELETE_METHODS.equals(edit.mode))
+        {
+            String names = BslMethodTransfer.validateNames(edit.methodNames);
+            return names == null ? null : label + ": " + names; //$NON-NLS-1$
+        }
+        if (isMethodTargetedMode(edit.mode) && edit.methodName.isBlank())
+        {
+            return label + " needs a methodName. Nothing was written."; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    private static List<String> takenArguments(String mode)
+    {
+        switch (mode)
+        {
+            case MODE_SEARCH_REPLACE:
+                return List.of(OLD_SOURCE, SOURCE);
+            case MODE_REPLACE_LINES:
+                return List.of(START_LINE, END_LINE, SOURCE);
+            case MODE_INSERT_LINES:
+                return List.of(AFTER_LINE, SOURCE);
+            case MODE_DELETE_LINES:
+                return List.of(START_LINE, END_LINE);
+            case MODE_DELETE_METHODS:
+                return List.of(METHOD_NAMES);
+            case MODE_APPEND:
+                return List.of(SOURCE);
+            default:
+                return List.of(METHOD_NAME_KEY, SOURCE);
+        }
+    }
+
+    private static Object argument(BlockEdit edit, String key)
+    {
+        switch (key)
+        {
+            case SOURCE:
+                return edit.source;
+            case OLD_SOURCE:
+                return edit.oldSource;
+            case METHOD_NAME_KEY:
+                return edit.methodName;
+            case METHOD_NAMES:
+                return edit.methodNames;
+            case START_LINE:
+                return edit.startLine;
+            case END_LINE:
+                return edit.endLine;
+            default:
+                return edit.afterLine;
+        }
+    }
+
     private static String validateDeleteModuleArguments(WriteRequest req)
     {
         if (req.expectedHash == null || req.expectedHash.isBlank())
@@ -2287,7 +2911,8 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         if (req.source != null || req.oldSource != null || req.methodName != null || req.methodNames != null
             || req.isCopy() || req.expectedSource != null || req.overwrite || req.skipSyntaxCheck
-            || !req.normalizeInvalidCharacters)
+            || !req.normalizeInvalidCharacters || req.startLine != null || req.endLine != null
+            || req.afterLine != null)
         {
             return ToolResult.error("mode=deleteModule takes a module address and expectedHash only; " //$NON-NLS-1$
                 + "it cannot force-delete a nonblank module.").toJson(); //$NON-NLS-1$
@@ -2319,10 +2944,10 @@ public class WriteModuleSourceTool implements IMcpTool
     private static String validateCopyMode(WriteRequest req)
     {
         if (req.isCopy() && !MODE_APPEND.equals(req.mode) && !MODE_INSERT_BEFORE.equals(req.mode)
-            && !MODE_INSERT_AFTER.equals(req.mode) && !MODE_REPLACE.equals(req.mode))
+            && !MODE_INSERT_AFTER.equals(req.mode) && !req.isWhole())
         {
-            return "fromFqn supports mode append (the default), insertBefore, insertAfter, or replace of " //$NON-NLS-1$
-                + "a module that does not exist yet; got '" + req.mode + "'."; //$NON-NLS-1$ //$NON-NLS-2$
+            return "fromFqn supports mode append (the default), insertBefore, insertAfter, or create of " //$NON-NLS-1$
+                + "a module that does not exist yet or is blank; got '" + req.mode + "'."; //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (!req.isCopy() && !req.isDelete())
         {
@@ -2395,6 +3020,10 @@ public class WriteModuleSourceTool implements IMcpTool
         /** mode=replaceAll: how many occurrences were replaced, where, and what was left (#996). */
         final BslWholeWordReplace.Result replaceAll;
         private InvalidFileCharacters.Result characters;
+        /** A block edit whose method-boundary check was skipped, and why (#1430); else null. */
+        private String structureWarning;
+        /** edits: one line per edit, what it changed and where it landed (#1430); else null. */
+        private List<String> editReport;
 
         private NewLinesResult(String error, List<String> newLines)
         {
@@ -2436,21 +3065,28 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         if (req.copy != null)
         {
+            // Judged again on the text this plan read: code saved into a blank target since prepareCopy is kept.
+            if (req.isWhole() && fileExists && currentText != null && !currentText.isBlank())
+            {
+                return new NewLinesResult(copyOverCodeRefusal(req), null);
+            }
             MethodEditResult copied = applyCopy(originalLines, req.mode, req.methodName, req.copy.lines,
                 req.copy.methods);
             return new NewLinesResult(copied.error, copied.newLines);
         }
-        if (req.isDelete())
-        {
-            BslMethodTransfer.Result removed = BslMethodTransfer.remove(originalLines, req.methodNames);
-            return removed.failed() ? new NewLinesResult(ToolResult.error(removed.error).toJson(), null)
-                : new NewLinesResult(null, removed.lines, removed.methods, removed.stillCalled);
-        }
         String source = req.source;
         switch (req.mode)
         {
+            case MODE_CREATE:
             case MODE_REPLACE:
             {
+                // create (and replace while the whole-module overwrite is off) writes only a missing or blank
+                // module: a module that holds code is edited in blocks (#1430). Judged on the text this plan read.
+                boolean holdsCode = fileExists && currentText != null && !currentText.isBlank();
+                if (holdsCode && (MODE_CREATE.equals(req.mode) || !req.overwriteEnabled))
+                {
+                    return new NewLinesResult(holdsCodeRefusal(req), null);
+                }
                 // Lost-update guard: overwriting an EXISTING module blindly
                 // clobbers any edit made since the agent last read it. Creating a
                 // NEW module is unconditional (nothing to lose).
@@ -2459,7 +3095,8 @@ public class WriteModuleSourceTool implements IMcpTool
                 // was ALREADY validated at step 6b — so when one was supplied, the
                 // expectedSource/overwrite precondition is satisfied and skipped.
                 boolean hashGuardSatisfied = req.expectedHash != null && !req.expectedHash.isEmpty();
-                if (fileExists && !hashGuardSatisfied)
+                if (MODE_REPLACE.equals(req.mode) && fileExists && !hashGuardSatisfied
+                    && (holdsCode || req.expectedSource != null))
                 {
                     String preconditionError =
                         checkReplacePrecondition(file, req.expectedSource, req.overwrite);
@@ -2471,46 +3108,6 @@ public class WriteModuleSourceTool implements IMcpTool
                 InvalidFileCharacters.Result characters =
                     InvalidFileCharacters.normalizeSource(source, req.normalizeInvalidCharacters);
                 return sourceResult(splitSourceLines(characters.text()), characters, 0);
-            }
-
-            case MODE_APPEND:
-            {
-                SourceNormalization fragment = normalizeSourceInModule(originalLines, originalLines.size(),
-                    originalLines.size(), source, req.normalizeInvalidCharacters);
-                return sourceResult(appendLines(originalLines, fragment.source), fragment.characters, 0);
-            }
-
-            case MODE_SEARCH_REPLACE:
-            {
-                // Normalize oldSource
-                String oldSource = req.oldSource.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
-
-                // Read the raw file content (preserves the trailing newline that
-                // writeFile always adds). Reconstructing it from originalLines via
-                // String.join dropped that final newline, so an oldSource fragment
-                // that ended at EOF (including the final newline) was reported
-                // "not found".
-                String currentContent = currentText.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
-
-                SearchReplaceResult sr = applySearchReplace(currentContent, oldSource, source);
-                if (sr.occurrences == 0)
-                {
-                    return new NewLinesResult(ToolResult.error("oldSource not found in current file content. " + //$NON-NLS-1$
-                        "The file may have changed since last read, or the oldSource text " + //$NON-NLS-1$
-                        "does not match exactly. Please read the file again with read_module_source.").toJson(), null); //$NON-NLS-1$
-                }
-                if (sr.occurrences > 1)
-                {
-                    return new NewLinesResult(ToolResult.error("oldSource found multiple times in the file (" + //$NON-NLS-1$
-                        sr.occurrences +
-                        " occurrences). Provide a larger, more specific oldSource fragment " + //$NON-NLS-1$
-                        "that matches exactly one location.").toJson(), null); //$NON-NLS-1$
-                }
-
-                BitSet supplied = new BitSet();
-                int start = currentContent.indexOf(oldSource);
-                supplied.set(start, start + source.length());
-                return normalizedResult(sr.newContent, supplied, req.normalizeInvalidCharacters, null);
             }
 
             case MODE_REPLACE_ALL:
@@ -2542,45 +3139,460 @@ public class WriteModuleSourceTool implements IMcpTool
                 return result;
             }
 
-            case MODE_REPLACE_METHOD:
-            case MODE_INSERT_BEFORE:
-            case MODE_INSERT_AFTER:
+            default:
+                if (req.blockEdits().isEmpty())
+                {
+                    return new NewLinesResult(ToolResult.error("unsupported mode: " + req.mode).toJson(), null); //$NON-NLS-1$
+                }
+                return applyBlockEdits(req, originalLines, currentText);
+        }
+    }
+
+    /** The refusal of a whole-module write over a module that holds code (#1430), naming the block edits. */
+    private static String holdsCodeRefusal(WriteRequest req)
+    {
+        String why = MODE_CREATE.equals(req.mode)
+            ? "mode=create writes only a module that is missing or blank" //$NON-NLS-1$
+            : "mode=replace (the deprecated whole-module overwrite) is off in this server's settings"; //$NON-NLS-1$
+        String module = req.address == null ? "The module" : "'" + req.address.describe() + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return ToolResult.error(module + " already holds code, and " + why //$NON-NLS-1$
+            + ". Nothing was written. Edit it in blocks with expectedHash from read_module_source: searchReplace, " //$NON-NLS-1$
+            + "replaceLines/insertLines/deleteLines, replaceMethod/insertBefore/insertAfter/deleteMethods/append, " //$NON-NLS-1$
+            + "several at once in edits. To empty it, delete its methods and lines with edits.").toJson(); //$NON-NLS-1$
+    }
+
+    /** What one block edit does to the module as read, or why it cannot. */
+    private static final class EditOutcome
+    {
+        final String error;
+        final List<String> lines;
+        /** deleteMethods: the methods as declared. */
+        final List<String> deleted;
+        /** The lines {@code [from, to)} of the module as read the edit asked to change; -1 when unknown. */
+        int from = -1;
+        int to = -1;
+        /** searchReplace: its result text and where the supplied source sits in it; null for whole lines. */
+        String resultText;
+        int suppliedFrom;
+        int suppliedTo;
+
+        EditOutcome(String error, List<String> lines, List<String> deleted)
+        {
+            this.error = error;
+            this.lines = lines;
+            this.deleted = deleted;
+        }
+
+        static EditOutcome refused(String error)
+        {
+            return new EditOutcome(error, null, null);
+        }
+
+        EditOutcome at(int start, int end)
+        {
+            this.from = start;
+            this.to = end;
+            return this;
+        }
+    }
+
+    /**
+     * The block edits of a call (#1430) - its single edit, or every item of {@code edits} - through one engine:
+     * each edit is applied alone to the module as read, a text or line edit is held to the method boundaries, and
+     * the splices are composed in module order. Supplied characters are normalized once, in the composed module,
+     * and the batch is judged again on the text that would be written. All or nothing: the first refusal stops the
+     * call.
+     */
+    private static NewLinesResult applyBlockEdits(WriteRequest req, List<String> original, String currentText)
+    {
+        List<BlockEdit> edits = req.blockEdits();
+        boolean batch = req.isEdits();
+        boolean normalize = req.normalizeInvalidCharacters;
+        String unjudgeable = BslBlockEdits.unjudgeable(original);
+        // A batch may re-add a method it deletes (a move): the duplicate check then judges the composed module.
+        java.util.Set<String> freed = batch ? deletedNames(edits) : java.util.Set.of();
+        List<BslBlockEdits.Splice> splices = new ArrayList<>();
+        List<List<String>> spliceResults = new ArrayList<>();
+        List<Boolean> spliceText = new ArrayList<>();
+        List<EditOutcome> spliceOutcomes = new ArrayList<>();
+        List<List<BslBlockEdits.Splice>> perEdit = new ArrayList<>();
+        List<String> deleted = null;
+        boolean textEdit = false;
+        for (BlockEdit edit : edits)
+        {
+            EditOutcome outcome = applyBlockEdit(edit, normalize, original, currentText, freed, false);
+            if (outcome.error != null)
+            {
+                return new NewLinesResult(batch ? labelled(outcome.error, edit.label()) : outcome.error, null);
+            }
+            List<BslBlockEdits.Splice> own = splicesOf(edit, original, outcome);
+            textEdit |= edit.isTextEdit();
+            if (edit.isTextEdit() && unjudgeable == null)
+            {
+                String crossing = BslBlockEdits.boundaryViolation(original, own.get(0), outcome.lines, edit.label());
+                if (crossing != null)
+                {
+                    return new NewLinesResult(ToolResult.error(crossing).toJson(), null);
+                }
+            }
+            // What is written: the edit as sent, normalized below in the composed module.
+            EditOutcome sent = normalize ? applyBlockEdit(edit, false, original, currentText, freed, true) : outcome;
+            List<BslBlockEdits.Splice> written = normalize ? splicesOf(edit, original, sent) : own;
+            for (BslBlockEdits.Splice splice : written)
+            {
+                splices.add(splice);
+                spliceResults.add(edit.isTextEdit() ? null : sent.lines);
+                spliceText.add(edit.isTextEdit());
+                spliceOutcomes.add(sent);
+            }
+            perEdit.add(written);
+            if (outcome.deleted != null)
+            {
+                deleted = deleted == null ? new ArrayList<>() : deleted;
+                deleted.addAll(outcome.deleted);
+            }
+        }
+        BslBlockEdits.Composition composed = BslBlockEdits.compose(original, splices);
+        if (composed.error != null)
+        {
+            return new NewLinesResult(ToolResult.error(composed.error).toJson(), null);
+        }
+        String text = String.join("\n", composed.lines); //$NON-NLS-1$
+        InvalidFileCharacters.Result characters = InvalidFileCharacters.normalizeSupplied(text,
+            suppliedPositions(composed, splices, spliceOutcomes), normalize);
+        List<String> lines = composed.lines.isEmpty() ? new ArrayList<>()
+            : new ArrayList<>(Arrays.asList(characters.text().split("\n", -1))); //$NON-NLS-1$
+        if (batch && unjudgeable == null)
+        {
+            boolean[] texts = new boolean[spliceText.size()];
+            for (int k = 0; k < texts.length; k++)
+            {
+                texts[k] = spliceText.get(k);
+            }
+            String mixed = BslBlockEdits.compositionViolation(original, splices, spliceResults, texts, composed, lines);
+            if (mixed != null)
+            {
+                return new NewLinesResult(ToolResult.error(mixed).toJson(), null);
+            }
+        }
+        NewLinesResult result = new NewLinesResult(null, lines, deleted,
+            deleted == null ? null : BslBlockEdits.stillCalled(lines, deleted));
+        result.characters = characters;
+        if (textEdit && unjudgeable != null)
+        {
+            result.structureWarning = "The method-boundary check was skipped because " + unjudgeable //$NON-NLS-1$
+                + ": check that the edit stayed where you meant it."; //$NON-NLS-1$
+        }
+        if (batch)
+        {
+            result.editReport = editReport(edits, perEdit, composed);
+        }
+        return result;
+    }
+
+    /** The names (lower case) a batch deletes with deleteMethods. */
+    private static java.util.Set<String> deletedNames(List<BlockEdit> edits)
+    {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (BlockEdit edit : edits)
+        {
+            if (MODE_DELETE_METHODS.equals(edit.mode) && edit.methodNames != null)
+            {
+                for (String name : edit.methodNames)
+                {
+                    names.add(name.toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        return names;
+    }
+
+    /** An edit's splices of the module as read: its requested range, or one per deleted run of deleteMethods. */
+    private static List<BslBlockEdits.Splice> splicesOf(BlockEdit edit, List<String> original, EditOutcome outcome)
+    {
+        if (outcome.deleted != null)
+        {
+            List<int[]> ranges = new ArrayList<>();
+            for (BslModuleUtils.MethodSpan span : BslModuleUtils.findMethodSpansViaText(original))
+            {
+                if (outcome.deleted.contains(span.name))
+                {
+                    ranges.add(new int[] { span.startLine, span.endLine });
+                }
+            }
+            List<BslBlockEdits.Splice> runs =
+                BslBlockEdits.deletions(edit.spliceIndex(), original, outcome.lines, ranges);
+            if (runs != null)
+            {
+                return runs;
+            }
+        }
+        return List.of(BslBlockEdits.Splice.covering(edit.spliceIndex(), original, outcome.lines, outcome.from,
+            outcome.to));
+    }
+
+    /**
+     * The positions of the composed module that came from the callers' sources: every line a splice put there,
+     * except the module text a searchReplace keeps around its match on the first and last of them.
+     */
+    private static BitSet suppliedPositions(BslBlockEdits.Composition composed, List<BslBlockEdits.Splice> splices,
+        List<EditOutcome> outcomes)
+    {
+        int[] offsets = new int[composed.lines.size() + 1];
+        for (int i = 0; i < composed.lines.size(); i++)
+        {
+            offsets[i + 1] = offsets[i] + composed.lines.get(i).length() + 1;
+        }
+        BitSet supplied = new BitSet();
+        for (int k = 0; k < splices.size(); k++)
+        {
+            BslBlockEdits.Splice splice = splices.get(k);
+            int first = composed.placedLine(k, Math.min(composed.trimmedOf(k), splice.lines.size()));
+            int last = composed.placedLine(k, splice.lines.size());
+            if (first >= last)
+            {
+                continue;
+            }
+            int from = offsets[first];
+            int to = offsets[last] - 1;
+            EditOutcome outcome = outcomes.get(k);
+            if (outcome.resultText != null)
+            {
+                int[] start = lineAndColumn(outcome.resultText, outcome.suppliedFrom);
+                int[] end = lineAndColumn(outcome.resultText, outcome.suppliedTo);
+                from = Math.max(from, position(composed, offsets, k, splice, start, true));
+                to = Math.min(to, position(composed, offsets, k, splice, end, false));
+            }
+            if (from < to)
+            {
+                supplied.set(from, to);
+            }
+        }
+        return supplied;
+    }
+
+    /** A line and column of an edit's own result as an offset of the composed text, clamped to its splice. */
+    private static int position(BslBlockEdits.Composition composed, int[] offsets, int k, BslBlockEdits.Splice splice,
+        int[] lineAndColumn, boolean start)
+    {
+        int line = lineAndColumn[0] - splice.start;
+        if (line < composed.trimmedOf(k))
+        {
+            return start ? 0 : -1;
+        }
+        if (line >= splice.lines.size())
+        {
+            return Integer.MAX_VALUE;
+        }
+        int placed = composed.placedLine(k, line);
+        return offsets[placed] + Math.min(lineAndColumn[1], composed.lines.get(placed).length());
+    }
+
+    /** The 0-based line and column of an offset in text, every line separator counted once. */
+    private static int[] lineAndColumn(String text, int offset)
+    {
+        int line = 0;
+        int lineStart = 0;
+        for (int i = 0; i < offset && i < text.length(); i++)
+        {
+            char c = text.charAt(i);
+            if (c == '\n' || c == '\r' && (i + 1 >= text.length() || text.charAt(i + 1) != '\n'))
+            {
+                line++;
+                lineStart = i + 1;
+            }
+        }
+        return new int[] { line, offset - lineStart };
+    }
+
+    /** One line per edit for the answer: what it changed in the module as read, and where it landed. */
+    private static List<String> editReport(List<BlockEdit> edits, List<List<BslBlockEdits.Splice>> splices,
+        BslBlockEdits.Composition composed)
+    {
+        List<String> report = new ArrayList<>();
+        for (int i = 0; i < edits.size(); i++)
+        {
+            List<String> before = new ArrayList<>();
+            for (BslBlockEdits.Splice splice : splices.get(i))
+            {
+                before.add(splice.start == splice.end ? "inserted after line " + splice.start //$NON-NLS-1$
+                    : "lines " + (splice.start + 1) + "-" + splice.end); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            report.add(i + " " + edits.get(i).mode + ": " + String.join(", ", before) + " -> " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                + composed.placed.get(edits.get(i).spliceIndex()));
+        }
+        return report;
+    }
+
+    /** An edit's refusal, named by its index in {@code edits}. */
+    private static String labelled(String errorJson, String label)
+    {
+        try
+        {
+            JsonElement error = JsonParser.parseString(errorJson).getAsJsonObject().get("error"); //$NON-NLS-1$
+            if (error != null && error.isJsonPrimitive())
+            {
+                return ToolResult.error(label + ": " + error.getAsString()).toJson(); //$NON-NLS-1$
+            }
+        }
+        catch (RuntimeException e)
+        {
+            // Not a JSON error: answered as it is.
+        }
+        return errorJson;
+    }
+
+    /** One block edit applied alone to the module as read. */
+    private static EditOutcome applyBlockEdit(BlockEdit edit, boolean normalize, List<String> original,
+        String currentText, java.util.Set<String> freed, boolean keepBreaks)
+    {
+        // The text to be normalized later, in the composed module: its line breaks split as they will be.
+        String source = keepBreaks ? InvalidFileCharacters.keepLineBreaksWhole(edit.source) : edit.source;
+        switch (edit.mode)
+        {
+            case MODE_APPEND:
+            {
+                SourceNormalization fragment = normalizeSourceInModule(original, original.size(),
+                    original.size(), source, normalize);
+                return new EditOutcome(null, appendLines(original, fragment.source), null)
+                    .at(original.size(), original.size());
+            }
+
+            case MODE_SEARCH_REPLACE:
+            {
+                // Normalize oldSource
+                String oldSource = edit.oldSource.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+
+                // Read the raw file content (preserves the trailing newline that
+                // writeFile always adds). Reconstructing it from originalLines via
+                // String.join dropped that final newline, so an oldSource fragment
+                // that ended at EOF (including the final newline) was reported
+                // "not found".
+                String currentContent = currentText.replace("\r\n", "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+
+                SearchReplaceResult sr = applySearchReplace(currentContent, oldSource, source);
+                if (sr.occurrences == 0)
+                {
+                    return EditOutcome.refused(ToolResult.error("oldSource not found in current file content. " + //$NON-NLS-1$
+                        "The file may have changed since last read, or the oldSource text " + //$NON-NLS-1$
+                        "does not match exactly. Please read the file again with read_module_source.").toJson()); //$NON-NLS-1$
+                }
+                if (sr.occurrences > 1)
+                {
+                    return EditOutcome.refused(ToolResult.error("oldSource found multiple times in the file (" + //$NON-NLS-1$
+                        sr.occurrences +
+                        " occurrences). Provide a larger, more specific oldSource fragment " + //$NON-NLS-1$
+                        "that matches exactly one location.").toJson()); //$NON-NLS-1$
+                }
+
+                BitSet supplied = new BitSet();
+                int start = currentContent.indexOf(oldSource);
+                supplied.set(start, start + source.length());
+                InvalidFileCharacters.Result characters =
+                    InvalidFileCharacters.normalizeSupplied(sr.newContent, supplied, normalize);
+                // The lines the match spans, so the splice keeps the matched place.
+                int firstLine = lineOf(currentContent, start);
+                int lastLine = lineOf(currentContent, start + oldSource.length() - 1);
+                EditOutcome replaced = new EditOutcome(null, splitSourceLines(characters.text()), null)
+                    .at(firstLine, lastLine + 1);
+                replaced.resultText = sr.newContent;
+                replaced.suppliedFrom = start;
+                replaced.suppliedTo = start + source.length();
+                return replaced;
+            }
+
+            case MODE_REPLACE_LINES:
+            case MODE_INSERT_LINES:
+            case MODE_DELETE_LINES:
+                return applyLineEdit(edit, normalize, original);
+
+            case MODE_DELETE_METHODS:
+            {
+                BslMethodTransfer.Result removed = BslMethodTransfer.remove(original, edit.methodNames);
+                return removed.failed() ? EditOutcome.refused(ToolResult.error(removed.error).toJson())
+                    : new EditOutcome(null, removed.lines, removed.methods);
+            }
+
+            default:
             {
                 // No BSL model here on purpose. Loading it touches EMF/Xtext, which the sibling
                 // read tools reach only through the UI thread, and this runs on the MCP dispatch
                 // thread; marshalling it would add another unbounded wait on a thread a modal
                 // dialog can hold. Nothing is lost: the span the model produced was accepted only
                 // when it matched the text span line for line, so it could not change an outcome.
-                Anchor anchor = findAnchor(originalLines, req.methodName);
+                Anchor anchor = findAnchor(original, edit.methodName);
                 if (anchor.error != null)
                 {
-                    return new NewLinesResult(anchor.error, null);
+                    return EditOutcome.refused(anchor.error);
                 }
-                int start = MODE_INSERT_AFTER.equals(req.mode) ? anchor.target.endLine + 1 : anchor.target.startLine;
-                int end = MODE_REPLACE_METHOD.equals(req.mode) ? anchor.target.endLine + 1 : start;
-                SourceNormalization fragment = normalizeSourceInModule(originalLines, start, end, source,
-                    req.normalizeInvalidCharacters);
-                MethodEditResult edit = applyToAnchor(originalLines, req.mode, req.methodName, fragment.source,
-                    anchor.moduleSpans, anchor.target);
-                return edit.error != null ? new NewLinesResult(edit.error, null)
-                    : sourceResult(edit.newLines, fragment.characters, edit.sourceLineShift - start);
+                int start = MODE_INSERT_AFTER.equals(edit.mode) ? anchor.target.endLine + 1 : anchor.target.startLine;
+                int end = MODE_REPLACE_METHOD.equals(edit.mode) ? anchor.target.endLine + 1 : start;
+                SourceNormalization fragment = normalizeSourceInModule(original, start, end, source, normalize);
+                List<BslModuleUtils.MethodSpan> taken = new ArrayList<>(anchor.moduleSpans);
+                taken.removeIf(span -> freed.contains(span.name.toLowerCase(Locale.ROOT)));
+                MethodEditResult applied = applyToAnchor(original, edit.mode, edit.methodName, fragment.source,
+                    taken, anchor.target);
+                return applied.error != null ? EditOutcome.refused(applied.error)
+                    : new EditOutcome(null, applied.newLines, null).at(start, end);
             }
-
-            default:
-                return new NewLinesResult(ToolResult.error("unsupported mode: " + req.mode).toJson(), null); //$NON-NLS-1$
         }
+    }
+
+    /** A line mode: 1-based lines of the module as read become the source's lines. */
+    private static EditOutcome applyLineEdit(BlockEdit edit, boolean normalize, List<String> original)
+    {
+        int start;
+        int end;
+        if (MODE_INSERT_LINES.equals(edit.mode))
+        {
+            String error = BslBlockEdits.afterLineError(edit.label(), edit.afterLine, original.size());
+            if (error != null)
+            {
+                return EditOutcome.refused(ToolResult.error(error).toJson());
+            }
+            start = edit.afterLine;
+            end = start;
+        }
+        else
+        {
+            String error = BslBlockEdits.lineRangeError(edit.label(), edit.startLine, edit.endLine, original.size());
+            if (error != null)
+            {
+                return EditOutcome.refused(ToolResult.error(error).toJson());
+            }
+            start = edit.startLine - 1;
+            end = edit.endLine;
+        }
+        String source = MODE_DELETE_LINES.equals(edit.mode) || edit.source == null ? "" : edit.source; //$NON-NLS-1$
+        SourceNormalization fragment = normalizeSourceInModule(original, start, end, source, normalize);
+        List<String> lines = new ArrayList<>(original.subList(0, start));
+        lines.addAll(splitSourceLines(fragment.source));
+        lines.addAll(original.subList(end, original.size()));
+        return new EditOutcome(null, lines, null).at(start, end);
+    }
+
+    /** 0-based line of a character offset of LF text. */
+    private static int lineOf(String text, int offset)
+    {
+        int line = 0;
+        for (int i = 0; i < offset && i < text.length(); i++)
+        {
+            if (text.charAt(i) == '\n')
+            {
+                line++;
+            }
+        }
+        return line;
     }
 
     /** The payload normalized with the module's incoming literal state and untouched surrounding text. */
     private static final class SourceNormalization
     {
         final String source;
-        final InvalidFileCharacters.Result characters;
 
-        SourceNormalization(String source, InvalidFileCharacters.Result characters)
+        SourceNormalization(String source)
         {
             this.source = source;
-            this.characters = characters;
         }
     }
 
@@ -2601,8 +3613,7 @@ public class WriteModuleSourceTool implements IMcpTool
         InvalidFileCharacters.Result characters =
             InvalidFileCharacters.normalizeSupplied(prefix + source + suffix, supplied, enabled);
         String normalized = characters.text();
-        return new SourceNormalization(normalized.substring(prefix.length(), normalized.length() - suffix.length()),
-            characters);
+        return new SourceNormalization(normalized.substring(prefix.length(), normalized.length() - suffix.length()));
     }
 
     /** Attach the report, adjusting only for blank lines collapsed by the method splice. */
@@ -2611,13 +3622,6 @@ public class WriteModuleSourceTool implements IMcpTool
         NewLinesResult result = new NewLinesResult(null, lines);
         result.characters = characters.shiftLines(shift);
         return result;
-    }
-
-    private static NewLinesResult normalizedResult(String text, BitSet supplied, boolean enabled,
-        BslWholeWordReplace.Result replaceAll)
-    {
-        InvalidFileCharacters.Result characters = InvalidFileCharacters.normalizeSupplied(text, supplied, enabled);
-        return normalizedResult(characters, replaceAll);
     }
 
     private static NewLinesResult normalizedResult(InvalidFileCharacters.Result characters,
@@ -2634,7 +3638,6 @@ public class WriteModuleSourceTool implements IMcpTool
     {
         final String error;
         final List<String> newLines;
-        private int sourceLineShift;
 
         MethodEditResult(String error, List<String> newLines)
         {
@@ -2695,7 +3698,7 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             return methodEditError(conflict);
         }
-        if (MODE_REPLACE.equals(mode))
+        if (MODE_REPLACE.equals(mode) || MODE_CREATE.equals(mode))
         {
             return new MethodEditResult(null, new ArrayList<>(methodLines));
         }
@@ -2880,27 +3883,7 @@ public class WriteModuleSourceTool implements IMcpTool
             int insertionLine = MODE_INSERT_BEFORE.equals(mode) ? target.startLine : target.endLine + 1;
             result = BslMethodInsertion.insertMethodLines(originalLines, insertionLine, sourceLines);
         }
-        MethodEditResult edit = new MethodEditResult(null, result);
-        if (MODE_REPLACE_METHOD.equals(mode))
-        {
-            edit.sourceLineShift = target.startLine;
-        }
-        else
-        {
-            int left = MODE_INSERT_BEFORE.equals(mode) ? target.startLine : target.endLine + 1;
-            while (left > 0 && originalLines.get(left - 1).isBlank())
-            {
-                left--;
-            }
-            int first = 0;
-            int last = sourceLines.size();
-            while (first < last && sourceLines.get(first).isBlank())
-            {
-                first++;
-            }
-            edit.sourceLineShift = left + (left > 0 ? 1 : 0) - first;
-        }
-        return edit;
+        return new MethodEditResult(null, result);
     }
 
     private static MethodEditResult methodEditError(String message)
@@ -3087,6 +4070,11 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             fm.putList("deletedMethods", facts.deletedMethods); //$NON-NLS-1$
         }
+        // edits (#1430): per edit, the lines it changed in the module as read and where they landed.
+        if (facts != null && facts.edits != null)
+        {
+            fm.putList("edits", facts.edits); //$NON-NLS-1$
+        }
         // A replaceAll (#996) names how many occurrences it replaced and on which lines of the text before it.
         if (facts != null && facts.replaceAll != null)
         {
@@ -3112,6 +4100,10 @@ public class WriteModuleSourceTool implements IMcpTool
         if (facts != null && facts.duplicateWarning != null)
         {
             warnings.add(facts.duplicateWarning);
+        }
+        if (facts != null && facts.structureWarning != null)
+        {
+            warnings.add(facts.structureWarning);
         }
         String caseVariants = facts == null || facts.replaceAll == null ? null : facts.replaceAll.caseVariantWarning();
         if (caseVariants != null)
@@ -3630,7 +4622,8 @@ public class WriteModuleSourceTool implements IMcpTool
     /**
      * The one place the module's bytes reach the workspace: {@code setContents} for an existing module, or the
      * creation of the file with its missing parent folders. Unguarded, an existing module is written with
-     * {@code FORCE | KEEP_HISTORY} and a new file with {@code force}, as ever. Guarded, nothing is forced: the
+     * {@code FORCE | KEEP_HISTORY}; a new file is never forced, so a file already on disk is not overwritten. Guarded,
+     * nothing is forced: the
      * platform refuses a module that is out of sync (a save landed after the snapshot the rollback restores), so
      * that save is neither overwritten nor later rolled back to an older text.
      *
@@ -3650,7 +4643,7 @@ public class WriteModuleSourceTool implements IMcpTool
         {
             // Create parent directories if needed
             createParentFolders(file, createdFolders);
-            file.create(stream, !guarded, null);
+            file.create(stream, false, null);
         }
     }
 

@@ -322,6 +322,24 @@ public class WriteModuleSourceMoveMethodsTest
         assertEquals("Procedure Existing()\nEndProcedure\n", tree.text(target)); //$NON-NLS-1$
     }
 
+    /** A blank target that got code before the locked write is not overwritten by a create/replace copy. */
+    @Test
+    public void aCopyIntoATargetThatGotCodeBeforeItsLockedWriteIsRefused() throws Exception
+    {
+        tree.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
+        String theirs = "Procedure Theirs()\nEndProcedure\n"; //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, ""); //$NON-NLS-1$
+        for (String mode : List.of("create", "replace")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            tree.contents.get(target).set(new byte[0]);
+            beforeLockedWrite = () -> tree.contents.get(target).set(theirs.getBytes(StandardCharsets.UTF_8));
+            String error = refused(write(TARGET, Map.of("mode", mode, "fromFqn", SOURCE, //$NON-NLS-1$ //$NON-NLS-2$
+                "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(error, error.contains("'" + TARGET + " Module' already exists")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(theirs, tree.text(target));
+        }
+    }
+
     /** insertAfter takes the target's anchor and its expectedHash, like any method-targeted insert. */
     @Test
     public void aCopyInsertsAfterAnAnchorOfTheTarget() throws Exception
@@ -869,6 +887,7 @@ public class WriteModuleSourceMoveMethodsTest
             when(file.getProjectRelativePath()).thenReturn(relative);
             when(file.getParent()).thenAnswer(call -> folders.get(relative.removeLastSegments(1).toString()));
             when(file.exists()).thenAnswer(call -> bytes.get() != null);
+            when(file.isSynchronized(org.mockito.ArgumentMatchers.anyInt())).thenReturn(true);
             when(file.getContents()).thenAnswer(call -> new ByteArrayInputStream(bytes.get()));
             doAnswer(call -> {
                 bytes.set(((InputStream) call.getArgument(0)).readAllBytes());
