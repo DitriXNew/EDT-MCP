@@ -21,7 +21,7 @@
    {"tool": "get_tool_guide", "args": {"toolName": "modify_metadata"}},
    {"tool": "modify_metadata", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.НоваяПечатнаяФорма", "template": {}}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_template_screenshot"}},
-   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "templatePath": "Document.SalesOrder.Template.НоваяПечатнаяФорма"}}
+   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.НоваяПечатнаяФорма"}}
   ],
   "expected_result": "Создан новый макет печатной формы документа SalesOrder, задано его содержимое и показан отрендеренный результат.",
   "confidence": 3
@@ -47,7 +47,7 @@
    {"tool": "get_tool_guide", "args": {"toolName": "create_metadata"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура.Command.ПечатьЭтикетки"}},
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "Catalog.Номенклатура", "commandName": "ПечатьЭтикетки", "moduleType": "CommandModule", "source": ""}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура.Command.ПечатьЭтикетки", "moduleType": "CommandModule", "source": ""}},
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration", "objectFqns": ["Catalog.Номенклатура"]}}
   ],
   "expected_result": "Создана команда ПечатьЭтикетки у справочника Номенклатура, в её модуль записан код, и показаны результаты валидации по этому объекту.",
@@ -143,7 +143,7 @@
    {"tool": "search_in_code", "args": {"projectName": "TestConfiguration", "query": "Печать"}},
    {"tool": "get_metadata_details", "args": {"projectName": "TestConfiguration", "objectFqns": ["Document.SalesOrder"], "full": true}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_template_screenshot"}},
-   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "templatePath": "Document.SalesOrder.Template.Печать"}}
+   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.Печать"}}
   ],
   "expected_result": "Найдены упоминания печати в коде, показан список макетов документа SalesOrder, и один из макетов отрисован для наглядности.",
   "confidence": 3
@@ -169,9 +169,9 @@
  {
   "id": "c090",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "objectName": "Документ.РеализацияТоваров"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Document.РеализацияТоваров.ObjectModule"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "Document.РеализацияТоваров.ObjectModule"}}
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "fqn": "Документ.РеализацияТоваров"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule"}}
   ],
   "expected_result": "Показаны все модули документа РеализацияТоваров, открыт его модуль объекта, и показана структура процедур и функций в нём.",
   "confidence": 3
@@ -181,7 +181,7 @@
   "calls": [
    {"tool": "search_in_code", "args": {"projectName": "TestConfiguration", "query": "Склад"}},
    {"tool": "go_to_definition", "args": {"projectName": "TestConfiguration", "symbol": "СкладПоУмолчанию"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.РаботаСоСкладами.Module", "methodName": "СкладПоУмолчанию", "direction": "callers"}}
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.РаботаСоСкладами", "methodName": "СкладПоУмолчанию", "direction": "callers"}}
   ],
   "expected_result": "Найдены упоминания строки Склад в коде, определено, где объявлен найденный метод, и показано, кто его вызывает.",
   "confidence": 3
@@ -270,7 +270,7 @@
   "calls": [
    {"tool": "get_problem_summary", "args": {"projectName": "TestConfiguration"}},
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "Document.SalesOrder.ObjectModule"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "moduleType": "ObjectModule"}},
    {"tool": "get_tool_guide", "args": {"toolName": "run_yaxunit_tests"}},
    {"tool": "run_yaxunit_tests", "args": {"projectName": "TestConfiguration", "tags": ["smoke"]}},
    {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "D:\\daily"}}
@@ -283,8 +283,8 @@
   "calls": [
    {"tool": "get_event_log", "args": {"projectName": "УправлениеТорговлей", "severity": ["ERROR"]}},
    {"tool": "search_in_code", "args": {"projectName": "УправлениеТорговлей", "query": "ОбработкаПроведения"}},
-   {"tool": "read_method_source", "args": {"projectName": "УправлениеТорговлей", "modulePath": "Document.РеализацияТоваров.ObjectModule", "methodName": "ОбработкаПроведения"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "УправлениеТорговлей", "modulePath": "Document.РеализацияТоваров.ObjectModule", "lineNumber": 1}}
+   {"tool": "read_method_source", "args": {"projectName": "УправлениеТорговлей", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule", "methodName": "ОбработкаПроведения"}},
+   {"tool": "set_breakpoint", "args": {"projectName": "УправлениеТорговлей", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule", "lineNumber": 1}}
   ],
   "expected_result": "Из журнала регистрации извлечена запись об ошибке проведения, найден и открыт соответствующий метод в коде, и на него поставлен брейкпоинт для отладки инцидента.",
   "confidence": 3

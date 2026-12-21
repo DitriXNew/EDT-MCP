@@ -1181,7 +1181,7 @@ public final class BackgroundJobs implements AutoCloseable
             return record.publishCommittedCancellation(invocation.outcome.get(), null);
         }
 
-        String detail = committedCancellationFailureDetail(invocation.failure.get());
+        String detail = committedCancellationFailureDetail(invocation.failure.get(), record.callerValues);
         CancellationAttempt attempt = record.publishCommittedCancellation(null, detail);
         if (invocation.failure.get() instanceof Error)
         {
@@ -1340,15 +1340,15 @@ public final class BackgroundJobs implements AutoCloseable
         }
         catch (MarkedFailure e)
         {
-            record.failFromWork(failureMessage(e), e.getMarker());
+            record.failFromWork(failureMessage(e, record.callerValues), e.getMarker());
         }
         catch (Exception e) // NOSONAR job failures are retained for polling
         {
-            record.failFromWork(failureMessage(e), null);
+            record.failFromWork(failureMessage(e, record.callerValues), null);
         }
         catch (Error e) // NOSONAR fail the record before logging and rethrowing the Error
         {
-            record.failFromWork(failureMessage(e), null);
+            record.failFromWork(failureMessage(e, record.callerValues), null);
             Log.error("Background job " + record.id + " failed with an Error", e); //$NON-NLS-1$ //$NON-NLS-2$
             throw e;
         }
@@ -1381,17 +1381,18 @@ public final class BackgroundJobs implements AutoCloseable
         return timeoutMs + " ms"; //$NON-NLS-1$
     }
 
-    private static String failureMessage(Throwable failure)
+    /** Polled by later calls too: private locations go, except those the call that started the job passed. */
+    private static String failureMessage(Throwable failure, List<String> callerValues)
     {
         String message = failure.getMessage();
         return message == null || message.isBlank()
-            ? failure.getClass().getSimpleName() : message;
+            ? failure.getClass().getSimpleName() : LocationScrubber.current().scrub(message, callerValues);
     }
 
-    private static String committedCancellationFailureDetail(Throwable failure)
+    private static String committedCancellationFailureDetail(Throwable failure, List<String> callerValues)
     {
         return "The owning tool's cancellation handler failed, so the committed " //$NON-NLS-1$
-            + "work was NOT reported as stopped: " + failureMessage(failure); //$NON-NLS-1$
+            + "work was NOT reported as stopped: " + failureMessage(failure, callerValues); //$NON-NLS-1$
     }
 
     private static void awaitTermination(ExecutorService executor)
@@ -1469,6 +1470,9 @@ public final class BackgroundJobs implements AutoCloseable
          */
         private final AtomicReference<WorkState> workState =
             new AtomicReference<>(WorkState.NOT_STARTED);
+
+        /** The values the call that started the job passed: its failure text keeps them. */
+        final List<String> callerValues = LocationScrubber.callerValues();
 
         JobRecord(String id, String owningTool, String initialProgress,
             CancellationCapability cancellation)
@@ -1831,7 +1835,7 @@ public final class BackgroundJobs implements AutoCloseable
             {
                 progress.add(new ProgressEntry(System.currentTimeMillis(),
                     "The owning tool's cancellation handler failed after its guard expired; " //$NON-NLS-1$
-                        + "no late stop was reconciled: " + failureMessage(failure))); //$NON-NLS-1$
+                        + "no late stop was reconciled: " + failureMessage(failure, callerValues))); //$NON-NLS-1$
                 return false;
             }
             return reconcileLateCancellation(outcome);
@@ -1852,7 +1856,7 @@ public final class BackgroundJobs implements AutoCloseable
             {
                 // A real failure that won the same narrow race is more precise than saying only
                 // that the handler missed its budget.
-                failureDetail = committedCancellationFailureDetail(lateCancellationFailure);
+                failureDetail = committedCancellationFailureDetail(lateCancellationFailure, callerValues);
             }
             lateCancellationOutcome = null;
             lateCancellationFailure = null;

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.git.GitFailureLog;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -94,7 +95,7 @@ final class GitProcess
                 ToolResult timeout = ToolResult.error("'" + safeCommand + "' timed out after " + timeoutSeconds //$NON-NLS-1$ //$NON-NLS-2$
                     + " seconds and was killed. Check network connectivity / the remote, or run a smaller " //$NON-NLS-1$
                     + "command."); //$NON-NLS-1$
-                attachOutput(timeout, safeCommand, captured);
+                attachOutput(timeout, safeCommand, captured, argv, workTree);
                 return timeout.toJson();
             }
             drain.join(DRAIN_JOIN_MILLIS);
@@ -106,7 +107,7 @@ final class GitProcess
                 : ToolResult.error("git exited with code " + exitCode + " for '" + safeCommand //$NON-NLS-1$ //$NON-NLS-2$
                     + "'. See 'output' for git's own message."); //$NON-NLS-1$
             result.put(GitCommand.KEY_EXIT_CODE, exitCode);
-            attachOutput(result, safeCommand, captured);
+            attachOutput(result, safeCommand, captured, argv, workTree);
             if (exitCode == 0 && onSuccess != null)
             {
                 onSuccess.accept(result);
@@ -126,7 +127,7 @@ final class GitProcess
             // produced everything, and dropping it would hide what actually happened.
             GitOutput.Capture captured = GitOutput.capture(out, false);
             ToolResult interrupted = ToolResult.error("'" + safeCommand + "' was interrupted."); //$NON-NLS-1$ //$NON-NLS-2$
-            attachOutput(interrupted, safeCommand, captured);
+            attachOutput(interrupted, safeCommand, captured, argv, workTree);
             return interrupted.toJson();
         }
         finally
@@ -138,13 +139,65 @@ final class GitProcess
         }
     }
 
-    private static void attachOutput(ToolResult result, String safeCommand, GitOutput.Capture captured)
+    private static void attachOutput(ToolResult result, String safeCommand, GitOutput.Capture captured,
+        List<String> argv, File workTree)
     {
-        result.put(GitCommand.KEY_COMMAND, safeCommand).put(GitCommand.KEY_OUTPUT, captured.text);
+        result.put(GitCommand.KEY_COMMAND, safeCommand).put(GitCommand.KEY_OUTPUT,
+            withoutLocations(captured.text, argv, workTree));
         if (captured.truncated)
         {
             result.put(GitCommand.KEY_TRUNCATED, true);
         }
+    }
+
+    /** {@code init} prints a computed path and git's own messages only: its whole output is scrubbed by known roots. */
+    static final java.util.Set<String> LOCATION_SUBCOMMANDS = java.util.Set.of(GitCommand.INIT);
+
+    /**
+     * The {@code rev-parse} options that print a location of this host; with one of them its whole output is scrubbed.
+     * {@code --show-cdup} and {@code --show-prefix} print relative paths and are not here.
+     */
+    static final java.util.Set<String> REV_PARSE_LOCATION_OPTIONS = java.util.Set.of("--show-toplevel", "--git-dir", //$NON-NLS-1$ //$NON-NLS-2$
+        "--absolute-git-dir", "--git-common-dir", "--git-path", "--show-superproject-working-tree", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        "--resolve-git-dir", "--shared-index-path"); //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** How git starts a diagnostic line; its message language is pinned to C by {@link GitEnvironment}. */
+    private static final java.util.regex.Pattern DIAGNOSTIC = java.util.regex.Pattern.compile(
+        "^(?:fatal|error|warning|hint): "); //$NON-NLS-1$
+
+    /**
+     * The folders of this host that git itself prints are replaced by name, except what the command passed: the
+     * whole output of the {@link #LOCATION_SUBCOMMANDS} and of a {@code rev-parse} with one of the
+     * {@link #REV_PARSE_LOCATION_OPTIONS}, and elsewhere only git's diagnostic lines
+     * ({@code fatal:}, {@code error:}, {@code warning:}, {@code hint:}). Every other line is passed through byte for
+     * byte: git mixes repository content and stored configuration on arbitrary lines.
+     */
+    static String withoutLocations(String output, List<String> argv, File workTree)
+    {
+        if (output == null || output.isEmpty())
+        {
+            return output;
+        }
+        List<LocationScrubber.Root> repository = workTree == null ? List.of()
+            : List.of(LocationScrubber.Root.of(workTree.getAbsolutePath(), LocationScrubber.REPOSITORY));
+        LocationScrubber scrubber = LocationScrubber.current(repository);
+        List<String> operands = argv.size() > 1 ? argv.subList(1, argv.size()) : List.of();
+        if (argv.size() > 1 && (LOCATION_SUBCOMMANDS.contains(argv.get(1))
+            || ("rev-parse".equals(argv.get(1)) && argv.stream().anyMatch(REV_PARSE_LOCATION_OPTIONS::contains)))) //$NON-NLS-1$
+        {
+            return scrubber.scrub(output, operands);
+        }
+        StringBuilder out = new StringBuilder(output.length());
+        int start = 0;
+        while (start < output.length())
+        {
+            int newline = output.indexOf('\n', start);
+            int end = newline < 0 ? output.length() : newline + 1;
+            String line = output.substring(start, end);
+            out.append(DIAGNOSTIC.matcher(line).lookingAt() ? scrubber.scrub(line, operands) : line);
+            start = end;
+        }
+        return out.toString();
     }
 
     private static void cleanUp(Process process, List<ProcessHandle> descendants, long deadline,

@@ -503,13 +503,22 @@ public class ImportProjectFromFileToolTest
         };
         Map<String, String> args = params(tempFile(".cf").toString(), name, FULL_WAIT);
         args.put("location", location.toString());
-        String result = tool().execute(args);
+        String result = executeAsCall(args);
         assertError(result, "is a non-empty directory.");
         assertEquals("location '" + location + "' is a non-empty directory. Choose a new or empty folder. Nothing was imported.",
             JsonParser.parseString(result).getAsJsonObject().get("error").getAsString());
         assertNoMutationMarker(result);
         assertTrue(importer.calls.isEmpty());
         assertEquals("keep", Files.readString(keep));
+    }
+
+    /** As dispatch runs a call: its values are the caller's own, also in the failure text of the job it starts. */
+    private String executeAsCall(Map<String, String> args)
+    {
+        try (var caller = com.ditrix.edt.mcp.server.utils.LocationScrubber.asCaller(args.values()))
+        {
+            return tool().execute(args);
+        }
     }
 
     @Test
@@ -522,7 +531,7 @@ public class ImportProjectFromFileToolTest
         Map<String, String> args = params(tempFile(".cf").toString(), name, FULL_WAIT);
         args.put("location", location.toString());
         importer.failure = new IllegalStateException("CLI failed");
-        String result = tool().execute(args);
+        String result = executeAsCall(args);
         assertError(result, "CLI failed");
         String error = JsonParser.parseString(result).getAsJsonObject().get("error").getAsString();
         assertTrue(error, error.contains("at " + location + ":"));

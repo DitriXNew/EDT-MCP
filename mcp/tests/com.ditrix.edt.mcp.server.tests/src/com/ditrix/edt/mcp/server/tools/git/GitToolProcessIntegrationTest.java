@@ -307,13 +307,12 @@ public class GitToolProcessIntegrationTest
     public void testRunsInTheGivenWorkTreeNotTheProcessDirectory() throws Exception
     {
         // The work tree is passed in, so the result must describe THIS repository even though the
-        // JVM's own working directory is somewhere else entirely.
+        // JVM's own working directory is somewhere else entirely. Its folder is shown by name only.
         JsonObject result = run("rev-parse --show-toplevel"); //$NON-NLS-1$
         String output = result.get("output").getAsString().trim(); //$NON-NLS-1$
 
         assertTrue(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
-        assertEquals(repository.toRealPath().toString().replace('\\', '/'),
-            output.replace('\\', '/'));
+        assertEquals(com.ditrix.edt.mcp.server.utils.LocationScrubber.REPOSITORY, output);
     }
 
     /**
@@ -673,8 +672,8 @@ public class GitToolProcessIntegrationTest
 
     /**
      * git itself DOES create a repository nested inside another (positive control), which is exactly
-     * why the tool's refusal is needed: for a folder inside this test's repository it refuses and names
-     * the repository's root.
+     * why the tool's refusal is needed: for a folder inside this test's repository it refuses and says
+     * where the repository's root is relative to the project folder, without naming a folder.
      */
     @Test(timeout = 60_000)
     public void testANestedInitIsRefusedAlthoughGitWouldRunIt() throws Exception
@@ -683,7 +682,9 @@ public class GitToolProcessIntegrationTest
         String refusal = GitRepositoryBoundary.existingRepositoryRefusal(nested.toFile(), "Sales"); //$NON-NLS-1$
         assertNotNull("a folder inside a work tree must be refused", refusal); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("lies inside that repository")); //$NON-NLS-1$
-        assertTrue(refusal, refusal.contains(repository.getFileName().toString()));
+        assertTrue(refusal, refusal.contains("whose root is 2 folders above the project folder")); //$NON-NLS-1$
+        assertFalse(refusal, refusal.contains(repository.toString()));
+        assertFalse(refusal, refusal.contains(repository.toRealPath().toString()));
 
         Path control = Files.createDirectories(repository.resolve("control")); //$NON-NLS-1$
         HelperResult nestedByGit = runHelper(control, Arrays.asList(gitExecutable, "init", "-q")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -692,9 +693,9 @@ public class GitToolProcessIntegrationTest
     }
 
     /**
-     * In a LINKED worktree ({@code git worktree add}) the refusal names the worktree folder - where the
-     * project's files are - not its git directory under {@code .git/worktrees}, which is what the
-     * bundled JGit reports for one (it sees a linked worktree as bare).
+     * In a LINKED worktree ({@code git worktree add}) the refusal places the root at the worktree folder -
+     * where the project's files are - not at its git directory under {@code .git/worktrees}, which is what
+     * the bundled JGit reports for one (it sees a linked worktree as bare).
      */
     @Test(timeout = 60_000)
     public void testANestedInitInALinkedWorktreeNamesTheWorktreeFolder() throws Exception
@@ -706,7 +707,8 @@ public class GitToolProcessIntegrationTest
         String refusal = GitRepositoryBoundary.existingRepositoryRefusal(nested.toFile(), "Sales"); //$NON-NLS-1$
 
         assertNotNull(refusal);
-        assertTrue(refusal, refusal.contains("repository at '" + linked.toRealPath() + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(refusal, refusal.contains("whose root is 2 folders above the project folder")); //$NON-NLS-1$
+        assertFalse(refusal, refusal.contains(linked.toRealPath().toString()));
         assertFalse(refusal, refusal.contains("worktrees")); //$NON-NLS-1$
         git("worktree", "remove", "--force", linked.toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }

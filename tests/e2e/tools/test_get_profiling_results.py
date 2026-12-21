@@ -42,8 +42,10 @@ def test_profiling_fixture_summary_paging_and_compare():
     assert_contains(first, 'offset=1', 'lines offers next page')
     assert_contains(second, 'Showing 2-2 of 2.', 'second page reaches the end')
     assert 'next page' not in second, second
-    rows1 = [line for line in first.splitlines() if line.startswith('| TestConfiguration')]
-    rows2 = [line for line in second.splitlines() if line.startswith('| TestConfiguration')]
+    assert_contains(first, '| Project | fqn | moduleType |', 'modules are named by fqn + moduleType')
+    module_cells = '| CommonModule.tests_SampleTests | Module |'
+    rows1 = [line for line in first.splitlines() if module_cells in line]
+    rows2 = [line for line in second.splitlines() if module_cells in line]
     assert len(rows1) == len(rows2) == 1 and rows1 != rows2, (rows1, rows2)
     callers = _read(mode='callers', methodFilter='ОжидаетЧто', moduleFilter='tests_SampleTests')
     for fragment in ('Callers of `ОжидаетЧто`', 'by inclusive time', 'Inclusive ms', 'ЮТест.ОжидаетЧто(2 + 2)'):

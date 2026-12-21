@@ -12,9 +12,12 @@ harness raises the bar to **Sonnet 5** and measures the full proposal.
 
 The benchmark uses the historical tool set in `tools_list.v1_baseline.json` for all four
 arms. V4 takes current descriptions from `tests/e2e/tools_list.golden.json` where
-available. The pinned catalogue, labels and recorded answers retain retired names so
-the original scores can be reproduced. For a debug run on a current server, call
-`run_yaxunit_tests(debug=true)`.
+available. The catalogue, labels and recorded answers address modules the way the current
+server does: `fqn` + `moduleType` for a module, `fqn` for a form or template, and
+`objects` / `objectFqns` to filter by object. The answers were recorded with file-path
+arguments and are stored converted to that form; every per-question result is unchanged.
+The pinned catalogue still lists the retired `debug_yaxunit_tests` alias; for a debug run
+on a current server, call `run_yaxunit_tests(debug=true)`.
 
 | arm | `description` | `inputSchema` parameter prose |
 |---|---|---|
@@ -94,8 +97,8 @@ whole proposal rests on is *measured*, including whether it fires at all and wha
 
 ## Grading
 
-Everything is checked against the real schema in `contract.json` (generated from the
-golden): tool exists, parameter names exist, required parameters present, enum values
+Everything is checked against the schema in `contract.json` (generated from the pinned
+catalogue by `build_catalogs.py`): tool exists, parameter names exist, required parameters present, enum values
 legal. The only authored label is the expected tool; every question where an arm
 disagreed with it was re-inspected by hand, which is how three labels were corrected
 (the model used `run_yaxunit_tests(debug=true)` where the label expected an older alias).

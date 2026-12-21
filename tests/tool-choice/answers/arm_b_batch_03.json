@@ -47,7 +47,7 @@
    {
     "tool": "set_breakpoint",
     "args": {
-     "modulePath": "CommonModules/Расчеты/Module.bsl",
+     "fqn": "CommonModule.Расчеты",
      "lineNumber": 42,
      "projectName": "TestConfiguration"
     }
@@ -68,7 +68,8 @@
    {
     "tool": "set_breakpoint",
     "args": {
-     "modulePath": "Documents/SalesOrder/ObjectModule.bsl",
+     "fqn": "Document.SalesOrder",
+     "moduleType": "ObjectModule",
      "lineNumber": 15,
      "projectName": "TestConfiguration"
     }
@@ -83,7 +84,7 @@
    {
     "tool": "remove_breakpoint",
     "args": {
-     "modulePath": "CommonModules/Расчеты/Module.bsl",
+     "fqn": "CommonModule.Расчеты",
      "lineNumber": 42,
      "projectName": "TestConfiguration"
     }

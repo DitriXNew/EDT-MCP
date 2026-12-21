@@ -77,6 +77,41 @@ public class SemanticSearchToolTest
         assertTrue(result, result.contains("documentation"));
     }
 
+    @Test public void hitsAndCoverageNameNoPrivateLocation()
+    {
+        String home = System.getProperty("user.home");
+        String sep = java.io.File.separator;
+        var service = mock(SemanticSearchService.class);
+        var coverage = new Coverage(Readiness.ready, List.of(new SourceCoverage(Source.documentation,
+            "[" + home + sep + "docs]", 1, 0, 0, "Indexed folders: [" + home + sep + "docs]")), null, Map.of());
+        when(service.search(any())).thenReturn(new SearchResult(coverage, 2, List.of(
+            new MethodHit(new Location("P", "CommonModules/Calc/Module.bsl", 2, 4),
+                "Find", 1, "hash", false, false, "Find()", "body"),
+            new DocumentationHit(new Location("", home + sep + "docs" + sep + "guide.md", 1, 2),
+                List.of("Heading"), "text"))));
+        String result = new SemanticSearchTool(() -> service).execute(Map.of("query", "Find"));
+        assertTrue(result, result.contains("| CommonModule.Calc Module |"));
+        assertFalse(result, result.contains("CommonModules/Calc/Module.bsl"));
+        assertTrue(result, result.contains("by the module's fqn and moduleType"));
+        assertFalse(result, result.contains(home + sep));
+        assertTrue(result, result.contains("{user home}" + sep + "docs" + sep + "guide.md"));
+    }
+
+    @Test public void aConfiguredFolderOutsideEveryRootIsNamedByItsName()
+    {
+        String sep = java.io.File.separator;
+        String folder = sep.equals("\\") ? "Q:\\srv\\manuals" : "/srv/manuals"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        var service = mock(SemanticSearchService.class);
+        when(service.configuredFolders()).thenReturn(List.of(folder));
+        var coverage = new Coverage(Readiness.ready, List.of(new SourceCoverage(Source.documentation,
+            "[" + folder + "]", 1, 0, 0, "Indexed folders: [" + folder + "]")), null, Map.of()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        when(service.search(any())).thenReturn(new SearchResult(coverage, 1, List.of(
+            new DocumentationHit(new Location("", folder + sep + "guide.md", 1, 2), List.of("Heading"), "text")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String result = new SemanticSearchTool(() -> service).execute(Map.of("query", "Find")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(result, result.contains(folder));
+        assertTrue(result, result.contains("{folder manuals}" + sep + "guide.md")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     @Test public void defaultsAndNotIndexed()
     {
         var service = mock(SemanticSearchService.class);

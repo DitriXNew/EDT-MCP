@@ -19,7 +19,7 @@
    {"tool": "get_tool_guide", "args": {"toolName": "create_metadata"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.ПечатьЗаказа"}},
    {"tool": "modify_metadata", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.ПечатьЗаказа", "template": {"cells": [{"row": 0, "col": 0, "text": "Заказ на продажу №[Номер] от [Дата]"}]}}},
-   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "templatePath": "Document.SalesOrder.Template.ПечатьЗаказа"}}
+   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.ПечатьЗаказа"}}
   ],
   "expected_result": "Новый макет печатной формы создан, заполнен содержимым и отрисован скриншотом для проверки.",
   "confidence": 3
@@ -42,7 +42,7 @@
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "create_metadata"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура.Command.ПечатьЭтикетки"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "Catalog.Номенклатура", "moduleType": "CommandModule", "commandName": "ПечатьЭтикетки", "source": "&НаКлиенте\nПроцедура ПечатьЭтикетки(ПараметрыВыполненияКоманды)\n\nКонецПроцедуры"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура.Command.ПечатьЭтикетки", "moduleType": "CommandModule", "source": "&НаКлиенте\nПроцедура ПечатьЭтикетки(ПараметрыВыполненияКоманды)\n\nКонецПроцедуры"}},
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration", "objectFqns": ["Catalog.Номенклатура.Command.ПечатьЭтикетки"]}}
   ],
   "expected_result": "Команда ПечатьЭтикетки создана у справочника, в её модуль записан код, и по объекту показаны текущие ошибки валидации.",
@@ -131,7 +131,7 @@
   "calls": [
    {"tool": "search_in_code", "args": {"projectName": "TestConfiguration", "query": "печать"}},
    {"tool": "get_metadata_details", "args": {"projectName": "TestConfiguration", "objectFqns": ["Document.SalesOrder"], "full": true}},
-   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "templatePath": "Document.SalesOrder.Template.ПечатьЗаказа"}}
+   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.ПечатьЗаказа"}}
   ],
   "expected_result": "Упоминания печати в коде найдены, макеты документа показаны через его детальные свойства, и один из макетов отрисован скриншотом.",
   "confidence": 3
@@ -157,9 +157,9 @@
  {
   "id": "c090",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "objectName": "РеализацияТоваров", "metadataType": "documents"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/РеализацияТоваров/Ext/ObjectModule.bsl"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/РеализацияТоваров/Ext/ObjectModule.bsl"}}
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров", "metadataType": "documents"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule"}}
   ],
   "expected_result": "Все модули документа показаны, модуль объекта открыт, и структура его процедур и функций выведена.",
   "confidence": 3
@@ -168,8 +168,8 @@
   "id": "c091",
   "calls": [
    {"tool": "search_in_code", "args": {"projectName": "TestConfiguration", "query": "Склад"}},
-   {"tool": "go_to_definition", "args": {"projectName": "TestConfiguration", "symbol": "<имя метода из найденного совпадения>", "modulePath": "<путь модуля из найденного совпадения>"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "<путь модуля из найденного совпадения>", "methodName": "<имя метода из найденного совпадения>", "direction": "callers"}}
+   {"tool": "go_to_definition", "args": {"projectName": "TestConfiguration", "symbol": "<имя метода из найденного совпадения>", "fqn": "<путь модуля из найденного совпадения>"}},
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "<путь модуля из найденного совпадения>", "methodName": "<имя метода из найденного совпадения>", "direction": "callers"}}
   ],
   "expected_result": "Строка Склад найдена в коде, определение содержащего её метода открыто, и показаны все вызывающие этот метод места.",
   "confidence": 3
@@ -253,7 +253,7 @@
   "calls": [
    {"tool": "get_problem_summary", "args": {"projectName": "TestConfiguration"}},
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "<модуль с наибольшим числом ошибок из get_project_errors>"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "<модуль с наибольшим числом ошибок из get_project_errors>"}},
    {"tool": "run_yaxunit_tests", "args": {"projectName": "TestConfiguration", "tags": ["smoke"]}},
    {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "D:\\daily"}}
   ],
@@ -265,8 +265,8 @@
   "calls": [
    {"tool": "get_event_log", "args": {"projectName": "УправлениеТорговлей", "severity": ["Error"]}},
    {"tool": "search_in_code", "args": {"projectName": "УправлениеТорговлей", "query": "<имя метода из текста ошибки>"}},
-   {"tool": "read_method_source", "args": {"projectName": "УправлениеТорговлей", "modulePath": "<путь модуля из найденного совпадения>", "methodName": "<имя метода из текста ошибки>"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "УправлениеТорговлей", "modulePath": "<путь модуля из найденного совпадения>", "lineNumber": "<строка внутри метода>"}}
+   {"tool": "read_method_source", "args": {"projectName": "УправлениеТорговлей", "fqn": "<путь модуля из найденного совпадения>", "methodName": "<имя метода из текста ошибки>"}},
+   {"tool": "set_breakpoint", "args": {"projectName": "УправлениеТорговлей", "fqn": "<путь модуля из найденного совпадения>", "lineNumber": "<строка внутри метода>"}}
   ],
   "expected_result": "Записи журнала регистрации с ошибкой получены, метод из текста ошибки найден в коде, его исходник показан, и в нём поставлен брейкпоинт.",
   "confidence": 3

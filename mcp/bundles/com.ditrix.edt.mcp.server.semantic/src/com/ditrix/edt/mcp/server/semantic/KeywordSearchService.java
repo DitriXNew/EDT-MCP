@@ -1389,6 +1389,18 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return false;
     }
 
+    @Override public List<String> configuredFolders() {
+        var folders = new ArrayList<String>();
+        for (var source : List.of(Source.documentation, Source.tests)) {
+            for (var include : FolderRules.parse(configuredFolders(source)).includes) {
+                try {
+                    var base = java.nio.file.Path.of(include.base());
+                    if (base.isAbsolute()) { folders.add(base.normalize().toString()); }
+                } catch (java.nio.file.InvalidPathException invalid) { /* Never indexed: nothing to name. */ }
+            }
+        }
+        return folders;
+    }
     private List<String> configuredFolders(Source source) {
         return source == Source.documentation ? effectiveSettings().documentationFolders() : effectiveSettings().testFolders();
     }

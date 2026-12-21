@@ -384,7 +384,7 @@
  {
   "id": "q247",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "objectName": "Номенклатура"}}
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура"}}
   ],
   "expected_result": "Будет показан список модулей справочника Номенклатура в TestConfiguration через list_modules.",
   "confidence": 5
@@ -400,8 +400,8 @@
  {
   "id": "q249",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "documents", "objectName": "SalesOrder"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/SalesOrder/ManagerModule.bsl"}}
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "documents", "fqn": "Document.SalesOrder"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "moduleType": "ManagerModule"}}
   ],
   "expected_result": "Будет прочитан модуль менеджера документа Document.SalesOrder целиком через list_modules (уточнение пути) и read_module_source.",
   "confidence": 4
@@ -409,7 +409,7 @@
  {
   "id": "q250",
   "calls": [
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/ОбщегоНазначения/Module.bsl", "startLine": 1, "endLine": 50}}
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ОбщегоНазначения", "startLine": 1, "endLine": 50}}
   ],
   "expected_result": "Будут показаны первые 50 строк модуля CommonModule.ОбщегоНазначения через read_module_source.",
   "confidence": 5

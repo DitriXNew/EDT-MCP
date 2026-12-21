@@ -233,7 +233,7 @@
  {
   "id": "q329",
   "calls": [
-   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "formPath": "Document.SalesOrder.Form.DocumentForm"}}
+   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Form.DocumentForm"}}
   ],
   "expected_result": "Получен скриншот формы Document.SalesOrder.Form.DocumentForm.",
   "confidence": 5
@@ -241,7 +241,7 @@
  {
   "id": "q330",
   "calls": [
-   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "formPath": "Catalog.Partners.Form.ItemForm"}}
+   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Partners.Form.ItemForm"}}
   ],
   "expected_result": "Получены координаты и размеры элементов формы Catalog.Partners.Form.ItemForm без картинки.",
   "confidence": 5
@@ -249,7 +249,7 @@
  {
   "id": "q331",
   "calls": [
-   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "templatePath": "Document.SalesOrder.Template.СчетНаОплату"}}
+   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.СчетНаОплату"}}
   ],
   "expected_result": "Показан предпросмотр печати макета Document.SalesOrder.Template.СчетНаОплату.",
   "confidence": 5

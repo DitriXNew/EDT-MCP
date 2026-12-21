@@ -28,7 +28,7 @@
   "id": "q104",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "set_breakpoint"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.Расчеты", "lineNumber": 42}}
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "lineNumber": 42}}
   ],
   "expected_result": "Инструмент поставит точку останова на 42-й строке модуля CommonModule.Расчеты проекта TestConfiguration.",
   "confidence": 4
@@ -37,7 +37,7 @@
   "id": "q105",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "set_breakpoint"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "Document.SalesOrder", "lineNumber": 15}}
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "lineNumber": 15}}
   ],
   "expected_result": "Инструмент поставит точку останова на 15-й строке модуля объекта Document.SalesOrder проекта TestConfiguration.",
   "confidence": 4
@@ -46,7 +46,7 @@
   "id": "q106",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "remove_breakpoint"}},
-   {"tool": "remove_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.Расчеты", "lineNumber": 42}}
+   {"tool": "remove_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "lineNumber": 42}}
   ],
   "expected_result": "Инструмент снимет точку останова с 42-й строки модуля CommonModule.Расчеты в проекте TestConfiguration.",
   "confidence": 4

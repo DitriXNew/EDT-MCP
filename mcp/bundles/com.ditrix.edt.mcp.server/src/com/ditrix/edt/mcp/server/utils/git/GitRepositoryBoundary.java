@@ -62,7 +62,7 @@ public final class GitRepositoryBoundary
         {
             // Borrowed from EGit: read, never closed here (see Resolution#closeIfOwned).
             return InitTarget.refused(ToolResult.error(nestedRepositoryMessage(projectName,
-                repositoryRoot(project.getLocation() == null ? null : project.getLocation().toFile(), mapped),
+                project.getLocation() == null ? null : project.getLocation().toFile(), repositoryRoot(project.getLocation() == null ? null : project.getLocation().toFile(), mapped),
                 "the project is shared with Git (EGit) in that repository")).toJson()); //$NON-NLS-1$
         }
         if (project.getLocation() == null)
@@ -74,8 +74,8 @@ public final class GitRepositoryBoundary
         File folder = project.getLocation().toFile();
         if (!folder.isDirectory())
         {
-            return InitTarget.refused(ToolResult.error("The folder of project '" + projectName + "' (" //$NON-NLS-1$ //$NON-NLS-2$
-                + folder + ") does not exist on disk. Refresh or re-import the project in EDT, then " //$NON-NLS-1$
+            return InitTarget.refused(ToolResult.error("The folder of project '" + projectName //$NON-NLS-1$
+                + "' does not exist on disk. Refresh or re-import the project in EDT, then " //$NON-NLS-1$
                 + "retry.").toJson()); //$NON-NLS-1$
         }
         String refusal = existingRepositoryRefusal(folder, projectName);
@@ -91,7 +91,7 @@ public final class GitRepositoryBoundary
      * {@code null} when no repository is there or above it.
      * <p>
      * Three answers refuse. A {@code .git} entry in the folder OR IN ANY FOLDER ABOVE IT - a
-     * directory, a file, or a link, even a broken one - named by the folder that holds it: JGit's
+     * directory, a file, or a link, even a broken one: JGit's
      * upward search skips a {@code .git} file it cannot follow and would report "nothing here", while
      * git itself stops at that file ({@code fatal: invalid gitfile format}, measured on git 2.35), so
      * the walk runs before JGit is asked. A repository JGit finds up the tree without a {@code .git}
@@ -103,7 +103,7 @@ public final class GitRepositoryBoundary
      * through a junction or a symbolic link has the ancestors of its target, which are the ones git
      * walks (measured on git 2.35 / Windows: in a junction to a folder inside a work tree,
      * {@code rev-parse --show-toplevel} names that work tree and {@code init} nests a repository in
-     * it). The real path is checked first, so a refusal names the physical repository root. A real
+     * it). The real path is checked first, so a refusal places the physical repository root. A real
      * path that cannot be resolved refuses (fail closed).
      * <p>
      * Not atomic with the {@code git init} that follows: a repository created in between is not
@@ -119,21 +119,21 @@ public final class GitRepositoryBoundary
         switch (enclosing.kind())
         {
             case REAL_PATH_UNRESOLVED:
-                return "The real location of the folder of project '" + projectName + "' (" + folder //$NON-NLS-1$ //$NON-NLS-2$
-                    + ") could not be resolved, so this tool cannot tell whether it lies inside a git repository. " //$NON-NLS-1$
+                return "The real location of the folder of project '" + projectName //$NON-NLS-1$
+                    + "' could not be resolved, so this tool cannot tell whether it lies inside a git repository. " //$NON-NLS-1$
                     + "'git init' is refused rather than run blind: check the folder (and any link or junction " //$NON-NLS-1$
                     + "on its path) in a terminal."; //$NON-NLS-1$
             case ENTRY:
-                return nestedRepositoryMessage(projectName, enclosing.root(),
+                return nestedRepositoryMessage(projectName, folder, enclosing.root(),
                     enclosing.atStart() ? "the project folder already holds a '.git' entry" //$NON-NLS-1$
                         : "the project folder lies inside that repository"); //$NON-NLS-1$
             case UNREADABLE:
                 return "A git repository was found above the folder of project '" + projectName //$NON-NLS-1$
-                    + "' (" + folder + "), but it could not be opened, so this tool cannot tell whether " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "', but it could not be opened, so this tool cannot tell whether " //$NON-NLS-1$
                     + "the project already belongs to it. 'git init' is refused rather than run blind: " //$NON-NLS-1$
                     + "check that repository and the git configuration in a terminal."; //$NON-NLS-1$
             case FOUND:
-                return nestedRepositoryMessage(projectName, enclosing.root(),
+                return nestedRepositoryMessage(projectName, folder, enclosing.root(),
                     "the project folder lies inside that repository"); //$NON-NLS-1$
             default:
                 return null;
@@ -250,12 +250,49 @@ public final class GitRepositoryBoundary
      * The refusal for a project that already belongs to a repository: it names the repository's
      * root, so the caller can run its commands there instead.
      */
-    private static String nestedRepositoryMessage(String projectName, File root, String why)
+    private static String nestedRepositoryMessage(String projectName, File folder, File root, String why)
     {
-        return "Project '" + projectName + "' already belongs to the git repository at '" + root //$NON-NLS-1$ //$NON-NLS-2$
-            + "' (" + why + "). 'git init' here would create a repository nested inside it, so it " //$NON-NLS-1$ //$NON-NLS-2$
+        return "Project '" + projectName + "' already belongs to " + whereIs(folder, root) //$NON-NLS-1$
+            + " (" + why + "). 'git init' here would create a repository nested inside it, so it " //$NON-NLS-1$ //$NON-NLS-2$
             + "is refused. Run git commands for this project without 'init' - they use that " //$NON-NLS-1$
             + "repository."; //$NON-NLS-1$
+    }
+
+    /**
+     * Names a repository root by where it lies from the project folder, never by its location: the answer must not
+     * show where the project lives.
+     */
+    static String whereIs(File folder, File root)
+    {
+        if (folder == null || root == null)
+        {
+            return "a git repository"; //$NON-NLS-1$
+        }
+        java.nio.file.Path start = realOrAbsolute(folder);
+        java.nio.file.Path top = realOrAbsolute(root);
+        if (start.equals(top))
+        {
+            return "the git repository in the project folder itself"; //$NON-NLS-1$
+        }
+        if (start.startsWith(top))
+        {
+            int levels = start.getNameCount() - top.getNameCount();
+            return "the git repository whose root is " + levels //$NON-NLS-1$
+                + (levels == 1 ? " folder" : " folders") + " above the project folder"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        return "a git repository outside the project folder, reached through a link on its path"; //$NON-NLS-1$
+    }
+
+    private static java.nio.file.Path realOrAbsolute(File file)
+    {
+        try
+        {
+            return file.toPath().toRealPath();
+        }
+        catch (IOException | RuntimeException e)
+        {
+            return file.toPath().toAbsolutePath().normalize();
+        }
     }
 
     /**

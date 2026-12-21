@@ -2,9 +2,9 @@
  {
   "id": "c101",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "objectName": "Номенклатура", "metadataType": "catalogs"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Номенклатура/Forms/ФормаСписка/Module.bsl", "includeComments": true}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Номенклатура/Forms/ФормаСписка/Module.bsl", "methodName": "ПриОткрытии"}}
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "metadataType": "catalogs"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура.Form.ФормаСписка", "includeComments": true}},
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура.Form.ФормаСписка", "methodName": "ПриОткрытии"}}
   ],
   "expected_result": "Показаны структура модуля формы списка Номенклатуры и код обработчика ПриОткрытии, объясняющий причину зависания.",
   "confidence": 4
@@ -23,8 +23,8 @@
  {
   "id": "c103",
   "calls": [
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl", "lineNumber": 50}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl", "lineNumber": 120}},
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "lineNumber": 50}},
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "lineNumber": 120}},
    {"tool": "list_breakpoints", "args": {"projectName": "TestConfiguration"}},
    {"tool": "get_applications", "args": {"projectName": "TestConfiguration"}},
    {"tool": "debug_launch", "args": {"projectName": "TestConfiguration", "applicationId": "<default application>", "updateBeforeLaunch": true}}
@@ -47,7 +47,7 @@
   "id": "c105",
   "calls": [
    {"tool": "get_profiling_results", "args": {"applicationId": "app-1", "moduleFilter": "Обмен"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl", "methodName": "<самый тяжёлый метод из результатов профилирования>", "direction": "callees"}}
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "methodName": "<самый тяжёлый метод из результатов профилирования>", "direction": "callees"}}
   ],
   "expected_result": "Показаны результаты профилирования app-1 по модулям с Обмен в названии и построено дерево вызовов вниз от самого тяжёлого метода.",
   "confidence": 3
@@ -55,8 +55,8 @@
  {
   "id": "c106",
   "calls": [
-   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl"}},
-   {"tool": "go_to_definition", "args": {"projectName": "TestConfiguration", "symbol": "<метод-получатель из исходящего вызова>", "modulePath": "CommonModules/Обмен/Module.bsl", "includeSource": true}}
+   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен"}},
+   {"tool": "go_to_definition", "args": {"projectName": "TestConfiguration", "symbol": "<метод-получатель из исходящего вызова>", "fqn": "CommonModule.Обмен", "includeSource": true}}
   ],
   "expected_result": "Показаны исходящие структуры (ключи, которые собирает метод) модуля CommonModule.Обмен и найден код метода-получателя.",
   "confidence": 4
@@ -64,9 +64,9 @@
  {
   "id": "c107",
   "calls": [
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl", "methodName": "ОтправитьДанные"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl", "methodName": "ОтправитьДанные", "direction": "callers"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl", "mode": "searchReplace", "oldSource": "<текущая сигнатура ОтправитьДанные>", "source": "<новая сигнатура и тело ОтправитьДанные>"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "methodName": "ОтправитьДанные"}},
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "methodName": "ОтправитьДанные", "direction": "callers"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "mode": "searchReplace", "oldSource": "<текущая сигнатура ОтправитьДанные>", "source": "<новая сигнатура и тело ОтправитьДанные>"}}
   ],
   "expected_result": "Показан код функции ОтправитьДанные и список всех вызывающих её мест, после чего сигнатура функции переписана в модуле.",
   "confidence": 4
@@ -94,10 +94,10 @@
  {
   "id": "c110",
   "calls": [
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Номенклатура/Ext/ObjectModule.bsl"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Номенклатура/Ext/ManagerModule.bsl"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Номенклатура/Ext/ManagerModule.bsl", "mode": "append", "source": "<перенесённый код из модуля объекта>"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Номенклатура/Ext/ObjectModule.bsl", "mode": "replace", "source": "<модуль объекта без перенесённого кода>", "overwrite": true}}
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "moduleType": "ObjectModule"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "moduleType": "ManagerModule"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "moduleType": "ManagerModule", "mode": "append", "source": "<перенесённый код из модуля объекта>"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "moduleType": "ObjectModule", "mode": "replace", "source": "<модуль объекта без перенесённого кода>", "overwrite": true}}
   ],
   "expected_result": "Оба модуля Номенклатуры показаны, перенесённый код добавлен в модуль менеджера, а модуль объекта очищен от него.",
   "confidence": 4
@@ -150,7 +150,7 @@
   "calls": [
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration", "objectFqns": ["Document.SalesOrder"]}},
    {"tool": "get_check_description", "args": {"checkId": "<Check code первой проблемы>", "projectName": "TestConfiguration"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "<Module path из первой проблемы>", "startLine": "<Line>", "endLine": "<Line>"}}
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "<fqn из первой проблемы>", "startLine": "<Line>", "endLine": "<Line>"}}
   ],
   "expected_result": "Показаны проблемы Document.SalesOrder, объяснена первая диагностика и открыт её код без внесения правок.",
   "confidence": 4
@@ -201,7 +201,7 @@
   "calls": [
    {"tool": "get_metadata_objects", "args": {"projectName": "ДоработкиУТ"}},
    {"tool": "adopt_metadata_object", "args": {"projectName": "УправлениеТорговлей", "extensionProjectName": "ДоработкиУТ", "fqn": "Document.РеализацияТоваров"}},
-   {"tool": "list_modules", "args": {"projectName": "ДоработкиУТ", "objectName": "РеализацияТоваров"}}
+   {"tool": "list_modules", "args": {"projectName": "ДоработкиУТ", "fqn": "Document.РеализацияТоваров"}}
   ],
   "expected_result": "Показаны уже захваченные в расширение объекты, добавлен документ РеализацияТоваров и показаны появившиеся у него модули.",
   "confidence": 4

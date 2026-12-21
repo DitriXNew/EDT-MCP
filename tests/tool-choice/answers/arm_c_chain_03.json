@@ -2,7 +2,7 @@
  {
   "id": "c051",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "УправлениеТорговлей", "objectName": "Справочник.Контрагенты"}},
+   {"tool": "list_modules", "args": {"projectName": "УправлениеТорговлей", "fqn": "Справочник.Контрагенты"}},
    {"tool": "read_module_source", "args": {"projectName": "УправлениеТорговлей"}},
    {"tool": "get_symbol_info", "args": {"projectName": "УправлениеТорговлей"}}
   ],
@@ -66,7 +66,7 @@
   "calls": [
    {"tool": "list_breakpoints", "args": {"projectName": "TestConfiguration"}},
    {"tool": "remove_breakpoint", "args": {"projectName": "TestConfiguration"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "module": "CommonModule.Проведение", "lineNumber": 200}},
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Проведение", "lineNumber": 200}},
    {"tool": "debug_launch", "args": {"projectName": "TestConfiguration"}}
   ],
   "expected_result": "Все точки останова в проекте сняты, поставлена новая точка на строке 200 модуля Проведение и запущена отладка.",
@@ -75,13 +75,13 @@
  {
   "id": "c058",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "objectName": "Документ.ЗаказПоставщику"}},
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "fqn": "Документ.ЗаказПоставщику"}},
    {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration"}},
    {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "methodName": "ЗаполнитьПоОстаткам"}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_metadata"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ЗакупкиСервер"}},
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "ЗакупкиСервер"}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "ЗакупкиСервер"}}
   ],
   "expected_result": "Показана структура модуля объекта, извлечён код процедуры ЗаполнитьПоОстаткам, создан общий модуль ЗакупкиСервер и в него перенесена процедура.",
   "confidence": 4
@@ -122,9 +122,9 @@
  {
   "id": "c062",
   "calls": [
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.РаботаСВалютами", "methodName": "ПолучитьКурс"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.РаботаСВалютами", "methodName": "ПолучитьКурс", "direction": "outgoing"}},
-   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.РаботаСВалютами", "method": "ПолучитьКурс"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.РаботаСВалютами", "methodName": "ПолучитьКурс"}},
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.РаботаСВалютами", "methodName": "ПолучитьКурс", "direction": "outgoing"}},
+   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.РаботаСВалютами", "method": "ПолучитьКурс"}}
   ],
   "expected_result": "Показан код функции ПолучитьКурс, построено дерево её исходящих вызовов и показаны структуры полей, которые она собирает для вызовов.",
   "confidence": 5
@@ -132,9 +132,9 @@
  {
   "id": "c063",
   "calls": [
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.Печать"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.Печать"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.Печать", "direction": "callers"}}
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Печать"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Печать"}},
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Печать", "direction": "callers"}}
   ],
   "expected_result": "Зафиксировано текущее состояние модуля Печать: его структура, полный исходник и список вызывающих его методов.",
   "confidence": 5
@@ -215,7 +215,7 @@
   "id": "c071",
   "calls": [
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration", "objects": ["CommonModule.Расчеты"]}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.Расчеты"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты"}},
    {"tool": "get_check_description", "args": {"projectName": "TestConfiguration"}}
   ],
   "expected_result": "Показаны замечания валидации по модулю Расчеты, открыт код в проблемных строках, и объяснена сработавшая проверка.",
@@ -258,7 +258,7 @@
    {"tool": "validate_xdto_package", "args": {"projectName": "TestConfiguration", "fqn": "XDTOPackage.ОбменСБанком"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ОбменСБанкомСервер"}},
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "ОбменСБанкомСервер"}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "ОбменСБанкомСервер"}}
   ],
   "expected_result": "Создан XDTO-пакет ОбменСБанком и проверен валидатором, затем создан общий модуль ОбменСБанкомСервер с заготовкой экспортной функции.",
   "confidence": 4

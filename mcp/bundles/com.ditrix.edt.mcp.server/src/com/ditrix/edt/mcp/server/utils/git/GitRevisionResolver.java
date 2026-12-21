@@ -207,7 +207,7 @@ public final class GitRevisionResolver
             ObjectId resolved = repository.resolve(wanted);
             if (resolved == null)
             {
-                return failed(wanted, unknownRevisionMessage(wanted, workTree));
+                return failed(wanted, unknownRevisionMessage(wanted));
             }
             return resolveCommit(repository, resolved, wanted, workTree);
         }
@@ -269,13 +269,12 @@ public final class GitRevisionResolver
      * commit, and {@code resolve("HEAD~1")} there simply returns {@code null}, exactly like a typo.
      *
      * @param wanted the revision as asked for
-     * @param workTree the repository's work tree, named so the reader knows WHICH clone was searched
      * @return the actionable message
      */
-    private static String unknownRevisionMessage(String wanted, Path workTree)
+    private static String unknownRevisionMessage(String wanted)
     {
-        return "Unknown git revision '" + wanted + "' in repository '" + workTree //$NON-NLS-1$ //$NON-NLS-2$
-            + "'. No branch, tag or commit there answers to it. Call list_git_branches to see the " //$NON-NLS-1$
+        return "Unknown git revision '" + wanted + "' in the project's repository" //$NON-NLS-1$ //$NON-NLS-2$
+            + ". No branch, tag or commit there answers to it. Call list_git_branches to see the " //$NON-NLS-1$
             + "branches this clone has; if the revision is an ancestor expression such as 'HEAD~1', the " //$NON-NLS-1$
             + "clone may be SHALLOW and simply not contain the ancestor - a shallow clone reports a " //$NON-NLS-1$
             + "missing parent the same way it reports a misspelling."; //$NON-NLS-1$

@@ -40,11 +40,11 @@ SELECTORS = {
                           {"projectName": PRESENT, "applicationId": PRESENT}],
     "debug_yaxunit_tests": [{"launchConfigurationName": PRESENT},
                             {"projectName": PRESENT, "applicationId": PRESENT}],
-    # RemoveBreakpointTool: "Provide either breakpointId or modulePath+lineNumber". A call
-    # naming only a project and/or a module path removes nothing - the tool rejects it.
+    # RemoveBreakpointTool: "Provide either breakpointId or fqn (with moduleType) and
+    # lineNumber", and "projectName is required with fqn and lineNumber". A call naming only
+    # a project and/or a module removes nothing - the tool rejects it.
     "remove_breakpoint": [{"breakpointId": PRESENT},
-                          {"modulePath": PRESENT, "lineNumber": PRESENT},
-                          {"module": PRESENT, "lineNumber": PRESENT}],
+                          {"fqn": PRESENT, "lineNumber": PRESENT, "projectName": PRESENT}],
     # Found by GREPPING every tool for selector-shaped rejections instead of waiting for
     # the next review round to name one. Review had found four, one per round; the grep
     # found three more in one pass, which says the per-round drip was a sampling artefact
@@ -53,7 +53,6 @@ SELECTORS = {
                      {"projectName": PRESENT, "applicationId": PRESENT}],
     "set_infobase_credentials": [{"launchConfigurationName": PRESENT},
                                  {"projectName": PRESENT, "applicationId": PRESENT}],
-    "write_module_source": [{"modulePath": PRESENT}, {"objectName": PRESENT}],
 }
 
 # A DIFFERENT shape: parameters the tool refuses to receive TOGETHER. `selector_ok` asks
@@ -70,16 +69,16 @@ def _hierarchy_needs_method(args):
 
 
 def _definition_needs_module(args):
-    """modulePath is required when `symbol` is an UNQUALIFIED method name.
+    """fqn is required when `symbol` is an UNQUALIFIED method name.
 
-    GoToDefinitionTool: "modulePath is required for an unqualified method name". A
-    qualified symbol (Module.Method, Catalog.X) carries its own address; a bare name
-    does not, and the tool returns before performing any lookup.
+    GoToDefinitionTool: "fqn is required for an unqualified method name". A qualified
+    symbol (Module.Method, Catalog.X) carries its own address; a bare name does not, and
+    the tool returns before performing any lookup.
     """
     symbol = str(args.get("symbol") or "").strip()
     if not symbol or "." in symbol:
         return True
-    return bool(str(args.get("modulePath") or "").strip())
+    return bool(str(args.get("fqn") or "").strip())
 
 
 def _modify_needs_payload(args):
