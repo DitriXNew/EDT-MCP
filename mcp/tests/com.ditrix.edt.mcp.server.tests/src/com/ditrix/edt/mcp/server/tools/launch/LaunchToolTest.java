@@ -363,8 +363,8 @@ public class LaunchToolTest
             var config = lockedLaunchConfig(project, "app");
             var result = ClientLaunchDispatch.startClientWindow(LaunchLifecycleUtils.tryLaunchOperation(project, "app"),
                 () -> ClientWindowLaunch.start(config, WindowRequest.parse("isolated", null),
-                    ILaunchManager.RUN_MODE, true, ExternalInfobaseChangesPolicy.DEFAULT,
-                    StandaloneServerPortConflictPolicy.DEFAULT, null,
+                    ILaunchManager.RUN_MODE, new ClientWindowLaunch.InfobasePreparation(true,
+                        ExternalInfobaseChangesPolicy.DEFAULT, StandaloneServerPortConflictPolicy.DEFAULT, null),
                     ignored -> { throw new AssertionError("Isolated launch must not dispatch the delegate"); }));
             assertTrue(result.error(), result.error().contains("launch lock"));
             assertTrue(result.error(), result.error().contains("update_database job " + jobId));

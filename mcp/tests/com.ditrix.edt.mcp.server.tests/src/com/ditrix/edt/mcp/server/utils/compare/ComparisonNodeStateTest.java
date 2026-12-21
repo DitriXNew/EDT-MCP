@@ -540,7 +540,7 @@ public class ComparisonNodeStateTest
     private static String nodeStateCell(TopComparisonNode node)
     {
         ComparisonNodeRenderer.Request request = new ComparisonNodeRenderer.Request("cmp-1", FQN, //$NON-NLS-1$
-            ComparisonSide.MAIN, node.getComparisonStatus(), 1, 100, null,
+            ComparisonSide.MAIN, node.getComparisonStatus(), new ComparisonNodeRenderer.Bounds(1, 100), null,
             ComparisonNodeRenderer.ContentCoverage.COMPARED);
         String document = ComparisonNodeRenderer.render(request, node, new SilentAccess());
         return cellOfRowStartingWith(document, "State", 1); //$NON-NLS-1$

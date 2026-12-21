@@ -18,11 +18,8 @@ import org.eclipse.debug.core.model.IProcess;
 
 import com.ditrix.edt.mcp.server.utils.clientwindow.ClientWindowLaunch.Execution;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
-import com.ditrix.edt.mcp.server.utils.ExternalInfobaseChangesPolicy;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
-import com.ditrix.edt.mcp.server.utils.LaunchOverrides;
-import com.ditrix.edt.mcp.server.utils.StandaloneServerPortConflictPolicy;
 import com._1c.g5.v8.dt.debug.core.model.IDebugMonitoringManager;
 import com._1c.g5.wiring.ServiceAccess;
 
@@ -32,8 +29,7 @@ final class IsolatedClientDispatch
     private IsolatedClientDispatch() { }
 
     static Execution start(ILaunchConfiguration config, WindowRequest request, String mode,
-        boolean update, ExternalInfobaseChangesPolicy policy, StandaloneServerPortConflictPolicy portPolicy,
-        LaunchOverrides.Prepared overrides, ClientPlatforms.Os os)
+        ClientWindowLaunch.InfobasePreparation preparation, ClientPlatforms.Os os)
     {
         IsolatedClientLauncher.OwnedClient owner = null;
         OwnedClientProcess process = null;
@@ -56,7 +52,11 @@ final class IsolatedClientDispatch
             manager.addLaunch(launch);
             InfobaseAuthDialogSuppressor.markActivityStart();
             EdtClientCommand.Command command;
-            try { command = EdtClientPreparation.prepare(config, launch, update, policy, portPolicy, overrides); }
+            try
+            {
+                command = EdtClientPreparation.prepare(config, launch, preparation.update(), preparation.policy(),
+                    preparation.portPolicy(), preparation.overrides());
+            }
             finally { InfobaseAuthDialogSuppressor.markActivityEnd(); }
             owner = launcher.start(command.arguments());
             process = new OwnedClientProcess(owner);

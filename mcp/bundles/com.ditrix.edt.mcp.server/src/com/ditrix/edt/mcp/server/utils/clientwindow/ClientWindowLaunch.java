@@ -48,6 +48,12 @@ public final class ClientWindowLaunch
         public Execution finish() { return adjustment == null ? result : adjustment.get(); }
     }
 
+    /** How EDT prepares the infobase before an isolated client starts. */
+    public record InfobasePreparation(boolean update, ExternalInfobaseChangesPolicy policy,
+        StandaloneServerPortConflictPolicy portPolicy, LaunchOverrides.Prepared overrides)
+    {
+    }
+
     private ClientWindowLaunch() { }
 
     /** Refuse invalid screens and missing packages before an existing client can be terminated. */
@@ -104,9 +110,7 @@ public final class ClientWindowLaunch
     }
 
     public static Started start(ILaunchConfiguration config, WindowRequest request, String mode,
-        boolean update, ExternalInfobaseChangesPolicy policy, StandaloneServerPortConflictPolicy portPolicy,
-        LaunchOverrides.Prepared overrides,
-        Function<ILaunchConfiguration, String> normalDispatch)
+        InfobasePreparation preparation, Function<ILaunchConfiguration, String> normalDispatch)
     {
         if (request.mode() == WindowRequest.Mode.NORMAL)
         {
@@ -122,7 +126,7 @@ public final class ClientWindowLaunch
         }
         if (request.mode() == WindowRequest.Mode.ISOLATED)
         {
-            return new Started(IsolatedClientDispatch.start(config, request, mode, update, policy, portPolicy, overrides, os));
+            return new Started(IsolatedClientDispatch.start(config, request, mode, preparation, os));
         }
         return AdjustedClientDispatch.start(config, request, os, normalDispatch);
     }

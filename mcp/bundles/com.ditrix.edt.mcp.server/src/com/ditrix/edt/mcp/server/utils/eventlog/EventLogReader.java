@@ -81,6 +81,17 @@ public final class EventLogReader
         }
     }
 
+    /**
+     * The scan totals of a read.
+     *
+     * @param matchedTotal records that matched the filter (across the scan)
+     * @param scanned records tokenised (including filtered-out/skipped ones)
+     * @param truncated whether the scan cap was hit
+     */
+    public record ScanTotals(long matchedTotal, long scanned, boolean truncated)
+    {
+    }
+
     /** The result of a read: the page plus the totals needed for a paginated response. */
     public static final class Page
     {
@@ -118,14 +129,14 @@ public final class EventLogReader
         /** Human-readable notes on a log that looks stale, cut short or partly undecodable; may be empty. */
         public final List<String> warnings;
 
-        public Page(List<EventRecord> records, long matchedTotal, long scanned, boolean truncated,
+        public Page(List<EventRecord> records, ScanTotals totals,
             String newestEventIso, String logModifiedIso, long skippedRecords, boolean incompleteTail,
             List<String> warnings)
         {
             this.records = records;
-            this.matchedTotal = matchedTotal;
-            this.scanned = scanned;
-            this.truncated = truncated;
+            this.matchedTotal = totals.matchedTotal();
+            this.scanned = totals.scanned();
+            this.truncated = totals.truncated();
             this.newestEventIso = newestEventIso;
             this.logModifiedIso = logModifiedIso;
             this.skippedRecords = skippedRecords;
@@ -196,7 +207,7 @@ public final class EventLogReader
         String newestIso = state.newestDateRaw > 0 ? LgpParser.toIso(state.newestDateRaw) : null;
         String modifiedIso = newestPartition == null ? null : modifiedIso(newestPartition);
         List<String> warnings = state.buildWarnings(q, newestIso, modifiedIso, newestPartition, !partitions.isEmpty());
-        return new Page(pageRecords, state.matched, state.scanned, state.truncated, newestIso, modifiedIso,
+        return new Page(pageRecords, new ScanTotals(state.matched, state.scanned, state.truncated), newestIso, modifiedIso,
             state.skipped, !state.incompleteParts.isEmpty(), warnings);
     }
 

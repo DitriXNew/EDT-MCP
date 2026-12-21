@@ -40,7 +40,7 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
         boolean UpdateProcThreadAttribute(Pointer attributes, int flags, ULONG_PTR attribute,
             Pointer value, SIZE_T size, Pointer previous, Pointer returned);
         void DeleteProcThreadAttributeList(Pointer attributes);
-        boolean CreateProcessW(WString application, char[] command, Pointer processSecurity,
+        boolean CreateProcessW(WString application, char[] command, Pointer processSecurity, // NOSONAR JNA binding; Win32 CreateProcessW fixes the parameter list
             Pointer threadSecurity, boolean inherit, int flags, Pointer environment, WString directory,
             StartupInfoEx startup, PROCESS_INFORMATION process);
     }
