@@ -34,12 +34,7 @@ public final class MetadataCloneRlsReferences
     {
         String text = xml.startsWith("\ufeff") ? xml.substring(1) : xml;
         XMLStreamReader reader = SecureXml.streamFactory().createXMLStreamReader(new StringReader(text));
-        List<String> path = new ArrayList<>();
-        Set<Integer> lines = new LinkedHashSet<>();
-        JsonArray pending = new JsonArray();
-        String owner = null;
-        int conditionStart = -1;
-        boolean found = false;
+        Scan scan = new Scan(file, text, sourceFqn, cloneFqn);
         try
         {
             while (reader.hasNext())
@@ -51,49 +46,11 @@ public final class MetadataCloneRlsReferences
                 }
                 if (event == XMLStreamConstants.START_ELEMENT)
                 {
-                    path.add(reader.getLocalName());
-                    if (path.equals(List.of(RIGHTS, OBJECT)))
-                    {
-                        owner = null;
-                        pending = new JsonArray();
-                    }
-                    else if (path.equals(List.of(RIGHTS, OBJECT, "name")))
-                    {
-                        owner = reader.getElementText();
-                        path.remove(path.size() - 1);
-                    }
-                    else if (condition(path))
-                    {
-                        conditionStart = reader.getLocation().getCharacterOffset();
-                    }
+                    scan.start(reader);
                 }
                 else if (event == XMLStreamConstants.END_ELEMENT)
                 {
-                    if (condition(path) && (owner == null || cloneFqn.equals(owner)))
-                    {
-                        int end = reader.getLocation().getCharacterOffset();
-                        if (conditionStart < 0 || end < conditionStart || end > text.length())
-                        {
-                            throw new XMLStreamException("Cannot locate the exported RLS condition in " + file);
-                        }
-                        int precedingLines = text.substring(0, conditionStart).split("\\R", -1).length - 1;
-                        for (JsonElement hit : MetadataClonePlan.textReferences(file,
-                            text.substring(conditionStart, end), sourceFqn))
-                        {
-                            JsonObject row = hit.getAsJsonObject();
-                            row.addProperty("line", precedingLines + row.get("line").getAsInt());
-                            pending.add(row);
-                        }
-                    }
-                    if (path.equals(List.of(RIGHTS, OBJECT)) && cloneFqn.equals(owner))
-                    {
-                        found = true;
-                        for (JsonElement hit : pending)
-                        {
-                            lines.add(hit.getAsJsonObject().get("line").getAsInt());
-                        }
-                    }
-                    path.remove(path.size() - 1);
+                    scan.end(reader);
                 }
             }
         }
@@ -101,13 +58,13 @@ public final class MetadataCloneRlsReferences
         {
             reader.close();
         }
-        if (!found)
+        if (!scan.found)
         {
             throw new IllegalStateException("The copied rights row '" + cloneFqn + "' is missing from '"
                 + file + "'. Inspect the role in EDT before recovery.");
         }
         JsonArray result = new JsonArray();
-        for (int line : lines)
+        for (int line : scan.lines)
         {
             JsonObject row = new JsonObject();
             row.addProperty("file", file);
@@ -115,6 +72,81 @@ public final class MetadataCloneRlsReferences
             result.add(row);
         }
         return result;
+    }
+
+    /** The streaming state of one rights file: element path, current row and the clone row's hits. */
+    private static final class Scan
+    {
+        private final String file;
+        private final String text;
+        private final String sourceFqn;
+        private final String cloneFqn;
+        private final List<String> path = new ArrayList<>();
+        private final Set<Integer> lines = new LinkedHashSet<>();
+        private JsonArray pending = new JsonArray();
+        private String owner;
+        private int conditionStart = -1;
+        private boolean found;
+
+        Scan(String file, String text, String sourceFqn, String cloneFqn)
+        {
+            this.file = file;
+            this.text = text;
+            this.sourceFqn = sourceFqn;
+            this.cloneFqn = cloneFqn;
+        }
+
+        void start(XMLStreamReader reader) throws XMLStreamException
+        {
+            path.add(reader.getLocalName());
+            if (path.equals(List.of(RIGHTS, OBJECT)))
+            {
+                owner = null;
+                pending = new JsonArray();
+            }
+            else if (path.equals(List.of(RIGHTS, OBJECT, "name")))
+            {
+                owner = reader.getElementText();
+                path.remove(path.size() - 1);
+            }
+            else if (condition(path))
+            {
+                conditionStart = reader.getLocation().getCharacterOffset();
+            }
+        }
+
+        void end(XMLStreamReader reader) throws XMLStreamException
+        {
+            if (condition(path) && (owner == null || cloneFqn.equals(owner)))
+            {
+                addConditionHits(reader.getLocation().getCharacterOffset());
+            }
+            if (path.equals(List.of(RIGHTS, OBJECT)) && cloneFqn.equals(owner))
+            {
+                found = true;
+                for (JsonElement hit : pending)
+                {
+                    lines.add(hit.getAsJsonObject().get("line").getAsInt());
+                }
+            }
+            path.remove(path.size() - 1);
+        }
+
+        private void addConditionHits(int end) throws XMLStreamException
+        {
+            if (conditionStart < 0 || end < conditionStart || end > text.length())
+            {
+                throw new XMLStreamException("Cannot locate the exported RLS condition in " + file);
+            }
+            int precedingLines = text.substring(0, conditionStart).split("\\R", -1).length - 1;
+            for (JsonElement hit : MetadataClonePlan.textReferences(file,
+                text.substring(conditionStart, end), sourceFqn))
+            {
+                JsonObject row = hit.getAsJsonObject();
+                row.addProperty("line", precedingLines + row.get("line").getAsInt());
+                pending.add(row);
+            }
+        }
     }
 
     private static boolean condition(List<String> path)

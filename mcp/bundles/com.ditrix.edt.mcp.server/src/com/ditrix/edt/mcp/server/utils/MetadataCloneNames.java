@@ -89,8 +89,7 @@ public final class MetadataCloneNames
         for (EObject node : MetadataClonePlan.graph(root).values())
         {
             EObject owner = node.eContainer();
-            EStructuralFeature identity = owner == null || node == root || node.eContainmentFeature() == null ? null
-                : renamedIdentity(node);
+            EStructuralFeature identity = identityOf(node, owner, root);
             String name = identity == null ? null : node.eGet(identity).toString();
             if (name == null || name.isEmpty())
             {
@@ -100,35 +99,19 @@ public final class MetadataCloneNames
             String scope = node.eContainmentFeature().getName();
             if (node instanceof FormItem)
             {
-                // NameUniquenessChecks/LowerCaseNamesCollector: all nested items of one form.
-                while (owner.eContainer() != null && !(owner instanceof Form))
-                {
-                    owner = owner.eContainer();
-                }
+                owner = formOf(owner);
                 scope = "form items";
-                if ("Form".equalsIgnoreCase(renamed) || "Форма".equalsIgnoreCase(renamed))
-                {
-                    throw collision(sourceFqn, scope, "Form/Форма", name, renamed, rename);
-                }
+                requireNotFormName(sourceFqn, scope, name, renamed, rename);
             }
             else if (node instanceof PredefinedItem)
             {
-                // PredefinedItemNameValidator walks every descendant of the predefined root.
-                while (owner instanceof PredefinedItem)
-                {
-                    owner = owner.eContainer();
-                }
+                owner = predefinedRootOwnerOf(owner);
                 scope = "predefined items";
             }
             else if (owner instanceof FieldSource && FIELDS.contains(scope))
             {
                 // FieldSourceValidator + BasicRegisterChildrenUniqNameValidator merge these collections.
-                if (owner instanceof MdObject md
-                    && fixed.computeIfAbsent(owner, ignored -> fixedNames(md, targetMode))
-                        .contains(renamed))
-                {
-                    throw collision(sourceFqn, "fields", "EDT fixed field", name, renamed, rename);
-                }
+                requireNoFixedField(sourceFqn, owner, fixed, targetMode, name, renamed, rename);
                 scope = "fields";
             }
             // UniqueNameValidator: every other name is local to the owner's collection (forms, commands,
@@ -139,6 +122,55 @@ public final class MetadataCloneNames
             {
                 throw collision(sourceFqn, scope, previous, name, renamed, rename);
             }
+        }
+    }
+
+    /** The renamed identity of a contained, non-root node, or {@code null} when it has none. */
+    private static EStructuralFeature identityOf(EObject node, EObject owner, EObject root)
+    {
+        return owner == null || node == root || node.eContainmentFeature() == null ? null : renamedIdentity(node);
+    }
+
+    /** NameUniquenessChecks/LowerCaseNamesCollector: all nested items of one form. */
+    private static EObject formOf(EObject owner)
+    {
+        EObject form = owner;
+        while (form.eContainer() != null && !(form instanceof Form))
+        {
+            form = form.eContainer();
+        }
+        return form;
+    }
+
+    private static void requireNotFormName(String sourceFqn, String scope, String name, String renamed,
+        PrefixRename rename)
+    {
+        if ("Form".equalsIgnoreCase(renamed) || "Форма".equalsIgnoreCase(renamed))
+        {
+            throw collision(sourceFqn, scope, "Form/Форма", name, renamed, rename);
+        }
+    }
+
+    /** PredefinedItemNameValidator walks every descendant of the predefined root. */
+    private static EObject predefinedRootOwnerOf(EObject owner)
+    {
+        EObject result = owner;
+        while (result instanceof PredefinedItem)
+        {
+            result = result.eContainer();
+        }
+        return result;
+    }
+
+    /** A field must not take the name of one of the owner's EDT fixed fields. */
+    private static void requireNoFixedField(String sourceFqn, EObject owner, Map<EObject, Set<String>> fixed,
+        CompatibilityMode targetMode, String name, String renamed, PrefixRename rename)
+    {
+        if (owner instanceof MdObject md
+            && fixed.computeIfAbsent(owner, ignored -> fixedNames(md, targetMode))
+                .contains(renamed))
+        {
+            throw collision(sourceFqn, "fields", "EDT fixed field", name, renamed, rename);
         }
     }
 

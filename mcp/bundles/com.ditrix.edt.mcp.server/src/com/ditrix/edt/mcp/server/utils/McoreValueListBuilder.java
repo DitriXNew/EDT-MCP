@@ -117,30 +117,38 @@ public final class McoreValueListBuilder
                 return invalidEntry(element == null ? "null" : element.toString()); //$NON-NLS-1$
             }
 
-            MetadataNodeResolver.MetadataNode node = null;
-            try
-            {
-                node = MetadataNodeResolver.resolveExisting(scope, value);
-            }
-            catch (RuntimeException e)
-            {
-                // URI classification below remains available when a non-FQN makes a resolver reject.
-                node = null;
-            }
-            if (node != null && node.object instanceof XDTOPackage)
-            {
-                items.add(Item.reference((XDTOPackage)node.object));
-            }
-            else if (isSupportedNamespaceUri(value))
-            {
-                items.add(Item.namespace(value));
-            }
-            else
+            Item item = itemOf(scope, value);
+            if (item == null)
             {
                 return invalidEntry("'" + value + "'"); //$NON-NLS-1$ //$NON-NLS-2$
             }
+            items.add(item);
         }
         return Result.ok(items);
+    }
+
+    /** Classifies one non-empty entry as a package reference or a namespace URI; {@code null} when neither. */
+    private static Item itemOf(MetadataScope scope, String value)
+    {
+        MetadataNodeResolver.MetadataNode node = null;
+        try
+        {
+            node = MetadataNodeResolver.resolveExisting(scope, value);
+        }
+        catch (RuntimeException e)
+        {
+            // URI classification below remains available when a non-FQN makes a resolver reject.
+            node = null;
+        }
+        if (node != null && node.object instanceof XDTOPackage)
+        {
+            return Item.reference((XDTOPackage)node.object);
+        }
+        if (isSupportedNamespaceUri(value))
+        {
+            return Item.namespace(value);
+        }
+        return null;
     }
 
     private static String strictString(JsonElement raw)

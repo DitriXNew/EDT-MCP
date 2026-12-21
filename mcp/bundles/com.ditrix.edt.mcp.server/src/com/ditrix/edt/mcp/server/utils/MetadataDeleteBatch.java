@@ -79,13 +79,7 @@ public final class MetadataDeleteBatch
         {
             batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "Provide a non-empty projectName.");
         }
-        for (String key : List.of(ATOMIC, CONFIRM, FORCE))
-        {
-            if (params.containsKey(key) && !"true".equals(params.get(key)) && !"false".equals(params.get(key)))
-            {
-                batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "Parameter '" + key + "' must be a boolean; pass true or false.");
-            }
-        }
+        batch.checkBooleans(params);
         String waitError = WriteReadinessWait.invalidMessage(params, MetadataCascadeBudget.MAX_READY_WAIT_SECONDS);
         if (waitError != null)
         {
@@ -103,34 +97,52 @@ public final class MetadataDeleteBatch
             batch.error(-1, UNSUPPORTED_BATCH, "Only atomic=true and force=false are supported. "
                 + "Omit these parameters to use the safe defaults.");
         }
+        batch.parseOperations(params);
+        return batch;
+    }
+
+    /** Each of atomic, confirm and force, when present, must be the string true or false. */
+    private void checkBooleans(Map<String, String> params)
+    {
+        for (String key : List.of(ATOMIC, CONFIRM, FORCE))
+        {
+            if (params.containsKey(key) && !"true".equals(params.get(key)) && !"false".equals(params.get(key)))
+            {
+                error(-1, MetadataBatchVirtualState.INVALID_NOW, "Parameter '" + key + "' must be a boolean; pass true or false.");
+            }
+        }
+    }
+
+    /** Parses the operations array: 1..MAX_OPERATIONS objects, each checked by {@link #parseOperation}. */
+    private void parseOperations(Map<String, String> params)
+    {
         try
         {
             JsonElement input = JsonParser.parseString(params.get(OPERATIONS));
             if (!input.isJsonArray() || input.getAsJsonArray().isEmpty()
                 || input.getAsJsonArray().size() > MAX_OPERATIONS)
             {
-                batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "operations must be an array of 1..100 {action:'delete', fqn:'...'} objects.");
-                return batch;
+                error(-1, MetadataBatchVirtualState.INVALID_NOW, "operations must be an array of 1..100 {action:'delete', fqn:'...'} objects.");
+                return;
             }
             int index = 0;
             for (JsonElement item : input.getAsJsonArray())
             {
                 if (!item.isJsonObject())
                 {
-                    batch.error(index, MetadataBatchVirtualState.INVALID_NOW, "operations[" + index + "] must be an object with action and fqn.");
+                    error(index, MetadataBatchVirtualState.INVALID_NOW, "operations[" + index + "] must be an object with action and fqn.");
                 }
                 else
                 {
-                    batch.parseOperation(index, item.getAsJsonObject());
+                    parseOperation(index, item.getAsJsonObject());
                 }
                 index++;
             }
         }
         catch (RuntimeException e)
         {
-            batch.error(-1, MetadataBatchVirtualState.INVALID_NOW, "Cannot parse operations. Pass a JSON array of {action:'delete', fqn:'...'} objects.");
+            error(-1, MetadataBatchVirtualState.INVALID_NOW, "Cannot parse operations. Pass a JSON array of {action:'delete', fqn:'...'} objects.");
         }
-        return batch;
     }
 
     private void parseOperation(int index, JsonObject item)
@@ -290,26 +302,44 @@ public final class MetadataDeleteBatch
         boolean unknown = WriteOutcome.unknown(result);
         if (!result.has(FAILED_OPERATION) || !result.get(FAILED_OPERATION).isJsonObject())
         {
-            String reason = string(result.get(REASON));
-            if (reason == null)
-            {
-                if (committed)
-                {
-                    reason = "failedAfterCommit"; //$NON-NLS-1$
-                }
-                else if (unknown)
-                {
-                    reason = "batchOutcomeUnknown"; //$NON-NLS-1$
-                }
-                else
-                {
-                    reason = "batchRefused"; //$NON-NLS-1$
-                }
-            }
-            String message = string(result.get(McpKeys.ERROR));
-            result.add(FAILED_OPERATION, GsonProvider.get().toJsonTree(
-                failedOperation(-1, null, reason, message == null ? "" : message)));
+            addRequestLevelFailure(result, committed, unknown);
         }
+        String instruction = retryInstruction(result, committed, unknown);
+        result.add("retry", GsonProvider.get().toJsonTree(retry(!committed && !unknown, instruction)));
+        if (unknown && !committed)
+        {
+            markOutcomeUnknown(result, instruction);
+        }
+        return GsonProvider.toJson(result);
+    }
+
+    /** Adds a {@code failedOperation} with index -1, its reason taken from the answer or derived from the outcome. */
+    private static void addRequestLevelFailure(JsonObject result, boolean committed, boolean unknown)
+    {
+        String reason = string(result.get(REASON));
+        if (reason == null)
+        {
+            if (committed)
+            {
+                reason = "failedAfterCommit"; //$NON-NLS-1$
+            }
+            else if (unknown)
+            {
+                reason = "batchOutcomeUnknown"; //$NON-NLS-1$
+            }
+            else
+            {
+                reason = "batchRefused"; //$NON-NLS-1$
+            }
+        }
+        String message = string(result.get(McpKeys.ERROR));
+        result.add(FAILED_OPERATION, GsonProvider.get().toJsonTree(
+            failedOperation(-1, null, reason, message == null ? "" : message)));
+    }
+
+    /** The retry instruction matching the answer's mutation evidence. */
+    private static String retryInstruction(JsonObject result, boolean committed, boolean unknown)
+    {
         String instruction;
         if (committed)
         {
@@ -329,25 +359,27 @@ public final class MetadataDeleteBatch
         {
             instruction = "Nothing was applied. Correct the cause, preview the complete batch again, then confirm.";
         }
-        result.add("retry", GsonProvider.get().toJsonTree(retry(!committed && !unknown, instruction)));
-        if (unknown && !committed)
+        return instruction;
+    }
+
+    /**
+     * An admitted mutation that failed is of unknown outcome: the descriptive fields written for a
+     * clean rollback must not claim the project is unchanged next to retry.safe:false.
+     */
+    private static void markOutcomeUnknown(JsonObject result, String instruction)
+    {
+        boolean claimedRollback = result.has(ROLLBACK_PERFORMED);
+        result.remove(ROLLBACK_PERFORMED);
+        result.addProperty("rollbackState", "unknown");
+        result.addProperty("persistenceState", "unknown");
+        result.addProperty("remainingState",
+            McpConstants.OUTCOME_IS_UNKNOWN + ": inspect every target with get_metadata_details and Form.form before any retry.");
+        result.addProperty("safeRetry", instruction);
+        String error = string(result.get(McpKeys.ERROR));
+        if (claimedRollback && error != null)
         {
-            // An admitted mutation that failed is of unknown outcome: the descriptive fields written for a
-            // clean rollback must not claim the project is unchanged next to retry.safe:false.
-            boolean claimedRollback = result.has(ROLLBACK_PERFORMED);
-            result.remove(ROLLBACK_PERFORMED);
-            result.addProperty("rollbackState", "unknown");
-            result.addProperty("persistenceState", "unknown");
-            result.addProperty("remainingState",
-                McpConstants.OUTCOME_IS_UNKNOWN + ": inspect every target with get_metadata_details and Form.form before any retry.");
-            result.addProperty("safeRetry", instruction);
-            String error = string(result.get(McpKeys.ERROR));
-            if (claimedRollback && error != null)
-            {
-                result.addProperty(McpKeys.ERROR, error + " " + McpConstants.OUTCOME_IS_UNKNOWN + ": read back every target first.");
-            }
+            result.addProperty(McpKeys.ERROR, error + " " + McpConstants.OUTCOME_IS_UNKNOWN + ": read back every target first.");
         }
-        return GsonProvider.toJson(result);
     }
 
     /** Machine-readable retry advice that mirrors the free-text safeRetry. */

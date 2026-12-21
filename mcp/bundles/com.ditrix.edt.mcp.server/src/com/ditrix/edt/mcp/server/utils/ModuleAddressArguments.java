@@ -246,28 +246,7 @@ public final class ModuleAddressArguments
         IProject resource = project.project();
         try
         {
-            Resolution resolution = ReadToolExecution.readModel(resource, TASK, () -> {
-                ProjectContext.ConfigurationResult root =
-                    ProjectContext.of(resource.getName()).resolveMetadataRootInTransaction();
-                if (!root.ok())
-                {
-                    return new Resolution(null, root.errorJson());
-                }
-                try
-                {
-                    return new Resolution(addressesIn(root.scope(), parsed.requests()), null);
-                }
-                catch (IllegalArgumentException e)
-                {
-                    // Answered as a value: the platform task wrapper must not see our refusal.
-                    String refusal = refusalOf(e);
-                    if (refusal == null)
-                    {
-                        throw e;
-                    }
-                    return new Resolution(null, ToolResult.error(refusal).toJson());
-                }
-            });
+            Resolution resolution = ReadToolExecution.readModel(resource, TASK, () -> resolveInModel(resource, parsed));
             if (resolution.errorJson != null)
             {
                 return Outcome.errorJson(resolution.errorJson);
@@ -282,6 +261,31 @@ public final class ModuleAddressArguments
                 throw e;
             }
             return Outcome.error(refusal);
+        }
+    }
+
+    /** The body of the model read of {@link #resolve}: a refusal comes back as a value, never as a throw. */
+    private static Resolution resolveInModel(IProject resource, Parsed parsed)
+    {
+        ProjectContext.ConfigurationResult root =
+            ProjectContext.of(resource.getName()).resolveMetadataRootInTransaction();
+        if (!root.ok())
+        {
+            return new Resolution(null, root.errorJson());
+        }
+        try
+        {
+            return new Resolution(addressesIn(root.scope(), parsed.requests()), null);
+        }
+        catch (IllegalArgumentException e)
+        {
+            // Answered as a value: the platform task wrapper must not see our refusal.
+            String refusal = refusalOf(e);
+            if (refusal == null)
+            {
+                throw e;
+            }
+            return new Resolution(null, ToolResult.error(refusal).toJson());
         }
     }
 
@@ -332,7 +336,12 @@ public final class ModuleAddressArguments
         {
             return Parsed.refused(shapeMessage("it is not a JSON array")); //$NON-NLS-1$
         }
-        JsonArray items = element.getAsJsonArray();
+        return requestsIn(element.getAsJsonArray());
+    }
+
+    /** The requests of the {@code modules} items, or the refusal of the first malformed item. */
+    private static Parsed requestsIn(JsonArray items)
+    {
         List<Request> requests = new ArrayList<>(items.size());
         for (int i = 0; i < items.size(); i++)
         {

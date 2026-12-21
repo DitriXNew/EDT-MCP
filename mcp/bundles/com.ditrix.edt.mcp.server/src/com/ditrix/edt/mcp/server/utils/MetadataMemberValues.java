@@ -112,14 +112,7 @@ public final class MetadataMemberValues
     public static Plan prepare(MetadataScope scope, EObject target, String property, JsonElement raw)
     {
         requireOwned(target, property);
-        if (FILL_VALUE.equals(property))
-        {
-            MetadataValueCodec.Plan value = MetadataValueCodec.parse(raw, property,
-                ref -> MetadataValueCodec.resolve(scope, ref));
-            if ("fixedArray".equals(value.kind()))
-                throw new IllegalArgumentException(MetadataValueCodec.fillRefusal(value, null));
-            return new Plan(property, value, List.of());
-        }
+        if (FILL_VALUE.equals(property)) return prepareFill(scope, property, raw);
         if (raw == null || !raw.isJsonArray())
             throw ScalarValueCodec.bad(property, String.valueOf(raw), "Pass an array of objects; [] clears the list.");
         List<Entry> entries = new ArrayList<>();
@@ -138,17 +131,30 @@ public final class MetadataMemberValues
                 entries.add(new Entry(name, MetadataValueCodec.parse(object.get(VALUE), path + ".value",
                     ref -> MetadataValueCodec.resolve(scope, ref)), null, null));
             else
-            {
-                String requested = ScalarValueCodec.string(object.get(FIELD), path + ".field");
-                Field field = resolveField(target, requested);
-                String mode = ScalarValueCodec.string(object.get(CHANGE_MODE), path + ".changeMode");
-                LinkedValueChangeMode changeMode = LinkedValueChangeMode.get(mode);
-                if (changeMode == null)
-                    throw ScalarValueCodec.bad(path + ".changeMode", mode, "Use Clear or DontChange.");
-                entries.add(new Entry(name, null, FieldListSupport.addressOf(field), changeMode));
-            }
+                entries.add(linkEntry(target, object, path, name));
         }
         return new Plan(property, null, List.copyOf(entries));
+    }
+
+    private static Plan prepareFill(MetadataScope scope, String property, JsonElement raw)
+    {
+        MetadataValueCodec.Plan value = MetadataValueCodec.parse(raw, property,
+            ref -> MetadataValueCodec.resolve(scope, ref));
+        if ("fixedArray".equals(value.kind()))
+            throw new IllegalArgumentException(MetadataValueCodec.fillRefusal(value, null));
+        return new Plan(property, value, List.of());
+    }
+
+    /** One choiceParameterLinks entry: its field resolved on {@code target} and its change mode. */
+    private static Entry linkEntry(EObject target, JsonObject object, String path, String name)
+    {
+        String requested = ScalarValueCodec.string(object.get(FIELD), path + ".field");
+        Field field = resolveField(target, requested);
+        String mode = ScalarValueCodec.string(object.get(CHANGE_MODE), path + ".changeMode");
+        LinkedValueChangeMode changeMode = LinkedValueChangeMode.get(mode);
+        if (changeMode == null)
+            throw ScalarValueCodec.bad(path + ".changeMode", mode, "Use Clear or DontChange.");
+        return new Entry(name, null, FieldListSupport.addressOf(field), changeMode);
     }
 
     private static Field resolveField(EObject member, String requested)

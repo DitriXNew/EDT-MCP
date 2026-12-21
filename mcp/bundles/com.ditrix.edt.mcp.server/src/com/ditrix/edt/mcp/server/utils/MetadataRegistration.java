@@ -76,21 +76,7 @@ public final class MetadataRegistration
         }
         if ("Configuration".equals(registeringContainer)) //$NON-NLS-1$
         {
-            String[] target = targetFqn.split("\\."); //$NON-NLS-1$
-            if (target.length != 2)
-            {
-                return false;
-            }
-            String feature = MetadataTypeUtils.getConfigReferenceName(target[0]);
-            for (Element child : directChildren(root, feature))
-            {
-                if (targetFqn.equalsIgnoreCase(simpleText(child))
-                    || target[1].equalsIgnoreCase(directChildText(child, "name")))
-                {
-                    return true;
-                }
-            }
-            return false;
+            return containsTopRegistration(root, targetFqn);
         }
 
         String prefix = registeringContainer + "."; //$NON-NLS-1$
@@ -104,6 +90,32 @@ public final class MetadataRegistration
         {
             return false;
         }
+        return containsNestedRegistration(root, registeringContainer, remainder);
+    }
+
+    /** Whether Configuration.mdo registers the top object {@code targetFqn}. */
+    private static boolean containsTopRegistration(Element root, String targetFqn)
+    {
+        String[] target = targetFqn.split("\\."); //$NON-NLS-1$
+        if (target.length != 2)
+        {
+            return false;
+        }
+        String feature = MetadataTypeUtils.getConfigReferenceName(target[0]);
+        for (Element child : directChildren(root, feature))
+        {
+            if (targetFqn.equalsIgnoreCase(simpleText(child))
+                || target[1].equalsIgnoreCase(directChildText(child, "name")))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether every {@code Kind.Name} pair of {@code remainder} is registered below the container's root. */
+    private static boolean containsNestedRegistration(Element root, String registeringContainer, String[] remainder)
+    {
         Element current = root;
         var classifier = MdClassPackage.eINSTANCE.getEClassifier(elementName(root));
         EClass ownerType = classifier instanceof EClass ? (EClass)classifier : null;
@@ -113,33 +125,14 @@ public final class MetadataRegistration
             // Subsystem registration is a reference, outside the generic containment-kind map.
             boolean subsystem = SubsystemUtils.isSubsystemTypeToken(remainder[i]);
             EReference reference = MetadataNodeResolver.childFeature(ownerType, remainder[i]);
-            String feature;
-            if (subsystem)
-            {
-                feature = "subsystems"; //$NON-NLS-1$
-            }
-            else
-            {
-                feature = reference == null ? null : reference.getName();
-            }
+            String feature = registrationFeature(subsystem, reference);
             if (feature == null)
             {
                 return false;
             }
             String name = remainder[i + 1];
             String addressedPrefix = addressed.append('.').append(remainder[i]).append('.').append(name).toString();
-            Element match = null;
-            for (Element candidate : directChildren(current, feature))
-            {
-                // EDT writes a subsystem reference as the bare child Name; tolerate a full chain too.
-                if ((subsystem && name.equalsIgnoreCase(simpleText(candidate)))
-                    || addressedPrefix.equalsIgnoreCase(simpleText(candidate))
-                    || name.equalsIgnoreCase(directChildText(candidate, "name"))) //$NON-NLS-1$
-                {
-                    match = candidate;
-                    break;
-                }
-            }
+            Element match = registeredChild(current, feature, subsystem, name, addressedPrefix);
             if (match == null)
             {
                 return false;
@@ -148,6 +141,33 @@ public final class MetadataRegistration
             ownerType = reference == null ? null : reference.getEReferenceType();
         }
         return true;
+    }
+
+    /** The element name a kind is registered under, or {@code null} when the kind is unknown. */
+    private static String registrationFeature(boolean subsystem, EReference reference)
+    {
+        if (subsystem)
+        {
+            return "subsystems"; //$NON-NLS-1$
+        }
+        return reference == null ? null : reference.getName();
+    }
+
+    /** The first {@code feature} child of {@code current} that registers {@code name}, or {@code null}. */
+    private static Element registeredChild(Element current, String feature, boolean subsystem, String name,
+        String addressedPrefix)
+    {
+        for (Element candidate : directChildren(current, feature))
+        {
+            // EDT writes a subsystem reference as the bare child Name; tolerate a full chain too.
+            if ((subsystem && name.equalsIgnoreCase(simpleText(candidate)))
+                || addressedPrefix.equalsIgnoreCase(simpleText(candidate))
+                || name.equalsIgnoreCase(directChildText(candidate, "name"))) //$NON-NLS-1$
+            {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     /** Direct children in the document's vocabulary; foreign namespaces do not register metadata. */

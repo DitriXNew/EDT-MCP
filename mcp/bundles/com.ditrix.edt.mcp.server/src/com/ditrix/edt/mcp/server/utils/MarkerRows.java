@@ -403,15 +403,9 @@ public final class MarkerRows
 
         // checkId filter: match either the short UID (e.g. "SU23") or the symbolic id
         // (e.g. "semicolon-missing"). The short UID alone is rarely what callers type.
-        if (checkId != null && !checkId.isEmpty())
+        if (checkId != null && !checkId.isEmpty() && !checkIdPasses(marker, match, checkId, checkRepository))
         {
-            match.checkUid = resolveCheckUid(marker, match.shortUid, checkRepository);
-            match.checkUidResolved = true;
-            String symbolicCheckId = match.checkUid != null ? match.checkUid.getCheckId() : null;
-            if (!checkIdMatches(match.shortUid, symbolicCheckId, checkId))
-            {
-                return null;
-            }
+            return null;
         }
 
         // Resolve the object presentation once; reused for the objects filter and the row.
@@ -433,6 +427,16 @@ public final class MarkerRows
             return null;
         }
         return match;
+    }
+
+    /** Resolves the marker's check UID into {@code match} and tells whether it matches {@code checkId}. */
+    private static boolean checkIdPasses(Marker marker, Match match, String checkId,
+        ICheckRepository checkRepository)
+    {
+        match.checkUid = resolveCheckUid(marker, match.shortUid, checkRepository);
+        match.checkUidResolved = true;
+        String symbolicCheckId = match.checkUid != null ? match.checkUid.getCheckId() : null;
+        return checkIdMatches(match.shortUid, symbolicCheckId, checkId);
     }
 
     /**

@@ -26,45 +26,64 @@ public final class MetadataCloneIdentities
         Set<UUID> sourceIds = new HashSet<>();
         for (var member : members)
         {
-            for (EObject node : MetadataClonePlan.graph(member.source()).values())
-            {
-                if (node instanceof MdObject md)
-                {
-                    sourceIds.add(md.getUuid());
-                }
-                if (node instanceof ExchangePlan plan)
-                {
-                    sourceIds.add(plan.getThisNode());
-                }
-            }
+            addSourceIds(member, sourceIds);
         }
         Set<UUID> cloneIds = new HashSet<>();
         for (var member : members)
         {
             Map<String, EObject> copies = MetadataClonePlan.graph(member.copy());
-            for (var entry : MetadataClonePlan.graph(member.source()).entrySet())
+            requireComplete(member, copies);
+            requireFresh(member, copies, sourceIds, cloneIds);
+        }
+    }
+
+    /** Adds the metadata UUIDs and ExchangePlan.thisNode ids of the member's source graph. */
+    private static void addSourceIds(MetadataSetReferences.Member member, Set<UUID> sourceIds)
+    {
+        for (EObject node : MetadataClonePlan.graph(member.source()).values())
+        {
+            if (node instanceof MdObject md)
             {
-                String address = member.sourceTop() + " at '" + entry.getKey() + "'";
-                EObject copy = copies.get(entry.getKey());
-                if (copy == null || copy == entry.getValue())
-                {
-                    throw new IllegalStateException("Incomplete native copy of " + address
-                        + ". Inspect the clone before retrying.");
-                }
+                sourceIds.add(md.getUuid());
             }
-            for (var entry : copies.entrySet())
+            if (node instanceof ExchangePlan plan)
             {
-                String address = member.cloneTop() + " (source " + member.sourceTop() + ") at '"
-                    + entry.getKey() + "'";
-                EObject copy = entry.getValue();
-                if (copy instanceof MdObject md)
-                {
-                    fresh(md.getUuid(), sourceIds, cloneIds, address, "metadata UUID");
-                }
-                if (copy instanceof ExchangePlan plan)
-                {
-                    fresh(plan.getThisNode(), sourceIds, cloneIds, address, "thisNode UUID");
-                }
+                sourceIds.add(plan.getThisNode());
+            }
+        }
+    }
+
+    /** Every source node of the member has its own distinct copy. */
+    private static void requireComplete(MetadataSetReferences.Member member, Map<String, EObject> copies)
+    {
+        for (var entry : MetadataClonePlan.graph(member.source()).entrySet())
+        {
+            String address = member.sourceTop() + " at '" + entry.getKey() + "'";
+            EObject copy = copies.get(entry.getKey());
+            if (copy == null || copy == entry.getValue())
+            {
+                throw new IllegalStateException("Incomplete native copy of " + address
+                    + ". Inspect the clone before retrying.");
+            }
+        }
+    }
+
+    /** Every copied identity of the member is fresh against the sources and the clones seen so far. */
+    private static void requireFresh(MetadataSetReferences.Member member, Map<String, EObject> copies,
+        Set<UUID> sourceIds, Set<UUID> cloneIds)
+    {
+        for (var entry : copies.entrySet())
+        {
+            String address = member.cloneTop() + " (source " + member.sourceTop() + ") at '"
+                + entry.getKey() + "'";
+            EObject copy = entry.getValue();
+            if (copy instanceof MdObject md)
+            {
+                fresh(md.getUuid(), sourceIds, cloneIds, address, "metadata UUID");
+            }
+            if (copy instanceof ExchangePlan plan)
+            {
+                fresh(plan.getThisNode(), sourceIds, cloneIds, address, "thisNode UUID");
             }
         }
     }
