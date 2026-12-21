@@ -84,20 +84,25 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
 
     /**
      * Reads the current preference and schedules the update check accordingly.
-     * Safe to call on every EDT startup – cancels any previous scheduler first.
+     * Safe to call on every EDT startup and after the preference changes – cancels any previous scheduler first.
+     * The preference is read under the same lock as the schedule is replaced, so a startup call that waits for
+     * a concurrent Apply schedules what that Apply saved, not a value read before it.
      */
-    public void scheduleCheck()
+    public synchronized void scheduleCheck()
     {
-        String interval = readIntervalPref();
+        schedule(readIntervalPref());
+    }
+
+    /** Replaces the running schedule with one for {@code interval}; {@code never} leaves none. */
+    synchronized void schedule(String interval)
+    {
+        stopScheduler();
 
         if (PreferenceConstants.UPDATE_CHECK_NEVER.equals(interval))
         {
             Log.info("EDT MCP Server update check disabled (preference: never)"); //$NON-NLS-1$
             return;
         }
-
-        // Cancel previous scheduler if any (e.g. server restart)
-        stopScheduler();
 
         scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "MCP-Update-Checker"); //$NON-NLS-1$
@@ -136,13 +141,19 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
     }
 
     /** Cancels any running scheduled checks. */
-    public void stopScheduler()
+    public synchronized void stopScheduler()
     {
         if (scheduler != null && !scheduler.isShutdown())
         {
             scheduler.shutdownNow();
             scheduler = null;
         }
+    }
+
+    /** Whether a scheduler is in place; a {@code never} schedule and {@link #stopScheduler()} leave none. */
+    synchronized boolean isScheduled()
+    {
+        return scheduler != null && !scheduler.isShutdown();
     }
 
     /** @return {@code true} if a newer release was found on GitHub. */
