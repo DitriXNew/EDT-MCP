@@ -7,7 +7,7 @@ Preview and manage 1C JSON technological-log capture, or export CSV. Preview bef
 | --- | --- | --- | --- |
 | mode | — | string (one of: preview, start, status, stop, export) | Default preview; start/stop/export write and ask consent. |
 | profile | — | string (one of: errors, slow-calls, db, locks, memory, scenario) | Capture question, default errors. |
-| location | — | string | Dedicated empty capture directory; required for preview and start. As '<root>/<path>'; root names: get_server_status. |
+| location | — | string | Dedicated empty capture directory; required for preview and start. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | thresholdMs | — | integer | Duration threshold in milliseconds; defaults by profile; errors and locks are unfiltered. |
 | extraEvents | — | string | Comma-separated additional known event names. |
 | infobase | — | string | Optional exact p:processName filter; may exclude client/file events. |
@@ -15,8 +15,8 @@ Preview and manage 1C JSON technological-log capture, or export CSV. Preview bef
 | dbmsLocks | — | boolean | Enable dbmslocks polling and lock annotations; default false. |
 | historyHours | — | integer | Retention hours, default 1, range 1..24; not capture duration. |
 | rotationMb | — | integer | Per-file size rotation MB, default 100, range 1..1024; not total disk cap. |
-| path | — | string | Input log file or directory; required for export. As '<root>/<path>'; root names: get_server_status. |
-| outputPath | — | string | New CSV file; required for export, never overwritten. As '<root>/<path>'; root names: get_server_status. |
+| path | — | string | Input log file or directory; required for export. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
+| outputPath | — | string | New CSV file; required for export, never overwritten. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | exportKind | — | string (one of: events, groups) | CSV rows, default events. |
 | from | — | string | Export window ISO lower bound, as in get_tech_log. |
 | to | — | string | Export window ISO upper bound, as in get_tech_log. |

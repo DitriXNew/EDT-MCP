@@ -9,7 +9,7 @@ List installed infobase extensions and install, update or uninstall .cfe files. 
 | applicationId | yes | string | Exact target ID from get_applications; never inferred. |
 | action | — | string (one of: list, install, update, uninstall) | Default list. |
 | extensionName | — | string | Required for writes: exact programmatic extension name. |
-| cfePath | — | string | The .cfe file; required for install/update. As '<root>/<path>'; root names: get_server_status. |
+| cfePath | — | string | The .cfe file; required for install/update. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | safeMode | — | boolean | Install defaults true; update preserves the installed value. |
 | protectionFromDangerousActions | — | boolean | Install defaults true; update preserves the installed value. |
 | expectedVersion | — | string | Optional exact read-back version; update verification requires a value different from the installed version unless only a runtime flag changed and no new version is claimed. |

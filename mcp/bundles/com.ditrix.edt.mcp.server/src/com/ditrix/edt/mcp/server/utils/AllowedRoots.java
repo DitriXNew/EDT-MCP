@@ -22,6 +22,7 @@ import org.eclipse.core.runtime.preferences.IEclipsePreferences;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.osgi.service.prefs.BackingStoreException;
 
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.host.PluginContext;
 import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
@@ -29,7 +30,8 @@ import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
 /**
  * The one owner of locations outside a project. The user names folders (Allowed roots); a caller passes
  * {@code <root>/<relative path>}, and this class resolves it to a location contained in that root, judged by name
- * and then on its real location. Answers print a location the same way ({@link #display}), never the folder.
+ * and then on its real location. Answers print a location the same way ({@link #display}); {@link LocationScrubber}
+ * replaces a root's folder in free text.
  * <p>
  * Configuration: {@code EDT_MCP_ALLOWED_ROOTS} at launch, else the {@link ToolPreferences#PREF_ALLOWED_ROOTS}
  * preference, both {@code name=folder;name=folder}. An unnamed entry (the earlier format) gets a generated name,
@@ -86,12 +88,19 @@ public final class AllowedRoots
      */
     public record Location(Root root, String relative, Path path)
     {
-        /** @return {@code <root>/<relative>}, the form answers print and calls accept */
+        /** @return {@code <root>/<relative>}, the form answers print and calls accept; a headless plain path as passed */
         public String display()
         {
+            if (root == null)
+            {
+                return relative;
+            }
             return relative.isEmpty() ? root.name() : root.name() + '/' + relative;
         }
     }
+
+    /** Whether any path is accepted: headless EDT is operator-controlled, so the roots bound only windowed EDT. */
+    static java.util.function.BooleanSupplier anyPath = () -> HostKind.current() == HostKind.HEADLESS;
 
     // ==================== configuration ====================
 
@@ -324,29 +333,37 @@ public final class AllowedRoots
      */
     public static Location resolve(String value, String parameter)
     {
-        return resolve(value, parameter, current(), FileProbe.SYSTEM);
+        return resolve(value, parameter, current(), FileProbe.SYSTEM, anyPath.getAsBoolean());
     }
 
-    /** Seam of {@link #resolve(String, String)}. */
+    /** Seam of {@link #resolve(String, String)} for windowed EDT. */
     static Location resolve(String value, String parameter, Config config, FileProbe probe)
+    {
+        return resolve(value, parameter, config, probe, false);
+    }
+
+    /**
+     * Seam of {@link #resolve(String, String)}. With {@code anyPath} (headless EDT) a value spelled as a root address
+     * still resolves through its root, and anything else is a plain path: {@code ~} is the user's home, a
+     * {@code file:} URI its path, and a relative path is taken from the workspace folder.
+     */
+    static Location resolve(String value, String parameter, Config config, FileProbe probe, boolean anyPath)
     {
         if (value == null || value.isBlank())
         {
             throw Refusals.argument(parameter + " is required. " + advice(config)); //$NON-NLS-1$
+        }
+        if (anyPath)
+        {
+            Location rooted = rootAddress(value, config);
+            return rooted != null ? rooted : plain(value, parameter);
         }
         String problem = spellingProblem(parameter, value, config, probe);
         if (problem != null)
         {
             throw Refusals.argument(problem + ". " + advice(config)); //$NON-NLS-1$
         }
-        List<String> segments = new ArrayList<>();
-        for (String segment : value.split("[/\\\\]")) //$NON-NLS-1$
-        {
-            if (!segment.isEmpty() && !".".equals(segment)) //$NON-NLS-1$
-            {
-                segments.add(segment);
-            }
-        }
+        List<String> segments = segments(value);
         Root root = segments.isEmpty() ? null : find(config, segments.get(0));
         if (root == null)
         {
@@ -367,6 +384,76 @@ public final class AllowedRoots
             throw refusal(parameter, value, "is outside its root, or its root cannot be verified", config); //$NON-NLS-1$
         }
         return new Location(root, relative, path);
+    }
+
+    /** The value's names, without empty and {@code .} segments. */
+    private static List<String> segments(String value)
+    {
+        List<String> segments = new ArrayList<>();
+        for (String segment : value.split("[/\\\\]")) //$NON-NLS-1$
+        {
+            if (!segment.isEmpty() && !".".equals(segment)) //$NON-NLS-1$
+            {
+                segments.add(segment);
+            }
+        }
+        return segments;
+    }
+
+    /** A root address in headless EDT, not held to its root; {@code null} when the value is no root address. */
+    private static Location rootAddress(String value, Config config)
+    {
+        if (PathSpelling.rootRelativeRule(value) != null)
+        {
+            return null;
+        }
+        List<String> segments = segments(value);
+        Root root = segments.isEmpty() ? null : find(config, segments.get(0));
+        if (root == null)
+        {
+            return null;
+        }
+        String relative = String.join("/", segments.subList(1, segments.size())); //$NON-NLS-1$
+        try
+        {
+            return new Location(root, relative, relative.isEmpty() ? root.location()
+                : root.location().resolve(relative).normalize());
+        }
+        catch (InvalidPathException e)
+        {
+            return null;
+        }
+    }
+
+    /** Any other value in headless EDT, as a normalized absolute path. */
+    private static Location plain(String value, String parameter)
+    {
+        String text = value.strip();
+        try
+        {
+            Path path;
+            if ("~".equals(text) || text.startsWith("~/") || text.startsWith("~\\")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            {
+                path = Path.of(System.getProperty("user.home")).resolve(text.substring(Math.min(2, text.length()))); //$NON-NLS-1$
+            }
+            else if (text.regionMatches(true, 0, "file:", 0, 5)) //$NON-NLS-1$
+            {
+                path = Path.of(java.net.URI.create(text));
+            }
+            else
+            {
+                path = Path.of(text);
+                if (!path.isAbsolute())
+                {
+                    path = workspace().resolve(path);
+                }
+            }
+            return new Location(null, value, path.toAbsolutePath().normalize());
+        }
+        catch (RuntimeException e) // NOSONAR an unusable spelling, URI or a missing workspace: one refusal
+        {
+            throw Refusals.argument(parameter + " is not a usable path on this host; pass an absolute path."); //$NON-NLS-1$
+        }
     }
 
     /** The one containment check: by name, then by real location. */
@@ -423,7 +510,7 @@ public final class AllowedRoots
      */
     public static String spellingProblem(String subject, String value)
     {
-        return spellingProblem(subject, value, current(), FileProbe.SYSTEM);
+        return anyPath.getAsBoolean() ? null : spellingProblem(subject, value, current(), FileProbe.SYSTEM);
     }
 
     static String spellingProblem(String subject, String value, Config config, FileProbe probe)
@@ -546,6 +633,10 @@ public final class AllowedRoots
      */
     public static boolean contains(Path path)
     {
+        if (anyPath.getAsBoolean())
+        {
+            return path != null;
+        }
         for (Root root : current().roots())
         {
             if (contained(path, root.location(), FileProbe.SYSTEM))
@@ -554,38 +645,6 @@ public final class AllowedRoots
             }
         }
         return false;
-    }
-
-    /**
-     * Replaces every mention of a root folder in an answer with the root's name, deepest root first, so a location
-     * inside a root reads {@code <root>\rest} or {@code <root>/rest}. Matches the folder as written, with flipped
-     * separators and JSON-escaped, and on Windows in any case; a longer sibling name is kept.
-     *
-     * @param text an answer, may be {@code null}
-     * @return the answer without root folders
-     */
-    public static String scrub(String text)
-    {
-        if (text == null || text.isEmpty())
-        {
-            return text;
-        }
-        List<Root> folders = new ArrayList<>();
-        try
-        {
-            folders.add(new Root("<workspace>", workspace())); //$NON-NLS-1$
-        }
-        catch (RuntimeException | LinkageError unavailable)
-        {
-            // No workspace to hide outside EDT.
-        }
-        folders.add(new Root("<temp folder>", Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath())); //$NON-NLS-1$ //$NON-NLS-2$
-        return scrub(text, current(), folders);
-    }
-
-    static String scrub(String text, Config config)
-    {
-        return scrub(text, config, List.of());
     }
 
     /** Each root as configured, plus its real location when a link or junction leads elsewhere. */
@@ -608,79 +667,5 @@ public final class AllowedRoots
             }
         }
         return all;
-    }
-
-    /** Roots first, then the unnamed folders a root does not cover; deepest first in each. */
-    static String scrub(String text, Config config, List<Root> unnamed)
-    {
-        if (text == null || text.isEmpty())
-        {
-            return text;
-        }
-        List<Root> folders = spelledAndReal(config.roots());
-        folders.sort((a, b) -> b.location().toString().length() - a.location().toString().length());
-        List<Root> rest = new ArrayList<>();
-        for (Root folder : unnamed)
-        {
-            if (folder.location() != null)
-            {
-                rest.add(folder);
-            }
-        }
-        rest.sort((a, b) -> b.location().toString().length() - a.location().toString().length());
-        folders.addAll(rest);
-        String result = text;
-        for (Root folder : folders)
-        {
-            result = hide(result, folder.location(), folder.name());
-        }
-        return result;
-    }
-
-    /**
-     * Replaces every mention of one folder in an answer, spelled as {@link #scrub(String)} matches a root.
-     *
-     * @param text an answer, may be {@code null}
-     * @param folder an absolute folder or file, may be {@code null}
-     * @param placeholder the words to print instead
-     * @return the answer without the folder
-     */
-    public static String hide(String text, Path folder, String placeholder)
-    {
-        if (text == null || text.isEmpty() || folder == null || folder.getNameCount() == 0)
-        {
-            return text; // a volume root cannot be told from any other path's start
-        }
-        String location = folder.toString();
-        boolean windows = location.indexOf('\\') >= 0 || (location.length() > 1 && location.charAt(1) == ':');
-        int flags = windows ? Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE : 0;
-        String result = text;
-        for (String spelling : spellings(location, windows))
-        {
-            // Not inside a longer path, and followed by a separator, a quote, a space, a closer or the end.
-            result = Pattern.compile("(?<![\\p{L}\\p{N}_.\\\\/-])" + Pattern.quote(spelling) //$NON-NLS-1$
-                + "(?=$|[\\\\/\"'`\\s)\\]},;:]|\\.(?:$|\\s))", flags) //$NON-NLS-1$
-                .matcher(result).replaceAll(java.util.regex.Matcher.quoteReplacement(placeholder));
-        }
-        return result;
-    }
-
-    private static List<String> spellings(String folder, boolean windows)
-    {
-        String trimmed = folder.length() > 1 && (folder.endsWith("\\") || folder.endsWith("/")) //$NON-NLS-1$ //$NON-NLS-2$
-            ? folder.substring(0, folder.length() - 1) : folder;
-        List<String> out = new ArrayList<>();
-        List<String> candidates = windows
-            ? List.of(trimmed.replace("\\", "\\\\"), trimmed.replace('/', '\\').replace("\\", "\\\\"), trimmed, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                trimmed.replace('/', '\\'), trimmed.replace('\\', '/'))
-            : List.of(trimmed);
-        for (String candidate : candidates)
-        {
-            if (!out.contains(candidate))
-            {
-                out.add(candidate);
-            }
-        }
-        return out;
     }
 }

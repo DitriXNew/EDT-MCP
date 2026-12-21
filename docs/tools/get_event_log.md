@@ -7,7 +7,7 @@ Investigate infobase activity and errors through its event log. Reads the LEGACY
 | --- | --- | --- | --- |
 | projectName | — | string | EDT project whose infobase event log to read; an extension/external-objects project without applications of its own uses its base project's. Provide this (optionally with applicationId) OR logDir. |
 | applicationId | — | string | Application id from get_applications, to pick ONE infobase or standalone-server (wst-server) application when the project has several. Optional; ignored when logDir is given. |
-| logDir | — | string | 1Cv8Log directory to read directly (an offline copy, or a SERVER-mode infobase whose cluster path is not model-derivable). Overrides projectName/applicationId resolution. As '<root>/<path>'; root names: get_server_status. |
+| logDir | — | string | 1Cv8Log directory to read directly (an offline copy, or a SERVER-mode infobase whose cluster path is not model-derivable). Overrides projectName/applicationId resolution. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | from | — | string | Period lower bound, ISO-8601 (e.g. 2026-04-01 or 2026-04-01T09:00:00). Omit for no lower bound. |
 | to | — | string | Period upper bound, ISO-8601. Omit for no upper bound. |
 | user | — | array | Filter by user name(s) (exact). JSON array ["Ivanov"] or comma-separated. |

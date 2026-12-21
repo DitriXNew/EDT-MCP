@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.tools.fileexport.FileExport;
 import com.ditrix.edt.mcp.server.tools.fileexport.FileExportApplications;
 
@@ -133,10 +134,10 @@ public class ExportConfigurationToFileTool implements IMcpTool
             JsonUtils.extractStringArgument(params, KEY_OUTPUT_FILE));
         if (!output.ok())
         {
-            return ToolResult.error(AllowedRoots.scrub(output.error())).toJson();
+            return ToolResult.error(output.error()).toJson();
         }
 
-        return AllowedRoots.scrub(FileExport.start(jobs, projectName, extensionName, applicationId, allowOutOfDate,
+        return LocationScrubber.scrubAnswer(FileExport.start(jobs, projectName, extensionName, applicationId, allowOutOfDate,
             output, waitSeconds));
     }
 }

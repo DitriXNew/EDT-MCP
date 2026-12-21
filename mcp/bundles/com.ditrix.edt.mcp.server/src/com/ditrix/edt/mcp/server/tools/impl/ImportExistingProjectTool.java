@@ -19,6 +19,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -147,7 +148,7 @@ public class ImportExistingProjectTool implements IMcpTool
     public String execute(Map<String, String> params)
     {
         // Answers name a location by its Allowed root, never by the folder.
-        return AllowedRoots.scrub(executeWith(params, WORKSPACE_REGISTRAR, null,
+        return LocationScrubber.scrubAnswer(executeWith(params, WORKSPACE_REGISTRAR, null,
             ImportConfigurationFromXmlTool.PROJECT_START_BUDGET_MS, BackgroundJobs.shared()));
     }
 

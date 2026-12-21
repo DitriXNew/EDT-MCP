@@ -40,6 +40,7 @@ import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.emf.ecore.EObject;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
@@ -375,11 +376,11 @@ public class BuildExternalObjectsTool implements IMcpTool
             }
             if (latest.getStatus() == BackgroundJobs.Status.DONE)
             {
-                return AllowedRoots.scrub(String.valueOf(latest.getResult()));
+                return LocationScrubber.scrubAnswer(String.valueOf(latest.getResult()));
             }
             if (latest.getStatus() == BackgroundJobs.Status.FAILED)
             {
-                return ToolResult.error(AllowedRoots.scrub(latest.getErrorMessage())).toJson();
+                return ToolResult.error(latest.getErrorMessage()).toJson();
             }
             if (latest.getStatus() == BackgroundJobs.Status.CANCELLED)
             {
@@ -390,7 +391,7 @@ public class BuildExternalObjectsTool implements IMcpTool
             // JSON pending branch (update_database precedent): success means accepted, never built.
             return ToolResult.success().put(KEY_JOB_ID, latest.getId())
                 .put(KEY_STATUS, latest.getStatus().value())
-                .put(McpKeys.MESSAGE, AllowedRoots.scrub(ACCEPTED + "\n\n" + BackgroundJobRenderer.render(latest))).toJson(); //$NON-NLS-1$
+                .put(McpKeys.MESSAGE, LocationScrubber.scrubAnswer(ACCEPTED + "\n\n" + BackgroundJobRenderer.render(latest))).toJson(); //$NON-NLS-1$
         }
         catch (RejectedExecutionException e)
         {
@@ -400,8 +401,8 @@ public class BuildExternalObjectsTool implements IMcpTool
         }
         catch (UncheckedIOException e)
         {
-            return ToolResult.error(AllowedRoots.scrub("Cannot resolve outputDir '" + outputDirStr //$NON-NLS-1$
-                + "'. Check its existing parent directories and permissions: " + PlatformFailures.describe(e))) //$NON-NLS-1$
+            return ToolResult.error("Cannot resolve outputDir '" + outputDirStr //$NON-NLS-1$
+                + "'. Check its existing parent directories and permissions: " + PlatformFailures.describe(e)) //$NON-NLS-1$
                 .toJson();
         }
     }

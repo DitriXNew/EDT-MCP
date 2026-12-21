@@ -5,7 +5,7 @@ Add an EXISTING EDT project folder (.project, DT-INF/PROJECT.PMF, src) to the wo
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
-| path | yes | string | Project folder that directly contains .project. As '<root>/<path>'; root names: get_server_status. |
+| path | yes | string | Project folder that directly contains .project. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | waitSeconds | — | integer | Seconds this call waits before returning the job; default 20, integer 0..45; expiry does not cancel the import |
 
 ## Guide

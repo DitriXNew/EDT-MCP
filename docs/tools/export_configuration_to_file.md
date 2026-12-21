@@ -6,7 +6,7 @@ Export the configuration (.cf) or an extension (.cfe) FROM an application's info
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | Configuration project, or an extension project to export that extension. |
-| outputFile | yes | string | File to create: .cf for a configuration, .cfe for an extension; its folder must exist. As '<root>/<path>'; root names: get_server_status. |
+| outputFile | yes | string | File to create: .cf for a configuration, .cfe for an extension; its folder must exist. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | applicationId | — | string | Application from get_applications (default: the project's default application). |
 | extensionName | — | string | Export this extension of the configuration instead: its name in the infobase (or its EDT project name). |
 | allowOutOfDate | — | boolean | true = export even when EDT reports the infobase out of date (default false). |

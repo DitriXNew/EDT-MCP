@@ -216,7 +216,7 @@ public final class WorkspaceProjectImport
         if (status != null && !status.isOK())
         {
             return THE_FOLDER + projectDir.toOSString() + " cannot be the location of project '" + name //$NON-NLS-1$
-                + "': " + WorkspacePaths.withoutWorkspaceLocation(status.getMessage(), rootLocation) //$NON-NLS-1$
+                + "': " + status.getMessage() //$NON-NLS-1$
                 + ". Move the project folder elsewhere (a git clone outside the " //$NON-NLS-1$
                 + "workspace folder is fine), then retry."; //$NON-NLS-1$
         }

@@ -77,6 +77,6 @@ public final class AllowedRootsFixture extends ExternalResource
      */
     public static String shown(Path path)
     {
-        return AllowedRoots.scrub(path.toString());
+        return LocationScrubber.current().scrub(path.toString());
     }
 }

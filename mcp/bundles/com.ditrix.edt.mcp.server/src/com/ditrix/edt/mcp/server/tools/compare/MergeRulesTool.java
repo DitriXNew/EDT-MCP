@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -375,7 +376,7 @@ public class MergeRulesTool implements IMcpTool
                     + MODE_WRITE + "' - carrying the payload you meant to record - or drop them " //$NON-NLS-1$
                     + "to read the file.").toJson(); //$NON-NLS-1$
             }
-            return AllowedRoots.scrub(read(filePath, limit));
+            return LocationScrubber.scrubAnswer(read(filePath, limit));
         }
         if (MODE_WRITE.equals(mode))
         {
@@ -398,7 +399,7 @@ public class MergeRulesTool implements IMcpTool
             {
                 return blank;
             }
-            return AllowedRoots.scrub(MergeRulesRequest.write(filePath, basedOn, comparisonId, decisions, limit,
+            return LocationScrubber.scrubAnswer(MergeRulesRequest.write(filePath, basedOn, comparisonId, decisions, limit,
                 authoritySupplier, consentRequester));
         }
         return ToolResult.error("Unknown " + KEY_MODE + " '" + mode + "'. Use '" + MODE_READ //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

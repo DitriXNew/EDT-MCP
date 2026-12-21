@@ -27,8 +27,9 @@ import com.ditrix.edt.mcp.server.host.PluginState;
 import com.ditrix.edt.mcp.server.protocol.WorkspaceId;
 
 /**
- * Removes the private locations of this host from forwarded text: every project folder, the workspace, the
- * plugin state folder, the temporary folder and the user's home, each also by its real path. Each is replaced by
+ * Removes the private locations of this host from forwarded text: every project folder, each Allowed root (as its
+ * name, so a location inside it reads {@code <root>/<relative path>}), the workspace, the plugin state folder, the
+ * temporary folder and the user's home, each also by its real path; the most specific folder wins. Each is replaced by
  * value, never guessed by the shape of a path: on Windows a separator matches {@code /}, {@code \} or a
  * JSON-escaped {@code \\}, in any mix, and letters match in either case. A path inside a project keeps its
  * project-relative rest behind the project name, and a module file becomes its {@code fqn moduleType} label.
@@ -53,9 +54,24 @@ public final class LocationScrubber
     /** What a repository work tree outside every project becomes. */
     public static final String REPOSITORY = "{repository}"; //$NON-NLS-1$
 
-    /** A location and its replacement; {@code project} names the project a project folder belongs to. */
-    public record Root(String location, String replacement, String project)
+    /**
+     * A location and its replacement; {@code project} names the project a project folder belongs to, and an
+     * {@code address} root (an Allowed root) prints what follows it with {@code /}, as a root address.
+     */
+    public record Root(String location, String replacement, String project, boolean address)
     {
+        /** A root that is no address. */
+        public Root(String location, String replacement, String project)
+        {
+            this(location, replacement, project, false);
+        }
+
+        /** @return an Allowed root, replaced by {@code <name>/<relative path>} */
+        public static Root address(String name, String location)
+        {
+            return new Root(location, name, null, true);
+        }
+
         /** @return a project folder, replaced by the project name */
         public static Root project(String name, String location)
         {
@@ -160,7 +176,7 @@ public final class LocationScrubber
             // The first root of a spelling wins: a project folder that IS the work tree stays the project.
             if (seen.add(windows ? text.toLowerCase(Locale.ROOT) : text))
             {
-                spellings.add(new Spelling(text, new Root(location, root.replacement(), root.project()), windows));
+                spellings.add(new Spelling(text, new Root(location, root.replacement(), root.project(), root.address()), windows));
             }
         }
         // The longest first: a project folder inside the workspace is replaced as the project.
@@ -195,6 +211,7 @@ public final class LocationScrubber
                 addLocation(roots, project.getLocation(), project.getName(), null);
             }
             roots.addAll(extra);
+            roots.addAll(allowedRoots());
             PluginContext plugin = PluginState.current();
             if (plugin != null)
             {
@@ -205,10 +222,42 @@ public final class LocationScrubber
         catch (RuntimeException | LinkageError e) // NOSONAR no workspace (headless test, shutdown): scrub the rest
         {
             roots.addAll(extra);
+            roots.addAll(allowedRoots());
         }
         roots.add(Root.of(System.getProperty("java.io.tmpdir"), TEMP)); //$NON-NLS-1$
         roots.add(Root.of(System.getProperty("user.home"), HOME)); //$NON-NLS-1$
         return new LocationScrubber(withRealPaths(roots));
+    }
+
+    /** Each Allowed root, replaced by its name; none when the configuration cannot be read. */
+    private static List<Root> allowedRoots()
+    {
+        try
+        {
+            return rootsOf(AllowedRoots.current());
+        }
+        catch (RuntimeException | LinkageError e) // NOSONAR no preferences (headless test, shutdown): the rest apply
+        {
+            return List.of();
+        }
+    }
+
+    /** The roots of an Allowed-roots configuration: each folder becomes its name, so its rest reads as a root address. */
+    static List<Root> rootsOf(AllowedRoots.Config config)
+    {
+        return config.roots().stream().map(root -> Root.address(root.name(), root.location().toString())).toList();
+    }
+
+    /**
+     * Scrubs a successful answer of the executing call, which the dispatch does not scrub, keeping the call's own
+     * values; {@code null} stays {@code null}.
+     *
+     * @param text the answer
+     * @return the answer without private locations
+     */
+    public static String scrubAnswer(String text)
+    {
+        return scrubCurrent(text, callerValues());
     }
 
     /** How long a resolved real path is reused: a retargeted link is seen again after it. */
@@ -255,7 +304,7 @@ public final class LocationScrubber
             String real = realPath(written, nowNanos);
             if (!real.isEmpty() && !real.equals(written))
             {
-                result.add(new Root(real, root.replacement(), root.project()));
+                result.add(new Root(real, root.replacement(), root.project(), root.address()));
             }
         }
         return result;
@@ -375,7 +424,24 @@ public final class LocationScrubber
             }
         }
         out.append(root.replacement());
-        return match.end();
+        return root.address() ? addressRest(text, match.end(), out) : match.end();
+    }
+
+    /** Appends the path that follows a root with {@code /} separators (plain or JSON-escaped); returns its end. */
+    private static int addressRest(String text, int from, StringBuilder out)
+    {
+        int end = from;
+        while (end < text.length() && isPathCharacter(text.charAt(end)))
+        {
+            end++;
+        }
+        while (end > from && text.charAt(end - 1) == '.')
+        {
+            end--; // a sentence-ending dot is no part of the path
+        }
+        String rest = text.substring(from, end).replace('\\', '/').replaceAll("/+", "/"); //$NON-NLS-1$ //$NON-NLS-2$
+        out.append(rest);
+        return end;
     }
 
     /**

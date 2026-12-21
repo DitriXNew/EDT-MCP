@@ -7,9 +7,9 @@ Export BSL performance measurements or import native EDT measurements. Requires 
 | --- | --- | --- | --- |
 | mode | — | string (one of: export, import) | Default: export. |
 | measurementId | — | string | Export UUID; default: latest by session date. Use get_profiling_results mode=list. |
-| exportPath | — | string | Export only, required: new CSV file (parent must exist) or EDT directory. As '<root>/<path>'; root names: get_server_status. |
+| exportPath | — | string | Export only, required: new CSV file (parent must exist) or EDT directory. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | exportFormat | — | string (one of: csv, edt) | Default: csv. Never overwrites. |
-| importPath | — | string | Import only, required: directory holding EDT measurement folders. As '<root>/<path>'; root names: get_server_status. |
+| importPath | — | string | Import only, required: directory holding EDT measurement folders. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 
 ## Guide
 Export complete BSL measurements or import persisted native EDT results. `mode` defaults to `export`; `exportFormat` defaults to `csv`. Use `get_profiling_results` with `mode=list` to choose a UUID; export defaults to the latest session date. Times are in **ms** with three decimals; percentages use two decimals.

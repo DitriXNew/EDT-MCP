@@ -5,9 +5,9 @@ Create an EDT project from exported 1C configuration XML files. Use platformVers
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
-| importPath | yes | string | Source directory of XML files. As '<root>/<path>'; root names: get_server_status. |
+| importPath | yes | string | Source directory of XML files. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | projectName | yes | string | Name of the NEW EDT project to create (must not already exist). |
-| location | — | string | Project folder; its last folder is the project name. Default: <projectName> in the workspace folder. As '<root>/<path>'; root names: get_server_status. |
+| location | — | string | Project folder; its last folder is the project name. Default: <projectName> in the workspace folder. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | projectNature | — | string | Check the dump's EDT nature ID, e.g. 'com._1c.g5.v8.dt.core.V8ConfigurationNature'; mismatch is refused; empty = auto-detect. |
 | platformVersion | — | string | Runtime version of the NEW project, e.g. '8.3.24'; empty = derive from the XML dump; refused with baseProjectName. |
 | baseProjectName | — | string | Open configuration base: required for extensions, refused for main configurations, optional for external objects; the runtime is inherited. |

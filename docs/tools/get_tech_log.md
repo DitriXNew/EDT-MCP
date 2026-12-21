@@ -6,7 +6,7 @@ Analyze 1C JSON technological logs: problems first, then details and correlated 
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | mode | — | string (one of: describe, summary, details, chain, events) | Default summary; describe needs no path. |
-| path | — | string | JSON .log/.log.zip file or directory; required except describe. As '<root>/<path>'; root names: get_server_status. |
+| path | — | string | JSON .log/.log.zip file or directory; required except describe. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | event | — | string | Event reference in describe, exact event filter in events. |
 | property | — | string | Property reference in describe; property name for contains in events. |
 | profile | — | string | Capture profile reference in describe. |

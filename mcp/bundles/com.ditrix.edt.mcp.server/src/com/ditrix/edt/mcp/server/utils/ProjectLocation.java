@@ -88,7 +88,7 @@ public final class ProjectLocation
         if (!status.isOK())
         {
             return "Invalid location '" + shown(location) + "'. " //$NON-NLS-1$ //$NON-NLS-2$
-                + WorkspacePaths.withoutWorkspaceLocation(status.getMessage(), workspace.getRoot().getLocation())
+                + status.getMessage()
                 + " Choose another location."; //$NON-NLS-1$
         }
         Path root = WorkspacePaths.localPath(workspace.getRoot().getLocation());

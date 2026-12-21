@@ -36,6 +36,8 @@ public class AllowedRootsTest
     public void restoreEnvironment()
     {
         AllowedRoots.environment = System::getenv;
+        AllowedRoots.anyPath = () -> com.ditrix.edt.mcp.server.host.HostKind.current()
+            == com.ditrix.edt.mcp.server.host.HostKind.HEADLESS;
     }
 
     // ==================== configuration ====================
@@ -216,6 +218,47 @@ public class AllowedRootsTest
     }
 
     @Test
+    public void headlessAcceptsAnyPathAndWindowedRefusesTheSameValues() throws IOException
+    {
+        Path root = temporary.newFolder("dumps").toPath();
+        Path outside = temporary.newFolder("elsewhere").toPath().resolve("x.cf");
+        Path underRoot = root.resolve("a").resolve("b.cf");
+        Config config = config("dumps", root);
+        for (String value : List.of(outside.toString(), underRoot.toString()))
+        {
+            Location headless = AllowedRoots.resolve(value, "outputPath", config, FileProbe.SYSTEM, true);
+            assertEquals(value, Path.of(value).normalize(), headless.path());
+            assertEquals("a plain path is shown as the caller passed it", value, headless.display());
+            assertThrows(value, IllegalArgumentException.class,
+                () -> AllowedRoots.resolve(value, "outputPath", config, FileProbe.SYSTEM, false));
+        }
+        // A root address still resolves through its root in headless EDT.
+        Location rooted = AllowedRoots.resolve("dumps/a/b.cf", "outputPath", config, FileProbe.SYSTEM, true);
+        assertEquals(underRoot, rooted.path());
+        assertEquals("dumps/a/b.cf", rooted.display());
+        // Anything else relative is taken from the workspace folder.
+        Path workspace = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot().getLocation().toFile().toPath();
+        assertEquals(workspace.resolve("no-such-root").resolve("x.cf"),
+            AllowedRoots.resolve("no-such-root/x.cf", "outputPath", config, FileProbe.SYSTEM, true).path());
+        assertEquals(Path.of(System.getProperty("user.home")).resolve("x.cf"),
+            AllowedRoots.resolve("~/x.cf", "outputPath", config, FileProbe.SYSTEM, true).path());
+    }
+
+    @Test
+    public void headlessRechecksAndPreChecksAcceptAnyPathToo() throws IOException
+    {
+        Path outside = temporary.newFolder("elsewhere").toPath().resolve("repo");
+        Path root = temporary.newFolder("only-root").toPath();
+        AllowedRoots.environment = name -> AllowedRoots.ENV.equals(name) ? "r=" + root : null;
+        AllowedRoots.anyPath = () -> true;
+        assertNull(AllowedRoots.spellingProblem("The clone target", outside.toString()));
+        assertTrue(AllowedRoots.contains(outside));
+        AllowedRoots.anyPath = () -> false;
+        assertTrue(AllowedRoots.spellingProblem("The clone target", outside.toString()) != null);
+        assertFalse(AllowedRoots.contains(outside));
+    }
+
+    @Test
     public void aLinkInsideTheRootThatLeadsOutIsRefused() throws IOException
     {
         Path root = temporary.newFolder("root").toPath();
@@ -269,15 +312,15 @@ public class AllowedRootsTest
         String folder = root.toString();
         String text = "at " + folder + File.separator + "x.cf; json \"" + folder.replace("\\", "\\\\")
             + "\\\\y\"; sibling " + folder + "-old; end " + folder + ".";
-        String scrubbed = AllowedRoots.scrub(text, config);
+        String scrubbed = scrub(text, config);
         assertFalse(scrubbed, scrubbed.contains(folder + File.separator) || scrubbed.contains(folder.replace("\\", "\\\\")
             + "\\\\"));
-        assertTrue(scrubbed, scrubbed.contains("at dumps" + File.separator + "x.cf"));
+        assertTrue(scrubbed, scrubbed.contains("at dumps/x.cf") && scrubbed.contains("json \"dumps/y\""));
         assertTrue(scrubbed, scrubbed.contains("sibling " + folder + "-old"));
         assertTrue(scrubbed, scrubbed.endsWith("end dumps."));
         if (WINDOWS)
         {
-            assertEquals("dumps/z", AllowedRoots.scrub(folder.toUpperCase().replace('\\', '/') + "/z", config));
+            assertEquals("dumps/z", scrub(folder.toUpperCase().replace('\\', '/') + "/z", config));
         }
     }
 
@@ -297,20 +340,44 @@ public class AllowedRootsTest
         Config config = config("r", link);
         Path inside = link.toRealPath().resolve("x").resolve("y.cf");
         assertEquals("r/x/y.cf", AllowedRoots.display(inside, config));
-        String scrubbed = AllowedRoots.scrub("cloned into " + inside, config);
-        assertEquals("cloned into r" + File.separator + "x" + File.separator + "y.cf", scrubbed);
+        String scrubbed = scrub("cloned into " + inside, config);
+        assertEquals("cloned into r/x/y.cf", scrubbed);
         assertEquals(link.resolve("x").resolve("y.cf"),
             AllowedRoots.resolve("r/x/y.cf", "directory", config, FileProbe.SYSTEM).path());
     }
 
     @Test
-    public void unnamedFoldersAreHiddenAfterTheRoots() throws IOException
+    public void theMostSpecificFolderWinsAndARootIsNamedOverTheHostFolders() throws IOException
     {
-        Path temp = temporary.newFolder("temp").toPath();
-        Path root = temporary.newFolder("temp", "shared").toPath();
-        String text = root.resolve("a") + " and " + temp.resolve("b");
-        assertEquals("shared" + File.separator + "a and <temp folder>" + File.separator + "b",
-            AllowedRoots.scrub(text, config("shared", root), List.of(new Root("<temp folder>", temp))));
+        Path host = temporary.newFolder("host").toPath();
+        Path root = temporary.newFolder("host", "shared").toPath();
+        LocationScrubber scrubber = new LocationScrubber(java.util.stream.Stream.concat(
+            LocationScrubber.rootsOf(config("shared", root)).stream(),
+            java.util.stream.Stream.of(LocationScrubber.Root.of(host.toString(), LocationScrubber.WORKSPACE),
+                LocationScrubber.Root.of(host.toString(), LocationScrubber.HOME))).toList());
+        String text = root.resolve("a") + " and " + host.resolve("b");
+        assertEquals("shared/a and " + LocationScrubber.WORKSPACE + File.separator + "b",
+            scrubber.scrub(text));
+        // A value the caller passed stays whole, even under a root.
+        String passed = root.resolve("mine").toString();
+        assertEquals("kept " + passed, scrubber.scrub("kept " + passed, List.of(passed)));
+    }
+
+    @Test
+    public void theHostScrubberNamesARootOverTheWorkspaceItIsAndTheTempItIsIn() throws IOException
+    {
+        Path workspace = org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot().getLocation().toFile().toPath();
+        Path deep = temporary.newFolder("deep").toPath();
+        AllowedRoots.environment = name -> AllowedRoots.ENV.equals(name) ? "ws=" + workspace + ";deep=" + deep : null;
+        assertEquals("ws/x.cf", LocationScrubber.scrubCurrent(workspace.resolve("x.cf").toString(),
+            List.of()));
+        assertEquals("deep/y.cf", LocationScrubber.scrubCurrent(deep.resolve("y.cf").toString(),
+            List.of()));
+    }
+
+    private static String scrub(String text, Config config)
+    {
+        return new LocationScrubber(LocationScrubber.withRealPaths(LocationScrubber.rootsOf(config))).scrub(text);
     }
 
     private static Config config(String name, Path folder)

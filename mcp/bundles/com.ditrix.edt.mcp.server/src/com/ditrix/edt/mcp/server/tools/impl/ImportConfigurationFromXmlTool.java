@@ -27,6 +27,7 @@ import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
@@ -243,7 +244,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
     public String execute(Map<String, String> params)
     {
         // Answers name a location by its Allowed root, never by the folder.
-        return AllowedRoots.scrub(executeInRoots(params));
+        return LocationScrubber.scrubAnswer(executeInRoots(params));
     }
 
     private String executeInRoots(Map<String, String> params)

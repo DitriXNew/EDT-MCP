@@ -422,7 +422,7 @@
           "type": "string"
         },
         "outputDir": {
-          "description": "Directory for the built .epf/.erf files (required); created if missing. As '<root>/<path>'; root names: get_server_status.",
+          "description": "Directory for the built .epf/.erf files (required); created if missing. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "projectName": {
@@ -1108,7 +1108,7 @@
           "type": "integer"
         },
         "mergeRulesFile": {
-          "description": "Merge-rules file to apply to the comparison before it starts. As '<root>/<path>'; root names: get_server_status.",
+          "description": "Merge-rules file to apply to the comparison before it starts. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "otherRevision": {
@@ -1242,7 +1242,7 @@
           "type": "string"
         },
         "infobaseFile": {
-          "description": "File-infobase directory. Required unless infobaseServer + infobaseRef are given. As '<root>/<path>'; root names: get_server_status.",
+          "description": "File-infobase directory. Required unless infobaseServer + infobaseRef are given. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "infobaseName": {
@@ -1549,7 +1549,7 @@
           "type": "string"
         },
         "templateFile": {
-          "description": "AddIn or BinaryData template create: the file copied in as its content. As '<root>/<path>'; root names: get_server_status.",
+          "description": "AddIn or BinaryData template create: the file copied in as its content. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         }
       },
@@ -1697,7 +1697,7 @@
           "type": "boolean"
         },
         "location": {
-          "description": "Project folder. Default: <projectName> in the workspace folder. As '<root>/<path>'; root names: get_server_status.",
+          "description": "Project folder. Default: <projectName> in the workspace folder. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "name": {
@@ -2778,7 +2778,7 @@
           "type": "string"
         },
         "outputFile": {
-          "description": "File to create: .cf for a configuration, .cfe for an extension; its folder must exist. As '<root>/<path>'; root names: get_server_status.",
+          "description": "File to create: .cf for a configuration, .cfe for an extension; its folder must exist. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "projectName": {
@@ -2809,7 +2809,7 @@
     "inputSchema": {
       "properties": {
         "outputPath": {
-          "description": "XML directory (required): new, empty or a previous XML export; success replaces its entire contents. As '<root>/<path>'; root names: get_server_status.",
+          "description": "XML directory (required): new, empty or a previous XML export; success replaces its entire contents. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "projectName": {
@@ -3295,7 +3295,7 @@
           "type": "integer"
         },
         "logDir": {
-          "description": "1Cv8Log directory to read directly (an offline copy, or a SERVER-mode infobase whose cluster path is not model-derivable). Overrides projectName/applicationId resolution. As '<root>/<path>'; root names: get_server_status.",
+          "description": "1Cv8Log directory to read directly (an offline copy, or a SERVER-mode infobase whose cluster path is not model-derivable). Overrides projectName/applicationId resolution. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "metadataContains": {
@@ -4429,7 +4429,7 @@
           "type": "integer"
         },
         "path": {
-          "description": "JSON .log/.log.zip file or directory; required except describe. As '<root>/<path>'; root names: get_server_status.",
+          "description": "JSON .log/.log.zip file or directory; required except describe. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "problem": {
@@ -4643,11 +4643,11 @@
           "type": "string"
         },
         "importPath": {
-          "description": "Source directory of XML files. As '<root>/<path>'; root names: get_server_status.",
+          "description": "Source directory of XML files. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "location": {
-          "description": "Project folder; its last folder is the project name. Default: <projectName> in the workspace folder. As '<root>/<path>'; root names: get_server_status.",
+          "description": "Project folder; its last folder is the project name. Default: <projectName> in the workspace folder. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "platformVersion": {
@@ -4687,7 +4687,7 @@
     "inputSchema": {
       "properties": {
         "path": {
-          "description": "Project folder that directly contains .project. As '<root>/<path>'; root names: get_server_status.",
+          "description": "Project folder that directly contains .project. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "waitSeconds": {
@@ -4718,11 +4718,11 @@
           "type": "string"
         },
         "filePath": {
-          "description": "The .cf, .cfe, .epf or .erf file. As '<root>/<path>'; root names: get_server_status.",
+          "description": "The .cf, .cfe, .epf or .erf file. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "location": {
-          "description": "Project folder; its last folder is the project name. Default: <projectName> in the workspace folder. As '<root>/<path>'; root names: get_server_status.",
+          "description": "Project folder; its last folder is the project name. Default: <projectName> in the workspace folder. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "platformVersion": {
@@ -4768,7 +4768,7 @@
           "type": "string"
         },
         "cfePath": {
-          "description": "The .cfe file; required for install/update. As '<root>/<path>'; root names: get_server_status.",
+          "description": "The .cfe file; required for install/update. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "confirm": {
@@ -5490,11 +5490,11 @@
           "type": "string"
         },
         "exportPath": {
-          "description": "Export only, required: new CSV file (parent must exist) or EDT directory. As '<root>/<path>'; root names: get_server_status.",
+          "description": "Export only, required: new CSV file (parent must exist) or EDT directory. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "importPath": {
-          "description": "Import only, required: directory holding EDT measurement folders. As '<root>/<path>'; root names: get_server_status.",
+          "description": "Import only, required: directory holding EDT measurement folders. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "measurementId": {
@@ -5548,7 +5548,7 @@
           "type": "string"
         },
         "location": {
-          "description": "Dedicated empty capture directory; required for preview and start. As '<root>/<path>'; root names: get_server_status.",
+          "description": "Dedicated empty capture directory; required for preview and start. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "mode": {
@@ -5563,11 +5563,11 @@
           "type": "string"
         },
         "outputPath": {
-          "description": "New CSV file; required for export, never overwritten. As '<root>/<path>'; root names: get_server_status.",
+          "description": "New CSV file; required for export, never overwritten. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "path": {
-          "description": "Input log file or directory; required for export. As '<root>/<path>'; root names: get_server_status.",
+          "description": "Input log file or directory; required for export. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "plans": {
@@ -5610,7 +5610,7 @@
     "inputSchema": {
       "properties": {
         "basedOn": {
-          "description": "write: an existing rules file to start from, so its decisions and payload are kept and yours are merged in (optional; '.xml' or '.zip', case-insensitive - it is only read, never handed to EDT). As '<root>/<path>'; root names: get_server_status.",
+          "description": "write: an existing rules file to start from, so its decisions and payload are kept and yours are merged in (optional; '.xml' or '.zip', case-insensitive - it is only read, never handed to EDT). As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "comparisonId": {
@@ -5624,7 +5624,7 @@
           "type": "array"
         },
         "filePath": {
-          "description": "Merge-rules file (required). read: the file to parse, '.xml' or the '.zip' a comparison saves - the extension's CASE does not matter, '.ZIP' is read. write: this is what picks the container, and here the extension must be spelled in LOWER CASE, because EDT's own reader compares it exactly and would refuse the file inside the launch. '.zip' is read by every supported EDT and holds an entry named after the comparison's three PROJECT names, so it needs a live comparison and is refused without one; '.xml' needs none and is read by EDT 2026.1 only. An existing file is OVERWRITTEN only when 'basedOn' names that SAME file, whose decisions are carried into the file that REPLACES it; any other write over an existing file is refused so decisions are never silently discarded. As '<root>/<path>'; root names: get_server_status.",
+          "description": "Merge-rules file (required). read: the file to parse, '.xml' or the '.zip' a comparison saves - the extension's CASE does not matter, '.ZIP' is read. write: this is what picks the container, and here the extension must be spelled in LOWER CASE, because EDT's own reader compares it exactly and would refuse the file inside the launch. '.zip' is read by every supported EDT and holds an entry named after the comparison's three PROJECT names, so it needs a live comparison and is refused without one; '.xml' needs none and is read by EDT 2026.1 only. An existing file is OVERWRITTEN only when 'basedOn' names that SAME file, whose decisions are carried into the file that REPLACES it; any other write over an existing file is refused so decisions are never silently discarded. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "limit": {

@@ -6,7 +6,7 @@ Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name to export (required) |
-| outputPath | yes | string | XML directory (required): new, empty or a previous XML export; success replaces its entire contents. As '<root>/<path>'; root names: get_server_status. |
+| outputPath | yes | string | XML directory (required): new, empty or a previous XML export; success replaces its entire contents. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | waitSeconds | — | integer | Per-call wait, default 20, integer 0..45; expiry does not cancel export |
 
 ## Guide

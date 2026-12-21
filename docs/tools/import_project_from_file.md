@@ -5,9 +5,9 @@ Create a NEW EDT project from a 1C binary file: .cf (configuration), .cfe (exten
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
-| filePath | yes | string | The .cf, .cfe, .epf or .erf file. As '<root>/<path>'; root names: get_server_status. |
+| filePath | yes | string | The .cf, .cfe, .epf or .erf file. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | projectName | yes | string | Name of the NEW EDT project to create (must not already exist). |
-| location | — | string | Project folder; its last folder is the project name. Default: <projectName> in the workspace folder. As '<root>/<path>'; root names: get_server_status. |
+| location | — | string | Project folder; its last folder is the project name. Default: <projectName> in the workspace folder. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | baseProjectName | — | string | Configuration project the result depends on: REQUIRED for .cfe, optional for .epf/.erf, refused for .cf. |
 | platformVersion | — | string | Installed platform version or mask used for the conversion, e.g. '8.3.24'; default: the best match. |
 | waitSeconds | — | integer | Seconds this call may wait before returning the job; defaults to 30, accepts 0 to 45. |

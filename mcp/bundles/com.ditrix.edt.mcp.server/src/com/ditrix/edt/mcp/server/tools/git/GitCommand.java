@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
-import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
 
@@ -116,7 +115,7 @@ public final class GitCommand
         LocationScrubber.keepAsCaller(argv.subList(1, argv.size()));
         return switch (argv.get(1))
         {
-            case CLONE -> AllowedRoots.scrub(new GitClone().executeClone(projectName, argv));
+            case CLONE -> LocationScrubber.scrubAnswer(new GitClone().executeClone(projectName, argv));
             case INIT -> GitInit.executeInit(projectName, argv);
             default -> GitRepositoryCommand.execute(projectName, argv);
         };

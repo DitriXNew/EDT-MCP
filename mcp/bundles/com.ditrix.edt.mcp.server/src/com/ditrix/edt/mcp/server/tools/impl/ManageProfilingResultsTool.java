@@ -18,6 +18,7 @@ import com._1c.g5.v8.dt.profiling.core.IProfilingService;
 import com._1c.g5.v8.dt.profiling.core.IResultsStore;
 import com._1c.g5.wiring.ServiceAccess;
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.preferences.ToolPreset;
 import com.ditrix.edt.mcp.server.preferences.ToolSettingsService;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -71,7 +72,7 @@ public class ManageProfilingResultsTool implements IMcpTool
     @Override public String execute(Map<String, String> params)
     {
         // Answers name a location by its Allowed root, never by the folder.
-        return AllowedRoots.scrub(executeInRoots(params));
+        return LocationScrubber.scrubAnswer(executeInRoots(params));
     }
 
     private String executeInRoots(Map<String, String> params)

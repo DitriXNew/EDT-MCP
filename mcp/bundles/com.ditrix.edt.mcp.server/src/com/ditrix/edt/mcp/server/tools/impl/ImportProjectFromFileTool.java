@@ -33,6 +33,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IPath;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
@@ -201,7 +202,7 @@ public class ImportProjectFromFileTool implements IMcpTool
     public String execute(Map<String, String> params)
     {
         // Answers name a location by its Allowed root, never by the folder.
-        return AllowedRoots.scrub(executeInRoots(params));
+        return LocationScrubber.scrubAnswer(executeInRoots(params));
     }
 
     private String executeInRoots(Map<String, String> params)
@@ -295,7 +296,7 @@ public class ImportProjectFromFileTool implements IMcpTool
         {
             return ToolResult.error("The temporary infobase of a ." + kind.extension() //$NON-NLS-1$
                 + " conversion is created under the EDT temp folder (java.io.tmpdir), and " //$NON-NLS-1$
-                + AllowedRoots.hide(rootError, root, "<temp folder>") //$NON-NLS-1$
+                + rootError
                 + ". Start EDT with -Djava.io.tmpdir=<a directory whose path has no spaces> " //$NON-NLS-1$
                 + "(after -vmargs in 1cedt.ini) and retry. No project was created.").toJson(); //$NON-NLS-1$
         }

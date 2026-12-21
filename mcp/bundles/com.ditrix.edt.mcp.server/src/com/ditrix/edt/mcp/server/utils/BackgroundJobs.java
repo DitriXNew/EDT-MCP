@@ -235,6 +235,7 @@ public final class BackgroundJobs implements AutoCloseable
         private final boolean slotHeld;
         private final boolean cancellationHandlerInFlight;
         private final boolean committed;
+        private final List<String> callerValues;
 
         JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
             long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
@@ -259,6 +260,15 @@ public final class BackgroundJobs implements AutoCloseable
             String errorMarker, String cancellationPreview, boolean claimed,
             boolean cancellationHandlerInFlight, boolean slotHeld, boolean committed)
         {
+            this(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs, progress, result, errorMessage,
+                errorMarker, cancellationPreview, claimed, cancellationHandlerInFlight, slotHeld, committed, List.of());
+        }
+
+        JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
+            long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
+            String errorMarker, String cancellationPreview, boolean claimed,
+            boolean cancellationHandlerInFlight, boolean slotHeld, boolean committed, List<String> callerValues)
+        {
             this.id = id;
             this.owningTool = owningTool;
             this.status = status;
@@ -274,6 +284,13 @@ public final class BackgroundJobs implements AutoCloseable
             this.slotHeld = slotHeld;
             this.cancellationHandlerInFlight = cancellationHandlerInFlight;
             this.committed = committed;
+            this.callerValues = List.copyOf(callerValues);
+        }
+
+        /** @return the values the call that started the job passed: a poll's answer keeps them */
+        public List<String> getCallerValues()
+        {
+            return callerValues;
         }
 
         public String getId()
@@ -2159,7 +2176,7 @@ public final class BackgroundJobs implements AutoCloseable
             return new JobSnapshot(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs,
                 new ArrayList<>(progress), result, errorMessage, errorMarker,
                 cancellation != null ? cancellation.previewWarning : null, isClaimed(),
-                cancellationHandlerInFlight, !slotReleased, committed);
+                cancellationHandlerInFlight, !slotReleased, committed, callerValues);
         }
 
         private boolean isClaimed()

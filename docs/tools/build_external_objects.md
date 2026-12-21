@@ -7,7 +7,7 @@ Compile external 1C data processors and reports into deployable files. NOT self-
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT external-object project name to build (required). Must be a project created with create_project projectKind=externalObjects. |
 | objectName | — | string | Name of a single external data processor/report to build. Omit to build ALL external objects of the project. |
-| outputDir | yes | string | Directory for the built .epf/.erf files (required); created if missing. As '<root>/<path>'; root names: get_server_status. |
+| outputDir | yes | string | Directory for the built .epf/.erf files (required); created if missing. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | recordBuildTime | — | boolean | Optional, default true. When true, the build time is written into each built object's Comment property ("Время сборки: <yyyy-MM-dd HH:mm:ss>") and the .mdo is flushed to disk, so the object records when it was last built. Set false to build without modifying the object (no Comment change, no .mdo diff); the build time is still reported in the response message either way. |
 | waitSeconds | — | integer | Per-call wait, default 20, integer 0..45; expiry does not cancel the build |
 

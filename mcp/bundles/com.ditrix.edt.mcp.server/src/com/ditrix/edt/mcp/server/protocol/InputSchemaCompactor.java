@@ -131,7 +131,7 @@ public final class InputSchemaCompactor
      * The value shape that ends every location parameter's text ({@code AllowedRoots}): a bare string whose form is
      * stated nowhere else, so such a description is kept in every tool.
      */
-    public static final String LOCATION_SHAPE = "As '<root>/<path>'; root names: get_server_status."; //$NON-NLS-1$
+    public static final String LOCATION_SHAPE = "As '<root>/<path>' (headless EDT: any path); root names: get_server_status."; //$NON-NLS-1$
 
     /** The conflict-policy parameter shared by the launch tools and {@code update_database}. */
     private static final String KEY_EXTERNAL_CHANGES = "externalInfobaseChanges"; //$NON-NLS-1$

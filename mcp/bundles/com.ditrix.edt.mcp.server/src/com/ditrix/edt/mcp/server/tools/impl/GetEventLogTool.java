@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
@@ -290,7 +291,7 @@ public class GetEventLogTool implements IMcpTool
     public String execute(Map<String, String> params)
     {
         // Answers name a location by its Allowed root, never by the folder.
-        return AllowedRoots.scrub(executeInRoots(params));
+        return LocationScrubber.scrubAnswer(executeInRoots(params));
     }
 
     private String executeInRoots(Map<String, String> params)

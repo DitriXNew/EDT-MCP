@@ -18,6 +18,7 @@ import java.util.function.LongPredicate;
 import org.eclipse.core.runtime.IProgressMonitor;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -61,7 +62,7 @@ public final class XmlExport
     public String runExport(String projectName, Path outputPath, ProgressReporter progress)
     {
         // The job keeps this answer for get_job_status, so it names roots, never their folders.
-        return AllowedRoots.scrub(export(projectName, outputPath, progress));
+        return LocationScrubber.scrubAnswer(export(projectName, outputPath, progress));
     }
 
     private String export(String projectName, Path outputPath, ProgressReporter progress)

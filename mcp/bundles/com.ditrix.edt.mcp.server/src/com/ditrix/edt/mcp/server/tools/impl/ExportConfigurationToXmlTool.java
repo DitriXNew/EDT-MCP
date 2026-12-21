@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.tools.exportxml.XmlExport;
 import com.ditrix.edt.mcp.server.tools.exportxml.ExportSupport;
 
@@ -163,7 +164,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                     .put(JOB_ID, submission.job().getId()).toJson();
             }
             JobSnapshot latest = owner.await(submission.job().getId(), waitSeconds);
-            return AllowedRoots.scrub(render(latest));
+            return LocationScrubber.scrubAnswer(render(latest));
         }
         catch (RejectedExecutionException e)
         {
@@ -173,8 +174,8 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         }
         catch (UncheckedIOException e)
         {
-            return ToolResult.error(AllowedRoots.scrub("Cannot resolve outputPath '" + outputPathStr //$NON-NLS-1$
-                + "'. Check its existing parent directories and permissions: " + PlatformFailures.describe(e))) //$NON-NLS-1$
+            return ToolResult.error("Cannot resolve outputPath '" + outputPathStr //$NON-NLS-1$
+                + "'. Check its existing parent directories and permissions: " + PlatformFailures.describe(e)) //$NON-NLS-1$
                 .toJson();
         }
     }
