@@ -7,6 +7,8 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -114,28 +116,28 @@ public class GetObjectsByTagsTool implements IMcpTool
     }
     
     
-    /**
-     * Gets objects filtered by tags.
-     * 
-     * @param project the project
-     * @param tagNames list of tag names to filter by
-     * @param limit maximum objects per tag
-     * @return Markdown formatted string with results
-     */
     private String getObjectsByTags(IProject project, List<String> tagNames, int limit)
     {
-        TagService tagService = TagService.getInstance();
-        var current = tagService.getCurrentTags(project);
-        TagStorage storage = current.storage();
-        
+        var current = TagService.getInstance().getCurrentTags(project);
+        return report(project.getName(), TagService.noteFor(current), current.storage(), tagNames, limit);
+    }
+
+    /**
+     * Renders the report. The summary counts each object once, however many of the requested tags it
+     * carries; a tag requested twice gets one section.
+     */
+    static String report(String projectName, String note, TagStorage storage, List<String> tagNames, int limit)
+    {
         StringBuilder sb = new StringBuilder();
-        sb.append("# Objects by Tags in project: ").append(project.getName()).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append(TagService.noteFor(current));
-        
-        int totalObjects = 0;
+        sb.append("# Objects by Tags in project: ").append(projectName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append(note);
+
+        Set<String> distinctObjects = new HashSet<>();
+        List<String> foundTags = new ArrayList<>();
+        List<String> cutTags = new ArrayList<>();
         List<String> notFoundTags = new ArrayList<>();
-        
-        for (String tagName : tagNames)
+
+        for (String tagName : new LinkedHashSet<>(tagNames))
         {
             Tag tag = storage.getTagByName(tagName);
             if (tag == null)
@@ -143,9 +145,15 @@ public class GetObjectsByTagsTool implements IMcpTool
                 notFoundTags.add(tagName);
                 continue;
             }
-            
+
             Set<String> objects = storage.getObjectsByTag(tagName);
-            totalObjects += appendTagSection(sb, tag, objects, limit);
+            appendTagSection(sb, tag, objects, limit);
+            foundTags.add(tagName);
+            distinctObjects.addAll(objects);
+            if (objects.size() > limit)
+            {
+                cutTags.add(tagName);
+            }
         }
         
         // Report not found tags
@@ -161,26 +169,27 @@ public class GetObjectsByTagsTool implements IMcpTool
         
         // Summary
         sb.append("---\n"); //$NON-NLS-1$
-        sb.append("**Summary:** Found ").append(totalObjects) //$NON-NLS-1$
-          .append(" objects across ").append(tagNames.size() - notFoundTags.size()) //$NON-NLS-1$
+        sb.append("**Summary:** Found ").append(distinctObjects.size()) //$NON-NLS-1$
+          .append(" objects across ").append(foundTags.size()) //$NON-NLS-1$
           .append(" tags"); //$NON-NLS-1$
+        if (!cutTags.isEmpty())
+        {
+            sb.append("; the limit of ").append(limit).append(" per tag cut the list of ") //$NON-NLS-1$ //$NON-NLS-2$
+              .append(String.join(", ", cutTags)); //$NON-NLS-1$
+        }
         
         return sb.toString();
     }
 
     /**
-     * Appends a single tag's section (header, metadata and object table) to
-     * {@code sb} and returns the number of objects counted toward the summary
-     * total for this tag.
+     * Appends a single tag's section (header, metadata and object table) to {@code sb}.
      *
      * @param sb the Markdown buffer to append to
      * @param tag the resolved tag
      * @param objects the FQNs assigned to the tag
      * @param limit maximum objects to list for the tag
-     * @return objects counted toward the total ({@code 0} when the tag has none,
-     *         otherwise {@code min(objects.size(), limit)})
      */
-    private int appendTagSection(StringBuilder sb, Tag tag, Set<String> objects, int limit)
+    private static void appendTagSection(StringBuilder sb, Tag tag, Set<String> objects, int limit)
     {
         // Tag header with description
         sb.append("## Tag: ").append(tag.getName()).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -197,7 +206,7 @@ public class GetObjectsByTagsTool implements IMcpTool
         if (objects.isEmpty())
         {
             sb.append("*No objects assigned to this tag*\n\n"); //$NON-NLS-1$
-            return 0;
+            return;
         }
 
         sb.append(MarkdownUtils.tableHeader("#", "Object FQN")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -214,7 +223,6 @@ public class GetObjectsByTagsTool implements IMcpTool
             sb.append(MarkdownUtils.tableRow(String.valueOf(++count), fqn));
         }
         sb.append("\n"); //$NON-NLS-1$
-        return Math.min(objects.size(), limit);
     }
 
     @Override

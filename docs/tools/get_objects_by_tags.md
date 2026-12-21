@@ -22,7 +22,7 @@ Lists the metadata objects that carry any of the given tags - the filter counter
 - `limit` - max objects listed per tag (default 100, max 1000).
 
 ## What you get
-Markdown grouped by tag: each tag's color, description, and object count, then a table of object FQNs. Tag names you passed that don't exist are listed under "Tags not found", and a summary totals the objects across the found tags.
+Markdown grouped by tag: each tag's color, description, and object count, then a table of object FQNs. Tag names you passed that don't exist are listed under "Tags not found", and a summary counts each object once, however many of the requested tags it carries, and names the tags whose list the limit cut.
 
 ## Notes & gotchas
 - Matching is per exact tag name - get the names from `get_tags` first; misspelled names land in "Tags not found" rather than erroring the whole call.
