@@ -85,8 +85,10 @@ public final class UpdateChecker // NOSONAR intentional singleton (Eclipse servi
     /**
      * Reads the current preference and schedules the update check accordingly.
      * Safe to call on every EDT startup and after the preference changes – cancels any previous scheduler first.
+     * The preference is read under the same lock as the schedule is replaced, so a startup call that waits for
+     * a concurrent Apply schedules what that Apply saved, not a value read before it.
      */
-    public void scheduleCheck()
+    public synchronized void scheduleCheck()
     {
         schedule(readIntervalPref());
     }

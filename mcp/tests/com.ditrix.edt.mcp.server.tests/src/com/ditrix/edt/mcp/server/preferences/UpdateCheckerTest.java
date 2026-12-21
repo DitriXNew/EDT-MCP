@@ -2,12 +2,18 @@
 package com.ditrix.edt.mcp.server.preferences;
 
 import static org.junit.Assert.*;
+import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
+import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.ActivatorSwap;
+import com.ditrix.edt.mcp.server.host.PluginState;
 import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -186,6 +192,41 @@ public class UpdateCheckerTest
             assertTrue(checker.isScheduled());
             checker.schedule(PreferenceConstants.UPDATE_CHECK_NEVER);
             assertFalse(checker.isScheduled());
+        }
+        finally
+        {
+            checker.stopScheduler();
+        }
+    }
+
+    /**
+     * Issue #1382: the interval is read under the lock the schedule is replaced under, so a startup call that
+     * waits for a concurrent Apply cannot act on a value it read before that Apply saved.
+     */
+    @Test public void scheduleCheckReadsTheIntervalUnderTheSchedulerLock() throws Exception
+    {
+        UpdateChecker checker = UpdateChecker.getInstance();
+        AtomicReference<Boolean> readUnderLock = new AtomicReference<>();
+        PreferenceStore store = new PreferenceStore()
+        {
+            @Override
+            public String getString(String name)
+            {
+                if (PreferenceConstants.PREF_UPDATE_CHECK_INTERVAL.equals(name))
+                {
+                    readUnderLock.set(Thread.holdsLock(checker));
+                }
+                return super.getString(name);
+            }
+        };
+        store.setValue(PreferenceConstants.PREF_UPDATE_CHECK_INTERVAL, PreferenceConstants.UPDATE_CHECK_NEVER);
+        checker.stopScheduler();
+        try (ActivatorSwap swap = ActivatorSwap.install(activator -> when(activator.getPreferenceStore()).thenReturn(store)))
+        {
+            PluginState.install(Activator::getDefault);
+            checker.scheduleCheck();
+            assertEquals("the interval is read holding the scheduler lock", Boolean.TRUE, readUnderLock.get()); //$NON-NLS-1$
+            assertFalse("the saved never was the value read", checker.isScheduled()); //$NON-NLS-1$
         }
         finally
         {
