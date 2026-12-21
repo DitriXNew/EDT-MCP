@@ -95,6 +95,9 @@ jobs:
           distribution: temurin
           java-version: 25
           cache: maven
+          # A key of its own: with the default '**/pom.xml' hash the proxy workflow, whose
+          # repository holds no Tycho, could save the shared key first and starve the plugin builds.
+          cache-dependency-path: proxy/pom.xml
 
       - name: Maven build
         run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" -f proxy/pom.xml clean verify --batch-mode --no-transfer-progress
