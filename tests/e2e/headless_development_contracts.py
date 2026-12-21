@@ -76,7 +76,7 @@ def _ok(invoke, name, arguments):
 
 
 def _finished_job(invoke, name, result):
-    """A confirmed delete that outlives waitSeconds answers with a jobId: poll it to a successful end."""
+    """A call that outlives waitSeconds answers with a jobId: poll it to a successful end and take its final answer."""
     job = result.structured if isinstance(result.structured, dict) else {}
     if job.get("status") != "running" or not job.get("jobId"):
         return
@@ -88,6 +88,7 @@ def _finished_job(invoke, name, result):
         assert "# Background job: done" in status.text and "\n## Result\n\n" in status.text, status.text
         payload = json.loads(status.text.split("\n## Result\n\n", 1)[1])
         assert payload.get("success") is True, name + " job failed on the unattended host: " + status.text
+        result.structured = payload
         return
     raise AssertionError(name + " job " + job["jobId"] + " did not end on the unattended host")
 

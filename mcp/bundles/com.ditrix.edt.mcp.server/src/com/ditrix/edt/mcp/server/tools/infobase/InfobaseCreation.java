@@ -10,16 +10,23 @@ import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseAssociation.valid
 import static com.ditrix.edt.mcp.server.tools.infobase.StandaloneCreation.createStandaloneServer;
 
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.impl.CreateInfobaseTool;
 import com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport;
 import com.ditrix.edt.mcp.server.utils.InfobaseTarget;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.ServerInfobaseTarget;
+import com.ditrix.edt.mcp.server.utils.SetupJobs;
 
 /** Validates creation options and dispatches to the requested infobase kind. */
 public final class InfobaseCreation
@@ -68,7 +75,16 @@ public final class InfobaseCreation
     /** Output key: why credential read-back mismatched or could not prove persistence. */
     public static final String KEY_VERIFICATION_REASON = "verificationReason"; //$NON-NLS-1$
 
+    /** The arguments the registry must not keep with the job. */
+    private static final List<String> SECRET_KEYS = List.of(KEY_USER, "password"); //$NON-NLS-1$
+
     public static String execute(Map<String, String> params)
+    {
+        return execute(params, BackgroundJobs.shared());
+    }
+
+    /** {@link #execute(Map)} over a given registry; package-visible for tests. */
+    static String execute(Map<String, String> params, BackgroundJobs jobs)
     {
         // Required parameters
         String err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
@@ -90,11 +106,34 @@ public final class InfobaseCreation
             }
         }
 
-        return dispatch(params, serverTarget, infobaseServer, infobaseRef);
+        Integer waitSeconds = SetupJobs.readWaitSeconds(params);
+        if (waitSeconds == null)
+        {
+            return SetupJobs.waitSecondsError(params);
+        }
+        return dispatch(params, serverTarget, infobaseServer, infobaseRef,
+            job(params, jobs, waitSeconds.intValue(), serverTarget));
+    }
+
+    /** What the call's answers say about its job, and what the job's record must not keep. */
+    static InfobaseJob job(Map<String, String> params, BackgroundJobs jobs, int waitSeconds, boolean serverTarget)
+    {
+        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
+        String infobase = serverTarget ? JsonUtils.extractStringArgument(params, KEY_INFOBASE_SERVER) + "/" //$NON-NLS-1$
+            + JsonUtils.extractStringArgument(params, KEY_INFOBASE_REF)
+            : JsonUtils.extractStringArgument(params, KEY_INFOBASE_FILE);
+        Map<String, Object> identity = new LinkedHashMap<>();
+        identity.put(McpKeys.PROJECT, projectName);
+        SetupJobs.Call call = new SetupJobs.Call(CreateInfobaseTool.NAME, "the creation or registration of infobase '" //$NON-NLS-1$
+            + infobase + "' for project '" + projectName + "'", //$NON-NLS-1$ //$NON-NLS-2$
+            "Check get_applications for project '" + projectName + "' and the infobase itself before creating or " //$NON-NLS-1$ //$NON-NLS-2$
+                + "registering it again.", identity); //$NON-NLS-1$
+        return new InfobaseJob(jobs, waitSeconds, call, SECRET_KEYS.stream()
+            .map(key -> JsonUtils.extractStringArgument(params, key)).filter(Objects::nonNull).collect(Collectors.toSet()));
     }
 
     static String dispatch(Map<String, String> params, boolean serverTarget, String infobaseServer,
-        String infobaseRef)
+        String infobaseRef, InfobaseJob job)
     {
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String infobaseFileStr = JsonUtils.extractStringArgument(params, KEY_INFOBASE_FILE);
@@ -146,17 +185,17 @@ public final class InfobaseCreation
             {
                 return ToolResult.error(building).toJson();
             }
-            return new InfobaseSetup().prepareInfobase(projectName,
+            return InfobaseSetup.prepareInfobase(projectName,
                 new InfobaseTarget(null, new ServerInfobaseTarget(infobaseServer, infobaseRef)),
-                new CreationOptions(infobaseName, null, setDefault, true, credentials));
+                new CreationOptions(infobaseName, null, setDefault, true, credentials), job);
         }
 
         return fileTarget(projectName, infobaseFileStr, standaloneServer,
-            new CreationOptions(infobaseName, platform, setDefault, register, credentials));
+            new CreationOptions(infobaseName, platform, setDefault, register, credentials), job);
     }
 
     static String fileTarget(String projectName, String infobaseFileStr, boolean standaloneServer,
-        CreationOptions options)
+        CreationOptions options, InfobaseJob job)
     {
         boolean register = options.register();
         // Credentials (#194) always apply to a FILE infobase's access settings. A newly created
@@ -177,11 +216,11 @@ public final class InfobaseCreation
                 + "use mode='register'.").toJson(); //$NON-NLS-1$
         }
 
-        return createAtPath(projectName, infobaseFileStr, standaloneServer, options);
+        return createAtPath(projectName, infobaseFileStr, standaloneServer, options, job);
     }
 
     static String createAtPath(String projectName, String infobaseFileStr, boolean standaloneServer,
-        CreationOptions options)
+        CreationOptions options, InfobaseJob job)
     {
         // Validate and normalize the infobase path early (before acquiring services)
         Path infobaseDir;
@@ -220,10 +259,10 @@ public final class InfobaseCreation
             // infobase (1Cv8.1CD already on disk) with a standalone server — same registration, minus
             // the database materialization. credentials (issue #275) are only ever non-empty here
             // when register==true — the guard above already rejected mode='create'+credentials.
-            return createStandaloneServer(projectName, infobaseDir, options);
+            return createStandaloneServer(projectName, infobaseDir, options, job);
         }
 
-        return new InfobaseSetup().prepareInfobase(projectName, new InfobaseTarget(infobaseDir, null), options);
+        return InfobaseSetup.prepareInfobase(projectName, new InfobaseTarget(infobaseDir, null), options, job);
     }
 
     /**

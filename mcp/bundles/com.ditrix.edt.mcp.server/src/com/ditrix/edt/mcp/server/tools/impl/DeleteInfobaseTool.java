@@ -26,6 +26,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseDeletion;
+import com.ditrix.edt.mcp.server.utils.SetupJobs;
 
 /**
  * Removes a FILE infobase association from a configuration project and, optionally,
@@ -54,14 +55,15 @@ public class DeleteInfobaseTool implements IMcpTool
     {
         return "Remove a project's infobase or its standalone-server registration, optionally deleting the " //$NON-NLS-1$
             + "database files. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to " //$NON-NLS-1$
-            + "preview, then again with confirm=true to apply. Parameters and examples: " //$NON-NLS-1$
-            + "get_tool_guide('delete_infobase')."; //$NON-NLS-1$
+            + "preview, then again with confirm=true to apply. " //$NON-NLS-1$
+            + SetupJobs.DESCRIPTION
+            + "Parameters and examples: get_tool_guide('delete_infobase')."; //$NON-NLS-1$
     }
 
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return SetupJobs.waitProperty(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
                 "EDT configuration project the infobase is bound to (required).", true) //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
@@ -80,14 +82,14 @@ public class DeleteInfobaseTool implements IMcpTool
                 "true = ALSO delete the database files from disk (the 1Cv8.1CD directory, also of a standalone " //$NON-NLS-1$
                     + "server): IRREVERSIBLE. Default false keeps them.") //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
-                "true = perform the removal; default false = preview only (no change).") //$NON-NLS-1$
+                "true = perform the removal; default false = preview only (no change).")) //$NON-NLS-1$
             .build();
     }
 
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return SetupJobs.jobProperties(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.ACTION, "Either 'preview' (nothing changed) or 'deleted' (removed).") //$NON-NLS-1$
             .booleanProperty(KEY_CONFIRMATION_REQUIRED,
@@ -123,7 +125,7 @@ public class DeleteInfobaseTool implements IMcpTool
                     + "the preview. The last two arise only on a deletion, never on a preview.", //$NON-NLS-1$
                 KEPT_NOT_REQUESTED, KEPT_NO_DIRECTORY, KEPT_SHARED, KEPT_UNKNOWN, KEPT_DELETE_FAILED,
                 KEPT_DEREGISTRATION_FAILED)
-            .stringProperty(McpKeys.MESSAGE, "Human-readable status message.") //$NON-NLS-1$
+            .stringProperty(McpKeys.MESSAGE, "Human-readable status message.")) //$NON-NLS-1$
             .build();
     }
 

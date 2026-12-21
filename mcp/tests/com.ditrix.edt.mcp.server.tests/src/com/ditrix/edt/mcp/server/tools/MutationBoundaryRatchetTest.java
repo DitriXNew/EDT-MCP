@@ -150,7 +150,7 @@ public class MutationBoundaryRatchetTest
         Map.entry("protocol/ToolResult.java", new MarkerOwner(4, //$NON-NLS-1$
             "Tool failure constructors and the wire key for an unknown mutation outcome.")), //$NON-NLS-1$
         Map.entry("protocol/MutationMarkers.java", new MarkerOwner(13, //$NON-NLS-1$
-            "Generic serialization, idempotent canonical wording and strongest-state preservation.")), //$NON-NLS-1$
+            "Generic serialization, idempotent canonical wording, strongest-state preservation and the marker read back.")), //$NON-NLS-1$
         Map.entry("tools/base/AbstractMetadataWriteTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Legacy unbudgeted writers; budgeted delete uses ToolWaitBudget first.")), //$NON-NLS-1$
         Map.entry("utils/WriteScope.java", new MarkerOwner(2, //$NON-NLS-1$
@@ -217,6 +217,8 @@ public class MutationBoundaryRatchetTest
             "Launch job (#1080): a lost job record and a dispatch that threw after EDT may have the launch.")), //$NON-NLS-1$
         Map.entry("tools/launch/RestartTermination.java", new MarkerOwner(2, //$NON-NLS-1$
             "A launch failure after a restartIfRunning stop: an unconfirmed stop, or EDT may have the new launch.")), //$NON-NLS-1$
+        Map.entry("utils/SetupJobs.java", new MarkerOwner(2, //$NON-NLS-1$
+            "Project and infobase jobs (#1080): a lost job record and an unmarked error after the first change.")), //$NON-NLS-1$
         Map.entry("utils/LanguageToolJobs.java", new MarkerOwner(2, //$NON-NLS-1$
             "LanguageTool job (#1080): a lost job record and the call that failed after entry.")), //$NON-NLS-1$
         Map.entry("utils/ImportJobAnswers.java", new MarkerOwner(3, //$NON-NLS-1$

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.UUID;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IStatus;
@@ -24,6 +25,7 @@ import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com._1c.g5.v8.dt.platform.services.model.Section;
 import com._1c.g5.v8.dt.platform.services.model.FileConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.ServerConnectionString;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /** Registration ownership, current-context binding and compensation for a fresh reference. */
@@ -63,12 +65,25 @@ public final class InfobaseRegistration
         manager.associate(project, reference, InfobaseAssociationSettings.notSynchronized(context));
     }
 
-    /** Check the entire launcher tree, serializing this tool's check/add pairs. */
+    /** {@link #add(IInfobaseManager, InfobaseReference, BooleanSupplier)} that nothing can stop. */
     public static String add(IInfobaseManager manager, InfobaseReference reference)
+    {
+        return add(manager, reference, () -> true);
+    }
+
+    /**
+     * Check the entire launcher tree, serializing this tool's check/add pairs.
+     *
+     * @param manager the launcher list
+     * @param reference the registration to add
+     * @param commit asked once, after the checks and right before the write: {@code false} adds nothing
+     * @return {@code null} when added, otherwise why not
+     */
+    public static String add(IInfobaseManager manager, InfobaseReference reference, BooleanSupplier commit)
     {
         try (var coordination = InfobaseMutationCoordinator.acquire())
         {
-            return addCoordinated(manager, reference);
+            return addCoordinated(manager, reference, commit);
         }
         catch (InfobaseMutationCoordinator.Unavailable unavailable)
         {
@@ -77,7 +92,7 @@ public final class InfobaseRegistration
     }
 
     /** Checks the launcher list and adds the registration; null when added, otherwise why not. */
-    private static String addCoordinated(IInfobaseManager manager, InfobaseReference reference)
+    private static String addCoordinated(IInfobaseManager manager, InfobaseReference reference, BooleanSupplier commit)
     {
         try
         {
@@ -93,6 +108,10 @@ public final class InfobaseRegistration
             return "This infobase address is already registered in the EDT launcher list. " //$NON-NLS-1$
                 + "Use its existing application from get_applications, or bind the existing " //$NON-NLS-1$
                 + "launcher entry in EDT; no duplicate registration was added."; //$NON-NLS-1$
+        }
+        if (!commit.getAsBoolean())
+        {
+            return McpConstants.NOTHING_WRITTEN;
         }
         try
         {

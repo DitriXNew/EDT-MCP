@@ -675,6 +675,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         final long startedAt;
         private final AtomicReference<BackgroundJobs> jobs = new AtomicReference<>();
         private volatile String jobId;
+        private volatile String owningTool;
 
         ImportClaim(String projectName, Path location, long startedAt)
         {
@@ -689,10 +690,17 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             return jobId;
         }
 
-        void attach(BackgroundJobs registry, String id)
+        void attach(BackgroundJobs registry, JobSnapshot job)
         {
             jobs.set(registry);
-            jobId = id;
+            jobId = job.getId();
+            owningTool = job.getOwningTool();
+        }
+
+        /** @return whether {@code create_project} holds this claim: it makes its projects under the same names */
+        boolean isCreation()
+        {
+            return CreateProjectTool.NAME.equals(owningTool);
         }
 
         /**
@@ -783,7 +791,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             try
             {
                 JobSnapshot job = starter.get();
-                claim.attach(jobs, job.getId());
+                claim.attach(jobs, job);
                 return new StartedImport(null, job);
             }
             catch (RuntimeException e)
@@ -876,7 +884,8 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
     private static String importInProgressBase(String projectName, Path location, ImportClaim claim)
     {
         long seconds = Math.max(0L, (System.currentTimeMillis() - claim.startedAt) / 1000L);
-        String running = "An import into project `" + claim.projectName //$NON-NLS-1$
+        String running = (claim.isCreation() ? "The creation of project `" : "An import into project `") //$NON-NLS-1$ //$NON-NLS-2$
+            + claim.projectName
             + "` is already in progress (started " + seconds //$NON-NLS-1$
             + (seconds == 1 ? " second ago)" : " seconds ago)"); //$NON-NLS-1$ //$NON-NLS-2$
         if (location != null || claim.location != null)
@@ -894,6 +903,10 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             }
             return running + ". " + conflict //$NON-NLS-1$
                 + "Wait for it to finish, then check list_projects before retrying."; //$NON-NLS-1$
+        }
+        if (claim.isCreation())
+        {
+            return running + ". Wait for it to finish, then check list_projects before retrying."; //$NON-NLS-1$
         }
         if (projectName.equals(claim.projectName))
         {

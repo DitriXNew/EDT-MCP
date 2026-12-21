@@ -997,13 +997,16 @@ def call(tool, arguments):
 # A confirmed delete_metadata runs as a background job (#1080). A call that does not pass its own waitSeconds gets
 # the job's final answer, as a synchronous call did; a test of the pending answer itself passes waitSeconds.
 JOB_BY_DEFAULT_TOOLS = frozenset({"delete_metadata"})
+# These run as a job whatever they are asked, a delete_infobase preview included.
+ALWAYS_JOB_TOOLS = frozenset({"create_project", "create_infobase", "delete_infobase"})
 
 
 def _runs_as_job_by_default(tool, arguments):
-    """Only a confirmed call runs as a job by default; a preview's pending answer must reach the test as sent."""
+    """Only a confirmed delete_metadata runs as a job; its preview's pending answer must reach the test as sent."""
     confirm = arguments.get("confirm")
     confirmed = confirm is True or (isinstance(confirm, str) and confirm.lower() == "true")
-    return tool in JOB_BY_DEFAULT_TOOLS and confirmed and "waitSeconds" not in arguments
+    may_run_as_job = tool in ALWAYS_JOB_TOOLS or tool in JOB_BY_DEFAULT_TOOLS and confirmed
+    return may_run_as_job and "waitSeconds" not in arguments
 
 
 # ── Background-job answers: a long rename preview continues as a job (#803) ────────────

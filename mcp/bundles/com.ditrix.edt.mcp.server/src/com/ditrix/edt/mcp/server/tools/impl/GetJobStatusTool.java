@@ -24,6 +24,7 @@ import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry;
+import com.ditrix.edt.mcp.server.utils.ExecutingToolCall;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 
 /** Read-only polling surface shared by every {@link BackgroundJobs} owner. */
@@ -158,6 +159,7 @@ public class GetJobStatusTool implements IMcpTool
         {
             return unknownJobError(jobId);
         }
+        ExecutingToolCall.answersAboutJobOf(snapshot.getOwningTool());
         // Located in whichever registry holds it: the answer keeps what the starting call passed.
         java.util.List<String> keep = new java.util.ArrayList<>(LocationScrubber.callerValues());
         keep.addAll(snapshot.getCallerValues());

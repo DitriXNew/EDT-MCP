@@ -12,6 +12,8 @@ import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseDeletion.KEY_REGI
 import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseDeletion.MSG_FROM_PROJECT;
 
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -45,6 +47,22 @@ class InfobaseRemoval
     record DeleteRequest(String projectName, String applicationId, String infobaseName, String registrationId,
         boolean deleteRegistration, boolean deleteDatabaseFiles, boolean confirm)
     {
+    }
+
+    /** Stands between the last check and the first removal; on its own it asks the person and goes on. */
+    private DeletionConsent.Gate gate = target -> checkDestructiveConsent(target.name(), target.subtitle());
+
+    /** @param replacement the gate this removal passes instead of asking and going on */
+    InfobaseRemoval gatedBy(DeletionConsent.Gate replacement)
+    {
+        gate = replacement;
+        return this;
+    }
+
+    /** The gate of this removal ({@link #gatedBy}). */
+    DeletionConsent.Gate gate()
+    {
+        return gate;
     }
 
     String deleteInfobase(DeleteContext context, DeleteRequest request,
@@ -126,7 +144,7 @@ class InfobaseRemoval
         // Resolve the file-infobase target (cast-check, on-disk directory, shared-files guard) -
         // read-only. On a non-file/non-server application it carries the SAME refusal JSON.
         FileDeletionPlan ibPlan = FileDeletionTarget.resolveFileDeletionPlan(targetApp, project, appManager,
-            deleteRegistration, deleteDatabaseFiles);
+            deleteRegistration, deleteDatabaseFiles && (!confirm || gate.measures()));
         if (ibPlan.error != null)
         {
             return ibPlan.error;
@@ -143,12 +161,20 @@ class InfobaseRemoval
         // Destructive-operation consent gate: the LAST check before the infobase is dissociated /
         // deregistered / its files removed. On REJECT nothing is mutated.
         return InfobaseDeletionGuard.afterConsent(associationContext, currentContext,
-            () -> checkDestructiveConsent(ibPlan.resolvedName, "This dissociates infobase '" //$NON-NLS-1$
+            () -> gate.pass(new DeletionConsent.Target(ibPlan.resolvedName, "This dissociates infobase '" //$NON-NLS-1$
             + ibPlan.resolvedName + MSG_FROM_PROJECT + projectName + "'" //$NON-NLS-1$
             + (deleteRegistration ? " and deregisters it from the EDT infobases list" : "") //$NON-NLS-1$ //$NON-NLS-2$
-                + (deleteDatabaseFiles ? CONSENT_DELETE_FILES_SUFFIX : ".")), //$NON-NLS-1$
+                + (deleteDatabaseFiles ? CONSENT_DELETE_FILES_SUFFIX : "."), //$NON-NLS-1$
+                Arrays.asList(associationContext, ibPlan.resolvedId, ibPlan.dbDir, registrationKey(ibPlan.ibRef)))),
             () -> performFileInfobaseDeletion(projectName, project, assocManager, ibManager,
                 deleteDatabaseFiles, ibPlan, associationContext));
+    }
+
+    /** What a launcher registration points at: its UUID and its address. */
+    private static List<Object> registrationKey(InfobaseReference reference)
+    {
+        return reference == null ? List.of() : Arrays.asList(reference.getUuid(),
+            reference.getConnectionString() == null ? null : reference.getConnectionString().asConnectionString());
     }
 
     /** The UUID is an explicit global target, not an application ID or a project-ownership claim. */
@@ -175,8 +201,10 @@ class InfobaseRemoval
                 return InfobaseDeletionReport.registrationResult(projectName, name, registrationId, false).toJson();
             }
             return InfobaseDeletionGuard.afterConsent(context, () -> InfobaseRegistration.currentContext(project),
-                () -> checkDestructiveConsent(name, "This clears credentials and removes the exact GLOBAL launcher registration " //$NON-NLS-1$
-                    + registrationId + "; the database files are untouched."), //$NON-NLS-1$
+                () -> gate.pass(new DeletionConsent.Target(name,
+                    "This clears credentials and removes the exact GLOBAL launcher registration " //$NON-NLS-1$
+                        + registrationId + "; the database files are untouched.", //$NON-NLS-1$
+                    Arrays.asList(context, registrationKey(captured)))),
                 () -> {
                     try
                     {

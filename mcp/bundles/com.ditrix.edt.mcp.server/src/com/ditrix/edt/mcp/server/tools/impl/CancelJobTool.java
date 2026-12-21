@@ -22,6 +22,7 @@ import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry;
+import com.ditrix.edt.mcp.server.utils.ExecutingToolCall;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -164,6 +165,7 @@ public class CancelJobTool implements IMcpTool
         {
             return unknownJobError(jobId);
         }
+        ExecutingToolCall.answersAboutJobOf(snapshot.getOwningTool());
         String capabilityWarning = snapshot.getCancellationPreview();
         String destructivePreview = capabilityWarning == null ? "" //$NON-NLS-1$
             : "\n\n**Destructive committed-run cancellation:** " //$NON-NLS-1$
@@ -228,6 +230,7 @@ public class CancelJobTool implements IMcpTool
     private static String renderOutcome(CancellationResult cancellation, boolean semantic)
     {
         JobSnapshot snapshot = cancellation.getSnapshot();
+        ExecutingToolCall.answersAboutJobOf(snapshot.getOwningTool());
         CancellationOutcome outcome = cancellation.getOutcome();
         String message;
         if (outcome == CancellationOutcome.CANCELLED)

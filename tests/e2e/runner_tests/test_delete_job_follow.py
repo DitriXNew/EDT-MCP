@@ -59,6 +59,17 @@ class DeleteJobFollowTest(unittest.TestCase):
             self.assertEqual(PENDING, result.structured, args)
             self.assertEqual(1, posts.call_count, args)
 
+    def test_the_project_and_infobase_tools_are_followed_whatever_they_are_asked(self):
+        # Creation has no confirm, and a delete_infobase preview is a job too.
+        for tool in ("create_project", "create_infobase", "delete_infobase"):
+            replies = [raw(PENDING), status("done", "\n## Result\n\n" + json.dumps(DONE))]
+            with mock.patch.object(H, "_post", side_effect=replies) as posts:
+                self.assertEqual(DONE, H.call(tool, {"projectName": "P"}).structured, tool)
+            self.assertEqual(2, posts.call_count, tool)
+            with mock.patch.object(H, "_post", return_value=raw(PENDING)) as posts:
+                self.assertEqual(PENDING, H.call(tool, {"projectName": "P", "waitSeconds": 0}).structured, tool)
+            self.assertEqual(1, posts.call_count, tool)
+
     def test_a_confirmed_batch_given_as_text_is_followed(self):
         replies = [raw(PENDING), status("done", "\n## Result\n\n" + json.dumps(DONE))]
         with mock.patch.object(H, "_post", side_effect=replies) as posts:

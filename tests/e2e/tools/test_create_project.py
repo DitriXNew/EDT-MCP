@@ -55,6 +55,7 @@ from harness import (
     settle_or_fail,
     wait_for_project_ready,
     e2e_test,
+    follow_pending,
     PROJECT,
     TESTS_PROJECT_REL,
 )
@@ -65,6 +66,7 @@ NEW_CONFIG = "CreateProjTest_Config_e2e"
 NEW_EXT_OBJ = "CreateProjTest_ExtObj_e2e"
 NEW_EXT_OBJ_SEEDED = "CreateProjTest_ExtObjSeeded_e2e"
 NEW_EXT_OBJ_BOUND = "CreateProjTest_ExtObjBound_e2e"
+NEW_JOB = "CreateProjTest_Job_e2e"
 SEEDED_ROOT = "ExternalDataProcessor.CreateProjSeededRoot_e2e"
 
 
@@ -968,6 +970,38 @@ def test_create_external_objects_then_delete():
         _ensure_absent(NEW_EXT_OBJ)
 
     assert_no_diff("the fixture must be untouched after the round-trip")
+
+
+@e2e_test(tool="create_project", kind="action")
+def test_zero_wait_create_is_a_job_that_ends_with_the_create_answer():
+    """waitSeconds 0 answers the finished create or a running job; get_job_status brings the same final answer, a
+    second create of the name is refused either way, and list_projects shows the project."""
+    _ensure_absent(NEW_JOB)
+    params = {"projectKind": "externalObjects", "name": NEW_JOB}
+    try:
+        started = call("create_project", dict(params, waitSeconds=0))
+        assert_ok(started, "zero-wait create")
+        running = started.structured.get("status") == "running"
+        if running:
+            assert started.structured["jobId"] and started.structured["project"] == NEW_JOB, started.structured
+            assert started.structured["projectKind"] == "externalObjects", started.structured
+            for text in ("get_job_status", "do not call create_project again", "cancel_job", "list_projects"):
+                assert text in started.structured["message"], started.structured
+        # In progress or already created, the name is taken: nothing overlaps the first create.
+        assert_error_quality(assert_error(call("create_project", dict(params, waitSeconds=0)), "second create"),
+                             names=[NEW_JOB])
+        finished = follow_pending(started, "zero-wait create")
+        assert_ok(finished, "the create job must end in success")
+        assert finished.structured["action"] == "created", finished.structured
+        assert finished.structured["project"] == NEW_JOB, finished.structured
+        assert "jobId" not in finished.structured, finished.structured
+        settle_or_fail("the list_projects check of the zero-wait create")
+        assert_contains(call("list_projects", {}).text, NEW_JOB, "the job created the project")
+        error = assert_error(call("create_project", dict(params, waitSeconds=46)), "out-of-range waitSeconds")
+        assert_error_quality(error, names=["waitSeconds", "46"], suggests=["0 to 45"])
+    finally:
+        _ensure_absent(NEW_JOB)
+    assert_no_diff("a background create changes no fixture")
 
 
 @e2e_test(tool="create_project", kind="action")

@@ -24,6 +24,7 @@ import java.util.Map;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.utils.LocationScrubber;
+import com.ditrix.edt.mcp.server.utils.SetupJobs;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -73,14 +74,15 @@ public class CreateInfobaseTool implements IMcpTool
         return "Create a file infobase or register an existing file/cluster infobase and bind it to an EDT project. " //$NON-NLS-1$
             + "EDT may open a Designer connection during binding when a runtime is installed. " //$NON-NLS-1$
             + "Passing user/password/access STORES those credentials in EDT's infobase settings - " //$NON-NLS-1$
-            + "the secret PERSISTS beyond this call and is reused by later connections. Parameters and " //$NON-NLS-1$
-            + "examples: get_tool_guide('create_infobase')."; //$NON-NLS-1$
+            + "the secret PERSISTS beyond this call and is reused by later connections. " //$NON-NLS-1$
+            + SetupJobs.DESCRIPTION
+            + "Parameters and examples: get_tool_guide('create_infobase')."; //$NON-NLS-1$
     }
 
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return SetupJobs.waitProperty(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
                 "EDT configuration project to bind the new infobase to (required).", true) //$NON-NLS-1$
             .enumProperty("mode", //$NON-NLS-1$
@@ -130,14 +132,14 @@ public class CreateInfobaseTool implements IMcpTool
                 + "Applies to applicationKind='infobase' (a file infobase), and to " //$NON-NLS-1$
                 + "applicationKind='standaloneServer' with mode='register'; rejected for " //$NON-NLS-1$
                 + "a newly created standalone server (mode='create').", //$NON-NLS-1$
-                "INFOBASE", "OS") //$NON-NLS-1$ //$NON-NLS-2$
+                "INFOBASE", "OS")) //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
 
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return SetupJobs.jobProperties(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.ACTION, "'created' (mode=create) or 'registered' (mode=register).") //$NON-NLS-1$
             .stringProperty(KEY_APPLICATION_KIND,
@@ -181,7 +183,7 @@ public class CreateInfobaseTool implements IMcpTool
                 "verified", "mismatched", "not_verifiable") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .stringProperty(KEY_VERIFICATION_REASON,
                 "Why credential read-back mismatched or could not prove a stored entry exists.") //$NON-NLS-1$
-            .stringProperty(McpKeys.MESSAGE, "Human-readable status message.") //$NON-NLS-1$
+            .stringProperty(McpKeys.MESSAGE, "Human-readable status message.")) //$NON-NLS-1$
             .build();
     }
 

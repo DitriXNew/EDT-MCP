@@ -138,6 +138,11 @@ public class DeleteProjectTool implements IMcpTool
         {
             return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
         }
+        String creating = CreateProjectTool.creationRefusal(projectName);
+        if (creating != null)
+        {
+            return creating;
+        }
         IProject project = ctx.project();
 
         return executeForProject(project, deleteContent, deleteExternalContent, confirm,

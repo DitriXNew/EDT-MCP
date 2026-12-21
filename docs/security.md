@@ -182,7 +182,8 @@ See [embedding settings](semantic-embeddings.md).
 - Treat workspace backups and process diagnostics as sensitive. The launch builder may expose
   client credentials to local process inspection. Prefer OS authentication when possible.
 - **Call history** retains status, duration and sizes for `set_infobase_credentials`,
-  `create_infobase`, `git` and `ask_workmate`. Both bodies are replaced by `{}` before
+  `create_infobase`, `git` and `ask_workmate`, and for `get_job_status` / `cancel_job` calls about
+  their jobs. Both bodies are replaced by `{}` before
   in-memory recording and optional JSONL logging. Other tools can still carry sensitive free text,
   source code or query results. Any client with `get_mcp_history` can read those records.
   Restrict the log folder to your account. Existing files with broad access are refused.

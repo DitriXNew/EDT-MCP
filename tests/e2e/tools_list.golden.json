@@ -1224,7 +1224,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Create a file infobase or register an existing file/cluster infobase and bind it to an EDT project. EDT may open a Designer connection during binding when a runtime is installed. Passing user/password/access STORES those credentials in EDT's infobase settings - the secret PERSISTS beyond this call and is reused by later connections. Parameters and examples: get_tool_guide('create_infobase').",
+    "description": "Create a file infobase or register an existing file/cluster infobase and bind it to an EDT project. EDT may open a Designer connection during binding when a runtime is installed. Passing user/password/access STORES those credentials in EDT's infobase settings - the secret PERSISTS beyond this call and is reused by later connections. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call again. Parameters and examples: get_tool_guide('create_infobase').",
     "inputSchema": {
       "properties": {
         "access": {
@@ -1278,6 +1278,11 @@
         "user": {
           "description": "EXISTING infobase user to store for update_database / launch. Accepted for applicationKind='infobase' and, with mode='register', for 'standaloneServer'; rejected for a newly created standalone server.",
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -1318,6 +1323,9 @@
         "infobaseServer": {
           "type": "string"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
         },
@@ -1328,6 +1336,9 @@
           "type": "string"
         },
         "registrationId": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {
@@ -1672,7 +1683,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Start a new EDT configuration, extension, or external-objects project. Parameters and examples: get_tool_guide('create_project').",
+    "description": "Start a new EDT configuration, extension, or external-objects project. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call again. Parameters and examples: get_tool_guide('create_project').",
     "inputSchema": {
       "properties": {
         "baseProjectName": {
@@ -1747,6 +1758,11 @@
         "version": {
           "description": "Platform version, e.g. '8.3.27'; default: the base runtime when bound, else the latest; must match the base. REJECTED for an extension (inherited from the base).",
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -1775,6 +1791,9 @@
         },
         "externalObjectConfirmed": {
           "type": "boolean"
+        },
+        "jobId": {
+          "type": "string"
         },
         "message": {
           "type": "string"
@@ -1810,6 +1829,9 @@
           "type": "string"
         },
         "state": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {
@@ -2062,7 +2084,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Remove a project's infobase or its standalone-server registration, optionally deleting the database files. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview, then again with confirm=true to apply. Parameters and examples: get_tool_guide('delete_infobase').",
+    "description": "Remove a project's infobase or its standalone-server registration, optionally deleting the database files. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview, then again with confirm=true to apply. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call again. Parameters and examples: get_tool_guide('delete_infobase').",
     "inputSchema": {
       "properties": {
         "applicationId": {
@@ -2088,6 +2110,11 @@
         "registrationId": {
           "description": "Explicit GLOBAL launcher-entry UUID returned by create_infobase. Requires exact infobaseName, deleteRegistration=true, deleteDatabaseFiles=false and no applicationId. Clears credentials before removal; never selects a registration by name alone. Repeat this same UUID on confirm.",
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -2130,6 +2157,9 @@
         "infobaseName": {
           "type": "string"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
         },
@@ -2137,6 +2167,9 @@
           "type": "string"
         },
         "registrationId": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {

@@ -11,6 +11,7 @@ import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreationReport.AC
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.resources.IProject;
 
@@ -34,25 +35,13 @@ final class InfobaseAssociation
     }
 
     /**
-     * Prepares the infobase directory for the create/register step (step 4). For mode='register' this
-     * is the read-only {@link #validateRegisterPath(Path)} check; for mode='create' it creates the
-     * target directory ({@code Files.createDirectories}) at the SAME sequence point as before. Returns a
-     * ready error tool-result JSON on the SAME early-return cases the inline code produced, else
-     * {@code null}.
+     * Creates the target directory of a new infobase if it does not exist yet.
+     *
+     * @param infobaseDir the directory
+     * @return a ready error tool-result JSON, or {@code null}
      */
-    static String prepareInfobaseDirectory(Path infobaseDir, boolean register)
+    static String createInfobaseDirectory(Path infobaseDir)
     {
-        if (infobaseDir == null)
-        {
-            // Cluster registrations have no local database directory.
-            return null;
-        }
-        if (register)
-        {
-            // mode=register: the infobase must already exist on disk; do NOT create it.
-            return validateRegisterPath(infobaseDir);
-        }
-        // mode=create: create the target directory if it does not exist yet.
         try
         {
             Files.createDirectories(infobaseDir);
@@ -70,13 +59,14 @@ final class InfobaseAssociation
      * directly via {@code IInfobaseManager.add} — a fast, synchronous EMF registration, no 1cv8 launch.
      * The {@code add} side effect stays inline here at the SAME sequence point. Returns a ready error
      * tool-result JSON on the SAME failure case the inline code produced, else {@code null}.
+     * {@code commit} is asked right before the write; {@code false} adds nothing.
      */
     static String registerExistingInfobase(IInfobaseManager ibManager, InfobaseReference ibRef,
-            String infobaseDir)
+            String infobaseDir, BooleanSupplier commit)
     {
         try
         {
-            String duplicate = InfobaseRegistration.add(ibManager, ibRef);
+            String duplicate = InfobaseRegistration.add(ibManager, ibRef, commit);
             if (duplicate != null)
             {
                 return ToolResult.error(duplicate).toJson();
