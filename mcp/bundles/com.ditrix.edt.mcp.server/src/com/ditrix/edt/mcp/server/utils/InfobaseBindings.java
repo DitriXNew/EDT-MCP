@@ -18,9 +18,11 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.debug.core.DebugPlugin;
 import org.eclipse.debug.core.ILaunchConfiguration;
+import org.eclipse.debug.core.ILaunchConfigurationWorkingCopy;
 
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -93,13 +95,7 @@ public final class InfobaseBindings
         {
             if (workspace)
             {
-                var debug = DebugPlugin.getDefault();
-                if (debug == null || debug.getLaunchManager() == null)
-                {
-                    throw new IllegalStateException("Eclipse launch manager is unavailable"); //$NON-NLS-1$
-                }
-                projects = ProjectContext.allProjects();
-                configurations = debug.getLaunchManager().getLaunchConfigurations();
+                loadWorkspace();
             }
             for (IProject project : projects)
             {
@@ -110,45 +106,73 @@ public final class InfobaseBindings
             }
             for (ILaunchConfiguration configuration : configurations)
             {
-                if (LaunchConfigUtils.LAUNCH_CONFIG_TYPE_ID.equals(configuration.getType().getIdentifier()))
-                {
-                    String project = configuration.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null);
-                    String id = configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null);
-                    if (id != null && configuration.isReadOnly())
-                    {
-                        throw new IllegalStateException("Launch configuration is read-only: " + configuration.getName()); //$NON-NLS-1$
-                    }
-                    launches.put(configuration, new LaunchBinding(project, id));
-                }
+                captureLaunch(configuration);
             }
             // Resolve only after every binding was captured: application lookup can initialize EDT state.
-            for (var entry : defaults.entrySet())
-            {
-                if (entry.getValue() != null)
-                {
-                    rememberApplication(entry.getKey(), entry.getValue(), "the default application of project '" //$NON-NLS-1$
-                        + entry.getKey().getName() + "' (choose an existing one in the project's properties in EDT)"); //$NON-NLS-1$
-                }
-            }
-            for (var launch : launches.entrySet())
-            {
-                LaunchBinding before = launch.getValue();
-                if (before.applicationId() != null)
-                {
-                    for (IProject project : defaults.keySet())
-                    {
-                        if (Objects.equals(before.project(), project.getName()))
-                        {
-                            rememberApplication(project, before.applicationId(), "launch configuration '" //$NON-NLS-1$
-                                + launch.getKey().getName() + "' (rebind it or remove it with delete_launch_config)"); //$NON-NLS-1$
-                        }
-                    }
-                }
-            }
+            rememberDefaultApplications();
+            rememberLaunchApplications();
         }
         catch (Exception failure)
         {
             captureFailure = failure.getClass().getSimpleName() + ": " + failure.getMessage(); //$NON-NLS-1$
+        }
+    }
+
+    /** Takes every workspace project and launch configuration as the snapshot's scope. */
+    private void loadWorkspace() throws CoreException
+    {
+        var debug = DebugPlugin.getDefault();
+        if (debug == null || debug.getLaunchManager() == null)
+        {
+            throw new IllegalStateException("Eclipse launch manager is unavailable"); //$NON-NLS-1$
+        }
+        projects = ProjectContext.allProjects();
+        configurations = debug.getLaunchManager().getLaunchConfigurations();
+    }
+
+    /** Records the project and application binding of a RuntimeClient launch configuration. */
+    private void captureLaunch(ILaunchConfiguration configuration) throws CoreException
+    {
+        if (LaunchConfigUtils.LAUNCH_CONFIG_TYPE_ID.equals(configuration.getType().getIdentifier()))
+        {
+            String project = configuration.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null);
+            String id = configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null);
+            if (id != null && configuration.isReadOnly())
+            {
+                throw new IllegalStateException("Launch configuration is read-only: " + configuration.getName()); //$NON-NLS-1$
+            }
+            launches.put(configuration, new LaunchBinding(project, id));
+        }
+    }
+
+    private void rememberDefaultApplications()
+    {
+        for (var entry : defaults.entrySet())
+        {
+            if (entry.getValue() != null)
+            {
+                rememberApplication(entry.getKey(), entry.getValue(), "the default application of project '" //$NON-NLS-1$
+                    + entry.getKey().getName() + "' (choose an existing one in the project's properties in EDT)"); //$NON-NLS-1$
+            }
+        }
+    }
+
+    private void rememberLaunchApplications()
+    {
+        for (var launch : launches.entrySet())
+        {
+            LaunchBinding before = launch.getValue();
+            if (before.applicationId() != null)
+            {
+                for (IProject project : defaults.keySet())
+                {
+                    if (Objects.equals(before.project(), project.getName()))
+                    {
+                        rememberApplication(project, before.applicationId(), "launch configuration '" //$NON-NLS-1$
+                            + launch.getKey().getName() + "' (rebind it or remove it with delete_launch_config)"); //$NON-NLS-1$
+                    }
+                }
+            }
         }
     }
 
@@ -276,41 +300,68 @@ public final class InfobaseBindings
     private String restore(JsonObject json, String projectName, boolean setDefault, boolean deleting,
             CredentialWriteControl admission)
     {
-        String changedId = text(json, McpKeys.APPLICATION_ID);
-        boolean succeeded = json.get(ToolResult.KEY_SUCCESS).getAsBoolean();
-        var preserved = new ArrayList<Object>();
-        var restored = new ArrayList<Object>();
-        var unrestored = new ArrayList<Object>();
-        var removed = new ArrayList<Object>();
-        for (var entry : defaults.entrySet()) // NOSONAR each early-out is a restore decision; a helper would need throws Exception
+        var restoration = new Restoration(json, projectName, setDefault, deleting, admission);
+        for (var entry : defaults.entrySet())
         {
-            IProject project = entry.getKey();
+            restoration.restoreDefault(entry.getKey(), entry.getValue());
+        }
+        for (var entry : launches.entrySet())
+        {
+            restoration.restoreLaunch(entry.getKey(), entry.getValue());
+        }
+        return report(json, restoration.preserved, restoration.restored, restoration.unrestored, restoration.removed);
+    }
+
+    /** One {@link #restore} pass: the operation's outcome and the bindings sorted by what became of them. */
+    private final class Restoration
+    {
+        private final JsonObject json;
+        private final String projectName;
+        private final boolean setDefault;
+        private final boolean deleting;
+        private final CredentialWriteControl admission;
+        private final String changedId;
+        private final boolean succeeded;
+        private final List<Object> preserved = new ArrayList<>();
+        private final List<Object> restored = new ArrayList<>();
+        private final List<Object> unrestored = new ArrayList<>();
+        private final List<Object> removed = new ArrayList<>();
+
+        Restoration(JsonObject json, String projectName, boolean setDefault, boolean deleting,
+                CredentialWriteControl admission)
+        {
+            this.json = json;
+            this.projectName = projectName;
+            this.setDefault = setDefault;
+            this.deleting = deleting;
+            this.admission = admission;
+            this.changedId = text(json, McpKeys.APPLICATION_ID);
+            this.succeeded = json.get(ToolResult.KEY_SUCCESS).getAsBoolean();
+        }
+
+        /** Restores, keeps or clears the default application captured for {@code project}. */
+        void restoreDefault(IProject project, String storedId)
+        {
             boolean explicit = setDefault && succeeded && projectName.equals(project.getName()) && changedId != null;
-            String expected = explicit ? changedId : entry.getValue();
+            String expected = explicit ? changedId : storedId;
             var binding = binding(project.getName(), "defaultApplicationId", expected); //$NON-NLS-1$
             try
             {
                 if (isDeletionTarget(json, projectName, project.getName(), expected, deleting))
                 {
                     recordDeletionBinding(binding, clearDeletedDefault(project, expected, admission), removed, preserved);
-                    continue;
+                    return;
                 }
                 String current = defaultId.apply(project);
-                if (Objects.equals(expected, current)) { preserved.add(binding); continue; }
-                if (!explicit && current != null) { recordKeptBinding(binding, current, preserved); continue; }
+                if (Objects.equals(expected, current)) { preserved.add(binding); return; }
+                if (!explicit && current != null) { recordKeptBinding(binding, current, preserved); return; }
                 IApplication application = expected == null ? null : application(project, expected);
-                write(admission, () -> {
-                    if (!project.isOpen()) { throw new IllegalStateException("Project closed before restoration"); } //$NON-NLS-1$
-                    if (explicit || defaultId.apply(project) == null)
-                    {
-                        manager.setDefaultApplication(project, application);
-                    }
-                });
+                write(admission, defaultRestoreWrite(project, explicit, application));
                 String observed = defaultId.apply(project);
                 if (!explicit && observed != null && !Objects.equals(expected, observed))
                 {
                     recordKeptBinding(binding, observed, preserved);
-                    continue;
+                    return;
                 }
                 if (!Objects.equals(expected, observed))
                 {
@@ -320,22 +371,28 @@ public final class InfobaseBindings
             }
             catch (Exception failure)
             {
-                var failed = failedBinding(binding, failure, () -> defaultId.apply(project),
-                    isDeletionTarget(json, projectName, project.getName(), expected, deleting));
-                if (explicit || !keepObservedNewerBinding(failed, preserved)) { unrestored.add(failed); }
+                recordDefaultFailure(binding, failure, project, expected, explicit);
             }
         }
-        for (var entry : launches.entrySet()) // NOSONAR each early-out is a restore decision; a helper would need throws Exception
+
+        private void recordDefaultFailure(Map<String, Object> binding, Exception failure, IProject project,
+                String expected, boolean explicit)
         {
-            ILaunchConfiguration configuration = entry.getKey();
-            LaunchBinding before = entry.getValue();
+            var failed = failedBinding(binding, failure, () -> defaultId.apply(project),
+                isDeletionTarget(json, projectName, project.getName(), expected, deleting));
+            if (explicit || !keepObservedNewerBinding(failed, preserved)) { unrestored.add(failed); }
+        }
+
+        /** Restores, keeps or clears the application binding captured for a launch configuration. */
+        void restoreLaunch(ILaunchConfiguration configuration, LaunchBinding before)
+        {
             var binding = binding(before.project(), configuration.getName(), before.applicationId());
             try
             {
                 if (isDeletionTarget(json, projectName, before.project(), before.applicationId(), deleting))
                 {
                     recordDeletionBinding(binding, clearDeletedLaunch(configuration, before, admission), removed, preserved);
-                    continue;
+                    return;
                 }
                 if (!configuration.exists() || !Objects.equals(before.project(),
                     configuration.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null)))
@@ -343,30 +400,16 @@ public final class InfobaseBindings
                     throw new IllegalStateException("Launch configuration was removed or moved to another project"); //$NON-NLS-1$
                 }
                 String current = configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null);
-                if (Objects.equals(before.applicationId(), current)) { preserved.add(binding); continue; }
-                if (current != null) { recordKeptBinding(binding, current, preserved); continue; }
+                if (Objects.equals(before.applicationId(), current)) { preserved.add(binding); return; }
+                if (current != null) { recordKeptBinding(binding, current, preserved); return; }
                 if (before.applicationId() != null) { application(project(before.project()), before.applicationId()); }
                 var copy = configuration.getWorkingCopy();
-                write(admission, () -> {
-                    if (!configuration.exists() || !Objects.equals(before.project(),
-                        copy.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null))
-                        || !Objects.equals(before.project(), configuration.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null)))
-                    {
-                        throw new IllegalStateException("Launch configuration changed before restoration"); //$NON-NLS-1$
-                    }
-                    if (configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null) != null) { return; }
-                    if (copy.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null) != null)
-                    {
-                        throw new IllegalStateException("Working-copy application binding changed before restoration"); //$NON-NLS-1$
-                    }
-                    copy.setAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, before.applicationId());
-                    copy.doSave();
-                });
+                write(admission, launchRestoreWrite(configuration, before, copy));
                 String observed = configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null);
                 if (observed != null && !Objects.equals(before.applicationId(), observed))
                 {
                     recordKeptBinding(binding, observed, preserved);
-                    continue;
+                    return;
                 }
                 if (!Objects.equals(before.applicationId(), observed))
                 {
@@ -382,7 +425,39 @@ public final class InfobaseBindings
                 if (!keepObservedNewerBinding(failed, preserved)) { unrestored.add(failed); }
             }
         }
-        return report(json, preserved, restored, unrestored, removed);
+    }
+
+    /** The guarded write that restores a project's default application. */
+    private BindingWrite defaultRestoreWrite(IProject project, boolean explicit, IApplication application)
+    {
+        return () -> {
+            if (!project.isOpen()) { throw new IllegalStateException("Project closed before restoration"); } //$NON-NLS-1$
+            if (explicit || defaultId.apply(project) == null)
+            {
+                manager.setDefaultApplication(project, application);
+            }
+        };
+    }
+
+    /** The guarded write that restores a launch configuration's application binding through {@code copy}. */
+    private static BindingWrite launchRestoreWrite(ILaunchConfiguration configuration, LaunchBinding before,
+            ILaunchConfigurationWorkingCopy copy)
+    {
+        return () -> {
+            if (!configuration.exists() || !Objects.equals(before.project(),
+                copy.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null))
+                || !Objects.equals(before.project(), configuration.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null)))
+            {
+                throw new IllegalStateException("Launch configuration changed before restoration"); //$NON-NLS-1$
+            }
+            if (configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null) != null) { return; }
+            if (copy.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null) != null)
+            {
+                throw new IllegalStateException("Working-copy application binding changed before restoration"); //$NON-NLS-1$
+            }
+            copy.setAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, before.applicationId());
+            copy.doSave();
+        };
     }
 
     private String clearDeletedDefault(IProject project, String deletedId, CredentialWriteControl admission)
@@ -415,26 +490,33 @@ public final class InfobaseBindings
         if (before.applicationId().equals(configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null)))
         {
             var copy = configuration.getWorkingCopy();
-            write(admission, () -> {
-                if (!configuration.exists()) { return; }
-                if (!Objects.equals(before.project(), configuration.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null))
-                    || !Objects.equals(before.project(), copy.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null)))
-                {
-                    throw new IllegalStateException("Launch configuration moved before deletion cleanup"); //$NON-NLS-1$
-                }
-                if (before.applicationId().equals(configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null)))
-                {
-                    if (!before.applicationId().equals(copy.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null)))
-                    {
-                        throw new IllegalStateException("Launch binding edited before deletion cleanup"); //$NON-NLS-1$
-                    }
-                    copy.setAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null);
-                    copy.doSave();
-                }
-            });
+            write(admission, launchClearWrite(configuration, before, copy));
         }
         return configuration.exists() ? verifiedDeletionBinding(
             configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null), before.applicationId()) : null;
+    }
+
+    /** The guarded write that clears a deleted application's launch binding through {@code copy}. */
+    private static BindingWrite launchClearWrite(ILaunchConfiguration configuration, LaunchBinding before,
+            ILaunchConfigurationWorkingCopy copy)
+    {
+        return () -> {
+            if (!configuration.exists()) { return; }
+            if (!Objects.equals(before.project(), configuration.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null))
+                || !Objects.equals(before.project(), copy.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null)))
+            {
+                throw new IllegalStateException("Launch configuration moved before deletion cleanup"); //$NON-NLS-1$
+            }
+            if (before.applicationId().equals(configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null)))
+            {
+                if (!before.applicationId().equals(copy.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null)))
+                {
+                    throw new IllegalStateException("Launch binding edited before deletion cleanup"); //$NON-NLS-1$
+                }
+                copy.setAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null);
+                copy.doSave();
+            }
+        };
     }
 
     private static String verifiedDeletionBinding(String observed, String deletedId)

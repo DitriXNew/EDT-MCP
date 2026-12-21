@@ -150,20 +150,26 @@ public final class FormEditorAddress
         }
         catch (RuntimeException e)
         {
-            String ready = FormValidationException.jsonOf(e);
-            if (ready != null)
-            {
-                return failedJson(ready);
-            }
-            MetadataNodeResolver.AmbiguousAddressException ambiguous =
-                MetadataNodeResolver.AmbiguousAddressException.in(e);
-            if (ambiguous != null)
-            {
-                return failed(ambiguous.getMessage());
-            }
-            return failed("Could not resolve form '" + fqn + "': " //$NON-NLS-1$ //$NON-NLS-2$
-                + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+            return failedResolving(fqn, e);
         }
+    }
+
+    /** The refusal for a runtime failure while resolving {@code fqn}. */
+    private static FormEditorAddress failedResolving(String fqn, RuntimeException e)
+    {
+        String ready = FormValidationException.jsonOf(e);
+        if (ready != null)
+        {
+            return failedJson(ready);
+        }
+        MetadataNodeResolver.AmbiguousAddressException ambiguous =
+            MetadataNodeResolver.AmbiguousAddressException.in(e);
+        if (ambiguous != null)
+        {
+            return failed(ambiguous.getMessage());
+        }
+        return failed("Could not resolve form '" + fqn + "': " //$NON-NLS-1$ //$NON-NLS-2$
+            + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
     }
 
     /**

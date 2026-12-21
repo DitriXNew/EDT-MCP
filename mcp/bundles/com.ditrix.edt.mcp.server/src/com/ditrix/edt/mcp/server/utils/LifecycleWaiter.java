@@ -265,30 +265,20 @@ public final class LifecycleWaiter
         {
             while (true)
             {
-                if (Thread.currentThread().isInterrupted() || abort.getAsBoolean())
+                if (interruptedOrAborted(abort))
                 {
                     return false;
                 }
                 boolean hasPending = pendingOrUnknown(pending);
-                if (Thread.currentThread().isInterrupted() || abort.getAsBoolean())
+                if (interruptedOrAborted(abort))
                 {
                     return false;
                 }
                 long now = clock.nanoTime();
-                if (hasPending)
+                quietSince = quietStart(hasPending, quietSince, now);
+                if (!hasPending && now - quietSince >= quietNanos)
                 {
-                    quietSince = -1L;
-                }
-                else
-                {
-                    if (quietSince < 0)
-                    {
-                        quietSince = now;
-                    }
-                    if (now - quietSince >= quietNanos)
-                    {
-                        return true;
-                    }
+                    return true;
                 }
                 if (deadline - now <= 0)
                 {
@@ -303,6 +293,22 @@ public final class LifecycleWaiter
             Thread.currentThread().interrupt();
             return false;
         }
+    }
+
+    /** Checks the interrupt flag first, then {@code abort}. */
+    private static boolean interruptedOrAborted(BooleanSupplier abort)
+    {
+        return Thread.currentThread().isInterrupted() || abort.getAsBoolean();
+    }
+
+    /** When the current quiet period began: reset while something is pending, else kept or started at {@code now}. */
+    private static long quietStart(boolean hasPending, long quietSince, long now)
+    {
+        if (hasPending)
+        {
+            return -1L;
+        }
+        return quietSince < 0 ? now : quietSince;
     }
 
     /** Whether something is pending; a probe that raises has proved nothing, which is not "nothing pending". */
@@ -332,7 +338,7 @@ public final class LifecycleWaiter
                 {
                     return false;
                 }
-                boolean reached = event.getCount() == 0 || probe(alreadyThere, projectName);
+                boolean reached = stateReached(event, alreadyThere, projectName);
                 if (Thread.currentThread().isInterrupted())
                 {
                     return false;
@@ -341,7 +347,7 @@ public final class LifecycleWaiter
                 {
                     return true;
                 }
-                if (abort.getAsBoolean() || Thread.currentThread().isInterrupted())
+                if (abortedOrInterrupted(abort))
                 {
                     return false;
                 }
@@ -370,6 +376,18 @@ public final class LifecycleWaiter
                 Thread.currentThread().interrupt();
             }
         }
+    }
+
+    /** Whether the event fired or, failing that, the probe already sees the state. */
+    private static boolean stateReached(CountDownLatch event, BooleanSupplier alreadyThere, String projectName)
+    {
+        return event.getCount() == 0 || probe(alreadyThere, projectName);
+    }
+
+    /** Asks {@code abort} first, then checks the interrupt flag. */
+    private static boolean abortedOrInterrupted(BooleanSupplier abort)
+    {
+        return abort.getAsBoolean() || Thread.currentThread().isInterrupted();
     }
 
     /** A throwing state probe means the state has not been verified yet. */

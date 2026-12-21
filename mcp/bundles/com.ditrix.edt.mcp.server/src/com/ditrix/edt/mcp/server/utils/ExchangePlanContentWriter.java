@@ -183,26 +183,8 @@ public final class ExchangePlanContentWriter
         return () -> {
             try
             {
-                return BmTransactions.write(services.model, "ModifyExchangePlanContent", (tx, pm) -> //$NON-NLS-1$
-                {
-                    ExchangePlan inTx = (ExchangePlan)tx.getObjectById(exchangePlanBmId);
-                    if (inTx == null)
-                    {
-                        throw new ContentWriteException(ToolResult.error("The exchange plan could not be " //$NON-NLS-1$
-                            + "resolved inside the transaction.").toJson());
-                    }
-                    int added = 0;
-                    int updated = 0;
-                    int removed = 0;
-                    for (PlannedEntry planned : plan)
-                    {
-                        int[] delta = applyPlannedEntry(tx, inTx, planned, services);
-                        added += delta[0];
-                        updated += delta[1];
-                        removed += delta[2];
-                    }
-                    return Result.ok(added, updated, removed);
-                });
+                return BmTransactions.write(services.model, "ModifyExchangePlanContent", //$NON-NLS-1$
+                    (tx, pm) -> applyPlanInTx(tx, exchangePlanBmId, plan, services));
             }
             catch (ContentWriteException e)
             {
@@ -219,6 +201,29 @@ public final class ExchangePlanContentWriter
     }
 
     // ---- mutation (inside the write boundary) -------------------------------------------------
+
+    /** Applies every planned entry to the re-fetched exchange plan. MUST run inside the write boundary. */
+    private static Result applyPlanInTx(IBmTransaction tx, long exchangePlanBmId, List<PlannedEntry> plan,
+        MetadataWriteServices services)
+    {
+        ExchangePlan inTx = (ExchangePlan)tx.getObjectById(exchangePlanBmId);
+        if (inTx == null)
+        {
+            throw new ContentWriteException(ToolResult.error("The exchange plan could not be " //$NON-NLS-1$
+                + "resolved inside the transaction.").toJson());
+        }
+        int added = 0;
+        int updated = 0;
+        int removed = 0;
+        for (PlannedEntry planned : plan)
+        {
+            int[] delta = applyPlannedEntry(tx, inTx, planned, services);
+            added += delta[0];
+            updated += delta[1];
+            removed += delta[2];
+        }
+        return Result.ok(added, updated, removed);
+    }
 
     /**
      * Applies a single validated {@link PlannedEntry} to the in-transaction exchange plan: re-fetches the

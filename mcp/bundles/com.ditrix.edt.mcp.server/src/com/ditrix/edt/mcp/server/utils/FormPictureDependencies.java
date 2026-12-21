@@ -17,6 +17,7 @@ import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
 import com._1c.g5.v8.dt.form.model.Form;
@@ -61,39 +62,51 @@ public final class FormPictureDependencies
      */
     public static Result collectPersisted(IBmModel model, String fqn, boolean extensionCopy, BasicForm source)
     {
-        return BmTransactions.read(model, "adopt_metadata_object: read form pictures", (tx, monitor) -> { //$NON-NLS-1$
-            IBmObject root = tx.getTopObjectByFqn("Configuration"); //$NON-NLS-1$
-            MdObject mdForm = extensionCopy ? AdoptedFormLookup.find(tx, source) : null;
-            if (mdForm == null)
-            {
-                mdForm = root instanceof Configuration ? MetadataNodeResolver.resolveAddress(
-                    MetadataScope.ofConfiguration((Configuration)root), fqn, false) : null;
-            }
-            ITopObjectFqnGenerator generator = EdtAccess.projects().getTopObjectFqnGenerator();
-            if (!(mdForm instanceof BasicForm) || generator == null)
-            {
-                throw new IllegalStateException("The persisted form '" + fqn //$NON-NLS-1$
-                    + "' could not be read. Save the form and wait for the project to finish loading, then retry."); //$NON-NLS-1$
-            }
-            String contentFqn = generator.generateExternalPropertyFqn(mdForm, MdClassPackage.Literals.BASIC_FORM__FORM);
-            IBmObject content = contentFqn == null ? null : tx.getTopObjectByFqn(contentFqn);
-            if (content != null && content.eIsProxy())
-            {
-                return new Result(Set.of(), Set.of("Form content: " + ((InternalEObject)content).eProxyURI())); //$NON-NLS-1$
-            }
-            if (content == null
-                || tx.getPlatformTransaction().getContainingDataStore((IBmObject)mdForm) != tx.getNamespace().getPrimaryStore()
-                || tx.getPlatformTransaction().getContainingDataStore(content) != tx.getNamespace().getPrimaryStore())
-            {
-                throw new IllegalStateException("Persisted form content '" + contentFqn + "'" //$NON-NLS-1$ //$NON-NLS-2$
-                    + " is unavailable in this project. Save the extension form and reload with clean_project, then retry."); //$NON-NLS-1$
-            }
-            Set<String> found = new LinkedHashSet<>();
-            Set<String> unresolved = new LinkedHashSet<>();
-            collectPictures(mdForm, found, unresolved);
-            collectPictures(extensionCopy ? extensionContent(content) : content, found, unresolved);
-            return new Result(found, unresolved);
-        });
+        return BmTransactions.read(model, "adopt_metadata_object: read form pictures", //$NON-NLS-1$
+            (tx, monitor) -> readPersisted(tx, fqn, extensionCopy, source));
+    }
+
+    /** The body of {@link #collectPersisted}; runs inside its read boundary. */
+    private static Result readPersisted(IBmTransaction tx, String fqn, boolean extensionCopy, BasicForm source)
+    {
+        MdObject mdForm = persistedForm(tx, fqn, extensionCopy, source);
+        ITopObjectFqnGenerator generator = EdtAccess.projects().getTopObjectFqnGenerator();
+        if (!(mdForm instanceof BasicForm) || generator == null)
+        {
+            throw new IllegalStateException("The persisted form '" + fqn //$NON-NLS-1$
+                + "' could not be read. Save the form and wait for the project to finish loading, then retry."); //$NON-NLS-1$
+        }
+        String contentFqn = generator.generateExternalPropertyFqn(mdForm, MdClassPackage.Literals.BASIC_FORM__FORM);
+        IBmObject content = contentFqn == null ? null : tx.getTopObjectByFqn(contentFqn);
+        if (content != null && content.eIsProxy())
+        {
+            return new Result(Set.of(), Set.of("Form content: " + ((InternalEObject)content).eProxyURI())); //$NON-NLS-1$
+        }
+        if (content == null
+            || tx.getPlatformTransaction().getContainingDataStore((IBmObject)mdForm) != tx.getNamespace().getPrimaryStore()
+            || tx.getPlatformTransaction().getContainingDataStore(content) != tx.getNamespace().getPrimaryStore())
+        {
+            throw new IllegalStateException("Persisted form content '" + contentFqn + "'" //$NON-NLS-1$ //$NON-NLS-2$
+                + " is unavailable in this project. Save the extension form and reload with clean_project, then retry."); //$NON-NLS-1$
+        }
+        Set<String> found = new LinkedHashSet<>();
+        Set<String> unresolved = new LinkedHashSet<>();
+        collectPictures(mdForm, found, unresolved);
+        collectPictures(extensionCopy ? extensionContent(content) : content, found, unresolved);
+        return new Result(found, unresolved);
+    }
+
+    /** The adopted form when {@code extensionCopy} finds one, else the form at {@code fqn}, or {@code null}. */
+    private static MdObject persistedForm(IBmTransaction tx, String fqn, boolean extensionCopy, BasicForm source)
+    {
+        IBmObject root = tx.getTopObjectByFqn("Configuration"); //$NON-NLS-1$
+        MdObject mdForm = extensionCopy ? AdoptedFormLookup.find(tx, source) : null;
+        if (mdForm == null)
+        {
+            mdForm = root instanceof Configuration ? MetadataNodeResolver.resolveAddress(
+                MetadataScope.ofConfiguration((Configuration)root), fqn, false) : null;
+        }
+        return mdForm;
     }
 
     private static EObject extensionContent(EObject content)
@@ -206,17 +219,12 @@ public final class FormPictureDependencies
             if (resolved instanceof CommonPicture)
             {
                 picture = (EObject)resolved;
-                if (!picture.eIsProxy())
+                if (addResolved((CommonPicture)picture, found))
                 {
-                    String fqn = PictureValueBuilder.commonPictureFqn((CommonPicture)picture);
-                    if (fqn != null)
-                    {
-                        found.add(fqn);
-                        return;
-                    }
+                    return;
                 }
             }
-            else if (!(picture instanceof CommonPicture) && rawFqn == null)
+            else if (isPlatformPicture(picture, rawFqn))
             {
                 // Standard/extended platform pictures do not belong to the configuration and
                 // may intentionally remain proxies. Only CommonPicture dependencies are adopted.
@@ -227,7 +235,7 @@ public final class FormPictureDependencies
         {
             // A CommonPicture may still be identified by its BM URI. A platform picture is
             // outside the dependency set even when its catalogue is unavailable.
-            if (!(picture instanceof CommonPicture) && rawFqn == null)
+            if (isPlatformPicture(picture, rawFqn))
             {
                 return;
             }
@@ -241,5 +249,27 @@ public final class FormPictureDependencies
         }
         unresolved.add(picture.eIsProxy() ? String.valueOf(((InternalEObject)picture).eProxyURI())
             : "CommonPicture with no programmatic Name"); //$NON-NLS-1$
+    }
+
+    /** Adds the FQN of a resolved, non-proxy CommonPicture; {@code true} when one was added. */
+    private static boolean addResolved(CommonPicture picture, Set<String> found)
+    {
+        if (picture.eIsProxy())
+        {
+            return false;
+        }
+        String fqn = PictureValueBuilder.commonPictureFqn(picture);
+        if (fqn == null)
+        {
+            return false;
+        }
+        found.add(fqn);
+        return true;
+    }
+
+    /** A standard/extended platform picture: not a CommonPicture and no CommonPicture FQN in its URI. */
+    private static boolean isPlatformPicture(EObject picture, String rawFqn)
+    {
+        return !(picture instanceof CommonPicture) && rawFqn == null;
     }
 }
