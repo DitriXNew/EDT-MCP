@@ -29,6 +29,7 @@ import com.ditrix.edt.mcp.server.settings.PiiRuleSettings;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 
 /**
@@ -169,6 +170,15 @@ public final class PiiRedactor
         if (result == null || ruleSet == null || ruleSet.isEmpty())
         {
             return new Outcome(result, 0);
+        }
+        // A polled job's report ends with its tool's own answer: that part is redacted as the direct answer is.
+        int answer = result.indexOf(BackgroundJobRenderer.RESULT_HEADING);
+        if (answer >= 0)
+        {
+            int start = answer + BackgroundJobRenderer.RESULT_HEADING.length();
+            Outcome head = redactText(result.substring(0, start), ruleSet, salt);
+            Outcome tail = runPass(result.substring(start), ruleSet, salt);
+            return new Outcome(head.count + tail.count == 0 ? result : head.text + tail.text, head.count + tail.count);
         }
         JsonElement root;
         try

@@ -105,6 +105,20 @@ public class PiiRedactorTest
     }
 
     @Test
+    public void aPolledJobsResultIsRedactedByFieldNameAsTheDirectAnswerIs()
+    {
+        PiiRuleSet rules = PiiRuleSet.of(nameRule("userName", MASK, false), valueRule(EMAIL_REGEX, PREFIX, true));
+        String answer = "{\"success\":true,\"userName\":\"Johnson\",\"mail\":\"" + EMAIL_LITERAL + "\"}";
+        String direct = PiiRedactor.apply(answer, rules, SALT);
+        assertFalse(direct, direct.contains("Johnson") || direct.contains(EMAIL_LITERAL));
+        String head = "# Background job: done\n\n| status | done |\n\n## Result\n\n";
+        assertEquals(head + direct, PiiRedactor.apply(head + answer, rules, SALT));
+
+        String clean = head + "{\"success\":true}";
+        assertSame(clean, PiiRedactor.apply(clean, rules, SALT));
+    }
+
+    @Test
     public void noMatchReturnsSameReference()
     {
         // A number that no rule targets: the walk masks nothing, so the ORIGINAL string
