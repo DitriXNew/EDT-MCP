@@ -109,12 +109,21 @@ public final class RenameDeadline
 
         // I6: with a budget the rename is admitted to its apply phase only against the live deadline, and a wait that
         // ended closed that deadline - an unadmitted rename changed nothing and cannot start after this answer.
-        return outcome(objectFqn, newName, confirm, timeoutMs, budget, progress, result, resultRef);
+        return outcome(new BoundedCall(objectFqn, newName, confirm, timeoutMs), budget, progress, result, resultRef);
     }
 
-    private static String outcome(String objectFqn, String newName, boolean confirm, long timeoutMs,
-        ConsentOperationBudget budget, RenameProgress progress, BoundedJob.Result result, AtomicReference<String> resultRef)
+    /** What the bounded rename was asked to do, as its messages name it. */
+    private record BoundedCall(String objectFqn, String newName, boolean confirm, long timeoutMs)
     {
+    }
+
+    private static String outcome(BoundedCall call, ConsentOperationBudget budget, RenameProgress progress,
+        BoundedJob.Result result, AtomicReference<String> resultRef)
+    {
+        String objectFqn = call.objectFqn();
+        String newName = call.newName();
+        boolean confirm = call.confirm();
+        long timeoutMs = call.timeoutMs();
         boolean admitted = ConsentOperationBudget.mutationAdmitted(budget);
         switch (result.getOutcome())
         {

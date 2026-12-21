@@ -19,7 +19,6 @@ import java.util.TreeSet;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.ltk.core.refactoring.Change;
 import org.eclipse.ltk.core.refactoring.CompositeChange;
 
@@ -48,7 +47,7 @@ import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
  * rename builds its refactoring on a forked worker (issue #975). Model reads go through BM read
  * transactions on either thread; the platform code that needs the UI thread (saving or reconciling
  * an open editor) dispatches itself there. A preview polls the monitor given to
- * {@link #rename(String, String, String, boolean, DisableRequest, String, int, RenameProgress, IProgressMonitor)}
+ * {@link #rename(String, String, String, RenameRun, IProgressMonitor)}
  * between its passes and between its leaves, and stops with {@link org.eclipse.core.runtime.OperationCanceledException}.
  */
 public class MetadataRenameService
@@ -106,52 +105,33 @@ public class MetadataRenameService
     }
 
     /**
-     * Runs the rename (preview or execute), reporting how far it got to {@code progress}.
+     * Runs the rename (preview or execute), reporting how far it got to {@code progress}, with preview passes
+     * that poll {@code monitor}: the reference passes EDT's refactoring lets us drive, our text search and
+     * the leaf walk that renders the change points stop at the next check once it is cancelled, by throwing
+     * {@link org.eclipse.core.runtime.OperationCanceledException}. EDT's own
+     * {@code createMdObjectRenameRefactoring} pass takes no monitor and runs to its end regardless.
      *
      * @param projectName the EDT project holding the object
      * @param objectFqn the FQN of the object, member or managed-form element to rename
      * @param newName the new programmatic Name
-     * @param confirm {@code false} previews, {@code true} applies
-     * @param disableRequest what the caller asked to skip: the preview '#' indices of optional
-     *     change points
-     * @param expectedHash the preview's optimistic-lock token; required when applying disableIndices
-     * @param maxResults cap on the change points listed in the preview (0 = no limit)
-     * @param progress the sink this method publishes its {@link RenameProgress.Phase} to, so a
+     * @param run preview or apply, what an apply skips, the preview's lock token, the cap on the change
+     *     points listed, and the sink this method publishes its {@link RenameProgress.Phase} to, so a
      *     caller whose deadline elapsed can say what the model was left in (issue #365)
-     * @return the Markdown report, or a {@link com.ditrix.edt.mcp.server.protocol.ToolResult#error} JSON payload
-     */
-    public String rename(String projectName, String objectFqn, String newName,
-        boolean confirm, DisableRequest disableRequest, String expectedHash, int maxResults,
-        RenameProgress progress)
-    {
-        return rename(projectName, objectFqn, newName, confirm, disableRequest, expectedHash, maxResults,
-            progress, new NullProgressMonitor());
-    }
-
-    /**
-     * {@link #rename(String, String, String, boolean, DisableRequest, String, int, RenameProgress)}
-     * whose preview passes poll {@code monitor}: the reference passes EDT's refactoring lets us drive,
-     * our text search and the leaf walk that renders the change points stop at the next check once it
-     * is cancelled, by throwing {@link org.eclipse.core.runtime.OperationCanceledException}. EDT's own
-     * {@code createMdObjectRenameRefactoring} pass takes no monitor and runs to its end regardless.
-     *
      * @param monitor the monitor to poll; a confirm passes a never-cancelled one
      * @return the Markdown report, or a {@link com.ditrix.edt.mcp.server.protocol.ToolResult#error} JSON payload
      * @throws org.eclipse.core.runtime.OperationCanceledException when {@code monitor} was cancelled before the preview finished
      */
-    public String rename(String projectName, String objectFqn, String newName,
-        boolean confirm, DisableRequest disableRequest, String expectedHash, int maxResults,
-        RenameProgress progress, IProgressMonitor monitor)
+    public String rename(String projectName, String objectFqn, String newName, RenameRun run,
+        IProgressMonitor monitor)
     {
         control.useMonitor(monitor);
         // Reported as the FIRST thing the rename thread does: it is what separates "the thread never
         // picked the work up" from "the work started" for a caller that gave up on its deadline.
-        progress.enter(RenameProgress.Phase.PREPARING);
+        run.progress().enter(RenameProgress.Phase.PREPARING);
         // A preview stopped before it got here starts nothing, so its place comes back at once.
         control.checkCanceled();
 
-        return new RenameRequest(this).resolve(projectName, objectFqn, newName, confirm, disableRequest, expectedHash, maxResults,
-            progress);
+        return new RenameRequest(this).resolve(projectName, objectFqn, newName, run);
     }
 
     /**
@@ -319,6 +299,14 @@ public class MetadataRenameService
         }
     }
 
+    /**
+     * The apply state of a change point: whether a caller may skip it, whether it is applied by default, and
+     * the owning native item's checked state ({@code null} for a plain item change point).
+     */
+    record ChangePointState(boolean optional, boolean enabled, Boolean nativeItemChecked)
+    {
+    }
+
     /** Simple data holder for a single change point in preview. */
     static class ChangePoint
     {
@@ -338,9 +326,8 @@ public class MetadataRenameService
         final String methodName;
         final ChangePointIdentity signatureIdentity;
 
-        ChangePoint(int index, String type, String kind, String description,
-            boolean optional, boolean enabled, Boolean nativeItemChecked, CodeLocation location,
-            ChangePointIdentity signatureIdentity)
+        ChangePoint(int index, String type, String kind, String description, ChangePointState state,
+            CodeLocation location, ChangePointIdentity signatureIdentity)
         {
             this.index = index;
             this.type = type;
@@ -348,9 +335,9 @@ public class MetadataRenameService
             this.fqn = location.fqn;
             this.project = location.project;
             this.description = description;
-            this.optional = optional;
-            this.enabled = enabled;
-            this.nativeItemChecked = nativeItemChecked;
+            this.optional = state.optional();
+            this.enabled = state.enabled();
+            this.nativeItemChecked = state.nativeItemChecked();
             this.lineNumber = location.lineNumber;
             this.columnNumber = location.columnNumber;
             this.codeContext = location.codeContext;
@@ -410,6 +397,12 @@ public class MetadataRenameService
     record ScanContext(Map<String, ExactMatchInfo> exactMatches, List<ChangePoint> result,
         int[] indexCounter, boolean optional, boolean nativeItemChecked)
     {
+        /** The state of a change point of {@code change}, a leaf of this item. */
+        ChangePointState stateOf(Change change)
+        {
+            return new ChangePointState(optional, change.isEnabled(), Boolean.valueOf(nativeItemChecked));
+        }
+
         @Override
         public boolean equals(Object other)
         {

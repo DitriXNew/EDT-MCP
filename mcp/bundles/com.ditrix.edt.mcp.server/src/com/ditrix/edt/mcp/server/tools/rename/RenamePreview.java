@@ -20,6 +20,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoring;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.ChangePoint;
+import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.ChangePointState;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.CodeLocation;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.ExactMatchInfo;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.ExactPass;
@@ -211,9 +212,7 @@ final class RenamePreview
             allChanges.set(changeIndex, new ChangePoint(
                 original.index, original.type, original.kind,
                 original.description,
-                original.optional,
-                original.enabled,
-                original.nativeItemChecked,
+                new ChangePointState(original.optional, original.enabled, original.nativeItemChecked),
                 new CodeLocation(
                     edt.fqn != null ? edt.fqn : original.fqn,
                     edt.project != null ? edt.project : original.project,

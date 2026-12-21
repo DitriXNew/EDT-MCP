@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.rename;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 
@@ -31,19 +32,29 @@ final class RenameExecution
         this.service = service;
     }
 
-    String performRename(IProject project, String objectFqn, String newName,
-        Collection<IRefactoring> refactorings, DisableRequest disableRequest, String expectedHash,
-        RenameProgress progress, String subject, Collection<IProject> planningProjects)
+    /**
+     * What an apply carries out: EDT's refactorings, the subject the consent prompt names, the projects the
+     * plan saw, and the last guard before the rename starts (a refusal, or {@code null} to go on).
+     */
+    record ApplyPlan(Collection<IRefactoring> refactorings, String subject, Collection<IProject> planningProjects,
+        Supplier<String> beforeApply)
     {
-        return performRename(project, objectFqn, newName, refactorings, disableRequest, expectedHash,
-            progress, subject, planningProjects, () -> null);
+        /** A plan with no guard of its own before the apply. */
+        ApplyPlan(Collection<IRefactoring> refactorings, String subject, Collection<IProject> planningProjects)
+        {
+            this(refactorings, subject, planningProjects, () -> null);
+        }
     }
 
-    String performRename(IProject project, String objectFqn, String newName,
-        Collection<IRefactoring> refactorings, DisableRequest disableRequest, String expectedHash,
-        RenameProgress progress, String subject, Collection<IProject> planningProjects,
-        java.util.function.Supplier<String> beforeApply)
+    String performRename(IProject project, String objectFqn, String newName, RenameRun run, ApplyPlan plan)
     {
+        Collection<IRefactoring> refactorings = plan.refactorings();
+        DisableRequest disableRequest = run.disableRequest();
+        String expectedHash = run.expectedHash();
+        RenameProgress progress = run.progress();
+        String subject = plan.subject();
+        Collection<IProject> planningProjects = plan.planningProjects();
+        Supplier<String> beforeApply = plan.beforeApply();
         int textOccurrencesSkipped = ReadToolExecution.readOnHost(project, "Prepare rename text policy",
             () -> new RenameTextOccurrences(service).applyTextOccurrencePolicy(refactorings));
         String hashError = ReadToolExecution.readOnHost(project, "Check rename preview hash",

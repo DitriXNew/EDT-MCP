@@ -10,6 +10,7 @@ import com.ditrix.edt.mcp.server.tools.problems.ProblemFields;
 import com.ditrix.edt.mcp.server.tools.problems.ProjectProblems;
 import com.ditrix.edt.mcp.server.tools.problems.AddressProblemReport;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemModules;
+import com.ditrix.edt.mcp.server.tools.problems.ProblemPage;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -189,12 +190,13 @@ public class GetProjectErrorsTool implements IMcpTool
         limit = Pagination.clampLimit(limit, 1000);
         int offset = Math.max(0, JsonUtils.extractIntArgument(params, ProblemFields.PARAM_OFFSET, 0));
 
+        ProblemPage page = new ProblemPage(limit, offset, detailed);
         if (!objectFqns.isEmpty())
         {
-            return AddressProblemReport.getProjectErrorsByAddress(projectName, severity, checkId, objectFqns, limit,
-                detailed, modules.modules(), offset);
+            return AddressProblemReport.getProjectErrorsByAddress(projectName, severity, checkId, objectFqns, page,
+                modules.modules());
         }
-        return ProjectProblems.getProjectErrors(projectName, severity, checkId, objects, limit, detailed, false,
-            modules.modules(), offset);
+        return ProjectProblems.getProjectErrors(projectName, severity, checkId, objects, page, false,
+            modules.modules());
     }
 }

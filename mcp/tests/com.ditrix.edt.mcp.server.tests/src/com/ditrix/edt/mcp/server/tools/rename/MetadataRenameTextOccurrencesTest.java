@@ -285,10 +285,10 @@ public class MetadataRenameTextOccurrencesTest
         String expectedHash) throws Exception
     {
         return (String)method(RenameExecution.class, "performRename", org.eclipse.core.resources.IProject.class,
-            String.class, String.class, Collection.class, DisableRequest.class,
-            String.class, RenameProgress.class, String.class, Collection.class)
-            .invoke(new RenameExecution(service), null, "CommonModule.Old", "New", tree, DisableRequest.parse("999"),
-                expectedHash, new RenameProgress(), "metadata object", List.of());
+            String.class, String.class, RenameRun.class, RenameExecution.ApplyPlan.class)
+            .invoke(new RenameExecution(service), null, "CommonModule.Old", "New",
+                new RenameRun(true, DisableRequest.parse("999"), expectedHash, 0, new RenameProgress()),
+                new RenameExecution.ApplyPlan(tree, "metadata object", List.of()));
     }
 
     private static List<?> points(MetadataRenameService service, List<IRefactoring> tree) throws Exception
@@ -304,9 +304,12 @@ public class MetadataRenameTextOccurrencesTest
         Constructor<?> identityCtor = nested("ChangePointIdentity").getDeclaredConstructors()[0];
         identityCtor.setAccessible(true);
         Object identity = identityCtor.newInstance("stable");
+        Constructor<?> stateCtor = nested("ChangePointState").getDeclaredConstructors()[0];
+        stateCtor.setAccessible(true);
+        Object state = stateCtor.newInstance(true, true, true);
         Constructor<?> pointCtor = nested("ChangePoint").getDeclaredConstructors()[0];
         pointCtor.setAccessible(true);
-        return pointCtor.newInstance(1, "bslRef", kind, "description", true, true, true, location, identity);
+        return pointCtor.newInstance(1, "bslRef", kind, "description", state, location, identity);
     }
 
     private static String row(String preview, int index)

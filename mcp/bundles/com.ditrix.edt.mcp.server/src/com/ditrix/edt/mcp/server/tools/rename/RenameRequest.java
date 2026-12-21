@@ -32,9 +32,7 @@ final class RenameRequest
         this.service = service;
     }
 
-    String resolve(String projectName, String objectFqn, String newName,
-        boolean confirm, DisableRequest disableRequest, String expectedHash, int maxResults,
-        RenameProgress progress)
+    String resolve(String projectName, String objectFqn, String newName, RenameRun run)
     {
         // ONE point of judgment for BOTH branches, and it runs before anything is resolved: an
         // identifier is an identifier whether the target lives in the mdclass tree or on a form, so
@@ -90,8 +88,7 @@ final class RenameRequest
         FormElementWriter.FormMemberRef formRef = FormMemberAddress.parse(objectFqn);
         if (formRef != null)
         {
-            return new FormRename(service).renameFormMember(project, rootScope, objectFqn, newName, confirm, disableRequest,
-                expectedHash, maxResults, progress, formRef);
+            return new FormRename(service).renameFormMember(project, rootScope, objectFqn, newName, run, formRef);
         }
 
         // Get refactoring service
@@ -104,8 +101,8 @@ final class RenameRequest
         PredefinedWriter.PredefinedRef predefinedRef = PredefinedWriter.parseRef(objectFqn);
         if (predefinedRef != null)
         {
-            return new PredefinedRename(service).renamePredefinedItem(project, config, objectFqn, newName, confirm, disableRequest,
-                expectedHash, maxResults, progress, predefinedRef, refactoringService);
+            return new PredefinedRename(service).renamePredefinedItem(project, config, objectFqn, newName, run,
+                predefinedRef, refactoringService);
         }
 
         // Find the object
@@ -135,8 +132,8 @@ final class RenameRequest
             // UI; adopt_metadata_object says which kind a copy is. (Do NOT refuse adopted objects.)
 
             BmModelResolver.Resolution modelResolution = BmModelResolver.resolveForRefactoring(project);
-            return new MdClassRename(service).planMdClassRename(project, normalizedFqn, newName, targetObject, confirm,
-                disableRequest, expectedHash, maxResults, progress, refactoringService, modelResolution);
+            return new MdClassRename(service).planMdClassRename(project, normalizedFqn, newName, targetObject, run,
+                refactoringService, modelResolution);
         }).get();
     }
 }
