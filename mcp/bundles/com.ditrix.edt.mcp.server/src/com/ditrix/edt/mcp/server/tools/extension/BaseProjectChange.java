@@ -10,9 +10,11 @@ import static com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.N
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.extension.BaseProjectChecks.Checked;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
@@ -107,6 +109,7 @@ public final class BaseProjectChange
     static String run(Request request, Platform platform, BooleanSupplier commit)
     {
         boolean entered = false;
+        AtomicBoolean committed = new AtomicBoolean();
         try
         {
             String services = platform.projects().servicesRefusal();
@@ -125,11 +128,16 @@ public final class BaseProjectChange
             }
             Checked checked = check(request, platform);
             String answer = answerWithoutChange(request, platform, checked);
-            return answer != null ? answer : apply(request, checked.state(), platform, commit);
+            return answer != null ? answer : apply(request, checked.state(), platform, () -> {
+                committed.set(commit.getAsBoolean());
+                return committed.get();
+            });
         }
         catch (RuntimeException e)
         {
-            return failed(request, e);
+            // EDT may have been asked already: whatever escaped its own labelling leaves the outcome unknown.
+            String answer = failed(request, e);
+            return committed.get() ? MutationMarkers.markErrorWithUnknownMutationOutcome(answer) : answer;
         }
         finally
         {

@@ -1434,6 +1434,51 @@ public class SetExtensionBaseProjectToolTest
     }
 
     @Test
+    public void aFailureThatEscapesItsLabellingIsUnknownOnceEdtWasAsked()
+    {
+        // An exception without a readable message breaks the labelling of the failure itself.
+        class Unreadable extends IllegalStateException
+        {
+            private static final long serialVersionUID = 1L;
+
+            private int reads;
+
+            @Override
+            public String getMessage()
+            {
+                if (reads++ == 0)
+                {
+                    throw new IllegalStateException("no message");
+                }
+                return "unreadable";
+            }
+        }
+        for (boolean asked : new boolean[] {true, false})
+        {
+            RacyFake f = new RacyFake()
+            {
+                @Override
+                public void setParent(String e, String b, long t, SetParentCall call, Runnable ended)
+                {
+                    super.setParent(e, b, t, call, ended);
+                    throw new Unreadable();
+                }
+            };
+            String result = BaseProjectChange.run(new Request(EXT, NEW, true, BUDGET_MS), f, () -> {
+                if (!asked)
+                {
+                    throw new Unreadable();
+                }
+                return true;
+            });
+            JsonObject o = json(result);
+            assertFalse(result, o.get("success").getAsBoolean());
+            assertEquals(result, asked, o.has("mutationOutcomeUnknown"));
+            assertNull(result, o.get("mutationCommitted"));
+        }
+    }
+
+    @Test
     public void concurrentConfirmIsRefused() throws Exception
     {
         java.util.concurrent.CountDownLatch inside = new java.util.concurrent.CountDownLatch(1);

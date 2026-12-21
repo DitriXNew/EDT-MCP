@@ -182,6 +182,8 @@ public class MutationBoundaryRatchetTest
             "Disk resave evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/RevalidateObjectsTool.java", new MarkerOwner(2, //$NON-NLS-1$
             "Revalidation owner: entered without build/validation settlement; deadline or observation failure.")), //$NON-NLS-1$
+        Map.entry("tools/extension/BaseProjectChange.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Base change (#1080): a failure that escaped its own labelling after EDT was asked.")), //$NON-NLS-1$
         Map.entry("tools/extension/BaseProjectWrite.java", new MarkerOwner(1, //$NON-NLS-1$
             "Parent change/restart evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/git/GitRepositoryJobs.java", new MarkerOwner(1, //$NON-NLS-1$
