@@ -114,8 +114,8 @@ public final class CreationRequest
                 expectedNotExists, normReport);
         }
 
-        return new CreationTarget(session).createMetadataNode(params, projectName, fqn, normFqn, insertPosition, properties,
-            expectedNotExists, normReport);
+        return new CreationTarget(session).createMetadataNode(new CreationTarget.NodeRequest(params, projectName, fqn,
+            normFqn, expectedNotExists, normReport), insertPosition, properties);
     }
 
     private String dispatchFormCreation(Map<String, String> params, String projectName, String fqn,

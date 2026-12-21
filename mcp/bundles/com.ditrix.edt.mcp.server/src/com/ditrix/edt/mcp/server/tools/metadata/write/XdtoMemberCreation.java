@@ -173,7 +173,8 @@ final class XdtoMemberCreation
             .toJson();
     }
 
-    static String export(IProject project, String normFqn, Result result, String action, XDTOPackage pkg,
+    /** Force-exports the package and its content after a create, then builds the {@code created} success JSON. */
+    static String export(IProject project, String normFqn, Result result, XDTOPackage pkg,
         boolean headless, String packageName, String contentFqn)
     {
         List<String> exportFqns = new java.util.ArrayList<>();
@@ -187,6 +188,6 @@ final class XdtoMemberCreation
             exportFqns.add(contentFqn);
         }
         boolean persisted = BmTransactions.forceExportToDisk(project, exportFqns);
-        return xdtoMemberSuccess(normFqn, result, persisted, action, "Created "); //$NON-NLS-1$
+        return xdtoMemberSuccess(normFqn, result, persisted, CreateMetadataService.VAL_CREATED, "Created "); //$NON-NLS-1$
     }
 }

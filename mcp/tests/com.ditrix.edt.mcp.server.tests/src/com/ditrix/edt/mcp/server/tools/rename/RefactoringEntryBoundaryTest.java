@@ -81,11 +81,11 @@ public class RefactoringEntryBoundaryTest
             });
             Method prepare = MdClassDelete.class.getDeclaredMethod("prepareMdClassDelete",
                 org.eclipse.core.resources.IProject.class, String.class,
-                com._1c.g5.v8.dt.metadata.mdclass.MdObject.class, String.class, boolean.class,
-                boolean.class, IMdRefactoringService.class, BmModelResolver.Resolution.class);
+                com._1c.g5.v8.dt.metadata.mdclass.MdObject.class, String.class, MdClassDelete.DeleteMode.class,
+                IMdRefactoringService.class, BmModelResolver.Resolution.class);
             String result = (String)invoke(prepare, new MdClassDelete(new DeleteMetadataTool()), fixture.project(),
                 "CommonModule.EnglishName", fixture.config.getCommonModules().get(0), "Configuration",
-                false, false, service, BmModelResolver.resolve(fixture.project()));
+                new MdClassDelete.DeleteMode(false, false), service, BmModelResolver.resolve(fixture.project()));
             assertEquals(1, entries[0]);
             assertTrue(result, result.contains("Nothing was deleted"));
             assertTrue(result, result.contains("CommonModule.EnglishName"));

@@ -106,7 +106,7 @@ public class DeleteMetadataToolSubsystemCascadeTest
     {
         String container = parent == a ? "Configuration" : "Subsystem.A";
         String result = new MdClassDelete(tool).prepareMdClassDelete(project, fqn, parent, container,
-            confirm, force, service, resolution);
+            new MdClassDelete.DeleteMode(confirm, force), service, resolution);
         JsonObject json = JsonParser.parseString(result).getAsJsonObject();
         assertTrue(result, json.get("success").getAsBoolean());
         verify(service).createMdObjectDeleteRefactoring(Collections.singletonList(parent));
