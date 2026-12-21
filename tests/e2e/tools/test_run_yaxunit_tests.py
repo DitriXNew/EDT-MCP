@@ -101,6 +101,9 @@ Fixture inventory used (TestConfiguration, English Names): the project itself
 (YAXUnit needs an infobase, not a module). No launch configuration registered.
 """
 
+import os
+import tempfile
+
 from harness import (
     module_address,
     module_file,
@@ -158,6 +161,9 @@ def test_live_changed_configuration_module_is_current_on_first_run():
             result = follow_pending(call("run_yaxunit_tests", arguments),
                                     "first changed run" if attempt == 0 else "unchanged repeat")
             assert_ok(result, "YAXUnit returns the real test report")
+            temp = os.path.realpath(tempfile.gettempdir())
+            for spelling in (temp, tempfile.gettempdir(), temp.replace("\\", "\\\\")):
+                assert spelling not in result.text, "the report names its temp folder by token: %s" % result.text
             counts = parse_yaxunit_counts(result.text)
             assert counts.get("total") == 1, counts
             assert counts.get("failed") == 1 and counts.get("errors") == 0, counts

@@ -141,7 +141,7 @@
           "type": "string"
         },
         "outputDir": {
-          "description": "Filesystem directory the built .epf/.erf files are written to (required). Relative paths are resolved to absolute; the directory is created if missing. If the path exists but is a file, the call errors.",
+          "description": "Directory for the built .epf/.erf files (required); created if missing. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "projectName": {
@@ -345,7 +345,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Create a new FILE infobase (1C database) OR register an existing one, and bind it to a configuration project so it appears in get_applications. mode='create' (default) makes a new database (requires a registered 1C platform runtime); mode='register' adds an already-existing infobase at the given path without launching the platform. applicationKind='infobase' (default) makes a plain file infobase; applicationKind='standaloneServer' creates (or, with mode='register', wraps an EXISTING file infobase with) an autonomous (standalone) server that also exposes a web URL for HTTP testing (requires a registered 1C standalone-server runtime, platform >= 8.3.23). FILE type only (server/web rejected). Runs in a background Job (up to 120 s). user/password/access store connection credentials for applicationKind='infobase', and for applicationKind='standaloneServer' with mode='register' — rejected for a newly created standalone server (mode='create'). Full parameters and examples: call get_tool_guide('create_infobase').",
+    "description": "Create a new FILE infobase (1C database) OR register an existing one, and bind it to a configuration project so it appears in get_applications. mode='create' (default) makes a new database (requires a registered 1C platform runtime); mode='register' adds an already-existing infobase at the given location without launching the platform. applicationKind='infobase' (default) makes a plain file infobase; applicationKind='standaloneServer' creates (or, with mode='register', wraps an EXISTING file infobase with) an autonomous (standalone) server that also exposes a web URL for HTTP testing (requires a registered 1C standalone-server runtime, platform >= 8.3.23). FILE type only (server/web rejected). Runs in a background Job (up to 120 s). user/password/access store connection credentials for applicationKind='infobase', and for applicationKind='standaloneServer' with mode='register' — rejected for a newly created standalone server (mode='create'). Full parameters and examples: call get_tool_guide('create_infobase').",
     "inputSchema": {
       "properties": {
         "access": {
@@ -365,7 +365,7 @@
           "type": "string"
         },
         "infobaseFile": {
-          "description": "Absolute path to the infobase directory (required). For mode='create' the directory is created if absent and the 1Cv8.1CD files are written into it; for mode='register' it must already contain an existing file infobase.",
+          "description": "File-infobase directory. Required unless infobaseServer + infobaseRef are given. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "infobaseName": {
@@ -1501,7 +1501,7 @@
     "inputSchema": {
       "properties": {
         "outputPath": {
-          "description": "Filesystem path of the output directory for the XML files (required)",
+          "description": "XML directory (required): new, empty or a previous XML export; success replaces its entire contents. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "projectName": {
@@ -1845,7 +1845,7 @@
           "type": "integer"
         },
         "logDir": {
-          "description": "Absolute path to a 1Cv8Log directory to read directly (an offline copy, or a SERVER-mode infobase whose cluster path is not model-derivable). Overrides projectName/applicationId resolution.",
+          "description": "1Cv8Log directory to read directly (an offline copy, or a SERVER-mode infobase whose cluster path is not model-derivable). Overrides projectName/applicationId resolution. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "metadataContains": {
@@ -2997,7 +2997,7 @@
     "inputSchema": {
       "properties": {
         "importPath": {
-          "description": "Path of the source directory of XML files.",
+          "description": "Source directory of XML files. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "projectName": {
@@ -3223,11 +3223,11 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "List all workspace projects with properties (name, path, type, natures). format='md' (default) returns the human Markdown table; format='json' returns the machine-readable project list in structuredContent.",
+    "description": "List all workspace projects with properties (name, type, natures). format='md' (default) returns the human Markdown table; format='json' returns the machine-readable project list in structuredContent.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "Output format: 'md' (default) renders the human Markdown table; 'json' returns {projects:[{name, state, path, open, edtProject, natures}]} in structuredContent for a programmatic consumer.",
+          "description": "Output format: 'md' (default) renders the human Markdown table; 'json' returns {projects:[{name, state, open, edtProject, natures}]} in structuredContent for a programmatic consumer.",
           "enum": [
             "md",
             "json"

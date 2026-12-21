@@ -408,6 +408,7 @@ def _kept_directory_case(locked):
         assert data["databaseFilesKept"] == "deleteFailed", data
         assert "were NOT deleted" in data["message"], data
         assert "check/remove the directory manually." in data["message"], data
+        assert str(directory) not in data["message"], "the answer prints no host folder: %s" % data
         _assert_directory_warning(workspace, directory,
                                   "could not delete the database directory" if locked
                                   else "is not a 1C infobase directory", with_detail=locked)

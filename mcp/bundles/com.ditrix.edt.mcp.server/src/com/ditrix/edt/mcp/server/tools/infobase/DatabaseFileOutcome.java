@@ -18,14 +18,22 @@ import java.nio.file.Path;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.infobase.SharedDatabaseCheck.SharedDatabase;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 
 /** Describes the disposition of database files independently of the registration. */
 final class DatabaseFileOutcome
 {
-    private static final String THE_DATABASE_FILES_AT = " The database files at '"; //$NON-NLS-1$
+    private static final String THE_DATABASE_FILES = " The database files"; //$NON-NLS-1$
 
     private DatabaseFileOutcome()
     {
+    }
+
+    /** {@code " at '<root>/<path>'"} for a directory inside an Allowed root; nothing for any other host folder. */
+    static String at(Path dbDir)
+    {
+        String shown = AllowedRoots.display(dbDir);
+        return shown == null ? "" : " at '" + shown + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
@@ -175,7 +183,7 @@ final class DatabaseFileOutcome
                 + "project uses this database is UNKNOWN. confirm=true re-runs that check, and if " //$NON-NLS-1$
                 + "it concludes then, the files may be DELETED after all — see the EDT log)"; //$NON-NLS-1$
         }
-        return " AND DELETE its database files at '" + dbDir + "' from disk (IRREVERSIBLE)"; //$NON-NLS-1$ //$NON-NLS-2$
+        return " AND DELETE its database files" + at(dbDir) + " from disk (IRREVERSIBLE)"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** Result-message fragment describing the actual outcome of the database-files deletion. */
@@ -199,16 +207,16 @@ final class DatabaseFileOutcome
             // The claim this branch exists to avoid making: co-ownership as a MEASURED fact. The
             // files are kept for the same conservative reason either way, but the reader acts very
             // differently on "another project uses it" than on "we could not find out".
-            return THE_DATABASE_FILES_AT + db.dbDir
-                + "' were KEPT because the shared-infobase check could not be completed (see the " //$NON-NLS-1$
+            return THE_DATABASE_FILES + at(db.dbDir)
+                + " were KEPT because the shared-infobase check could not be completed (see the " //$NON-NLS-1$
                 + "EDT log) — NOT because another project was found using them. Whether this " //$NON-NLS-1$
                 + "database is shared is UNKNOWN; re-run delete_infobase once EDT is responsive, " //$NON-NLS-1$
                 + "or remove the directory manually after checking it yourself."; //$NON-NLS-1$
         }
         return db.dbFilesDeleted
-            ? THE_DATABASE_FILES_AT + db.dbDir + "' were deleted from disk." //$NON-NLS-1$
-            : THE_DATABASE_FILES_AT + db.dbDir
-                + "' were NOT deleted (locked, already absent, or not a recognised infobase directory " //$NON-NLS-1$
+            ? THE_DATABASE_FILES + at(db.dbDir) + " were deleted from disk." //$NON-NLS-1$
+            : THE_DATABASE_FILES + at(db.dbDir)
+                + " were NOT deleted (locked, already absent, or not a recognised infobase directory " //$NON-NLS-1$
                 + "without a 1Cv8.1CD) — check/remove the directory manually."; //$NON-NLS-1$
     }
 }

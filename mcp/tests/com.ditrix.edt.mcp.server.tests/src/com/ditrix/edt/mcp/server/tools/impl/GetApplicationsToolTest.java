@@ -561,6 +561,32 @@ public class GetApplicationsToolTest
     }
 
     @Test
+    public void testAnUpdateStateErrorNamesNoHostFolder() throws Exception
+    {
+        String temp = java.nio.file.Paths.get(System.getProperty("java.io.tmpdir"), "bases", "Main").toString(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        IApplicationManager manager = mock(IApplicationManager.class);
+        IApplication thrown = mock(IApplication.class);
+        IApplication raised = mock(IApplication.class);
+        when(thrown.getId()).thenReturn("Infobase.Thrown"); //$NON-NLS-1$
+        when(raised.getId()).thenReturn("Infobase.Raised"); //$NON-NLS-1$
+        when(manager.getUpdateState(thrown)).thenThrow(
+            new com.e1c.g5.dt.applications.ApplicationException("The infobase " + temp + " is locked")); //$NON-NLS-1$ //$NON-NLS-2$
+        when(manager.getUpdateState(raised)).thenThrow(
+            new IllegalStateException("The infobase " + temp + " is detached")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        GetApplicationsTool.UpdateStates states = GetApplicationsTool.updateStatesBounded(
+            manager, Arrays.asList(thrown, raised), GENEROUS_DEADLINE_MS);
+        for (int i = 0; i < 2; i++)
+        {
+            JsonObject appObj = new JsonObject();
+            states.mergeInto(appObj, i);
+            String error = appObj.get("updateStateError").getAsString(); //$NON-NLS-1$
+            assertFalse(error, error.contains(temp));
+            assertTrue(error, error.contains("{temp}")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
     public void testAManagerThatReportsNoStateStillDeclaresItUnknown() throws Exception
     {
         // A null from getUpdateState used to produce an EMPTY cell, mergeInto copied zero entries,

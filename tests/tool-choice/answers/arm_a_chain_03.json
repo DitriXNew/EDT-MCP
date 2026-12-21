@@ -162,9 +162,9 @@
   "calls": [
    {"tool": "revalidate_objects", "args": {"projectName": "УправлениеТорговлей"}},
    {"tool": "get_problem_summary", "args": {"projectName": "УправлениеТорговлей"}},
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "УправлениеТорговлей", "outputPath": "D:\\ship"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "УправлениеТорговлей", "outputPath": "data/ship"}}
   ],
-  "expected_result": "Проект провалидирован, показана сводка проблем, и при отсутствии блокеров конфигурация выгружена в XML в D:\\ship.",
+  "expected_result": "Проект провалидирован, показана сводка проблем, и при отсутствии блокеров конфигурация выгружена в XML в data/ship.",
   "confidence": 4
  },
  {
@@ -172,9 +172,9 @@
   "calls": [
    {"tool": "switch_git_branch", "args": {"projectName": "ВнешниеОбработки", "branch": "release"}},
    {"tool": "get_metadata_objects", "args": {"projectName": "ВнешниеОбработки"}},
-   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "D:\\dist"}}
+   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "data/dist"}}
   ],
-  "expected_result": "Проект внешних обработок переключён на ветку release, показан список входящих в него объектов, и все они собраны в D:\\dist.",
+  "expected_result": "Проект внешних обработок переключён на ветку release, показан список входящих в него объектов, и все они собраны в data/dist.",
   "confidence": 4
  },
  {

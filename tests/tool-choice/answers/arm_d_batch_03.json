@@ -270,18 +270,18 @@
   "id": "q133",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "D:\\bases\\test", "mode": "create"}}
+   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "data/bases/test", "mode": "create"}}
   ],
-  "expected_result": "Инструмент создаст новую файловую информационную базу в D:\\bases\\test и привяжет её к проекту TestConfiguration.",
+  "expected_result": "Инструмент создаст новую файловую информационную базу в data/bases/test и привяжет её к проекту TestConfiguration.",
   "confidence": 5
  },
  {
   "id": "q134",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "УправлениеТорговлей", "infobaseFile": "D:\\bases\\prod", "mode": "register", "setDefault": true}}
+   {"tool": "create_infobase", "args": {"projectName": "УправлениеТорговлей", "infobaseFile": "data/bases/prod", "mode": "register", "setDefault": true}}
   ],
-  "expected_result": "Инструмент зарегистрирует существующую файловую базу D:\\bases\\prod для проекта УправлениеТорговлей и сделает её базой по умолчанию.",
+  "expected_result": "Инструмент зарегистрирует существующую файловую базу data/bases/prod для проекта УправлениеТорговлей и сделает её базой по умолчанию.",
   "confidence": 5
  },
  {

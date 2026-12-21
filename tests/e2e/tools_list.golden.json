@@ -7600,14 +7600,14 @@
         "confirmationRequired": {
           "type": "boolean"
         },
-        "databaseDirectory": {
-          "type": "string"
-        },
         "debugTargets": {
           "type": "integer"
         },
         "error": {
           "type": "string"
+        },
+        "fileInfobase": {
+          "type": "boolean"
         },
         "heldSince": {
           "type": "string"

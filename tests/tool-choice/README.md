@@ -14,8 +14,10 @@ The benchmark uses the historical tool set in `tools_list.v1_baseline.json` for 
 arms. V4 takes current descriptions from `tests/e2e/tools_list.golden.json` where
 available. The catalogue, labels and recorded answers address modules the way the current
 server does: `fqn` + `moduleType` for a module, `fqn` for a form or template, and
-`objects` / `objectFqns` to filter by object. The answers were recorded with file-path
-arguments and are stored converted to that form; every per-question result is unchanged.
+`objects` / `objectFqns` to filter by object. A folder outside a project is a
+`<root>/<relative path>` address in an Allowed root; the questions and answers use an
+illustrative root named `data`. The answers were recorded with file-path arguments and
+host folders and are stored converted to that form; every per-question result is unchanged.
 The pinned catalogue still lists the retired `debug_yaxunit_tests` alias; for a debug run
 on a current server, call `run_yaxunit_tests(debug=true)`.
 

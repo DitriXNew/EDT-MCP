@@ -11,6 +11,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 
 /** Result rendering for YAXUnit background jobs. */
 final class YaxunitJobResult
@@ -31,17 +32,18 @@ final class YaxunitJobResult
         }
         if (job.getStatus() == BackgroundJobs.Status.CANCELLED)
         {
-            return BackgroundJobRenderer.render(job);
+            return LocationScrubber.scrubAnswer(BackgroundJobRenderer.render(job));
         }
-        return "**Pending:** YAXUnit work continues in background job `" + job.getId() //$NON-NLS-1$
+        return LocationScrubber.scrubAnswer("**Pending:** YAXUnit work continues in background job `" + job.getId() //$NON-NLS-1$
             + "`. Nothing was cancelled.\n\nPoll it with `get_job_status` using " //$NON-NLS-1$
             + "`jobId=\"" + job.getId() + "\"`; do not repeat the original arguments to " //$NON-NLS-1$ //$NON-NLS-2$
-            + "address this run.\n\n" + BackgroundJobRenderer.render(job); //$NON-NLS-1$
+            + "address this run.\n\n" + BackgroundJobRenderer.render(job)); //$NON-NLS-1$
     }
 
+    /** The finished run's answer; its report folder lies under the temp folder and is named by its token. */
     static String renderStoredResult(Object result)
     {
-        return result instanceof String ? (String)result : GsonProvider.toJson(result);
+        return LocationScrubber.scrubAnswer(result instanceof String ? (String)result : GsonProvider.toJson(result));
     }
 
     static boolean isPendingResult(String result)

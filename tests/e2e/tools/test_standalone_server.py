@@ -6,6 +6,7 @@ really stops and starts a standalone server needs a 1C runtime with ibsrv and is
 EDT_MCP_LIVE_INFOBASE; it also proves the stop hold against update_database.
 """
 
+import json
 import os
 import shutil
 import tempfile
@@ -113,6 +114,8 @@ def test_status_and_stop_preview_change_nothing():
         raise AssertionError("status must report a WST state name: %r" % sc)
     if not isinstance(sc.get("heldStopped"), bool):
         raise AssertionError("status must carry boolean heldStopped: %r" % sc)
+    if "databaseDirectory" in sc or not isinstance(sc.get("fileInfobase", False), bool):
+        raise AssertionError("status names the database kind, never its folder: %r" % sc)
 
     preview = call(TOOL, {"projectName": PROJECT, "applicationId": application_id, "action": "stop"})
     assert_ok(preview, "stop preview")
@@ -185,6 +188,14 @@ def test_live_stop_holds_the_server_until_start():
             raise AssertionError("a verified stop reports the process gone and the hold: %r" % st)
         if st.get("state") != "STOPPED":
             raise AssertionError("EDT must report the server STOPPED: %r" % st)
+        if st.get("fileInfobase") is not True or "databaseDirectory" in st:
+            raise AssertionError("a file-backed server reports fileInfobase, not its folder: %r" % st)
+        assert_contains(st.get("message", ""), "EDT's hold on the file infobase is released",
+                        "the stop names the released file infobase")
+        answer = (stopped.text or "") + json.dumps(st, ensure_ascii=False)
+        for spelling in (_LIVE_DIR, _LIVE_DIR.replace("\\", "/"), json.dumps(_LIVE_DIR)[1:-1]):
+            if spelling in answer:
+                raise AssertionError("the stop answer must not name the infobase folder: %r" % st)
 
         refused = call("update_database", dict(target, confirm=True))
         e = assert_error(refused, "update_database while held")

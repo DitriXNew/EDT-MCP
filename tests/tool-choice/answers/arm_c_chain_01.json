@@ -159,9 +159,9 @@
    {"tool": "get_tool_guide", "args": {"toolName": "resync_to_disk"}},
    {"tool": "resync_to_disk", "args": {"projectName": "TestConfiguration"}},
    {"tool": "resync_to_disk", "args": {"projectName": "TestConfiguration", "cleanDanglingReferences": true}},
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "D:\\release"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "data/release"}}
   ],
-  "expected_result": "Сначала выявляются и устраняются битые/висячие ссылки расхождения модели и диска, а затем конфигурация выгружается в XML в D:\\release.",
+  "expected_result": "Сначала выявляются и устраняются битые/висячие ссылки расхождения модели и диска, а затем конфигурация выгружается в XML в data/release.",
   "confidence": 4
  },
  {
@@ -179,9 +179,9 @@
   "calls": [
    {"tool": "get_metadata_objects", "args": {"projectName": "ВнешниеОбработки"}},
    {"tool": "get_tool_guide", "args": {"toolName": "build_external_objects"}},
-   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "D:\\dist", "recordBuildTime": true}}
+   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "data/dist", "recordBuildTime": true}}
   ],
-  "expected_result": "Сначала перечисляются внешние объекты проекта ВнешниеОбработки, затем все они собираются в epf/erf в папку D:\\dist с отметкой времени сборки.",
+  "expected_result": "Сначала перечисляются внешние объекты проекта ВнешниеОбработки, затем все они собираются в epf/erf в папку data/dist с отметкой времени сборки.",
   "confidence": 4
  },
  {
