@@ -177,10 +177,11 @@ public final class McpCatalog
     String handleResourcesRead(JsonRpcRequest request, Object requestId)
     {
         String uri = request != null ? request.getStringParam("uri") : null; //$NON-NLS-1$
+        boolean stateless = request != null && request.stateless();
         if (SkillCatalogue.isSkillUri(uri))
         {
             JsonObject skill = skills.read(uri);
-            if (skill == null && request.stateless())
+            if (skill == null && stateless)
             {
                 return JsonRpcErrors.unknownResource(requestId, uri);
             }
@@ -191,7 +192,7 @@ public final class McpCatalog
         }
         if (uri == null || !uri.startsWith(McpConstants.GUIDE_URI_SCHEME))
         {
-            if (request.stateless())
+            if (stateless)
             {
                 return JsonRpcErrors.unknownResource(requestId, uri);
             }
@@ -204,7 +205,7 @@ public final class McpCatalog
         IMcpTool tool = toolRegistry.getTool(toolName);
         if (tool == null)
         {
-            if (request.stateless())
+            if (stateless)
             {
                 return JsonRpcErrors.unknownResource(requestId, uri);
             }

@@ -114,6 +114,16 @@ public class SkillResourcesTest
     }
 
     @Test
+    public void testAMissingRequestIsAnsweredAsAnUnsupportedUri()
+    {
+        McpCatalog catalog = new McpCatalog(registry, SkillFixtures.catalogue(false, false));
+        JsonObject error = parse(catalog.handleResourcesRead(null, 7)).getAsJsonObject("error");
+        assertEquals(McpConstants.ERROR_INVALID_PARAMS, error.get("code").getAsInt());
+        assertEquals("Unsupported resource uri: null. Expected a guide://<toolName> uri (see resources/list).",
+            error.get("message").getAsString());
+    }
+
+    @Test
     public void testBundledSkillsAreServedThroughTheDefaultCatalogue()
     {
         McpCatalog catalog = new McpCatalog(registry);
