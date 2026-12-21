@@ -10,7 +10,7 @@ import tempfile
 
 from harness import (
     call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_not_contains, assert_no_diff,
-    allowed_roots, rooted, requires_live_infobase, e2e_test, E2ESkip, PROJECT,
+    allowed_roots, follow_pending, rooted, requires_live_infobase, e2e_test, E2ESkip, PROJECT,
 )
 
 WST_SERVER_TYPE = "com.e1c.g5.dt.applications.type.wst-server"
@@ -44,6 +44,7 @@ def test_action_and_write_validation_precede_platform_access():
          "expectedHash is accepted only with confirm=true"),
         ({"timeoutSeconds": 387}, "10 to 386"),
         ({"timeoutSeconds": 600}, "10 to 386"),
+        ({"waitSeconds": 46}, "waitSeconds"),
     ]
     for params, expected in cases:
         error = assert_error(call("infobase_extensions", _args(**params)), "invalid lifecycle request")
@@ -117,7 +118,7 @@ def test_live_standalone_server_list_never_reports_the_active_flag_as_version():
         if status.structured.get("state") != "STARTED":
             not_started.append("%s (%s)" % (app["id"], status.structured.get("state")))
             continue
-        listed = call("infobase_extensions", target)
+        listed = follow_pending(call("infobase_extensions", target), "list extensions")
         if listed.is_error or not (listed.structured and listed.structured.get("success")):
             errors.append("%s list: %s" % (app["id"], listed.text))
             continue
@@ -135,4 +136,39 @@ def test_live_standalone_server_list_never_reports_the_active_flag_as_version():
             raise AssertionError("the agent's active flag leaked into version (#916): %r" % record)
         if "version" not in record and record.get("versionReported") is not False:
             raise AssertionError("a missing version must be declared with versionReported:false: %r" % record)
+    assert_no_diff("reading extensions must not touch the fixture")
+
+
+@e2e_test(tool="infobase_extensions", kind="action")
+def test_live_zero_wait_list_answers_a_job_with_the_same_inventory():
+    """REQUIRES: EDT_MCP_LIVE_INFOBASE=1 and a STARTED standalone-server application (never started here)."""
+    requires_live_infobase("infobase_extensions job mode")
+    apps = call("get_applications", {"projectName": PROJECT})
+    assert_ok(apps, "discover applications")
+    target = None
+    for app in (apps.structured or {}).get("applications", []):
+        if app.get("type") != WST_SERVER_TYPE or not app.get("id"):
+            continue
+        candidate = {"projectName": PROJECT, "applicationId": app["id"]}
+        status = call("standalone_server", candidate)
+        assert_ok(status, "standalone_server status")
+        if status.structured.get("state") == "STARTED":
+            target = candidate
+            break
+    if target is None:
+        raise E2ESkip("no STARTED standalone-server application of %s" % PROJECT)
+
+    pending = call("infobase_extensions", dict(target, waitSeconds=0))
+    assert_ok(pending, "zero-wait list")
+    if pending.structured.get("status") != "running" or not pending.structured.get("jobId"):
+        raise AssertionError("waitSeconds=0 must answer the running job: %r" % pending.structured)
+    if "extensions" in pending.structured:
+        raise AssertionError("a running list must not look like an inventory: %r" % pending.structured)
+    finished = follow_pending(pending, "zero-wait list")
+    assert_ok(finished, "polled list")
+    direct = follow_pending(call("infobase_extensions", dict(target, waitSeconds=45)), "direct list")
+    assert_ok(direct, "direct list")
+    if not isinstance(finished.structured.get("count"), int) or finished.structured != direct.structured:
+        raise AssertionError("get_job_status must deliver the tool's own answer: %r != %r"
+                             % (finished.structured, direct.structured))
     assert_no_diff("reading extensions must not touch the fixture")

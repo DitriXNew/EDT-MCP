@@ -141,6 +141,18 @@ public interface IMcpTool
     }
 
     /**
+     * {@link #returnsInfobaseData()} for one call. A tool that delivers another tool's answer (a job poll) answers
+     * for that tool, so the redactor's decision does not depend on which call carries the answer.
+     *
+     * @param params the call's parameters (may be {@code null})
+     * @return {@code true} if this call's result may carry infobase personal data
+     */
+    default boolean returnsInfobaseData(Map<String, String> params)
+    {
+        return returnsInfobaseData();
+    }
+
+    /**
      * Opt-in marker for tools whose execution — synchronously or via an asynchronous
      * read-back {@link org.eclipse.core.runtime.jobs.Job Job} it launches — may open an
      * infobase connection and thus raise EDT's blocking "Configure Infobase access

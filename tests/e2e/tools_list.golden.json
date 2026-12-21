@@ -4909,7 +4909,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "List installed infobase extensions and install, update or uninstall .cfe files. DESTRUCTIVE: call once WITHOUT confirm to preview a write, then with confirm=true and expectedHash from the preview's contentHash; writes require user consent; update verification requires a changed expectedVersion, or a changed safeMode/protectionFromDangerousActions confirmed by read-back with no new version claimed (verifiedFlagsOnly, content not verified). Full parameters and examples: call get_tool_guide('infobase_extensions').",
+    "description": "List installed infobase extensions and install, update or uninstall .cfe files. DESTRUCTIVE: call once WITHOUT confirm to preview a write, then with confirm=true and expectedHash from the preview's contentHash; writes require user consent; update verification requires a changed expectedVersion, or a changed safeMode/protectionFromDangerousActions confirmed by read-back with no new version claimed (verifiedFlagsOnly, content not verified). An unfinished call returns a jobId for get_job_status. Full parameters and examples: call get_tool_guide('infobase_extensions').",
     "inputSchema": {
       "properties": {
         "action": {
@@ -4950,6 +4950,11 @@
           "type": "boolean"
         },
         "timeoutSeconds": {
+          "type": "integer"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -4992,6 +4997,9 @@
           },
           "type": "array"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
         },
@@ -5012,6 +5020,9 @@
         },
         "stateBefore": {
           "type": "object"
+        },
+        "status": {
+          "type": "string"
         },
         "success": {
           "type": "boolean"
@@ -7702,7 +7713,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Report, stop or start the EDT standalone server (ibsrv) of a wst-server application. DESTRUCTIVE for stop/restart: it ends every session and client of that server - call once WITHOUT confirm to preview them, then with confirm=true. A stopped server stays held until action=start. Full parameters and examples: call get_tool_guide('standalone_server').",
+    "description": "Report, stop or start the EDT standalone server (ibsrv) of a wst-server application. DESTRUCTIVE for stop/restart: it ends every session and client of that server - call once WITHOUT confirm to preview them, then with confirm=true. A stopped server stays held until action=start. An unfinished stop, start or restart returns a jobId for get_job_status. Full parameters and examples: call get_tool_guide('standalone_server').",
     "inputSchema": {
       "properties": {
         "action": {
@@ -7729,6 +7740,11 @@
         "standaloneServerPortConflict": {
           "description": "For start/restart only. On a standalone-server port conflict: cancel (default) = fail and name the busy ports; reassign = move the server to free ports (rewrites its configuration).",
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -7775,6 +7791,9 @@
         "infobaseUrl": {
           "type": "string"
         },
+        "jobId": {
+          "type": "string"
+        },
         "liveLaunch": {
           "type": "boolean"
         },
@@ -7806,6 +7825,9 @@
           "type": "object"
         },
         "state": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {

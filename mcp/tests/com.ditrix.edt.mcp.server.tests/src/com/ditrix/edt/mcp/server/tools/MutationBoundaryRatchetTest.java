@@ -60,7 +60,8 @@ public class MutationBoundaryRatchetTest
         "tools/rename/RenameExecution.java", 1, //$NON-NLS-1$
         "tools/metadata/write/DeleteMetadataService.java", 1, //$NON-NLS-1$
         "tools/impl/StepTool.java", 1, //$NON-NLS-1$
-        "utils/DebugPause.java", 2); //$NON-NLS-1$
+        "utils/DebugPause.java", 2, //$NON-NLS-1$
+        "tools/impl/InfobaseExtensionsTool.java", 1); //$NON-NLS-1$
 
     private static final Pattern METHOD = Pattern.compile(
         "^    (?:(?:public|protected|private|static|final|synchronized|default)\\s+)*" //$NON-NLS-1$
@@ -113,7 +114,11 @@ public class MutationBoundaryRatchetTest
         String tool = Files.readString(sources().resolve("tools/impl/InfobaseExtensionsTool.java"), //$NON-NLS-1$
             StandardCharsets.UTF_8);
         assertEquals("the lifecycle's mutationEntered callback is the admission, exactly once", 1, //$NON-NLS-1$
-            count(tool, "}, ToolWaitBudget::beginMutation)")); //$NON-NLS-1$
+            count(tool, "}, () -> enterMutation(progress))")); //$NON-NLS-1$
+        int entry = tool.indexOf("void enterMutation(ProgressReporter progress)"); //$NON-NLS-1$
+        int commit = tool.indexOf("if (!progress.tryCommit())", entry); //$NON-NLS-1$
+        assertTrue("the job commits before the write is admitted", entry > 0 && commit > entry //$NON-NLS-1$
+            && commit < tool.indexOf(ADMIT, entry));
         assertEquals("one lifecycle execution in the tool", 1, count(tool, "InfobaseExtensionLifecycle.execute(")); //$NON-NLS-1$ //$NON-NLS-2$
         String lifecycle = Files.readString(sources().resolve("utils/InfobaseExtensionLifecycle.java"), //$NON-NLS-1$
             StandardCharsets.UTF_8);
@@ -144,7 +149,7 @@ public class MutationBoundaryRatchetTest
     private static final Map<String, MarkerOwner> MARKER_OWNERS = Map.ofEntries(
         Map.entry("protocol/ToolResult.java", new MarkerOwner(4, //$NON-NLS-1$
             "Tool failure constructors and the wire key for an unknown mutation outcome.")), //$NON-NLS-1$
-        Map.entry("protocol/MutationMarkers.java", new MarkerOwner(11, //$NON-NLS-1$
+        Map.entry("protocol/MutationMarkers.java", new MarkerOwner(13, //$NON-NLS-1$
             "Generic serialization, idempotent canonical wording and strongest-state preservation.")), //$NON-NLS-1$
         Map.entry("tools/base/AbstractMetadataWriteTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Legacy unbudgeted writers; budgeted delete uses ToolWaitBudget first.")), //$NON-NLS-1$
@@ -183,7 +188,7 @@ public class MutationBoundaryRatchetTest
             "Mapping transaction evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/SetInfobaseCredentialsTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Credential binding evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/StandaloneServerTool.java", new MarkerOwner(6, //$NON-NLS-1$
+        Map.entry("tools/impl/StandaloneServerTool.java", new MarkerOwner(7, //$NON-NLS-1$
             "Standalone lifecycle evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/launch/UpdateDatabaseTool.java", new MarkerOwner(3, //$NON-NLS-1$
             "Database API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
@@ -202,8 +207,10 @@ public class MutationBoundaryRatchetTest
             "Removes uncertainty after observing clone commit evidence.")), //$NON-NLS-1$
         Map.entry("utils/EdtDialogs.java", new MarkerOwner(1, //$NON-NLS-1$
             "Independent dialog commit evidence, outside the capped tool paths.")), //$NON-NLS-1$
-        Map.entry("utils/git/GitCheckoutJobs.java", new MarkerOwner(4, //$NON-NLS-1$
-            "Checkout job (#1080): a lost job record, a finished job with no answer, and the marker its failure keeps.")), //$NON-NLS-1$
+        Map.entry("utils/git/GitCheckoutJobs.java", new MarkerOwner(2, //$NON-NLS-1$
+            "Checkout job (#1080): a lost job record and a finished job with no answer.")), //$NON-NLS-1$
+        Map.entry("utils/InfobaseOperationJobs.java", new MarkerOwner(1, //$NON-NLS-1$
+            "Infobase and standalone-server jobs (#1080): a lost job record of an operation that writes.")), //$NON-NLS-1$
         Map.entry("tools/impl/SwitchGitBranchTool.java", new MarkerOwner(6, //$NON-NLS-1$
             "A checkout once scheduled that timed out, was interrupted, threw or ended without a clean status.")), //$NON-NLS-1$
         Map.entry("tools/launch/LaunchJobs.java", new MarkerOwner(2, //$NON-NLS-1$

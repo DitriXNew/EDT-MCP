@@ -15,6 +15,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.JobOwner;
 import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
@@ -99,6 +100,12 @@ public class GetJobStatusTool implements IMcpTool
     public ResponseType getResponseType()
     {
         return ResponseType.MARKDOWN;
+    }
+
+    @Override
+    public boolean returnsInfobaseData(Map<String, String> params)
+    {
+        return JobOwner.returnsInfobaseData(jobs, params, KEY_JOB_ID);
     }
 
     @Override

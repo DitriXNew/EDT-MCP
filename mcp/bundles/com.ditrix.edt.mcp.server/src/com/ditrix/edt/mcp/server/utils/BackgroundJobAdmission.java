@@ -71,6 +71,15 @@ public final class BackgroundJobAdmission
         return startResources(List.of(new ToolTarget(owningTool, target)), null, work);
     }
 
+    /** The active job that holds {@code target} in this tool's own {@link #start}, or {@code null}: a read-only look. */
+    public JobSnapshot active(Object target)
+    {
+        synchronized (running)
+        {
+            return conflicting(jobs, running, List.of(new ToolTarget(owningTool, target)));
+        }
+    }
+
     /** Project exclusion is shared across tools; destination exclusion is independent of project. */
     public Submission startProject(String projectName, Path outputPath, JobWork work)
     {

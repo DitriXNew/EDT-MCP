@@ -1,6 +1,6 @@
 # infobase_extensions
 
-List installed infobase extensions and install, update or uninstall .cfe files. DESTRUCTIVE: call once WITHOUT confirm to preview a write, then with confirm=true and expectedHash from the preview's contentHash; writes require user consent; update verification requires a changed expectedVersion, or a changed safeMode/protectionFromDangerousActions confirmed by read-back with no new version claimed (verifiedFlagsOnly, content not verified). Full parameters and examples: call get_tool_guide('infobase_extensions').
+List installed infobase extensions and install, update or uninstall .cfe files. DESTRUCTIVE: call once WITHOUT confirm to preview a write, then with confirm=true and expectedHash from the preview's contentHash; writes require user consent; update verification requires a changed expectedVersion, or a changed safeMode/protectionFromDangerousActions confirmed by read-back with no new version claimed (verifiedFlagsOnly, content not verified). An unfinished call returns a jobId for get_job_status. Full parameters and examples: call get_tool_guide('infobase_extensions').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -15,7 +15,8 @@ List installed infobase extensions and install, update or uninstall .cfe files. 
 | expectedVersion | — | string | Optional exact read-back version; update verification requires a value different from the installed version unless only a runtime flag changed and no new version is claimed. |
 | confirm | — | boolean | Default false previews; true requests consent and executes the write. |
 | expectedHash | — | string | Required with confirm=true: contentHash from the preview; changed inputs require a fresh preview. |
-| timeoutSeconds | — | integer | Operation deadline, 10..386; default 120; includes planning; consent pauses this deadline. A timeout does not imply rollback. |
+| timeoutSeconds | — | integer | Operation deadline, 10..386; default 120; bounds the job, planning included. A timeout does not imply rollback. |
+| waitSeconds | — | integer | Seconds to wait before returning a jobId; defaults to 20, accepts 0 to 45. |
 
 ## Guide
 Manage compiled configuration extensions directly in an infobase, without importing an extension
@@ -58,10 +59,23 @@ Creating an extension only in the infobase, without an EDT project or a `.cfe`, 
   and `expectedHash` set to the preview's `contentHash`. The shared `ContentHash` staleness check binds
   the project/application, action, exact name,
   effective flags, expected version, source path, complete inventory and SHA-256 of the staged `.cfe`.
-  Changed inputs require a fresh preview. A stale hash is rejected before
-  consent or mutation; per-session consent allowances do not bypass this check.
+  Changed inputs require a fresh preview. The confirmed call checks the hash against the inventory it last read
+  from the application and the current `.cfe`, so a stale hash is rejected before consent; the job then checks it
+  again against the live inventory, before any mutation. A write spends its preview, and a restart of EDT forgets
+  it: both need a fresh one. Per-session consent allowances do not bypass these checks.
   Windowed consent also applies; `confirm=true` does not bypass it. The headless host always allows.
-- `timeoutSeconds` defaults 120 (10..386). Application lookups share 60s; connection, inventory/file planning and verification count against timeout; consent takes its actual time, up to 62s windowed (prompt capped at 55s plus its probe and 2s slack). The operation clock pauses only for windowed consent and resumes the exact remainder on return; unused consent time never extends it. The write is admitted only against the live deadline, after consent and the final re-read: a timeout before that admission changed nothing and cannot write later (no `mutationOutcomeUnknown`). The application lock wait and the session read are cut to the time left, so their own refusal is the answer; headless never prompts.
+- `timeoutSeconds` defaults 120 (10..386) and bounds the job from its start: queue, application lock, connection, inventory/file planning, the write and its verification. The application lookups (60s) and windowed consent (up to 62s: prompt capped at 55s plus its probe and 2s slack) run before it, in the call. The write is admitted only against the live deadline, after the final re-read: a timeout before that admission changed nothing and cannot write later (no `mutationOutcomeUnknown`). The application lock wait and the session read are cut to the time left, so their own refusal is the answer; headless never prompts.
+- `waitSeconds` defaults 20 (0..45): how long this call waits for the job.
+
+## Job mode
+
+Every action runs as a job; consent for a write is asked in the call, before the job starts. A job that ends within
+`waitSeconds` answers directly. Otherwise the answer is `status:"running"` with a `jobId`: poll `get_job_status`,
+which delivers the same final JSON, and do not repeat the call. While a confirmed write holds an application, a
+second confirmed write on it is refused with that `jobId`.
+
+`cancel_job` stops a list, a preview, and a write until the Designer write starts; such a cancel changes nothing.
+After that it answers `alreadyCommitted`: a Designer operation is not transactional, so the job runs to its end.
 
 ## Calls
 
@@ -93,7 +107,7 @@ the version, and the version is lost. The tool restores `active` from that answe
 `verificationReason`; check the version in the infobase. A flag-changing update on such an application that supplies no
 `expectedVersion` ends `verifiedFlagsOnly`; with an `expectedVersion` it stays an error.
 
-Writes reread the inventory after consent and after the Designer operation. `verification:"verified"`
+Writes reread the inventory right before and after the Designer operation. `verification:"verified"`
 means presence/absence, requested runtime flags, preserved active state, unchanged other extensions,
 and `expectedVersion` if supplied all matched. An update additionally requires a transition from the
 previous version to `expectedVersion`; without that evidence it is `notVerified`, except when the update
@@ -116,10 +130,10 @@ does not restore deleted data. File-name inference, standalone flag-only edits a
 session termination are outside this initial contract.
 
 Preview and confirmed install/update calls fingerprint a worker-owned temporary copy; confirmation loads
-only a copy whose digest matches the preview snapshot. The copy is captured before consent, so changing
-the source file while the consent dialog is open cannot substitute the bytes sent to Designer.
+only a copy whose digest matches the preview snapshot. The copy is captured after consent, so changing
+the source file while the consent dialog is open refuses the write and cannot substitute the bytes sent to Designer.
 The copy remains owned by the worker until the operation finishes and is then removed.
-The staged SHA-256 is rechecked after consent and admission checks, immediately before loading.
+The staged SHA-256 is rechecked after admission checks, immediately before loading.
 A local writer can still change bytes between that check and Designer opening the file.
 
 ---

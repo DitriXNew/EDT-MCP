@@ -101,9 +101,9 @@ and other tool responses carry a notice that only the user can answer it; once i
 leaves both at once, even before EDT has closed it on screen.
 
 For `delete_metadata`, `rename_metadata_object` and `infobase_extensions`, the prompt is capped at
-55 seconds, including when a longer preference was saved. These tools reserve a separate 62-second
-consent allowance (the shell probe, the prompt and 2 seconds of dialog setup slack) in their outer operation job, so answering the dialog
-does not consume the selected operation timeout. Headless calls never prompt. Windowed delete uses
+55 seconds, including when a longer preference was saved. Delete and rename reserve a separate 62-second
+consent allowance (the shell probe, the prompt and 2 seconds of dialog setup slack) in their outer operation job;
+`infobase_extensions` asks before its job starts. Answering the dialog does not consume the selected operation timeout. Headless calls never prompt. Windowed delete uses
 one export wait; headless delete reserves two instead of consent.
 
 ## What a client can do without a dialog

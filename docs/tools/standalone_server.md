@@ -1,6 +1,6 @@
 # standalone_server
 
-Report, stop or start the EDT standalone server (ibsrv) of a wst-server application. DESTRUCTIVE for stop/restart: it ends every session and client of that server - call once WITHOUT confirm to preview them, then with confirm=true. A stopped server stays held until action=start. Full parameters and examples: call get_tool_guide('standalone_server').
+Report, stop or start the EDT standalone server (ibsrv) of a wst-server application. DESTRUCTIVE for stop/restart: it ends every session and client of that server - call once WITHOUT confirm to preview them, then with confirm=true. A stopped server stays held until action=start. An unfinished stop, start or restart returns a jobId for get_job_status. Full parameters and examples: call get_tool_guide('standalone_server').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -10,6 +10,7 @@ Report, stop or start the EDT standalone server (ibsrv) of a wst-server applicat
 | action | — | string (one of: status, stop, start, restart) | status (default) reads the server; stop and restart end its sessions; start releases the hold a stop leaves. |
 | confirm | — | boolean | For stop/restart: omit to preview what ends, true to do it. Refused on status/start. |
 | standaloneServerPortConflict | — | string | For start/restart only. On a standalone-server port conflict: cancel (default) = fail and name the busy ports; reassign = move the server to free ports (rewrites its configuration). |
+| waitSeconds | — | integer | Seconds a start, stop or restart waits before returning a jobId; defaults to 20, accepts 0 to 45. |
 
 ## Guide
 Reports, stops, starts or restarts the EDT standalone server (`ibsrv`) of a `wst-server` application - for example to release a file infobase so Designer or `ibcmd` can open it directly, and to bring the server back afterwards.
@@ -24,6 +25,12 @@ Only applications whose EDT type is `wst-server` are served; a file or client/se
 - `stop` - **destructive**: every session of the infobase, every EDT client launch and the server's debug session end. Call it first WITHOUT `confirm`: the answer is `action: "preview"` with `confirmationRequired: true`, the `sessions` block (`reachable`, `count`, `designerCount`, non-personal rows), `clientLaunches` and `debugTargets`, and nothing is stopped. Repeat with `confirm=true` to stop. Active non-Designer sessions are a warning, not a refusal.
 - `start` - starts a stopped server and releases the hold once the server is observed `STARTED`. If EDT reports the start done but the server does not read `STARTED` within the start's remaining bound (at most 5 seconds), the answer is an error (with `mutationOutcomeUnknown: true` while it still reads `STARTING`) and the hold stays. A start that does not finish within its 60-second bound, or that a suspended job manager holds without running it, answers `mutationOutcomeUnknown: true` and keeps its claim until its Job really ends (no time limit; `status` names it), so neither an observer nor a stop can act on the server meanwhile. A server already running under a live launch is left alone (`alreadyRunning: true`).
 - `restart` - stop (preview first, `confirm=true` required) followed by a start in the same call. It starts again only when the old `ibsrv` was verified gone (or the server was already stopped); when its process id could not be read, the answer is an error with `mutationCommitted: true`, the server stays held, and the start is left to an explicit `action=start` after checking `status`.
+
+## Job mode
+
+`status` and the previews answer in the call. A confirmed `stop` or `restart` obtains consent in the call; it and a `start` then run as a job. A job that ends within `waitSeconds` (default 20, 0..45) answers directly. Otherwise the answer is `status: "running"` with a `jobId`: poll `get_job_status`, which delivers the same final JSON, and do not repeat the call - a second one is refused with that `jobId`. `action=status` keeps reading the server meanwhile.
+
+`cancel_job` stops the job only while it is queued or waits for the infobase lock; then nothing changed. Once EDT is asked to stop or start the server it answers `alreadyCommitted` and the job runs to its end. A job that does not get its turn within 5 minutes is dropped with nothing started.
 
 ## How the stop is verified
 
@@ -49,6 +56,7 @@ A failed or unfinished start keeps the hold. When EDT's stop ran and failed, the
 - `action` - `status` (default), `stop`, `start` or `restart`.
 - `confirm` - for `stop`/`restart` only: omit for the preview, `true` to act. Refused on `status` and `start`.
 - `standaloneServerPortConflict` - for `start`/`restart` only: `cancel` (default) fails and names the busy ports; `reassign` lets EDT move the server to free ports and rewrites its configuration (`portsReassigned: true`). A start that has not finished (`mutationOutcomeUnknown: true`) reports no `portsReassigned`: with `reassign` it may still move the server when it runs, and the message says so.
+- `waitSeconds` - for `start`, `stop` and `restart`: how long this call waits for the job.
 
 ## Examples
 

@@ -181,6 +181,7 @@ public final class MetadataCascadeBudget
 
     public static final int DEFAULT_RENAME_TIMEOUT_SECONDS = Math.min(420, MAX_TIMEOUT_SECONDS);
 
+    /** The extension operation runs as a job; its range stays within what one call can hold. */
     public static final int MAX_EXTENSION_TIMEOUT_SECONDS = Path.EXTENSIONS_CONFIRM.maxSeconds();
 
     /** Windowed delete reserves consent and one export; headless both export waits. The larger wins. */

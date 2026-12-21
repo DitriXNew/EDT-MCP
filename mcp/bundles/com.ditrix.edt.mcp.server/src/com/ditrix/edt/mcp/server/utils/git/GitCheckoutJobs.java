@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
@@ -20,8 +21,6 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.MarkedFailure;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 /**
  * The job mode of a checkout by {@code switch_git_branch} and {@code create_git_branch} (#1080). The call's own
@@ -261,19 +260,9 @@ public final class GitCheckoutJobs
         String answer = work.run(steps);
         if (answer != null && ToolResult.isErrorPayload(answer))
         {
-            throw new MarkedFailure(answer, marker(answer));
+            throw new MarkedFailure(answer, MutationMarkers.markerOf(answer));
         }
         return answer;
-    }
-
-    private static String marker(String errorJson)
-    {
-        JsonObject json = JsonParser.parseString(errorJson).getAsJsonObject();
-        if (json.has(ToolResult.KEY_MUTATION_COMMITTED))
-        {
-            return ToolResult.KEY_MUTATION_COMMITTED;
-        }
-        return json.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN) ? ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN : null;
     }
 
     /**

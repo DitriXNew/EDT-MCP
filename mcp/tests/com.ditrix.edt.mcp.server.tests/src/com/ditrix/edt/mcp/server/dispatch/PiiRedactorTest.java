@@ -94,6 +94,17 @@ public class PiiRedactorTest
     }
 
     @Test
+    public void aRunningJobKeepsItsHandleWhileTheRestIsRedacted()
+    {
+        String jobId = "00000000-0000-4000-8000-123456789012";
+        PiiRuleSet rules = PiiRuleSet.of(valueRule("\\b\\d{12}\\b", PREFIX, true));
+        JsonObject redacted = JsonParser.parseString(PiiRedactor.apply("{\"success\":true,\"jobId\":\"" + jobId
+            + "\",\"message\":\"base 123456789012\"}", rules, SALT)).getAsJsonObject();
+        assertEquals(jobId, redacted.get("jobId").getAsString());
+        assertFalse(redacted.toString(), redacted.get("message").getAsString().contains("123456789012"));
+    }
+
+    @Test
     public void noMatchReturnsSameReference()
     {
         // A number that no rule targets: the walk masks nothing, so the ORIGINAL string

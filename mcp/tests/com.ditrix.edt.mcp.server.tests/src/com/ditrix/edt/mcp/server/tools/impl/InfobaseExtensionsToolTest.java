@@ -24,15 +24,12 @@ import com.google.gson.JsonParser;
 
 public class InfobaseExtensionsToolTest
 {
-    @Test public void consentDoesNotConsumeTheOperationDeadline()
+    @Test public void onlyAWriteHasAMutationBudgetAndTheTimeoutFitsOneCall()
     {
         var windowed = com.ditrix.edt.mcp.server.host.HostKind.WINDOWED;
-        var headless = com.ditrix.edt.mcp.server.host.HostKind.HEADLESS;
-        var budget = InfobaseExtensionsTool.operationBudget(InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS, true, windowed);
-        assertNotNull(budget);
-        assertNotNull(InfobaseExtensionsTool.operationBudget(InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS, true,
-            headless));
-        assertNull(InfobaseExtensionsTool.operationBudget(InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS, false, windowed));
+        long operationMs = InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS * 1000L;
+        assertNotNull(InfobaseExtensionsTool.operationBudget(operationMs, true));
+        assertNull(InfobaseExtensionsTool.operationBudget(operationMs, false));
         assertTrue(2 * com.ditrix.edt.mcp.server.utils.ApplicationSupport.LOOKUP_TIMEOUT_MS
             + com.ditrix.edt.mcp.server.utils.ConsentOperationBudget.maximumWaitAfterPreflightMs(
                 InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS * 1000L, true, windowed)
@@ -59,7 +56,8 @@ public class InfobaseExtensionsToolTest
         JsonObject schema = JsonParser.parseString(tool.getInputSchema()).getAsJsonObject();
         assertEquals(2, schema.getAsJsonArray("required").size());
         for (String key : List.of("projectName", "applicationId", "action", "extensionName", "cfePath",
-            "safeMode", "protectionFromDangerousActions", "expectedVersion", "confirm", "expectedHash", "timeoutSeconds"))
+            "safeMode", "protectionFromDangerousActions", "expectedVersion", "confirm", "expectedHash", "timeoutSeconds",
+            "waitSeconds"))
         {
             assertTrue(key, schema.getAsJsonObject("properties").has(key));
         }
@@ -70,7 +68,8 @@ public class InfobaseExtensionsToolTest
     @Test public void declaresActualStateAndVerificationOutputs()
     {
         var properties = JsonParser.parseString(tool.getOutputSchema()).getAsJsonObject().getAsJsonObject("properties");
-        for (String key : List.of("extensions", "actualState", "extensionInstalled", "verification", "mutationOutcomeUnknown", "contentHash"))
+        for (String key : List.of("extensions", "actualState", "extensionInstalled", "verification", "mutationOutcomeUnknown", "contentHash",
+            "jobId", "status"))
         {
             assertTrue(key, properties.has(key));
         }
@@ -140,6 +139,7 @@ public class InfobaseExtensionsToolTest
         assertError(params("timeoutSeconds", String.valueOf(InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS + 1)), //$NON-NLS-1$
             "10 to " + InfobaseExtensionsTool.MAX_TIMEOUT_SECONDS); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertError(params("timeoutSeconds", "300.5"), "timeoutSeconds must be an integer");
+        assertError(params("waitSeconds", "46"), "waitSeconds must be an integer from 0 to 45");
     }
 
     @Test public void acceptsTheWireFormOfAJsonIntegerTimeout()
