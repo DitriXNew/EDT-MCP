@@ -136,16 +136,18 @@ on EDT 2027.1 (AI bundle 1.1.0 or later). It is off by default, including on hea
 It is independent of `ask_workmate`. Enabling it grants every admitted client access to future
 functions as Workmate adds them.
 
-The descriptions of Workmate's 30 functions take about 150 KB in `tools/list`, nearly as much as all
-of this server's own tools. A client that loads the whole list pays for them on every request.
-An unchecked function is not listed and costs nothing, so check only the ones you need.
+`tools/list` carries a short description of each function this server knows, because Workmate's own
+texts take more than 80 KB and a client that loads the whole list pays for them on every request. The full text
+is one call away: `get_tool_guide({"toolName":"workmate_1C_EditMetadata"})`. A function added by a later Workmate
+keeps its own description. An unchecked function is not listed and costs nothing.
 
-The server passes arguments and answers through as Workmate defines them. Workmate controls
+The server passes schemas, arguments and answers through as Workmate defines them. Workmate controls
 paths, size limits, validation and persistence. [What differs](https://github.com/DitriXNew/EDT-MCP/discussions/1454)
 
 The server never forwards `Execute` (starting a process), any function whose name starts with `JShell`
 (running Java inside EDT and managing that environment), or `Fetch` (sending HTTP requests from
-the EDT host). These operations would use the host's privileges or network. No setting enables
+the EDT host). These operations would use the host's privileges or network.
+`JGit` is not forwarded either: this server's git tools own repository access. No setting enables
 their prefixed names. The separate `ask_workmate` direct call can still request them.
 
 1. In **Window → Preferences → MCP Server → Tools**, check **Workmate (files and metadata)**.
@@ -157,16 +159,20 @@ their prefixed names. The separate `ask_workmate` direct call can still request 
    Workmate leaves the group empty and disables both controls with a reason. With progressive disclosure, call
    `enable_toolset({"toolsets":["workmate"]})` and refresh `tools/list`. Disclosure cannot grant access.
 
-**Use Workmate tools instead of this server's duplicates** checks all forwarded tools and
-unchecks `create_metadata`, `modify_metadata`, `delete_metadata`, `apply_metadata_changes`,
-`rename_metadata_object`, `adopt_metadata_object` and `clone_metadata_object`: `1C_EditMetadata`
-covers all of them, and two write paths over one model get in each other's way. Clearing it
-reverses those selections. These tools overlap too, but stay checked:
+**Use Workmate tools instead of this server's duplicates** checks all forwarded tools and unchecks the
+39 built-in tools they replace. Clearing it reverses both selections.
 
-- `clone_metadata_set`: Workmate cannot copy objects into another project.
-- `dcs`, `template_content`: they do more than their Workmate counterparts.
-- Reading, search and error tools: the answers of other tools here refer the agent to them.
-- Debugging tools: `run_yaxunit_tests` and `launch` continue in them.
+| Workmate | Built-in tools it replaces |
+| --- | --- |
+| `1C_EditMetadata` | `create_metadata`, `modify_metadata`, `delete_metadata`, `apply_metadata_changes`, `rename_metadata_object`, `adopt_metadata_object`, `clone_metadata_object` |
+| `1c_debug` | `launch`, `debug_status`, `debug_pause`, `step`, `resume`, `wait_for_break`, `terminate_launch`, `get_variables`, `set_variable`, `evaluate_expression`, `set_breakpoint`, `set_error_breakpoint`, `list_breakpoints`, `remove_breakpoint`, `update_database`, `create_infobase`, `get_applications`, `list_configurations` |
+| `Read`, `Write`, `Edit`, `SearchText`, `Glob`, `GetCallHierarchy` | `read_module_source`, `read_method_source`, `write_module_source`, `search_in_code`, `list_modules`, `get_method_call_hierarchy` |
+| `1C_Find`, `1C_GetObject` | `get_metadata_objects`, `get_metadata_details` |
+| `GetProjects`, `ImportProjects` | `list_projects`, `import_existing_project`, `delete_project` |
+| `GetMarkers`, `GetProfilingHistory` | `get_project_errors`, `get_markers`, `get_profiling_results` |
+
+Tools that Workmate covers only in part stay checked, for example `dcs`, `template_content` and
+`clone_metadata_set`.
 
 A mixed check means the current selection matches neither combination. Clicking it selects
 Workmate. You can still change any individual checkbox before **Apply** or **OK**. The bulk

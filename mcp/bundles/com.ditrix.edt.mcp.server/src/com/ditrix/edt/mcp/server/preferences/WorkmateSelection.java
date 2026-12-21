@@ -14,12 +14,26 @@ import com.ditrix.edt.mcp.server.tools.WorkmateTools;
 /** Edits the Tools page's pending exclusions and group opt-in. The bulk checkbox has no stored state. */
 final class WorkmateSelection
 {
-    /**
-     * The metadata writes 1C_EditMetadata covers in full; two write paths over one model get in each
-     * other's way. Reads, debugging and DCS stay: other tools here refer the agent to them.
-     */
-    static final Set<String> DUPLICATES = Set.of("create_metadata", "modify_metadata", "delete_metadata",
-        "apply_metadata_changes", "rename_metadata_object", "adopt_metadata_object", "clone_metadata_object");
+    /** Every built-in tool whose job a Workmate function does; tools it covers only in part are not here. */
+    static final Set<String> DUPLICATES = Set.of(
+        // 1C_EditMetadata
+        "create_metadata", "modify_metadata", "delete_metadata", "apply_metadata_changes", "rename_metadata_object",
+        "adopt_metadata_object", "clone_metadata_object",
+        // 1c_debug: sessions, breakpoints, variables
+        "launch", "debug_status", "debug_pause", "step", "resume", "wait_for_break", "terminate_launch",
+        "get_variables", "set_variable", "evaluate_expression", "set_breakpoint", "set_error_breakpoint",
+        "list_breakpoints", "remove_breakpoint",
+        // 1c_debug: infobases and launch configurations
+        "update_database", "create_infobase", "get_applications", "list_configurations",
+        // Read, Write, Edit, SearchText, Glob, GetCallHierarchy
+        "read_module_source", "read_method_source", "write_module_source", "search_in_code", "list_modules",
+        "get_method_call_hierarchy",
+        // 1C_Find, 1C_GetObject
+        "get_metadata_objects", "get_metadata_details",
+        // GetProjects, ImportProjects
+        "list_projects", "import_existing_project", "delete_project",
+        // GetMarkers, GetProfilingHistory
+        "get_project_errors", "get_markers", "get_profiling_results");
 
     enum Position { ON, OFF, MIXED, UNAVAILABLE }
 

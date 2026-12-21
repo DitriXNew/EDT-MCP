@@ -27,13 +27,14 @@ public final class WorkmateToolCatalogue
     private WorkmateToolCatalogue() {}
 
     /**
-     * Functions that start processes, run Java inside EDT or send HTTP requests are never forwarded.
-     * The JShell family is matched by prefix: Workmate adds members between releases.
+     * Functions that start processes, run Java inside EDT or send HTTP requests are never forwarded, nor is JGit:
+     * the git tools here own repository access. The JShell family is matched by prefix: Workmate adds members
+     * between releases.
      */
     public static boolean isDenied(String registryName)
     {
         String name = registryName.toLowerCase(Locale.ROOT);
-        return name.startsWith("jshell") || name.equals("execute") || name.equals("fetch");
+        return name.startsWith("jshell") || name.equals("execute") || name.equals("fetch") || name.equals("jgit");
     }
 
     private static final Pattern NAME = Pattern.compile("[a-zA-Z0-9_.-]{1,128}");

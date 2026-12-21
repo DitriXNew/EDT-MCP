@@ -26,7 +26,7 @@ def _surface():
 def test_workmate_registry_and_help():
     registered, listed = _surface()
     names = {name[len(WORKMATE_PREFIX):].lower() for name in registered | set(listed)}
-    excluded = {name for name in names if name in ("execute", "fetch") or name.startswith("jshell")}
+    excluded = {name for name in names if name in ("execute", "fetch", "jgit") or name.startswith("jshell")}
     assert not excluded, excluded
     expected = registered - {os.environ.get("EDT_MCP_WORKMATE_DISABLED")}
     assert set(listed) == expected, (expected - set(listed), set(listed) - expected)

@@ -13,6 +13,7 @@ import java.util.function.BiFunction;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
+import com.ditrix.edt.mcp.server.tools.WorkmateSummaries;
 import com.ditrix.edt.mcp.server.tools.WorkmateTools.Forwarded;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
@@ -37,10 +38,15 @@ public final class WorkmateTool implements Forwarded
     }
 
     @Override public String getName() { return WorkmateGateway.PREFIX + specification.name(); }
-    @Override public String getDescription() { return specification.description(); }
+    @Override
+    public String getDescription()
+    {
+        return WorkmateSummaries.describe(specification.name(), getName(), specification.description());
+    }
+
     @Override public String getInputSchema() { return specification.schema(); }
     @Override public ResponseType getResponseType() { return ResponseType.TEXT; }
-    @Override public String getGuide() { return getDescription(); }
+    @Override public String getGuide() { return specification.description(); }
 
     @Override
     public ToolAnnotations getAnnotations()

@@ -55,8 +55,9 @@ consent always allows. History suppresses both bodies, but Workmate may record c
 
 The server never forwards `Execute` (process launch), any function whose name starts with `JShell`
 (Java execution and its supporting tools inside EDT), or `Fetch` (HTTP requests from the EDT host).
-These functions would give clients access to the host's privileges or network. The group omits
-them from discovery and treats their prefixed names as unknown, regardless of settings or case.
+These functions would give clients access to the host's privileges or network. `JGit` is not
+forwarded either: the git tools own repository access. The group omits all of them from discovery
+and treats their prefixed names as unknown, regardless of settings or case.
 The independent `ask_workmate` direct call can still request these names with its own authorization
 and consent. Disable it separately when clients must have no such access.
 

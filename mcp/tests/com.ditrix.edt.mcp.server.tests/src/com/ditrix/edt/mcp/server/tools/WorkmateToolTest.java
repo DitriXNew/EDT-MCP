@@ -109,7 +109,7 @@ public class WorkmateToolTest
     }
 
     private static final Set<String> DENIED = Set.of("Execute", "JShell", "JShellSession", "JShellManual",
-        "JShellReflection", "JShellOfALaterRelease", "Fetch");
+        "JShellReflection", "JShellOfALaterRelease", "Fetch", "JGit");
 
     @Test public void deniedFunctionsAreUnknownEvenWithFullOptIn()
     {
@@ -156,6 +156,19 @@ public class WorkmateToolTest
             assertTrue(tool.getName(), answer.has("workmateStatus"));
             assertTrue(tool.getName() + answer.keySet(), declared.keySet().containsAll(answer.keySet()));
         }
+    }
+
+    @Test public void aKnownFunctionIsListedShortAndKeepsItsOwnTextInTheGuide()
+    {
+        enabled = true;
+        publish(gateway);
+        IMcpTool known = registry.getTool("workmate_Read");
+        assertEquals("Read a file by absolute path. Full description: get_tool_guide('workmate_Read').",
+            known.getDescription());
+        assertEquals("Workmate read", known.getGuide());
+        IMcpTool future = registry.getTool("workmate_Future");
+        assertEquals("New", future.getDescription());
+        assertEquals("New", future.getGuide());
     }
 
     private String listTools()

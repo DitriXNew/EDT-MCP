@@ -17,6 +17,7 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.preferences.WorkmateSelection.Position;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.settings.ToolPolicy;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.WorkmateTools;
 import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
@@ -28,10 +29,11 @@ public class WorkmateSelectionTest
         "workmate_Read", mock(IMcpTool.class), "workmate_Write", mock(IMcpTool.class)), "Available");
     private final WorkmateSelection selection = new WorkmateSelection(snapshot, disabled, false);
 
-    @Test public void duplicatesAreTheRegisteredMetadataWrites()
+    @Test public void everyDuplicateIsARegisteredToolThatShipsEnabled()
     {
-        assertEquals(Set.of("create_metadata", "modify_metadata", "delete_metadata", "apply_metadata_changes",
-            "rename_metadata_object", "adopt_metadata_object", "clone_metadata_object"), WorkmateSelection.DUPLICATES);
+        assertEquals(39, WorkmateSelection.DUPLICATES.size());
+        // Turning the switch off checks every duplicate, so a tool that ships unchecked must not be one.
+        assertTrue(java.util.Collections.disjoint(ToolPolicy.DEFAULT_DISABLED, WorkmateSelection.DUPLICATES));
         McpToolRegistry registry = mock(McpToolRegistry.class);
         BuiltInToolRegistrar.registerAll(registry);
         verify(registry).replaceAll(argThat(tools -> tools.stream().map(IMcpTool::getName).toList()

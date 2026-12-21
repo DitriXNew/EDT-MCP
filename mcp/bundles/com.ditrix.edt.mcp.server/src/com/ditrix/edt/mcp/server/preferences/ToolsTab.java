@@ -205,8 +205,8 @@ public class ToolsTab
     {
         useWorkmate = new Button(composite, SWT.CHECK);
         useWorkmate.setText("Use Workmate tools instead of this server's duplicates");
-        useWorkmate.setToolTipText("Replaces these tools in the pending selection: "
-            + String.join(", ", WorkmateSelection.DUPLICATES.stream().sorted().toList()));
+        useWorkmate.setToolTipText("Checked: every Workmate tool on, these built-in tools off. Unchecked: the reverse.\n"
+            + String.join("\n", WorkmateSelection.DUPLICATES.stream().sorted().toList()));
         useWorkmate.addListener(SWT.Selection, event -> {
             workmate.useWorkmate(workmate.position() != WorkmateSelection.Position.ON);
             selectedPreset = ToolPreset.CUSTOM;
@@ -217,7 +217,7 @@ public class ToolsTab
 
         Link comparison = new Link(composite, SWT.WRAP);
         comparison.setText("Forwarded tools run as Workmate defines them, outside this server's guarantees. "
-            + "Their descriptions nearly double the tool list a client loads. <a>What differs</a>");
+            + "<a>What differs</a>");
         comparison.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         comparison.addListener(SWT.Selection, event -> {
             if (!Program.launch(WORKMATE_COMPARISON_URL))
