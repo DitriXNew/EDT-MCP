@@ -2,9 +2,11 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils.git;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -54,6 +56,9 @@ public final class GitCheckoutJobs
     /** Where to look when an answer is lost or unclear. */
     public static final String WHAT_TO_CHECK = "list_git_branches shows the branch checked out now, and list_projects " //$NON-NLS-1$
         + "shows when EDT has loaded it (the project is ready)."; //$NON-NLS-1$
+
+    /** The tools whose project jobs rewrite the work tree. */
+    private static final Set<String> REWRITING_TOOLS = Set.of("git", "switch_git_branch", "create_git_branch"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     private GitCheckoutJobs()
     {
@@ -246,6 +251,20 @@ public final class GitCheckoutJobs
     {
         JobSnapshot active = BackgroundJobAdmission.activeProjectJob(jobs, projectName);
         return active == null ? null : notQueued.apply(activeJobReason(projectName, active.getId()));
+    }
+
+    /**
+     * The running job of a git tool that rewrites the files of one of {@code projects} (a pull, a merge, a checkout),
+     * or {@code null}. A fetch and a push hold no project.
+     *
+     * @param jobs the registry
+     * @param projects the projects a caller is about to publish
+     * @return the job
+     */
+    public static JobSnapshot rewriting(BackgroundJobs jobs, Collection<String> projects)
+    {
+        return projects.stream().map(project -> BackgroundJobAdmission.activeProjectJob(jobs, project))
+            .filter(job -> job != null && REWRITING_TOOLS.contains(job.getOwningTool())).findFirst().orElse(null);
     }
 
     private static String activeJobReason(String projectName, String jobId)

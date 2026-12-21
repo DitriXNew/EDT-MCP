@@ -50,6 +50,7 @@ import com.ditrix.edt.mcp.server.utils.ExternalInfobaseChangesPolicy;
 import com.ditrix.edt.mcp.server.utils.FakeDependentProjects;
 import com.ditrix.edt.mcp.server.utils.ApplicationUpdateJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.SessionInfo;
@@ -196,6 +197,55 @@ public class UpdateDatabaseToolTest
             String expected = "{\"success\":true,\"action\":\"updated\",\"stateAfter\":\"UPDATED\"}";
             assertEquals(expected, tool.startUpdateJob("project", "app", 5, () -> expected));
         }
+    }
+
+    @Test
+    public void anUpdateIsRefusedWhileAGitJobRewritesTheProjectOrItsBase() throws Exception
+    {
+        for (String owner : List.of("git", "switch_git_branch", "create_git_branch")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            CountDownLatch release = new CountDownLatch(1);
+            try (BackgroundJobs jobs = new BackgroundJobs(8, 2))
+            {
+                UpdateDatabaseTool tool = new UpdateDatabaseTool(jobs, new ApplicationUpdateJobs(jobs));
+                String id = holdProject(jobs, owner, "base", release); //$NON-NLS-1$
+                String refusal = tool.startUpdateJob("extension", "app", 0, () -> { //$NON-NLS-1$ //$NON-NLS-2$
+                    throw new AssertionError("Published while the files are being replaced"); //$NON-NLS-1$
+                }, List.of("base")); //$NON-NLS-1$
+                JsonObject json = JsonParser.parseString(refusal).getAsJsonObject();
+                assertFalse(refusal, json.get("success").getAsBoolean()); //$NON-NLS-1$
+                assertEquals(id, json.get("blockingJobId").getAsString()); //$NON-NLS-1$
+                assertEquals("another project is free", "{}", tool.startUpdateJob("other", "app", 5, () -> "{}")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            }
+            finally
+            {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    public void anUpdateIsNotRefusedByAProjectJobThatRewritesNoFiles() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        try (BackgroundJobs jobs = new BackgroundJobs(8, 2))
+        {
+            holdProject(jobs, "export_configuration_to_xml", "project", release); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("{}", new UpdateDatabaseTool(jobs, new ApplicationUpdateJobs(jobs)) //$NON-NLS-1$
+                .startUpdateJob("project", "app", 5, () -> "{}")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
+
+    private static String holdProject(BackgroundJobs jobs, String owner, String project, CountDownLatch release)
+    {
+        return new BackgroundJobAdmission(jobs, owner, "accepted").startProject(project, null, progress -> { //$NON-NLS-1$
+            awaitJobRelease(release);
+            return "{}"; //$NON-NLS-1$
+        }).job().getId();
     }
 
     @Test
