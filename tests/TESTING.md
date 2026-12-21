@@ -211,9 +211,9 @@ The `tests/TestConfiguration/` directory contains a minimal 1C:Enterprise config
 ### build.yml (automatic)
 Runs unit tests on every push/PR to master. Test results are published to PR checks.
 
-### e2e-2027.1.yml → e2e-tests.yml (automatic)
-`e2e-2027.1.yml` runs on every push/PR to master and calls the reusable `e2e-tests.yml`: on a stock
-GitHub-hosted runner it installs a headless EDT 2027.1, imports the four fixture projects through
+### e2e-2027.1.yml, e2e-2026.2.yml → e2e-tests.yml (automatic)
+The plugin is built once against the 2027.1 target platform and tested on both releases. Each caller runs on every push/PR to master and calls the reusable `e2e-tests.yml`: on a stock
+GitHub-hosted runner it installs a headless EDT of its version, imports the four fixture projects through
 `EDT_MCP_IMPORT_PROJECTS`, writes the tool profile above and runs the suite in four shards. No 1C
 platform is installed, so the live-infobase tests skip.
 
@@ -262,6 +262,7 @@ EDT-MCP/
 └── .github/workflows/
     ├── build.yml                               # CI with unit tests
     ├── e2e-2027.1.yml                          # E2E caller (EDT 2027.1)
+    ├── e2e-2026.2.yml                          # E2E caller (EDT 2026.2)
     ├── e2e-2027.1-languagetool.yml             # E2E caller (EDT 2027.1 + LanguageTool)
     └── e2e-tests.yml                           # Reusable E2E workflow
 ```

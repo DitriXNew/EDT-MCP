@@ -52,15 +52,15 @@ One real bug was found and fixed during the first run: `ping` returned
 ## CI
 `.github/workflows/conformance.yml` runs this on **stock GitHub-hosted runners**
 (`ubuntu-24.04`). The `build` job builds the plugin once. The `conformance` job
-runs both suites against one **EDT 2027.1**; the 2026-07-28 suite runs even when the earlier one failed. The [`setup-edt`](../../.github/actions/setup-edt/action.yml)
+runs both suites against one EDT (**2027.1** and **2026.2**, a caller each); the 2026-07-28 suite runs even when the earlier one failed. The [`setup-edt`](../../.github/actions/setup-edt/action.yml)
 composite action materializes Eclipse + 1C:EDT of that version (from the public p2
 via `p2 director`) + the built plugin and boots EDT headless under Xvfb, so the
 conformance client can hit the local `:8765`. Protocol-only conformance needs no
 EDT project and no 1C platform license, so it runs unattended in the cloud.
 
-All CI runs on the latest EDT (2027.1: Eclipse 4.38 / Java 25); compatibility with
-earlier versions is not guaranteed. The gate stays parameterized by EDT version (a thin
-`conformance-2027.1.yml` caller), so the next EDT is a one-line change; EDT version ⇄
+CI runs on EDT 2027.1 and 2026.2 (both Eclipse 4.38 / Java 25); compatibility with
+earlier versions is not guaranteed. The gate stays parameterized by EDT version (thin
+`conformance-<version>.yml` callers), so the next EDT is one more caller; EDT version ⇄
 Eclipse base ⇄ JDK is one tuple.
 
 Each job uploads its own EDT log for diagnosis.
