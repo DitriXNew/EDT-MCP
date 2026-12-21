@@ -36,9 +36,11 @@ CommonAttribute.CommonAttribute, SessionParameter.SessionParameter -- none
 tagged.
 """
 
+import os
+
 from harness import (
     call, assert_ok, assert_error, assert_error_quality,
-    assert_contains, assert_no_diff, e2e_test, PROJECT,
+    assert_contains, assert_no_diff, e2e_test, PROJECT, PROJECT_DIR,
 )
 
 # A tag name guaranteed NOT to exist in the empty TagStorage. Distinctive so the
@@ -106,6 +108,32 @@ def test_multiple_unknown_tags_all_listed_in_not_found():
     assert_contains(r.text, "Found 0 objects across 0 tags",
                     "two unknown tags still yield 0 objects / 0 matched tags")
     assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="get_objects_by_tags", kind="read")
+def test_summary_counts_each_object_once_and_names_the_cut_tags():
+    """#1385: an object carrying two requested tags counts once, a tag given twice gets one section, and
+    the summary names the tag whose list the limit cut. The tag file is written outside EDT and removed."""
+    path = os.path.join(PROJECT_DIR, ".settings", "metadata-tags.yaml")
+    tags = ("assignments:\n"
+            "  Catalog.Catalog:\n  - e2eA\n  - e2eB\n"
+            "  CommonModule.OK:\n  - e2eA\n"
+            "tags:\n- color: '#FF0000'\n  name: e2eA\n- color: '#00FF00'\n  name: e2eB\n")
+    try:
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(tags)
+        r = call("get_objects_by_tags",
+                 {"projectName": PROJECT, "tags": ["e2eA", "e2eB", "e2eA"], "limit": 1})
+        assert_ok(r, "get_objects_by_tags over two tags sharing an object")
+        assert r.text.count("## Tag: e2eA") == 1, "a tag given twice gets one section:\n" + r.text
+        assert_contains(r.text, "*1 more objects (limit reached)*", "the limit cuts the list of e2eA")
+        assert_contains(r.text,
+                        "**Summary:** Found 2 objects across 2 tags; the limit of 1 per tag cut the list of e2eA",
+                        "the total counts Catalog.Catalog once and names the cut tag")
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+    assert_no_diff("the test removes the file it wrote")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

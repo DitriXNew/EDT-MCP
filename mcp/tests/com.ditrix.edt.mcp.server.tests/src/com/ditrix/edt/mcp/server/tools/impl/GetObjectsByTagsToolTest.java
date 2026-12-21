@@ -12,10 +12,13 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertFalse;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tags.model.Tag;
+import com.ditrix.edt.mcp.server.tags.model.TagStorage;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 
 /**
@@ -142,5 +145,58 @@ public class GetObjectsByTagsToolTest
         String result = new GetObjectsByTagsTool().execute(params);
         assertTrue("an unknown project must produce 'Project not found'", //$NON-NLS-1$
             result.contains("Project not found")); //$NON-NLS-1$
+    }
+
+    // ==================== Report summary ====================
+
+    private static TagStorage storage(String... assignments)
+    {
+        TagStorage storage = new TagStorage();
+        for (String name : List.of("A", "B")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            assertTrue(storage.addTag(new Tag(name, "#FF0000"))); //$NON-NLS-1$
+        }
+        for (String assignment : assignments)
+        {
+            String[] parts = assignment.split("="); //$NON-NLS-1$
+            assertTrue(assignment, storage.assignTag(parts[0], parts[1]));
+        }
+        return storage;
+    }
+
+    private static String report(TagStorage storage, int limit, String... tags)
+    {
+        return GetObjectsByTagsTool.report("P", "", storage, List.of(tags), limit); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void anObjectCarryingTwoRequestedTagsIsCountedOnce()
+    {
+        String result = report(storage("Catalog.X=A", "Catalog.X=B", "Catalog.Y=B"), 100, "A", "B"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        assertTrue(result, result.endsWith("**Summary:** Found 2 objects across 2 tags")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aTagRequestedTwiceGetsOneSection()
+    {
+        String result = report(storage("Catalog.X=A"), 100, "A", "A"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(result, result.indexOf("## Tag: A"), result.lastIndexOf("## Tag: A")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(result, result.endsWith("**Summary:** Found 1 objects across 1 tags")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theLimitCutsTheListButNotTheTotalAndIsNamed()
+    {
+        String result = report(storage("Catalog.X=A", "Catalog.Y=A", "Catalog.Z=A", "Catalog.X=B"), 2, "A", "B"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertTrue(result, result.contains("*1 more objects (limit reached)*")); //$NON-NLS-1$
+        assertTrue(result, result.endsWith(
+            "**Summary:** Found 3 objects across 2 tags; the limit of 2 per tag cut the list of A")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aListWithinTheLimitIsNotReportedAsCut()
+    {
+        String result = report(storage("Catalog.X=A", "Catalog.Y=A"), 2, "A"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(result, result.endsWith("**Summary:** Found 2 objects across 1 tags")); //$NON-NLS-1$
     }
 }
