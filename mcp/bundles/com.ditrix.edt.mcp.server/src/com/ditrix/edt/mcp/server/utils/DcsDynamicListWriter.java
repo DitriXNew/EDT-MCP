@@ -51,31 +51,30 @@ public final class DcsDynamicListWriter
         // Utility class
     }
 
-    /** Pure/model-read planning; the returned plan is the only mutating object. */
+    /**
+     * Pure/model-read planning without a value-type or named-color resolver; the returned plan is the
+     * only mutating object.
+     */
     public static synchronized Result plan(DynamicListExtInfo current, String action, String type,
-        DcsAddress address, JsonObject body, DcsWriter.TypeResolver typeResolver,
-        DcsPresentationParser.LanguageContext languages, Version version)
+        DcsAddress address, JsonObject body, DcsPresentationParser.LanguageContext languages, Version version)
     {
-        return plan(current, action, type, address, body, typeResolver, languages, version, null);
+        return plan(current, action, type, address, body, new DcsWriter.Vocabulary(null, languages, version, null));
     }
 
-    /** Live-project planner variant with named style/palette color resolution. */
+    /** Live-project planner variant with value-type and named style/palette color resolution. */
     public static synchronized Result plan(DynamicListExtInfo current, String action, String type,
-        DcsAddress address, JsonObject body, DcsWriter.TypeResolver typeResolver,
-        DcsPresentationParser.LanguageContext languages, Version version,
-        StyleValueBuilder.NamedColorResolver namedColors)
+        DcsAddress address, JsonObject body, DcsWriter.Vocabulary vocabulary)
     {
         try (var scope = ThreadLocalScope.openIfAbsent(PARSE_SCRATCH, ParseScratch::new))
         {
-            return planScoped(current, action, type, address, body, typeResolver, languages, version, namedColors);
+            return planScoped(current, action, type, address, body, vocabulary);
         }
     }
 
     private static Result planScoped(DynamicListExtInfo current, String action, String type,
-        DcsAddress address, JsonObject body, DcsWriter.TypeResolver typeResolver,
-        DcsPresentationParser.LanguageContext languages, Version version,
-        StyleValueBuilder.NamedColorResolver namedColors)
+        DcsAddress address, JsonObject body, DcsWriter.Vocabulary vocabulary)
     {
+        DcsPresentationParser.LanguageContext languages = vocabulary.languages();
         Result failure = checkAction(current, action, type, address);
         if (failure != null) return failure;
         if (current == null)
@@ -107,8 +106,8 @@ public final class DcsDynamicListWriter
             // parameter keys are validated against the version's parameter list, so defaulting
             // would accept a key the project's platform does not have.
             DcsSettingsWriter.SettingsResult settings = DcsSettingsWriter.planDynamicList(
-                current.getListSettings(), action, type, address, body, languages, version,
-                namedColors);
+                current.getListSettings(), action, type, address, body, languages, vocabulary.version(),
+                vocabulary.namedColors());
             return settings.isSuccess()
                 ? Result.success(Plan.settingsOnly(settings.settings(), settings.touched()))
                 : Result.failure(settings.error());
@@ -120,7 +119,7 @@ public final class DcsDynamicListWriter
         }
 
         if (normalized.error != null) return Result.failure(normalized.error);
-        return planContent(current, action, address, normalized.body, typeResolver, languages, version, namedColors);
+        return planContent(current, action, address, normalized.body, vocabulary);
     }
 
     private static Result checkAction(DynamicListExtInfo current, String action, String type, DcsAddress address)
@@ -159,9 +158,7 @@ public final class DcsDynamicListWriter
     }
 
     private static Result planContent(DynamicListExtInfo current, String action, DcsAddress address,
-        JsonObject normalized, DcsWriter.TypeResolver typeResolver,
-        DcsPresentationParser.LanguageContext languages, Version version,
-        StyleValueBuilder.NamedColorResolver namedColors)
+        JsonObject normalized, DcsWriter.Vocabulary vocabulary)
     {
         ScalarResult scalars = PARSE_SCRATCH.get().parseScalars(normalized);
         if (scalars.error != null)
@@ -171,7 +168,7 @@ public final class DcsDynamicListWriter
         JsonObject itemMembers = DcsDynamicListPayload.itemMembers(normalized);
         DcsWriter.DynamicItemsResult items = DcsWriter.planDynamicListItems(current.getFields(),
             current.getCalculatedFields(), current.getParameters(), action, itemMembers,
-            typeResolver, languages, version, namedColors);
+            vocabulary.typeResolver(), vocabulary.languages(), vocabulary.version(), vocabulary.namedColors());
         if (!items.isSuccess())
         {
             return Result.failureJson(items.errorJson());
@@ -181,7 +178,8 @@ public final class DcsDynamicListWriter
         // concrete-settings branch alone left this path validating against Version.LATEST.
         DcsSettingsWriter.SettingsResult settings = DcsSettingsWriter.planDynamicList(
             current.getListSettings(), action, TYPE_DYNAMIC_LIST, address,
-            DcsSettingsInput.dynamicListMembers(normalized), languages, version, namedColors);
+            DcsSettingsInput.dynamicListMembers(normalized), vocabulary.languages(), vocabulary.version(),
+            vocabulary.namedColors());
         if (!settings.isSuccess())
         {
             return Result.failure(settings.error());

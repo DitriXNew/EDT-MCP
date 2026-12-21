@@ -18,7 +18,6 @@ import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaCalculatedField;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaDataSetQuery;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaParameter;
 import com._1c.g5.v8.dt.dcs.model.schema.DataSetField;
-import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -31,8 +30,7 @@ final class DcsDynamicItems
     static DynamicItemsResult planDynamicListItems(List<DataSetField> fields,
         List<DataCompositionSchemaCalculatedField> calculatedFields,
         List<DataCompositionSchemaParameter> parameters, String action, JsonObject body,
-        TypeResolver typeResolver, DcsPresentationParser.LanguageContext languages, Version version,
-        StyleValueBuilder.NamedColorResolver namedColors)
+        Vocabulary vocabulary)
     {
         JsonObject normalized = body.deepCopy();
         String updateError = DcsDynamicItemKeys.dynamicUpdateKeysError(fields, calculatedFields, parameters, action,
@@ -45,7 +43,8 @@ final class DcsDynamicItems
         DataCompositionSchema scratch = dynamicSchema(fields, calculatedFields, parameters);
         JsonObject adapted = dynamicSchemaBody(normalized);
         Result applied = adapted.size() == 0 ? Result.ok(0, 0, 0, 0, 0, 0)
-            : apply(scratch, adapted, typeResolver, languages, version, namedColors);
+            : apply(scratch, adapted, vocabulary.typeResolver(), vocabulary.languages(), vocabulary.version(),
+                vocabulary.namedColors());
         if (applied.hasError())
         {
             return DynamicItemsResult.failure(applied.error);

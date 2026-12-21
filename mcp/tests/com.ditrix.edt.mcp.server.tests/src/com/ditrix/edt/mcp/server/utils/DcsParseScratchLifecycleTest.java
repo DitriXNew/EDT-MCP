@@ -23,7 +23,7 @@ public class DcsParseScratchLifecycleTest
         assertReleased(DcsSettingsScope.class);
         var address = DcsAddress.parse("Catalog.Items.Form.Main.Attribute.List");
         var dynamicList = DcsDynamicListWriter.plan(null, "upsert", "dynamicList", address.address(), new JsonObject(),
-            null, LANGUAGES, Version.LATEST);
+            LANGUAGES, Version.LATEST);
         assertTrue(dynamicList.error(), dynamicList.isSuccess());
         assertReleased(DcsDynamicListWriter.class);
         assertReleased(DcsSettingsScope.class);
@@ -58,7 +58,7 @@ public class DcsParseScratchLifecycleTest
         body.addProperty("customQuery", "invalid");
         var address = DcsAddress.parse("Catalog.Items.Form.Main.Attribute.List");
         var result = DcsDynamicListWriter.plan(null, "upsert", "dynamicList", address.address(), body,
-            null, LANGUAGES, Version.LATEST);
+            LANGUAGES, Version.LATEST);
         assertFalse(result.isSuccess());
         assertEquals("Member 'dynamic-list body.customQuery' must be true or false.", result.error());
         assertReleased(DcsDynamicListWriter.class);

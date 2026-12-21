@@ -139,7 +139,7 @@ public class DcsSettingsWriterTest
         dynamicBody.add("listSettings", settingsBody.deepCopy()); //$NON-NLS-1$
         DcsDynamicListWriter.Result dynamic = DcsDynamicListWriter.plan(null, "upsert", //$NON-NLS-1$
             "dynamicList", address("Catalog.Products.Form.ListForm.Attribute.List"), //$NON-NLS-1$ //$NON-NLS-2$
-            dynamicBody, null, LANGUAGES, Version.LATEST);
+            dynamicBody, LANGUAGES, Version.LATEST);
         assertTrue(dynamic.error(), dynamic.isSuccess());
 
         assertEquals("both owner adapters must produce the same typed settings tree", //$NON-NLS-1$
@@ -589,14 +589,14 @@ public class DcsSettingsWriterTest
         DynamicListExtInfo current = FormFactory.eINSTANCE.createDynamicListExtInfo();
         DcsDynamicListWriter.Result missing = DcsDynamicListWriter.plan(current, "update", //$NON-NLS-1$
             "dynamicList", address("Catalog.Products.Form.ListForm.Attribute.List"), //$NON-NLS-1$ //$NON-NLS-2$
-            json("{\"fields\":[{\"dataPath\":\"NewField\"}]}"), null, LANGUAGES, Version.LATEST); //$NON-NLS-1$
+            json("{\"fields\":[{\"dataPath\":\"NewField\"}]}"), LANGUAGES, Version.LATEST); //$NON-NLS-1$
         assertFalse(missing.isSuccess());
         assertTrue(missing.error().contains("NewField")); //$NON-NLS-1$
         assertTrue(missing.error().contains("action='upsert'")); //$NON-NLS-1$
 
         DcsDynamicListWriter.Result clear = DcsDynamicListWriter.plan(current, "update", //$NON-NLS-1$
             "dynamicList", address("Catalog.Products.Form.ListForm.Attribute.List"), //$NON-NLS-1$ //$NON-NLS-2$
-            json("{\"queryText\":\"\"}"), null, LANGUAGES, Version.LATEST); //$NON-NLS-1$
+            json("{\"queryText\":\"\"}"), LANGUAGES, Version.LATEST); //$NON-NLS-1$
         assertTrue(clear.error(), clear.isSuccess());
         assertEquals("", clear.plan().queryText()); //$NON-NLS-1$
     }
@@ -608,14 +608,14 @@ public class DcsSettingsWriterTest
         JsonObject query = json("{\"queryText\":\"SELECT Ref FROM Catalog.Products\"}"); //$NON-NLS-1$
 
         DcsDynamicListWriter.Result update = DcsDynamicListWriter.plan(null, "update", //$NON-NLS-1$
-            "dynamicList", attribute, query, null, LANGUAGES, Version.LATEST); //$NON-NLS-1$
+            "dynamicList", attribute, query, LANGUAGES, Version.LATEST); //$NON-NLS-1$
         assertFalse(update.isSuccess());
         assertTrue(update.error(), update.error().contains(attribute.rootFqn()));
         assertTrue(update.error(), update.error().contains("plain")); //$NON-NLS-1$
         assertTrue(update.error(), update.error().contains("action='upsert'")); //$NON-NLS-1$
 
         DcsDynamicListWriter.Result upsert = DcsDynamicListWriter.plan(null, "upsert", //$NON-NLS-1$
-            "dynamicList", attribute, query, null, LANGUAGES, Version.LATEST); //$NON-NLS-1$
+            "dynamicList", attribute, query, LANGUAGES, Version.LATEST); //$NON-NLS-1$
         assertTrue(upsert.error(), upsert.isSuccess());
         assertEquals("SELECT Ref FROM Catalog.Products", upsert.plan().queryText()); //$NON-NLS-1$
     }
@@ -653,7 +653,7 @@ public class DcsSettingsWriterTest
             DynamicListExtInfo extInfo = FormFactory.eINSTANCE.createDynamicListExtInfo();
             DcsDynamicListWriter.Result planned = DcsDynamicListWriter.plan(extInfo, "upsert", //$NON-NLS-1$
                 "dynamicList", address("Catalog.Products.Form.ListForm.Attribute.List"), //$NON-NLS-1$ //$NON-NLS-2$
-                body, null, LANGUAGES, Version.LATEST);
+                body, LANGUAGES, Version.LATEST);
             assertTrue(planned.error(), planned.isSuccess());
             assertNull(extInfo.getListSettings());
 
@@ -680,7 +680,7 @@ public class DcsSettingsWriterTest
         DynamicListExtInfo userFields = FormFactory.eINSTANCE.createDynamicListExtInfo();
         DcsDynamicListWriter.Result fieldPlan = DcsDynamicListWriter.plan(userFields, "upsert", //$NON-NLS-1$
             "dynamicList", address("Catalog.Products.Form.ListForm.Attribute.List"), //$NON-NLS-1$ //$NON-NLS-2$
-            bodies[0], null, LANGUAGES, Version.LATEST);
+            bodies[0], LANGUAGES, Version.LATEST);
         DcsDynamicListWriter.commitSettingsCarrier(userFields, fieldPlan.plan().settings(), null);
         assertEquals("FirstField", userFields.getListSettings().getUserFields().getItems().get(0) //$NON-NLS-1$
             .getDataPath());
@@ -688,7 +688,7 @@ public class DcsSettingsWriterTest
         DynamicListExtInfo selection = FormFactory.eINSTANCE.createDynamicListExtInfo();
         DcsDynamicListWriter.Result selectionPlan = DcsDynamicListWriter.plan(selection, "upsert", //$NON-NLS-1$
             "dynamicList", address("Catalog.Products.Form.ListForm.Attribute.List"), //$NON-NLS-1$ //$NON-NLS-2$
-            bodies[1], null, LANGUAGES, Version.LATEST);
+            bodies[1], LANGUAGES, Version.LATEST);
         DcsDynamicListWriter.commitSettingsCarrier(selection, selectionPlan.plan().settings(), null);
         DataCompositionSelectedField item = (DataCompositionSelectedField)selection.getListSettings()
             .getSelection().getItems().get(0);
@@ -813,12 +813,12 @@ public class DcsSettingsWriterTest
         DcsDynamicListWriter.Result settings = DcsDynamicListWriter.plan(current, "replace", //$NON-NLS-1$
             "selection", //$NON-NLS-1$
             address("Catalog.Products.Form.ListForm.Attribute.List#/listSettings/selection"), //$NON-NLS-1$
-            json("{\"items\":[]}"), null, LANGUAGES, Version.LATEST); //$NON-NLS-1$
+            json("{\"items\":[]}"), LANGUAGES, Version.LATEST); //$NON-NLS-1$
         assertTrue(settings.error(), settings.isSuccess());
 
         DcsDynamicListWriter.Result own = DcsDynamicListWriter.plan(current, "replace", //$NON-NLS-1$
             "dynamicList", address("Catalog.Products.Form.ListForm.Attribute.List"), //$NON-NLS-1$ //$NON-NLS-2$
-            json("{\"queryText\":\"SELECT 1\"}"), null, LANGUAGES, Version.LATEST); //$NON-NLS-1$
+            json("{\"queryText\":\"SELECT 1\"}"), LANGUAGES, Version.LATEST); //$NON-NLS-1$
         assertFalse(own.isSuccess());
         assertTrue(own.error(), own.error().contains("#/listSettings")); //$NON-NLS-1$
     }

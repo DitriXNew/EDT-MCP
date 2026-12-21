@@ -60,7 +60,7 @@ final class DcsParameterWriter
             holder = dataParameters ? DcsFactory.eINSTANCE.createDataCompositionDataParameterValues()
                 : DcsFactory.eINSTANCE.createDataCompositionOutputParameterValues();
         }
-        String error = applyParameterValuesPath(holder, path, body, action, languages, version,
+        String error = applyParameterValuesPath(holder, path, body, new DcsAuthoring(action, languages, version),
             dataParameters ? null : OutputParameterCatalogue.SETTINGS, where);
         if (error != null) return error;
         if (dataParameters)
@@ -82,12 +82,12 @@ final class DcsParameterWriter
     }
 
     static String applyParameterValuesPath(ParameterValues holder, List<String> path,
-        JsonObject body, String action, DcsPresentationParser.LanguageContext languages, Version version,
-        OutputParameterCatalogue catalogue, String where)
+        JsonObject body, DcsAuthoring authoring, OutputParameterCatalogue catalogue, String where)
     {
         if (path.isEmpty())
         {
-            return applyParameters(holder, body, action, languages, version, catalogue, where);
+            return applyParameters(holder, body, authoring.action(), authoring.languages(), authoring.version(),
+                catalogue, where);
         }
         if (path.size() == 2 && KEY_ITEMS.equals(path.get(0)))
         {
@@ -103,23 +103,24 @@ final class DcsParameterWriter
                     + item.eClass().getName() + ", not SettingsParameterValue. Choose an address from get."; //$NON-NLS-1$
             }
             String at = where + "/items/" + path.get(1); //$NON-NLS-1$
-            return applyParameterAt(holder, body, action, languages, version, catalogue, at, selected, item);
+            return applyParameterAt(holder, body, authoring, catalogue, at, selected, item);
         }
         return "Parameter-settings address at '" + where //$NON-NLS-1$
             + "' must end at the holder or items/<index>. Copy it from get."; //$NON-NLS-1$
     }
 
-    private static String applyParameterAt(ParameterValues holder, JsonObject body, String action,
-        DcsPresentationParser.LanguageContext languages, Version version, OutputParameterCatalogue catalogue,
-        String at, int selected, DataCompositionParameterValue item)
+    private static String applyParameterAt(ParameterValues holder, JsonObject body, DcsAuthoring authoring,
+        OutputParameterCatalogue catalogue, String at, int selected, DataCompositionParameterValue item)
     {
+        DcsPresentationParser.LanguageContext languages = authoring.languages();
+        Version version = authoring.version();
         boolean needsTypedDefinition = body.has(DcsWriter.KEY_PARAMETER) || body.has(DcsWriter.KEY_VALUE)
             || body.has(KEY_VALUES);
         AvailableParametersResult typed = needsTypedDefinition
             ? DcsParameterChecks.availableOutputParameters(catalogue, version, languages, at)
             : AvailableParametersResult.success(null);
         if (typed.error != null) return typed.error;
-        if (ACTION_REPLACE.equals(action))
+        if (ACTION_REPLACE.equals(authoring.action()))
         {
             // Rebuilt, not patched: value, use, viewMode and the user-setting scaffolding must
             // not survive a replace that never named them. There is only one shape here, so

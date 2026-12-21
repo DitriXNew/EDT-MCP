@@ -100,7 +100,8 @@ public final class DcsReadProjection
         }
         if (!requestedAddress.hasPointer())
         {
-            return DcsReadNode.renderRoot(kind, root, type, language, limit, offset, maxPageChars, canonicalRoot);
+            return DcsReadNode.renderRoot(kind, root, type, language,
+                new DcsReadNode.PageWindow(limit, offset, maxPageChars), canonicalRoot);
         }
 
         if (root == null)
