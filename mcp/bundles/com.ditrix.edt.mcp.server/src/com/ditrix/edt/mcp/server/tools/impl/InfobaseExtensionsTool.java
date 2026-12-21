@@ -47,6 +47,7 @@ public class InfobaseExtensionsTool implements IMcpTool
     private static final String PROTECTION_FROM_DANGEROUS_ACTIONS = "protectionFromDangerousActions"; //$NON-NLS-1$
     private static final String CONFIRM = "confirm"; //$NON-NLS-1$
     private static final String VERIFICATION = "verification"; //$NON-NLS-1$
+    private static final String CFE_PATH = "cfePath"; //$NON-NLS-1$
 
     /** Two application lookup windows precede the operation, whose job also reserves consent. */
     static final int MAX_TIMEOUT_SECONDS = MetadataCascadeBudget.MAX_EXTENSION_TIMEOUT_SECONDS;
@@ -94,7 +95,7 @@ public class InfobaseExtensionsTool implements IMcpTool
             .stringProperty(McpKeys.APPLICATION_ID, "Exact target ID from get_applications; never inferred.", true)
             .enumProperty(McpKeys.ACTION, "Default list.", "list", "install", "update", "uninstall")
             .stringProperty(EXTENSION_NAME, "Required for writes: exact programmatic extension name.")
-            .stringProperty("cfePath", "Required for install/update: absolute path on the EDT host.")
+            .stringProperty(CFE_PATH, "Required for install/update: absolute path on the EDT host.")
             .booleanProperty(SAFE_MODE, "Install defaults true; update preserves the installed value.")
             .booleanProperty(PROTECTION_FROM_DANGEROUS_ACTIONS, "Install defaults true; update preserves the installed value.")
             .stringProperty("expectedVersion", "Optional exact read-back version; update verification requires a value different from the installed version unless only a runtime flag changed and no new version is claimed.")
@@ -171,8 +172,8 @@ public class InfobaseExtensionsTool implements IMcpTool
             }
             String action = JsonUtils.extractStringArgument(params, McpKeys.ACTION);
             action = action == null ? "list" : action;
-            String file = JsonUtils.extractStringArgument(params, "cfePath");
-            String network = file == null ? null : WorkspacePaths.networkPathProblem(file, "cfePath");
+            String file = JsonUtils.extractStringArgument(params, CFE_PATH);
+            String network = file == null ? null : WorkspacePaths.networkPathProblem(file, CFE_PATH);
             if (network != null)
             {
                 return ToolResult.error(network).toJson();

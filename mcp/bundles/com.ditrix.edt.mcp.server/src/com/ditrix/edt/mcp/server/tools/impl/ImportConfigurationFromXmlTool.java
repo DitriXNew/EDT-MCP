@@ -875,10 +875,17 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             + (seconds == 1 ? " second ago)" : " seconds ago)"); //$NON-NLS-1$ //$NON-NLS-2$
         if (location != null || claim.location != null)
         {
-            String conflict = WorkspacePaths.sameProjectFolder(projectName, claim.projectName)
-                ? "The name '" + projectName + "' is reserved. " //$NON-NLS-1$ //$NON-NLS-2$
-                : (location != null ? "Your folder " + location //$NON-NLS-1$
-                    : "The workspace folder of project '" + projectName + "'") + " overlaps its folder. "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            String conflict;
+            if (WorkspacePaths.sameProjectFolder(projectName, claim.projectName))
+            {
+                conflict = "The name '" + projectName + "' is reserved. "; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            else
+            {
+                String overlapping = location != null ? "Your folder " + location //$NON-NLS-1$
+                    : "The workspace folder of project '" + projectName + "'"; //$NON-NLS-1$ //$NON-NLS-2$
+                conflict = overlapping + " overlaps its folder. "; //$NON-NLS-1$
+            }
             return running + ". " + conflict //$NON-NLS-1$
                 + "Wait for it to finish, then check list_projects before retrying."; //$NON-NLS-1$
         }

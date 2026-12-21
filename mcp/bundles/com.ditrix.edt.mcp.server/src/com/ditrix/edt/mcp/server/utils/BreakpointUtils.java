@@ -23,6 +23,7 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IMarker;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.debug.core.DebugPlugin;
 import org.eclipse.debug.core.IBreakpointManager;
@@ -179,7 +180,7 @@ public final class BreakpointUtils
     /** The boundary a module is read in: {@link ReadToolExecution#readModel(IProject, String, Supplier)}. */
     public interface ReadBoundary
     {
-        Integer read(IProject project, String taskName, Supplier<Integer> work);
+        Integer read(IProject project, String taskName, Supplier<Integer> work); // NOSONAR the work answers null for an unreadable module, and must fit readModel's Supplier<T>
     }
 
     /** Seam of {@link #editorBreakpointLine(IFile, int)}: the module is loaded and checked inside {@code boundary}. */
@@ -244,9 +245,9 @@ public final class BreakpointUtils
      * first, then EDT marker types, finally a generic Eclipse marker.
      *
      * @return the created breakpoint
-     * @throws Exception if every strategy fails
+     * @throws CoreException if every strategy fails
      */
-    public static IBreakpoint createLineBreakpoint(IFile file, int lineNumber) throws Exception
+    public static IBreakpoint createLineBreakpoint(IFile file, int lineNumber) throws CoreException
     {
         if (file == null)
         {
