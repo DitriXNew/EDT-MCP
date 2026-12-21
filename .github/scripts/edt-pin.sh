@@ -52,6 +52,7 @@ fi
 # ── PIN MAP (single source of truth) ──────────────────────────────────────────────────
 # channel -> the com._1c.g5.v8.dt.core build qualifier the CI base is validated against.
 case "$CHANNEL" in
+  2027.1) EDT_EXPECTED="29.0.0.v202612181030" ;; # 1C:EDT 2027.1.0 — Eclipse 4.38 / Java 25
   2026.2) EDT_EXPECTED="28.0.0.v202610261959" ;; # 1C:EDT 2026.2.2 (rebuild of 2026-10-26) — Eclipse 4.38 / Java 25
   2026.1) EDT_EXPECTED="27.0.2.v202607090722" ;; # 1C:EDT 2026.1.2 — Eclipse 4.30 / Java 17
   *)

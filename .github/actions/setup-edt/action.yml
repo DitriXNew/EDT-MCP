@@ -30,17 +30,17 @@ inputs:
   eclipse-archive:
     description: >
       Eclipse Platform linux-gtk-x86_64 archive URL. MUST match the Eclipse base the
-      EDT under test is built on (EDT 2026.2 ⇒ 4.38 / 2025-12; EDT 2026.1 ⇒ 4.30 / 2023-12).
+      EDT under test is built on (EDT 2027.1 and 2026.2 ⇒ 4.38 / 2025-12; EDT 2026.1 ⇒ 4.30 / 2023-12).
     required: false
     default: "https://archive.eclipse.org/eclipse/downloads/drops4/R-4.38-202512010920/eclipse-platform-4.38-linux-gtk-x86_64.tar.gz"
   edt-p2:
     description: "1C:EDT public p2 update-site"
     required: false
-    default: "https://edt.1c.ru/downloads/releases/ruby/2026.2/"
+    default: "https://edt.1c.ru/downloads/releases/ruby/2027.1/"
   java-runtime:
     description: >
       The JDK the EDT under test requires at RUNTIME (its p2 requiredJavaVersion):
-      EDT 2026.2 ⇒ 25, EDT 2026.1 ⇒ 17. The caller must have set that JDK up.
+      EDT 2027.1 and 2026.2 ⇒ 25, EDT 2026.1 ⇒ 17. The caller must have set that JDK up.
     required: false
     default: "25"
   eclipse-p2:

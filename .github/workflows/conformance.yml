@@ -1,7 +1,7 @@
 name: MCP Conformance (reusable)
 
 # REUSABLE protocol-conformance gate (on: workflow_call) — invoked by the thin caller
-# workflow conformance-2026.2.yml (parameterized by EDT version so it stays ready for a
+# workflow conformance-2027.1.yml (parameterized by EDT version so it stays ready for a
 # future matrix), which gives the gate its OWN status badge. Runs the official
 # modelcontextprotocol/conformance suite against a LIVE MCP server and compares against
 # the committed baseline of intentional gaps, so the gate catches protocol REGRESSIONS

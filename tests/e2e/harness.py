@@ -291,7 +291,7 @@ OPTIONAL_FIXTURE_PROJECTS = (EXT_OBJECTS_PROJECT, SUPPORTED_PROJECT)
 # SKIP (E2ESkip) unless this is set, so a normal `run_all.py` stays green without an
 # infobase. Set EDT_MCP_LIVE_INFOBASE=1 (attended) to actually run them.
 LIVE_INFOBASE = os.environ.get("EDT_MCP_LIVE_INFOBASE", "").strip() not in ("", "0", "false", "no")
-# Set by the E2E 2026.2 (LanguageTool) workflow: LanguageTool is installed, so its not-available sentinel is a
+# Set by the E2E 2027.1 (LanguageTool) workflow: LanguageTool is installed, so its not-available sentinel is a
 # failure there, not the no-LanguageTool branch of the translation tests.
 LANGUAGETOOL_EXPECTED = os.environ.get("EDT_MCP_LANGUAGETOOL_E2E", "").strip() not in ("", "0", "false", "no")
 # Launch configuration name the live suite drives (a runtime-client config that points
