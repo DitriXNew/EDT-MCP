@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
@@ -505,12 +506,21 @@ public class FormLayoutSnapshotService
 
     private Object getOriginalFormEntity(Object hippoSession, EObject element)
     {
-        // The containment walk also visits explicit absence values. These have no HippoLay form entity.
-        if (hippoSession == null || element instanceof UndefinedValue)
+        // The containment walk also visits absence values and layout helpers. These have no form entity.
+        if (hippoSession == null || element instanceof UndefinedValue || isLayoutHelper(element))
         {
             return null;
         }
         return invokeOneArg(hippoSession, "getOriginalFormEntity", element); //$NON-NLS-1$
+    }
+
+    /** A type of the layout model that is not one of its elements, such as a virtual grid cell. */
+    private static boolean isLayoutHelper(EObject element)
+    {
+        EClass type = element.eClass();
+        return type.getEPackage() != null
+            && type.getEPackage().getEClassifier("HippoLayElementBase") instanceof EClass base //$NON-NLS-1$
+            && !base.isSuperTypeOf(type);
     }
 
     private Object getProjectedModel(Object projection, Object domain)
