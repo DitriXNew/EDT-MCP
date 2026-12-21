@@ -228,7 +228,7 @@ not finished within `waitSeconds=20` (0..45) returns a jobId to poll with `get_j
 
 | Tool | Description |
 |------|-------------|
-| [`git`](tools/git.md) | Run required project `command` through the real Git CLI using parsed arguments, never a shell; only whitelisted subcommands run. Disabled by default in preferences, and write-capable commands change the repository; `enable_toolset` cannot enable it. *(not enabled by default)* |
+| [`git`](tools/git.md) | Run required project `command` through the real Git CLI using parsed arguments, never a shell; only whitelisted subcommands run. Disabled by default in preferences, and write-capable commands change the repository; `enable_toolset` cannot enable it. `clone`, `fetch`, `pull`, `push` and `merge` return a `jobId` when not finished within `waitSeconds`. *(not enabled by default)* |
 
 <!-- TOOLS-INDEX:END -->
 

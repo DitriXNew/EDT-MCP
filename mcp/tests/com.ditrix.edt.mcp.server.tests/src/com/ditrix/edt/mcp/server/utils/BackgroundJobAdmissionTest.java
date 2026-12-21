@@ -95,6 +95,35 @@ public class BackgroundJobAdmissionTest
     }
 
     @Test
+    public void aTargetWithProjectsHoldsEveryOneOfThemUntilTheJobEnds() throws Exception
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
+        {
+            var git = new BackgroundJobAdmission(jobs, "git", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+            var other = new BackgroundJobAdmission(jobs, "clean", "accepted"); //$NON-NLS-1$ //$NON-NLS-2$
+            CountDownLatch release = new CountDownLatch(1);
+            assertNull(git.activeJob("repo", List.of("A", "B"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            var admitted = git.start("repo", List.of("A", "B"), null, p -> { release.await(); return "done"; }); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            String id = admitted.job().getId();
+
+            assertTrue(admitted.admitted());
+            for (String project : List.of("A", "B")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                var refused = other.startProject(project, null, p -> { fail("ran beside git"); return null; }); //$NON-NLS-1$
+                assertFalse(refused.admitted());
+                assertEquals(id, refused.job().getId());
+            }
+            assertEquals(id, git.activeJob("repo", List.of()).getId()); //$NON-NLS-1$
+            assertEquals(id, git.activeJob("repo2", List.of("B")).getId()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertNull(git.activeJob("repo2", List.of("C"))); //$NON-NLS-1$ //$NON-NLS-2$
+
+            release.countDown();
+            jobs.await(id, 5000);
+            assertNull(git.activeJob("repo", List.of("A", "B"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
+
+    @Test
     public void simultaneousExportsConflictOnEitherResourceAndAllowUnrelatedWork() throws Exception
     {
         for (boolean sameProject : List.of(false, true))

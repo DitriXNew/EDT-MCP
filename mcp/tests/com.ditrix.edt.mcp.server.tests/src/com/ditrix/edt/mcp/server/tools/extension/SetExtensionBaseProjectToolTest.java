@@ -313,13 +313,14 @@ public class SetExtensionBaseProjectToolTest
         assertEquals(com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType.JSON, tool.getResponseType());
         assertTrue(tool.getDescription().endsWith("get_tool_guide('set_extension_base_project')."));
         JsonObject schema = json(tool.getInputSchema());
-        assertEquals(Set.of("projectName", "baseProjectName", "confirm"), schema.getAsJsonObject("properties").keySet());
+        assertEquals(Set.of("projectName", "baseProjectName", "confirm", "waitSeconds"), schema.getAsJsonObject("properties").keySet());
         List<String> required = new ArrayList<>();
         schema.getAsJsonArray("required").forEach(e -> required.add(e.getAsString()));
         assertEquals(List.of("projectName", "baseProjectName"), required);
         JsonObject out = json(tool.getOutputSchema()).getAsJsonObject("properties");
         for (String key : List.of("success", "action", "confirmationRequired", "project", "previousBase", "baseProject",
-            "manifestBase", "restart", "keepMappingByIds", "adopted", "applications", "warnings", "next", "message"))
+            "manifestBase", "restart", "keepMappingByIds", "adopted", "applications", "warnings", "next", "message",
+            "jobId", "status"))
         {
             assertTrue(key, out.has(key));
         }
@@ -1001,10 +1002,12 @@ public class SetExtensionBaseProjectToolTest
         boolean gateClosed;
         boolean gateOpenAtSetParent;
         boolean gateOpenAtCompensation;
+        Runnable onReserve = () -> { };
 
         @Override
         public UpdateGate reserveUpdates(Collection<String> projects, String holder)
         {
+            onReserve.run();
             gateProjects = projects;
             gateHolder = holder;
             log.add("reserve");
@@ -2763,5 +2766,202 @@ public class SetExtensionBaseProjectToolTest
         await(f.jobEnded);
         assertTrue(f.gateClosed);
         assertEquals(NEW, f.runtime);
+    }
+
+    // ---- the job of a confirmed change (#1080) ----
+
+    private static String job(BackgroundJobs jobs, Fake f, int waitSeconds)
+    {
+        return BaseProjectJobs.run(new Request(EXT, NEW, true, BUDGET_MS), f, jobs, waitSeconds);
+    }
+
+    /** A fake whose manager call holds the job until the test lets it return. */
+    private static class HeldFake extends RacyFake
+    {
+        final java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch finish = new java.util.concurrent.CountDownLatch(1);
+
+        @Override
+        void managerReturns(String base)
+        {
+            entered.countDown();
+            await(finish);
+        }
+    }
+
+    @Test
+    public void aChangeThatEndsInTimeAnswersExactlyAsTheChangeDoes()
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(8, 1))
+        {
+            RacyFake f = new RacyFake();
+            JsonObject answer = json(job(jobs, f, 45));
+            JsonObject inline = json(call(new RacyFake(), true));
+
+            assertEquals(inline.keySet(), answer.keySet());
+            assertEquals("changed", answer.get("action").getAsString());
+            assertEquals("completed", answer.get("restart").getAsString());
+            assertTrue("the reservation is given back", f.gateClosed);
+        }
+    }
+
+    @Test
+    public void aLongChangeAnswersItsJobIdRefusesASecondCallAndTheJobDeliversTheAnswer()
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(8, 2))
+        {
+            HeldFake f = new HeldFake();
+            JsonObject running = json(job(jobs, f, 0));
+
+            assertTrue(running.toString(), running.get("success").getAsBoolean());
+            assertEquals("running", running.get("status").getAsString());
+            assertFalse("nothing is reported changed yet: " + running, running.has("action"));
+            assertTrue(running.toString(), running.get("message").getAsString().contains("get_job_status"));
+            String id = running.get("jobId").getAsString();
+            await(f.entered);
+
+            Fake second = new Fake();
+            String refused = job(jobs, second, 0);
+            assertRefused(refused, second.setParentCalls, id, EXT);
+            assertEquals("a held extension is not even read", List.of(), second.log);
+            assertFalse("the projects stay reserved while the job runs", f.gateClosed);
+
+            f.finish.countDown();
+            BackgroundJobs.JobSnapshot done = jobs.await(id, JOB_WAIT_MS);
+            assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
+            assertEquals("changed", json((String)done.getResult()).get("action").getAsString());
+            assertTrue(f.gateClosed);
+            assertNull(com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.activeProjectJob(jobs, EXT));
+        }
+    }
+
+    @Test
+    public void aCancelBeforeEdtIsAskedChangesNothing()
+    {
+        java.util.concurrent.CountDownLatch reserving = new java.util.concurrent.CountDownLatch(1);
+        RacyFake f = new RacyFake();
+        f.onReserve = () -> {
+            reserving.countDown();
+            try
+            {
+                new java.util.concurrent.CountDownLatch(1).await();
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt(); // the cancel
+            }
+        };
+        try (BackgroundJobs jobs = new BackgroundJobs(8, 1))
+        {
+            String id = json(job(jobs, f, 0)).get("jobId").getAsString();
+            await(reserving);
+
+            assertEquals(BackgroundJobs.CancellationOutcome.CANCELLED, jobs.cancel(id).getOutcome());
+
+            assertEquals(BackgroundJobs.Status.CANCELLED, jobs.await(id, JOB_WAIT_MS).getStatus());
+            assertEquals(0, f.setParentCalls);
+            assertEquals(OLD, f.runtime);
+            assertTrue("the reservation is given back", f.gateClosed);
+            assertEquals(0, BaseProjectChange.inFlightCount());
+        }
+    }
+
+    @Test
+    public void aCancelAfterEdtWasAskedIsRefusedAndTheChangeIsReported()
+    {
+        HeldFake f = new HeldFake();
+        try (BackgroundJobs jobs = new BackgroundJobs(8, 1))
+        {
+            String id = json(job(jobs, f, 0)).get("jobId").getAsString();
+            await(f.entered);
+
+            assertEquals(BackgroundJobs.CancellationOutcome.ALREADY_COMMITTED, jobs.cancel(id).getOutcome());
+
+            f.finish.countDown();
+            BackgroundJobs.JobSnapshot done = jobs.await(id, JOB_WAIT_MS);
+            assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
+            assertEquals(NEW, f.runtime);
+        }
+    }
+
+    @Test
+    public void theAnswerAndTheJobAgreeOnWhetherTheChangeWasCommitted()
+    {
+        RacyFake committed = new RacyFake();
+        committed.restartFailed = true;
+        assertJobMarker(committed, "mutationCommitted");
+
+        RacyFake unknown = new RacyFake();
+        unknown.first = JobOutcome.running(BoundedJob.Outcome.TIMED_OUT);
+        assertJobMarker(unknown, "mutationOutcomeUnknown");
+
+        RacyFake unchanged = new RacyFake();
+        unchanged.first = JobOutcome.notEntered(BoundedJob.Outcome.NOT_RUN, null);
+        assertJobMarker(unchanged, null);
+
+        // An Error after EDT was asked is not a plain failure either.
+        RacyFake raised = new RacyFake()
+        {
+            @Override
+            void managerReturns(String base)
+            {
+                throw LINKAGE;
+            }
+        };
+        assertJobMarker(raised, "mutationOutcomeUnknown");
+    }
+
+    private static void assertJobMarker(RacyFake f, String marker)
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(8, 1))
+        {
+            String[] id = new String[1];
+            f.onReserve = () -> id[0] = jobs.running().get(0).getId();
+            JsonObject answer = json(job(jobs, f, 45));
+
+            assertFalse(answer.toString(), answer.get("success").getAsBoolean());
+            for (String key : List.of("mutationCommitted", "mutationOutcomeUnknown"))
+            {
+                assertEquals(key + " in " + answer, key.equals(marker), answer.has(key));
+            }
+            BackgroundJobs.JobSnapshot job = jobs.get(id[0]);
+            assertEquals(BackgroundJobs.Status.FAILED, job.getStatus());
+            assertEquals(marker, job.getErrorMarker());
+            assertEquals(answer, json(job.getErrorMessage()));
+        }
+    }
+
+    @Test
+    public void aRefusalAnUnchangedBaseAndAPreviewStartNoJob()
+    {
+        BackgroundJobs closed = new BackgroundJobs(8, 1);
+        closed.close(); // it refuses every job, so an answer proves none was asked for
+        Fake refused = new Fake();
+        refused.baseRefusal = "Base project 'NewBase' not found";
+        assertRefused(job(closed, refused, 45), refused.setParentCalls, "NewBase");
+
+        Fake same = new Fake();
+        same.runtime = NEW;
+        same.declared = NEW;
+        assertEquals("unchanged", json(job(closed, same, 45)).get("action").getAsString());
+
+        String preview = BaseProjectJobs.run(new Request(EXT, NEW, false, BUDGET_MS), new Fake(), closed, 45);
+        assertEquals("preview", json(preview).get("action").getAsString());
+
+        Fake f = new Fake();
+        JsonObject notStarted = json(job(closed, f, 45));
+        assertTrue(notStarted.toString(), notStarted.get("error").getAsString().contains("Nothing ran"));
+        assertEquals(0, f.setParentCalls);
+    }
+
+    @Test
+    public void anInvalidWaitIsRefusedBeforeAnythingIsRead()
+    {
+        java.util.Map<String, String> params = new java.util.HashMap<>();
+        params.put("projectName", EXT);
+        params.put("baseProjectName", NEW);
+        params.put("waitSeconds", "46");
+        String result = new SetExtensionBaseProjectTool().execute(params);
+        assertTrue(result, result.contains("waitSeconds") && result.contains("0 to 45"));
     }
 }

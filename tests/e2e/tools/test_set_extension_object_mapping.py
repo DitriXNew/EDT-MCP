@@ -12,7 +12,7 @@ from harness import (
     PROJECT, PROJECT_REL, TESTS_PROJECT, TESTS_PROJECT_REL, SUPPORTED_PROJECT, SUPPORTED_REL,
     EXT_OBJECTS_PROJECT, INVALID_ARGUMENTS, REPO_ROOT, call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_no_diff, assert_no_diff_rel,
-    read_fixture_file, restore_extension_fixture, e2e_test, rooted,
+    follow_pending, read_fixture_file, restore_extension_fixture, e2e_test, rooted,
 )
 
 TOOL = "set_extension_object_mapping"
@@ -184,8 +184,10 @@ def test_mapping_disable_xml_round_trip_and_relink_to_another_base():
         assert extension_language.attrib["extendedConfigurationObject"] == base_language.attrib["uuid"]
         restore_extension_fixture("S1 completed before the S2 move")
         _fixture_clean("S1 restored")
-        moved = _json_call("set_extension_base_project", {"projectName": project,
-                                                          "baseProjectName": SUPPORTED_PROJECT, "confirm": True})
+        answer = follow_pending(call("set_extension_base_project", {
+            "projectName": project, "baseProjectName": SUPPORTED_PROJECT, "confirm": True}), "S2 base change")
+        assert_ok(answer, "S2 base change")
+        moved = answer.structured
         assert moved["restart"] == "completed", moved
         transferred = _preview(project, "relink")
         rows = _rows(transferred)

@@ -33,6 +33,7 @@ final class GitProcessTree
     {
         private final List<ProcessHandle> handles = new ArrayList<>();
         private boolean killRequested;
+        private boolean hasStarted;
 
         /** Records the started process; kills it at once when a kill was already requested. */
         void started(Process process)
@@ -40,6 +41,7 @@ final class GitProcessTree
             boolean kill;
             synchronized (this)
             {
+                hasStarted = true;
                 try
                 {
                     handles.add(process.toHandle());
@@ -54,6 +56,12 @@ final class GitProcessTree
             {
                 destroyProcessQuietly(process);
             }
+        }
+
+        /** @return whether the process was started at all */
+        synchronized boolean hasStarted()
+        {
+            return hasStarted;
         }
 
         /** Records children seen while git ran. */

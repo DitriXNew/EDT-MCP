@@ -10,11 +10,11 @@ import static com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.N
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.extension.BaseProjectChecks.Checked;
-import com.ditrix.edt.mcp.server.tools.extension.BaseProjectChecks.State;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 
 /**
@@ -24,8 +24,8 @@ import com.ditrix.edt.mcp.server.utils.PlatformFailures;
  *
  * <p>Two phases: a bare call previews (nothing changes), {@code confirm=true} applies. The change is reversible
  * by the same call with the old base, and EDT rewrites no extension file, so there is no destructive consent
- * gate. The core ({@link #run}) works against the {@link Platform} seam so every refusal and outcome is unit
- * tested without EDT.
+ * gate. A confirmed call runs as a background job ({@link BaseProjectJobs}). The core ({@link #run}) works
+ * against the {@link Platform} seam so every refusal and outcome is unit tested without EDT.
  *
  * <p><b>The change and a publication never overlap.</b> A confirmed call reserves the extension, its old base
  * and its new base ({@link UpdateGate}) atomically with the check that nothing publishes for them, and while
@@ -93,12 +93,18 @@ public final class BaseProjectChange
     {
     }
 
-    public static String run(String extension, String base, boolean confirm)
+    static String run(Request request, Platform platform)
     {
-        return run(new Request(extension, base, confirm, RESTART_BUDGET_MS), new EdtPlatform());
+        return run(request, platform, () -> true);
     }
 
-    static String run(Request request, Platform platform)
+    /**
+     * One whole call.
+     *
+     * @param commit asked right before EDT is asked for the change; {@code false} changes nothing
+     * @return the answer, or {@code null} when {@code commit} declined
+     */
+    static String run(Request request, Platform platform, BooleanSupplier commit)
     {
         boolean entered = false;
         try
@@ -118,26 +124,12 @@ public final class BaseProjectChange
                 entered = true;
             }
             Checked checked = check(request, platform);
-            if (checked.refusal() != null)
-            {
-                return checked.refusal();
-            }
-            State state = checked.state();
-            if (state.unchanged())
-            {
-                return unchangedAnswer(request, state, platform);
-            }
-            if (!request.confirm())
-            {
-                return previewAnswer(request, state, platform);
-            }
-            return apply(request, state, platform);
+            String answer = answerWithoutChange(request, platform, checked);
+            return answer != null ? answer : apply(request, checked.state(), platform, commit);
         }
         catch (RuntimeException e)
         {
-            Log.error("Error in " + NAME, e); //$NON-NLS-1$
-            return ToolResult.error("Could not change the base project of '" + request.projectName() + "': " //$NON-NLS-1$ //$NON-NLS-2$
-                + PlatformFailures.describe(e)).toJson();
+            return failed(request, e);
         }
         finally
         {
@@ -146,6 +138,43 @@ public final class BaseProjectChange
                 IN_FLIGHT.remove(request.projectName());
             }
         }
+    }
+
+    /**
+     * What a call answers when it has nothing to change - a refusal, "unchanged" or the preview - or {@code null}
+     * when the change is to be applied. Changes nothing.
+     */
+    static String answerWithoutChange(Request request, Platform platform)
+    {
+        try
+        {
+            String services = platform.projects().servicesRefusal();
+            return services != null ? refuse(services) : answerWithoutChange(request, platform, check(request, platform));
+        }
+        catch (RuntimeException e)
+        {
+            return failed(request, e);
+        }
+    }
+
+    private static String answerWithoutChange(Request request, Platform platform, Checked checked)
+    {
+        if (checked.refusal() != null)
+        {
+            return checked.refusal();
+        }
+        if (checked.state().unchanged())
+        {
+            return unchangedAnswer(request, checked.state(), platform);
+        }
+        return request.confirm() ? null : previewAnswer(request, checked.state(), platform);
+    }
+
+    private static String failed(Request request, RuntimeException e)
+    {
+        Log.error("Error in " + NAME, e); //$NON-NLS-1$
+        return ToolResult.error("Could not change the base project of '" + request.projectName() + "': " //$NON-NLS-1$ //$NON-NLS-2$
+            + PlatformFailures.describe(e)).toJson();
     }
 
     /** How many extensions have a confirmed call in flight; for tests of the registry's bound. */

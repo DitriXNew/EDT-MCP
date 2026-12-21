@@ -8,12 +8,17 @@ package com.ditrix.edt.mcp.server.tools.git;
 
 import java.io.File;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import org.eclipse.jgit.lib.Repository;
 
 import com.ditrix.edt.mcp.server.utils.git.GitFailureLog;
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
@@ -73,7 +78,7 @@ final class GitRepositoryCommand
     private static final Set<String> READ_ONLY_SUBCOMMANDS = Set.of(
         "status", "diff", "log", "show", "blame", "ls-files", "rev-parse", "describe"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$
 
-    static String execute(String projectName, List<String> argv)
+    static String execute(String projectName, List<String> argv, int waitSeconds)
     {
         GitRepositoryResolver.Resolution resolution = null;
         try
@@ -92,6 +97,12 @@ final class GitRepositoryCommand
             {
                 return refusal;
             }
+            GitRepositoryJobs jobs = new GitRepositoryJobs();
+            refusal = jobs.activeJobRefusal(argv, workTree, projectName);
+            if (refusal != null)
+            {
+                return refusal;
+            }
             // Consent LAST, after every read-only check has passed: a stale project name or a command
             // this tool would refuse anyway must fail on its own error, not sit in front of a human
             // (or burn the consent timeout) for a call that could never run.
@@ -99,6 +110,16 @@ final class GitRepositoryCommand
             if (consentError != null)
             {
                 return consentError;
+            }
+            if (GitRepositoryJobs.runsAsJob(argv))
+            {
+                return jobs.start(argv, workTree, projectName, waitSeconds, () -> recheck(projectName, argv, workTree));
+            }
+            // A job may have started while a human was deciding.
+            refusal = jobs.activeJobRefusal(argv, workTree, projectName);
+            if (refusal != null)
+            {
+                return refusal;
             }
             // The refresh budget starts HERE, not before the consent prompt: an operator taking a
             // minute to approve must not eat the wait the workspace refresh needs afterwards.
@@ -114,7 +135,7 @@ final class GitRepositoryCommand
             return runGitWith(argv, workTree, change -> {
                 if (worktreeChanging)
                 {
-                    GitRefresh.refreshWorkTree(workTree, startedAt, change);
+                    GitRefresh.refreshWorkTree(workTree, GitRefresh.callWait(startedAt), change);
                 }
             });
         }
@@ -136,6 +157,34 @@ final class GitRepositoryCommand
                     Log.error("git: closing repository failed", e); //$NON-NLS-1$
                 }
             }
+        }
+    }
+
+    /**
+     * The read-only refusals once more, right before a job starts git: the job may have waited, and the consent was
+     * given for this work tree.
+     */
+    private static String recheck(String projectName, List<String> argv, File workTree)
+    {
+        GitRepositoryResolver.Resolution resolution = GitRepositoryResolver.resolve(projectName);
+        if (!resolution.ok())
+        {
+            return resolution.errorJson();
+        }
+        try
+        {
+            Repository repo = resolution.repository();
+            if (!workTree.equals(repo.getWorkTree()))
+            {
+                return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START,
+                    "git " + argv.get(1), "project '" + projectName + "' belongs to another repository now") + " " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                    + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson();
+            }
+            return preflightRefusal(repo, argv, workTree);
+        }
+        finally
+        {
+            resolution.closeIfOwned();
         }
     }
 
@@ -240,11 +289,29 @@ final class GitRepositoryCommand
      * refresh leaves it held until the expiry. Every other command's step gets {@code null}.
      */
     static String runGitWith(List<String> argv, File workTree,
-        java.util.function.Consumer<GitCheckoutSupport.BranchChange> afterProcess)
+        Consumer<GitCheckoutSupport.BranchChange> afterProcess)
+    {
+        return runGitWith(argv, workTree, () -> true, () -> GitProcess.runGitProcess(argv, workTree), afterProcess);
+    }
+
+    /**
+     * {@link #runGitWith(List, File, Consumer)} with the process and the admission of a job.
+     *
+     * @param admitted asked right before the process, inside the lock when the command takes it; {@code false} runs
+     *            nothing
+     * @param process runs the process and returns its result JSON
+     * @return the result JSON, or {@code null} when the command was not admitted
+     */
+    static String runGitWith(List<String> argv, File workTree, BooleanSupplier admitted, Supplier<String> process,
+        Consumer<GitCheckoutSupport.BranchChange> afterProcess)
     {
         if (!GitRefresh.changesBranch(argv))
         {
-            String output = GitProcess.runGitProcess(argv, workTree);
+            if (!admitted.getAsBoolean())
+            {
+                return null;
+            }
+            String output = process.get();
             afterProcess.accept(null);
             return output;
         }
@@ -257,10 +324,14 @@ final class GitRepositoryCommand
         }
         try
         {
+            if (!admitted.getAsBoolean())
+            {
+                return null;
+            }
             if (!GitRefresh.switchesWorkTree(argv))
             {
                 // Moves a ref without rewriting the work tree (git branch -f / -m): nothing for EDT to reload.
-                String output = GitProcess.runGitProcess(argv, workTree);
+                String output = process.get();
                 afterProcess.accept(null);
                 return output;
             }
@@ -269,7 +340,7 @@ final class GitRepositoryCommand
             GitCheckoutSupport.BranchChange change =
                 GitCheckoutSupport.BranchChange.begin(WorkTreeProjects.checkedOutWith(workTree));
             return change.run(() -> {
-                String output = GitProcess.runGitProcess(argv, workTree);
+                String output = process.get();
                 afterProcess.accept(change);
                 change.concludeWithoutRefresh();
                 return output;

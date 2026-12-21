@@ -76,7 +76,7 @@ public final class InfobaseOperationJobs
      */
     public static String busyRefusal(BackgroundJobAdmission admission, Object target, Call call)
     {
-        JobSnapshot active = admission.active(target);
+        JobSnapshot active = admission.activeJob(target, java.util.List.of());
         return active == null ? null : busy(call, active);
     }
 

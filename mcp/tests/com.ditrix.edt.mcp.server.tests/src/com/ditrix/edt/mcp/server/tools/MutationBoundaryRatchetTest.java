@@ -184,6 +184,10 @@ public class MutationBoundaryRatchetTest
             "Revalidation owner: entered without build/validation settlement; deadline or observation failure.")), //$NON-NLS-1$
         Map.entry("tools/extension/BaseProjectWrite.java", new MarkerOwner(1, //$NON-NLS-1$
             "Parent change/restart evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/extension/BaseProjectJobs.java", new MarkerOwner(2, //$NON-NLS-1$
+            "Base change job (#1080): a lost job record and an Error after EDT was asked for the change.")), //$NON-NLS-1$
+        Map.entry("tools/git/GitRepositoryJobs.java", new MarkerOwner(2, //$NON-NLS-1$
+            "git job (#1080): a lost job record and a push, pull or merge killed after it started.")), //$NON-NLS-1$
         Map.entry("tools/impl/SetExtensionObjectMappingTool.java", new MarkerOwner(2, //$NON-NLS-1$
             "Mapping transaction evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/SetInfobaseCredentialsTool.java", new MarkerOwner(1, //$NON-NLS-1$

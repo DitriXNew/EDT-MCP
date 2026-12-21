@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -71,13 +73,36 @@ public final class BackgroundJobAdmission
         return startResources(List.of(new ToolTarget(owningTool, target)), null, work);
     }
 
-    /** The active job that holds {@code target} in this tool's own {@link #start}, or {@code null}: a read-only look. */
-    public JobSnapshot active(Object target)
+    /**
+     * One job over a tool-local target and every project its work rewrites, e.g. a repository and its projects.
+     *
+     * @param target the tool-local target
+     * @param projectNames the projects held too, against every tool; may be empty
+     * @param cancellation the owner's committed-work cancellation capability, or {@code null} for none
+     * @param work the work
+     * @return the submission
+     */
+    public Submission start(Object target, Collection<String> projectNames,
+        BackgroundJobs.CancellationCapability cancellation, JobWork work)
+    {
+        return startResources(targets(target, projectNames), cancellation, work);
+    }
+
+    /** The active job that would refuse a job over the same target and projects, or {@code null}; a read-only look. */
+    public JobSnapshot activeJob(Object target, Collection<String> projectNames)
     {
         synchronized (running)
         {
-            return conflicting(jobs, running, List.of(new ToolTarget(owningTool, target)));
+            return conflicting(jobs, running, targets(target, projectNames));
         }
+    }
+
+    private List<Object> targets(Object target, Collection<String> projectNames)
+    {
+        List<Object> targets = new ArrayList<>();
+        targets.add(new ToolTarget(owningTool, target));
+        projectNames.forEach(name -> targets.add(new ProjectTarget(name)));
+        return targets;
     }
 
     /** Project exclusion is shared across tools; destination exclusion is independent of project. */

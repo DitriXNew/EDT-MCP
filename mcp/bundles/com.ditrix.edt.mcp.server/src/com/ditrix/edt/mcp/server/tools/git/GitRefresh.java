@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
@@ -134,10 +135,11 @@ final class GitRefresh
      * refreshed projects until it ends ({@link #awaitRefresh}), and a detach for them refuses meanwhile.
      *
      * @param workTree the repository work tree whose projects must be refreshed
-     * @param startedAt the call's start timestamp, so the wait shares the command's own budget
+     * @param waitMillis how long each refresh may be waited for, asked right before the wait: what is left of the
+     *            call ({@link #callWait}) or of the job's own refresh wait
      * @param change the branch change of this server the command made ({@link GitRefresh#changesBranch}), or {@code null}
      */
-    static void refreshWorkTree(File workTree, long startedAt, GitCheckoutSupport.BranchChange change)
+    static void refreshWorkTree(File workTree, LongSupplier waitMillis, GitCheckoutSupport.BranchChange change)
     {
         try
         {
@@ -145,14 +147,14 @@ final class GitRefresh
             {
                 // A branch change of this server (#922): the shared refresh refreshes the projects checked out with
                 // the work tree and concludes the reload registration made before the command ran.
-                change.refresh(Math.min(REFRESH_WAIT_SECONDS * 1000L, remainingBudgetMillis(startedAt)));
+                change.refresh(waitMillis.getAsLong());
                 // The projects of nested repositories are refreshed as before, outside the registration: their
                 // files belong to another repository, and a failed refresh of one must not pin the switch's own.
-                refreshProjects(outsideTheChange(WorkTreeProjects.inside(workTree), change.projects()), startedAt,
+                refreshProjects(outsideTheChange(WorkTreeProjects.inside(workTree), change.projects()), waitMillis,
                     true);
                 return;
             }
-            refreshProjects(WorkTreeProjects.inside(workTree), startedAt, false);
+            refreshProjects(WorkTreeProjects.inside(workTree), waitMillis, false);
         }
         catch (RuntimeException e) // NOSONAR the git command already succeeded; a refresh never fails it
         {
@@ -163,10 +165,14 @@ final class GitRefresh
         }
     }
 
-    /** What is left of the call's {@link GitProcess#TIMEOUT_SECONDS} budget, started at {@code startedAt}. */
-    private static long remainingBudgetMillis(long startedAt)
+    /**
+     * The refresh wait of a command that holds its call open: at most {@link #REFRESH_WAIT_SECONDS}, and no more than
+     * what is left of the call's {@link GitProcess#TIMEOUT_SECONDS} budget, started at {@code startedAt}.
+     */
+    static LongSupplier callWait(long startedAt)
     {
-        return GitProcess.TIMEOUT_SECONDS * 1000L - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+        return () -> Math.min(REFRESH_WAIT_SECONDS * 1000L,
+            GitProcess.TIMEOUT_SECONDS * 1000L - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt));
     }
 
     /**
@@ -191,7 +197,7 @@ final class GitRefresh
         return rest;
     }
 
-    private static void refreshProjects(List<IProject> projects, long startedAt, boolean branchChanging)
+    private static void refreshProjects(List<IProject> projects, LongSupplier waitMillis, boolean branchChanging)
     {
         if (projects.isEmpty())
         {
@@ -217,12 +223,9 @@ final class GitRefresh
         McpJobs.schedule(refresh);
         try
         {
-            // Bounded by what is LEFT of the call's own budget, so a slow refresh cannot push the
-            // response past the timeout the git process already respects. The Job keeps running
-            // after the wait expires, so the workspace still catches up - the caller simply is not
-            // made to wait for it.
-            long waitMillis = Math.min(REFRESH_WAIT_SECONDS * 1000L, remainingBudgetMillis(startedAt));
-            awaitRefresh(refresh, waitMillis, branchChanging, WorkTreeProjects.names(projects));
+            // The Job keeps running after the wait expires, so the workspace still catches up - the caller
+            // simply is not made to wait for it.
+            awaitRefresh(refresh, waitMillis.getAsLong(), branchChanging, WorkTreeProjects.names(projects));
         }
         catch (InterruptedException e)
         {

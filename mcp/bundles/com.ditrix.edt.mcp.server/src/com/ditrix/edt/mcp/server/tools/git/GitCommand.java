@@ -66,7 +66,7 @@ public final class GitCommand
     /** The result key naming the directory a clone went into. */
     public static final String KEY_DIRECTORY = "directory"; //$NON-NLS-1$
 
-    /** The result key of the background job a clone runs in. */
+    /** The result key of the background job a command runs in. */
     public static final String KEY_JOB_ID = GitJobAnswer.KEY_JOB_ID;
 
     /** The result key of that job's state: {@code running}, {@code done}, {@code failed}, {@code cancelled}. */
@@ -109,15 +109,22 @@ public final class GitCommand
         return !CLONE.equals(argv.get(1));
     }
 
-    public String execute(String projectName)
+    /**
+     * Runs the command.
+     *
+     * @param projectName the addressed project, or {@code null} for {@code clone}
+     * @param waitSeconds the per-call wait of a command that runs as a job (a clone, {@link GitRepositoryJobs})
+     * @return the result JSON
+     */
+    public String execute(String projectName, int waitSeconds)
     {
         // The one argument holds several operands: each parsed operand is a caller value, kept whole.
         LocationScrubber.keepAsCaller(argv.subList(1, argv.size()));
         return switch (argv.get(1))
         {
-            case CLONE -> LocationScrubber.scrubAnswer(new GitClone().executeClone(projectName, argv));
+            case CLONE -> LocationScrubber.scrubAnswer(new GitClone().executeClone(projectName, argv, waitSeconds));
             case INIT -> GitInit.executeInit(projectName, argv);
-            default -> GitRepositoryCommand.execute(projectName, argv);
+            default -> GitRepositoryCommand.execute(projectName, argv, waitSeconds);
         };
     }
 

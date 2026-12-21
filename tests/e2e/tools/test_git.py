@@ -37,6 +37,7 @@ operator has enabled the tool), where they run READ-ONLY commands only.
 """
 
 import os
+import socket
 
 from harness import (
     call,
@@ -45,6 +46,7 @@ from harness import (
     assert_error_quality,
     assert_no_diff,
     e2e_test,
+    follow_pending,
     E2ESkip,
     _post,
     PROJECT,
@@ -240,3 +242,36 @@ def test_status_runs_and_reports_the_real_exit_code():
         raise AssertionError("the result must carry git's own output, got keys %r" % sorted(data))
 
     assert_no_diff("'status' must not touch the project on disk")
+
+
+@e2e_test(tool="git", kind="read")
+def test_an_unfinished_fetch_returns_a_job_that_delivers_the_ordinary_answer():
+    """waitSeconds 0 answers the jobId of a fetch; get_job_status then gives what the call would have given.
+
+    The remote is a closed port on this machine, so git fails without changing a ref or a file.
+    """
+    _requires_enabled_git()
+
+    err = assert_error(call("git", {"projectName": PROJECT, "command": "fetch", "waitSeconds": 46}),
+                       "waitSeconds out of range")
+    assert_error_quality(err, names=["waitSeconds", "46"], suggests=["0 to 45"], ctx="the accepted range")
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    command = "fetch git://127.0.0.1:%d/absent.git" % port
+    first = call("git", {"projectName": PROJECT, "command": command, "waitSeconds": 0})
+    assert_ok(first, "a fetch with waitSeconds 0")
+    running = first.structured or {}
+    if running.get("status") != "running" or not running.get("jobId") or "exitCode" in running:
+        raise AssertionError("expected a running job and no outcome yet, got %r" % running)
+
+    final = follow_pending(first, "the job of the fetch")
+    assert_error(final, "a fetch from a closed port")
+    data = final.structured or {}
+    if not data.get("exitCode") or data.get("command") != "git " + command:
+        raise AssertionError("the job must deliver git's own exit code and command, got %r" % data)
+    if "jobId" in data or "status" in data:
+        raise AssertionError("the final answer is the ordinary one, got %r" % data)
+
+    assert_no_diff("a failed fetch must not touch the project on disk")

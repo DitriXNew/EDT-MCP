@@ -43,6 +43,7 @@ from harness import (
     assert_ok,
     call,
     e2e_test,
+    follow_pending,
     restore_extension_fixture,
     settle_or_fail,
     status_porcelain_rel,
@@ -81,6 +82,14 @@ def _args(base, confirm=None, project=TESTS_PROJECT):
     if confirm is not None:
         args["confirm"] = confirm
     return args
+
+
+def _apply(base, ctx, wait_seconds=None):
+    """A confirmed change, followed to its end when the restart outlives the call."""
+    args = _args(base, True)
+    if wait_seconds is not None:
+        args["waitSeconds"] = wait_seconds
+    return follow_pending(call(TOOL, args), ctx)
 
 
 def _answer(result, ctx):
@@ -221,7 +230,7 @@ def test_change_the_base_and_back_proved_by_disk_and_other_tools():
     moved = False
     try:
         moved = True
-        changed = _answer(call(TOOL, _args(SUPPORTED_PROJECT, True)), "move to " + SUPPORTED_PROJECT)
+        changed = _answer(_apply(SUPPORTED_PROJECT, "move"), "move to " + SUPPORTED_PROJECT)
         if changed.get("action") != "changed" or changed.get("restart") != "completed":
             _fail("expected changed + restart completed, got %r" % changed)
         if changed.get("previousBase") != PROJECT or changed.get("baseProject") != SUPPORTED_PROJECT \
@@ -272,7 +281,7 @@ def test_change_the_base_and_back_proved_by_disk_and_other_tools():
         if preview_back.get("action") != "preview":
             _fail("expected a preview, got %r" % preview_back)
         _assert_adopted(preview_back, BACK_TO_BASE, "preview of the way back")
-        back = _answer(call(TOOL, _args(PROJECT, True)), "move back to " + PROJECT)
+        back = _answer(_apply(PROJECT, "move back"), "move back to " + PROJECT)
         if back.get("action") != "changed" or back.get("restart") != "completed" \
                 or back.get("manifestBase") != PROJECT:
             _fail("expected changed + restart completed on %s, got %r" % (PROJECT, back))
@@ -296,6 +305,54 @@ def test_change_the_base_and_back_proved_by_disk_and_other_tools():
     finally:
         try:
             if moved:
-                call(TOOL, _args(PROJECT, True))
+                _apply(PROJECT, "undo the move")
+        finally:
+            restore_extension_fixture("a base change of %s" % TESTS_PROJECT)
+
+
+# ── job mode: waitSeconds 0 answers a jobId, get_job_status delivers the final answer ─────────
+@e2e_test(tool=TOOL, kind="write-metadata")
+def test_an_unfinished_change_returns_a_job_that_delivers_the_final_answer():
+    invalid = dict(_args(SUPPORTED_PROJECT, True), waitSeconds=46)
+    assert_error_quality(assert_error(call(TOOL, invalid), "waitSeconds out of range"),
+                         names=["waitSeconds", "46"], suggests=["0 to 45"], ctx="the accepted range")
+    assert_no_diff_rel(TESTS_PROJECT_REL, "an invalid wait must not start the change")
+
+    moved = False
+    try:
+        moved = True
+        first = call(TOOL, dict(_args(SUPPORTED_PROJECT, True), waitSeconds=0))
+        running = _answer(first, "a confirmed change with waitSeconds 0")
+        job_id = running.get("jobId")
+        if running.get("status") != "running" or not job_id or "action" in running:
+            _fail("expected a running job and no outcome yet, got %r" % running)
+        assert_contains(running.get("message"), "get_job_status", "the answer says how to follow the job")
+        # The extension is held: a second call is refused and names the job.
+        second = assert_error(call(TOOL, _args(PROJECT, True)), "a second change while the job runs")
+        assert_error_quality(second, names=[job_id, TESTS_PROJECT], suggests=["get_job_status"],
+                             ctx="the refusal names the running job")
+
+        changed = _answer(follow_pending(first, "the job of the move"), "the final answer of the job")
+        if changed.get("action") != "changed" or changed.get("restart") != "completed" \
+                or changed.get("manifestBase") != SUPPORTED_PROJECT:
+            _fail("expected changed + restart completed, got %r" % changed)
+        if "jobId" in changed or "status" in changed:
+            _fail("the final answer is the ordinary one, got %r" % changed)
+        _assert_adopted(changed, TO_SUPPORTED, "after the move")
+        if _declared_base() != SUPPORTED_PROJECT:
+            _fail("DT-INF/PROJECT.PMF declares %r, expected %s" % (_declared_base(), SUPPORTED_PROJECT))
+
+        # The extension is free again: the way back is accepted.
+        settle_or_fail("the way back")
+        back = _answer(_apply(PROJECT, "move back", wait_seconds=0), "move back to " + PROJECT)
+        if back.get("action") != "changed" or back.get("manifestBase") != PROJECT:
+            _fail("expected the extension back on %s, got %r" % (PROJECT, back))
+        moved = False
+        settle_or_fail("reading the extension after the way back")
+        assert_no_diff_rel(TESTS_PROJECT_REL, "the way back must restore DT-INF/PROJECT.PMF byte for byte")
+    finally:
+        try:
+            if moved:
+                _apply(PROJECT, "undo the move")
         finally:
             restore_extension_fixture("a base change of %s" % TESTS_PROJECT)

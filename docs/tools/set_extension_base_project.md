@@ -1,6 +1,6 @@
 # set_extension_base_project
 
-Change the base configuration project of an existing extension project, as EDT's project editor does: EDT rewrites DT-INF/PROJECT.PMF and restarts the extension. Call once WITHOUT confirm to preview (adopted objects with no counterpart in the new base, which applications update_database would then target), then again with confirm=true to apply. Nothing is adopted, removed or re-linked. Full parameters and examples: call get_tool_guide('set_extension_base_project').
+Change the base configuration project of an existing extension project, as EDT's project editor does: EDT rewrites DT-INF/PROJECT.PMF and restarts the extension. Call once WITHOUT confirm to preview (adopted objects with no counterpart in the new base, which applications update_database would then target), then again with confirm=true to apply; an unfinished change returns a jobId - poll get_job_status, do not call again. Nothing is adopted, removed or re-linked. Full parameters and examples: call get_tool_guide('set_extension_base_project').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -8,6 +8,7 @@ Change the base configuration project of an existing extension project, as EDT's
 | projectName | yes | string | Extension project whose base project changes. |
 | baseProjectName | yes | string | Open configuration project that becomes the base. |
 | confirm | — | boolean | true = apply; default false = preview only (no change). |
+| waitSeconds | — | integer | Per-call wait of a confirmed change, default 20, integer 0..45; expiry does not cancel the change |
 
 ## Guide
 Changes which configuration project an existing EXTENSION is based on, the way the base project field of EDT's extension editor does: EDT rewrites `DT-INF/PROJECT.PMF` (`Base-Project`) and restarts the extension. Adopted objects, their UUIDs and the extension's properties are not touched, and no extension file is rewritten. Call it once WITHOUT `confirm` to preview, then again with `confirm=true`.
@@ -23,6 +24,7 @@ Changes which configuration project an existing EXTENSION is based on, the way t
 - **projectName** (required): the extension project.
 - **baseProjectName** (required): an open, loaded configuration project that becomes the base. An unknown name is refused with "Base project 'X' not found"; take names from `list_projects`.
 - **confirm**: `true` applies; default `false` previews and changes nothing.
+- **waitSeconds**: how long a confirmed call waits for the change, default 20, integer 0..45. A preview ignores it.
 
 ## Example
 
@@ -56,6 +58,8 @@ For atomic batch relinking, use [set_extension_object_mapping](set_extension_obj
 
 `action: "changed"`, `restart: "completed"` once the extension has restarted and EDT has re-read the manifest (usually 3 to 7 seconds). `manifestBase` is the `Base-Project` read back from the manifest. The same call with the old base undoes it.
 
+A confirmed change runs as a background job. Refusals and `unchanged` answer in the call. A change that ends within `waitSeconds` answers as above; otherwise the answer is `{ "success": true, "status": "running", "jobId", "project", "baseProject", "message" }` - nothing is reported changed yet. Poll `get_job_status` with that `jobId` for the same final answer, its `mutationCommitted` / `mutationOutcomeUnknown` marker included; do not call again meanwhile (the extension is held and a second call is refused). `cancel_job` stops the job only before EDT is asked for the change - then nothing was changed; after that it answers `alreadyCommitted` and the job runs to its end.
+
 - `restart: "pending"`: the base is changed but the restart did not finish in 180 seconds. Do not call again; poll `list_projects` until the extension is ready. While that restart is still ahead, `update_database`, launches and base changes of these projects stay refused (for up to three more minutes).
 - `action: "unchanged"`: EDT and the manifest already name that base; nothing was done. The answer still carries `adopted` and `applications` (`before` equals `after`).
 - The manifest file changes on disk: commit or revert it together with the extension. The warning appears only when the file content really differs from before the call (going back to the original base leaves it as it was).
@@ -64,7 +68,7 @@ For atomic batch relinking, use [set_extension_object_mapping](set_extension_obj
 
 ## Refusals (nothing is changed)
 
-Project missing, closed, a configuration or external-objects project, or not yet classified; base missing, closed, not a configuration or not loaded; the extension or the new base not ready; the manifest and EDT disagree about the current base (wait for `list_projects` to show the extension ready, or run `clean_project`); an `update_database` job running for the extension or either base, or anything else publishing for them (a launch, a YAXUnit run); unsaved editor changes in the extension (windowed EDT only); another call changing the same extension, or an earlier change of these projects that has not ended or whose restart is not over; the current base of the extension cannot be read (EDT has not loaded the extension, or the manifest is missing or being rewritten).
+Project missing, closed, a configuration or external-objects project, or not yet classified; base missing, closed, not a configuration or not loaded; the extension or the new base not ready; the manifest and EDT disagree about the current base (wait for `list_projects` to show the extension ready, or run `clean_project`); an `update_database` job running for the extension or either base, or anything else publishing for them (a launch, a YAXUnit run); unsaved editor changes in the extension (windowed EDT only); another job working on the same extension, or an earlier change of these projects that has not ended or whose restart is not over; the current base of the extension cannot be read (EDT has not loaded the extension, or the manifest is missing or being rewritten).
 
 The other way round, while a confirmed call changes the base, `update_database`, launches and YAXUnit runs for the extension or either base are refused with "A base project change is in progress"; retry them after it.
 
