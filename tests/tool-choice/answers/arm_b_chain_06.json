@@ -40,7 +40,7 @@
   "id": "c129",
   "calls": [
    {"tool": "get_applications", "args": {"projectName": "TestConfiguration"}},
-   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "D:\\bases\\ci"}},
+   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "data/bases/ci"}},
    {"tool": "create_launch_config", "args": {"projectName": "TestConfiguration"}},
    {"tool": "update_database", "args": {"projectName": "TestConfiguration", "confirm": true}}
   ],
@@ -73,7 +73,7 @@
   "calls": [
    {"tool": "get_applications", "args": {"projectName": "TestConfiguration"}},
    {"tool": "delete_infobase", "args": {"projectName": "TestConfiguration", "applicationId": "app-1", "confirm": true, "deleteDatabaseFiles": true}},
-   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "D:\\bases\\fresh"}},
+   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "data/bases/fresh"}},
    {"tool": "set_infobase_credentials", "args": {"projectName": "TestConfiguration", "applicationId": "app-2", "user": "Admin", "password": ""}},
    {"tool": "update_database", "args": {"projectName": "TestConfiguration", "applicationId": "app-2", "confirm": true}}
   ],
@@ -217,7 +217,7 @@
    {"tool": "get_problem_summary", "args": {"projectName": "TestConfiguration"}},
    {"tool": "run_yaxunit_tests", "args": {"projectName": "TestConfiguration"}},
    {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты"}},
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "D:\\accept"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "data/accept"}}
   ],
   "expected_result": "Проект переключён на ветку feature/скидки и пересобран с диска, показана сводка проблем, прогнаны тесты, изучены изменения в модуле Расчеты, и при благополучном исходе конфигурация выгружена в XML.",
   "confidence": 4

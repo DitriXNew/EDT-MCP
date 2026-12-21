@@ -30,7 +30,7 @@
       "direction": "'callers' = who calls this method, 'callees' = what it calls."
     },
     "create_infobase": {
-      "infobaseFile": "Absolute path to the infobase directory. FILE infobases only - server/web are rejected."
+      "infobaseFile": "File-infobase directory as '<root>/<path>'. FILE infobases only - server/web are rejected."
     },
     "run_yaxunit_tests": {
       "debug": "true launches in DEBUG mode so breakpoints fire and returns a launch handle immediately - call wait_for_break next. Default false polls and returns the report."

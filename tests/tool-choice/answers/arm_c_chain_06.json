@@ -45,7 +45,7 @@
   "calls": [
    {"tool": "get_applications", "args": {"projectName": "TestConfiguration"}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "D:\\bases\\ci"}},
+   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "data/bases/ci"}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_launch_config"}},
    {"tool": "create_launch_config", "args": {"projectName": "TestConfiguration", "applicationId": "<applicationId from create_infobase>"}},
    {"tool": "get_tool_guide", "args": {"toolName": "update_database"}},
@@ -84,7 +84,7 @@
    {"tool": "get_tool_guide", "args": {"toolName": "delete_infobase"}},
    {"tool": "delete_infobase", "args": {"projectName": "TestConfiguration", "applicationId": "<current applicationId>", "deleteDatabaseFiles": true, "confirm": true}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "D:\\bases\\fresh"}},
+   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "data/bases/fresh"}},
    {"tool": "get_tool_guide", "args": {"toolName": "set_infobase_credentials"}},
    {"tool": "set_infobase_credentials", "args": {"projectName": "TestConfiguration", "applicationId": "<applicationId from create_infobase>"}},
    {"tool": "get_tool_guide", "args": {"toolName": "update_database"}},
@@ -263,7 +263,7 @@
    {"tool": "run_yaxunit_tests", "args": {"projectName": "TestConfiguration"}},
    {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты"}},
    {"tool": "get_tool_guide", "args": {"toolName": "export_configuration_to_xml"}},
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "D:\\accept"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "data/accept"}}
   ],
   "expected_result": "Ветка переключена, проект пересобран с диска, показана сводка проблем, прогнаны тесты, изучены изменения в CommonModule.Расчеты, и при отсутствии проблем конфигурация выгружена в XML.",
   "confidence": 3

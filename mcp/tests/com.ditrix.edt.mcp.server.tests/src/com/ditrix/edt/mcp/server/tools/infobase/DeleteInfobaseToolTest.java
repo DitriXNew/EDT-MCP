@@ -1029,6 +1029,46 @@ public class DeleteInfobaseToolTest
         return new InfobaseDeletionReport.IbIdentity("Proj", "app-1", "Demo"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
+    @Test
+    public void testADatabaseDirectoryOutsideEveryRootIsNotPrinted()
+    {
+        Path outside = Paths.get(java.io.File.listRoots()[0].getPath(), "edt-mcp-no-root-" //$NON-NLS-1$
+            + java.util.UUID.randomUUID(), "Demo"); //$NON-NLS-1$
+        org.junit.Assume.assumeTrue(com.ditrix.edt.mcp.server.utils.AllowedRoots.display(outside) == null);
+        List<String> notes = List.of(
+            DatabaseFileOutcome.databasePreviewNote(true, outside, SharedDatabaseCheck.SharedDatabase.NOT_SHARED),
+            DatabaseFileOutcome.databaseResultNote(new DbFileOutcome(true, outside, true,
+                SharedDatabaseCheck.SharedDatabase.NOT_SHARED)),
+            DatabaseFileOutcome.databaseResultNote(new DbFileOutcome(true, outside, false,
+                SharedDatabaseCheck.SharedDatabase.NOT_SHARED)),
+            DatabaseFileOutcome.databaseResultNote(new DbFileOutcome(true, outside, false,
+                SharedDatabaseCheck.SharedDatabase.UNKNOWN)));
+        for (String note : notes)
+        {
+            assertFalse(note, note.contains("edt-mcp-no-root-")); //$NON-NLS-1$
+        }
+        assertTrue(notes.get(0), notes.get(0).contains("AND DELETE its database files from disk (IRREVERSIBLE)")); //$NON-NLS-1$
+        assertTrue(notes.get(1), notes.get(1).contains("The database files were deleted from disk.")); //$NON-NLS-1$
+        assertTrue(notes.get(2), notes.get(2).contains("The database files were NOT deleted")); //$NON-NLS-1$
+        assertTrue(notes.get(3), notes.get(3).contains("The database files were KEPT because")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testADatabaseDirectoryInsideARootIsPrintedByItsRootAddress()
+    {
+        List<com.ditrix.edt.mcp.server.utils.AllowedRoots.Root> roots =
+            com.ditrix.edt.mcp.server.utils.AllowedRoots.current().roots();
+        org.junit.Assume.assumeFalse(roots.isEmpty());
+        com.ditrix.edt.mcp.server.utils.AllowedRoots.Root root = roots.get(0);
+        Path inside = root.location().resolve("bases").resolve("Demo"); //$NON-NLS-1$ //$NON-NLS-2$
+        String shown = com.ditrix.edt.mcp.server.utils.AllowedRoots.display(inside);
+        org.junit.Assume.assumeTrue(shown != null);
+        String note = DatabaseFileOutcome.databaseResultNote(new DbFileOutcome(true, inside, true,
+            SharedDatabaseCheck.SharedDatabase.NOT_SHARED));
+        assertTrue(note, note.contains("The database files at '" + shown + "' were deleted from disk.")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(note, note.contains(inside.toString()));
+    }
+
     private static final Path DB_DIR = Paths.get("C:", "bases", "Demo"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     private static JsonObject parse(String json)

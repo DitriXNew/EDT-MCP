@@ -445,11 +445,11 @@
     "tool": "create_infobase",
     "args": {
      "projectName": "TestConfiguration",
-     "infobaseFile": "D:\\\\bases\\\\test"
+     "infobaseFile": "data/bases/test"
     }
    }
   ],
-  "expected_result": "Инструмент create_infobase создаст файловую информационную базу для проекта TestConfiguration в папке D:\\bases\\test.",
+  "expected_result": "Инструмент create_infobase создаст файловую информационную базу для проекта TestConfiguration в папке data/bases/test.",
   "confidence": 5
  },
  {
@@ -459,13 +459,13 @@
     "tool": "create_infobase",
     "args": {
      "projectName": "УправлениеТорговлей",
-     "infobaseFile": "D:\\\\bases\\\\prod",
+     "infobaseFile": "data/bases/prod",
      "mode": "register",
      "setDefault": true
     }
    }
   ],
-  "expected_result": "Инструмент create_infobase с mode=register зарегистрирует существующую файловую базу D:\\bases\\prod для проекта УправлениеТорговлей и сделает её основной.",
+  "expected_result": "Инструмент create_infobase с mode=register зарегистрирует существующую файловую базу data/bases/prod для проекта УправлениеТорговлей и сделает её основной.",
   "confidence": 5
  },
  {

@@ -76,7 +76,7 @@ public class StandaloneServerTool implements IMcpTool
     private static final String KEY_PID = "pid"; //$NON-NLS-1$
     private static final String KEY_HELD_STOPPED = "heldStopped"; //$NON-NLS-1$
     private static final String KEY_HELD_SINCE = "heldSince"; //$NON-NLS-1$
-    private static final String KEY_DATABASE_DIRECTORY = "databaseDirectory"; //$NON-NLS-1$
+    private static final String KEY_FILE_INFOBASE = "fileInfobase"; //$NON-NLS-1$
     private static final String KEY_INFOBASE_URL = "infobaseUrl"; //$NON-NLS-1$
     private static final String KEY_SESSIONS = "sessions"; //$NON-NLS-1$
     private static final String KEY_CLIENT_LAUNCHES = "clientLaunches"; //$NON-NLS-1$
@@ -158,8 +158,8 @@ public class StandaloneServerTool implements IMcpTool
                 "true while a stop holds the server: plugin-driven starts are refused until " //$NON-NLS-1$
                     + "action=start.") //$NON-NLS-1$
             .stringProperty(KEY_HELD_SINCE, "When the hold was installed (ISO-8601).") //$NON-NLS-1$
-            .stringProperty(KEY_DATABASE_DIRECTORY,
-                "Directory of a file-backed infobase served by this server.") //$NON-NLS-1$
+            .booleanProperty(KEY_FILE_INFOBASE,
+                "true for a file infobase, false for one in a DBMS; absent when unreadable.") //$NON-NLS-1$
             .stringProperty(KEY_INFOBASE_URL, "URL clients connect to; present while STARTED.") //$NON-NLS-1$
             .objectProperty(KEY_SESSIONS,
                 "For stop/restart: the ibcmd session list read before the stop - reachable, " //$NON-NLS-1$
@@ -510,13 +510,12 @@ public class StandaloneServerTool implements IMcpTool
         {
             result.put(KEY_PROCESS_ALIVE, false).put(KEY_PID, process.pid());
         }
-        String directory = env.databaseDirectory(application);
         return result.put(McpKeys.MESSAGE, "The standalone server is stopped" //$NON-NLS-1$
                 + (processAlive == null ? ". Its process id could not be read, so its exit was not " //$NON-NLS-1$
                     + "verified separately. " : " and its ibsrv process has exited. ") //$NON-NLS-1$ //$NON-NLS-2$
-            + (directory == null ? "" //$NON-NLS-1$
-                : "EDT's hold on the file infobase at " + directory + " is released; other " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "processes using it were not inspected. ") //$NON-NLS-1$
+            + (Boolean.TRUE.equals(env.fileInfobase(application))
+                ? "EDT's hold on the file infobase is released; other processes using it were not " //$NON-NLS-1$
+                    + "inspected. " : "") //$NON-NLS-1$ //$NON-NLS-2$
             + "It stays held stopped: launch, update_database, run_yaxunit_tests, " //$NON-NLS-1$
             + "build_external_objects and export_configuration_to_file refuse to start it until " //$NON-NLS-1$
             + NAME + ACTION_START_2).toJson();
@@ -619,11 +618,10 @@ public class StandaloneServerTool implements IMcpTool
         IApplication application, Object server, Environment env, long pid)
     {
         String applicationId = application.getId();
-        String directory = env.databaseDirectory(application);
         ToolResult result = base(ToolResult.errorAfterMutation("EDT reports the standalone server of '" //$NON-NLS-1$
             + applicationId + "' STOPPED, but its ibsrv process (pid " + pid + ") is still running " //$NON-NLS-1$ //$NON-NLS-2$
             + (processExitTimeoutMs / 1000) + "s after the stop" //$NON-NLS-1$
-            + (directory == null ? "" : "; the file infobase at " + directory + " may still be locked") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + (Boolean.TRUE.equals(env.fileInfobase(application)) ? "; the file infobase may still be locked" : "") //$NON-NLS-1$ //$NON-NLS-2$
             + ". Do not kill it with OS tools (#438: a forced kill can damage a file infobase). " //$NON-NLS-1$
             + "Wait, then call " + NAME + "(action='status'); if it never exits, stop it in EDT's " //$NON-NLS-1$ //$NON-NLS-2$
             + "Servers view or restart EDT." //$NON-NLS-1$
@@ -757,7 +755,7 @@ public class StandaloneServerTool implements IMcpTool
         return result;
     }
 
-    /** Adds state, launch, process, hold, directory and URL fields read now. */
+    /** Adds state, launch, process, hold, database kind and URL fields read now. */
     private static void describeServer(ToolResult result, IProject project, IApplication application,
         Object server, Environment env, boolean readProcess)
     {
@@ -780,10 +778,10 @@ public class StandaloneServerTool implements IMcpTool
             }
         }
         heldFlag(result, project, application.getId());
-        String directory = env.databaseDirectory(application);
-        if (directory != null)
+        Boolean fileInfobase = env.fileInfobase(application);
+        if (fileInfobase != null)
         {
-            result.put(KEY_DATABASE_DIRECTORY, directory);
+            result.put(KEY_FILE_INFOBASE, fileInfobase.booleanValue());
         }
         if (state != null && state.intValue() == WST_STARTED)
         {
@@ -953,8 +951,8 @@ public class StandaloneServerTool implements IMcpTool
         /** @return the standalone-server service, or {@code null} */
         Object service();
 
-        /** @return the file-backed infobase directory, or {@code null} */
-        String databaseDirectory(IApplication application);
+        /** @return whether the served infobase is a file one, or {@code null} when unreadable */
+        Boolean fileInfobase(IApplication application);
 
         /** @return the client URL of the infobase, or {@code null} */
         String infobaseUrl(IApplication application);
@@ -1001,10 +999,22 @@ public class StandaloneServerTool implements IMcpTool
             }
 
             @Override
-            public String databaseDirectory(IApplication application)
+            public Boolean fileInfobase(IApplication application)
             {
                 Object module = StandaloneServerSupport.moduleOfApplication(application);
-                return module == null ? null : StandaloneServerSupport.databaseDirOf(module);
+                if (module == null)
+                {
+                    return null;
+                }
+                try
+                {
+                    return Boolean.valueOf(StandaloneServerSupport.databaseDirOrThrow(module) != null);
+                }
+                catch (ReflectiveOperationException | RuntimeException e)
+                {
+                    Log.warning("standalone_server: could not read the served database kind", e); //$NON-NLS-1$
+                    return null;
+                }
             }
 
             @Override

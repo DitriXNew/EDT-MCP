@@ -112,13 +112,13 @@
  {
   "id": "c036",
   "calls": [
-   {"tool": "import_configuration_from_xml", "args": {"projectName": "ERP", "importPath": "D:\\unload"}},
-   {"tool": "create_infobase", "args": {"projectName": "ERP", "infobaseFile": "D:\\bases\\erp"}},
+   {"tool": "import_configuration_from_xml", "args": {"projectName": "ERP", "importPath": "data/unload"}},
+   {"tool": "create_infobase", "args": {"projectName": "ERP", "infobaseFile": "data/bases/erp"}},
    {"tool": "get_applications", "args": {"projectName": "ERP"}},
    {"tool": "update_database", "args": {"projectName": "ERP", "applicationId": "<id из get_applications>", "confirm": true}},
    {"tool": "create_launch_config", "args": {"projectName": "ERP", "clientType": "thin"}}
   ],
-  "expected_result": "Проект ERP поднят из XML-выгрузки, для него развёрнута файловая база в D:\\bases\\erp, база обновлена конфигурацией и создана конфигурация запуска тонкого клиента.",
+  "expected_result": "Проект ERP поднят из XML-выгрузки, для него развёрнута файловая база в data/bases/erp, база обновлена конфигурацией и создана конфигурация запуска тонкого клиента.",
   "confidence": 4
  },
  {

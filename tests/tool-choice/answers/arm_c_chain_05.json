@@ -146,11 +146,11 @@
   "id": "c112",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "export_configuration_to_xml"}},
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "D:\\ship\\xml"}},
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "data/ship/xml"}},
    {"tool": "get_tool_guide", "args": {"toolName": "build_external_objects"}},
-   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "D:\\ship\\epf"}}
+   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "data/ship/epf"}}
   ],
-  "expected_result": "TestConfiguration выгружен в XML в D:\\ship\\xml, а внешние обработки собраны в D:\\ship\\epf.",
+  "expected_result": "TestConfiguration выгружен в XML в data/ship/xml, а внешние обработки собраны в data/ship/epf.",
   "confidence": 5
  },
  {
@@ -251,9 +251,9 @@
    {"tool": "get_tool_guide", "args": {"toolName": "get_configuration_properties"}},
    {"tool": "get_configuration_properties", "args": {"projectName": "РасширениеОтчетов"}},
    {"tool": "revalidate_objects", "args": {"projectName": "РасширениеОтчетов"}},
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "РасширениеОтчетов", "outputPath": "D:\\ext"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "РасширениеОтчетов", "outputPath": "data/ext"}}
   ],
-  "expected_result": "Показаны свойства конфигурации расширения РасширениеОтчетов, проведена валидация и выполнена выгрузка в XML в D:\\ext.",
+  "expected_result": "Показаны свойства конфигурации расширения РасширениеОтчетов, проведена валидация и выполнена выгрузка в XML в data/ext.",
   "confidence": 5
  },
  {

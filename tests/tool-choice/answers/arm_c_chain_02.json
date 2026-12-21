@@ -134,9 +134,9 @@
   "id": "c036",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "import_configuration_from_xml"}},
-   {"tool": "import_configuration_from_xml", "args": {"importPath": "D:\\unload", "projectName": "ERP"}},
+   {"tool": "import_configuration_from_xml", "args": {"importPath": "data/unload", "projectName": "ERP"}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "ERP", "infobaseFile": "D:\\bases\\erp", "mode": "create"}},
+   {"tool": "create_infobase", "args": {"projectName": "ERP", "infobaseFile": "data/bases/erp", "mode": "create"}},
    {"tool": "get_tool_guide", "args": {"toolName": "update_database"}},
    {"tool": "update_database", "args": {"projectName": "ERP", "applicationId": "<applicationId из create_infobase>", "confirm": true}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_launch_config"}},

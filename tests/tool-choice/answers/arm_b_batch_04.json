@@ -311,17 +311,17 @@
  {
   "id": "q189",
   "calls": [
-   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "D:\\build"}}
+   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "data/build"}}
   ],
-  "expected_result": "Все внешние обработки проекта ВнешниеОбработки будут собраны в .epf-файлы и записаны в каталог D:\\build.",
+  "expected_result": "Все внешние обработки проекта ВнешниеОбработки будут собраны в .epf-файлы и записаны в каталог data/build.",
   "confidence": 5
  },
  {
   "id": "q190",
   "calls": [
-   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "objectName": "АнализПродаж", "outputDir": "C:\\out"}}
+   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "objectName": "АнализПродаж", "outputDir": "data/out"}}
   ],
-  "expected_result": "Внешний отчёт АнализПродаж проекта ВнешниеОбработки будет скомпилирован в файл .erf в каталоге C:\\out.",
+  "expected_result": "Внешний отчёт АнализПродаж проекта ВнешниеОбработки будет скомпилирован в файл .erf в каталоге data/out.",
   "confidence": 5
  },
  {

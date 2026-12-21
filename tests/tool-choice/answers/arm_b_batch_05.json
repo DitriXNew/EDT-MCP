@@ -26,9 +26,9 @@
  {
   "id": "q204",
   "calls": [
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "D:\\to-partner"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "data/to-partner"}}
   ],
-  "expected_result": "Конфигурация TestConfiguration будет выгружена в XML-файлы в папку D:\\to-partner через export_configuration_to_xml.",
+  "expected_result": "Конфигурация TestConfiguration будет выгружена в XML-файлы в папку data/to-partner через export_configuration_to_xml.",
   "confidence": 5
  },
  {

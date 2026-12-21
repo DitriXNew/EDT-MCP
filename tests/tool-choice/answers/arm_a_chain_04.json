@@ -63,7 +63,7 @@
   "id": "c081",
   "calls": [
    {"tool": "create_git_branch", "args": {"projectName": "TestConfiguration", "branch": "dev/ivanov", "startPoint": "master", "checkout": true}},
-   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "D:\\bases\\ivanov", "mode": "create"}},
+   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "data/bases/ivanov", "mode": "create"}},
    {"tool": "get_applications", "args": {"projectName": "TestConfiguration"}},
    {"tool": "set_branch_infobase", "args": {"projectName": "TestConfiguration", "applicationId": "<новый applicationId из get_applications>", "branch": "dev/ivanov", "action": "attach", "setDefault": true}},
    {"tool": "update_database", "args": {"projectName": "TestConfiguration", "applicationId": "<новый applicationId>", "confirm": false}},
@@ -255,7 +255,7 @@
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration"}},
    {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "<модуль с наибольшим числом ошибок из get_project_errors>"}},
    {"tool": "run_yaxunit_tests", "args": {"projectName": "TestConfiguration", "tags": ["smoke"]}},
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "D:\\daily"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "data/daily"}}
   ],
   "expected_result": "Сводка ошибок и самый проблемный модуль показаны, smoke-тесты прогнаны, и при их успехе конфигурация выгружена в XML.",
   "confidence": 3

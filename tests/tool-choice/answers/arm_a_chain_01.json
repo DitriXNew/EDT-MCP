@@ -473,11 +473,11 @@
     "tool": "export_configuration_to_xml",
     "args": {
      "projectName": "TestConfiguration",
-     "outputPath": "D:\\release"
+     "outputPath": "data/release"
     }
    }
   ],
-  "expected_result": "Расхождение модели и диска (в т.ч. недостающие .mdo, битые ссылки) чинится через resync_to_disk, после чего конфигурация выгружается в XML в D:\\release через export_configuration_to_xml.",
+  "expected_result": "Расхождение модели и диска (в т.ч. недостающие .mdo, битые ссылки) чинится через resync_to_disk, после чего конфигурация выгружается в XML в data/release через export_configuration_to_xml.",
   "confidence": 4
  },
  {
@@ -539,12 +539,12 @@
     "tool": "build_external_objects",
     "args": {
      "projectName": "ВнешниеОбработки",
-     "outputDir": "D:\\dist",
+     "outputDir": "data/dist",
      "recordBuildTime": true
     }
    }
   ],
-  "expected_result": "Список внешних объектов проекта ВнешниеОбработки смотрится через get_metadata_objects, затем все они собираются в .epf/.erf в папку D:\\dist через build_external_objects с отметкой времени сборки.",
+  "expected_result": "Список внешних объектов проекта ВнешниеОбработки смотрится через get_metadata_objects, затем все они собираются в .epf/.erf в папку data/dist через build_external_objects с отметкой времени сборки.",
   "confidence": 5
  },
  {

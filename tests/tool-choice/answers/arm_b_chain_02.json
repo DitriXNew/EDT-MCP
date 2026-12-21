@@ -124,15 +124,15 @@
   "id": "c036",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "import_configuration_from_xml"}},
-   {"tool": "import_configuration_from_xml", "args": {"projectName": "ERP", "importPath": "D:\\unload"}},
+   {"tool": "import_configuration_from_xml", "args": {"projectName": "ERP", "importPath": "data/unload"}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "ERP", "infobaseFile": "D:\\bases\\erp", "mode": "create"}},
+   {"tool": "create_infobase", "args": {"projectName": "ERP", "infobaseFile": "data/bases/erp", "mode": "create"}},
    {"tool": "get_tool_guide", "args": {"toolName": "update_database"}},
    {"tool": "update_database", "args": {"projectName": "ERP", "confirm": true}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_launch_config"}},
    {"tool": "create_launch_config", "args": {"projectName": "ERP", "clientType": "thin"}}
   ],
-  "expected_result": "Проект ERP создан из XML-выгрузки D:\\unload, для него развёрнута файловая база D:\\bases\\erp, база обновлена конфигурацией и создана конфигурация запуска тонкого клиента.",
+  "expected_result": "Проект ERP создан из XML-выгрузки data/unload, для него развёрнута файловая база data/bases/erp, база обновлена конфигурацией и создана конфигурация запуска тонкого клиента.",
   "confidence": 5
  },
  {

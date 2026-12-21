@@ -71,6 +71,21 @@ import com.google.gson.JsonParser;
  */
 public class RunYaxunitTestsToolTest
 {
+    @Test
+    public void testAReportUnderTheTempFolderIsNamedByItsToken()
+    {
+        String reportDir = YaxunitRunKey.stableReportDir("TestConfiguration|Main").toString(); //$NON-NLS-1$
+        String stored = "# Report\n\n---\n*Full report saved to:* `" + reportDir + "\\report.md`\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        String pending = "**Report directory:** `" + reportDir + "`"; //$NON-NLS-1$ //$NON-NLS-2$
+        for (String answer : List.of(YaxunitJobResult.renderStoredResult(stored),
+            YaxunitJobResult.renderStoredResult(Map.of("message", pending)))) //$NON-NLS-1$
+        {
+            String temp = Paths.get(System.getProperty("java.io.tmpdir")).toString(); //$NON-NLS-1$
+            assertFalse(answer, answer.contains(temp) || answer.contains(temp.replace("\\", "\\\\"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(answer, answer.contains("{temp}")); //$NON-NLS-1$
+        }
+    }
+
     /**
      * The bound the BROKEN revision of this read gave up at ({@code REPORT_LOCK_TIMEOUT_MS}).
      * The contended-read test must out-wait it, or it passes on the very revision it exists to

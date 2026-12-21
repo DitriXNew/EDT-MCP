@@ -51,7 +51,7 @@
   "params": {
    "access": null,
    "applicationKind": null,
-   "infobaseFile": "Absolute path to the infobase directory. FILE infobases only - server/web are rejected.",
+   "infobaseFile": "File-infobase directory as '<root>/<path>'. FILE infobases only - server/web are rejected.",
    "infobaseName": null,
    "mode": null,
    "password": null,

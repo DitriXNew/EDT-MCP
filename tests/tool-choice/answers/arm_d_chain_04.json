@@ -71,7 +71,7 @@
    {"tool": "create_git_branch", "args": {"projectName": "TestConfiguration", "branch": "dev/ivanov", "startPoint": "master"}},
    {"tool": "switch_git_branch", "args": {"projectName": "TestConfiguration", "branch": "dev/ivanov"}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "D:\\bases\\ivanov", "infobaseName": "ivanov", "mode": "create"}},
+   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "data/bases/ivanov", "infobaseName": "ivanov", "mode": "create"}},
    {"tool": "get_tool_guide", "args": {"toolName": "set_branch_infobase"}},
    {"tool": "set_branch_infobase", "args": {"projectName": "TestConfiguration", "applicationId": "ivanov", "branch": "dev/ivanov", "action": "attach"}},
    {"tool": "get_tool_guide", "args": {"toolName": "update_database"}},
@@ -273,9 +273,9 @@
    {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "moduleType": "ObjectModule"}},
    {"tool": "get_tool_guide", "args": {"toolName": "run_yaxunit_tests"}},
    {"tool": "run_yaxunit_tests", "args": {"projectName": "TestConfiguration", "tags": ["smoke"]}},
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "D:\\daily"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "data/daily"}}
   ],
-  "expected_result": "Показана сводка ошибок, структура самого проблемного модуля, прогнаны smoke-тесты, и при их успехе конфигурация выгружена в XML в D:\\daily.",
+  "expected_result": "Показана сводка ошибок, структура самого проблемного модуля, прогнаны smoke-тесты, и при их успехе конфигурация выгружена в XML в data/daily.",
   "confidence": 3
  },
  {
