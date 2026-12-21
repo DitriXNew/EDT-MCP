@@ -34,7 +34,7 @@ import com.ditrix.edt.mcp.server.protocol.WorkspaceId;
  * project-relative rest behind the project name, and a module file becomes its {@code fqn moduleType} label.
  * <p>
  * A location the caller passed in the same call is kept: a match that lies inside one of the {@code keep} values,
- * or inside one of their words (split at blanks outside quotes), is left as written.
+ * each taken whole, is left as written.
  */
 public final class LocationScrubber
 {
@@ -116,6 +116,23 @@ public final class LocationScrubber
                 CALLER.set(previous);
             }
         };
+    }
+
+    /**
+     * Adds values the executing call passed inside one argument, already parsed into whole operands (the git
+     * command), to its caller values until its scope closes. Outside a call it does nothing.
+     *
+     * @param operands the call's parsed operands, each kept whole
+     */
+    public static void keepAsCaller(Collection<String> operands)
+    {
+        List<String> values = CALLER.get();
+        if (values != null)
+        {
+            List<String> joined = new ArrayList<>(values);
+            operands.stream().filter(java.util.Objects::nonNull).forEach(joined::add);
+            CALLER.set(List.copyOf(joined));
+        }
     }
 
     /** @return the values of the call executing on this thread, empty outside a call */
@@ -488,10 +505,7 @@ public final class LocationScrubber
         return c == '/' || c == '\\';
     }
 
-    /**
-     * The ranges of the text that spell a value the caller passed, or one of its words (split at blanks outside quotes,
-     * and an option's value after {@code =}), in any spelling a location may take.
-     */
+    /** The ranges of the text that spell a value the caller passed, whole, in any spelling a location may take. */
     private static List<int[]> keptRanges(String text, Collection<String> keep)
     {
         List<int[]> ranges = new ArrayList<>();
@@ -499,23 +513,15 @@ public final class LocationScrubber
         {
             return ranges;
         }
-        Set<String> values = new LinkedHashSet<>();
-        for (String value : keep)
+        for (String value : new LinkedHashSet<>(keep))
         {
-            if (value != null)
-            {
-                values.add(value.strip());
-                values.addAll(words(value));
-            }
-        }
-        for (String value : values)
-        {
-            if (value.length() < 3)
+            String trimmed = value == null ? null : value.strip();
+            if (trimmed == null || trimmed.length() < 3)
             {
                 continue;
             }
-            boolean windows = isWindows(value);
-            String needle = normalized(value, windows);
+            boolean windows = isWindows(trimmed);
+            String needle = normalized(trimmed, windows);
             for (int start = 0; start < text.length(); start++)
             {
                 int end = matchAt(text, start, needle, windows);
@@ -526,69 +532,6 @@ public final class LocationScrubber
             }
         }
         return ranges;
-    }
-
-    /** The words of a caller value, split at blanks outside quotes, plus the value of a {@code -x=value} option. */
-    static List<String> words(String value)
-    {
-        List<String> words = new ArrayList<>();
-        for (String word : quotedWords(value))
-        {
-            words.add(word);
-            int equals = word.indexOf('=');
-            if (word.startsWith("-") && equals > 0) //$NON-NLS-1$
-            {
-                words.add(word.substring(equals + 1));
-            }
-        }
-        return words;
-    }
-
-    /** Words split at blanks outside quotes; a quoted run is one word, without its quotes. */
-    private static List<String> quotedWords(String value)
-    {
-        List<String> words = new ArrayList<>();
-        StringBuilder word = new StringBuilder();
-        char quote = 0;
-        boolean inWord = false;
-        for (char c : value.toCharArray())
-        {
-            if (quote != 0)
-            {
-                if (c == quote)
-                {
-                    quote = 0;
-                }
-                else
-                {
-                    word.append(c);
-                }
-            }
-            else if (c == '\'' || c == '"')
-            {
-                quote = c;
-                inWord = true;
-            }
-            else if (Character.isWhitespace(c))
-            {
-                if (inWord)
-                {
-                    words.add(word.toString());
-                    word.setLength(0);
-                    inWord = false;
-                }
-            }
-            else
-            {
-                word.append(c);
-                inWord = true;
-            }
-        }
-        if (inWord)
-        {
-            words.add(word.toString());
-        }
-        return words;
     }
 
     private static boolean inside(List<int[]> ranges, int start, int end)

@@ -2027,19 +2027,39 @@ public class GitCommandTest
     }
 
     @Test
-    public void testRemoteAndTransferAnswersNameNoHostFolder()
+    public void testOutputOutsideTheLocationSubcommandsIsPassedThroughAsGitReportsIt()
     {
-        // The stored remote was not passed in this command: it comes from the repository's configuration.
-        String remote = HOME + "/private-backups/project.git"; //$NON-NLS-1$
         java.io.File tree = new java.io.File("repo"); //$NON-NLS-1$
-        String listed = GitProcess.withoutLocations("origin\t" + remote + " (fetch)\norigin\t" + remote + " (push)\n", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            List.of("git", "remote", "-v"), tree); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertFalse(listed, listed.contains(remote));
-        String url = GitProcess.withoutLocations(remote + "\n", List.of("git", "remote", "get-url", "origin"), tree); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        assertFalse(url, url.contains(remote));
-        String fetched = GitProcess.withoutLocations("From " + remote + "\n * branch main -> FETCH_HEAD\n", //$NON-NLS-1$ //$NON-NLS-2$
-            List.of("git", "fetch"), tree); //$NON-NLS-1$ //$NON-NLS-2$
-        assertFalse(fetched, fetched.contains(remote));
-        assertTrue(GitProcess.LOCATION_SUBCOMMANDS.containsAll(List.of("remote", "fetch", "pull", "push", "clone"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        // A commit subject is repository content, whatever folder it names.
+        String applying = "Applying: move exports to " + HOME + "/private/exports\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(applying, GitProcess.withoutLocations(applying, List.of("git", "pull", "--rebase"), tree)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        // Stored configuration is shown as stored: a local remote that this command did not name.
+        String remote = HOME + "/private-backups/project.git"; //$NON-NLS-1$
+        String listed = "origin\t" + remote + " (fetch)\norigin\t" + remote + " (push)\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(listed, GitProcess.withoutLocations(listed, List.of("git", "remote", "-v"), tree)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(java.util.Set.of("rev-parse", "init"), GitProcess.LOCATION_SUBCOMMANDS); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testGitsMessagesAreUntranslated() throws Exception
+    {
+        ProcessBuilder status = GitEnvironment.processFor(GitCommand.parseCommand("status"), //$NON-NLS-1$
+            new java.io.File(System.getProperty("java.io.tmpdir"))); //$NON-NLS-1$
+        assertEquals("C", status.environment().get("LC_ALL")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("C", status.environment().get("LANGUAGE")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testTheParsedOperandsAreKeptWholeAsTheCallersValues()
+    {
+        String operand = HOME + "/exports dir/file"; //$NON-NLS-1$
+        try (var caller = com.ditrix.edt.mcp.server.utils.LocationScrubber.asCaller(List.of()))
+        {
+            new GitTool().execute(java.util.Map.of("projectName", "NoSuchProject_1374_operands", //$NON-NLS-1$ //$NON-NLS-2$
+                "command", "diff -- '" + operand + "'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            List<String> kept = com.ditrix.edt.mcp.server.utils.LocationScrubber.callerValues();
+            assertTrue(kept.toString(), kept.containsAll(List.of("diff", "--", operand))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse("an operand is never split again: " + kept, kept.contains(HOME + "/exports")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 }

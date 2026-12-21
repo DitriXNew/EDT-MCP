@@ -317,6 +317,9 @@ final class GitEnvironment
         env.put("GIT_TERMINAL_PROMPT", "0"); // a missing credential fails fast, never a hanging prompt //$NON-NLS-1$ //$NON-NLS-2$
         env.put("GIT_PAGER", "cat"); // never invoke a pager (would block) //$NON-NLS-1$ //$NON-NLS-2$
         env.put("GIT_OPTIONAL_LOCKS", "0"); //$NON-NLS-1$ //$NON-NLS-2$
+        // git's own messages untranslated, so its diagnostic prefixes are the ones GitProcess matches.
+        env.put("LC_ALL", "C"); //$NON-NLS-1$ //$NON-NLS-2$
+        env.put("LANGUAGE", "C"); //$NON-NLS-1$ //$NON-NLS-2$
         // Restrict transports to the safe, well-known set so a remote like 'ext::sh -c <cmd>' / 'fd::'
         // (transport-helper protocols that run an arbitrary command) is refused regardless of config.
         // WITHOUT 'file': a remote already configured as 'file:///elsewhere' (a backup mirror, a

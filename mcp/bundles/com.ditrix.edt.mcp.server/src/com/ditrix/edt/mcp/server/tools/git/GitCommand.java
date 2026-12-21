@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
 
 
@@ -110,6 +111,8 @@ public final class GitCommand
 
     public String execute(String projectName)
     {
+        // The one argument holds several operands: each parsed operand is a caller value, kept whole.
+        LocationScrubber.keepAsCaller(argv.subList(1, argv.size()));
         return switch (argv.get(1))
         {
             case CLONE -> new GitClone().executeClone(projectName, argv);

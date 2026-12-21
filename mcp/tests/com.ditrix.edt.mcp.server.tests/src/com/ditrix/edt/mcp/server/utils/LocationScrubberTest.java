@@ -171,12 +171,32 @@ public class LocationScrubberTest
     }
 
     @Test
-    public void testAWordOfACallersValueIsKept()
+    public void testACallersValueIsKeptOnlyWhole()
     {
-        String text = "'C:/Users/Ivan/outside' points outside; C:/Users/Ivan/other is not"; //$NON-NLS-1$
-        assertEquals("'C:/Users/Ivan/outside' points outside; {user home}/other is not", //$NON-NLS-1$
-            scrubber().scrub(text, List.of("diff \"C:/Users/Ivan/outside\" -- x"))); //$NON-NLS-1$
-        assertEquals(List.of("diff", "--output=C:/x", "C:/x"), LocationScrubber.words("diff --output=C:/x")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        LocationScrubber scrubber = new LocationScrubber(List.of(LocationScrubber.Root.of("/home/ivan", //$NON-NLS-1$
+            LocationScrubber.HOME)));
+        // A shell-quoted spelling is no value of the text: nothing is unquoted into a keep word.
+        assertEquals("{user home}/x", scrubber.scrub("/home/ivan/x", List.of("/home/i'v'an"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        // A decoded operand holding a blank is one value: its leading word exempts nothing else.
+        String text = "/home/ivan/private/config.xml and /home/ivan exports/file"; //$NON-NLS-1$
+        assertEquals("{user home}/private/config.xml and /home/ivan exports/file", //$NON-NLS-1$
+            scrubber.scrub(text, List.of("/home/ivan exports/file"))); //$NON-NLS-1$
+        // A whole command is one value too: an operand inside it is kept only where the text spells the command.
+        assertEquals("{user home}/private/config.xml", //$NON-NLS-1$
+            scrubber.scrub("/home/ivan/private/config.xml", List.of("diff /home/ivan"))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testOperandsAddedByTheCallLastUntilItsScopeCloses()
+    {
+        LocationScrubber.keepAsCaller(List.of("outside")); //$NON-NLS-1$
+        assertEquals(List.of(), LocationScrubber.callerValues());
+        try (var caller = LocationScrubber.asCaller(List.of("command"))) //$NON-NLS-1$
+        {
+            LocationScrubber.keepAsCaller(List.of("/home/ivan exports/file")); //$NON-NLS-1$
+            assertEquals(List.of("command", "/home/ivan exports/file"), LocationScrubber.callerValues()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        assertEquals(List.of(), LocationScrubber.callerValues());
     }
 
     @Test
@@ -205,18 +225,6 @@ public class LocationScrubberTest
             java.nio.file.Files.deleteIfExists(link);
             java.nio.file.Files.deleteIfExists(target);
         }
-    }
-
-    @Test
-    public void testAQuotedCallerValueIsOneWord()
-    {
-        LocationScrubber scrubber = new LocationScrubber(List.of(LocationScrubber.Root.of("/home/ivan", //$NON-NLS-1$
-            LocationScrubber.HOME)));
-        String text = "/home/ivan/private/config.xml and '/home/ivan exports/file'"; //$NON-NLS-1$
-        assertEquals("{user home}/private/config.xml and '/home/ivan exports/file'", //$NON-NLS-1$
-            scrubber.scrub(text, List.of("diff '/home/ivan exports/file'"))); //$NON-NLS-1$
-        assertEquals(List.of("diff", "--output=a b", "a b", "c d"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            LocationScrubber.words("diff --output='a b' \"c d\"")); //$NON-NLS-1$
     }
 
     @Test

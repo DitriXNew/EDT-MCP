@@ -1684,13 +1684,15 @@ public class McpProtocolHandlerTest
     public void testAnOperandQuotedAloneFromACallersCommandIsKept()
     {
         String operand = HOME + "/outside"; //$NON-NLS-1$
+        // As the git tool does: the operand it parsed out of the one command argument is kept whole.
         registry.register(new FailingTool("operand_tool", ToolResult.error("'" + operand //$NON-NLS-1$ //$NON-NLS-2$
-            + "' points outside the repository; " + HOME + "/other is not the caller's.").toJson(), null)); //$NON-NLS-1$ //$NON-NLS-2$
+            + "' points outside the repository; " + HOME + "/other is not the caller's.").toJson(), null, //$NON-NLS-1$ //$NON-NLS-2$
+            List.of("diff", operand))); //$NON-NLS-1$
 
         String response = handler.processRequest(callWithTarget("operand_tool", "diff " + operand)); //$NON-NLS-1$ //$NON-NLS-2$
 
         String error = allText(parseResponse(response).get("result")); //$NON-NLS-1$
-        assertTrue("a word of the caller's own command is kept: " + error, error.contains("'" + operand + "'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue("an operand of the caller's own command is kept: " + error, error.contains("'" + operand + "'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertFalse(error, error.contains(HOME + "/other")); //$NON-NLS-1$
     }
 
@@ -1809,12 +1811,19 @@ public class McpProtocolHandlerTest
         private final String name;
         private final String payload;
         private final RuntimeException failure;
+        private final List<String> operands;
 
         FailingTool(String name, String payload, RuntimeException failure)
+        {
+            this(name, payload, failure, List.of());
+        }
+
+        FailingTool(String name, String payload, RuntimeException failure, List<String> operands)
         {
             this.name = name;
             this.payload = payload;
             this.failure = failure;
+            this.operands = operands;
         }
 
         @Override
@@ -1835,6 +1844,7 @@ public class McpProtocolHandlerTest
         @Override
         public String execute(Map<String, String> params)
         {
+            com.ditrix.edt.mcp.server.utils.LocationScrubber.keepAsCaller(operands);
             if (failure != null)
             {
                 throw failure;

@@ -151,23 +151,20 @@ final class GitProcess
     }
 
     /**
-     * Subcommands whose output is locations and configuration, not repository content: computed paths
-     * ({@code rev-parse}, {@code init}), remote URLs ({@code remote}) and transfer reports naming them
-     * ({@code clone}, {@code fetch}, {@code pull}, {@code push}; the file names a pull lists are repository-relative,
-     * so no host root matches them). Their whole output is scrubbed by known roots.
+     * Subcommands whose output cannot carry repository content: {@code rev-parse} and {@code init} print
+     * computed paths and git's own messages only. Their whole output is scrubbed by known roots.
      */
-    static final java.util.Set<String> LOCATION_SUBCOMMANDS = java.util.Set.of("rev-parse", GitCommand.INIT, //$NON-NLS-1$
-        GitCommand.CLONE, "remote", "fetch", "pull", "push"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    static final java.util.Set<String> LOCATION_SUBCOMMANDS = java.util.Set.of("rev-parse", GitCommand.INIT); //$NON-NLS-1$
 
-    /** How git starts a diagnostic line in its own (English) messages. */
+    /** How git starts a diagnostic line; its message language is pinned to C by {@link GitEnvironment}. */
     private static final java.util.regex.Pattern DIAGNOSTIC = java.util.regex.Pattern.compile(
         "^(?:fatal|error|warning|hint): "); //$NON-NLS-1$
 
     /**
      * The folders of this host that git itself prints are replaced by name, except what the command passed: the
      * whole output of the {@link #LOCATION_SUBCOMMANDS}, and elsewhere only git's diagnostic lines
-     * ({@code fatal:}, {@code error:}, {@code warning:}, {@code hint:}). Every other line is repository content
-     * (a diff, a commit message, a file) and stays byte for byte.
+     * ({@code fatal:}, {@code error:}, {@code warning:}, {@code hint:}). Every other line is passed through byte for
+     * byte: git mixes repository content and stored configuration on arbitrary lines.
      */
     static String withoutLocations(String output, List<String> argv, File workTree)
     {
