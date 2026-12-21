@@ -217,7 +217,7 @@ public class ToolsTab
 
         Link comparison = new Link(composite, SWT.WRAP);
         comparison.setText("Forwarded tools run as Workmate defines them, outside this server's guarantees. "
-            + "<a>What differs</a>");
+            + "Their descriptions nearly double the tool list a client loads. <a>What differs</a>");
         comparison.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
         comparison.addListener(SWT.Selection, event -> {
             if (!Program.launch(WORKMATE_COMPARISON_URL))

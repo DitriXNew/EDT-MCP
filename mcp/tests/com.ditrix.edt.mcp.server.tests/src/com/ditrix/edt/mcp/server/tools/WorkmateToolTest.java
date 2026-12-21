@@ -18,12 +18,15 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.settings.ToolPolicy;
+import com.ditrix.edt.mcp.server.tools.impl.EnableToolsetTool;
+import com.ditrix.edt.mcp.server.tools.impl.GetServerStatusTool;
 import com.ditrix.edt.mcp.server.tools.impl.ListToolsetsTool;
 import com.ditrix.edt.mcp.server.tools.impl.WorkmateTool;
 import com.ditrix.edt.mcp.server.tools.registry.WorkmateToolCatalogue;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.Specification;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import com.ditrix.edt.mcp.server.history.McpCallHistory;
@@ -141,6 +144,17 @@ public class WorkmateToolTest
                 assertTrue(unknown, unknown.contains("-32601"));
                 assertEquals(unknown.replace("workmate_Unknown", name), callTool(name, "{}"));
             }
+        }
+    }
+
+    @Test public void everyAnswerWithTheStatusDeclaresIt()
+    {
+        for (IMcpTool tool : List.of(new ListToolsetsTool(), new EnableToolsetTool(), new GetServerStatusTool()))
+        {
+            JsonObject answer = JsonParser.parseString(tool.execute(Map.of("toolsets", "[\"code\"]"))).getAsJsonObject();
+            JsonObject declared = JsonParser.parseString(tool.getOutputSchema()).getAsJsonObject().getAsJsonObject("properties");
+            assertTrue(tool.getName(), answer.has("workmateStatus"));
+            assertTrue(tool.getName() + answer.keySet(), declared.keySet().containsAll(answer.keySet()));
         }
     }
 

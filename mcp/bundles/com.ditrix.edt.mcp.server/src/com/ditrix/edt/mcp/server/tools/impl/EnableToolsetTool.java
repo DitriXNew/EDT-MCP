@@ -74,6 +74,7 @@ public class EnableToolsetTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("workmateStatus", "Whether Workmate tools are available, or why not") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("action", "'enabled' or 'disabled'") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty("applied", "Toolset ids the change was applied to") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty("invalid", "Requested ids that are not valid toolsets") //$NON-NLS-1$ //$NON-NLS-2$

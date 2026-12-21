@@ -63,6 +63,7 @@ public class ListToolsetsTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("workmateStatus", "Whether Workmate tools are available, or why not") //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("progressiveDisclosure", "Whether progressive disclosure is currently on") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("count", "Number of toolsets") //$NON-NLS-1$ //$NON-NLS-2$
             .objectArrayProperty("toolsets", "The toolsets (id, title, description, tools, toolCount, visible, core)") //$NON-NLS-1$ //$NON-NLS-2$

@@ -2653,6 +2653,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "workmateStatus": {
+          "type": "string"
         }
       },
       "required": [
@@ -4444,6 +4447,9 @@
             "ipc"
           ],
           "type": "object"
+        },
+        "workmateStatus": {
+          "type": "string"
         }
       },
       "required": [
@@ -5620,6 +5626,9 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "workmateStatus": {
+          "type": "string"
         }
       },
       "required": [

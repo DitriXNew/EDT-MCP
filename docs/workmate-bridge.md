@@ -136,6 +136,10 @@ on EDT 2027.1 (AI bundle 1.1.0 or later). It is off by default, including on hea
 It is independent of `ask_workmate`. Enabling it grants every admitted client access to future
 functions as Workmate adds them.
 
+The descriptions of Workmate's 30 functions take about 150 KB in `tools/list`, nearly as much as all
+of this server's own tools. A client that loads the whole list pays for them on every request.
+An unchecked function is not listed and costs nothing, so check only the ones you need.
+
 The server passes arguments and answers through as Workmate defines them. Workmate controls
 paths, size limits, validation and persistence. [What differs](https://github.com/DitriXNew/EDT-MCP/discussions/1454)
 
