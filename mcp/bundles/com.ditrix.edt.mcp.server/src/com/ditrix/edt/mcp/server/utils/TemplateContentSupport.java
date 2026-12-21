@@ -399,50 +399,74 @@ public final class TemplateContentSupport
         }
         if (template.getTemplateType() == TemplateType.TEXT_DOCUMENT)
         {
-            for (String key : spec.keySet())
-            {
-                if (!TEXT_KEYS.contains(key))
-                {
-                    return ToolResult.error("TextDocument template '" + fqn + "' cannot accept '" + key //$NON-NLS-1$ //$NON-NLS-2$
-                        + "'. Use template:{mode:\"replace\", text:\"...\", expectedHash:\"...\"}; cells, areas and other " //$NON-NLS-1$
-                        + "spreadsheet keys require a SpreadsheetDocument template.").toJson(); //$NON-NLS-1$
-                }
-            }
-            for (String key : Set.of(TEXT, EXPECTED_HASH, EXPECTED_SOURCE, MODE, OLD_TEXT))
-            {
-                if ((TEXT.equals(key) || spec.has(key)) && !isString(spec.get(key)))
-                {
-                    return ToolResult.error("template." + key + " must be a string. Read the text and contentHash " //$NON-NLS-1$ //$NON-NLS-2$
-                        + "with get_metadata_details and retry.").toJson(); //$NON-NLS-1$
-                }
-            }
-            if (spec.has(OVERWRITE) && !(spec.get(OVERWRITE).isJsonPrimitive()
-                && spec.get(OVERWRITE).getAsJsonPrimitive().isBoolean()))
-            {
-                return ToolResult.error("template.overwrite must be a boolean; use true only to force a full " //$NON-NLS-1$
-                    + "replace, or read get_metadata_details and supply expectedHash.").toJson(); //$NON-NLS-1$
-            }
-            String mode = textMode(spec);
-            if (!Set.of(SEARCH_REPLACE, REPLACE, APPEND).contains(mode))
-            {
-                return ToolResult.error("Invalid template.mode '" + mode //$NON-NLS-1$
-                    + "'; use searchReplace (default), replace or append.").toJson(); //$NON-NLS-1$
-            }
-            if (SEARCH_REPLACE.equals(mode) && (!spec.has(OLD_TEXT) || spec.get(OLD_TEXT).getAsString().isEmpty()))
-            {
-                return ToolResult.error("template.oldText must be a non-empty string for searchReplace. " //$NON-NLS-1$
-                    + "Read get_metadata_details and provide exactly one literal match.").toJson(); //$NON-NLS-1$
-            }
-            if (!SEARCH_REPLACE.equals(mode) && spec.has(OLD_TEXT))
-            {
-                return ToolResult.error("template.oldText is only accepted for searchReplace; remove it for mode=" //$NON-NLS-1$
-                    + mode + ".").toJson(); //$NON-NLS-1$
-            }
+            return textPayloadError(spec, fqn);
         }
-        else if (spec.has(EXPECTED_HASH))
+        if (spec.has(EXPECTED_HASH))
         {
             return ToolResult.error("template.expectedHash is supported only with template.text on a " //$NON-NLS-1$
                 + "TextDocument template; use template.cells for a SpreadsheetDocument.").toJson(); //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /** The payload refusal of a TextDocument template, or null. */
+    private static String textPayloadError(JsonObject spec, String fqn)
+    {
+        String keyError = textKeyError(spec, fqn);
+        if (keyError != null)
+        {
+            return keyError;
+        }
+        if (spec.has(OVERWRITE) && !(spec.get(OVERWRITE).isJsonPrimitive()
+            && spec.get(OVERWRITE).getAsJsonPrimitive().isBoolean()))
+        {
+            return ToolResult.error("template.overwrite must be a boolean; use true only to force a full " //$NON-NLS-1$
+                + "replace, or read get_metadata_details and supply expectedHash.").toJson(); //$NON-NLS-1$
+        }
+        return textModeError(spec);
+    }
+
+    /** The refusal of a key a TextDocument template does not accept, or of a non-string text member, or null. */
+    private static String textKeyError(JsonObject spec, String fqn)
+    {
+        for (String key : spec.keySet())
+        {
+            if (!TEXT_KEYS.contains(key))
+            {
+                return ToolResult.error("TextDocument template '" + fqn + "' cannot accept '" + key //$NON-NLS-1$ //$NON-NLS-2$
+                    + "'. Use template:{mode:\"replace\", text:\"...\", expectedHash:\"...\"}; cells, areas and other " //$NON-NLS-1$
+                    + "spreadsheet keys require a SpreadsheetDocument template.").toJson(); //$NON-NLS-1$
+            }
+        }
+        for (String key : Set.of(TEXT, EXPECTED_HASH, EXPECTED_SOURCE, MODE, OLD_TEXT))
+        {
+            if ((TEXT.equals(key) || spec.has(key)) && !isString(spec.get(key)))
+            {
+                return ToolResult.error("template." + key + " must be a string. Read the text and contentHash " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "with get_metadata_details and retry.").toJson(); //$NON-NLS-1$
+            }
+        }
+        return null;
+    }
+
+    /** The refusal of an invalid template.mode or of an oldText that does not fit it, or null. */
+    private static String textModeError(JsonObject spec)
+    {
+        String mode = textMode(spec);
+        if (!Set.of(SEARCH_REPLACE, REPLACE, APPEND).contains(mode))
+        {
+            return ToolResult.error("Invalid template.mode '" + mode //$NON-NLS-1$
+                + "'; use searchReplace (default), replace or append.").toJson(); //$NON-NLS-1$
+        }
+        if (SEARCH_REPLACE.equals(mode) && (!spec.has(OLD_TEXT) || spec.get(OLD_TEXT).getAsString().isEmpty()))
+        {
+            return ToolResult.error("template.oldText must be a non-empty string for searchReplace. " //$NON-NLS-1$
+                + "Read get_metadata_details and provide exactly one literal match.").toJson(); //$NON-NLS-1$
+        }
+        if (!SEARCH_REPLACE.equals(mode) && spec.has(OLD_TEXT))
+        {
+            return ToolResult.error("template.oldText is only accepted for searchReplace; remove it for mode=" //$NON-NLS-1$
+                + mode + ".").toJson(); //$NON-NLS-1$
         }
         return null;
     }

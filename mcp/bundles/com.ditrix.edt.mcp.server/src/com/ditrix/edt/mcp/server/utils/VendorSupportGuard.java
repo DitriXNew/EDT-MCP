@@ -450,18 +450,29 @@ public final class VendorSupportGuard
             {
                 continue;
             }
-            for (Object element : (List<?>)configuration.eGet(reference))
+            locked = firstLockedAmongTops((List<?>)configuration.eGet(reference), seen);
+            if (locked != null)
             {
-                if (!(element instanceof MdObject) || ((MdObject)element).eIsProxy() || !seen.add((MdObject)element))
-                {
-                    continue;
-                }
-                MdObject top = (MdObject)element;
-                locked = !allowsEdit(top) ? objectAddress(top) : firstLockedBelow(top, seen);
-                if (locked != null)
-                {
-                    return locked;
-                }
+                return locked;
+            }
+        }
+        return null;
+    }
+
+    /** The first locked object among one top-object collection of the root and their descendants. */
+    private static String firstLockedAmongTops(List<?> elements, Set<EObject> seen)
+    {
+        for (Object element : elements)
+        {
+            if (!(element instanceof MdObject) || ((MdObject)element).eIsProxy() || !seen.add((MdObject)element))
+            {
+                continue;
+            }
+            MdObject top = (MdObject)element;
+            String locked = !allowsEdit(top) ? objectAddress(top) : firstLockedBelow(top, seen);
+            if (locked != null)
+            {
+                return locked;
             }
         }
         return null;
