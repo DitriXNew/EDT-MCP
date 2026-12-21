@@ -216,18 +216,33 @@ public final class SearchResultFormatter
                 .append("). Use a smaller offset.\n").toString(); //$NON-NLS-1$
         }
 
+        sb.append(filesHeader(search));
+        int shown = appendFileRows(sb, search, limit, offset);
+        if (shown == 0)
+        {
+            return sb.append("\nA file row exceeds the output budget. Narrow the search with ").append(filters()) //$NON-NLS-1$
+                .append(".\n").toString(); //$NON-NLS-1$
+        }
+
+        sb.insert(noticeStart, Pagination.pageNotice(offset, shown, totalFiles));
+        return sb.toString();
+    }
+
+    private String filesHeader(ResourceTextSearch search)
+    {
         if (modules)
         {
             String[] pair = SearchHit.headers();
-            sb.append(search.getTextTemplates() == null
+            return search.getTextTemplates() == null
                 ? MarkdownUtils.tableHeader(pair[0], pair[1], MATCHES)
-                : MarkdownUtils.tableHeader(pair[0], pair[1], MATCHES, "Source")); //$NON-NLS-1$
+                : MarkdownUtils.tableHeader(pair[0], pair[1], MATCHES, "Source"); //$NON-NLS-1$
         }
-        else
-        {
-            sb.append(MarkdownUtils.tableHeader(SearchHit.headers()[0], MATCHES));
-        }
+        return MarkdownUtils.tableHeader(SearchHit.headers()[0], MATCHES);
+    }
 
+    /** Appends the rows of one page that fit the output budget; returns how many were appended. */
+    private int appendFileRows(StringBuilder sb, ResourceTextSearch search, int limit, int offset)
+    {
         int shown = 0;
         int index = 0;
         // A resource walk need not produce the same order across calls. Page by project-relative path.
@@ -244,18 +259,11 @@ public final class SearchResultFormatter
                 }
                 if (!fits || shown == limit)
                 {
-                    break;
+                    return shown;
                 }
             }
         }
-        if (shown == 0)
-        {
-            return sb.append("\nA file row exceeds the output budget. Narrow the search with ").append(filters()) //$NON-NLS-1$
-                .append(".\n").toString(); //$NON-NLS-1$
-        }
-
-        sb.insert(noticeStart, Pagination.pageNotice(offset, shown, totalFiles));
-        return sb.toString();
+        return shown;
     }
 
     private static String filesTitleQuery(String query)

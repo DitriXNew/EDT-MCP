@@ -269,25 +269,53 @@ public class QueryValidationService
         while (all.hasNext())
         {
             if (indicator.isCanceled()) return canceled(dcsMode);
-            EObject object = all.next();
-            if (object instanceof QuerySchemaTable)
-                sources.add(inspectSource((QuerySchemaTable)object, computer));
-            else if (object instanceof QuerySchemaTempTableDescription parameter)
-                sources.add(new Source(parameter,
-                    parameter.getTable() == null ? "<missing parameter>" : "&" + parameter.getTable().getName(),
-                    "External table parameter has no statically known field schema.", List.of(), null));
-            else if (object instanceof QuerySchemaNestedQuery nested)
-            {
-                var view = nested.getQuery() == null ? null : nested.getQuery().getDbViewByThis();
-                sources.add(snapshotSource(nested, "<subquery> " + nested.getAlias(), view,
-                    view == null ? null : new ArrayList<>(view.getFields())));
-            }
+            Source source = sourceOf(all.next(), computer);
+            if (source != null)
+                sources.add(source);
         }
         Result first = diagnostics(resource, nativeIssues, dcsMode, indicator, sources);
         if (!first.available() || nativeIssues.isEmpty()) return first;
+        return retried(new Pass(resource, validator, computer, dcsMode, indicator), nativeIssues, sources, first);
+    }
+
+    /** One inspection's inputs, shared by its first verdict and the projected-reference retry. */
+    private record Pass(XtextResource resource, IResourceValidator validator, DbViewFieldComputer computer,
+        boolean dcsMode, CancelIndicator indicator)
+    {
+    }
+
+    /** The query source an AST node declares, or null when the node declares none. */
+    private static Source sourceOf(EObject object, DbViewFieldComputer computer)
+    {
+        if (object instanceof QuerySchemaTable)
+            return inspectSource((QuerySchemaTable)object, computer);
+        if (object instanceof QuerySchemaTempTableDescription parameter)
+            return new Source(parameter,
+                parameter.getTable() == null ? "<missing parameter>" : "&" + parameter.getTable().getName(),
+                "External table parameter has no statically known field schema.", List.of(), null);
+        if (object instanceof QuerySchemaNestedQuery nested)
+        {
+            var view = nested.getQuery() == null ? null : nested.getQuery().getDbViewByThis();
+            return snapshotSource(nested, "<subquery> " + nested.getAlias(), view,
+                view == null ? null : new ArrayList<>(view.getFields()));
+        }
+        return null;
+    }
+
+    /**
+     * The projected-reference retry after a first verdict with native issues: the second verdict when it is
+     * available, the first when the retry changed nothing, or the first with a timeout warning when the retry
+     * exhausted the deadline.
+     */
+    private static Result retried(Pass pass, List<Issue> nativeIssues, List<Source> sources, Result first)
+    {
+        XtextResource resource = pass.resource();
+        boolean dcsMode = pass.dcsMode();
+        CancelIndicator indicator = pass.indicator();
         try
         {
-            var second = ProjectedReferenceRetry.retry(resource, nativeIssues, validator, computer, indicator);
+            var second = ProjectedReferenceRetry.retry(resource, nativeIssues, pass.validator(), pass.computer(),
+                indicator);
             if (!indicator.isCanceled())
             {
                 if (second == nativeIssues) return first;

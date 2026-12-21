@@ -545,36 +545,11 @@ public class RestartJobFailureSignal implements AutoCloseable
         {
             if (observingClean)
             {
-                for (CleanRestartEpoch epoch : cleans)
-                {
-                    epoch.finished(event);
-                }
-                if (foreign == null)
-                {
-                    unknownCompletion = true;
-                }
-                else
-                {
-                    foreignProjects.addAll(foreign);
-                }
+                recordCleanCompletion(event, foreign);
             }
             if (failedRestart && !unscopedFailure)
             {
-                if (projects == null)
-                {
-                    unscopedFailure = true;
-                    failures.add(new Failure(result, null));
-                }
-                else
-                {
-                    var firstFailures = new LinkedHashSet<>(projects);
-                    firstFailures.removeAll(failedProjects);
-                    if (!firstFailures.isEmpty() || failures.isEmpty())
-                    {
-                        failedProjects.addAll(firstFailures);
-                        failures.add(new Failure(result, firstFailures));
-                    }
-                }
+                recordFailure(result, projects);
             }
             unfinished.remove(job);
             if (endedWhileOpening != null)
@@ -585,22 +560,61 @@ public class RestartJobFailureSignal implements AutoCloseable
         if (failedRestart && relevant(projects))
         {
             failed.countDown();
-            String outcome;
-            if (result.getSeverity() == IStatus.CANCEL)
-            {
-                outcome = "was cancelled"; //$NON-NLS-1$
-            }
-            else if (result.getSeverity() == IStatus.ERROR)
-            {
-                outcome = "failed"; //$NON-NLS-1$
-            }
-            else
-            {
-                outcome = "did not complete"; //$NON-NLS-1$
-            }
+            String outcome = outcomeOf(result);
             Log.warning("EDT project services restart " + outcome //$NON-NLS-1$
                 + ": " + describe(result)); //$NON-NLS-1$
         }
+    }
+
+    /** Hands a restart job's end to the observed cleans and records its foreign reach. Caller holds this monitor. */
+    private void recordCleanCompletion(IJobChangeEvent event, Collection<String> foreign)
+    {
+        for (CleanRestartEpoch epoch : cleans)
+        {
+            epoch.finished(event);
+        }
+        if (foreign == null)
+        {
+            unknownCompletion = true;
+        }
+        else
+        {
+            foreignProjects.addAll(foreign);
+        }
+    }
+
+    /** Records a failed restart once per newly failed project, or once unscoped. Caller holds this monitor. */
+    private void recordFailure(IStatus result, Collection<String> projects)
+    {
+        if (projects == null)
+        {
+            unscopedFailure = true;
+            failures.add(new Failure(result, null));
+        }
+        else
+        {
+            var firstFailures = new LinkedHashSet<>(projects);
+            firstFailures.removeAll(failedProjects);
+            if (!firstFailures.isEmpty() || failures.isEmpty())
+            {
+                failedProjects.addAll(firstFailures);
+                failures.add(new Failure(result, firstFailures));
+            }
+        }
+    }
+
+    /** How a failed restart ended, for the log. */
+    private static String outcomeOf(IStatus result)
+    {
+        if (result.getSeverity() == IStatus.CANCEL)
+        {
+            return "was cancelled"; //$NON-NLS-1$
+        }
+        if (result.getSeverity() == IStatus.ERROR)
+        {
+            return "failed"; //$NON-NLS-1$
+        }
+        return "did not complete"; //$NON-NLS-1$
     }
 
     /** The projects {@code job} restarts; null (always relevant) when unscoped or unreadable. */

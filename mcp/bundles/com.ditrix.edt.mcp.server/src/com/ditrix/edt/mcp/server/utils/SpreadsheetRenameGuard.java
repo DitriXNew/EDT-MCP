@@ -116,31 +116,38 @@ public final class SpreadsheetRenameGuard
         EClass ownerType = owner.eClass();
         for (var counterpart : planned.counterparts())
         {
-            var model = BmModelResolver.resolve(counterpart.project());
-            if (!model.isAvailable())
-            {
-                return SpreadsheetRenameOwners.changedScope();
-            }
-            OwnerScan extension = BmTransactions.read(model.getModel(), "Read extension spreadsheet language risk", //$NON-NLS-1$
-                (tx, monitor) -> {
-                    MdObject affectedOwner = counterpart.resolve(tx, ownerType);
-                    if (affectedOwner == null)
-                    {
-                        return null;
-                    }
-                    return scanOwner(counterpart.project(), affectedOwner, tx, generator);
-                });
-            if (extension == null)
-            {
-                return SpreadsheetRenameOwners.changedScope();
-            }
-            String extensionRefusal = extension.refusal(counterpart.project().getName(), ownerFqn, true, null);
+            String extensionRefusal = counterpartRefusal(counterpart, ownerType, ownerFqn, generator);
             if (extensionRefusal != null)
             {
                 return extensionRefusal;
             }
         }
         return null;
+    }
+
+    /** The refusal for one extension counterpart of the renamed owner, or {@code null} when it is safe. */
+    private static String counterpartRefusal(SpreadsheetRenameOwners.Counterpart counterpart, EClass ownerType,
+        String ownerFqn, ITopObjectFqnGenerator generator)
+    {
+        var model = BmModelResolver.resolve(counterpart.project());
+        if (!model.isAvailable())
+        {
+            return SpreadsheetRenameOwners.changedScope();
+        }
+        OwnerScan extension = BmTransactions.read(model.getModel(), "Read extension spreadsheet language risk", //$NON-NLS-1$
+            (tx, monitor) -> {
+                MdObject affectedOwner = counterpart.resolve(tx, ownerType);
+                if (affectedOwner == null)
+                {
+                    return null;
+                }
+                return scanOwner(counterpart.project(), affectedOwner, tx, generator);
+            });
+        if (extension == null)
+        {
+            return SpreadsheetRenameOwners.changedScope();
+        }
+        return extension.refusal(counterpart.project().getName(), ownerFqn, true, null);
     }
 
     private static String unavailableNames(String projectName, String ownerFqn)
@@ -258,42 +265,64 @@ public final class SpreadsheetRenameGuard
             var evidence = reader.apply(candidate);
             if (evidence.availability() != ProjectSpreadsheetReader.Availability.SECURE)
             {
-                return "EDT has a blank language description in spreadsheet template '" //$NON-NLS-1$
-                    + candidate.templateName() + (extension ? "' in extension project '" : IN_PROJECT) //$NON-NLS-1$
-                    + projectName
-                    + "', and its saved description cannot be verified safely. Nothing was renamed. " //$NON-NLS-1$
-                    + "Preserve unsaved work. Close the spreadsheet editors before retrying. If the error " //$NON-NLS-1$
-                    + "persists, use clean_project to reload the saved files without reopening the template, " //$NON-NLS-1$
-                    + "or provide a synonym for the language in EDT's active editing language before reopening."; //$NON-NLS-1$
+                return unverifiedRefusal(projectName, candidate, extension);
             }
             LanguageKey lost = evidence.loss();
             if (lost != null)
             {
-                if (mayRepair && candidate.workbookId() != IBmObject.BM_NULL_ID && stamp != IResource.NULL_STAMP
-                    && !evidence.descriptions().isEmpty() && stamp == synchronizedStamp(candidate.file()))
+                var entry = repairEntry(mayRepair, candidate, evidence, stamp, reader);
+                if (entry == null)
                 {
-                    // Recheck secure bytes and the Eclipse stamp before admitting the native rename.
-                    var checked = reader.apply(candidate);
-                    if (checked.availability() == ProjectSpreadsheetReader.Availability.SECURE
-                        && checked.descriptions().equals(evidence.descriptions())
-                        && stamp == synchronizedStamp(candidate.file()))
-                    {
-                        entries.add(new SpreadsheetRenameRepair.Entry(candidate.workbookId(), checked.descriptions()));
-                        continue;
-                    }
+                    return lossRefusal(projectName, ownerFqn, candidate, lost);
                 }
-                return "Renaming '" + MetadataTypeUtils.toCanonicalEnglishFqn(ownerFqn) //$NON-NLS-1$
-                    + "' would erase the saved language description for '" + lost.id() //$NON-NLS-1$
-                    + "' in spreadsheet template '" + candidate.templateName() //$NON-NLS-1$
-                    + IN_PROJECT + projectName + "'. Nothing was renamed. Preserve any unsaved work, " //$NON-NLS-1$
-                    + "close the spreadsheet editors and retry. If the error persists, use clean_project " //$NON-NLS-1$
-                    + "to reload the saved files without reopening the template, or provide a synonym for the language " //$NON-NLS-1$
-                    + "in EDT's active editing language before reopening."; //$NON-NLS-1$
+                entries.add(entry);
             }
         }
         if (!entries.isEmpty())
         {
             repair.arm(entries);
+        }
+        return null;
+    }
+
+    private static String unverifiedRefusal(String projectName, Candidate candidate, boolean extension)
+    {
+        return "EDT has a blank language description in spreadsheet template '" //$NON-NLS-1$
+            + candidate.templateName() + (extension ? "' in extension project '" : IN_PROJECT) //$NON-NLS-1$
+            + projectName
+            + "', and its saved description cannot be verified safely. Nothing was renamed. " //$NON-NLS-1$
+            + "Preserve unsaved work. Close the spreadsheet editors before retrying. If the error " //$NON-NLS-1$
+            + "persists, use clean_project to reload the saved files without reopening the template, " //$NON-NLS-1$
+            + "or provide a synonym for the language in EDT's active editing language before reopening."; //$NON-NLS-1$
+    }
+
+    private static String lossRefusal(String projectName, String ownerFqn, Candidate candidate, LanguageKey lost)
+    {
+        return "Renaming '" + MetadataTypeUtils.toCanonicalEnglishFqn(ownerFqn) //$NON-NLS-1$
+            + "' would erase the saved language description for '" + lost.id() //$NON-NLS-1$
+            + "' in spreadsheet template '" + candidate.templateName() //$NON-NLS-1$
+            + IN_PROJECT + projectName + "'. Nothing was renamed. Preserve any unsaved work, " //$NON-NLS-1$
+            + "close the spreadsheet editors and retry. If the error persists, use clean_project " //$NON-NLS-1$
+            + "to reload the saved files without reopening the template, or provide a synonym for the language " //$NON-NLS-1$
+            + "in EDT's active editing language before reopening."; //$NON-NLS-1$
+    }
+
+    /** The repair entry that restores a lost description, or {@code null} when the rename cannot be admitted. */
+    private static SpreadsheetRenameRepair.Entry repairEntry(boolean mayRepair, Candidate candidate,
+        ProjectSpreadsheetReader.Evidence evidence, long stamp,
+        Function<Candidate, ProjectSpreadsheetReader.Evidence> reader)
+    {
+        if (mayRepair && candidate.workbookId() != IBmObject.BM_NULL_ID && stamp != IResource.NULL_STAMP
+            && !evidence.descriptions().isEmpty() && stamp == synchronizedStamp(candidate.file()))
+        {
+            // Recheck secure bytes and the Eclipse stamp before admitting the native rename.
+            var checked = reader.apply(candidate);
+            if (checked.availability() == ProjectSpreadsheetReader.Availability.SECURE
+                && checked.descriptions().equals(evidence.descriptions())
+                && stamp == synchronizedStamp(candidate.file()))
+            {
+                return new SpreadsheetRenameRepair.Entry(candidate.workbookId(), checked.descriptions());
+            }
         }
         return null;
     }
@@ -418,11 +447,7 @@ public final class SpreadsheetRenameGuard
             new ByteArrayInputStream(input.readNBytes(MAX_HEADER_BYTES)));
         try
         {
-            if (xml.nextTag() != XMLStreamConstants.START_ELEMENT || !element(xml, "document") //$NON-NLS-1$
-                || xml.nextTag() != XMLStreamConstants.START_ELEMENT || !element(xml, "languageSettings")) //$NON-NLS-1$
-            {
-                throw new XMLStreamException("Unrecognized spreadsheet language header"); //$NON-NLS-1$
-            }
+            requireLanguageHeader(xml);
             Set<LanguageKey> visited = new HashSet<>();
             Map<LanguageKey, String> possibleLoss = new LinkedHashMap<>();
             while (xml.nextTag() == XMLStreamConstants.START_ELEMENT)
@@ -436,40 +461,15 @@ public final class SpreadsheetRenameGuard
                 {
                     throw new XMLStreamException("Unrecognized spreadsheet language entry"); //$NON-NLS-1$
                 }
-                String id = null;
-                String code = null;
-                String description = null;
-                while (xml.nextTag() == XMLStreamConstants.START_ELEMENT)
-                {
-                    if (element(xml, "id") && id == null) //$NON-NLS-1$
-                    {
-                        id = xml.getElementText();
-                    }
-                    else if (element(xml, "code") && code == null) //$NON-NLS-1$
-                    {
-                        code = xml.getElementText();
-                    }
-                    else if (element(xml, "description") && description == null) //$NON-NLS-1$
-                    {
-                        description = xml.getElementText();
-                    }
-                    else
-                    {
-                        throw new XMLStreamException("Unrecognized spreadsheet language field"); //$NON-NLS-1$
-                    }
-                }
-                if (blank(id) || blank(code))
-                {
-                    throw new XMLStreamException("Spreadsheet language key is incomplete"); //$NON-NLS-1$
-                }
-                LanguageKey key = new LanguageKey(id, code);
+                SavedLanguage language = readLanguageInfo(xml);
+                LanguageKey key = language.key();
                 if (!visited.add(key))
                 {
                     possibleLoss.remove(key);
                 }
-                else if (modelBlank.contains(key) && !blank(description))
+                else if (modelBlank.contains(key) && !blank(language.description()))
                 {
-                    possibleLoss.put(key, description);
+                    possibleLoss.put(key, language.description());
                 }
             }
             return possibleLoss;
@@ -478,6 +478,52 @@ public final class SpreadsheetRenameGuard
         {
             xml.close();
         }
+    }
+
+    private static void requireLanguageHeader(XMLStreamReader xml) throws XMLStreamException
+    {
+        if (xml.nextTag() != XMLStreamConstants.START_ELEMENT || !element(xml, "document") //$NON-NLS-1$
+            || xml.nextTag() != XMLStreamConstants.START_ELEMENT || !element(xml, "languageSettings")) //$NON-NLS-1$
+        {
+            throw new XMLStreamException("Unrecognized spreadsheet language header"); //$NON-NLS-1$
+        }
+    }
+
+    /** A saved {@code languageInfo} entry: its key and its description, which may be absent. */
+    private record SavedLanguage(LanguageKey key, String description)
+    {
+    }
+
+    /** Reads the fields of the current {@code languageInfo} element up to its end. */
+    private static SavedLanguage readLanguageInfo(XMLStreamReader xml) throws XMLStreamException
+    {
+        String id = null;
+        String code = null;
+        String description = null;
+        while (xml.nextTag() == XMLStreamConstants.START_ELEMENT)
+        {
+            if (element(xml, "id") && id == null) //$NON-NLS-1$
+            {
+                id = xml.getElementText();
+            }
+            else if (element(xml, "code") && code == null) //$NON-NLS-1$
+            {
+                code = xml.getElementText();
+            }
+            else if (element(xml, "description") && description == null) //$NON-NLS-1$
+            {
+                description = xml.getElementText();
+            }
+            else
+            {
+                throw new XMLStreamException("Unrecognized spreadsheet language field"); //$NON-NLS-1$
+            }
+        }
+        if (blank(id) || blank(code))
+        {
+            throw new XMLStreamException("Spreadsheet language key is incomplete"); //$NON-NLS-1$
+        }
+        return new SavedLanguage(new LanguageKey(id, code), description);
     }
 
     private static boolean element(XMLStreamReader xml, String name)

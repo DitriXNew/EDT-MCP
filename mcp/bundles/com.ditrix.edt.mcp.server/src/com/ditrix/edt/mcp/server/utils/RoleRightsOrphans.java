@@ -497,12 +497,9 @@ public final class RoleRightsOrphans
             && "ExternalDataSource".equals(MetadataTypeUtils.toEnglishSingular(parts[0]))) //$NON-NLS-1$
         {
             parts = address.split("\\.", -1); //$NON-NLS-1$
-            for (String part : parts)
+            if (hasBlankSegment(parts))
             {
-                if (part.isEmpty() || !part.equals(part.trim()))
-                {
-                    return Verdict.UNDETERMINED;
-                }
+                return Verdict.UNDETERMINED;
             }
         }
         if (!MetadataNodeResolver.isValidArity(parts.length))
@@ -524,43 +521,69 @@ public final class RoleRightsOrphans
         {
             return Verdict.UNDETERMINED;
         }
-        MdObject current = (MdObject)top;
+        return walkChildren((MdObject)top, parts);
+    }
+
+    /** Whether a segment of an exact-split address is empty or padded with whitespace. */
+    private static boolean hasBlankSegment(String[] parts)
+    {
+        for (String part : parts)
+        {
+            if (part.isEmpty() || !part.equals(part.trim()))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Walks the {@code Kind.Name} pairs of an address below its top object. */
+    private static Verdict walkChildren(MdObject top, String[] parts)
+    {
+        MdObject current = top;
         for (int i = 2; i + 1 < parts.length; i += 2)
         {
-            EStructuralFeature feature = MetadataNodeResolver.childFeature(current.eClass(), parts[i]);
-            if (feature == null || !feature.isMany())
+            Level level = walkLevel(current, parts[i], parts[i + 1]);
+            if (level.child() == null)
             {
-                return Verdict.UNDETERMINED;
+                return level.missing();
             }
-            MdObject child = null;
-            boolean caseOnly = false;
-            // An unresolved element has no readable name, so it may be the one addressed: the level
-            // cannot be proven absent.
-            boolean unresolved = false;
-            for (Object element : (List<?>)current.eGet(feature))
-            {
-                if (element instanceof EObject && ((EObject)element).eIsProxy())
-                {
-                    unresolved = true;
-                }
-                else if (element instanceof MdObject md)
-                {
-                    String name = md.getName();
-                    if (parts[i + 1].equals(name))
-                    {
-                        child = md;
-                        break;
-                    }
-                    caseOnly |= parts[i + 1].equalsIgnoreCase(name);
-                }
-            }
-            if (child == null)
-            {
-                return caseOnly || unresolved ? Verdict.UNDETERMINED : Verdict.ABSENT;
-            }
-            current = child;
+            current = level.child();
         }
         return Verdict.PRESENT;
+    }
+
+    /** One walked address level: the matching child, or why there is none. */
+    private record Level(MdObject child, Verdict missing) { }
+
+    private static Level walkLevel(MdObject current, String kind, String name)
+    {
+        EStructuralFeature feature = MetadataNodeResolver.childFeature(current.eClass(), kind);
+        if (feature == null || !feature.isMany())
+        {
+            return new Level(null, Verdict.UNDETERMINED);
+        }
+        boolean caseOnly = false;
+        // An unresolved element has no readable name, so it may be the one addressed: the level
+        // cannot be proven absent.
+        boolean unresolved = false;
+        for (Object element : (List<?>)current.eGet(feature))
+        {
+            if (element instanceof EObject && ((EObject)element).eIsProxy())
+            {
+                unresolved = true;
+            }
+            else if (element instanceof MdObject md)
+            {
+                String childName = md.getName();
+                if (name.equals(childName))
+                {
+                    return new Level(md, null);
+                }
+                caseOnly |= name.equalsIgnoreCase(childName);
+            }
+        }
+        return new Level(null, caseOnly || unresolved ? Verdict.UNDETERMINED : Verdict.ABSENT);
     }
 
     /**

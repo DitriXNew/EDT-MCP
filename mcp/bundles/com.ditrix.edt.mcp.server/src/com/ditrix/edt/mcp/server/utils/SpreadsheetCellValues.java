@@ -48,24 +48,33 @@ public final class SpreadsheetCellValues
             if (raw.isJsonPrimitive() && raw.getAsJsonPrimitive().isString())
                 scalar = raw.getAsString();
             else if (raw.isJsonObject() && raw.getAsJsonObject().size() <= 8)
-            {
-                formats = new LinkedHashMap<>();
-                for (var member : raw.getAsJsonObject().entrySet())
-                {
-                    if (member.getKey().isBlank() || member.getKey().length() > 32
-                        || !member.getValue().isJsonPrimitive()
-                        || !member.getValue().getAsJsonPrimitive().isString())
-                        throw Refusals.argument(where + ".format: use a language-code map of strings or a string."); //$NON-NLS-1$
-                    formats.put(member.getKey(), member.getValue().getAsString());
-                }
-            }
+                formats = formatMap(raw.getAsJsonObject(), where);
             else
                 throw Refusals.argument(where + ".format: use a string or a language-code map (up to 8 languages)."); //$NON-NLS-1$
-            if (scalar != null && scalar.length() > 2048
-                || formats != null && formats.values().stream().anyMatch(text -> text.length() > 2048))
-                throw Refusals.argument(where + ".format: each format string must be at most 2048 characters."); //$NON-NLS-1$
+            checkFormatLengths(scalar, formats, where);
         }
         return new Patch(where, contains, protection, type, scalar, formats);
+    }
+
+    private static Map<String, String> formatMap(JsonObject raw, String where)
+    {
+        Map<String, String> formats = new LinkedHashMap<>();
+        for (var member : raw.entrySet())
+        {
+            if (member.getKey().isBlank() || member.getKey().length() > 32
+                || !member.getValue().isJsonPrimitive()
+                || !member.getValue().getAsJsonPrimitive().isString())
+                throw Refusals.argument(where + ".format: use a language-code map of strings or a string."); //$NON-NLS-1$
+            formats.put(member.getKey(), member.getValue().getAsString());
+        }
+        return formats;
+    }
+
+    private static void checkFormatLengths(String scalar, Map<String, String> formats, String where)
+    {
+        if (scalar != null && scalar.length() > 2048
+            || formats != null && formats.values().stream().anyMatch(text -> text.length() > 2048))
+            throw Refusals.argument(where + ".format: each format string must be at most 2048 characters."); //$NON-NLS-1$
     }
 
     private static JsonElement value(JsonObject entry, String key)
@@ -135,19 +144,21 @@ public final class SpreadsheetCellValues
             if (contains != null) format.setContainsValue(contains);
             if (protection != null) format.setProtection(protection);
             if (type != null) format.setValueType(EcoreUtil.copy(type));
-            if (scalar != null || formats != null)
+            if (scalar != null || formats != null) applyDataFormat(format, language, inherited);
+        }
+
+        private void applyDataFormat(Format format, String language, Format inherited)
+        {
+            LocalString text = format.getDataFormat();
+            if (text == null && inherited != null && inherited.getDataFormat() != null)
+                text = EcoreUtil.copy(inherited.getDataFormat());
+            if (text == null) text = ContentFactory.eINSTANCE.createLocalString();
+            if (formats != null) text.getContent().putAll(formats);
+            else
             {
-                LocalString text = format.getDataFormat();
-                if (text == null && inherited != null && inherited.getDataFormat() != null)
-                    text = EcoreUtil.copy(inherited.getDataFormat());
-                if (text == null) text = ContentFactory.eINSTANCE.createLocalString();
-                if (formats != null) text.getContent().putAll(formats);
-                else
-                {
-                    text.getContent().put(language == null || language.isBlank() ? "#" : language, scalar); //$NON-NLS-1$
-                }
-                format.setDataFormat(text);
+                text.getContent().put(language == null || language.isBlank() ? "#" : language, scalar); //$NON-NLS-1$
             }
+            format.setDataFormat(text);
         }
     }
 
@@ -256,34 +267,40 @@ public final class SpreadsheetCellValues
                     result.addProperty("truncated", true); //$NON-NLS-1$
                     break;
                 }
-                String kind = McoreUtil.getTypeName(item);
-                if (kind == null) kind = "unknown"; //$NON-NLS-1$
-                if (kind.length() > 256)
-                {
-                    kind = kind.substring(0, 256);
-                    result.addProperty("truncated", true); //$NON-NLS-1$
-                }
-                JsonObject value = new JsonObject();
-                value.addProperty("kind", kind); //$NON-NLS-1$
-                if ("Number".equals(kind) && type.getNumberQualifiers() != null) //$NON-NLS-1$
-                {
-                    var q = type.getNumberQualifiers();
-                    value.addProperty("precision", q.getPrecision()); //$NON-NLS-1$
-                    value.addProperty("scale", q.getScale()); //$NON-NLS-1$
-                    value.addProperty("nonNegative", q.isNonNegative()); //$NON-NLS-1$
-                }
-                if ("String".equals(kind) && type.getStringQualifiers() != null) //$NON-NLS-1$
-                {
-                    var q = type.getStringQualifiers();
-                    value.addProperty("length", q.getLength()); //$NON-NLS-1$
-                    value.addProperty("fixed", q.isFixed()); //$NON-NLS-1$
-                }
-                if ("Date".equals(kind) && type.getDateQualifiers() != null) //$NON-NLS-1$
-                    value.addProperty("fractions", type.getDateQualifiers().getDateFractions().getName()); //$NON-NLS-1$
-                items.add(value);
+                items.add(typeItemJson(type, McoreUtil.getTypeName(item), result));
             }
         }
         result.add(TYPES, items);
         return result;
+    }
+
+    /** One item of {@link #typeJson}; a kind cut to 256 characters marks {@code result} truncated. */
+    private static JsonObject typeItemJson(TypeDescription type, String typeName, JsonObject result)
+    {
+        String kind = typeName;
+        if (kind == null) kind = "unknown"; //$NON-NLS-1$
+        if (kind.length() > 256)
+        {
+            kind = kind.substring(0, 256);
+            result.addProperty("truncated", true); //$NON-NLS-1$
+        }
+        JsonObject value = new JsonObject();
+        value.addProperty("kind", kind); //$NON-NLS-1$
+        if ("Number".equals(kind) && type.getNumberQualifiers() != null) //$NON-NLS-1$
+        {
+            var q = type.getNumberQualifiers();
+            value.addProperty("precision", q.getPrecision()); //$NON-NLS-1$
+            value.addProperty("scale", q.getScale()); //$NON-NLS-1$
+            value.addProperty("nonNegative", q.isNonNegative()); //$NON-NLS-1$
+        }
+        if ("String".equals(kind) && type.getStringQualifiers() != null) //$NON-NLS-1$
+        {
+            var q = type.getStringQualifiers();
+            value.addProperty("length", q.getLength()); //$NON-NLS-1$
+            value.addProperty("fixed", q.isFixed()); //$NON-NLS-1$
+        }
+        if ("Date".equals(kind) && type.getDateQualifiers() != null) //$NON-NLS-1$
+            value.addProperty("fractions", type.getDateQualifiers().getDateFractions().getName()); //$NON-NLS-1$
+        return value;
     }
 }
