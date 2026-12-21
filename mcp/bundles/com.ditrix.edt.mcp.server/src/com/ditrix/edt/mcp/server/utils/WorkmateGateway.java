@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import com.ditrix.edt.mcp.server.protocol.ForwardedToolNames;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -33,11 +34,11 @@ import com.ditrix.edt.mcp.server.utils.WorkmateConversation.TurnSender;
  */
 public class WorkmateGateway
 {
-    public static final String PREFIX = "workmate_";
+    public static final String PREFIX = ForwardedToolNames.PREFIX;
 
     public static boolean forwarded(String name)
     {
-        return name != null && name.startsWith(PREFIX);
+        return ForwardedToolNames.forwarded(name);
     }
 
     public record Specification(String name, String description, String schema) {}

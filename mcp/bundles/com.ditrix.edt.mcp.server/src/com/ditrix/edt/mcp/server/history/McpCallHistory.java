@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 
-import com.ditrix.edt.mcp.server.utils.WorkmateGateway;
+import com.ditrix.edt.mcp.server.protocol.ForwardedToolNames;
 
 /**
  * Bounded, thread-safe in-memory ring of {@link McpCallRecord} exchanges captured
@@ -142,7 +142,7 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
     public static boolean sensitive(String toolName)
     {
         return "set_infobase_credentials".equals(toolName) || "create_infobase".equals(toolName)
-            || WorkmateGateway.forwarded(toolName)
+            || ForwardedToolNames.forwarded(toolName)
             || "git".equals(toolName) || "ask_workmate".equals(toolName);
     }
 
