@@ -9,6 +9,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
@@ -70,6 +71,61 @@ public class AdoptedUpdateRunTest
         {
             assertNotNull("the extension is free once the update ended", again); //$NON-NLS-1$
         }
+    }
+
+    @Test
+    public void testAnInterruptedCallerStillWaitsForTheWorkerAndKeepsItsInterrupt() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean workerEnded = new AtomicBoolean();
+        AtomicBoolean endedBeforeReturn = new AtomicBoolean();
+        AtomicBoolean interruptKept = new AtomicBoolean();
+        AdoptedUpdateRun.Pump stopped = new AdoptedUpdateRun.Pump()
+        {
+            @Override
+            public boolean stopped()
+            {
+                return true;
+            }
+
+            @Override
+            public void turn()
+            {
+                // Never turned: the loop is stopped.
+            }
+
+            @Override
+            public void wake()
+            {
+                // Nothing sleeps in this loop.
+            }
+        };
+        Thread caller = new Thread(() -> {
+            Thread.currentThread().interrupt();
+            AdoptedUpdateRun.runOnWorker(() -> {
+                release.await();
+                workerEnded.set(true);
+            }, stopped);
+            endedBeforeReturn.set(workerEnded.get());
+            interruptKept.set(Thread.currentThread().isInterrupted());
+        });
+        caller.start();
+        try
+        {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (caller.isAlive() && caller.getState() != Thread.State.WAITING && System.nanoTime() < deadline)
+            {
+                Thread.onSpinWait();
+            }
+            assertTrue("the interrupted caller waits for the worker", caller.isAlive()); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+        }
+        caller.join(10_000L);
+        assertTrue("the worker ended before the caller returned", endedBeforeReturn.get()); //$NON-NLS-1$
+        assertTrue("the caller's interrupt survives the wait", interruptKept.get()); //$NON-NLS-1$
     }
 
     @Test

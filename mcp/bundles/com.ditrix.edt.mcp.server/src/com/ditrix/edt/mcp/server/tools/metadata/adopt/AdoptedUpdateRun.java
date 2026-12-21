@@ -3,8 +3,8 @@
 package com.ditrix.edt.mcp.server.tools.metadata.adopt;
 
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.swt.widgets.Display;
@@ -117,7 +117,7 @@ public final class AdoptedUpdateRun
      */
     static Throwable runOnWorker(Work work, Pump pump)
     {
-        CountDownLatch done = new CountDownLatch(1);
+        CompletableFuture<Void> done = new CompletableFuture<>();
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread worker = DaemonThreads.named("EDT-MCP adopted object update").newThread(() -> { //$NON-NLS-1$
             try
@@ -126,21 +126,22 @@ public final class AdoptedUpdateRun
             }
             finally
             {
-                done.countDown();
+                done.complete(null);
                 pump.wake();
             }
         });
         worker.start();
         try
         {
-            while (done.getCount() > 0 && !pump.stopped())
+            while (!done.isDone() && !pump.stopped())
             {
                 pump.turn();
             }
         }
         finally
         {
-            awaitUninterruptibly(done);
+            // join() waits through interrupts and keeps the thread's interrupt flag set.
+            done.join();
         }
         return failure.get();
     }
@@ -155,26 +156,6 @@ public final class AdoptedUpdateRun
         catch (Throwable t) // NOSONAR reported to the caller, which decides what to say
         {
             return t;
-        }
-    }
-
-    private static void awaitUninterruptibly(CountDownLatch done)
-    {
-        boolean interrupted = false;
-        while (done.getCount() > 0)
-        {
-            try
-            {
-                done.await();
-            }
-            catch (InterruptedException e)
-            {
-                interrupted = true;
-            }
-        }
-        if (interrupted)
-        {
-            Thread.currentThread().interrupt();
         }
     }
 }

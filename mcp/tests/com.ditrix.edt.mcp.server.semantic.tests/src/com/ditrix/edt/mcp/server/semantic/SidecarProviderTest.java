@@ -1419,6 +1419,36 @@ public class SidecarProviderTest {
         assertTrue(stderrClosed.get());
     }
 
+    @Test public void unsolicitedLinesStillLeaveEofForAWaitingRequest() throws Exception {
+        var reader = new AtomicReference<Thread>();
+        var process = new Process() {
+            final java.io.OutputStream input = new java.io.ByteArrayOutputStream();
+            final java.io.InputStream output = new java.io.ByteArrayInputStream(
+                "first\nsecond\nthird\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            final java.io.InputStream error = new java.io.ByteArrayInputStream(new byte[0]);
+            @Override public java.io.OutputStream getOutputStream() { return input; }
+            // Only the stdout reader asks for stdout, so this records its thread.
+            @Override public java.io.InputStream getInputStream() { reader.set(Thread.currentThread()); return output; }
+            @Override public java.io.InputStream getErrorStream() { return error; }
+            @Override public int waitFor() { return 0; }
+            @Override public int exitValue() { return 0; }
+            @Override public void destroy() {}
+        };
+        try (var sidecar = new SidecarProcess(process, false, s -> {})) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (reader.get() == null && System.nanoTime() < deadline) { Thread.onSpinWait(); }
+            assertNotNull(reader.get());
+            reader.get().join(5_000L);
+            assertFalse("the reader queued its EOF and ended", reader.get().isAlive());
+            var stale = sidecar.send("embed", Map.of(), Duration.ofSeconds(5), System::nanoTime);
+            var exited = sidecar.send("embed", Map.of(), Duration.ofSeconds(5), System::nanoTime);
+            var staleFailure = assertThrows(ExecutionException.class, () -> stale.reply.get(5, TimeUnit.SECONDS));
+            assertFalse(staleFailure.getCause() instanceof SidecarProcess.ProcessExited);
+            var exitFailure = assertThrows(ExecutionException.class, () -> exited.reply.get(5, TimeUnit.SECONDS));
+            assertTrue(String.valueOf(exitFailure.getCause()), exitFailure.getCause() instanceof SidecarProcess.ProcessExited);
+        }
+    }
+
     @Test public void changedFileAttributesInvalidateCachedFingerprint() throws Exception {
         var store = fixture();
         Path file = store.directory.resolve(ModelStore.MODEL);
