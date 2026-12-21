@@ -491,10 +491,28 @@ public class SymbolInfoServiceTest
         assertTrue("has table header", info.startsWith("| Property | Value |"));
         assertTrue("symbol row", info.contains("| **Symbol** | `DoWork` |"));
         assertTrue("kind is Procedure", info.contains("| **Kind** | Procedure |"));
-        assertTrue("signature row", info.contains("| **Signature** | `Procedure DoWork(-)` |"));
+        // Issue #1383: empty parentheses in a signature; "-" is only the Parameters cell placeholder.
+        assertTrue("signature row", info.contains("| **Signature** | `Procedure DoWork()` |"));
+        assertTrue("parameters cell keeps its placeholder", info.contains("| **Parameters** | - |"));
         assertTrue("not exported", info.contains("| **Export** | No |"));
         // No node model on an in-memory object -> no "Lines" row.
         assertFalse("no lines row without node model", info.contains("**Lines**"));
+    }
+
+    /** Issue #1383: an async method says so in its signature, since a caller has to await it. */
+    @Test
+    public void testAsyncMethodSignature()
+    {
+        Procedure proc = BslFactory.eINSTANCE.createProcedure();
+        proc.setName("Run");
+        proc.setAsync(true);
+        assertTrue(SymbolMarkdown.buildEObjectInfo(proc).contains("| **Signature** | `Async Procedure Run()` |"));
+
+        Function func = BslFactory.eINSTANCE.createFunction();
+        func.setName("Load");
+        func.setAsync(true);
+        func.setExport(true);
+        assertTrue(SymbolMarkdown.buildEObjectInfo(func).contains("| **Signature** | `Async Function Load() Export` |"));
     }
 
     @Test
