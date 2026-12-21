@@ -3738,6 +3738,13 @@ def native_form_layout_render_mode():
     return state.get("current", state["atStartup"])
 
 
+def is_edt_2027_1_or_later(edt_version):
+    """edtVersion is the release, or the EDT core bundle version when the installation does not
+    name its release (CI assembles EDT from the update site). Core 29 is EDT 2027.1."""
+    major, minor = (int(part) for part in edt_version.split(".")[:2])
+    return (major, minor) >= (2027, 1) if major >= 2000 else major >= 29
+
+
 def buffered_form_render_at_startup():
     """EDT 2026.2 returns on/off. EDT 2027.1 has no buffered image source."""
     return form_render_flags().get("nativeFormBufferedLayoutRender", {}).get("atStartup")

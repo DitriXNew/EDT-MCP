@@ -33,7 +33,7 @@ from harness import (
     rename_call,
     PROJECT, REPO_ROOT, SUPPORTED_PROJECT, SUPPORTED_REL, _fail, assert_contains, assert_error,
     assert_error_quality, assert_no_diff, assert_no_diff_rel, assert_not_contains, assert_ok,
-    call, e2e_test, poll_diff_contains_rel, read_fixture_file, settle_or_fail,
+    call, e2e_test, is_edt_2027_1_or_later, poll_diff_contains_rel, read_fixture_file, settle_or_fail,
 )
 
 # Built from escapes so a non-UTF-8 checkout cannot corrupt the tokens.
@@ -325,8 +325,7 @@ def test_vendor_rename_past_a_locked_referrer_follows_the_platform_rule():
     assert_contains(read_fixture_file(SUPPORTED_REL, rights), fqn + "<", "the locked role holds the right")
     status = call("get_server_status", {})
     assert_ok(status, "the EDT release decides the rule")
-    release = tuple(int(part) for part in status.structured["edtVersion"].split(".")[:2])
-    if release < (2027, 1):
+    if not is_edt_2027_1_or_later(status.structured["edtVersion"]):
         for confirm in (False, True):
             err = _refused("rename_metadata_object",
                            {"objectFqn": fqn, "newName": "E2EVendorNote", "confirm": confirm},

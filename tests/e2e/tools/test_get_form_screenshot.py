@@ -155,7 +155,7 @@ def _virtual_display_refusal(result):
     """EDT 2026.2 on Linux/macOS buffers without a flag, but a virtual display (CI's xvfb)
     still yields no image. Only the advice given on those hosts is accepted, so a Windows
     host that reports the buffer on must really capture."""
-    return result.is_error and _NO_DISPLAY_IMAGE in result.error_text() \
+    return os.name != "nt" and result.is_error and _NO_DISPLAY_IMAGE in result.error_text() \
         and any(s in result.error_text() for s in _RENDER_UNAVAILABLE_SENTINELS)
 
 
