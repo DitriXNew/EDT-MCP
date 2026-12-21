@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -3343,6 +3344,14 @@ public class CompareConfigurationsToolTest
         private final AtomicReference<Launch> requestStopDuringStart = new AtomicReference<>();
         private final AtomicReference<SlotHandback.Verdict> handBackVerdict =
             new AtomicReference<>(SlotHandback.Verdict.FREED);
+        /** While it holds, a hand-back is withheld as the registry withholds one. */
+        private volatile boolean startingProjects;
+        /** Hand-backs that reached the platform. */
+        private final AtomicInteger platformStops = new AtomicInteger();
+        private final Semaphore polls = new Semaphore(0);
+        /** The comparison finishes, and its job reports, while a withheld hand-back is being answered. */
+        private volatile boolean finishDuringWithheldHandBack;
+        private final CountDownLatch reported = new CountDownLatch(1);
         private volatile List<String> liveComparisonIds = List.of();
         private final List<String> reports = new ArrayList<>();
         private volatile String report = "# Comparison: TestConfiguration"; //$NON-NLS-1$
@@ -3450,6 +3459,7 @@ public class CompareConfigurationsToolTest
         @Override
         public Progress poll(String comparisonId)
         {
+            polls.release();
             Launch handOver = handOverOnPoll.getAndSet(null);
             if (handOver != null)
             {
@@ -3467,6 +3477,7 @@ public class CompareConfigurationsToolTest
         public String report(String comparisonId, LaunchRequest request)
         {
             reports.add(comparisonId);
+            reported.countDown();
             return report;
         }
 
@@ -3476,7 +3487,36 @@ public class CompareConfigurationsToolTest
             lastHandedBack.set(comparisonId);
             lastEnding.set(ending);
             handBacks.incrementAndGet();
+            if (startingProjects)
+            {
+                if (finishDuringWithheldHandBack)
+                {
+                    startingProjects = false;
+                    finish();
+                    awaitReported();
+                }
+                return SlotHandbacks.of(SlotHandback.Verdict.STILL_OPENING, comparisonId);
+            }
+            platformStops.incrementAndGet();
             return SlotHandbacks.of(handBackVerdict.get(), comparisonId);
+        }
+
+        @Override
+        public boolean isStarting(String comparisonId)
+        {
+            return startingProjects;
+        }
+
+        private void awaitReported()
+        {
+            try
+            {
+                assertTrue(reported.await(10, TimeUnit.SECONDS));
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
         }
 
         @Override
@@ -4140,6 +4180,83 @@ public class CompareConfigurationsToolTest
         }
     }
 
+    // ============ A stop is delivered only when EDT can take it ============
+
+    /**
+     * {@code cancel_job} answers at once, EDT is asked for nothing while it starts the projects, and the job
+     * delivers the stop when the start is over.
+     */
+    @Test
+    public void testACancelDuringTheStartIsDeliveredOnceTheStartIsOver() throws Exception
+    {
+        backend.keepRunning();
+        backend.startingProjects = true;
+        String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.awaitStarted());
+
+        CancellationResult result = jobs.cancel(jobId);
+
+        assertEquals(CancellationOutcome.TERMINATION_REQUESTED, result.getOutcome());
+        assertContains(result.getDetail(), "recorded and not delivered yet"); //$NON-NLS-1$
+        backend.polls.drainPermits();
+        // The second poll begins after the job has looked at the recorded stop at least once.
+        assertTrue(backend.polls.tryAcquire(2, 10, TimeUnit.SECONDS));
+        assertEquals("a comparison stopped now would leave a project behind", 0, //$NON-NLS-1$
+            backend.platformStops.get());
+        assertEquals(BackgroundJobs.Status.RUNNING, jobs.get(jobId).getStatus());
+
+        backend.startingProjects = false;
+
+        JobSnapshot ended = awaitTerminal(jobId);
+        assertEquals(BackgroundJobs.Status.CANCELLED, ended.getStatus());
+        assertEquals("the stop is delivered exactly once", 1, backend.platformStops.get()); //$NON-NLS-1$
+        assertEquals(Ending.CANCELLED, backend.lastEnding());
+        assertTrue("the job says what became of the slot", //$NON-NLS-1$
+            hasProgressLine(ended, "was ended and its temporary workspace released")); //$NON-NLS-1$
+    }
+
+    /** The comparison finishes while its stop is being withheld: nobody is left to owe it but the handler. */
+    @Test
+    public void testAStopWithheldWhileTheJobEndedIsDeliveredByTheHandler() throws Exception
+    {
+        backend.keepRunning();
+        backend.startingProjects = true;
+        backend.finishDuringWithheldHandBack = true;
+        String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.awaitStarted());
+
+        CancellationResult result = jobs.cancel(jobId);
+
+        assertEquals(result.getDetail(), 1, backend.platformStops.get());
+        assertContains(result.getDetail(), "was ended and its temporary workspace released"); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAStopPassedOnBeforeTheLaunchConcludesIsTakenByTheLaunch()
+    {
+        Launch launch = new Launch();
+        launch.requestStop();
+        assertTrue(launch.claimPendingStop());
+
+        assertTrue(launch.passStopToLaunch());
+
+        assertTrue(launch.concludeAndClaimHandedOverStop());
+        assertFalse(launch.claimHandedOverStop());
+    }
+
+    @Test
+    public void testAStopPassedOnAfterTheLaunchConcludedStaysWithTheHandler()
+    {
+        Launch launch = new Launch();
+        launch.requestStop();
+        assertTrue(launch.claimPendingStop());
+        assertFalse("nothing was passed on yet", launch.concludeAndClaimHandedOverStop()); //$NON-NLS-1$
+
+        assertFalse(launch.passStopToLaunch());
+
+        assertFalse("and nobody else can take it", launch.claimHandedOverStop()); //$NON-NLS-1$
+    }
+
     // ============ The duty to stop is never owed by nobody ============
 
     /**
@@ -4172,7 +4289,7 @@ public class CompareConfigurationsToolTest
         }
         catch (Exception e)
         {
-            assertContains(e.getMessage(), "ran out of time waiting for the launch"); //$NON-NLS-1$
+            assertContains(e.getMessage(), "arrived while EDT was still starting it"); //$NON-NLS-1$
             assertEquals(1, backend.handBacks());
             assertEquals(backend.lastComparisonId(), backend.lastHandedBack());
             assertEquals(Ending.CANCELLED, backend.lastEnding());

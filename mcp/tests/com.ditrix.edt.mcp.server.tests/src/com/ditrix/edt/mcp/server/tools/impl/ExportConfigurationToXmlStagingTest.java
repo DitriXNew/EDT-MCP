@@ -22,11 +22,14 @@ import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
+import org.eclipse.core.runtime.IStatus;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 
+import com.ditrix.edt.mcp.server.PluginLog;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -668,6 +671,102 @@ public class ExportConfigurationToXmlStagingTest
         }
     }
 
+    @Test
+    public void aProjectEdtNeverStartedRefusesTheExportBeforeItIsHandedOver() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000);
+            PluginLog errors = PluginLog.of(status -> status.getSeverity() == IStatus.ERROR))
+        {
+            f.seedPrevious();
+            f.unstarted = () -> List.of(LEFTOVER);
+
+            String result = f.done(f.call());
+
+            assertBlockedByLeftover(result);
+            assertFalse(result, result.contains("filesystemPrepared")); //$NON-NLS-1$
+            assertEquals("EDT must not be asked for an export it is going to fail", 0, f.calls.get()); //$NON-NLS-1$
+            f.assertPrevious(f.output);
+            f.assertOnlyOutput();
+            assertEquals(List.of(), errors.records());
+        }
+    }
+
+    /** A comparison that opens normally lists its projects for a moment before they are up. */
+    @Test
+    public void aProjectThatIsOnlyStartingDelaysTheExport() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            AtomicInteger readings = new AtomicInteger();
+            f.unstarted = () -> readings.incrementAndGet() < 4 ? List.of(LEFTOVER) : List.of();
+
+            String result = f.done(f.call());
+
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+            assertEquals(4, readings.get());
+        }
+    }
+
+    /** Two projects that take turns starting are two healthy starts, not one abandoned one. */
+    @Test
+    public void projectsThatReplaceEachOtherAreNotALeftover() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            AtomicInteger readings = new AtomicInteger();
+            f.unstarted = () -> List.of("p" + readings.incrementAndGet()); //$NON-NLS-1$
+
+            String result = f.done(f.call());
+
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void aProjectLeftBehindWhileEdtPreparedTheExportIsNamedAfterTheFailedCall() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000);
+            PluginLog errors = PluginLog.of(status -> status.getSeverity() == IStatus.ERROR))
+        {
+            f.lockFailure = () -> {
+                f.unstarted = () -> List.of(LEFTOVER);
+                return new IllegalArgumentException("cannot lock"); //$NON-NLS-1$
+            };
+
+            String result = f.done(f.call());
+
+            assertBlockedByLeftover(result);
+            assertEquals(1, f.calls.get());
+            assertFalse(Files.exists(f.output));
+            assertFalse(Files.exists(f.staging));
+            assertEquals(List.of(), errors.records());
+        }
+    }
+
+    /** The same failure with every project started is EDT's own, and is reported as before. */
+    @Test
+    public void aFailedCallWithoutALeftoverKeepsItsUnknownOutcome() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.lockFailure = () -> new IllegalArgumentException("cannot lock"); //$NON-NLS-1$
+
+            String result = f.done(f.call());
+
+            assertTrue(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertTrue(result, result.contains("cannot lock")); //$NON-NLS-1$
+        }
+    }
+
+    private static final String LEFTOVER = "Main.virtual.4 (made for Main)"; //$NON-NLS-1$
+
+    private static void assertBlockedByLeftover(String result)
+    {
+        assertEquals(String.format(McpConstants.EXPORT_BLOCKED_BY_UNSTARTED_PROJECT, LEFTOVER), errorMessage(result));
+        assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+        assertFalse(result, result.contains("operationError")); //$NON-NLS-1$
+    }
+
     private static Map<String, String> snapshot(Path root) throws IOException
     {
         Map<String, String> files = new TreeMap<>();
@@ -721,6 +820,7 @@ public class ExportConfigurationToXmlStagingTest
         public void exportProject(String project, Path output) throws IOException
         {
             fixture.calls.incrementAndGet();
+            if (fixture.lockFailure != null) { throw fixture.lockFailure.get(); }
             Files.writeString(output.resolve("Catalog.xml"), "child"); //$NON-NLS-1$ //$NON-NLS-2$
             fixture.entered.countDown();
             if (fixture.holdNative) { awaitIgnoringInterrupt(fixture.release); }
@@ -757,6 +857,10 @@ public class ExportConfigurationToXmlStagingTest
         boolean failCleanup;
         boolean throwCleanup;
         boolean holdCleanup;
+        /** The temporary projects EDT lists and has not started, asked for on every reading. */
+        volatile Supplier<List<String>> unstarted = List::of;
+        /** EDT's failure to lock the listed projects, thrown before anything is written. */
+        Supplier<RuntimeException> lockFailure;
         List<Path> guarded = List.of();
         Path home;
         String deniedAccess;
@@ -771,6 +875,7 @@ public class ExportConfigurationToXmlStagingTest
                 {
                     @Override protected boolean requireProject(String name) { return false; }
                     @Override protected Object exportApi() { return new Api(Fixture.this); }
+                    @Override protected List<String> unstartedTemporaryProjects() { return unstarted.get(); }
                     @Override protected boolean outsideWorkspace(Path path) { return false; }
                     @Override protected Path protectedOverlap(Path path) { return WorkspacePaths.protectedOverlap(path, guarded, home); }
 

@@ -40,6 +40,7 @@ import com._1c.g5.v8.dt.compare.core.ComparisonProcessHandle;
 import com._1c.g5.v8.dt.compare.core.ComparisonScope;
 import com._1c.g5.v8.dt.compare.datasource.IComparisonDataSourceDescriptor;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonSessionRegistry.ComparisonSession;
+import com.ditrix.edt.mcp.server.utils.compare.ComparisonSessionRegistry.LaunchStage;
 
 /**
  * Unit tests for {@link ComparisonSessionRegistry}.
@@ -172,6 +173,8 @@ public class ComparisonSessionRegistryTest
         implements ComparisonSessionRegistry.LaunchProgress
     {
         Boolean begun = Boolean.TRUE;
+        /** What is answered until {@link #begun} holds. */
+        LaunchStage before = LaunchStage.ACCEPTED;
         /** Whether EDT can be asked at all; when it cannot, there is no answer to give. */
         boolean reachable = true;
         int asked;
@@ -179,7 +182,7 @@ public class ComparisonSessionRegistryTest
         int beginsAfterAsks = -1;
 
         @Override
-        public PlatformAnswer<Boolean> hasBegun(ComparisonSession session)
+        public PlatformAnswer<LaunchStage> stage(ComparisonSession session)
         {
             asked++;
             if (!reachable)
@@ -188,9 +191,9 @@ public class ComparisonSessionRegistryTest
             }
             if (beginsAfterAsks >= 0 && asked > beginsAfterAsks)
             {
-                return PlatformAnswer.of(Boolean.TRUE);
+                return PlatformAnswer.of(LaunchStage.UNDER_WAY);
             }
-            return PlatformAnswer.of(begun);
+            return PlatformAnswer.of(begun ? LaunchStage.UNDER_WAY : before);
         }
     }
 
@@ -733,6 +736,120 @@ public class ComparisonSessionRegistryTest
         assertEquals("nothing could be given back", 0, freed); //$NON-NLS-1$
         assertTrue("and the bundle stopping is not a reason to brick EDT's comparison support", //$NON-NLS-1$
             releaser.released.isEmpty());
+    }
+
+    // ==================== A comparison whose projects EDT is still starting is not ended ====================
+
+    /** @return the id of a comparison EDT runs and is still starting the projects of */
+    private String openingComparison(ComparisonSessionRegistry registry)
+    {
+        ComparisonProcessHandle handle = handle("Main"); //$NON-NLS-1$
+        liveHandles.live = new ArrayList<>(Arrays.asList(handle));
+        launchProgress.begun = Boolean.FALSE;
+        launchProgress.before = LaunchStage.OPENING;
+        return registry.registration().register(handle, batch());
+    }
+
+    @Test
+    public void testHandBackIsWithheldWhileEdtIsStartingTheProjects()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+        long asked = clock.now;
+
+        SlotHandback handback = registry.handBack(id, SlotHandback.Ending.CANCELLED);
+
+        assertEquals(SlotHandback.Verdict.STILL_OPENING, handback.verdict());
+        assertTrue("an abandoned project start cannot be undone, so nothing may be asked of EDT", //$NON-NLS-1$
+            releaser.released.isEmpty());
+        assertTrue("the request must stay repeatable", registry.lookup().find(id).isPresent()); //$NON-NLS-1$
+        assertEquals("a caller waits for the answer, so the wait is short", 3_000L, clock.now - asked); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testHandBackEndsTheComparisonOnceItsProjectsAreUp()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+        launchProgress.beginsAfterAsks = 5;
+
+        SlotHandback handback = registry.handBack(id, SlotHandback.Ending.CANCELLED);
+
+        assertEquals(SlotHandback.Verdict.FREED, handback.verdict());
+        assertEquals(Collections.singletonList(id), releaser.released);
+        assertTrue(pause.paused > 0);
+    }
+
+    @Test
+    public void testIsStartingFollowsTheStageAndAsksForNothing()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+
+        assertTrue(registry.isStarting(id));
+        launchProgress.before = LaunchStage.ACCEPTED;
+        assertTrue(registry.isStarting(id));
+        launchProgress.begun = Boolean.TRUE;
+        assertFalse(registry.isStarting(id));
+        launchProgress.reachable = false;
+        assertFalse("no answer is not evidence of a start", registry.isStarting(id)); //$NON-NLS-1$
+        assertFalse("an unknown comparison is not starting", registry.isStarting("cmp-nope")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(0, pause.paused);
+        assertTrue(releaser.released.isEmpty());
+    }
+
+    @Test
+    public void testSweepDoesNotEndAComparisonWhoseProjectsAreStarting()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+        clock.now += TTL + 1;
+
+        assertEquals(0, registry.cleanup().sweep());
+
+        assertTrue(releaser.released.isEmpty());
+        assertTrue(registry.lookup().find(id).isPresent());
+    }
+
+    @Test
+    public void testTheBundleStoppingWaitsForTheProjectsAndThenEndsTheComparison()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+        launchProgress.beginsAfterAsks = 5;
+
+        assertEquals(1, registry.cleanup().closeAndReleaseAll());
+
+        assertEquals(Collections.singletonList(id), releaser.released);
+    }
+
+    @Test
+    public void testTheBundleStoppingNamesAComparisonItLeftStarting()
+    {
+        Bundle bundle = FrameworkUtil.getBundle(ComparisonSessionRegistry.class);
+        assertNotNull(bundle);
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+
+        IStatus about = noticeAbout(record(bundle, registry.cleanup()::closeAndReleaseAll), id);
+
+        assertTrue(releaser.released.isEmpty());
+        assertNotNull(about);
+        assertTrue(about.getMessage(), about.getMessage().contains("still starting the comparison's projects")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testStillOpeningSaysWhatAStopWouldCostAndHowToRepeatIt()
+    {
+        SlotHandback handback = SlotHandbacks.of(SlotHandback.Verdict.STILL_OPENING, "cmp-x-1"); //$NON-NLS-1$
+
+        assertFalse(handback.slotIsFree());
+        assertTrue(handback.recordKept());
+        assertTrue(handback.withheldWhileStarting());
+        assertFalse("EDT has begun this one", handback.platformHasNotBegun()); //$NON-NLS-1$
+        assertTrue(handback.sentence(), handback.sentence().contains("nothing was asked of the platform")); //$NON-NLS-1$
+        assertTrue(handback.sentence(), handback.sentence().contains("XML export fail until EDT is restarted")); //$NON-NLS-1$
+        assertTrue(handback.sentence(), handback.sentence().contains("releaseComparisonId='cmp-x-1'")); //$NON-NLS-1$
     }
 
     // ==================== A launch that never reached EDT ====================

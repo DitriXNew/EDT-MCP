@@ -52,17 +52,19 @@ final class ComparisonPolling
         int startingTicks = 0;
         while (true) // NOSONAR the exits are the terminal states below and the job's own budget
         {
-            if (launch.hasHandedOverStop())
+            // While EDT is still starting the comparison a stop would only be withheld, so the duty stays
+            // outstanding and the tick goes on to the ordinary poll and its budgets.
+            if (launch.hasHandedOverStop() && !backend.isStarting(id))
             {
-                // A cancellation arrived while the launch was in flight, its handler ran out of
-                // time waiting for the id, and the duty was passed here. Looked at on EVERY tick
-                // and not once after the launch: a hand-over that lands just after a single check
-                // is owed by nobody, and the report then promises a stop that never happens. It
+                // A cancellation arrived during the start-up and its handler passed the duty here:
+                // either it ran out of time waiting for the id, or EDT could not take the stop yet.
+                // Looked at on EVERY tick and not once after the launch: a hand-over that lands just
+                // after a single check is owed by nobody, and the report then promises a stop that never happens. It
                 // is only READ here - the atomic claim belongs to the single exit, which makes it
                 // for every ending rather than for this one.
-                return Conclusion.of(Conclusion.Kind.HANDED_OVER_STOP, "the cancellation ran " //$NON-NLS-1$
-                    + "out of time waiting for the launch, so the launch ended the comparison " //$NON-NLS-1$
-                    + "instead."); //$NON-NLS-1$
+                return Conclusion.of(Conclusion.Kind.HANDED_OVER_STOP, "the cancellation " //$NON-NLS-1$
+                    + "arrived while EDT was still starting it, so this job delivered the stop once " //$NON-NLS-1$
+                    + "EDT could take it."); //$NON-NLS-1$
             }
             Progress state = backend.poll(id);
             // Counted CONSECUTIVELY and reset by any tick that did get an answer: a status the

@@ -215,6 +215,12 @@ final class EngineBackend implements Backend
     }
 
     @Override
+    public boolean isStarting(String comparisonId)
+    {
+        return ComparisonSessionRegistry.shared().isStarting(comparisonId);
+    }
+
+    @Override
     public List<String> liveComparisonIds()
     {
         return ComparisonSessionRegistry.shared().lookup().ids();

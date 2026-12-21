@@ -74,6 +74,11 @@ final class ExportAttempt
         try
         {
             checkBudget(monitor);
+            if (refusedByUnstartedProject())
+            {
+                return;
+            }
+            checkBudget(monitor);
             staging = support.prepareStage(outputPath, () -> state.filesystemPrepared = true);
             progress.add("Exporting configuration to XML files."); //$NON-NLS-1$
             checkBudget(monitor);
@@ -103,7 +108,11 @@ final class ExportAttempt
         }
         catch (Exception e)
         {
-            recordFailure(e);
+            // A project can be left behind while EDT was still preparing the export; EDT locks before it writes.
+            if (interrupts(e) || !nothingWritten() || !refusedByUnstartedProject())
+            {
+                recordFailure(e);
+            }
         }
         finally
         {
@@ -113,6 +122,48 @@ final class ExportAttempt
                 Log.warning("Cannot clean export staging directory: " + staging); //$NON-NLS-1$
             }
         }
+    }
+
+    /**
+     * Settles the refusal when EDT keeps listing a temporary project it does not start: one that is only starting gets
+     * {@link XmlExport#PROJECT_START_READS} readings to finish.
+     */
+    private boolean refusedByUnstartedProject()
+    {
+        List<String> unstarted = support.unstartedTemporaryProjects();
+        for (int reading = 1; !unstarted.isEmpty() && reading < XmlExport.PROJECT_START_READS; reading++)
+        {
+            if (!pause.test(XmlExport.PROJECT_START_PAUSE_MS))
+            {
+                return false;
+            }
+            unstarted = unstarted.stream().filter(support.unstartedTemporaryProjects()::contains).toList();
+        }
+        if (unstarted.isEmpty())
+        {
+            return false;
+        }
+        state.observeSettled(ToolResult.error(String.format(Locale.ROOT,
+            McpConstants.EXPORT_BLOCKED_BY_UNSTARTED_PROJECT, String.join(", ", unstarted))).toJson()); //$NON-NLS-1$
+        return true;
+    }
+
+    /** Whether the failed attempt left nothing in its staging directory. */
+    private boolean nothingWritten()
+    {
+        try
+        {
+            return staging != null && ExportDestination.isEmptyDirectory(staging);
+        }
+        catch (IOException unreadable)
+        {
+            return false;
+        }
+    }
+
+    private static boolean interrupts(Exception e)
+    {
+        return e instanceof OperationCanceledException || e instanceof InterruptedException;
     }
 
     /**
@@ -275,7 +326,7 @@ final class ExportAttempt
             Thread.currentThread().interrupt();
         }
         state.failure.set(e);
-        if (!(e instanceof OperationCanceledException) && !(e instanceof InterruptedException))
+        if (!interrupts(e))
         {
             state.operationError = CliReflectionErrors.toErrorJson(e, "Export", "CLI"); //$NON-NLS-1$ //$NON-NLS-2$
         }

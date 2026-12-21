@@ -24,6 +24,8 @@ import com._1c.g5.v8.dt.compare.core.ComparisonProcessHandle;
 import com._1c.g5.v8.dt.compare.core.ComparisonProcessStatus;
 import com._1c.g5.v8.dt.compare.core.IComparisonManager;
 import com._1c.g5.v8.dt.compare.core.IComparisonSession;
+import com._1c.g5.v8.dt.compare.datasource.IComparisonDataSource;
+import com._1c.g5.v8.dt.compare.model.ComparisonSide;
 import com._1c.g5.v8.dt.compare.settings.model.RestoredMergeSettings;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
@@ -31,6 +33,7 @@ import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.compare.ComparisonSessionRegistry.LaunchStage;
 import com.ditrix.edt.mcp.server.utils.compare.MergeRulesSnapshot.SnapshotIo;
 
 /**
@@ -168,6 +171,13 @@ public final class ComparisonEngine
          *     not be asked
          */
         PlatformAnswer<IComparisonSession> session(ComparisonProcessHandle handle);
+
+        /**
+         * @param handle the comparison
+         * @return whether EDT has started every project the comparison reads, so that no project start is left
+         *     for a cancellation to interrupt, or {@link PlatformAnswer#unavailable()} when it could not be asked
+         */
+        PlatformAnswer<Boolean> projectsStarted(ComparisonProcessHandle handle);
 
         /**
          * @param handle the comparison the decisions will be restored onto
@@ -376,7 +386,7 @@ public final class ComparisonEngine
         // the idle TTL, the wait for a launch to begin - is a span of ELAPSED time, and a clock
         // correction moves a wall-clock reading in both directions. See ElapsedTime.
         this.sessions = new ComparisonSessionRegistry(System::nanoTime, idleTtlMillis,
-            this::end, backend::handles, inspection::hasBegunOnPlatform, Thread::sleep);
+            this::end, backend::handles, inspection::stageOnPlatform, Thread::sleep);
     }
 
     /**
@@ -641,7 +651,7 @@ public final class ComparisonEngine
         }
 
         /**
-         * Whether EDT has BEGUN a comparison, read from the status it reports for the handle.
+         * How far EDT has got with a comparison, read from the status it reports for the handle.
          * <p>
          * A status is the evidence, and it is evidence of exactly the right thing. Measured from
          * {@code ComparisonManager} bytecode (EDT 2026.2, {@code com._1c.g5.v8.dt.compare} 29.0.0):
@@ -651,15 +661,19 @@ public final class ComparisonEngine
          * {@code run} reaches. So any status at all proves the job is past the point where cancelling
          * it would skip {@code run} entirely, and no status leaves that unproven.
          * <p>
-         * An UNAVAILABLE reading is passed through as unavailable rather than as "not begun": the
+         * While that first status stands EDT is starting the compared projects, one after another, and the
+         * comparison can be ended safely only when no start is left: every project is up, EDT moved on to the next
+         * status, or the comparison failed.
+         * <p>
+         * An UNAVAILABLE status is passed through as unavailable rather than as "not begun": the
          * registry treats the two differently, and the missing service that produces it is the same
          * one that makes the hand-back itself fail loudly.
          *
          * @param session the session to ask about
-         * @return whether the comparison is under way, or {@link PlatformAnswer#unavailable()} when
-         *     EDT's comparison service could not be asked
+         * @return the stage, or {@link PlatformAnswer#unavailable()} when EDT's comparison service could not
+         *     be asked
          */
-        private PlatformAnswer<Boolean> hasBegunOnPlatform(ComparisonSessionRegistry.ComparisonSession session)
+        private PlatformAnswer<LaunchStage> stageOnPlatform(ComparisonSessionRegistry.ComparisonSession session)
         {
             ComparisonProcessHandle handle = session == null ? null : session.handle();
             if (handle == null)
@@ -671,7 +685,16 @@ public final class ComparisonEngine
             {
                 return PlatformAnswer.unavailable();
             }
-            return PlatformAnswer.of(Boolean.valueOf(answer.orElse(null) != null));
+            ComparisonProcessStatus status = answer.orElse(null);
+            if (status == null)
+            {
+                return PlatformAnswer.of(LaunchStage.ACCEPTED);
+            }
+            // The failure is read because a failed comparison keeps the status it died in.
+            boolean opening = status == ComparisonProcessStatus.COMPARISON_PROCESS_INITIALIZATION_STARTED
+                && failureCause(session.batch()) == null
+                && !Boolean.TRUE.equals(backend.projectsStarted(handle).orElse(null));
+            return PlatformAnswer.of(opening ? LaunchStage.OPENING : LaunchStage.UNDER_WAY);
         }
 
         private static Phase phaseOf(ComparisonProcessStatus status)
@@ -998,6 +1021,26 @@ public final class ComparisonEngine
             return manager == null
                 ? PlatformAnswer.unavailable()
                 : PlatformAnswer.of(manager.getComparisonSession(handle));
+        }
+
+        @Override
+        public PlatformAnswer<Boolean> projectsStarted(ComparisonProcessHandle handle)
+        {
+            IComparisonSession session = session(handle).orElse(null);
+            if (session == null)
+            {
+                return PlatformAnswer.unavailable();
+            }
+            for (ComparisonSide side : ComparisonSide.values())
+            {
+                // EDT hands a data source its project only after that project's start has returned.
+                IComparisonDataSource source = session.getDataSource(side);
+                if (source != null && source.getDtProject() == null)
+                {
+                    return PlatformAnswer.of(Boolean.FALSE);
+                }
+            }
+            return PlatformAnswer.of(Boolean.TRUE);
         }
 
         @Override

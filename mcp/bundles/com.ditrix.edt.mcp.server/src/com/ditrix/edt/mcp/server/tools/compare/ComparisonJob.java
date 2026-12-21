@@ -298,7 +298,7 @@ final class ComparisonJob
         // Claimed ONCE, here, before anything is decided. Atomic, and only of a duty that was
         // HANDED to the launch: a duty the handler still holds is left with the handler, which
         // can then report a verified stop of its own.
-        boolean owesStop = launch.claimHandedOverStop()
+        boolean owesStop = launch.concludeAndClaimHandedOverStop()
             || conclusion.kind() == Conclusion.Kind.HANDED_OVER_STOP;
         if (conclusion.kind() == Conclusion.Kind.FINISHED && !owesStop)
         {
@@ -313,7 +313,10 @@ final class ComparisonJob
                 ? "it had just finished when the cancellation was honoured, so its report was " //$NON-NLS-1$
                     + "not returned." //$NON-NLS-1$
                 : conclusion.detail();
-            throw new ComparisonException(COMPARISON + id + "' was cancelled: " + because //$NON-NLS-1$
+            // Also a progress line: a cancelled job keeps no failure text, and this is what became of the slot.
+            progress.add(handback.sentence());
+            throw new ComparisonException(COMPARISON + id
+                + (handback.withheldWhileStarting() ? "' was NOT cancelled: " : "' was cancelled: ") + because //$NON-NLS-1$ //$NON-NLS-2$
                 + ' ' + handback.sentence() + " Start " + NAME + " again when you want one."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return describeEnding(id, launch, conclusion, handback);
@@ -447,6 +450,9 @@ final class ComparisonJob
      * without this handler. A cancellation arriving while the two git revisions are still being
      * resolved therefore ends the job outright - nothing has reached EDT, so there is nothing to
      * stop - and the claim is withdrawn by the launch as it unwinds.
+     * <p>
+     * A stop EDT cannot take because it is still starting the comparison is passed to the launch, whose poll
+     * loop delivers it once the start is over; this handler does not wait for that.
      *
      * @param launch the state shared with the launching job
      * @return what was actually stopped
@@ -499,6 +505,20 @@ final class ComparisonJob
                 + "with get_job_status.", null); //$NON-NLS-1$
         }
         SlotHandback handback = backend.handBack(id, Ending.CANCELLED);
+        if (handback.withheldWhileStarting())
+        {
+            if (launch.passStopToLaunch())
+            {
+                return CommittedCancellation.stopInitiated("The stop of comparison '" + id //$NON-NLS-1$
+                    + "' is recorded and not delivered yet: EDT is still starting the comparison, and one " //$NON-NLS-1$
+                    + "stopped during its start damages EDT until a restart. Nothing else is needed: this " //$NON-NLS-1$
+                    + "job delivers the stop as soon as EDT can take it, which on a large configuration can " //$NON-NLS-1$
+                    + "take minutes. Poll get_job_status until the job is cancelled before starting " //$NON-NLS-1$
+                    + "another comparison.", null); //$NON-NLS-1$
+            }
+            // The job ended while the stop was withheld, so the start is over too and the stop can be taken now.
+            handback = backend.handBack(id, Ending.CANCELLED);
+        }
         if (handback.slotIsFree())
         {
             return CommittedCancellation.stopped(handback.sentence(), null);
@@ -651,7 +671,7 @@ final class ComparisonJob
      * owed by nobody, and the caller had been promised a stop that never came. A loop that claimed
      * as it looked could not fix that, because after the last tick there is no next tick.
      * <p>
-     * The remaining and stated limit is narrower but real: a hand-over that lands after
+     * The remaining and stated limit is narrower but real: a hand-over by an out-of-time handler that lands after
      * {@code conclude} has made its one claim is owed by nobody, and is answered only by the job's
      * own result - which is exactly what the handler's sentence promises, no more, when it sends
      * the caller to {@code get_job_status}. Closing it needs the handler and the job to share one
@@ -666,7 +686,7 @@ final class ComparisonJob
             NONE,
             /** A cancellation arrived and its handler is waiting for the id; the HANDLER stops it. */
             HANDLER,
-            /** The handler ran out of time and passed the duty on; the LAUNCH stops it. */
+            /** The handler ran out of time, or EDT cannot take the stop yet; the LAUNCH stops it. */
             LAUNCH,
             /** One party has taken the duty. Nobody else may, so the stop happens exactly once. */
             TAKEN
@@ -675,6 +695,8 @@ final class ComparisonJob
         private final AtomicReference<String> comparisonId = new AtomicReference<>();
         private final CountDownLatch armed = new CountDownLatch(1);
         private final AtomicReference<StopDuty> duty = new AtomicReference<>(StopDuty.NONE);
+        /** Set before the launch makes its one claim: a duty passed on later has nobody left to take it. */
+        private volatile boolean concluded;
 
         /** Records that a cancellation arrived and that its handler intends to perform the stop. */
         void requestStop()
@@ -712,6 +734,25 @@ final class ComparisonJob
         boolean claimHandedOverStop()
         {
             return duty.compareAndSet(StopDuty.LAUNCH, StopDuty.TAKEN);
+        }
+
+        /**
+         * Passes a stop the handler has taken, and EDT could not take yet, to the launch.
+         *
+         * @return {@code true} when the launch owes the stop now; {@code false} when the launch had already
+         *     concluded without it, so the stop is the handler's again
+         */
+        boolean passStopToLaunch()
+        {
+            duty.set(StopDuty.LAUNCH);
+            return !(concluded && claimHandedOverStop());
+        }
+
+        /** Announces the launch's single exit and then claims; see {@link #claimHandedOverStop()}. */
+        boolean concludeAndClaimHandedOverStop()
+        {
+            concluded = true;
+            return claimHandedOverStop();
         }
 
         /**

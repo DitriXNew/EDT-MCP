@@ -874,6 +874,12 @@ public class CompareConfigurationsTool implements IMcpTool
          */
         SlotHandback handBack(String comparisonId, Ending ending);
 
+        /**
+         * @param comparisonId the comparison
+         * @return {@code true} while EDT is still starting it, so a hand-back would be withheld
+         */
+        boolean isStarting(String comparisonId);
+
         /** @return the comparison ids a caller may still quote, oldest first */
         List<String> liveComparisonIds();
 

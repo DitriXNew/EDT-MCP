@@ -28,6 +28,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.TemporaryProjects;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 
 /** Provides EDT and filesystem operations resolved by the worker at the point of use. */
@@ -141,6 +142,12 @@ public class ExportSupport
         }
         return BmTransactions.read(model, "ExportConfigurationToXml.externalRoots", //$NON-NLS-1$
             (tx, monitor) -> ExportRoot.externalRoots(scope.allExternalObjects()));
+    }
+
+    /** @see TemporaryProjects#unstarted() */
+    protected List<String> unstartedTemporaryProjects()
+    {
+        return TemporaryProjects.unstarted();
     }
 
     protected Object exportApi()

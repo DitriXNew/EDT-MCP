@@ -206,6 +206,15 @@ public final class SlotHandback
          */
         NOT_STARTED_YET,
         /**
+         * EDT runs the comparison but is still starting the temporary projects it compares, so nothing was
+         * asked of the platform and the record is KEPT.
+         * <p>
+         * EDT checks the cancellation between the phases of a project's start. A start abandoned there leaves the
+         * project in EDT's project list without its operation pipeline, and nothing removes it: every XML export
+         * locks all listed projects and then fails until EDT is restarted.
+         */
+        STILL_OPENING,
+        /**
          * The hand-back was attempted and NEVER REACHED the platform: EDT's comparison service was
          * not registered at that moment. The record is KEPT, for the same two reasons as
          * {@link #NOT_FREED}.
@@ -284,12 +293,24 @@ public final class SlotHandback
      * Whether the session is still registered here, so that the hand-back can be retried and a
      * refusal can still name the comparison.
      *
-     * @return {@code true} for {@link Verdict#NOT_FREED} and {@link Verdict#UNREACHABLE}
+     * @return {@code true} for {@link Verdict#NOT_FREED}, {@link Verdict#UNREACHABLE} and the two verdicts of
+     *     {@link #withheldWhileStarting()}
      */
     public boolean recordKept()
     {
         return verdict == Verdict.NOT_FREED || verdict == Verdict.UNREACHABLE
-            || verdict == Verdict.NOT_STARTED_YET;
+            || withheldWhileStarting();
+    }
+
+    /**
+     * Whether nothing was asked of the platform because EDT is still starting the comparison: the same request
+     * succeeds once the start is over, so whoever owes the stop keeps owing it.
+     *
+     * @return {@code true} for {@link Verdict#NOT_STARTED_YET} and {@link Verdict#STILL_OPENING}
+     */
+    public boolean withheldWhileStarting()
+    {
+        return verdict == Verdict.NOT_STARTED_YET || verdict == Verdict.STILL_OPENING;
     }
 
     /**
@@ -368,6 +389,13 @@ public final class SlotHandback
                     + comparisonId + "' may still be about to start. Its record here is KEPT: " //$NON-NLS-1$
                     + "repeat the request, or use compare_configurations with " //$NON-NLS-1$
                     + "releaseComparisonId='" + comparisonId + "' once it is under way."; //$NON-NLS-1$ //$NON-NLS-2$
+            case STILL_OPENING:
+                return "EDT is still starting the temporary projects of comparison '" + comparisonId //$NON-NLS-1$
+                    + "', and a comparison stopped at that moment leaves one of them behind, which makes every " //$NON-NLS-1$
+                    + "XML export fail until EDT is restarted - so nothing was asked of the platform and the " //$NON-NLS-1$
+                    + "comparison goes on. Its record here is KEPT: repeat the request, or use " //$NON-NLS-1$
+                    + "compare_configurations with releaseComparisonId='" + comparisonId //$NON-NLS-1$
+                    + "' once it is under way."; //$NON-NLS-1$
             case NOT_FREED:
                 return "EDT still held comparison '" + comparisonId + "' and ending it did NOT " //$NON-NLS-1$ //$NON-NLS-2$
                     + "complete - the failure is in the EDT error log. Its record here is KEPT, " //$NON-NLS-1$
