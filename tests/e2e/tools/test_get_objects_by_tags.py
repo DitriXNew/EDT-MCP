@@ -127,9 +127,10 @@ def test_summary_counts_each_object_once_and_names_the_cut_tags():
         assert_ok(r, "get_objects_by_tags over two tags sharing an object")
         assert r.text.count("## Tag: e2eA") == 1, "a tag given twice gets one section:\n" + r.text
         assert_contains(r.text, "*1 more objects (limit reached)*", "the limit cuts the list of e2eA")
-        assert_contains(r.text,
-                        "**Summary:** Found 2 objects across 2 tags; the limit of 1 per tag cut the list of e2eA",
-                        "the total counts Catalog.Catalog once and names the cut tag")
+        summary = "**Summary:** Found 2 objects across 2 tags; the limit of 1 per tag cut the list of e2eA"
+        assert r.text.rstrip().endswith(summary), (
+            "the total counts Catalog.Catalog once and names only the cut tag, not e2eB whose list fits:\n"
+            + r.text)
     finally:
         if os.path.exists(path):
             os.remove(path)
