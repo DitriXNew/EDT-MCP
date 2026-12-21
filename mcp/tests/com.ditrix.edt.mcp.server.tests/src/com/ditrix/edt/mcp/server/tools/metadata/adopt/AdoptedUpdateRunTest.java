@@ -71,4 +71,82 @@ public class AdoptedUpdateRunTest
             assertNotNull("the extension is free once the update ended", again); //$NON-NLS-1$
         }
     }
+
+    @Test
+    public void testAThrowingEventLoopKeepsTheExtensionClaimedUntilTheWorkerEnds() throws Exception
+    {
+        // The pump stands in for the SWT loop: test bundles run headless, so a callback dispatched by
+        // readAndDispatch is modelled by turn() throwing while EDT's update is held on its worker.
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch pumpThrew = new CountDownLatch(1);
+        RuntimeException dispatched = new IllegalStateException("a dispatched callback failed"); //$NON-NLS-1$
+        AtomicReference<Throwable> reachedCaller = new AtomicReference<>();
+        AdoptedUpdateRun.Pump pump = new AdoptedUpdateRun.Pump()
+        {
+            @Override
+            public boolean stopped()
+            {
+                return false;
+            }
+
+            @Override
+            public void turn()
+            {
+                try
+                {
+                    entered.await();
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+                pumpThrew.countDown();
+                throw dispatched;
+            }
+
+            @Override
+            public void wake()
+            {
+                // Nothing sleeps in this loop.
+            }
+        };
+        Thread caller = new Thread(() -> {
+            try (AdoptedUpdateRun.Lease lease = AdoptedUpdateRun.tryBegin("Ext.pump")) //$NON-NLS-1$
+            {
+                AdoptedUpdateRun.runOnWorker(() -> {
+                    entered.countDown();
+                    release.await();
+                }, pump);
+            }
+            catch (Throwable t) // NOSONAR the test reads what reached the caller
+            {
+                reachedCaller.set(t);
+            }
+        });
+        caller.start();
+        try
+        {
+            assertTrue(pumpThrew.await(10, TimeUnit.SECONDS));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (caller.isAlive() && caller.getState() != Thread.State.WAITING && System.nanoTime() < deadline)
+            {
+                Thread.onSpinWait();
+            }
+
+            assertTrue("the caller waits for the worker instead of leaving with the pump's failure", //$NON-NLS-1$
+                caller.isAlive());
+            assertNull("the extension stays claimed while EDT's update runs", AdoptedUpdateRun.tryBegin("Ext.pump")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        finally
+        {
+            release.countDown();
+        }
+        caller.join(10_000L);
+        assertSame("the pump's failure is raised once the worker ended", dispatched, reachedCaller.get()); //$NON-NLS-1$
+        try (AdoptedUpdateRun.Lease again = AdoptedUpdateRun.tryBegin("Ext.pump")) //$NON-NLS-1$
+        {
+            assertNotNull(again);
+        }
+    }
 }

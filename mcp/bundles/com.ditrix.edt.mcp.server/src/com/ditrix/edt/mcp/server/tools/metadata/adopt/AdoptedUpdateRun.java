@@ -73,6 +73,50 @@ public final class AdoptedUpdateRun
         {
             return call(work);
         }
+        return runOnWorker(work, new Pump()
+        {
+            @Override
+            public boolean stopped()
+            {
+                return display.isDisposed();
+            }
+
+            @Override
+            public void turn()
+            {
+                if (!display.readAndDispatch())
+                {
+                    display.sleep();
+                }
+            }
+
+            @Override
+            public void wake()
+            {
+                if (!display.isDisposed())
+                {
+                    display.wake();
+                }
+            }
+        });
+    }
+
+    /** The UI event loop that keeps running while the worker updates. */
+    interface Pump
+    {
+        boolean stopped();
+
+        void turn();
+
+        void wake();
+    }
+
+    /**
+     * Runs {@code work} on its own thread and turns {@code pump} until it ends. Whatever the pump throws, the
+     * worker is awaited first, so the extension's lease is never released while EDT's update still runs.
+     */
+    static Throwable runOnWorker(Work work, Pump pump)
+    {
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread worker = DaemonThreads.named("EDT-MCP adopted object update").newThread(() -> { //$NON-NLS-1$
@@ -83,21 +127,21 @@ public final class AdoptedUpdateRun
             finally
             {
                 done.countDown();
-                if (!display.isDisposed())
-                {
-                    display.wake();
-                }
+                pump.wake();
             }
         });
         worker.start();
-        while (done.getCount() > 0 && !display.isDisposed())
+        try
         {
-            if (!display.readAndDispatch())
+            while (done.getCount() > 0 && !pump.stopped())
             {
-                display.sleep();
+                pump.turn();
             }
         }
-        awaitUninterruptibly(done);
+        finally
+        {
+            awaitUninterruptibly(done);
+        }
         return failure.get();
     }
 

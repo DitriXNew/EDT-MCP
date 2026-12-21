@@ -8,8 +8,6 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.After;
@@ -17,8 +15,10 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
 import com.ditrix.edt.mcp.server.utils.WriteExportBarrier;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -85,51 +85,30 @@ public class AdoptMetadataObjectToolUpdateTest
     }
 
     @Test
-    public void testTheCallerStopsWaitingForUpdateWorkThatIsHeld() throws InterruptedException
+    public void testAnUpdateThatEnteredEdtAndOutlivedTheBoundAnswersWithAnUnknownOutcome()
     {
-        // The UI-thread work is held past the bound - as a callback dispatched by the update's event loop would
-        // hold it; the caller answers at the bound, and says the update may still change the extension.
-        CountDownLatch release = new CountDownLatch(1);
-        CountDownLatch ended = new CountDownLatch(1);
-        ProbedTool tool = new ProbedTool(DiskExportState.DRAINED)
-        {
-            @Override
-            protected long uiThreadBoundMs(Map<String, String> params)
-            {
-                return 300L;
-            }
+        // Entry is observed first, then the bounded hand-off's TIMED_OUT outcome is fed in: no real-time budget.
+        BoundedJob.CallEvidence call = new BoundedJob.CallEvidence();
+        assertTrue(call.enter());
 
-            @Override
-            protected String executeOnUiThread(Map<String, String> params) throws Exception
-            {
-                try
-                {
-                    release.await();
-                    return super.executeOnUiThread(params);
-                }
-                finally
-                {
-                    ended.countDown();
-                }
-            }
-        };
-        try
-        {
-            long start = System.nanoTime();
-            JsonObject answer = json(tool.execute(UPDATE));
-            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        JsonObject answer = json(new ProbedTool(DiskExportState.DRAINED).boundedAnswer(
+            BoundedJob.Outcome.TIMED_OUT, call));
 
-            assertTrue("answered at the bound, not when the work ended: " + elapsedMs, elapsedMs < 10_000L); //$NON-NLS-1$
-            assertTrue(answer.toString(), answer.get("error").getAsString() //$NON-NLS-1$
-                .contains("The EDT operation 'adopt_metadata_object update' did not finish within 1 s")); //$NON-NLS-1$
-            assertTrue(answer.toString(), answer.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
-            assertEquals("the held work has not ended", 1, ended.getCount()); //$NON-NLS-1$
-        }
-        finally
-        {
-            release.countDown();
-        }
-        assertTrue(ended.await(10, TimeUnit.SECONDS));
+        assertTrue(answer.toString(), answer.get("error").getAsString() //$NON-NLS-1$
+            .contains("The EDT operation 'adopt_metadata_object update' did not finish within 45 s")); //$NON-NLS-1$
+        assertTrue(answer.toString(), answer.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnUpdateTheBoundCaughtBeforeEntryIsANotStartedRefusal()
+    {
+        BoundedJob.CallEvidence call = new BoundedJob.CallEvidence();
+
+        JsonObject answer = json(new ProbedTool(DiskExportState.DRAINED).boundedAnswer(
+            BoundedJob.Outcome.TIMED_OUT_BEFORE_START, call));
+
+        assertTrue(answer.toString(), !answer.has("mutationOutcomeUnknown")); //$NON-NLS-1$
+        assertTrue("a call never entered stays out of EDT", call.isRevoked()); //$NON-NLS-1$
     }
 
     private static JsonObject json(String text)
@@ -162,6 +141,12 @@ public class AdoptMetadataObjectToolUpdateTest
                 probed.add(projectName);
                 return state;
             };
+        }
+
+        /** What the bounded hand-off answers for {@code outcome} of an update. */
+        String boundedAnswer(BoundedJob.Outcome outcome, BoundedJob.CallEvidence call)
+        {
+            return boundedOutcomeError(UPDATE, UPDATE_BOUND_MS, outcome, new WriteScope(), call);
         }
 
         @Override

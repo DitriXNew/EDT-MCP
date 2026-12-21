@@ -11,7 +11,9 @@ ENVIRONMENT / SCOPE:
   The extension fixture `TestConfiguration.tests` adopts `Catalog.Catalog.Form.ItemForm`; its stored base
   copy (`BaseForm/Form.form`) is what EDT copied at adoption, so a fresh fixture is up to date. The update
   test changes the SOURCE form in the base (create_metadata adds a decoration), so it mutates both fixtures
-  and restores the extension through harness.restore_extension_fixture in every exit path but a timeout.
+  and restores the extension through harness.restore_extension_fixture in every exit path but a timeout:
+  a transport timeout, or the server's own bound answering mutationOutcomeUnknown while EDT's update
+  still runs - both stop the run without cleanup.
 
 DIFF: status and the refusals assert no change to either fixture; the update asserts the extension's
 stored base copy AND its own form gained the new decoration on disk.
@@ -19,6 +21,7 @@ stored base copy AND its own form gained the new decoration on disk.
 
 from harness import (
     E2ECallTimeout,
+    abort_further_calls,
     call,
     assert_ok,
     assert_error,
@@ -52,6 +55,15 @@ def _status(fqn, ctx):
     r = call("adopt_metadata_object", {"projectName": PROJECT, "fqn": fqn, "action": "status"})
     assert_ok(r, ctx)
     return _structured(r, ctx)
+
+
+def _stop_if_still_running(r):
+    """The server stopped waiting for EDT's update (its 45 s bound): the update may still be writing
+    the fixtures, so no cleanup may run - freeze them and stop the run like a transport timeout."""
+    s = r.structured
+    if r.is_error and isinstance(s, dict) and s.get("mutationOutcomeUnknown") is True:
+        abort_further_calls("adopt_metadata_object update answered with an unknown outcome")
+        raise E2ECallTimeout("adopt_metadata_object update may still be running: " + (r.text or ""))
 
 
 def _expect(s, ctx, **expected):
@@ -104,6 +116,7 @@ def test_status_reports_a_source_change_and_update_applies_it():
         assert_no_diff_rel(TESTS_PROJECT_REL, "status must not touch the extension")
 
         r = call("adopt_metadata_object", {"projectName": PROJECT, "fqn": _FORM, "action": "update"})
+        _stop_if_still_running(r)
         assert_ok(r, "update the adopted form from its source")
         u = _structured(r, "update payload")
         _expect(u, "update", action="updated", fqn=_FORM, extensionProject=TESTS_PROJECT, kind="form",
