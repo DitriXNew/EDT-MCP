@@ -84,53 +84,63 @@ final class FolderChunker {
     }
     private static List<Block> chunks(List<Block> paragraphs, boolean overlap, int budget) {
         var blocks = new ArrayList<Block>();
-        for (Block paragraph : paragraphs) {
-            String text = paragraph.text();
-            int line = paragraph.start();
-            int offset = 0;
-            while (text.length() - offset > budget) {
-                int newline = text.lastIndexOf('\n', offset + budget - 1);
-                int end = newline >= offset ? newline : offset + budget;
-                if (end == offset) { offset++; line++; continue; }
-                if (Character.isHighSurrogate(text.charAt(end - 1))) { end--; }
-                String piece = text.substring(offset, end);
-                int last = line + newlines(piece);
-                blocks.add(new Block(piece, line, last));
-                line = last + (newline == end ? 1 : 0);
-                offset = end + (newline == end ? 1 : 0);
-            }
-            if (offset < text.length()) { blocks.add(new Block(text.substring(offset), line, paragraph.end())); }
-        }
+        for (Block paragraph : paragraphs) { splitParagraph(blocks, paragraph, budget); }
         var result = new ArrayList<Block>();
         int i = 0;
         while (i < blocks.size()) {
             int start = i;
             var text = new StringBuilder();
-            while (i < blocks.size()) {
-                Block b = blocks.get(i);
-                if (i > start && text.length() + 1 + b.text().length() > budget) { break; }
-                if (i > start) { text.append('\n'); }
-                text.append(b.text());
-                i++;
-            }
-            String raw = text.toString();
-            if (!raw.isBlank()) {
-                int leading = raw.length() - raw.stripLeading().length();
-                int trailing = raw.stripTrailing().length();
-                result.add(new Block(raw.strip(), blocks.get(start).start() + newlines(raw.substring(0, leading)),
-                    blocks.get(i - 1).end() - newlines(raw.substring(trailing))));
-            }
+            i = pack(blocks, start, budget, text);
+            addPacked(result, blocks, start, i, text.toString());
             if (overlap && i < blocks.size() && i - start > 1 &&
                 blocks.get(i - 1).text().length() + 1 + blocks.get(i).text().length() <= budget) { i--; }
         }
         return result;
+    }
+    /** Adds a paragraph to blocks in pieces of at most budget characters, cut at a line break where one fits. */
+    private static void splitParagraph(List<Block> blocks, Block paragraph, int budget) {
+        String text = paragraph.text();
+        int line = paragraph.start();
+        int offset = 0;
+        while (text.length() - offset > budget) {
+            int newline = text.lastIndexOf('\n', offset + budget - 1);
+            int end = newline >= offset ? newline : offset + budget;
+            if (end == offset) { offset++; line++; continue; }
+            if (Character.isHighSurrogate(text.charAt(end - 1))) { end--; }
+            String piece = text.substring(offset, end);
+            int last = line + newlines(piece);
+            blocks.add(new Block(piece, line, last));
+            line = last + (newline == end ? 1 : 0);
+            offset = end + (newline == end ? 1 : 0);
+        }
+        if (offset < text.length()) { blocks.add(new Block(text.substring(offset), line, paragraph.end())); }
+    }
+    /** Appends blocks from start to text while they fit the budget (the first always does); returns the index after the last one. */
+    private static int pack(List<Block> blocks, int start, int budget, StringBuilder text) {
+        int i = start;
+        while (i < blocks.size()) {
+            Block b = blocks.get(i);
+            if (i > start && text.length() + 1 + b.text().length() > budget) { break; }
+            if (i > start) { text.append('\n'); }
+            text.append(b.text());
+            i++;
+        }
+        return i;
+    }
+    /** Adds the packed text of blocks start..end-1 without its blank edges, unless it is blank. */
+    private static void addPacked(List<Block> result, List<Block> blocks, int start, int end, String raw) {
+        if (raw.isBlank()) { return; }
+        int leading = raw.length() - raw.stripLeading().length();
+        int trailing = raw.stripTrailing().length();
+        result.add(new Block(raw.strip(), blocks.get(start).start() + newlines(raw.substring(0, leading)),
+            blocks.get(end - 1).end() - newlines(raw.substring(trailing))));
     }
     static List<TextDocument> markdown(String project, String folder, String relative, String content) {
         var result = new ArrayList<TextDocument>();
         var ordinals = new java.util.HashMap<List<String>, Integer>();
         var file = new MarkdownFile(project, folder, relative);
         String[] lines = content.split("\\R", -1);
-        int start = lines.length > 0 && lines[0].equals("---") ? frontMatterEnd(lines) : 0;
+        int start = bodyStart(lines);
         var chain = new ArrayList<String>();
         chain.add(relative.substring(relative.lastIndexOf('/') + 1));
         var depths = new ArrayList<Integer>();
@@ -143,10 +153,7 @@ final class FolderChunker {
             var f = FENCE.matcher(lines[i]);
             if (f.matches()) {
                 listParagraph = false;
-                String marker = f.group(1);
-                if (fence == null) { fence = marker; }
-                else if (marker.charAt(0) == fence.charAt(0) && marker.length() >= fence.length()
-                    && lines[i].strip().equals(marker)) { fence = null; }
+                fence = nextFence(fence, f.group(1), lines[i]);
                 i++;
                 continue;
             }
@@ -155,19 +162,11 @@ final class FolderChunker {
             boolean thematic = THEMATIC_BREAK.matcher(lines[i]).matches();
             // A list item's paragraph may have lazy, even unindented continuation
             // lines. A thematic break after it is not a setext underline.
-            if (fence == null) {
-                if (lines[i].isBlank() || atx || thematic || lines[i].strip().matches("[-=]+")) { listParagraph = false; }
-                else if (lines[i].matches(" {0,3}(?:[-+*]|\\d{1,9}[.)])[ \t].*")) { listParagraph = true; }
-            }
-            boolean setext = !atx && !thematic && !listParagraph && !lines[i].isBlank() && !lines[i].startsWith("    ") && !lines[i].startsWith("\t") && !lines[i].stripLeading().startsWith("#")
-                && !lines[i].strip().matches("[-=]+") && i + 1 < lines.length
-                && lines[i + 1].matches(" {0,3}(=+|-+)[ \t]*");
+            if (fence == null) { listParagraph = inListParagraph(listParagraph, lines[i], atx, thematic); }
+            boolean setext = !atx && !thematic && !listParagraph && setextHeading(lines, i);
             if (fence == null && (atx || setext)) {
                 markdownSection(result, ordinals, file, chain, lines, section, i);
-                int depth = atx ? heading.depth() : setextDepth(lines[i + 1]);
-                while (depths.get(depths.size() - 1) >= depth) { chain.remove(chain.size() - 1); depths.remove(depths.size() - 1); }
-                depths.add(depth);
-                chain.add(atx ? heading.title() : lines[i].strip());
+                enterHeading(chain, depths, heading, lines, i);
                 section = i;
                 listParagraph = false;
                 if (setext) { i++; }
@@ -176,6 +175,36 @@ final class FolderChunker {
         }
         markdownSection(result, ordinals, file, chain, lines, section, lines.length);
         return result;
+    }
+    /** The first line after a YAML front matter that opens the file, or 0. */
+    private static int bodyStart(String[] lines) {
+        return lines.length > 0 && lines[0].equals("---") ? frontMatterEnd(lines) : 0;
+    }
+    /** The open fence after a fence marker line: the marker opens one, a long enough bare marker of its kind closes it. */
+    private static String nextFence(String fence, String marker, String line) {
+        if (fence == null) { return marker; }
+        if (marker.charAt(0) == fence.charAt(0) && marker.length() >= fence.length()
+            && line.strip().equals(marker)) { return null; }
+        return fence;
+    }
+    /** Whether a list item's paragraph continues on this line outside a fence: a list item starts one, a blank line or a break ends it. */
+    private static boolean inListParagraph(boolean listParagraph, String line, boolean atx, boolean thematic) {
+        if (line.isBlank() || atx || thematic || line.strip().matches("[-=]+")) { return false; }
+        if (line.matches(" {0,3}(?:[-+*]|\\d{1,9}[.)])[ \t].*")) { return true; }
+        return listParagraph;
+    }
+    /** Whether line i reads as a setext heading's text with its underline on the next line (ATX, breaks and list text aside). */
+    private static boolean setextHeading(String[] lines, int i) {
+        return !lines[i].isBlank() && !lines[i].startsWith("    ") && !lines[i].startsWith("\t") && !lines[i].stripLeading().startsWith("#")
+            && !lines[i].strip().matches("[-=]+") && i + 1 < lines.length
+            && lines[i + 1].matches(" {0,3}(=+|-+)[ \t]*");
+    }
+    /** Closes the sections at or below a heading's depth and opens the heading at line i (ATX, or setext underlined by the next line). */
+    private static void enterHeading(List<String> chain, List<Integer> depths, AtxHeading heading, String[] lines, int i) {
+        int depth = heading != null ? heading.depth() : setextDepth(lines[i + 1]);
+        while (depths.get(depths.size() - 1) >= depth) { chain.remove(chain.size() - 1); depths.remove(depths.size() - 1); }
+        depths.add(depth);
+        chain.add(heading != null ? heading.title() : lines[i].strip());
     }
     /** The heading depth a setext underline gives: 1 for a line of '=', else 2. */
     private static int setextDepth(String underline) {
@@ -251,12 +280,24 @@ final class FolderChunker {
                 docString[i] = true;
                 delimiterOpen = delimiter;
             } else {
-                for (var entry : patterns.entrySet()) {
-                    var m = entry.getValue().matcher(lines[i]);
-                    if (m.matches()) { titles.add(new Title(i, entry.getKey(), m.group(1).strip())); break; }
-                }
+                Title title = matchTitle(patterns, lines[i], i);
+                if (title != null) { titles.add(title); }
             }
         }
+        return new Outline(lines, docString, titles, blockStarts(lines, docString, titles));
+    }
+
+    /** The title on line i under the first pattern that matches it, or null. */
+    private static Title matchTitle(java.util.Map<Kind, Pattern> patterns, String line, int i) {
+        for (var entry : patterns.entrySet()) {
+            var m = entry.getValue().matcher(line);
+            if (m.matches()) { return new Title(i, entry.getKey(), m.group(1).strip()); }
+        }
+        return null;
+    }
+
+    /** Where each title's block starts: the tags, comments and blank lines right above it, after the previous title. */
+    private static int[] blockStarts(String[] lines, boolean[] docString, List<Title> titles) {
         int[] boundaries = new int[titles.size()];
         for (int t = 0; t < titles.size(); t++) {
             int floor = t == 0 ? 0 : titles.get(t - 1).line() + 1;
@@ -265,7 +306,7 @@ final class FolderChunker {
                 || lines[boundary - 1].stripLeading().startsWith("#") || lines[boundary - 1].isBlank())) { boundary--; }
             boundaries[t] = boundary;
         }
-        return new Outline(lines, docString, titles, boundaries);
+        return boundaries;
     }
 
     // The "# language:" directive in the comments that open a feature file, or "" when there is none.
@@ -331,22 +372,29 @@ final class FolderChunker {
                 if (delimiter.equals(open)) { delimiter = null; }
             } else if (open != null) {
                 delimiter = open;
-            } else if (strip.startsWith("#")) {
-                tokens.add(new BslHighlighter.Token(offset + lead, strip.length(), BslHighlighter.Kind.COMMENT));
-            } else if (strip.startsWith("@")) {
-                tokens.add(new BslHighlighter.Token(offset + lead, strip.length(), BslHighlighter.Kind.PREPROCESSOR));
-            } else if (ANY_TITLE.matcher(line).matches()) {
-                tokens.add(new BslHighlighter.Token(offset + lead, line.indexOf(':') + 1 - lead, BslHighlighter.Kind.KEYWORD));
-            } else if (isStep(line)) {
-                tokens.add(new BslHighlighter.Token(offset + lead, stepKeywordLength(strip), BslHighlighter.Kind.KEYWORD));
-            } else if (strip.startsWith("|")) {
-                for (int i = line.indexOf('|'); i >= 0; i = line.indexOf('|', i + 1)) {
-                    tokens.add(new BslHighlighter.Token(offset + i, 1, BslHighlighter.Kind.OPERATOR));
-                }
+            } else {
+                addLineTokens(tokens, line, strip, offset, lead);
             }
             offset += line.length() + 1;
         }
         return tokens;
+    }
+
+    /** Highlights a line outside a doc string: a comment, a tag, a title or step keyword, or a table's pipes. */
+    private static void addLineTokens(List<BslHighlighter.Token> tokens, String line, String strip, int offset, int lead) {
+        if (strip.startsWith("#")) {
+            tokens.add(new BslHighlighter.Token(offset + lead, strip.length(), BslHighlighter.Kind.COMMENT));
+        } else if (strip.startsWith("@")) {
+            tokens.add(new BslHighlighter.Token(offset + lead, strip.length(), BslHighlighter.Kind.PREPROCESSOR));
+        } else if (ANY_TITLE.matcher(line).matches()) {
+            tokens.add(new BslHighlighter.Token(offset + lead, line.indexOf(':') + 1 - lead, BslHighlighter.Kind.KEYWORD));
+        } else if (isStep(line)) {
+            tokens.add(new BslHighlighter.Token(offset + lead, stepKeywordLength(strip), BslHighlighter.Kind.KEYWORD));
+        } else if (strip.startsWith("|")) {
+            for (int i = line.indexOf('|'); i >= 0; i = line.indexOf('|', i + 1)) {
+                tokens.add(new BslHighlighter.Token(offset + i, 1, BslHighlighter.Kind.OPERATOR));
+            }
+        }
     }
 
     /** The length of a step's keyword: the "and also" phrase, the text through a colon before the first space, or the first word. */
@@ -388,24 +436,18 @@ final class FolderChunker {
                 case RULE -> { ruleTags = own; ruleHeader = join(lines[title.line()].strip(), text); inRule = true; }
                 case BACKGROUND -> {
                     // Its steps are not indexed; comments above it still describe the feature or rule.
+                    // join keeps a header as it is when nothing is above the background.
                     String above = headerText(lines, docString, boundaries[t], title.line(), title.line() + 1);
-                    if (!above.isEmpty()) {
-                        if (inRule) { ruleHeader = join(ruleHeader, above); } else { featureHeader = join(featureHeader, above); }
-                    }
+                    if (inRule) { ruleHeader = join(ruleHeader, above); } else { featureHeader = join(featureHeader, above); }
                 }
                 case SCENARIO -> {
                     int ordinalOfScenario = ordinal++;
                     var all = new java.util.LinkedHashSet<String>(featureTags);
                     all.addAll(ruleTags); all.addAll(own);
                     if (all.stream().anyMatch(EXPORT_SCENARIOS::equalsIgnoreCase)) { continue; }
-                    int first = boundaries[t], last = end - 1;
-                    while (first < title.line() && lines[first].isBlank()) { first++; }
-                    while (last > title.line() && lines[last].isBlank()) { last--; }
-                    String body = join(lines[title.line()].strip(), text);
-                    if (body.length() > SCENARIO_TEXT_LIMIT) {
-                        int cut = body.lastIndexOf('\n', SCENARIO_TEXT_LIMIT);
-                        body = body.substring(0, cut > 0 ? cut : SCENARIO_TEXT_LIMIT);
-                    }
+                    int first = skipBlankDown(lines, boundaries[t], title.line());
+                    int last = skipBlankUp(lines, end - 1, title.line());
+                    String body = limitScenarioText(join(lines[title.line()].strip(), text));
                     result.add(new TextDocument(Source.tests, project, folder, relative, List.of(), feature, title.name(),
                         List.copyOf(all), ordinalOfScenario, 0, first + 1, last + 1, body,
                         cap(featureHeader + "\n" + ruleHeader, 64), language(body)));
@@ -416,6 +458,27 @@ final class FolderChunker {
     }
 
     private static String join(String first, String rest) { return rest.isEmpty() ? first : first + "\n" + rest; }
+
+    /** The first line from {@code from} down to {@code limit} that is not blank, or {@code limit}. */
+    private static int skipBlankDown(String[] lines, int from, int limit) {
+        int i = from;
+        while (i < limit && lines[i].isBlank()) { i++; }
+        return i;
+    }
+
+    /** The first line from {@code from} up to {@code limit} that is not blank, or {@code limit}. */
+    private static int skipBlankUp(String[] lines, int from, int limit) {
+        int i = from;
+        while (i > limit && lines[i].isBlank()) { i--; }
+        return i;
+    }
+
+    /** A scenario's text cut to its limit at the last line break before it, or at the limit when there is none. */
+    private static String limitScenarioText(String body) {
+        if (body.length() <= SCENARIO_TEXT_LIMIT) { return body; }
+        int cut = body.lastIndexOf('\n', SCENARIO_TEXT_LIMIT);
+        return body.substring(0, cut > 0 ? cut : SCENARIO_TEXT_LIMIT);
+    }
 
     /** Comments above a title, then the description and comments below it; steps end the description. */
     private static String headerText(String[] lines, boolean[] docString, int boundary, int title, int end) {
@@ -493,13 +556,18 @@ final class FolderChunker {
         int blanks = i;
         while (i < n && (line.charAt(i) == ' ' || line.charAt(i) == '\t')) { i++; }
         if (i == blanks || (i == n && i - blanks < 2)) { return null; }
-        int end = n;
-        while (end > i && isRegexSpace(line.charAt(end - 1))) { end--; }
-        if (end == i) { return new AtxHeading(depth, ""); }
+        return new AtxHeading(depth, atxTitle(line, i));
+    }
+
+    /** The title of an ATX heading whose text starts at {@code from}: trailing blanks and a closing hash sequence removed. */
+    private static String atxTitle(String line, int from) {
+        int end = line.length();
+        while (end > from && isRegexSpace(line.charAt(end - 1))) { end--; }
+        if (end == from) { return ""; }
         int closing = end;
-        while (closing > i && line.charAt(closing - 1) == '#') { closing--; }
-        if (closing < end && closing > i && isRegexSpace(line.charAt(closing - 1))) { end = closing; }
-        return new AtxHeading(depth, line.substring(i, end).strip());
+        while (closing > from && line.charAt(closing - 1) == '#') { closing--; }
+        if (closing < end && closing > from && isRegexSpace(line.charAt(closing - 1))) { end = closing; }
+        return line.substring(from, end).strip();
     }
 
     /** The characters of the regex class {@code \s}. */
