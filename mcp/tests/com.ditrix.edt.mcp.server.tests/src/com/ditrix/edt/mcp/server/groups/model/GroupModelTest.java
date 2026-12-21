@@ -248,6 +248,37 @@ public class GroupModelTest
     }
 
     @Test
+    public void testStorageRemoveGroupRemovesItsNestedGroups()
+    {
+        Group nested = new Group("Exchange", "CommonModules/Server");
+        nested.addChild("CommonModule.B");
+        storage.addGroup(new Group("Server", "CommonModules"));
+        storage.addGroup(nested);
+        storage.addGroup(new Group("Deep", "CommonModules/Server/Exchange"));
+        storage.addGroup(new Group("ServerTools", "CommonModules"));
+        storage.addGroup(new Group("Inner", "CommonModules/ServerTools"));
+
+        assertTrue(storage.removeGroup("CommonModules/Server"));
+
+        assertEquals(Arrays.asList("CommonModules/ServerTools", "CommonModules/ServerTools/Inner"),
+            storage.getGroups().stream().map(Group::getFullPath).toList());
+        assertNull(storage.findGroupForObject("CommonModule.B"));
+        assertFalse(storage.getGroupedObjectsAtPath("CommonModules").contains("CommonModule.B"));
+    }
+
+    @Test
+    public void testStorageGetSubtree()
+    {
+        storage.addGroup(new Group("Nested", "Root"));
+        storage.addGroup(new Group("Root", null));
+        storage.addGroup(new Group("RootSibling", null));
+
+        assertEquals(Arrays.asList("Root", "Root/Nested"),
+            storage.getSubtree("Root").stream().map(Group::getFullPath).toList());
+        assertTrue(storage.getSubtree("Missing").isEmpty());
+    }
+
+    @Test
     public void testStorageGetGroupsAtPath()
     {
         Group g1 = new Group("Alpha", "CommonModules");

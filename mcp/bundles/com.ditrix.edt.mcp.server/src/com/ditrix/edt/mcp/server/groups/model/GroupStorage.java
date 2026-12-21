@@ -9,7 +9,6 @@ package com.ditrix.edt.mcp.server.groups.model;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -109,18 +108,40 @@ public class GroupStorage {
     }
     
     /**
-     * Removes a group by its full path.
+     * Removes a group together with its nested groups.
      * 
      * @param fullPath the full path of the group
      * @return true if removed
      */
     public boolean removeGroup(String fullPath) {
+        List<Group> subtree = getSubtree(fullPath);
+        return !subtree.isEmpty() && groups.removeAll(subtree);
+    }
+
+    /**
+     * Gets a group and every group nested under it, at any depth.
+     *
+     * @param fullPath the full path of the group
+     * @return the group first, then its nested groups; empty when there is no such group
+     */
+    public List<Group> getSubtree(String fullPath) {
         Group group = getGroupByFullPath(fullPath);
-        if (group != null) {
-            groups.remove(group);
-            return true;
+        if (group == null) {
+            return List.of();
         }
-        return false;
+        List<Group> subtree = new ArrayList<>();
+        subtree.add(group);
+        for (Group g : groups) {
+            if (g != group && isAtOrUnder(g.getPath(), fullPath)) {
+                subtree.add(g);
+            }
+        }
+        return subtree;
+    }
+
+    /** Whether {@code path} is {@code prefix} or lies under it: "a/b" is not under "a/bc". */
+    private static boolean isAtOrUnder(String path, String prefix) {
+        return path != null && (path.equals(prefix) || path.startsWith(prefix + "/"));
     }
     
     /**
@@ -282,11 +303,7 @@ public class GroupStorage {
             return result;
         }
         for (Group group : groups) {
-            String groupPath = group.getPath();
-            // Match the path itself or anything strictly under it ("a/b" must
-            // not leak the sibling "a/bc"), guarding null group paths.
-            if (Objects.equals(groupPath, path)
-                || (groupPath != null && groupPath.startsWith(path + "/"))) {
+            if (isAtOrUnder(group.getPath(), path)) {
                 result.addAll(group.getChildren());
             }
         }
