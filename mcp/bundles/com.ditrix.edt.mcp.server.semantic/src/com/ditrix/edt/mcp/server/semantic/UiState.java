@@ -112,11 +112,7 @@ final class UiState {
     // A few short lines for a tooltip; the full coverage report stays in semantic_index status.
     static String detail(Coverage c) {
         var lines = new java.util.ArrayList<String>();
-        var freshness = c.freshness();
-        lines.add(shortState(c) + (c.problem() == null ? "" : " - " + SemanticStatusContribution.brief(c.problem()))
-            + (freshness == null || freshness.lastIndexedAtMs() == null ? ""
-                : " · " + text("lastIndexed", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-                    .format(java.time.Instant.ofEpochMilli(freshness.lastIndexedAtMs()).atZone(java.time.ZoneId.systemDefault())))));
+        lines.add(headline(c));
         var keyword = c.keywordProgress();
         if (c.readiness() == Readiness.indexing || keyword != null && keyword.percent() != null) {
             lines.add(text("keywordPhase", phase(keyword)));
@@ -128,21 +124,33 @@ final class UiState {
             var other = OTHER_KIND.matcher(detail);
             boolean sourceSwapped = detail.contains("settings look swapped") && other.find();
             swapped |= sourceSwapped;
-            var files = MATCHING_FILES.matcher(detail);
-            // A folder source counts the files it found and the chunks cut from them.
-            String counts = files.find() ? text("folderCounts", files.group(1), String.valueOf(s.indexed()))
-                : String.valueOf(s.indexed());
-            lines.add(text(s.source().name()) + ": " + counts
-                + (s.pending() > 0 ? ", " + text("briefPending", s.pending()) : "")
-                + (s.skipped() > 0 ? ", " + text("briefSkipped", s.skipped()) : "")
-                + (ignored(detail) > 0 ? ", " + text("briefIgnored", ignored(detail)) : "")
-                + folderNote(s, detail, sourceSwapped, other));
+            lines.add(sourceLine(s, detail, sourceSwapped, other));
         }
         // One actionable line, not one per swapped source.
         if (swapped) { lines.add(text("foldersSwappedFix")); }
         String reason = settingsReason(c);
         if (!reason.isEmpty()) { lines.add(reason.substring(3)); }
         return String.join("\n", lines);
+    }
+    // The tooltip's first line: the short state, the problem and when the index was last built.
+    private static String headline(Coverage c) {
+        var freshness = c.freshness();
+        return shortState(c) + (c.problem() == null ? "" : " - " + SemanticStatusContribution.brief(c.problem()))
+            + (freshness == null || freshness.lastIndexedAtMs() == null ? ""
+                : " · " + text("lastIndexed", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                    .format(java.time.Instant.ofEpochMilli(freshness.lastIndexedAtMs()).atZone(java.time.ZoneId.systemDefault()))));
+    }
+    // One source's tooltip line: its counts, then its pending, skipped and ignored entries and its folder note.
+    private static String sourceLine(SourceCoverage s, String detail, boolean sourceSwapped, java.util.regex.Matcher other) {
+        var files = MATCHING_FILES.matcher(detail);
+        // A folder source counts the files it found and the chunks cut from them.
+        String counts = files.find() ? text("folderCounts", files.group(1), String.valueOf(s.indexed()))
+            : String.valueOf(s.indexed());
+        return text(s.source().name()) + ": " + counts
+            + (s.pending() > 0 ? ", " + text("briefPending", s.pending()) : "")
+            + (s.skipped() > 0 ? ", " + text("briefSkipped", s.skipped()) : "")
+            + (ignored(detail) > 0 ? ", " + text("briefIgnored", ignored(detail)) : "")
+            + folderNote(s, detail, sourceSwapped, other);
     }
     static String downloadMessage(SidecarEmbeddingProvider.DownloadPlan plan) {
         var lines = new java.util.ArrayList<String>();

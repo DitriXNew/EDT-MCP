@@ -109,16 +109,11 @@ final class VectorCache {
     }
 
     private static Header readHeader(DataInputStream input) throws IOException {
-        String version = input.readUTF();
-        if (!HEADER_VERSION.equals(version) && !MARKER.equals(version) && !"EDT-MCP-vector-cache-v1".equals(version)) { throw new IOException("Invalid cache header"); }
+        String version = readHeaderVersion(input);
         long epoch = input.readLong();
         int count = input.readInt();
         if ((count != 0 && count != 2) || epoch < 0) { throw new IOException("Invalid canary header"); }
-        var vectors = new ArrayList<float[]>();
-        for (String text : VectorSession.CANARIES.subList(0, count)) {
-            if (!text.equals(input.readUTF())) { throw new IOException("Cache canary text mismatch"); }
-            vectors.add(readVector(input));
-        }
+        var vectors = readCanaries(input, count);
         if ("EDT-MCP-vector-cache-v1".equals(version)) { return new Header(epoch, vectors); }
         boolean pending = input.readBoolean(), confirmable = input.readBoolean();
         if (confirmable && !pending || pending && vectors.isEmpty()) { throw new IOException("Invalid canary state"); }
@@ -128,6 +123,20 @@ final class VectorCache {
         // Legacy pending observations need a new timed observation.
         if (!timed && pending) { return new Header(epoch, vectors, true, false, 0); }
         return header;
+    }
+    private static String readHeaderVersion(DataInputStream input) throws IOException {
+        String version = input.readUTF();
+        if (!HEADER_VERSION.equals(version) && !MARKER.equals(version) && !"EDT-MCP-vector-cache-v1".equals(version)) { throw new IOException("Invalid cache header"); }
+        return version;
+    }
+    // The first count canary vectors, each after the canary text it was embedded from.
+    private static List<float[]> readCanaries(DataInputStream input, int count) throws IOException {
+        var vectors = new ArrayList<float[]>();
+        for (String text : VectorSession.CANARIES.subList(0, count)) {
+            if (!text.equals(input.readUTF())) { throw new IOException("Cache canary text mismatch"); }
+            vectors.add(readVector(input));
+        }
+        return vectors;
     }
     private static byte[] headerPayload(Header header, boolean timed) throws IOException {
         var bytes = new ByteArrayOutputStream();
@@ -160,19 +169,7 @@ final class VectorCache {
             Header actual = readHeader(id);
             if (actual.epoch() != before.epoch() || actual.pending() != before.pending()
                 || actual.confirmable() != before.confirmable() || actual.observedAt() != before.observedAt()) { return actual; }
-            Header next;
-            if (actual.canaries().isEmpty()) {
-                if (sample.isEmpty()) { throw new EmbeddingProvider.DimensionMismatch(); }
-                next = new Header(actual.epoch(), sample);
-            } else if (EmbeddingProvider.matches(actual.canaries(), sample)) {
-                next = new Header(actual.epoch(), actual.canaries());
-            } else if (actual.pending() && actual.confirmable() && clock.getAsLong() - actual.observedAt() >= CONFIRMATION_INTERVAL_MS) {
-                next = new Header(Math.addExact(actual.epoch(), 1), sample);
-            } else if (actual.pending() && actual.confirmable()) {
-                next = actual;
-            } else {
-                next = new Header(actual.epoch(), actual.canaries(), true, true, clock.getAsLong());
-            }
+            Header next = nextHeader(actual, sample);
             if (actual.canaries().isEmpty() || next.epoch() != actual.epoch() || next.pending() != actual.pending()
                 || next.confirmable() != actual.confirmable() || next.observedAt() != actual.observedAt()) {
                 atomic(identity(id).resolve(HEADER), out -> writeHeader(out, next));
@@ -186,6 +183,22 @@ final class VectorCache {
             }
             return next;
         });
+    }
+
+    // The header after observing the canary sample against the current one.
+    private Header nextHeader(Header actual, List<float[]> sample) throws IOException {
+        if (actual.canaries().isEmpty()) {
+            if (sample.isEmpty()) { throw new EmbeddingProvider.DimensionMismatch(); }
+            return new Header(actual.epoch(), sample);
+        } else if (EmbeddingProvider.matches(actual.canaries(), sample)) {
+            return new Header(actual.epoch(), actual.canaries());
+        } else if (actual.pending() && actual.confirmable() && clock.getAsLong() - actual.observedAt() >= CONFIRMATION_INTERVAL_MS) {
+            return new Header(Math.addExact(actual.epoch(), 1), sample);
+        } else if (actual.pending() && actual.confirmable()) {
+            return actual;
+        } else {
+            return new Header(actual.epoch(), actual.canaries(), true, true, clock.getAsLong());
+        }
     }
 
     // An outage cannot confirm a mismatch or make the old identity safe again.
@@ -664,22 +677,7 @@ final class VectorCache {
     private int compact(Duration grace, ReferenceScanner scanner, boolean automatic) throws IOException {
         long cutoff = clock.getAsLong() - grace.toMillis();
         if (!marked()) { return 0; }
-        var snapshot = locked(() -> {
-            if (!marked() || activeRuns()) { return null; }
-            Path marker = root.resolve(LAST_PRUNE);
-            if (automatic && Files.exists(marker) && clock.getAsLong() - Files.getLastModifiedTime(marker).toMillis() < Duration.ofDays(1).toMillis()) {
-                return null;
-            }
-            try (var ids = Files.list(root)) {
-                for (Path id : ids.filter(p -> hash(p.getFileName().toString()) && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
-                    sweepCompactionTemps(id);
-                }
-            }
-            List<Path> registered;
-            try { registered = workspaces(); }
-            catch (IOException e) { lastPruneSkipped.incrementAndGet(); return null; }
-            return new PruneSnapshot(registered, entries(), stampValue());
-        });
+        var snapshot = locked(() -> pruneSnapshot(automatic));
         if (snapshot == null) { return 0; }
         Set<String> referenced = scanner.scan(snapshot.workspaces());
         if (lastPruneSkipped.get() > 0) { return 0; }
@@ -689,31 +687,9 @@ final class VectorCache {
                 Path tmp = Files.createTempFile(p.getParent(), "compact-", ".tmp");
                 boolean saved = false;
                 try {
-                    // A separate offset index avoids touching the live reader's index.
-                    var scan = new VectorCache(root, clock);
-                    int before, after = 0;
-                    long length;
-                    try (var file = new RandomAccessFile(p.toFile(), "r");
-                        var output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(tmp)))) {
-                        length = file.length();
-                        var state = scan.index(p, file);
-                        before = state.entries.size();
-                        writePackHeader(output);
-                        // Order by offset for sequential reads; each retained key is written once.
-                        var ordered = state.entries.entrySet().stream().sorted(Comparator.comparingLong(e -> e.getValue().offset())).toList();
-                        for (var e : ordered) {
-                            if (referenced.contains(e.getKey()) || e.getValue().timestamp() > cutoff) {
-                                var vector = readEntryOrMiss(file, e.getKey(), e.getValue());
-                                if (vector.isPresent()) {
-                                    append(output, e.getKey(), e.getValue().timestamp(), vector.get());
-                                    after++;
-                                }
-                            }
-                        }
-                    }
-                    if (before != after || Files.size(tmp) < length) {
-                        try (var channel = FileChannel.open(tmp, StandardOpenOption.WRITE)) { channel.force(true); }
-                        compacted.add(new Compacted(p, tmp, length, before - after));
+                    var pack = compactPack(p, tmp, referenced, cutoff);
+                    if (pack != null) {
+                        compacted.add(pack);
                         saved = true;
                     }
                 } catch (FileNotFoundException | NoSuchFileException e) {
@@ -721,26 +697,79 @@ final class VectorCache {
                     return 0;
                 } finally { if (!saved) { Files.deleteIfExists(tmp); } }
             }
-            return locked(() -> {
-                synchronized (this) {
-                    if (!marked() || activeRuns() || !stampValue().equals(snapshot.stamp())) { return 0; }
-                    int removed = 0;
-                    boolean complete = true;
-                    if (!compacted.isEmpty()) { stamp(); }
-                    for (var pack : compacted) {
-                        if (replacePack(pack)) { removed += pack.removed(); } else { complete = false; }
-                    }
-                    if (automatic && complete) {
-                        Path marker = root.resolve(LAST_PRUNE);
-                        long now = clock.getAsLong();
-                        atomic(marker, out -> out.writeLong(now));
-                        Files.setLastModifiedTime(marker, java.nio.file.attribute.FileTime.fromMillis(now));
-                    }
-                    return removed;
-                }
-            });
+            return locked(() -> commitCompaction(snapshot, compacted, automatic));
         } finally {
             for (var pack : compacted) { Files.deleteIfExists(pack.temp()); }
+        }
+    }
+
+    // Under the cache lock: sweeps compaction leftovers and lists what to compact; null when pruning must not run now.
+    private PruneSnapshot pruneSnapshot(boolean automatic) throws IOException {
+        if (!marked() || activeRuns()) { return null; }
+        Path marker = root.resolve(LAST_PRUNE);
+        if (automatic && Files.exists(marker) && clock.getAsLong() - Files.getLastModifiedTime(marker).toMillis() < Duration.ofDays(1).toMillis()) {
+            return null;
+        }
+        try (var ids = Files.list(root)) {
+            for (Path id : ids.filter(p -> hash(p.getFileName().toString()) && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)).toList()) {
+                sweepCompactionTemps(id);
+            }
+        }
+        List<Path> registered;
+        try { registered = workspaces(); }
+        catch (IOException e) { lastPruneSkipped.incrementAndGet(); return null; }
+        return new PruneSnapshot(registered, entries(), stampValue());
+    }
+
+    // Writes the retained entries of a pack to tmp; the compacted pack when that removed or shrank anything, else null.
+    private Compacted compactPack(Path p, Path tmp, Set<String> referenced, long cutoff) throws IOException {
+        // A separate offset index avoids touching the live reader's index.
+        var scan = new VectorCache(root, clock);
+        int before;
+        int after = 0;
+        long length;
+        try (var file = new RandomAccessFile(p.toFile(), "r");
+            var output = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(tmp)))) {
+            length = file.length();
+            var state = scan.index(p, file);
+            before = state.entries.size();
+            writePackHeader(output);
+            // Order by offset for sequential reads; each retained key is written once.
+            var ordered = state.entries.entrySet().stream().sorted(Comparator.comparingLong(e -> e.getValue().offset())).toList();
+            for (var e : ordered) {
+                if (referenced.contains(e.getKey()) || e.getValue().timestamp() > cutoff) {
+                    var vector = readEntryOrMiss(file, e.getKey(), e.getValue());
+                    if (vector.isPresent()) {
+                        append(output, e.getKey(), e.getValue().timestamp(), vector.get());
+                        after++;
+                    }
+                }
+            }
+        }
+        if (before != after || Files.size(tmp) < length) {
+            try (var channel = FileChannel.open(tmp, StandardOpenOption.WRITE)) { channel.force(true); }
+            return new Compacted(p, tmp, length, before - after);
+        }
+        return null;
+    }
+
+    // Under the cache lock: replaces the compacted packs unless the cache changed since the snapshot; the entries removed.
+    private int commitCompaction(PruneSnapshot snapshot, List<Compacted> compacted, boolean automatic) throws IOException {
+        synchronized (this) {
+            if (!marked() || activeRuns() || !stampValue().equals(snapshot.stamp())) { return 0; }
+            int removed = 0;
+            boolean complete = true;
+            if (!compacted.isEmpty()) { stamp(); }
+            for (var pack : compacted) {
+                if (replacePack(pack)) { removed += pack.removed(); } else { complete = false; }
+            }
+            if (automatic && complete) {
+                Path marker = root.resolve(LAST_PRUNE);
+                long now = clock.getAsLong();
+                atomic(marker, out -> out.writeLong(now));
+                Files.setLastModifiedTime(marker, java.nio.file.attribute.FileTime.fromMillis(now));
+            }
+            return removed;
         }
     }
 

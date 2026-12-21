@@ -56,23 +56,8 @@ final class SidecarProcess implements AutoCloseable {
         try {
             requestExecutor = Executors.newSingleThreadExecutor(r -> daemon(r, "EDT sidecar request"));
             requests = requestExecutor;
-            daemon(() -> {
-                try (var in = new BufferedInputStream(process.getInputStream())) {
-                    while (true) {
-                        String line = line(in);
-                        if (line == null || !replies.offer(line)) { break; }
-                    }
-                } catch (IOException e) { /* The waiting caller observes EOF. */ }
-                finally { replies.offer(EOF); }
-            }, "EDT sidecar stdout").start();
-            daemon(() -> {
-                try (var in = new BufferedInputStream(process.getErrorStream())) {
-                    var filter = new StderrFilter();
-                    for (String line; (line = stderrLine(in)) != null;) {
-                        if (filter.accept(line, System.nanoTime())) { logIgnoringFailure(log, line); }
-                    }
-                } catch (IOException e) { /* Process ended. */ }
-            }, "EDT sidecar stderr").start();
+            daemon(this::readReplies, "EDT sidecar stdout").start();
+            daemon(() -> drainStderr(process, log), "EDT sidecar stderr").start();
         } catch (Throwable e) { // NOSONAR stop the half-started sidecar, then rethrow
             if (requestExecutor != null) { requestExecutor.shutdownNow(); }
             process.destroyForcibly();
@@ -80,6 +65,27 @@ final class SidecarProcess implements AutoCloseable {
             closeStreams();
             throw e;
         }
+    }
+
+    // On the stdout thread: queues reply lines until EOF, then always queues EOF.
+    private void readReplies() {
+        try (var in = new BufferedInputStream(process.getInputStream())) {
+            while (true) {
+                String line = line(in);
+                if (line == null || !replies.offer(line)) { break; }
+            }
+        } catch (IOException e) { /* The waiting caller observes EOF. */ }
+        finally { replies.offer(EOF); }
+    }
+
+    // On the stderr thread: logs the lines the filter lets through until the process ends.
+    private static void drainStderr(Process child, java.util.function.Consumer<String> log) {
+        try (var in = new BufferedInputStream(child.getErrorStream())) {
+            var filter = new StderrFilter();
+            for (String line; (line = stderrLine(in)) != null;) {
+                if (filter.accept(line, System.nanoTime())) { logIgnoringFailure(log, line); }
+            }
+        } catch (IOException e) { /* Process ended. */ }
     }
 
     private static void logIgnoringFailure(java.util.function.Consumer<String> log, String line) {
