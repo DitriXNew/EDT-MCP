@@ -143,8 +143,8 @@ public final class CreateTopObject
         final CreatedObjectContent content = new CreatedObjectContent(formFactory, fqnGenerator, russianAutoNames);
         return () -> {
             final EClass createdKind;
-            final String templateFilePath;
-            try (TemplateContentSupport.Context templates = new TemplateContentSupport.Context(req.project))
+            final String binaryNote;
+            try (TemplateContentSupport.Context templates = new TemplateContentSupport.Context(req.project, req.props.templateFile))
             {
                 createdKind = BmTransactions.<EClass>write(bm.bmModel, "CreateMetadataObject", (tx, pm) -> //$NON-NLS-1$
                 {
@@ -169,7 +169,7 @@ public final class CreateTopObject
                     return newObject.eClass();
                 });
                 templates.commit();
-                templateFilePath = templates.templateFilePath();
+                binaryNote = templates.binaryNote();
             }
             catch (RoleRightsWriter.RoleWriteException e)
             {
@@ -189,7 +189,7 @@ public final class CreateTopObject
             boolean persisted = BmTransactions.forceExportToDisk(req.project, exportFqns);
             return session.created(new SuccessInfo(req.normFqn, createdKind, name, persisted, req.props,
                 req.synonyms, req.localesMissing, req.localeUnused, req.typeSpecific,
-                req.normReport), templateFilePath);
+                req.normReport), binaryNote);
         };
     }
 

@@ -1,7 +1,7 @@
 """Real persisted EDT measurements; no infobase is needed for these scenarios."""
 import re
 from pathlib import Path
-from harness import call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_no_diff, e2e_test, REPO_ROOT
+from harness import call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_no_diff, e2e_test, rooted, REPO_ROOT
 
 _FIXTURE = Path(REPO_ROOT) / 'tests' / 'fixtures' / 'profiling'
 _BASE = '60f80e45-8156-4b11-bad5-9207611a9033'
@@ -9,7 +9,7 @@ _COMPARED = '71da0ce9-2993-4969-9b55-5cfa35d770f4'
 
 
 def _seed():
-    result = call('manage_profiling_results', {'mode': 'import', 'importPath': str(_FIXTURE)})
+    result = call('manage_profiling_results', {'mode': 'import', 'importPath': rooted(_FIXTURE)})
     assert_ok(result, 'import real EDT measurement fixture')
     for measurement in (_BASE, _COMPARED):
         assert_contains(result.text, measurement, 'import reports both fixture UUIDs')

@@ -21,6 +21,7 @@ import java.nio.file.Path;
 import org.eclipse.core.resources.IProject;
 
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -78,14 +79,19 @@ final class InfobaseCreationReport
 
         String location()
         {
-            return serverTarget == null ? infobaseDir.toAbsolutePath().toString() : serverTarget.presentation();
+            return serverTarget == null ? shownDir() : serverTarget.presentation();
+        }
+
+        private String shownDir()
+        {
+            return AllowedRoots.displayOr(infobaseDir.toAbsolutePath(), String.valueOf(infobaseDir.getFileName()));
         }
 
         void putLocation(ToolResult result)
         {
             if (serverTarget == null)
             {
-                result.put(KEY_INFOBASE_FILE, infobaseDir.toAbsolutePath().toString());
+                result.put(KEY_INFOBASE_FILE, shownDir());
             }
             else
             {
@@ -102,7 +108,7 @@ final class InfobaseCreationReport
             result.addProperty(KEY_INFOBASE_NAME, infobaseName);
             if (serverTarget == null)
             {
-                result.addProperty(KEY_INFOBASE_FILE, infobaseDir.toAbsolutePath().toString());
+                result.addProperty(KEY_INFOBASE_FILE, shownDir());
             }
             else
             {

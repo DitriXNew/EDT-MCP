@@ -36,6 +36,7 @@ import org.eclipse.emf.ecore.EClass;
 import org.osgi.framework.Bundle;
 import org.osgi.service.prefs.BackingStoreException;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.integration.IBmModel;
@@ -393,6 +394,12 @@ public class CreateProjectTool implements IMcpTool
 
     @Override
     public String execute(Map<String, String> params)
+    {
+        // Answers name a location by its Allowed root, never by the folder.
+        return AllowedRoots.scrub(executeInRoots(params));
+    }
+
+    private String executeInRoots(Map<String, String> params)
     {
         // 1. Validate required parameters
         String argErr = JsonUtils.requireArguments(params, KEY_PROJECT_KIND, "name"); //$NON-NLS-1$

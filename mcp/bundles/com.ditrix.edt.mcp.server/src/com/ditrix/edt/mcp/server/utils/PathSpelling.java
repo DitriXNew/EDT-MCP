@@ -45,15 +45,59 @@ public final class PathSpelling
 
     static String relativeProblem(String value, String parameter, boolean windows)
     {
-        String rule = relativeRule(value, windows);
+        String rule = relativeRule(value, windows, PROJECT_RELATIVE);
         return rule == null ? null : parameter + ' ' + rule + ": '" + display(value) + '\''; //$NON-NLS-1$
     }
 
-    private static String relativeRule(String value, boolean windows)
+    private static final String PROJECT_RELATIVE = "must be relative to the project's source folder, not an " //$NON-NLS-1$
+        + "absolute path, a network share, a device path or a URI"; //$NON-NLS-1$
+
+    static final String ROOT_RELATIVE = "must be '<root>/<relative path>', not an absolute path, a " //$NON-NLS-1$
+        + "home-relative path, a network share, a device path or a URI"; //$NON-NLS-1$
+
+    /**
+     * Why {@code value} is not a usable {@code <root>/<relative path>} spelling, or {@code null}: the
+     * {@link #relativeProblem} rules, plus a leading {@code ~}. Names no parameter; the caller words the refusal.
+     *
+     * @param value the caller's value
+     * @return the rule it breaks, or {@code null}
+     */
+    public static String rootRelativeRule(String value)
+    {
+        return rootRelativeRule(value, WINDOWS);
+    }
+
+    static String rootRelativeRule(String value, boolean windows)
+    {
+        if (!value.isEmpty() && value.charAt(0) == '~')
+        {
+            return ROOT_RELATIVE;
+        }
+        String rule = relativeRule(value, windows, ROOT_RELATIVE);
+        if (rule == null && windows)
+        {
+            // Windows drops a trailing dot or space, so 'a.' would name the file 'a'.
+            for (String segment : value.split("[/\\\\]", -1)) //$NON-NLS-1$
+            {
+                if (!".".equals(segment) && (segment.endsWith(".") || segment.endsWith(" "))) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                {
+                    return "must not end a name with a dot or a space"; //$NON-NLS-1$
+                }
+            }
+        }
+        return rule;
+    }
+
+    private static String relativeRule(String value, boolean windows, String absoluteRule)
     {
         if (value.isEmpty())
         {
             return "must not be empty"; //$NON-NLS-1$
+        }
+        // The absolute rule first: its refusal never echoes the value.
+        if (isSeparator(value.charAt(0)) || hasDrive(value) || hasScheme(value))
+        {
+            return absoluteRule;
         }
         for (int i = 0; i < value.length(); i++)
         {
@@ -61,11 +105,6 @@ public final class PathSpelling
             {
                 return "must not contain control characters"; //$NON-NLS-1$
             }
-        }
-        if (isSeparator(value.charAt(0)) || hasDrive(value) || hasScheme(value))
-        {
-            return "must be relative to the project's source folder, not an absolute path, a network share, " //$NON-NLS-1$
-                + "a device path or a URI"; //$NON-NLS-1$
         }
         if (value.indexOf(':') >= 0)
         {
@@ -180,7 +219,7 @@ public final class PathSpelling
         return dot && !".".equals(segment); //$NON-NLS-1$
     }
 
-    private static boolean isReservedDevice(String segment)
+    static boolean isReservedDevice(String segment)
     {
         int dot = segment.indexOf('.');
         String stem = (dot >= 0 ? segment.substring(0, dot) : segment).stripTrailing();

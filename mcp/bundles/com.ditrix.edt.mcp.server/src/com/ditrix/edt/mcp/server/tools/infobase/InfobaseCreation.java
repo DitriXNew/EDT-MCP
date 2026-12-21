@@ -9,12 +9,10 @@ package com.ditrix.edt.mcp.server.tools.infobase;
 import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseAssociation.validateRegisterPath;
 import static com.ditrix.edt.mcp.server.tools.infobase.StandaloneCreation.createStandaloneServer;
 
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Map;
 
-import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -189,18 +187,11 @@ public final class InfobaseCreation
         Path infobaseDir;
         try
         {
-            infobaseDir = Paths.get(infobaseFileStr);
+            infobaseDir = AllowedRoots.resolve(infobaseFileStr, KEY_INFOBASE_FILE).path();
         }
-        catch (InvalidPathException e)
+        catch (IllegalArgumentException refused)
         {
-            return ToolResult.error("infobaseFile is not a valid path: '" + infobaseFileStr //$NON-NLS-1$
-                + "': " + e.getMessage()).toJson(); //$NON-NLS-1$
-        }
-
-        String pathProblem = WorkspacePaths.allowedRootProblem(infobaseDir, KEY_INFOBASE_FILE);
-        if (pathProblem != null)
-        {
-            return ToolResult.error(pathProblem).toJson();
+            return ToolResult.error(refused.getMessage()).toJson();
         }
 
         // Standalone server + mode='register': the served infobase must ALREADY exist on disk. Validate

@@ -7,7 +7,7 @@ WHAT THE TOOL DOES (ExportConfigurationToFileTool.java):
   wizard runs. MARKDOWN response: the payload is in r.text.
 
   Synchronous refusals (before any job): required projectName/outputFile, waitSeconds 0..45,
-  outputFile absolute + .cf/.cfe + existing folder + NOT existing (never replaced), an unknown
+  outputFile '<root>/<relative path>' + .cf/.cfe + existing folder + NOT existing (never replaced), an unknown
   project, and a .cf/.cfe name that does not match what is exported.
 
   The dump itself runs in a background job: prepare the application, read EDT's infobase-vs-
@@ -43,6 +43,9 @@ from harness import (
     REPO_ROOT,
     TESTS_PROJECT,
     TESTS_PROJECT_REL,
+    allowed_roots,
+    assert_not_contains,
+    rooted,
 )
 
 TOOL = "export_configuration_to_file"
@@ -117,6 +120,10 @@ def _assert_published(report, path, source, project_dir):
     size = os.path.getsize(path)
     assert size > 0, "success reported but the file is empty: " + path
     assert_contains(report, "sizeBytes: %d" % size, "the reported size must match the file")
+    # The report names the file by its root (native separators after it), never the folder.
+    assert_contains(report, "- File: `%s`" % rooted(path).replace("/", os.sep),
+                    "the report names the file in root form")
+    assert_not_contains(report, path, "the report must not print the absolute file")
     # The 1C container names its root entry by the configuration's UUID (UTF-16LE).
     with open(os.path.join(project_dir, "src", "Configuration", "Configuration.mdo"),
               encoding="utf-8") as f:
@@ -150,7 +157,7 @@ def test_configuration_dump_lands_as_a_non_empty_cf():
     out_file = os.path.join(out_dir, "TestConfiguration.cf")
     try:
         outcome, text = _export_allowing_a_stale_infobase(
-            {"projectName": PROJECT, "outputFile": out_file}, out_file, "configuration dump")
+            {"projectName": PROJECT, "outputFile": rooted(out_file)}, out_file, "configuration dump")
         if outcome == "done":
             _assert_published(text, out_file, "configuration", PROJECT_DIR)
             assert_contains(text, "tool: " + TOOL, "front matter names the tool")
@@ -172,7 +179,7 @@ def test_extension_project_dumps_its_extension_as_cfe():
     out_file = os.path.join(out_dir, "tests.cfe")
     try:
         outcome, text = _export_allowing_a_stale_infobase(
-            {"projectName": TESTS_PROJECT, "outputFile": out_file}, out_file, "extension dump")
+            {"projectName": TESTS_PROJECT, "outputFile": rooted(out_file)}, out_file, "extension dump")
         if outcome == "done":
             _assert_published(text, out_file, "extension", TESTS_PROJECT_DIR)
             assert_contains(text, "project: " + PROJECT,
@@ -198,7 +205,7 @@ def test_extension_project_dumps_its_extension_as_cfe():
 def test_missing_required_arguments():
     out_dir = tempfile.mkdtemp(prefix="edt_export_cf_e2e_")
     try:
-        e = assert_error(call(TOOL, {"outputFile": os.path.join(out_dir, "a.cf")}), "no projectName")
+        e = assert_error(call(TOOL, {"outputFile": rooted(os.path.join(out_dir, "a.cf"))}), "no projectName")
         assert_error_quality(e, names=["projectName"], suggests=[], ctx="missing projectName")
         e = assert_error(call(TOOL, {"projectName": PROJECT}), "no outputFile")
         assert_error_quality(e, names=["outputFile"], suggests=[], ctx="missing outputFile")
@@ -215,7 +222,7 @@ def test_existing_output_file_is_never_replaced():
     try:
         with open(existing, "wb") as f:
             f.write(b"keep me")
-        e = assert_error(call(TOOL, {"projectName": PROJECT, "outputFile": existing}),
+        e = assert_error(call(TOOL, {"projectName": PROJECT, "outputFile": rooted(existing)}),
                          "existing outputFile")
         assert_error_quality(e, names=["already exists"], suggests=["new file name"],
                              ctx="existing outputFile")
@@ -230,20 +237,29 @@ def test_existing_output_file_is_never_replaced():
 def test_output_file_shape_is_validated():
     out_dir = tempfile.mkdtemp(prefix="edt_export_cf_e2e_")
     try:
+        roots = [n for n, _ in allowed_roots()]
         e = assert_error(call(TOOL, {"projectName": PROJECT, "outputFile": "relative.cf"}),
-                         "relative outputFile")
-        assert_error_quality(e, names=["relative.cf"], suggests=["absolute path"],
-                             ctx="relative outputFile")
+                         "unrooted outputFile")
+        assert_error_quality(e, names=["relative.cf", "does not start with a configured root name"] + roots,
+                             suggests=["'<root>/<relative path>'"], ctx="unrooted outputFile")
+
+        absolute = os.path.join(out_dir, "absolute.cf")
+        e = assert_error(call(TOOL, {"projectName": PROJECT, "outputFile": absolute}),
+                         "absolute outputFile")
+        assert_error_quality(e, names=["must be '<root>/<relative path>'"] + roots,
+                             suggests=["'<root>/<relative path>'"], ctx="absolute outputFile")
+        for _, folder in allowed_roots():
+            assert_not_contains(e, folder, "the refusal must not print a root's folder")
 
         e = assert_error(call(TOOL, {"projectName": PROJECT,
-                                     "outputFile": os.path.join(out_dir, "dump.zip")}),
+                                     "outputFile": rooted(os.path.join(out_dir, "dump.zip"))}),
                          "wrong file extension")
         assert_error_quality(e, names=["dump.zip"], suggests=[".cf", ".cfe"],
                              ctx="wrong file extension")
 
         missing = os.path.join(out_dir, "no-such-folder")
         e = assert_error(call(TOOL, {"projectName": PROJECT,
-                                     "outputFile": os.path.join(missing, "a.cf")}),
+                                     "outputFile": rooted(os.path.join(missing, "a.cf"))}),
                          "missing folder")
         assert_error_quality(e, names=["no-such-folder"], suggests=["Create it first"],
                              ctx="missing folder")
@@ -258,13 +274,13 @@ def test_file_kind_must_match_what_is_exported():
     out_dir = tempfile.mkdtemp(prefix="edt_export_cf_e2e_")
     try:
         e = assert_error(call(TOOL, {"projectName": PROJECT,
-                                     "outputFile": os.path.join(out_dir, "a.cfe")}),
+                                     "outputFile": rooted(os.path.join(out_dir, "a.cfe"))}),
                          ".cfe for the configuration")
         assert_error_quality(e, names=[".cfe"], suggests=["Use a .cf name", "extensionName"],
                              ctx=".cfe for the configuration")
 
         e = assert_error(call(TOOL, {"projectName": TESTS_PROJECT,
-                                     "outputFile": os.path.join(out_dir, "a.cf")}),
+                                     "outputFile": rooted(os.path.join(out_dir, "a.cf"))}),
                          ".cf for an extension project")
         assert_error_quality(e, names=[".cf"], suggests=["Use a .cfe name"],
                              ctx=".cf for an extension project")
@@ -279,7 +295,7 @@ def test_extension_project_with_a_different_extension_name_is_refused():
     out_dir = tempfile.mkdtemp(prefix="edt_export_cf_e2e_")
     try:
         e = assert_error(call(TOOL, {"projectName": TESTS_PROJECT,
-                                     "outputFile": os.path.join(out_dir, "a.cfe"),
+                                     "outputFile": rooted(os.path.join(out_dir, "a.cfe")),
                                      "extensionName": "SomeOtherExtension"}),
                          "conflicting extensionName")
         assert_error_quality(e, names=["SomeOtherExtension"], suggests=["Omit extensionName"],
@@ -304,7 +320,7 @@ def test_extension_name_resolves_to_the_infobase_name():
                  ("NoSuchExtension_e2e", "NoSuchExtension_e2e"))
         for requested, resolved in cases:
             e = assert_error(call(TOOL, {"projectName": PROJECT,
-                                         "outputFile": os.path.join(out_dir, "a.cf"),
+                                         "outputFile": rooted(os.path.join(out_dir, "a.cf")),
                                          "extensionName": requested}),
                              "extensionName=%s with a .cf name" % requested)
             assert "but the source is extension '%s'," % resolved in e, \
@@ -326,12 +342,12 @@ def test_unknown_project_and_bad_wait_are_refused():
     try:
         bad = "NoSuchProject_ZZZ_e2e"
         e = assert_error(call(TOOL, {"projectName": bad,
-                                     "outputFile": os.path.join(out_dir, "a.cf")}),
+                                     "outputFile": rooted(os.path.join(out_dir, "a.cf"))}),
                          "unknown project")
         assert_error_quality(e, names=[bad], suggests=["list_projects"], ctx="unknown project")
 
         e = assert_error(call(TOOL, {"projectName": PROJECT,
-                                     "outputFile": os.path.join(out_dir, "a.cf"),
+                                     "outputFile": rooted(os.path.join(out_dir, "a.cf")),
                                      "waitSeconds": 46}),
                          "waitSeconds above the cap")
         assert_error_quality(e, names=["waitSeconds"], suggests=["0 to 45"],

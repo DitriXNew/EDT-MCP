@@ -397,7 +397,7 @@ public class CreateInfobaseToolTest
         // this fake path — proving the credentials guard let it through rather than blocking it.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "AnyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("infobaseFile", Paths.get(System.getProperty("java.io.tmpdir"), "edt_mcp_no_such_ib_zzz2").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("infobaseFile", AllowedRootsFixture.rooted(Paths.get(System.getProperty("java.io.tmpdir"), "edt_mcp_no_such_ib_zzz2"))); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("applicationKind", "standaloneServer"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "register"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("user", "Admin"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -422,7 +422,7 @@ public class CreateInfobaseToolTest
         // 1Cv8.1CD the validation fires before any workspace/service lookup.
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "AnyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("infobaseFile", Paths.get(System.getProperty("java.io.tmpdir"), "edt_mcp_no_such_ib_zzz").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("infobaseFile", AllowedRootsFixture.rooted(Paths.get(System.getProperty("java.io.tmpdir"), "edt_mcp_no_such_ib_zzz"))); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("applicationKind", "standaloneServer"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "register"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new CreateInfobaseTool().execute(params);
@@ -439,7 +439,7 @@ public class CreateInfobaseToolTest
         // register path uses. Validated before any workspace/service lookup (headless-safe).
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "AnyProject"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("infobaseFile", Paths.get(System.getProperty("java.io.tmpdir"), "edt_mcp_no_such_ib_zzz").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("infobaseFile", AllowedRootsFixture.rooted(Paths.get(System.getProperty("java.io.tmpdir"), "edt_mcp_no_such_ib_zzz"))); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("applicationKind", "standaloneServer"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("mode", "register"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new CreateInfobaseTool().execute(params);
@@ -859,7 +859,8 @@ public class CreateInfobaseToolTest
 
         assertEquals("created", json.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals(RB_INFOBASE, json.get("infobaseName").getAsString()); //$NON-NLS-1$
-        assertEquals(readBackDir().toString(), json.get("infobaseFile").getAsString()); //$NON-NLS-1$
+        assertEquals("ReadBack", //$NON-NLS-1$
+            json.get("infobaseFile").getAsString()); //$NON-NLS-1$
         assertTrue("the applications read-back is the evidence and must be echoed", //$NON-NLS-1$
             json.has("applications")); //$NON-NLS-1$
         String error = json.get("error").getAsString(); //$NON-NLS-1$
@@ -945,7 +946,8 @@ public class CreateInfobaseToolTest
 
         JsonObject json = readBackResult(mgr, project, false, false, null);
 
-        assertEquals("Infobase '" + RB_INFOBASE + "' created at '" + readBackDir() //$NON-NLS-1$ //$NON-NLS-2$
+        // The folder is outside every root, so only its name is shown.
+        assertEquals("Infobase '" + RB_INFOBASE + "' created at 'ReadBack" //$NON-NLS-1$ //$NON-NLS-2$
             + "' and bound to project '" + RB_PROJECT //$NON-NLS-1$
             + "'. Use update_database to push the configuration into the infobase.", //$NON-NLS-1$
             json.get("message").getAsString()); //$NON-NLS-1$
@@ -1981,8 +1983,8 @@ public class CreateInfobaseToolTest
         params.put("projectName", "MissingProject"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("infobaseServer", ""); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("infobaseRef", "  "); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("infobaseFile", Paths.get(System.getProperty("java.io.tmpdir"), //$NON-NLS-1$ //$NON-NLS-2$
-            "mcp-blank-server-fields-test").toString()); //$NON-NLS-1$
+        params.put("infobaseFile", AllowedRootsFixture.rooted(Paths.get(System.getProperty("java.io.tmpdir"), //$NON-NLS-1$ //$NON-NLS-2$
+            "mcp-blank-server-fields-test"))); //$NON-NLS-1$
         String result = new CreateInfobaseTool().execute(params);
         assertFalse(result, result.contains("not both")); //$NON-NLS-1$
         assertTrue(result, result.contains("Project not found: MissingProject")); //$NON-NLS-1$
@@ -2172,7 +2174,7 @@ public class CreateInfobaseToolTest
             String result = new CreateInfobaseTool().execute(Map.of("projectName", "AnyProject",
                 "infobaseFile", "relative-db", "mode", mode));
             assertTrue(result, result.contains("\"success\":false"));
-            assertTrue(result, result.contains("infobaseFile must be an absolute path"));
+            assertTrue(result, result.contains("infobaseFile 'relative-db' does not start with a configured root name"));
         }
     }
 }

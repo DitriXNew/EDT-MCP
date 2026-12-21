@@ -31,7 +31,7 @@ The `name` must not already exist as a workspace project (the tool rejects dupli
 - **projectName** (optional): the EDT workspace project name. Defaults to:
   - extension: `<baseProjectName>.<name>`
   - configuration/externalObjects: `<name>`
-- **location** (optional): absolute project folder. Use a new or empty directory with no workspace overlap. The folder name can differ from `projectName`.
+- **location** (optional): project folder as `<root>/<path>`. Use a new or empty directory with no workspace overlap. The folder name can differ from `projectName`.
 - **standardChecks** (optional, default `true`): enable 1C:Standards BSL checks. Only
   applied when `com.e1c.v8codestyle` is installed; otherwise ignored.
 - **commonChecks** (optional, default `true`): enable common project-level BSL checks.

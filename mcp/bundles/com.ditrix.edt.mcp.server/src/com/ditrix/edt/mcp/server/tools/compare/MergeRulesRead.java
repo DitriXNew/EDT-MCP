@@ -7,19 +7,16 @@
 package com.ditrix.edt.mcp.server.tools.compare;
 
 import static com.ditrix.edt.mcp.server.tools.compare.MergeRulesFiles.describe;
-import static com.ditrix.edt.mcp.server.tools.compare.MergeRulesFiles.invalidPath;
-import static com.ditrix.edt.mcp.server.tools.compare.MergeRulesFiles.relativePathRefusal;
 import static com.ditrix.edt.mcp.server.tools.compare.MergeRulesTool.KEY_FILE_PATH;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
@@ -55,21 +52,15 @@ final class MergeRulesRead
      */
     static String read(String filePath, int limit)
     {
-        Path given;
+        Path file;
         try
         {
-            given = Paths.get(filePath);
+            file = AllowedRoots.resolve(filePath, KEY_FILE_PATH).path();
         }
-        catch (InvalidPathException e)
+        catch (IllegalArgumentException refused)
         {
-            return invalidPath(KEY_FILE_PATH, filePath, e);
+            return ToolResult.error(refused.getMessage()).toJson();
         }
-        String relative = relativePathRefusal(KEY_FILE_PATH, filePath, given);
-        if (relative != null)
-        {
-            return relative;
-        }
-        Path file = given.toAbsolutePath().normalize();
         if (!Files.isRegularFile(file))
         {
             return ToolResult.error("Merge-rules file not found: " + file //$NON-NLS-1$

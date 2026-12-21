@@ -14,9 +14,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import java.util.function.Supplier;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.google.gson.JsonObject;
 
@@ -50,6 +50,15 @@ public final class TechLogCapture
 
     public Path target() { return target; }
 
+    /** An answer without the user's 1C settings and installation folders; roots are named. */
+    public String hidden(String text)
+    {
+        String result = AllowedRoots.scrub(text);
+        if (target.getParent() != null) result = AllowedRoots.hide(result, target.getParent(), "<1C settings folder>");
+        for (Path installation : installations) result = AllowedRoots.hide(result, installation, "<1C installation>");
+        return result;
+    }
+
     public record Options(String profile, Path location, int thresholdMs, List<String> extraEvents,
         String infobase, boolean plans, boolean dbmsLocks, int historyHours, int rotationMb)
     {
@@ -69,9 +78,6 @@ public final class TechLogCapture
             return List.copyOf(names);
         }
     }
-
-    public static Path defaultLocation()
-    { return Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().resolve("edt-mcp-tech-log").resolve(UUID.randomUUID().toString()); }
 
     public List<String> shadowing() throws IOException
     {

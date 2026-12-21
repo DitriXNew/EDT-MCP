@@ -7,7 +7,9 @@ Wraps EDT's "Import -> Configuration from XML Files" CLI API
 It reads a directory of XML source files and creates a NEW EDT project in the
 workspace from them. The reverse of export_configuration_to_xml.
 
-Required params (JsonSchemaBuilder): importPath, projectName.
+Required params (JsonSchemaBuilder): importPath, projectName. importPath and location are
+'<root>/<relative path>' under an Allowed root (passed via rooted()); answers print them in
+that root form, never as the folder.
 Optional params: platformVersion, baseProjectName, projectNature (a dump-kind check),
 xmlVersion (deprecated platformVersion alias). Blank strings are treated as omitted.
 
@@ -35,11 +37,12 @@ execute() validation order (each returns ToolResult.error -> isError, and each
 happens BEFORE the CLI API is invoked, so every test below is non-destructive):
   1. requireArguments(importPath, projectName) -> "<name> is required"
        (checked in order: importPath first, then projectName)
-  2. !Files.exists(importPath)        -> "importPath does not exist: <abs>"
-  3. !Files.isDirectory(importPath)   -> "importPath is not a directory: <abs>"
-  4. workspace project already exists -> "Project already exists in workspace:
+  2. not '<root>/<relative path>'     -> "importPath '...' must be '<root>/<relative path>' ..."
+  3. !Files.exists(importPath)        -> "importPath does not exist: <root form>"
+  4. !Files.isDirectory(importPath)   -> "importPath is not a directory: <root form>"
+  5. workspace project already exists -> "Project already exists in workspace:
        <name>. Import requires a new project name."
-  5. an import of the SAME projectName is already running -> "An import into
+  6. an import of the SAME projectName is already running -> "An import into
        project `<name>` is already in progress (started N seconds ago)..." and
        the running job's id (the claim is taken together with the job)
   Everything after that runs in the background job, which re-checks that the
@@ -73,6 +76,8 @@ from harness import (
     PROJECT,
     PROJECT_DIR,
     REPO_ROOT,
+    allowed_roots,
+    rooted,
 )
 
 # A real, existing DIRECTORY on disk (valid importPath shape) that is NOT a
@@ -122,11 +127,11 @@ def test_xml_import_into_an_external_location():
         folder = os.path.join(root, name)
         try:
             settle_or_fail("export the XML source for the location test")
-            assert_ok(export_call({"projectName": PROJECT, "outputPath": dump}),
+            assert_ok(export_call({"projectName": PROJECT, "outputPath": rooted(dump)}),
                       "export the fixture to XML")
             assert os.path.isfile(os.path.join(dump, "Configuration.xml"))
-            result = import_xml_call({"importPath": dump, "projectName": name,
-                                                             "location": folder})
+            result = import_xml_call({"importPath": rooted(dump), "projectName": name,
+                                                             "location": rooted(folder)})
             assert_ok(result, "import the fixture XML at an explicit location")
             assert_contains(result.text, "- Placement: external")
             assert_not_contains(result.text, "- Path: ", "the answer has no project folder line")
@@ -159,10 +164,12 @@ def test_xml_import_rejects_a_location_name_mismatch():
     with tempfile.TemporaryDirectory(prefix="edt_xml_mismatch_") as root:
         folder = os.path.join(root, other)
         try:
-            error = assert_error(import_xml_call({"importPath": _EXISTING_DIR, "projectName": name,
-                                       "location": folder}), "XML import project name mismatch")
-            assert_error_quality(error, names=[name, other, folder],
+            error = assert_error(import_xml_call({"importPath": rooted(_EXISTING_DIR), "projectName": name,
+                                       "location": rooted(folder)}), "XML import project name mismatch")
+            # The location is named by its root, never by the absolute folder.
+            assert_error_quality(error, names=[name, other, rooted(folder)],
                                  suggests=["Make projectName and the last folder equal"])
+            assert_not_contains(error, folder, "the refusal must not print the absolute folder")
             assert not os.path.exists(folder)
             projects = call("list_projects", {"format": "json"})
             assert_ok(projects, "check that the mismatch left no project")
@@ -203,15 +210,17 @@ def test_import_round_trip_leaves_a_project_edt_has_started():
         # export race itself is pinned by test_export_configuration_to_xml.py, so settle here
         # instead of letting an unrelated export failure masquerade as an import failure.
         settle_or_fail("the export of the fixture for the import round trip")
-        ex = export_call({"projectName": PROJECT, "outputPath": dump_dir})
+        ex = export_call({"projectName": PROJECT, "outputPath": rooted(dump_dir)})
         assert_ok(ex, "export the fixture configuration to XML")
         assert os.listdir(dump_dir), "export must produce the XML dump the import reads"
 
-        im = import_xml_call({"importPath": dump_dir, "projectName": _ROUND_TRIP_PROJECT})
+        im = import_xml_call({"importPath": rooted(dump_dir), "projectName": _ROUND_TRIP_PROJECT})
         assert_ok(im, "import the dumped XML into a new project")
         assert_contains(im.text, "project: " + _ROUND_TRIP_PROJECT,
                         "front matter must echo the created project")
         assert_contains(im.text, "placement: workspace", "the answer says where the folder lies")
+        assert_contains(im.text, "importPath: " + rooted(dump_dir), "the source is named in root form")
+        assert_not_contains(im.text, dump_dir, "the answer must not print the absolute source folder")
         assert_names_no_location(im.text, default_project_dir(_ROUND_TRIP_PROJECT),
                                  "the answer names no project folder")
         # The honest-state contract: the answer says which of the two states it observed.
@@ -264,7 +273,7 @@ def test_existing_project_name_is_refused_before_any_import():
     creates nothing.
     """
     r = import_xml_call({
-        "importPath": _EXISTING_DIR,
+        "importPath": rooted(_EXISTING_DIR),
         "projectName": PROJECT,
     })
     e = assert_error(r, "import into an already-existing project name")
@@ -306,7 +315,7 @@ def test_missing_projectname_errors_clearly():
     fires and names projectName specifically (proves both required params are
     enforced, not just the first)."""
     r = import_xml_call({
-        "importPath": _EXISTING_DIR,
+        "importPath": rooted(_EXISTING_DIR),
     })
     e = assert_error(r, "missing projectName with importPath present")
     # AUDIT: "projectName is required" names the param but is not actionable
@@ -322,13 +331,11 @@ def test_nonexistent_importpath_errors_and_names_path():
     not exist -> Files.exists()==false branch. The error must echo the resolved
     (absolute) path so the caller can see exactly what was looked up."""
     r = import_xml_call({
-        "importPath": _MISSING_PATH,
+        "importPath": rooted(_MISSING_PATH),
         "projectName": "ImportTargetProject_e2e_zzz",
     })
     e = assert_error(r, "non-existent importPath")
-    # The tool normalizes to an absolute path; the leaf name is stable across
-    # that normalization, so assert on the distinctive leaf rather than the full
-    # absolute string (which varies by checkout location).
+    # The answer names the path by its root: the leaf survives, the absolute folder must not.
     # AUDIT: "importPath does not exist: <abs>" names the bad path but does not
     # suggest a remedy (e.g. run export_configuration_to_xml first to produce a
     # dump) -> suggests=[]. Fix-card: make the path errors actionable.
@@ -336,6 +343,27 @@ def test_nonexistent_importpath_errors_and_names_path():
                          ctx="non-existent importPath echoes the path")
     assert_contains(e, "does not exist",
                     "must be the existence guard, not a generic error")
+    assert_not_contains(e, _MISSING_PATH, "the error must not print the absolute path")
+    assert_no_diff("a rejected call must not touch the fixture")
+
+
+@e2e_test(tool="import_configuration_from_xml", kind="action")
+def test_unrooted_importpath_is_refused_naming_the_roots():
+    """importPath is '<root>/<relative path>': an absolute path and a bare name that is no
+    root are refused before any import, naming the root names and never a root's folder."""
+    names = [n for n, _ in allowed_roots()]
+    cases = ((_EXISTING_DIR, ["must be '<root>/<relative path>'"]),
+             ("no_such_root_e2e/dump", ["no_such_root_e2e/dump", "does not start with a configured root name"]))
+    for value, expected in cases:
+        e = assert_error(import_xml_call({"importPath": value, "projectName": "ImportTargetProject_e2e_zzz"}),
+                         "unrooted importPath %r" % value)
+        assert_error_quality(e, names=["importPath"] + expected + names,
+                             suggests=["'<root>/<relative path>'"], ctx="unrooted importPath")
+        for _, folder in allowed_roots():
+            assert_not_contains(e, folder, "the refusal must not print a root's folder")
+    projects = call("list_projects", {})
+    assert_ok(projects, "verify the refused imports created no project")
+    assert _project_state(projects.text, "ImportTargetProject_e2e_zzz") is None, projects.text
     assert_no_diff("a rejected call must not touch the fixture")
 
 
@@ -346,7 +374,7 @@ def test_importpath_is_a_file_not_directory_errors_clearly():
     distinguishes "missing" from "present-but-wrong-kind" (a real, committed
     file is used so the existence check passes and we reach this branch)."""
     r = import_xml_call({
-        "importPath": _EXISTING_FILE,
+        "importPath": rooted(_EXISTING_FILE),
         "projectName": "ImportTargetProject_e2e_zzz",
     })
     e = assert_error(r, "importPath is a file, not a directory")
@@ -368,7 +396,7 @@ def test_existence_check_precedes_directory_check():
     exist". This pins the validation order (a refactor that reordered the two
     checks would regress here)."""
     r = import_xml_call({
-        "importPath": _MISSING_PATH,
+        "importPath": rooted(_MISSING_PATH),
         "projectName": "ImportTargetProject_e2e_zzz",
     })
     e = assert_error(r, "ordering: existence before directory-kind")
@@ -407,13 +435,13 @@ def _assert_runtime_reaches_manifest(version_key):
     _ensure_absent(_VERSION_PROJECT)
     dump_dir = tempfile.mkdtemp(prefix="edt_import_version_669_")
     try:
-        ex = export_call({"projectName": PROJECT, "outputPath": dump_dir})
+        ex = export_call({"projectName": PROJECT, "outputPath": rooted(dump_dir)})
         assert_ok(ex, "export the fixture for the CLI argument regression")
         assert os.path.isfile(os.path.join(dump_dir, "Configuration.xml")), \
             "export must produce the root XML file"
 
         im = import_xml_call({
-            "importPath": dump_dir,
+            "importPath": rooted(dump_dir),
             "projectName": _VERSION_PROJECT,
             version_key: runtime,
         })
@@ -459,10 +487,10 @@ def test_project_nature_mismatch_is_refused_before_project_creation():
     _ensure_absent(_NATURE_PROJECT)
     dump_dir = tempfile.mkdtemp(prefix="edt_import_nature_669_")
     try:
-        ex = export_call({"projectName": PROJECT, "outputPath": dump_dir})
+        ex = export_call({"projectName": PROJECT, "outputPath": rooted(dump_dir)})
         assert_ok(ex, "export the fixture for the nature check")
         result = import_xml_call({
-            "importPath": dump_dir,
+            "importPath": rooted(dump_dir),
             "projectName": _NATURE_PROJECT,
             "projectNature": _EXTENSION_NATURE,
         })
@@ -484,7 +512,7 @@ def test_project_nature_mismatch_is_refused_before_project_creation():
 @e2e_test(tool="import_configuration_from_xml", kind="action")
 def test_conflicting_platform_version_and_deprecated_alias_are_refused():
     result = import_xml_call({
-        "importPath": _EXISTING_DIR,
+        "importPath": rooted(_EXISTING_DIR),
         "projectName": _VERSION_PROJECT,
         "platformVersion": "8.3.27",
         "xmlVersion": "8.3.24",
@@ -503,12 +531,12 @@ def test_import_configuration_from_xml_zero_wait_returns_a_job_that_ends_ready()
     dump_dir = tempfile.mkdtemp(prefix="edt_import_job_e2e_")
     try:
         settle_or_fail("the export of the fixture for the zero-wait import")
-        assert_ok(export_call({"projectName": PROJECT, "outputPath": dump_dir}),
+        assert_ok(export_call({"projectName": PROJECT, "outputPath": rooted(dump_dir)}),
                   "export the fixture configuration to XML")
         for attempt in range(1, 6):
             _ensure_absent(_ZERO_WAIT_PROJECT)
             initial = call("import_configuration_from_xml", {
-                "importPath": dump_dir, "projectName": _ZERO_WAIT_PROJECT, "waitSeconds": 0})
+                "importPath": rooted(dump_dir), "projectName": _ZERO_WAIT_PROJECT, "waitSeconds": 0})
             observed_running = (initial.text.startswith(PENDING_PREFIX)
                                 and "# Background job: running" in initial.text)
             print("zero-wait import attempt=%d/5 observed=%s" % (
@@ -539,7 +567,7 @@ def test_import_configuration_from_xml_zero_wait_returns_a_job_that_ends_ready()
 def test_import_configuration_from_xml_invalid_wait_seconds_is_refused_before_any_import():
     for bad in (-1, 46, 0.5, True, "invalid"):
         error = assert_error(import_xml_call({
-            "importPath": _EXISTING_DIR, "projectName": _WAIT_PROJECT, "waitSeconds": bad}),
+            "importPath": rooted(_EXISTING_DIR), "projectName": _WAIT_PROJECT, "waitSeconds": bad}),
             "invalid import waitSeconds")
         if isinstance(bad, int) and not isinstance(bad, bool):
             assert_error_quality(error, names=["waitSeconds", str(bad)], suggests=["0", "45"])
@@ -558,11 +586,11 @@ def test_import_configuration_from_xml_second_import_of_the_same_name_names_the_
     dump_dir = tempfile.mkdtemp(prefix="edt_import_dup_e2e_")
     try:
         settle_or_fail("the export of the fixture for the duplicate-import test")
-        assert_ok(export_call({"projectName": PROJECT, "outputPath": dump_dir}),
+        assert_ok(export_call({"projectName": PROJECT, "outputPath": rooted(dump_dir)}),
                   "export the fixture configuration to XML")
         for attempt in range(1, 4):
             _ensure_absent(_DUPLICATE_PROJECT)
-            arguments = {"importPath": dump_dir, "projectName": _DUPLICATE_PROJECT, "waitSeconds": 0}
+            arguments = {"importPath": rooted(dump_dir), "projectName": _DUPLICATE_PROJECT, "waitSeconds": 0}
             first = call("import_configuration_from_xml", arguments)
             if not first.text.startswith(PENDING_PREFIX):
                 follow_pending(first, "duplicate-import test, first call")

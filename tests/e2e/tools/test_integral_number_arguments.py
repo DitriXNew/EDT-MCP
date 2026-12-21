@@ -19,6 +19,7 @@ from harness import (
     read_disk,
     tree_snapshot,
     assert_tree_unchanged,
+    rooted,
 )
 from tools.test_modify_metadata import _form_structure_text, _seed_form_field
 
@@ -100,7 +101,7 @@ def test_integral_number_disableindices_and_array_are_accepted_for_preview():
 
 @e2e_test(tool="get_event_log", kind="read")
 def test_integral_number_session_passes_parsing_before_log_lookup():
-    result = call("get_event_log", {"logDir": MISSING_LOG, "session": 5})
+    result = call("get_event_log", {"logDir": rooted(MISSING_LOG), "session": 5})
     error = assert_error(result, "nonexistent log after integral session parsing")
     assert_not_contains(error, "Invalid session", "JSON-number session must pass the integer guard")
     assert_error_quality(error, names=["no_such_1cv8log_integral_796_e2e"], suggests=["directory"])
@@ -109,7 +110,7 @@ def test_integral_number_session_passes_parsing_before_log_lookup():
 
 @e2e_test(tool="get_event_log", kind="read")
 def test_integral_number_fractional_session_is_refused_verbatim():
-    result = call("get_event_log", {"logDir": MISSING_LOG, "session": 5.5})
+    result = call("get_event_log", {"logDir": rooted(MISSING_LOG), "session": 5.5})
     error = assert_error(result, "fractional JSON-number session")
     assert_error_quality(error, names=["'5.5'"], suggests=["integer session number"])
     assert_no_diff("refused event-log filter is read-only")

@@ -16,8 +16,9 @@ grammar accepts and nothing on the network: it serves a bare repository with a l
 (git://127.0.0.1) and skips when that cannot be started. Every target lives in a fresh temporary
 directory, removed afterwards; the refusals change nothing on disk.
 
-A clone target must lie under Allowed roots (mcpAllowedRoots), so the stand lists both the system
-temporary directory and this checkout there, as CI does ($RUNNER_TEMP;$GITHUB_WORKSPACE;/tmp).
+The clone target is '<root>/<path>' under a named Allowed root (harness.rooted), so the stand names both
+the system temporary directory and this checkout in EDT_MCP_ALLOWED_ROOTS, as CI does
+(runner=$RUNNER_TEMP;repo=$GITHUB_WORKSPACE;tmp=/tmp). The answer names the directory the same way.
 """
 
 import os
@@ -35,9 +36,12 @@ from harness import (
     assert_ok,
     assert_error,
     assert_error_quality,
+    assert_names_no_location,
     assert_no_diff,
     e2e_test,
     PROJECT,
+    allowed_roots,
+    rooted,
 )
 
 # The same opt-in gate as test_git.py (set EDT_MCP_GIT_E2E=1 on a stand where git is enabled).
@@ -53,7 +57,7 @@ def _requires_enabled_git():
 
 
 def _scratch():
-    """A fresh temporary directory, with its real path (the one the tool reports)."""
+    """A fresh temporary directory, with its real path (the one rooted() names)."""
     return os.path.realpath(tempfile.mkdtemp(prefix="edt-mcp-clone-e2e-"))
 
 
@@ -133,10 +137,10 @@ def test_clone_refuses_a_local_path_and_a_file_url():
     scratch = _scratch()
     try:
         target = os.path.join(scratch, "repo")
-        local = assert_error(call("git", {"command": "clone '%s' '%s'" % (REPO_ROOT, target)}),
+        local = assert_error(call("git", {"command": "clone '%s' '%s'" % (REPO_ROOT, rooted(target))}),
                              "clone of a local path")
         assert_error_quality(local, names=["local path"], ctx="the refusal must say it is a local path")
-        file_url = assert_error(call("git", {"command": "clone file:///srv/repo.git '%s'" % target}),
+        file_url = assert_error(call("git", {"command": "clone file:///srv/repo.git '%s'" % rooted(target)}),
                                 "clone of a file:// URL")
         assert_error_quality(file_url, names=["file://"], ctx="the refusal must name the scheme")
         if os.path.exists(target):
@@ -153,7 +157,7 @@ def test_clone_refuses_a_project_name_and_a_target_inside_a_work_tree():
     scratch = _scratch()
     try:
         named = assert_error(call("git", {"projectName": PROJECT,
-                                          "command": "clone %s '%s'" % (URL, os.path.join(scratch, "r"))}),
+                                          "command": "clone %s '%s'" % (URL, rooted(os.path.join(scratch, "r")))}),
                              "clone with a projectName")
         assert_error_quality(named, names=["takes no projectName"],
                              ctx="the refusal must say clone takes no projectName")
@@ -161,7 +165,7 @@ def test_clone_refuses_a_project_name_and_a_target_inside_a_work_tree():
         _remove(scratch)
 
     inside = os.path.join(REPO_ROOT, "clone-e2e-target-934")
-    nested = assert_error(call("git", {"command": "clone %s '%s'" % (URL, inside)}),
+    nested = assert_error(call("git", {"command": "clone %s '%s'" % (URL, rooted(inside))}),
                           "clone into the fixture checkout")
     assert_error_quality(nested, names=["lies inside the git repository", "nested"],
                          ctx="the refusal must name the enclosing repository")
@@ -172,14 +176,33 @@ def test_clone_refuses_a_project_name_and_a_target_inside_a_work_tree():
 
 @e2e_test(tool="git", kind="read")
 def test_clone_refuses_a_target_outside_allowed_roots():
-    """The clone target stays under Allowed roots: a network-share target is refused by its name,
-    before consent."""
+    """The clone target is '<root>/<path>': an absolute or network-share target and a '..' escape are
+    refused by their spelling, an unknown root by name - all before consent, and none is created."""
     _requires_enabled_git()
-    target = "//192.0.2.1/share/clone-e2e-target"
-    err = assert_error(call("git", {"command": "clone %s '%s'" % (URL, target)}),
-                       "clone into a target outside Allowed roots")
-    assert_error_quality(err, names=["clone target", "Allowed roots"], suggests=["EDT Preferences > MCP Server"],
-                         ctx="the refusal must name the target rule and the preference that sets it")
+    scratch = _scratch()
+    try:
+        absolute = os.path.join(scratch, "abs-target")
+        for target, label in ((absolute, "an absolute target"),
+                              ("//192.0.2.1/share/clone-e2e-target", "a network-share target")):
+            err = assert_error(call("git", {"command": "clone %s '%s'" % (URL, target)}), label)
+            assert_error_quality(err, names=["clone target", "must be '<root>/<relative path>'"],
+                                 suggests=["Allowed roots: "] + [n for n, _ in allowed_roots()],
+                                 ctx="%s: the refusal states the shape and names the roots" % label)
+        root = rooted(scratch).split("/", 1)[0]
+        escape = assert_error(call("git", {"command": "clone %s '%s/../clone-e2e-target'" % (URL, root)}),
+                              "a '..' escape from a root")
+        assert_error_quality(escape, names=["clone target", "must not contain '..'"],
+                             suggests=["get_server_status"], ctx="a dots-only segment is refused")
+        unknown = assert_error(call("git", {"command": "clone %s 'zzNoSuchRoot/clone-e2e-target'" % URL}),
+                               "an unknown root")
+        assert_error_quality(unknown, names=["does not start with a configured root name"]
+                             + [n for n, _ in allowed_roots()],
+                             suggests=["EDT Preferences > MCP Server"],
+                             ctx="an unknown root is refused naming the configured roots")
+        if os.path.exists(absolute):
+            raise AssertionError("a refused clone must create nothing, but %s exists" % absolute)
+    finally:
+        _remove(scratch)
     assert_no_diff("a refused clone must not touch the fixture")
 
 
@@ -196,7 +219,7 @@ def test_clone_from_a_local_daemon_lands_in_a_new_directory_and_refuses_it_again
     try:
         daemon, url = _serve(scratch)
         target = os.path.join(scratch, "clone")
-        r = call("git", {"command": "clone -b trunk %s '%s'" % (url, target)})
+        r = call("git", {"command": "clone -b trunk %s '%s'" % (url, rooted(target))})
         assert_ok(r, "git clone from the local daemon")
         data = r.structured or {}
         if data.get("status") == "running":
@@ -206,9 +229,13 @@ def test_clone_from_a_local_daemon_lands_in_a_new_directory_and_refuses_it_again
         else:
             if data.get("status") != "done" or data.get("exitCode") != 0:
                 raise AssertionError("the clone must end done with exit 0, got %r" % data)
-            if data.get("directory") != target:
-                raise AssertionError("the result must name the real target %r, got %r"
-                                     % (target, data.get("directory")))
+            # Named by its Allowed root; the rest keeps the OS separators. Never the absolute folder.
+            shown = rooted(target).replace("/", os.sep)
+            if data.get("directory") != shown:
+                raise AssertionError("the result must name the target as %r, got %r"
+                                     % (shown, data.get("directory")))
+            assert_names_no_location(r.text, target, "the answer never prints the absolute folder")
+            assert_names_no_location(data, target, "the structured answer never prints the absolute folder")
             if "Projects from Git" not in (data.get("nextStep") or ""):
                 raise AssertionError("a successful clone must say how to import it in EDT, got %r"
                                      % data.get("nextStep"))
@@ -221,7 +248,7 @@ def test_clone_from_a_local_daemon_lands_in_a_new_directory_and_refuses_it_again
             if f.read().replace("\r", "") != "first line\n":
                 raise AssertionError("the remote's file must come along")
 
-        again = assert_error(call("git", {"command": "clone %s '%s'" % (url, target)}),
+        again = assert_error(call("git", {"command": "clone %s '%s'" % (url, rooted(target))}),
                              "a second clone into the same directory")
         assert_error_quality(again, names=["already exists", "remove the empty directory or pick a new path"],
                              ctx="a clone never lands over existing files")

@@ -8,7 +8,6 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -27,6 +26,7 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
@@ -212,7 +212,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty(KEY_IMPORT_PATH,
-                "Path of the source directory of XML files.", true) //$NON-NLS-1$
+                AllowedRoots.describe("Source directory of XML files"), true) //$NON-NLS-1$
             .stringProperty(McpKeys.PROJECT_NAME,
                 "Name of the NEW EDT project to create (must not already exist).", true) //$NON-NLS-1$
             .stringProperty(McpKeys.LOCATION, ProjectLocation.IMPORT_PARAM_DESCRIPTION)
@@ -241,6 +241,12 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
 
     @Override
     public String execute(Map<String, String> params)
+    {
+        // Answers name a location by its Allowed root, never by the folder.
+        return AllowedRoots.scrub(executeInRoots(params));
+    }
+
+    private String executeInRoots(Map<String, String> params)
     {
         return executeWith(params, PLATFORM_IMPORT_RUNNER, null, PROJECT_START_BUDGET_MS, BackgroundJobs.shared());
     }
@@ -318,18 +324,17 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         boolean jobStarted = false;
         try
         {
-            // Normalize to an absolute path so the underlying CLI API isn't
-            // surprised by relative paths resolved against an unexpected
-            // working directory. Reject early if the path is missing or is
-            // a file (not a directory) so failures are deterministic and
-            // the AI agent gets a clear error instead of an opaque API
-            // exception.
-            String network = WorkspacePaths.networkPathProblem(importPathStr, KEY_IMPORT_PATH);
-            if (network != null)
+            // Resolve inside an Allowed root; reject a missing path or a file early,
+            // so the agent gets a clear error instead of an opaque API exception.
+            Path importPath;
+            try
             {
-                return ToolResult.error(network).toJson();
+                importPath = AllowedRoots.resolve(importPathStr, KEY_IMPORT_PATH).path();
             }
-            Path importPath = Paths.get(importPathStr).toAbsolutePath().normalize();
+            catch (IllegalArgumentException e)
+            {
+                return ToolResult.error(e.getMessage()).toJson();
+            }
             boolean outsideWorkspace = WorkspacePaths.isOutsideWorkspace(importPath);
             if (outsideWorkspace)
             {
@@ -1033,7 +1038,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             .put("tool", NAME) //$NON-NLS-1$
             .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
             .put(McpKeys.PROJECT, projectName)
-            .put(KEY_IMPORT_PATH, importPath.toString())
+            .put(KEY_IMPORT_PATH, AllowedRoots.displayOr(importPath, String.valueOf(importPath.getFileName())))
             .put("state", ready ? "ready" : "importing") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             .put("projectReady", ready); //$NON-NLS-1$
         if (!ready)

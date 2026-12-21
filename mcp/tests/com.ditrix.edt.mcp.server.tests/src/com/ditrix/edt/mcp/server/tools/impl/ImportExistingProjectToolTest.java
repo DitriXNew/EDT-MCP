@@ -136,7 +136,7 @@ public class ImportExistingProjectToolTest
     @Test
     public void testRelativePath()
     {
-        assertRefused(run("some/relative/folder"), "absolute");
+        assertRefused(run("some/relative/folder"), "does not start with a configured root name");
     }
 
     @Test
@@ -707,7 +707,7 @@ public class ImportExistingProjectToolTest
     private static Map<String, String> params(String path)
     {
         Map<String, String> params = new HashMap<>();
-        params.put("path", path);
+        params.put("path", path != null && java.nio.file.Path.of(path).isAbsolute() ? AllowedRootsFixture.rooted(java.nio.file.Path.of(path)) : path);
         return params;
     }
 

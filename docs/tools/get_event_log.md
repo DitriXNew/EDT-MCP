@@ -1,13 +1,13 @@
 # get_event_log
 
-Investigate infobase activity and errors through its event log. Reads the LEGACY text format only (ver 2.0: 1Cv8.lgf + *.lgp); an infobase on the modern SQLite .lgd log is rejected, so switch the log format in 1C or use another source. A SERVER (client/server) infobase is NOT resolvable from projectName/applicationId - its cluster srvinfo path is not model-derivable, so pass an absolute logDir instead. Returns PII and live infobase data - user names, session data and business-record references. Parameters and examples: get_tool_guide('get_event_log').
+Investigate infobase activity and errors through its event log. Reads the LEGACY text format only (ver 2.0: 1Cv8.lgf + *.lgp); an infobase on the modern SQLite .lgd log is rejected, so switch the log format in 1C or use another source. A SERVER (client/server) infobase is NOT resolvable from projectName/applicationId - its cluster srvinfo path is not model-derivable, so pass logDir instead. Returns PII and live infobase data - user names, session data and business-record references. Parameters and examples: get_tool_guide('get_event_log').
 
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | — | string | EDT project whose infobase event log to read; an extension/external-objects project without applications of its own uses its base project's. Provide this (optionally with applicationId) OR logDir. |
 | applicationId | — | string | Application id from get_applications, to pick ONE infobase or standalone-server (wst-server) application when the project has several. Optional; ignored when logDir is given. |
-| logDir | — | string | Absolute path to a 1Cv8Log directory to read directly (an offline copy, or a SERVER-mode infobase whose cluster path is not model-derivable). Overrides projectName/applicationId resolution. |
+| logDir | — | string | 1Cv8Log directory to read directly (an offline copy, or a SERVER-mode infobase whose cluster path is not model-derivable). Overrides projectName/applicationId resolution. As '<root>/<path>'; root names: get_server_status. |
 | from | — | string | Period lower bound, ISO-8601 (e.g. 2026-04-01 or 2026-04-01T09:00:00). Omit for no lower bound. |
 | to | — | string | Period upper bound, ISO-8601. Omit for no upper bound. |
 | user | — | array | Filter by user name(s) (exact). JSON array ["Ivanov"] or comma-separated. |
@@ -33,7 +33,7 @@ Read a 1C infobase **event log** (журнал регистрации) WITHOUT a
 Provide **one** of:
 - `projectName` (+ optional `applicationId`) — resolves a **FILE** infobase's `<db>/1Cv8Log` directory from the EDT project model. If the project has several infobases, pass `applicationId` (from `get_applications`) to disambiguate; the error lists the candidate ids when it is ambiguous. An extension/external-objects project without applications of its own resolves to its base project's infobase (as `get_applications` shows) and the result carries `inheritedFromProject`; a refusal says whether the project is not linked to a base project, its base project is closed or not loaded, or the base has no applications.
   A **standalone-server** application (`ServerApplication.<Name>`, type `wst-server`) serving a file database is read from `<databaseDirectory>/1Cv8Log` (`infobaseType` `STANDALONE_SERVER`): pass its id as `applicationId`; without `applicationId` it counts as a candidate beside the ordinary infobases, so a project with both kinds (or several of either) is ambiguous and the error lists every id. A server over an RDBMS asks for `logDir`.
-- `logDir` — an absolute path to a `1Cv8Log` directory, read directly. Use it for an **offline / off-host copy** of a log, or for a **SERVER-mode** infobase (the cluster log path is not derivable from the EDT model, so `logDir` is required there). `logDir` overrides `projectName`/`applicationId`.
+- `logDir` — a `1Cv8Log` directory as `<root>/<path>`, read directly. Use it for an **offline / off-host copy** of a log, or for a **SERVER-mode** infobase (the cluster log path is not derivable from the EDT model, so `logDir` is required there). `logDir` overrides `projectName`/`applicationId`.
 
 The resolved directory is echoed back as `resolvedLogDir`, and `infobaseType` reports how it was found (`FILE` / `STANDALONE_SERVER` / `SERVER` / `OVERRIDE`).
 

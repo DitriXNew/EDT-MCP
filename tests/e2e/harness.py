@@ -22,6 +22,7 @@ import os
 import re
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.request
@@ -538,6 +539,51 @@ def requires_live_infobase(reason=""):
         raise E2ESkip(
             "live-infobase round-trip skipped (set EDT_MCP_LIVE_INFOBASE=1 to run)"
             + (": " + reason if reason else ""))
+
+
+# Allowed roots: the stand declares them in EDT_MCP_ALLOWED_ROOTS (name=folder;...), the same value the
+# server reads, so a test can name its scratch folders the way a caller does.
+ALLOWED_ROOTS_ENV = "EDT_MCP_ALLOWED_ROOTS"
+
+
+def allowed_roots():
+    """The stand's Allowed roots as [(name, folder)], from EDT_MCP_ALLOWED_ROOTS; empty when unset."""
+    roots = []
+    for entry in os.environ.get(ALLOWED_ROOTS_ENV, "").split(";"):
+        name, sep, folder = entry.strip().partition("=")
+        if sep and name.strip() and folder.strip():
+            roots.append((name.strip(), os.path.realpath(folder.strip())))
+    return roots
+
+
+def rooted(path):
+    """A local folder or file as a location parameter takes it: '<root>/<relative path>'."""
+    real = os.path.realpath(str(path))
+    best = None
+    for name, folder in allowed_roots():
+        try:
+            relative = os.path.relpath(real, folder)
+        except ValueError:
+            continue  # another drive
+        if relative == os.pardir or relative.startswith(os.pardir + os.sep) or os.path.isabs(relative):
+            continue
+        if best is None or len(folder) > len(best[1]):
+            best = (name, folder, relative)
+    if best is None:
+        _fail("%s is under no Allowed root; set %s on the stand and for the suite (e.g. 'tmp=%s')"
+              % (path, ALLOWED_ROOTS_ENV, tempfile.gettempdir()))
+    name, _, relative = best
+    return name if relative == os.curdir else name + "/" + relative.replace(os.sep, "/")
+
+
+def unrooted(value):
+    """The real local location of a '<root>/<relative path>' value, or of any other path."""
+    text = str(value)
+    head, _, rest = text.replace("\\", "/").partition("/")
+    for name, folder in allowed_roots():
+        if head.lower() == name.lower():
+            return os.path.realpath(os.path.join(folder, *[p for p in rest.split("/") if p]))
+    return os.path.realpath(text)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -1068,13 +1114,13 @@ _UNSETTLED_EXPORT_OUTPUTS = set()
 
 def export_output_settled(path):
     """Whether cleanup may touch this destination after export_call returned/raised."""
-    return os.path.abspath(path) not in _UNSETTLED_EXPORT_OUTPUTS
+    return unrooted(path) not in _UNSETTLED_EXPORT_OUTPUTS
 
 
 def export_call(arguments):
     """Follow export to its domain result before dependent tests consume its XML."""
     output = arguments.get("outputPath")
-    key = os.path.abspath(output) if isinstance(output, str) and output else None
+    key = unrooted(output) if isinstance(output, str) and output else None
     if key:
         _UNSETTLED_EXPORT_OUTPUTS.add(key)
     result = follow_pending(call("export_configuration_to_xml", arguments), "export_configuration_to_xml")

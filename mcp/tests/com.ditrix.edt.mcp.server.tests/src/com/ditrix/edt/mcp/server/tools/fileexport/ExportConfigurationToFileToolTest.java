@@ -38,6 +38,7 @@ import org.junit.Test;
 
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.ConfigurationFileExportSupport.PublishedFile;
@@ -54,6 +55,9 @@ import com.google.gson.JsonParser;
  */
 public class ExportConfigurationToFileToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private static final String[] EXECUTE_PARAMS = {"projectName", "outputFile", "applicationId", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         "extensionName", "allowOutOfDate", "waitSeconds"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
@@ -135,7 +139,7 @@ public class ExportConfigurationToFileToolTest
     public void testMissingRequiredArguments()
     {
         Map<String, String> noProject = new HashMap<>();
-        noProject.put("outputFile", tempDir.resolve("a.cf").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        noProject.put("outputFile", AllowedRootsFixture.rooted(tempDir.resolve("a.cf"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(new ExportConfigurationToFileTool().execute(noProject).contains("projectName")); //$NON-NLS-1$
 
         Map<String, String> noFile = new HashMap<>();
@@ -158,11 +162,11 @@ public class ExportConfigurationToFileToolTest
     }
 
     @Test
-    public void testRelativeOutputFileIsRefused()
+    public void testOutputFileWithoutARootIsRefused()
     {
         String result = new ExportConfigurationToFileTool().execute(params("Anything", "out/a.cf")); //$NON-NLS-1$ //$NON-NLS-2$
         assertError(result);
-        assertTrue(result.contains("absolute path")); //$NON-NLS-1$
+        assertTrue(result, result.contains("does not start with a configured root name")); //$NON-NLS-1$
     }
 
     @Test
@@ -531,7 +535,7 @@ public class ExportConfigurationToFileToolTest
     {
         Map<String, String> params = new HashMap<>();
         params.put("projectName", projectName); //$NON-NLS-1$
-        params.put("outputFile", outputFile); //$NON-NLS-1$
+        params.put("outputFile", Path.of(outputFile).isAbsolute() ? AllowedRootsFixture.rooted(Path.of(outputFile)) : outputFile); //$NON-NLS-1$
         return params;
     }
 

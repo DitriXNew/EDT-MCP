@@ -60,7 +60,7 @@ public class ManageTechLogToolTest
     {
         var t = tool(ConsentDecision.ALLOW, false, new AtomicInteger());
         Path location = temporary.getRoot().toPath().resolve("capture");
-        t.execute(Map.of("mode", "start", "location", location.toString()));
+        t.execute(Map.of("mode", "start", "location", AllowedRootsFixture.rooted(location)));
         Path manifest = location.resolve("edt-mcp-capture.json");
         var started = com.google.gson.JsonParser.parseString(Files.readString(manifest)).getAsJsonObject();
         String start = started.get("startTime").getAsString();
@@ -85,16 +85,32 @@ public class ManageTechLogToolTest
     @Test public void previewIsReadOnlyAndShowsGeneratingCostAndTarget()
     {
         AtomicInteger asks = new AtomicInteger(); var t = tool(ConsentDecision.REJECT, false, asks);
-        String r = t.execute(Map.of("mode", "preview", "profile", "memory"));
+        String r = t.execute(Map.of("mode", "preview", "profile", "memory", "location", capture()));
         assertTrue(r, r.contains("<mem")); assertTrue(r.contains("<leaks")); assertTrue(r.contains("Cost"));
         assertTrue(r.contains("service-account")); assertEquals(0, asks.get());
         assertFalse(Files.exists(temporary.getRoot().toPath().resolve("conf")));
     }
     @Test public void previewElementSourcesAreLinksNotRawJson()
     {
-        String r = tool(ConsentDecision.REJECT, false, new AtomicInteger()).execute(Map.of("mode", "preview", "profile", "scenario"));
+        String r = tool(ConsentDecision.REJECT, false, new AtomicInteger()).execute(Map.of("mode", "preview", "profile", "scenario", "location", capture()));
         assertTrue(r, r.contains("Sources: [doc](https://"));
         assertFalse(r, r.contains("[{\"tag\"") || r.contains("\"url\":"));
+    }
+    private String capture()
+    {
+        return AllowedRootsFixture.rooted(temporary.getRoot().toPath().resolve("capture"));
+    }
+    @Test public void captureLocationIsRootRelativeAndRequired()
+    {
+        var t = tool(ConsentDecision.ALLOW, false, new AtomicInteger());
+        String missing = t.execute(Map.of("mode", "preview"));
+        assertTrue(missing, missing.contains("location is required") && missing.contains(AllowedRootsFixture.TEMP));
+        String absolute = t.execute(Map.of("mode", "start", "location", temporary.getRoot().toPath().resolve("capture").toString()));
+        assertTrue(absolute, absolute.contains("must be '<root>/<relative path>'"));
+        assertFalse(absolute, absolute.contains(temporary.getRoot().toString().replace("\\", "\\\\")));
+        String escape = t.execute(Map.of("mode", "start", "location", AllowedRootsFixture.TEMP + "/../capture"));
+        assertTrue(escape, escape.contains("\"success\":false"));
+        assertFalse(Files.exists(temporary.getRoot().toPath().resolve("conf/logcfg.xml")));
     }
     @Test public void readOnlyRefusesEveryWriterBeforeConsentOrFilesystem()
     {
@@ -107,7 +123,7 @@ public class ManageTechLogToolTest
     {
         AtomicInteger asks = new AtomicInteger(); var t = tool(ConsentDecision.REJECT, false, asks);
         Path location = temporary.getRoot().toPath().resolve("capture");
-        String r = t.execute(Map.of("mode", "start", "location", location.toString()));
+        String r = t.execute(Map.of("mode", "start", "location", AllowedRootsFixture.rooted(location)));
         assertTrue(r, r.contains("declined")); assertEquals(1, asks.get());
         assertFalse("Consent errors must stay a plain error message, not nested serialized envelopes",
             com.google.gson.JsonParser.parseString(r).getAsJsonObject().get("error").getAsString().contains("\"success\""));
@@ -117,7 +133,7 @@ public class ManageTechLogToolTest
     {
         AtomicInteger asks = new AtomicInteger(); var allow = tool(ConsentDecision.ALLOW, false, asks);
         Path location = temporary.getRoot().toPath().resolve("capture");
-        assertTrue(allow.execute(Map.of("mode", "start", "location", location.toString())).contains("Config written"));
+        assertTrue(allow.execute(Map.of("mode", "start", "location", AllowedRootsFixture.rooted(location))).contains("Config written"));
         Path target = temporary.getRoot().toPath().resolve("conf/logcfg.xml"); byte[] before;
         try { before = Files.readAllBytes(target); } catch (Exception e) { throw new AssertionError(e); }
         String r = tool(ConsentDecision.REJECT, false, asks).execute(Map.of("mode", "stop"));
@@ -131,14 +147,14 @@ public class ManageTechLogToolTest
         AtomicInteger asks = new AtomicInteger();
         String input = TechLogTest.syntheticFixture(techLogInputs).toString();
         Path output = temporary.getRoot().toPath().resolve("events.csv");
-        Map<String, String> p = Map.of("mode", "export", "path", input, "outputPath", output.toString());
+        Map<String, String> p = Map.of("mode", "export", "path", AllowedRootsFixture.rooted(java.nio.file.Path.of(input)), "outputPath", AllowedRootsFixture.rooted(output));
         assertTrue(tool(ConsentDecision.REJECT, false, asks).execute(p).contains("declined")); assertFalse(Files.exists(output));
         var allow = tool(ConsentDecision.ALLOW, false, asks); assertTrue(allow.execute(p).contains("Rows: 15"));
         byte[] bytes = Files.readAllBytes(output); assertEquals((byte)0xef, bytes[0]); assertEquals((byte)0xbb, bytes[1]); assertEquals((byte)0xbf, bytes[2]);
         assertTrue(new String(bytes, StandardCharsets.UTF_8).contains("MemoryPeak"));
-        assertTrue(allow.execute(p).contains("never overwrite")); assertArrayEquals(bytes, Files.readAllBytes(output));
+        String again = allow.execute(p); assertTrue(again, again.contains("never overwrite")); assertArrayEquals(bytes, Files.readAllBytes(output));
         Path groups = output.resolveSibling("groups.csv");
-        assertTrue(allow.execute(Map.of("mode", "export", "path", input, "outputPath", groups.toString(), "exportKind", "groups")).contains("CSV exported"));
+        assertTrue(allow.execute(Map.of("mode", "export", "path", AllowedRootsFixture.rooted(java.nio.file.Path.of(input)), "outputPath", AllowedRootsFixture.rooted(groups), "exportKind", "groups")).contains("CSV exported"));
         assertTrue(Files.readString(groups).contains("managed-deadlocks"));
     }
     @Test public void exportHonoursTheFromToWindow() throws Exception
@@ -149,7 +165,7 @@ public class ManageTechLogToolTest
         assertTrue("window must drop some of the 15 events: " + expected, expected > 0 && expected < 15);
         Path output = temporary.getRoot().toPath().resolve("window.csv");
         String result = tool(ConsentDecision.ALLOW, false, new AtomicInteger()).execute(
-            Map.of("mode", "export", "path", input, "outputPath", output.toString(), "from", from));
+            Map.of("mode", "export", "path", AllowedRootsFixture.rooted(java.nio.file.Path.of(input)), "outputPath", AllowedRootsFixture.rooted(output), "from", from));
         assertTrue(result, result.contains("Rows: " + expected + "."));
     }
     @Test public void invalidModesProfileThresholdAndExportDestinationRefuse()
@@ -173,7 +189,7 @@ public class ManageTechLogToolTest
         }
         Path output = temporary.getRoot().toPath().resolve("export.csv");
         String result = tool(ConsentDecision.ALLOW, false, new AtomicInteger()).execute(
-            Map.of("mode", "export", "path", zip.toString(), "outputPath", output.toString()));
+            Map.of("mode", "export", "path", AllowedRootsFixture.rooted(zip), "outputPath", AllowedRootsFixture.rooted(output)));
         assertTrue(result, result.contains("Rows: 15")); assertTrue(Files.exists(output));
     }
 }

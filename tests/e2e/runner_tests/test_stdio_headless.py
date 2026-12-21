@@ -94,7 +94,9 @@ class HeadlessDriverTest(unittest.TestCase):
                     else:
                         pending.append(name)
                 elif tool == "merge_rules":
-                    Path(arguments["filePath"]).write_text("GetFromOther", encoding="utf-8")
+                    self.assertTrue(arguments["filePath"].startswith("scratch/"), arguments)
+                    self.assertEqual(arguments.get("basedOn", arguments["filePath"]), arguments["filePath"])
+                    Path(H.unrooted(arguments["filePath"])).write_text("GetFromOther", encoding="utf-8")
                 elif tool == "create_project":
                     name = arguments["name"]
                     (workspace / name).mkdir()
@@ -120,7 +122,8 @@ class HeadlessDriverTest(unittest.TestCase):
                         "activeProfile=" + encoded + "\n", encoding="utf-8")
                 ready.update({name: True for name in ready})
             with patch.object(H.time, "sleep", side_effect=finish_background_work) as wait, \
-                 patch.object(D.subprocess, "run"):
+                 patch.object(D.subprocess, "run"), \
+                 patch.dict(os.environ, {H.ALLOWED_ROOTS_ENV: "scratch=" + str(root)}):
                 D.run_auxiliary_writes(invoke, project, workspace, root)
             self.assertEqual(4, wait.call_count)
             self.assertEqual(["HeadlessDeleteProject", "УдаляемыйПроект"], deleted)
@@ -293,9 +296,11 @@ class HeadlessDriverTest(unittest.TestCase):
                  patch.object(S, "run_additional_reads"), \
                  patch.object(S, "run_command_stop") as command_stop, \
                  patch("builtins.print"):
+                os.environ.pop(H.ALLOWED_ROOTS_ENV, None)  # restored by patch.dict
                 S.main()
             environment = popen.call_args.kwargs["env"]
             self.assertEqual(3, len(environment["EDT_MCP_IMPORT_PROJECTS"].split(os.pathsep)))
+            self.assertEqual("headless=" + str(root / "stdio-headless"), environment[H.ALLOWED_ROOTS_ENV])
             self.assertEqual(2, sum(name == "get_server_status" for name, _ in calls))
             registrations.assert_called_once()
             runtime.assert_called_once()

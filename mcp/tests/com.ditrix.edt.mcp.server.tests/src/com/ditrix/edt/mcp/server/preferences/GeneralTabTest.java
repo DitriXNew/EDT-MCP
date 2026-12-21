@@ -471,11 +471,21 @@ public class GeneralTabTest
     {
         var roots = field("allowedRootsText", org.eclipse.swt.widgets.Text.class);
         assertEquals("", roots.getText());
-        roots.setText("/first;/second");
+        java.nio.file.Path temp = java.nio.file.Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize();
+        String first = temp.resolve("first").toString();
+        String second = temp.resolve("second").toString();
+        // Unnamed entries are stored under generated names; a named one keeps its name.
+        roots.setText(first + ";dumps=" + second);
+        assertNull(tab.allowedRootsProblem());
         tab.performOk();
-        assertEquals("/first;/second", store.getString(ToolPreferences.PREF_ALLOWED_ROOTS));
+        String stored = "first=" + first + ";dumps=" + second;
+        assertEquals(stored, store.getString(ToolPreferences.PREF_ALLOWED_ROOTS));
         tab.performDefaults();
         assertEquals("", roots.getText());
-        assertEquals("/first;/second", store.getString(ToolPreferences.PREF_ALLOWED_ROOTS));
+        assertEquals(stored, store.getString(ToolPreferences.PREF_ALLOWED_ROOTS));
+        roots.setText("a=relative;a=" + first);
+        String problem = tab.allowedRootsProblem();
+        assertTrue(problem, problem != null && problem.contains("Duplicate root name 'a'")
+            && problem.contains("is not an absolute folder"));
     }
 }

@@ -6,9 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
@@ -20,6 +18,7 @@ import java.util.regex.Pattern;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -131,7 +130,7 @@ public class ImportExistingProjectTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty(KEY_PATH,
-                "Absolute path of the project folder that directly contains .project.", true) //$NON-NLS-1$
+                AllowedRoots.describe("Project folder that directly contains .project"), true) //$NON-NLS-1$
             .integerProperty(KEY_WAIT_SECONDS, "Seconds this call waits before returning the job; default " //$NON-NLS-1$
                 + DEFAULT_WAIT_SECONDS + ", integer 0.." + MAX_WAIT_SECONDS //$NON-NLS-1$
                 + "; expiry does not cancel the import", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
@@ -147,8 +146,9 @@ public class ImportExistingProjectTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        return executeWith(params, WORKSPACE_REGISTRAR, null,
-            ImportConfigurationFromXmlTool.PROJECT_START_BUDGET_MS, BackgroundJobs.shared());
+        // Answers name a location by its Allowed root, never by the folder.
+        return AllowedRoots.scrub(executeWith(params, WORKSPACE_REGISTRAR, null,
+            ImportConfigurationFromXmlTool.PROJECT_START_BUDGET_MS, BackgroundJobs.shared()));
     }
 
     /**
@@ -203,22 +203,11 @@ public class ImportExistingProjectTool implements IMcpTool
         Path folder;
         try
         {
-            folder = Paths.get(rawPath);
+            folder = AllowedRoots.resolve(rawPath, KEY_PATH).path();
         }
-        catch (InvalidPathException e)
+        catch (IllegalArgumentException e)
         {
-            return ToolResult.error("path is not a valid file system path: " + rawPath).toJson(); //$NON-NLS-1$
-        }
-        if (!folder.isAbsolute())
-        {
-            return ToolResult.error("path must be absolute, got: " + rawPath //$NON-NLS-1$
-                + ". Pass the full path of the project folder.").toJson(); //$NON-NLS-1$
-        }
-        folder = folder.normalize();
-        String pathProblem = WorkspacePaths.allowedRootProblem(folder, KEY_PATH);
-        if (pathProblem != null)
-        {
-            return ToolResult.error(pathProblem).toJson();
+            return ToolResult.error(e.getMessage()).toJson();
         }
         boolean outsideWorkspace = WorkspacePaths.isOutsideWorkspace(folder);
         if (outsideWorkspace)

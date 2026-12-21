@@ -13,8 +13,10 @@ git clean - gives the copy a unique project name and imports that. Python and ED
 container on the stand, so the temp folder is visible to both. The throw-away project is
 unregistered with delete_project(deleteContent=false) and the folder removed in finally.
 
+The folder is passed as '<root>/<relative path>' (harness.rooted); answers print it the same way.
+
 Refusals (each decided BEFORE anything is created, so each test also proves the workspace did not
-change): relative path, missing path, a file, no .project, no PROJECT.PMF, no 1C nature, a taken
+change): an absolute path, a '..' escape, an unknown root, missing path, a file, no .project, no PROJECT.PMF, no 1C nature, a taken
 name, an already imported folder, a missing Base-Project.
 
 Every test asserts assert_no_diff(): nothing here may touch the committed fixtures.
@@ -45,6 +47,8 @@ from harness import (
     REPO_ROOT,
     EXT_OBJECTS_REL,
     TESTS_PROJECT_REL,
+    allowed_roots,
+    rooted,
 )
 
 TOOL = "import_existing_project"
@@ -160,10 +164,13 @@ def test_a_project_folder_is_imported_in_place_and_unregistered_without_losing_f
     before = _tree_snapshot(folder)
     assert len(before) > 2, "the copied project must hold more than its descriptors: %s" % sorted(before)
     try:
-        result = call(TOOL, {"path": folder})
+        result = call(TOOL, {"path": rooted(folder)})
         assert_ok(result, "import the copied project folder")
         assert_contains(result.text, "project: " + name, "front matter names the project")
-        assert_contains(result.text, folder, "the answer names the folder it registered")
+        # The answer names the folder by its root; the rest keeps the OS separators.
+        assert_contains(result.text, rooted(folder).replace("/", os.sep),
+                        "the answer names the folder it registered by its Allowed root")
+        assert_names_no_location(result.text, folder, "the answer never prints the absolute folder")
         assert_contains(result.text, "kind: external objects", "the kind comes from the natures")
         assert_contains(result.text, "baseProject: " + PROJECT, "the declared base is reported")
         assert ("state: ready" in result.text) or ("state: importing" in result.text), \
@@ -178,7 +185,7 @@ def test_a_project_folder_is_imported_in_place_and_unregistered_without_losing_f
         _assert_in_place(result, name, folder, before)
 
         # A second import of the same folder is refused and says why.
-        again = call(TOOL, {"path": folder})
+        again = call(TOOL, {"path": rooted(folder)})
         error = assert_error(again, "import the same folder twice")
         assert_error_quality(error, names=[name], suggests=["already imported"])
 
@@ -234,14 +241,24 @@ def test_a_path_that_is_not_an_importable_project_folder_is_refused():
         broken["no_project"] = (no_descriptor_root, no_descriptor)
         a_file = os.path.join(folder, ".project")
 
+        names = [n for n, _ in allowed_roots()]
+        first_root = rooted(folder).split("/", 1)[0]
+        location_refusals = [
+            ("an absolute path", {"path": folder}, ["must be '<root>/<relative path>'"]),
+            ("a '..' escape", {"path": first_root + "/../outside"}, ["must not contain '..'"]),
+            ("an unknown root", {"path": "zzNoSuchRoot/" + name}, ["does not start with a configured root name"]),
+        ]
+        for label, args, fragments in location_refusals:
+            error = assert_error(call(TOOL, args), label)
+            assert_error_quality(error, names=["path"] + names, suggests=fragments, ctx=label)
+            assert_names_no_location(error, folder, "%s: the refusal prints no absolute folder" % label)
         cases = [
-            ("relative path", {"path": "some/relative/folder"}, ["absolute"]),
-            ("missing path", {"path": os.path.join(root, "does_not_exist")}, ["does not exist"]),
-            ("a file", {"path": a_file}, ["not a directory"]),
-            ("the parent of a project", {"path": root}, [".project"]),
-            ("no .project", {"path": no_descriptor}, [".project"]),
-            ("no PROJECT.PMF", {"path": broken["no_pmf"][1]}, ["PROJECT.PMF"]),
-            ("no 1C nature", {"path": plain}, ["nature"]),
+            ("missing path", {"path": rooted(os.path.join(root, "does_not_exist"))}, ["does not exist"]),
+            ("a file", {"path": rooted(a_file)}, ["not a directory"]),
+            ("the parent of a project", {"path": rooted(root)}, [".project"]),
+            ("no .project", {"path": rooted(no_descriptor)}, [".project"]),
+            ("no PROJECT.PMF", {"path": rooted(broken["no_pmf"][1])}, ["PROJECT.PMF"]),
+            ("no 1C nature", {"path": rooted(plain)}, ["nature"]),
         ]
         for label, args, fragments in cases:
             error = assert_error(call(TOOL, args), label)
@@ -262,14 +279,14 @@ def test_a_taken_name_and_an_already_loaded_folder_are_refused():
     # A copy whose .project says TestConfiguration: the name is taken by the loaded fixture.
     root, folder = _clone(EXT_OBJECTS_REL, PROJECT)
     try:
-        error = assert_error(call(TOOL, {"path": folder}), "import under a taken name")
+        error = assert_error(call(TOOL, {"path": rooted(folder)}), "import under a taken name")
         assert_error_quality(error, names=[PROJECT], suggests=["already exists", "does not rename"])
         assert_contains(error, "in another folder", "the refusal says the existing project lives elsewhere")
         assert_names_no_location(error, PROJECT_DIR, "the refusal names no existing project's folder")
     finally:
         shutil.rmtree(root, ignore_errors=True)
     # The loaded fixture's own folder is reported as already imported, not as a conflict.
-    error = assert_error(call(TOOL, {"path": PROJECT_DIR}), "import a folder that is already a project")
+    error = assert_error(call(TOOL, {"path": rooted(PROJECT_DIR)}), "import a folder that is already a project")
     assert_error_quality(error, names=[PROJECT], suggests=["already imported"])
     assert_no_diff("refused imports change no fixture")
 
@@ -280,7 +297,7 @@ def test_an_extension_whose_base_is_not_in_the_workspace_is_refused_naming_the_b
     missing_base = "ZZNoSuchBase" + uuid.uuid4().hex[:6]
     root, folder = _clone(TESTS_PROJECT_REL, name, base=missing_base)
     try:
-        error = assert_error(call(TOOL, {"path": folder}), "import an extension without its base")
+        error = assert_error(call(TOOL, {"path": rooted(folder)}), "import an extension without its base")
         assert_error_quality(error, names=[missing_base, name], suggests=["import the base project"])
         _assert_not_in_workspace(name, "the refused extension")
     finally:
@@ -297,7 +314,7 @@ def test_zero_wait_hands_the_registration_to_a_job_that_ends_with_the_import_ans
     name = _unique_name()
     root, folder = _clone(EXT_OBJECTS_REL, name)
     try:
-        started = call(TOOL, {"path": folder, "waitSeconds": 0})
+        started = call(TOOL, {"path": rooted(folder), "waitSeconds": 0})
         assert_ok(started, "zero-wait import of the copied project folder")
         if "\nstatus: running\n" in started.text:
             assert_contains(started.text, "jobId: ", "the job hand-off names its jobId")
@@ -327,7 +344,7 @@ def test_out_of_range_wait_seconds_is_refused_before_anything_is_registered():
     name = _unique_name()
     root, folder = _clone(EXT_OBJECTS_REL, name)
     try:
-        error = assert_error(call(TOOL, {"path": folder, "waitSeconds": 46}), "out-of-range waitSeconds")
+        error = assert_error(call(TOOL, {"path": rooted(folder), "waitSeconds": 46}), "out-of-range waitSeconds")
         assert_error_quality(error, names=["waitSeconds", "46"], suggests=["0 to 45"],
                              ctx="out-of-range waitSeconds names the parameter, the value and the range")
         _assert_not_in_workspace(name, "the refused waitSeconds")

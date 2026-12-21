@@ -40,6 +40,7 @@ CI-safe paths.
 """
 
 import os
+import tempfile
 
 from harness import (
     call,
@@ -53,6 +54,7 @@ from harness import (
     E2ESkip,
     PROJECT,
     TESTS_PROJECT,
+    rooted,
 )
 
 NONEXISTENT_PROJECT = "NoSuchProject_gel_zzz"
@@ -79,10 +81,23 @@ def test_invalid_order_is_rejected_actionably():
     (before the log is located/read), echoing the bad value AND enumerating the valid set.
     A logDir is supplied only to pass the earlier project/logDir guard."""
     bad = "sideways_e2e"
-    r = call("get_event_log", {"logDir": "/tmp/no_such_1cv8log_e2e", "order": bad})
+    missing = rooted(os.path.join(tempfile.gettempdir(), "no_such_1cv8log_e2e"))
+    r = call("get_event_log", {"logDir": missing, "order": bad})
     err = assert_error(r, "out-of-set order")
     assert_error_quality(err, names=[bad], suggests=["date_asc", "date_desc"],
                          ctx="invalid order echoes the bad value and lists the valid tokens")
+    assert_no_diff("a rejected call must not touch the fixture")
+
+
+@e2e_test(tool="get_event_log", kind="read")
+def test_missing_rooted_logdir_is_named_by_its_root():
+    """A logDir inside a root that does not exist: the refusal names it in root form, never the folder."""
+    folder = os.path.realpath(os.path.join(tempfile.gettempdir(), "no_such_1cv8log_rooted_e2e"))
+    r = call("get_event_log", {"logDir": rooted(folder)})
+    err = assert_error(r, "missing rooted logDir")
+    assert_error_quality(err, names=["No event log directory at '%s'" % rooted(folder)],
+                         suggests=["Pass logDir"])
+    assert_not_contains(err, folder, "the refusal must not print the absolute folder")
     assert_no_diff("a rejected call must not touch the fixture")
 
 
@@ -149,11 +164,15 @@ def test_live_query_returns_events_from_a_real_log():
     if not log_dir:
         raise E2ESkip("set EDT_MCP_EVENT_LOG_DIR to a text-format 1Cv8Log directory to run")
 
-    r = call("get_event_log", {"logDir": log_dir, "limit": 5})
+    r = call("get_event_log", {"logDir": rooted(log_dir), "limit": 5})
     assert_ok(r, "live get_event_log via logDir override")
     s = r.structured or {}
     if not s.get("success"):
         raise AssertionError("expected success envelope, got: %r" % (s,))
+    # The directory read is reported by its Allowed root, never as the absolute folder.
+    if s.get("resolvedLogDir") != rooted(log_dir):
+        raise AssertionError("resolvedLogDir must be %r: %r" % (rooted(log_dir), s.get("resolvedLogDir")))
+    assert_not_contains(r.text + repr(s), os.path.realpath(log_dir), "answer must not print the absolute folder")
     for key in ("resolvedLogDir", "infobaseType", "format", "matched", "scanned",
                 "returned", "limit", "offset", "truncated", "events"):
         if key not in s:

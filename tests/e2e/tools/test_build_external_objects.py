@@ -20,10 +20,10 @@ WHAT THE TOOL DOES (BuildExternalObjectsTool.java, design variant A):
 
   Disk-export shape mirrors export_configuration_to_xml:
       projectName  (required) — the EDT external-object project to build
-      outputDir    (required) — an absolute/relative directory the .epf/.erf land in
+      outputDir    (required) — '<root>/<relative path>' under an Allowed root
       objectName   (optional) — build only this external object; omitted => build ALL
-  outputDir is normalized to an absolute path, created if missing, and rejected if
-  it points at an existing regular FILE.
+  outputDir is resolved inside its root, created if missing, and rejected if it
+  points at an existing regular FILE. Answers print it in the root form.
 
 ============================================================================
 ACTION-TOOL SAFETY (why these tests can never dirty the fixture)
@@ -89,6 +89,8 @@ from harness import (
     PROJECT,
     EXT_OBJECTS_PROJECT,
     EXT_OBJECTS_REL,
+    allowed_roots,
+    rooted,
 )
 
 
@@ -246,7 +248,7 @@ def test_build_all_succeeds_or_clear_precondition_sentinel():
         # this repo, so this build can never touch TestConfiguration/ or the git tree.
         r = call("build_external_objects", {
             "projectName": EXT_OBJ_PROJECT,
-            "outputDir": out_dir,
+            "outputDir": rooted(out_dir),
         })
         artifacts = _epf_erf_artifacts(out_dir)
         if r.is_error:
@@ -307,7 +309,7 @@ def test_missing_project_name_errors_clearly():
     fire and name projectName — not attempt a build, not name outputDir."""
     out_dir = tempfile.mkdtemp(prefix="edt_build_extobj_e2e_")
     try:
-        r = call("build_external_objects", {"outputDir": out_dir})
+        r = call("build_external_objects", {"outputDir": rooted(out_dir)})
         e = assert_error(r, "missing projectName")
         # AUDIT: "projectName is required" names the param but offers no next step
         # (e.g. list_projects to find an external-object project) -> suggests=[]
@@ -329,10 +331,12 @@ def test_missing_output_dir_errors_clearly():
     projectName does not let the call slip through to a default location."""
     r = call("build_external_objects", {"projectName": PROJECT})
     e = assert_error(r, "missing outputDir")
-    # The guard tells the agent to get the folder from the user, without naming any root.
-    assert_error_quality(e, names=["outputDir"],
-                         suggests=["ask the user for an absolute path under Allowed roots"],
+    # The guard names the root form and the root names, never a root's folder.
+    assert_error_quality(e, names=["outputDir"] + [n for n, _ in allowed_roots()],
+                         suggests=["'<root>/<relative path>'"],
                          ctx="missing outputDir names the param and the next step")
+    for _, folder in allowed_roots():
+        assert folder not in e, "the refusal must not print a root's folder: %r" % e
     assert_no_diff("a rejected call must not touch the project on disk")
 
 
@@ -352,7 +356,7 @@ def test_nonexistent_project_errors_or_clear_precondition_sentinel():
     bad = "NoSuchExtObjProject_ZZZ_e2e"
     out_dir = tempfile.mkdtemp(prefix="edt_build_extobj_e2e_")
     try:
-        r = call("build_external_objects", {"projectName": bad, "outputDir": out_dir})
+        r = call("build_external_objects", {"projectName": bad, "outputDir": rooted(out_dir)})
         e = assert_error(r, "non-existent project")
         if _is_precondition_absent(e):
             # Precondition short-circuited before the project was inspected.
@@ -390,7 +394,7 @@ def test_non_external_project_errors_clearly():
     """
     out_dir = tempfile.mkdtemp(prefix="edt_build_extobj_e2e_")
     try:
-        r = call("build_external_objects", {"projectName": PROJECT, "outputDir": out_dir})
+        r = call("build_external_objects", {"projectName": PROJECT, "outputDir": rooted(out_dir)})
         e = assert_error(r, "non-external (configuration) project")
         if _is_precondition_absent(e):
             # Precondition short-circuited before the project-kind check.
@@ -427,7 +431,7 @@ def test_output_dir_is_a_file_errors_clearly():
     fd, file_path = tempfile.mkstemp(prefix="edt_build_extobj_e2e_notdir_", suffix=".txt")
     os.close(fd)
     try:
-        r = call("build_external_objects", {"projectName": PROJECT, "outputDir": file_path})
+        r = call("build_external_objects", {"projectName": PROJECT, "outputDir": rooted(file_path)})
         e = assert_error(r, "outputDir is an existing file")
         if _is_precondition_absent(e):
             _assert_absent_sentinel_quality(e)
@@ -540,7 +544,7 @@ def test_zero_wait_job_round_trip_builds_every_fixture_object():
         out_dir = tempfile.mkdtemp(prefix="edt_build_job_e2e_")
         started = time.time()
         try:
-            payload, pending = _build_job({"projectName": EXT_OBJECTS_PROJECT, "outputDir": out_dir,
+            payload, pending = _build_job({"projectName": EXT_OBJECTS_PROJECT, "outputDir": rooted(out_dir),
                                            "recordBuildTime": False}, "zero-wait build round-trip")
             pending_seen = pending_seen or pending
             print("build round-trip attempt=%d/3 observed=%s" % (
@@ -558,10 +562,15 @@ def test_zero_wait_job_round_trip_builds_every_fixture_object():
                 assert payload.get("built") == len(_FIXTURE_OBJECTS) and payload.get("failed") == 0, payload
                 assert {r["name"] for r in payload["results"]} == _FIXTURE_OBJECTS, payload
                 assert "notBuilt" not in payload and "mutationCommitted" not in payload, payload
+                # Answers print the root form, never the absolute folder.
+                prefix = rooted(out_dir)
+                assert payload.get("outputDir") == prefix, payload
+                assert out_dir not in json.dumps(payload), "the answer leaks the absolute folder: %r" % payload
                 for r in payload["results"]:
                     assert r.get("success") is True and "buildTimeRecorded" not in r, r
-                    path = r["path"]
-                    assert os.path.realpath(os.path.dirname(path)) == os.path.realpath(out_dir), path
+                    shown = r["path"]
+                    assert shown.startswith(prefix + "/") and "/" not in shown[len(prefix) + 1:], shown
+                    path = os.path.join(out_dir, shown[len(prefix) + 1:])
                     assert os.path.isfile(path) and os.path.getsize(path) > 0, "empty artifact " + path
                     assert os.path.getmtime(path) >= started - 1, "artifact is not new: " + path
                 assert len(artifacts) == len(_FIXTURE_OBJECTS), artifacts
@@ -580,7 +589,7 @@ def test_zero_wait_single_object_job_records_build_time():
     is not."""
     out_dir = tempfile.mkdtemp(prefix="edt_build_job_stamp_e2e_")
     try:
-        payload, _pending = _build_job({"projectName": EXT_OBJECTS_PROJECT, "outputDir": out_dir,
+        payload, _pending = _build_job({"projectName": EXT_OBJECTS_PROJECT, "outputDir": rooted(out_dir),
                                         "objectName": "ExtProc", "recordBuildTime": True},
                                        "single-object stamped build")
         results = payload.get("results") or []
@@ -588,7 +597,9 @@ def test_zero_wait_single_object_job_records_build_time():
         stamped = any(r.get("buildTimeRecorded") for r in results)
         if payload.get("success") is True:
             assert payload.get("built") == 1 and len(results) == 1 and stamped, payload
-            assert os.path.getsize(results[0]["path"]) > 0, results
+            prefix = rooted(out_dir) + "/"
+            assert results[0]["path"].startswith(prefix), results
+            assert os.path.getsize(os.path.join(out_dir, results[0]["path"][len(prefix):])) > 0, results
             assert len(_epf_erf_artifacts(out_dir)) == 1, _epf_erf_artifacts(out_dir)
         else:
             assert _precondition_absent(payload), "unexpected build failure: %r" % (payload,)
@@ -610,8 +621,8 @@ def test_invalid_wait_seconds_refuses_before_building():
     out_dir = os.path.join(parent, "out")
     try:
         for bad in (-1, 46, 0.5, True, "invalid"):
-            r = call("build_external_objects", {"projectName": EXT_OBJECTS_PROJECT, "outputDir": out_dir,
-                                                "waitSeconds": bad})
+            r = call("build_external_objects", {"projectName": EXT_OBJECTS_PROJECT,
+                                                "outputDir": rooted(parent) + "/out", "waitSeconds": bad})
             error = assert_error(r, "invalid build waitSeconds")
             if isinstance(bad, int) and not isinstance(bad, bool):
                 assert_error_quality(error, names=["waitSeconds", str(bad)], suggests=["0", "45"])

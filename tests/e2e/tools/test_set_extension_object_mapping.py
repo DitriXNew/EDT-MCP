@@ -1,6 +1,8 @@
 """Batch UUID mapping: refusal/preview contracts, disk-first S1 and S2 cross-tool checks."""
 
 from pathlib import Path
+import shutil
+import tempfile
 import xml.etree.ElementTree as ET
 
 from harness import (
@@ -10,7 +12,7 @@ from harness import (
     PROJECT, PROJECT_REL, TESTS_PROJECT, TESTS_PROJECT_REL, SUPPORTED_PROJECT, SUPPORTED_REL,
     EXT_OBJECTS_PROJECT, INVALID_ARGUMENTS, REPO_ROOT, call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_no_diff, assert_no_diff_rel,
-    read_fixture_file, restore_extension_fixture, e2e_test,
+    read_fixture_file, restore_extension_fixture, e2e_test, rooted,
 )
 
 TOOL = "set_extension_object_mapping"
@@ -133,6 +135,8 @@ def test_mapping_disable_xml_round_trip_and_relink_to_another_base():
     project = PROJECT + "." + name
     directory = None
     attempted = False
+    # The XML dump goes to a scratch folder under an Allowed root, not into the project folder.
+    scratch = Path(tempfile.mkdtemp(prefix="edt_mapping_xml_"))
     try:
         attempted = True
         created = _json_call("create_project", {"projectKind": "extension", "name": name, "baseProjectName": PROJECT})
@@ -157,9 +161,9 @@ def test_mapping_disable_xml_round_trip_and_relink_to_another_base():
             assert disabled_rows[fqn]["state"] == "None", disabled_rows[fqn]
         assert _confirm(TESTS_PROJECT, "disable", unchanged)["action"] == "unchanged"
         assert_ok(clean_call({"projectName": TESTS_PROJECT}), "refresh EDT validation before XML export")
-        output = directory / "mapping-xml"
+        output = scratch / "mapping-xml"
         assert_ok(export_call({"projectName": TESTS_PROJECT,
-                                                       "outputPath": str(output)}), "S1 XML export")
+                                                       "outputPath": rooted(output)}), "S1 XML export")
         assert (output / "Configuration.xml").is_file(), output
         xml_roots = [ET.parse(path).getroot() for path in output.rglob("*.xml")]
         nodes = [node for root in xml_roots for node in root.iter()]
@@ -214,5 +218,7 @@ def test_mapping_disable_xml_round_trip_and_relink_to_another_base():
                 if directory is not None:
                     assert not directory.exists(), directory
         finally:
+            if export_output_settled(str(scratch / "mapping-xml")):
+                shutil.rmtree(scratch, ignore_errors=True)
             restore_extension_fixture("mapping round-trip cleanup")
     _fixture_clean("mapping S1/S2 leave both fixtures unchanged")

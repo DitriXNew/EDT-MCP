@@ -15,6 +15,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.SemanticJobs;
@@ -133,7 +134,8 @@ public class GetJobStatusTool implements IMcpTool
         {
             snapshot = validations.await(jobId, java.util.concurrent.TimeUnit.SECONDS.toMillis(waitSeconds));
         }
-        return renderSearchStatus(jobId, waitSeconds, snapshot);
+        // A job's progress, result and error may name a location; answers name its root, never the folder.
+        return AllowedRoots.scrub(renderSearchStatus(jobId, waitSeconds, snapshot));
     }
 
     private String renderSearchStatus(String jobId, Integer waitSeconds, JobSnapshot snapshot)

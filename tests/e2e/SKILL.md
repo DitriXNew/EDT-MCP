@@ -169,6 +169,7 @@ from harness import (
 #                                    # TARGETED terminate_launch by config name (a blanket kill can
 #                                    # disturb EDT's shared infobase-connection registry)
 #   assert_no_substantive_diff(ctx)  # like assert_no_diff but tolerant of an EDT CRLF .mdo touch
+#   rooted(path) / unrooted(value) / allowed_roots()   # locations as '<root>/<relative path>' (§8)
 #   TESTS_PROJECT ("<PROJECT>.tests"), LIVE_LAUNCH_CONFIG  # the extension project + the launch config
 
 # --- calling a tool ---
@@ -265,6 +266,7 @@ The suite requires the **live server up** on `:8765` with `TestConfiguration` lo
 python tests/e2e/run_all.py --project TestConfiguration --junit-xml tests/e2e/e2e-results.xml
 ```
 
+- **Allowed roots:** no tool takes an absolute path; a location is `<root>/<relative path>`. Export `EDT_MCP_ALLOWED_ROOTS` (`name=folder;name=folder`) with the SAME value for EDT and for the suite (CI: `runner=$RUNNER_TEMP;repo=$GITHUB_WORKSPACE;tmp=/tmp`). Pass every location through `rooted(path)` (scratch dirs from `tempfile` land under a root; committed fixtures under `repo`); `unrooted(value)` maps an answer's root form back to the local path. Assert answers print the root form, never the folder; `tools/test_allowed_roots.py` pins the refusals.
 - Execution within one runner is **serial** (see §3). Do not try to parallelize tests against a single workspace: every test resets the same git fixture and the same EDT model.
 - **Sharding across MACHINES is the supported way to go faster:** `--shard I/N` runs only every Nth test (round-robin, deterministic), and each shard is a normal serial run with its own baseline, cleanup, exit code and JUnit report. CI does this with a matrix, so every shard gets its own runner, clone, EDT install and port — the isolation comes from **not sharing a working tree**, never from locking one. **Never point two shards at the same checkout.** Round-robin, not contiguous blocks, because tests are registered file by file and `modify_metadata` alone is ~40% of the wall clock: block-splitting caps the speed-up at ~2.5×, striping scales linearly (4 shards ≈ 3.8× on measured durations). Change the shard count in ONE place — `inputs.shards` in `e2e-tests.yml`; the divisor is the length of that array. The semantic tools run on their own runner, selected with `--tool`.
 - The run **mutates** `TestConfiguration` and reverts it; on a clean checkout that is expected. The final state must be clean.

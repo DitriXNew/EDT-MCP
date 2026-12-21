@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
-from harness import assert_ok, assert_contains, poll_disk_contains_all, wait_for_named_projects_ready
+from harness import assert_ok, assert_contains, poll_disk_contains_all, rooted, wait_for_named_projects_ready
 
 
 READ_TOOLS = ("go_to_definition", "find_references", "get_method_call_hierarchy", "validate_query",
@@ -186,9 +186,10 @@ def run_auxiliary_writes(invoke, project, workspace, temp_directory=None):
     with tempfile.TemporaryDirectory(dir=temp_directory) as directory:
         file = Path(directory) / "headless-rules.xml"
         decisions = [{"path": ["catalogs", "Catalog:Catalog:Catalog"], "rule": "GetFromOther"}]
-        _ok(invoke, "merge_rules", {"mode": "write", "filePath": str(file), "decisions": decisions})
+        _ok(invoke, "merge_rules", {"mode": "write", "filePath": rooted(file), "decisions": decisions})
         assert "GetFromOther" in file.read_text(encoding="utf-8")
-        _ok(invoke, "merge_rules", {"mode": "write", "filePath": str(file), "basedOn": str(file), "decisions": decisions})
+        _ok(invoke, "merge_rules", {"mode": "write", "filePath": rooted(file), "basedOn": rooted(file),
+            "decisions": decisions})
         assert "GetFromOther" in file.read_text(encoding="utf-8"), "gated same-path write must persist"
     for args in (("init",), ("add", "."), ("-c", "user.name=HeadlessFixture", "-c",
             "user.email=headless@example.invalid", "commit", "-m", "Disposable fixture")):

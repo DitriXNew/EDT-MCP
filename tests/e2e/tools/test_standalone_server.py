@@ -17,6 +17,7 @@ from harness import (
     assert_error_quality,
     assert_contains,
     assert_no_diff,
+    rooted,
     requires_live_infobase,
     e2e_test,
     E2ESkip,
@@ -158,7 +159,7 @@ def test_live_stop_holds_the_server_until_start():
     _ensure_live_server_absent()
     application_id = None
     try:
-        created = call("create_infobase", {"projectName": PROJECT, "infobaseFile": _LIVE_DIR,
+        created = call("create_infobase", {"projectName": PROJECT, "infobaseFile": rooted(_LIVE_DIR),
                                            "infobaseName": _LIVE_NAME,
                                            "applicationKind": "standaloneServer"})
         assert_ok(created, "create a standalone-server infobase")

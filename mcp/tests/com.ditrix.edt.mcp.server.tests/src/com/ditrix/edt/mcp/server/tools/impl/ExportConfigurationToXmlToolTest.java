@@ -95,7 +95,7 @@ public class ExportConfigurationToXmlToolTest
         assertFalse(result, error.get("success").getAsBoolean()); //$NON-NLS-1$
         assertTrue(result, result.contains("attempted twice")); //$NON-NLS-1$
         assertTrue(result, error.get("error").getAsString()
-            .contains("'" + attempt.output.resolve("Configuration.xml") + "'"));
+            .contains("'" + AllowedRootsFixture.shown(attempt.output.resolve("Configuration.xml")) + "'"));
         assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
         assertEquals(2, attempt.api.calls);
     }
@@ -168,7 +168,7 @@ public class ExportConfigurationToXmlToolTest
         assertFalse(result, error.get("success").getAsBoolean());
         String message = error.get("error").getAsString();
         assertTrue(message, message.contains("attempted once"));
-        assertTrue(message, message.contains(attempt.output.resolve("Configuration.xml").toString()));
+        assertTrue(message, message.contains(AllowedRootsFixture.shown(attempt.output.resolve("Configuration.xml"))));
         assertEquals("A root that exists but is not a file is not retried", 1, attempt.api.calls);
     }
 
@@ -223,7 +223,7 @@ public class ExportConfigurationToXmlToolTest
             assertTrue(result, result.contains("status: success"));
             assertTrue(result, result.contains("# Configuration exported to XML files"));
             assertTrue(result, result.contains(attempt.project.getName()));
-            assertTrue(result, result.contains(attempt.output.toString()));
+            assertTrue(result, result.contains(AllowedRootsFixture.shown(attempt.output)));
             assertTrue(Files.isRegularFile(attempt.output.resolve("Configuration.xml")));
             assertEquals(1, attempt.api.calls);
             assertEquals("No wait precedes the first attempt", List.of("export"), attempt.events);
@@ -240,7 +240,7 @@ public class ExportConfigurationToXmlToolTest
             JsonObject error = JsonParser.parseString(result).getAsJsonObject();
             assertFalse(error.get("success").getAsBoolean());
             String message = error.get("error").getAsString();
-            assertTrue(message, message.contains(attempt.output.resolve("Configuration.xml").toString()));
+            assertTrue(message, message.contains(AllowedRootsFixture.shown(attempt.output.resolve("Configuration.xml"))));
             assertTrue(message, message.contains("EDT Error Log"));
             assertTrue(message, message.contains("preparation"));
             assertTrue(message, message.contains("retry"));
@@ -696,7 +696,7 @@ public class ExportConfigurationToXmlToolTest
                 }
                 return pauseCompletes;
             });
-            return tool.execute(Map.of("projectName", project.getName(), "outputPath", output.toString()));
+            return tool.execute(Map.of("projectName", project.getName(), "outputPath", AllowedRootsFixture.rooted(output)));
         }
 
         @Override
@@ -790,7 +790,7 @@ public class ExportConfigurationToXmlToolTest
         params.put("projectName", "MyConfig"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new ExportConfigurationToXmlTool().execute(params);
         assertTrue("missing outputPath must produce 'outputPath is required'", //$NON-NLS-1$
-            result.contains("outputPath is required; ask the user for an absolute path under Allowed roots")); //$NON-NLS-1$
+            result.contains("outputPath is required. Pass '<root>/<relative path>'")); //$NON-NLS-1$
     }
 
     @Test
@@ -803,7 +803,7 @@ public class ExportConfigurationToXmlToolTest
         {
             Map<String, String> params = new HashMap<>();
             params.put("projectName", "MyConfig"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("outputPath", tempFile.toString()); //$NON-NLS-1$
+            params.put("outputPath", AllowedRootsFixture.rooted(tempFile)); //$NON-NLS-1$
             String result = new ExportConfigurationToXmlTool().execute(params);
             assertTrue("a file outputPath must be rejected as not a directory", //$NON-NLS-1$
                 result.contains("is not a directory")); //$NON-NLS-1$
@@ -827,7 +827,7 @@ public class ExportConfigurationToXmlToolTest
             String badProject = "NoSuchProject_" + System.nanoTime(); //$NON-NLS-1$
             Map<String, String> params = new HashMap<>();
             params.put("projectName", badProject); //$NON-NLS-1$
-            params.put("outputPath", outputPath.toString()); //$NON-NLS-1$
+            params.put("outputPath", AllowedRootsFixture.rooted(outputPath)); //$NON-NLS-1$
             String result = new ExportConfigurationToXmlTool().execute(params);
             assertTrue("an unknown project must be a 'Project not found' error: " + result, //$NON-NLS-1$
                 result.contains("Project not found")); //$NON-NLS-1$

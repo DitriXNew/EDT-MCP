@@ -13,27 +13,27 @@ WHAT THE TOOL DOES (from ExportConfigurationToXmlTool.java):
       tool: export_configuration_to_xml
       status: success
       project: <projectName>
-      outputPath: <normalized ABSOLUTE path>
+      outputPath: <root>/<relative path>  # the root form, never the folder
       [outsideWorkspace: true]   # only when outputPath is outside the EDT workspace
       ---
       # Configuration exported to XML files
       - Project: <projectName>
-      - Output path: <abs>
+      - Output path: <root form>
       [> Note: outputPath is outside the EDT workspace; ...]
 
   Required params (BOTH guarded by JsonUtils.requireArguments("projectName",
   "outputPath"), projectName checked FIRST):
       projectName  -> missing/blank => "projectName is required"
-      outputPath   -> missing/blank => "outputPath is required; ask the user for ..."
+      outputPath   -> missing/blank => "outputPath is required. Pass '<root>/<relative path>' ..."
 
   outputPath handling in execute():
-      - normalized to an absolute path (Paths.get(..).toAbsolutePath().normalize())
+      - '<root>/<relative path>' resolved inside an Allowed root; anything else is refused
       - if it EXISTS but is NOT a directory (a plain file) =>
-            "outputPath exists but is not a directory: <abs>"
+            "outputPath exists but is not a directory: <value>"
       - each attempt writes to fresh sibling staging; whole-directory renames publish
         success, replacing existing contents without mixing attempts
-      - export writes to ANY absolute path; a path outside the workspace is flagged
-        (outsideWorkspace: true) but NOT rejected.
+      - a location outside the workspace is flagged (outsideWorkspace: true) but NOT
+        rejected.
 
   Error/sentinel paths (env-dependent):
       - CLI API plugin com._1c.g5.v8.dt.cli.api absent (Activator returns null) =>
@@ -86,8 +86,23 @@ from harness import (
     EXT_OBJECTS_PROJECT,
     EXT_OBJECTS_REL,
     assert_no_diff_rel,
+    assert_not_contains,
+    allowed_roots,
+    rooted,
     wait_for_project_ready,
 )
+
+
+def _front_matter_output_path(text):
+    """The outputPath front-matter value with '/' separators (YAML may quote and escape a
+    Windows value)."""
+    for line in text.splitlines():
+        if line.startswith("outputPath: "):
+            value = line[len("outputPath: "):].strip()
+            if value.startswith('"') and value.endswith('"'):
+                value = value[1:-1].replace("\\\\", "\\")
+            return value.replace("\\", "/")
+    raise AssertionError("no outputPath front-matter line in:\n" + text[:600])
 
 
 # Stable substring of the API-unavailable sentinel. Delimiter-free (no '.' issues)
@@ -161,7 +176,7 @@ def test_export_to_temp_dir_succeeds_or_clear_api_sentinel():
         # (export to a fresh temp dir is safe + idempotent). Settle-and-retry ONLY on
         # those orchestrator-teardown signatures (see _is_transient_teardown_race); the
         # API-absent sentinel and every real error fall straight through to the asserts.
-        args = {"projectName": PROJECT, "outputPath": out_dir}
+        args = {"projectName": PROJECT, "outputPath": rooted(out_dir)}
         r = export_call(args)
         for _ in range(8):
             if not r.is_error or not _is_transient_teardown_race(r.error_text()):
@@ -197,6 +212,9 @@ def test_export_to_temp_dir_succeeds_or_clear_api_sentinel():
                             "body must carry the export heading")
             assert_contains(r.text, "- Project: " + PROJECT,
                             "body must echo the exported project")
+            # The destination is printed in root form, never as the absolute folder.
+            assert _front_matter_output_path(r.text) == rooted(out_dir), r.text[:600]
+            assert_not_contains(r.text, out_dir, "the answer must not print the absolute folder")
             root_xml = os.path.join(out_dir, "Configuration.xml")
             assert os.path.isfile(root_xml), \
                 "export reported success without Configuration.xml directly under outputPath"
@@ -240,7 +258,7 @@ def test_export_right_after_clean_project_writes_a_root():
     out_dir = tempfile.mkdtemp(prefix="edt_export_e2e_clean_")
     try:
         # No settle between the clean and the export: the immediate call IS the scenario.
-        r = export_call({"projectName": PROJECT, "outputPath": out_dir})
+        r = export_call({"projectName": PROJECT, "outputPath": rooted(out_dir)})
         if r.is_error:
             err = r.error_text()
             if "attempted twice" in err:
@@ -283,7 +301,7 @@ def test_missing_project_name_errors_clearly():
     out_dir = tempfile.mkdtemp(prefix="edt_export_e2e_")
     try:
         r = export_call({
-            "outputPath": out_dir,
+            "outputPath": rooted(out_dir),
         })
         e = assert_error(r, "missing projectName")
         # Names the missing param. The required-arg guard is "<name> is required"
@@ -311,10 +329,12 @@ def test_missing_output_path_errors_clearly():
         "projectName": PROJECT,
     })
     e = assert_error(r, "missing outputPath")
-    # The guard tells the agent to get the folder from the user, without naming any root.
-    assert_error_quality(e, names=["outputPath"],
-                         suggests=["ask the user for an absolute path under Allowed roots"],
+    # The guard names the root form and the root names, never a root's folder.
+    assert_error_quality(e, names=["outputPath"] + [n for n, _ in allowed_roots()],
+                         suggests=["'<root>/<relative path>'"],
                          ctx="missing outputPath names the param and the next step")
+    for _, folder in allowed_roots():
+        assert_not_contains(e, folder, "the refusal must not print a root's folder")
     assert_no_diff("a rejected call must not touch the project on disk")
 
 
@@ -334,7 +354,7 @@ def test_output_path_is_a_file_errors_clearly():
     try:
         r = export_call({
             "projectName": PROJECT,
-            "outputPath": file_path,
+            "outputPath": rooted(file_path),
         })
         e = assert_error(r, "outputPath is an existing file")
         # The message must carry the distinctive 'not a directory' diagnostic. It is
@@ -367,7 +387,7 @@ def test_nonexistent_project_is_named_before_cli_api():
     try:
         r = export_call({
             "projectName": bad,
-            "outputPath": out_dir,
+            "outputPath": rooted(out_dir),
         })
         e = assert_error(r, "non-existent project")
         assert "Export failed" not in e,             f"an unknown project must be refused before the CLI API, got: {e}"
@@ -389,7 +409,7 @@ def test_blank_project_name_rejected_by_required_guard():
     try:
         r = export_call({
             "projectName": "",
-            "outputPath": out_dir,
+            "outputPath": rooted(out_dir),
         })
         e = assert_error(r, "empty-string projectName")
         # AUDIT: an empty value is reported through the same 'projectName is required'
@@ -441,7 +461,7 @@ def test_designer_xml_carries_form_command_action_and_bar_button():
 
     out_dir = tempfile.mkdtemp(prefix="edt_export_e2e_form_")
     try:
-        args = {"projectName": PROJECT, "outputPath": out_dir}
+        args = {"projectName": PROJECT, "outputPath": rooted(out_dir)}
         r = export_call(args)
         for _ in range(8):
             if not r.is_error or not _is_transient_teardown_race(r.error_text()):
@@ -505,7 +525,7 @@ def test_zero_wait_export_job_round_trip_writes_root_and_catalog():
         settled = False
         try:
             initial = call("export_configuration_to_xml", {
-                "projectName": PROJECT, "outputPath": out_dir, "waitSeconds": 0,
+                "projectName": PROJECT, "outputPath": rooted(out_dir), "waitSeconds": 0,
             })
             terminal = follow_pending(initial, "zero-wait export round-trip")
             settled = '"mutationOutcomeUnknown":true' not in terminal.text.replace(" ", "")
@@ -514,7 +534,8 @@ def test_zero_wait_export_job_round_trip_writes_root_and_catalog():
             assert_ok(terminal, "fixture export must complete, not an API-absent sentinel")
             assert_contains(terminal.text, "status: success", "terminal domain success")
             assert_contains(terminal.text, "project: " + PROJECT, "terminal project identity")
-            assert_contains(terminal.text, "outputPath: " + out_dir, "terminal destination")
+            assert _front_matter_output_path(terminal.text) == rooted(out_dir), "terminal destination"
+            assert_not_contains(terminal.text, out_dir, "the job result must not print the absolute folder")
             # No MCP call between terminal result and these structural byte checks.
             for relative, element in [("Configuration.xml", "Configuration"),
                                       ("Catalogs/Catalog.xml", "Catalog")]:
@@ -543,7 +564,7 @@ def test_invalid_wait_seconds_refuses_before_writing():
     for bad in (-1, 46, 0.5, True, "invalid"):
         out_dir = tempfile.mkdtemp(prefix="edt_export_badwait_e2e_")
         try:
-            r = export_call({"projectName": PROJECT, "outputPath": out_dir, "waitSeconds": bad})
+            r = export_call({"projectName": PROJECT, "outputPath": rooted(out_dir), "waitSeconds": bad})
             error = assert_error(r, "invalid export waitSeconds")
             if isinstance(bad, int) and not isinstance(bad, bool):
                 assert_error_quality(error, names=["waitSeconds", str(bad)], suggests=["0", "45"])
@@ -575,7 +596,7 @@ def test_populated_destination_is_completely_replaced():
         # OS file-manager metadata is replaceable despite the hidden-entry rule.
         with open(os.path.join(out_dir, ".DS_Store"), "wb") as fh:
             fh.write(b"finder metadata")
-        r = export_call({"projectName": PROJECT, "outputPath": out_dir})
+        r = export_call({"projectName": PROJECT, "outputPath": rooted(out_dir)})
         assert_ok(r, "replace a populated export destination")
         assert_contains(r.text, "status: success", "terminal export success")
         # Read immediately after completion, before another MCP call can mask an early return.
@@ -624,7 +645,7 @@ def test_foreign_destination_content_refuses_publication_and_stays_intact():
             fh.write(b"ref: refs/heads/main")
         before = _tree_snapshot(out_dir)
         for attempt in range(3):
-            r = export_call({"projectName": PROJECT, "outputPath": out_dir})
+            r = export_call({"projectName": PROJECT, "outputPath": rooted(out_dir)})
             error = assert_error(r, "export over a destination with foreign content")
             if _API_ABSENT_MARKER in error:
                 assert_error_quality(error, names=["IExportConfigurationFilesApi"],
@@ -637,8 +658,11 @@ def test_foreign_destination_content_refuses_publication_and_stays_intact():
         assert_contains(error, ".git", "names the hidden entry")
         assert_contains(error, "README.txt", "names the foreign file")
         assert "mutationOutcomeUnknown" not in r.text, "a refusal with known state must be settled: " + r.text
-        assert_error_quality(error, names=[out_dir], suggests=["empty or new directory"],
+        # The refusal names the destination by its root, never the absolute folder.
+        assert_error_quality(error, names=[rooted(out_dir).replace("/", os.sep)],
+                             suggests=["empty or new directory"],
                              ctx="foreign-content refusal names the path and the fix")
+        assert_not_contains(error, out_dir, "the refusal must not print the absolute folder")
         assert _tree_snapshot(out_dir) == before, "the destination must stay byte-identical"
         assert os.listdir(parent) == ["out"], "refusal must discard staging and leave no retired directory"
         assert_no_diff("a refused export must not modify the source fixture")
@@ -661,7 +685,7 @@ def test_export_named_folders_without_root_refuse_publication_and_stay_intact():
                 fh.write(data)
         before = _tree_snapshot(out_dir)
         for attempt in range(3):
-            r = export_call({"projectName": PROJECT, "outputPath": out_dir})
+            r = export_call({"projectName": PROJECT, "outputPath": rooted(out_dir)})
             error = assert_error(r, "export over export-named folders without Configuration.xml")
             if _API_ABSENT_MARKER in error:
                 assert_error_quality(error, names=["IExportConfigurationFilesApi"],
@@ -672,8 +696,11 @@ def test_export_named_folders_without_root_refuse_publication_and_stay_intact():
             time.sleep(3)
         assert_contains(error, "no regular top-level Configuration.xml", "not-a-previous-export refusal")
         assert "mutationOutcomeUnknown" not in r.text, "a refusal with known state must be settled: " + r.text
-        assert_error_quality(error, names=[out_dir], suggests=["empty or new directory"],
+        # The refusal names the destination by its root, never the absolute folder.
+        assert_error_quality(error, names=[rooted(out_dir).replace("/", os.sep)],
+                             suggests=["empty or new directory"],
                              ctx="not-a-previous-export refusal names the path and the fix")
+        assert_not_contains(error, out_dir, "the refusal must not print the absolute folder")
         assert _tree_snapshot(out_dir) == before, "the destination must stay byte-identical"
         assert os.listdir(parent) == ["out"], "refusal must discard staging and leave no retired directory"
         assert_no_diff("a refused export must not modify the source fixture")
@@ -709,7 +736,7 @@ def test_external_objects_project_exports_every_model_root_without_configuration
     parent = tempfile.mkdtemp(prefix="edt_export_extobj_e2e_")
     out_dir = os.path.join(parent, "out")
     try:
-        r = _export_retrying_teardown_race({"projectName": EXT_OBJECTS_PROJECT, "outputPath": out_dir},
+        r = _export_retrying_teardown_race({"projectName": EXT_OBJECTS_PROJECT, "outputPath": rooted(out_dir)},
                                            "external-objects export")
         if r.is_error and _API_ABSENT_MARKER in r.error_text():
             assert_error_quality(r.error_text(), names=["IExportConfigurationFilesApi"], ctx="API-absent sentinel")
@@ -759,7 +786,7 @@ def test_external_objects_project_without_objects_is_refused_before_handoff():
         assert_ok(call("create_project", {"projectKind": "externalObjects", "name": _EMPTY_EXT_PROJECT}),
                   "seed an empty external-objects project")
         wait_for_project_ready()
-        r = export_call({"projectName": _EMPTY_EXT_PROJECT, "outputPath": out_dir})
+        r = export_call({"projectName": _EMPTY_EXT_PROJECT, "outputPath": rooted(out_dir)})
         error = assert_error(r, "export of an external-objects project without objects")
         assert_contains(error, "holds no external data processors or reports", "empty-project refusal")
         assert_error_quality(error, names=[_EMPTY_EXT_PROJECT], suggests=["create_metadata"],

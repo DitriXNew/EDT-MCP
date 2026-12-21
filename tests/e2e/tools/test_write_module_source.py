@@ -42,6 +42,7 @@ from harness import (
     E2EAssertion, E2ECallTimeout, E2ESkip, PROJECT, REPO_ROOT, TESTS_PROJECT, TESTS_PROJECT_REL,
     module_address,
     module_file,
+    rooted,
 )
 
 # The target module: its file for the disk checks, its address for the calls.
@@ -1389,7 +1390,7 @@ def _dump_extension(ctx):
     Returns the directory, or None when the CLI export API is not installed in this EDT (the tool's
     documented sentinel - asserted here, so any OTHER error fails). The caller removes the directory."""
     out_dir = tempfile.mkdtemp(prefix="edt_e2e_711_")
-    args = {"projectName": TESTS_PROJECT, "outputPath": out_dir}
+    args = {"projectName": TESTS_PROJECT, "outputPath": rooted(out_dir)}
     r = export_call(args)
     for _ in range(8):
         if not r.is_error or not _is_transient_teardown_race(r.error_text()):

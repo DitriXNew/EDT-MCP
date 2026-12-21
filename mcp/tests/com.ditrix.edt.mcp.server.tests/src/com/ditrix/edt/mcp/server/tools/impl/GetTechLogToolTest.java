@@ -53,7 +53,7 @@ public class GetTechLogToolTest
             Files.writeString(path,
                 "{\"ts\":\"2026-11-15T23:43:10\",\"name\":\"CALL\",\"duration\":\"1\",\"Usr\":\"reader@example.com\"}\n");
             var index = TechLogReader.read(path, 1, 10, null, null);
-            String details = tool.execute(Map.of("mode", "details", "path", path.toString(),
+            String details = tool.execute(Map.of("mode", "details", "path", AllowedRootsFixture.rooted(path),
                 "groupId", index.groups.keySet().iterator().next()));
             assertTrue(details, details.contains("reader@example.com"));
             var rules = PiiRuleSet.of(new PiiRule(true, "[\\w.]+@[\\w.]+", PiiRuleScope.VALUE, "[email]", false));
@@ -67,15 +67,15 @@ public class GetTechLogToolTest
     @Test public void defaultSummaryDetailsAndChain() throws Exception
     {
         Path path = TechLogTest.syntheticFixture(techLogInputs);
-        String summary = tool.execute(Map.of("path", path.toString()));
+        String summary = tool.execute(Map.of("path", AllowedRootsFixture.rooted(path)));
         assertTrue(summary, summary.contains("## Problems")); assertTrue(summary.contains("## Coverage"));
         var matcher = java.util.regex.Pattern.compile("\\| ([a-f0-9]{24}) \\| process-crashes").matcher(summary);
         assertTrue(summary, matcher.find()); String id = matcher.group(1);
-        String details = tool.execute(Map.of("mode", "details", "path", path.toString(), "groupId", id));
+        String details = tool.execute(Map.of("mode", "details", "path", AllowedRootsFixture.rooted(path), "groupId", id));
         assertTrue(details, details.contains("Abnormal termination"));
         matcher = java.util.regex.Pattern.compile("\\| ([a-f0-9]{24}) \\|").matcher(details);
         assertTrue(matcher.find()); String occurrence = matcher.group(1);
-        assertTrue(tool.execute(Map.of("mode", "chain", "path", path.toString(), "occurrenceId", occurrence)).contains("INCOMPLETE"));
+        assertTrue(tool.execute(Map.of("mode", "chain", "path", AllowedRootsFixture.rooted(path), "occurrenceId", occurrence)).contains("INCOMPLETE"));
     }
     @Test public void chainOffsetsUseAnchorStartEvenWhenAnchorIsNotOnPage() throws Exception
     {
@@ -89,19 +89,19 @@ public class GetTechLogToolTest
                 + "{\"ts\":\"2026-11-16T02:51:03.016500\",\"name\":\"QERR\",\"duration\":\"1000\"," + common + "}\n");
             var index = TechLogReader.read(path, 1, 10, null, null);
             String anchor = index.events.get(1).id();
-            String result = tool.execute(Map.of("mode", "chain", "path", path.toString(), "occurrenceId", anchor));
+            String result = tool.execute(Map.of("mode", "chain", "path", AllowedRootsFixture.rooted(path), "occurrenceId", anchor));
             assertTrue(result, result.contains("Offset from anchor start ms"));
             assertTrue(result, result.contains("-12.400 ms") && result.contains("+0.000 ms") && result.contains("+3.100 ms"));
-            String page = tool.execute(Map.of("mode", "chain", "path", path.toString(), "occurrenceId", anchor, "limit", "1", "offset", "2"));
+            String page = tool.execute(Map.of("mode", "chain", "path", AllowedRootsFixture.rooted(path), "occurrenceId", anchor, "limit", "1", "offset", "2"));
             assertTrue(page, page.contains("+3.100 ms"));
-            assertFalse(tool.execute(Map.of("mode", "events", "path", path.toString())).contains("Offset from anchor"));
+            assertFalse(tool.execute(Map.of("mode", "events", "path", AllowedRootsFixture.rooted(path))).contains("Offset from anchor"));
         }
         finally { Files.deleteIfExists(path); }
     }
     @Test public void eventsFiltersAndPaging() throws Exception
     {
         String path = TechLogTest.syntheticFixture(techLogInputs).toString();
-        String result = tool.execute(Map.of("mode", "events", "path", path, "event", "EXCP", "session", "7",
+        String result = tool.execute(Map.of("mode", "events", "path", AllowedRootsFixture.rooted(java.nio.file.Path.of(path)), "event", "EXCP", "session", "7",
             "property", "descr", "contains", "FAILURE", "limit", "1", "offset", "1", "minDurationMs", "0"));
         assertTrue(result, result.contains("showing 2-2 of 2")); assertTrue(result.contains("Failure id=456"));
         assertFalse(result.contains("Failure id=123"));

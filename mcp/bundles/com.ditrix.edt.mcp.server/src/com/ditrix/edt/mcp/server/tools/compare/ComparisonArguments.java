@@ -10,14 +10,11 @@ import static com.ditrix.edt.mcp.server.tools.compare.CompareConfigurationsTool.
 import static com.ditrix.edt.mcp.server.tools.compare.CompareConfigurationsTool.KEY_SCOPE;
 
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Map;
 
-import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.utils.compare.ComparisonFailures;
 import com.ditrix.edt.mcp.server.utils.compare.MergeRulesCodec;
 import com.ditrix.edt.mcp.server.utils.compare.MergeRulesPaths;
 import com.google.gson.JsonArray;
@@ -249,44 +246,38 @@ final class ComparisonArguments
      * @param mergeRulesFile the caller's path, or {@code null}
      * @return an error result, or {@code null} when the path is usable
      */
+    /**
+     * The folder location of a merge-rules value {@link #validateMergeRulesFile} accepted.
+     *
+     * @param mergeRulesFile the caller's {@code <root>/<path>}, or {@code null}
+     * @return the absolute file, or {@code null}
+     */
+    static String mergeRulesLocation(String mergeRulesFile)
+    {
+        return mergeRulesFile == null ? null
+            : AllowedRoots.resolve(mergeRulesFile, KEY_MERGE_RULES_FILE).path().toString();
+    }
+
     static String validateMergeRulesFile(String mergeRulesFile)
     {
         if (mergeRulesFile == null)
         {
             return null;
         }
+        // Before readability: nothing is probed for a value outside the Allowed roots.
         Path path;
         try
         {
-            path = Paths.get(mergeRulesFile);
+            path = AllowedRoots.resolve(mergeRulesFile, KEY_MERGE_RULES_FILE).path();
         }
-        catch (InvalidPathException e)
+        catch (IllegalArgumentException refused)
         {
-            return ToolResult.error("mergeRulesFile is not a valid path: '" + mergeRulesFile //$NON-NLS-1$
-                + "'. Pass an absolute path to a merge-rules file, or omit the parameter.") //$NON-NLS-1$
-                .toJson();
-        }
-        // BEFORE readability, and that order is the whole point: a relative path IS readable
-        // whenever it happens to name a file under the working directory of the EDT process, so
-        // asking the filesystem first accepts it and hands the platform a spelling that resolves
-        // somewhere nobody named. An MCP client resolves the same text against ITS OWN directory,
-        // so the comparison would silently apply a different file's rules and the report would
-        // name the caller's spelling as the one that was used.
-        ToolResult relative = ComparisonFailures.relativePath(KEY_MERGE_RULES_FILE, mergeRulesFile,
-            path);
-        if (relative != null)
-        {
-            return relative.toJson();
-        }
-        String pathProblem = WorkspacePaths.allowedRootProblem(path, KEY_MERGE_RULES_FILE);
-        if (pathProblem != null)
-        {
-            return ToolResult.error(pathProblem).toJson();
+            return ToolResult.error(refused.getMessage()).toJson();
         }
         if (!Files.isReadable(path))
         {
             return ToolResult.error("mergeRulesFile does not exist or cannot be read: '" //$NON-NLS-1$
-                + mergeRulesFile + "'. Pass an absolute path to a merge-rules file, or omit " //$NON-NLS-1$
+                + mergeRulesFile + "'. Pass the '<root>/<path>' of a merge-rules file, or omit " //$NON-NLS-1$
                 + "the parameter to compare without pre-set rules.").toJson(); //$NON-NLS-1$
         }
         // AFTER readability, because a path that is not there has to be reported as not there:

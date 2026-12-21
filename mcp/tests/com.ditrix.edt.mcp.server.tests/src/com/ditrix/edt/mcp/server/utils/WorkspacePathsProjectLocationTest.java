@@ -41,15 +41,21 @@ public class WorkspacePathsProjectLocationTest
     public TemporaryFolder temp = new TemporaryFolder();
 
     @Test
-    public void testLocationMustBeAbsoluteAndValid() throws Exception
+    public void testLocationMustBeRootRelativeAndValid() throws Exception
     {
         assertTrue(assertThrows(IllegalArgumentException.class, () -> ProjectLocation.parse("relative"))
             .getMessage().contains("'relative'"));
-        String invalid = temp.getRoot().toPath().resolve("example").toString() + (char)0;
-        assertTrue(assertThrows(IllegalArgumentException.class, () -> ProjectLocation.parse(invalid))
-            .getMessage().contains(invalid));
         Path root = temp.getRoot().toPath();
-        assertEquals(root.resolve("Target"), ProjectLocation.parse(root.resolve("old/../Target").toString()));
+        String absolute = root.resolve("Target").toString();
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> ProjectLocation.parse(absolute))
+            .getMessage().contains("must be '<root>/<relative path>', not an absolute path"));
+        String invalid = AllowedRootsFixture.rooted(root.resolve("example")) + (char)0;
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> ProjectLocation.parse(invalid))
+            .getMessage().contains("control characters"));
+        String climbing = AllowedRootsFixture.rooted(root) + "/old/../Target";
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> ProjectLocation.parse(climbing))
+            .getMessage().contains("'..'"));
+        assertEquals(root.resolve("Target"), ProjectLocation.parse(AllowedRootsFixture.rooted(root.resolve("Target"))));
     }
 
     @Test
@@ -66,7 +72,7 @@ public class WorkspacePathsProjectLocationTest
         Path root = temp.getRoot().toPath();
         Path file = temp.newFile("keep.txt").toPath();
         assertTrue(ProjectLocation.validate("Probe", root).contains("non-empty directory"));
-        assertTrue(ProjectLocation.validate("Probe", file).contains(file.toString()));
+        assertTrue(ProjectLocation.validate("Probe", file).contains(AllowedRootsFixture.rooted(file)));
         assertTrue(ProjectLocation.validate("Probe", file).contains("directory"));
         assertTrue(Files.isRegularFile(file));
     }
@@ -147,7 +153,7 @@ public class WorkspacePathsProjectLocationTest
     {
         Path nested = WorkspacePaths.defaultProjectFolder("OtherProbe").resolve("nested");
         String problem = ProjectLocation.validate("Probe", nested);
-        assertTrue(problem, problem.contains("nested in the workspace") && problem.contains(nested.toString()));
+        assertTrue(problem, problem.contains("nested in the workspace") && problem.contains(AllowedRootsFixture.rooted(nested)));
     }
 
     @Test
@@ -165,8 +171,8 @@ public class WorkspacePathsProjectLocationTest
             Path nested = folder.resolve("nested");
             String problem = ProjectLocation.validate("Probe", nested);
             assertTrue(problem, problem.contains("overlaps the folder of project 'ExternalLocationOwner'")
-                && problem.contains(nested.toString()));
-            LocationLeakAssert.assertNoLocation(problem.replace(nested.toString(), ""), folder.toString());
+                && problem.contains(AllowedRootsFixture.rooted(nested)));
+            LocationLeakAssert.assertNoLocation(problem, folder.toString());
         }
         finally
         {
@@ -212,52 +218,7 @@ public class WorkspacePathsProjectLocationTest
     }
 
     @Test
-    public void defaultsAllowWorkspaceAndSiblingsButNeverEscapeTheirParent() throws Exception
-    {
-        Path parent = temp.newFolder("parent").toPath();
-        Path workspace = Files.createDirectory(parent.resolve("workspace"));
-        assertTrue(WorkspacePaths.isAllowed(workspace.resolve("Project"), workspace, ""));
-        assertTrue(WorkspacePaths.isAllowed(parent.resolve("db/new"), workspace, ""));
-        assertFalse(WorkspacePaths.isAllowed(parent.resolveSibling("elsewhere"), workspace, ""));
-        assertFalse(WorkspacePaths.isAllowed(parent.resolve("db/../../escape"), workspace, ""));
-        assertFalse(WorkspacePaths.isAllowed(parent, null, ""));
-        assertFalse(WorkspacePaths.isAllowed(Path.of("relative"), workspace, ""));
-    }
-
-    @Test
-    public void explicitRootsReplaceDefaultsAndInvalidEntriesNeverBroadenAccess() throws Exception
-    {
-        Path workspace = temp.newFolder("workspace").toPath();
-        Path first = temp.newFolder("first").toPath();
-        Path second = temp.newFolder("second").toPath();
-        String configured = first + "; " + second;
-        assertTrue(WorkspacePaths.isAllowed(first.resolve("new"), workspace, configured));
-        assertTrue(WorkspacePaths.isAllowed(second, null, configured));
-        assertFalse(WorkspacePaths.isAllowed(workspace, workspace, configured));
-        assertFalse(WorkspacePaths.isAllowed(first.resolveSibling("firstOther"), workspace, configured));
-        assertFalse(WorkspacePaths.isAllowed(first, workspace, first + ";relative"));
-    }
-
-    @Test
-    public void linkToUnlistedDirectoryCannotAuthorizeAnExistingOrNewPath() throws Exception
-    {
-        Path root = temp.newFolder("allowed").toPath();
-        Path outside = temp.newFolder("outside").toPath();
-        Path link = root.resolve("link");
-        try
-        {
-            Files.createSymbolicLink(link, outside);
-        }
-        catch (UnsupportedOperationException | java.nio.file.FileSystemException unavailable)
-        {
-            org.junit.Assume.assumeNoException(unavailable);
-        }
-        assertFalse(WorkspacePaths.isAllowed(link, null, root.toString()));
-        assertFalse(WorkspacePaths.isAllowed(link.resolve("new"), null, root.toString()));
-    }
-
-    @Test
-    public void existingAndMissingFilesOutsideExplicitRootsHaveIdenticalRefusals() throws Exception
+    public void everyLocationToolRefusesAbsoluteEscapingAndUnknownLocationsByRootName() throws Exception
     {
         var node = org.eclipse.core.runtime.preferences.InstanceScope.INSTANCE.getNode(
             com.ditrix.edt.mcp.server.Activator.PLUGIN_ID);
@@ -266,22 +227,17 @@ public class WorkspacePathsProjectLocationTest
         try
         {
             Path allowed = temp.newFolder("allowedRootProbe").toPath();
-            node.put(key, allowed.toString());
-            assertNull(WorkspacePaths.allowedRootProblem(allowed.resolve("new"), "location"));
-            Path blocked = temp.newFolder("blockedPathProbe").toPath();
-            String refusal = WorkspacePaths.allowedRootProblem(blocked, "location");
-            assertEquals("location is outside Allowed roots or cannot be verified. "
-                + "Ask the user for an absolute path under Allowed roots (by default the EDT workspace folder "
-                + "and its parent), or ask the user to add that folder to Allowed roots in EDT Preferences > "
-                + "MCP Server.", refusal);
-            String relative = WorkspacePaths.allowedRootProblem(Path.of("relativeOut"), "outputPath");
-            assertTrue(relative, relative.startsWith(
-                "outputPath must be an absolute path; a relative path is not accepted. Ask the user for "));
-            assertFalse(relative, relative.contains("relativeOut"));
-            assertEquals(refusal, WorkspacePaths.allowedRootProblem(blocked.resolve("new"), "location"));
-            assertEquals(refusal, assertThrows(IllegalArgumentException.class,
-                () -> ProjectLocation.parse(blocked.toString())).getMessage());
-            assertToolRefusals(blocked.resolve("new"));
+            node.put(key, "probe=" + allowed);
+            assertEquals(allowed.resolve("new"), ProjectLocation.parse("probe/new"));
+            String absolute = assertThrows(IllegalArgumentException.class,
+                () -> ProjectLocation.parse(allowed.resolve("new").toString())).getMessage();
+            assertTrue(absolute, absolute.contains("must be '<root>/<relative path>'")
+                && absolute.contains("Allowed roots: probe."));
+            for (String value : new String[] { allowed.resolve("new").toString(), "probe/../escape", "other/new" })
+            {
+                assertToolRefusals(value);
+            }
+            assertFalse(Files.exists(allowed.resolve("new")));
         }
         finally
         {
@@ -296,9 +252,8 @@ public class WorkspacePathsProjectLocationTest
         }
     }
 
-    private static void assertToolRefusals(Path missing)
+    private static void assertToolRefusals(String path)
     {
-        String path = missing.toString();
         String project = "NoSuchPathProbe";
         for (String result : new String[] {
             new ImportExistingProjectTool().execute(Map.of("path", path)),
@@ -314,11 +269,11 @@ public class WorkspacePathsProjectLocationTest
             new ManageTechLogTool().execute(Map.of("mode", "preview", "location", path))})
         {
             assertTrue(result, result.contains("\"success\":false"));
-            assertTrue(result, result.contains("ask the user to add that folder to Allowed roots"));
-            // The refusal never names a configured root (a tool may echo the caller's own path).
-            assertFalse(result, result.contains("allowedRootProbe"));
+            assertTrue(result, result.contains("one of the Allowed roots: probe."));
+            // The refusal names the root, never its folder beyond the caller's own value.
+            assertFalse(result, result.replace(path, "").replace(path.replace("\\", "\\\\"), "")
+                .contains("allowedRootProbe"));
             assertFalse(result, result.contains("mcpAllowedRoots"));
         }
-        assertFalse(Files.exists(missing));
     }
 }

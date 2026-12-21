@@ -10,7 +10,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import java.nio.file.Path;
 import java.util.Map;
 
 import org.junit.Test;
@@ -26,7 +25,7 @@ public class GetEventLogIntegralNumberTest
     @org.junit.ClassRule
     public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
 
-    private static final String MISSING_LOG = Path.of(System.getProperty("java.io.tmpdir"), "no_such_1cv8log_796_unit").toString();
+    private static final String MISSING_LOG = AllowedRootsFixture.TEMP + "/no_such_1cv8log_796_unit";
 
     @Test
     public void decimalSessionPassesTheIntegerGuard()
@@ -69,7 +68,7 @@ public class GetEventLogIntegralNumberTest
     {
         String message = error(raw);
         assertFalse(message, message.contains("Invalid session"));
-        assertTrue("the directory guard must answer instead: " + message, message.contains(Path.of(MISSING_LOG).toString()));
+        assertTrue("the directory guard must answer instead: " + message, message.contains("no_such_1cv8log_796_unit"));
     }
 
     private static String error(String raw)

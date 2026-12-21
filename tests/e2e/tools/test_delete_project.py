@@ -49,6 +49,7 @@ from harness import (
     wait_for_named_projects_ready,
     REPO_ROOT,
     EXT_OBJECTS_REL,
+    rooted,
 )
 
 # A new project name unlikely to collide with anything in the workspace.
@@ -126,7 +127,7 @@ def _external_disposable_project():
         (folder / "untracked.txt").write_bytes(b"untracked user content must survive refusal\n")
         before = {str(path.relative_to(folder)): hashlib.sha256(path.read_bytes()).hexdigest()
                   for path in folder.rglob("*") if path.is_file()}
-        imported = call("import_existing_project", {"path": str(folder)})
+        imported = call("import_existing_project", {"path": rooted(folder)})
         assert_ok(imported, "import disposable external project in place")
         assert_contains(imported.text, "outsideWorkspace: true", "test folder must really be external")
         wait_for_named_projects_ready([name], ctx="disposable external deletion precondition")
@@ -210,13 +211,13 @@ def test_export_import_roundtrip_then_delete_project():
         shutil.rmtree(EXPORT_DIR, ignore_errors=True)
     try:
         # 1) Export the fixture configuration to a temp XML directory.
-        ex = export_call({"projectName": PROJECT, "outputPath": EXPORT_DIR})
+        ex = export_call({"projectName": PROJECT, "outputPath": rooted(EXPORT_DIR)})
         assert_ok(ex, "export the fixture configuration to XML")
         assert os.path.isdir(EXPORT_DIR) and os.listdir(EXPORT_DIR), \
             "export must produce XML files in the output directory"
 
         # 2) Import those XML files into a NEW project (the real import happy path).
-        im = import_xml_call({"importPath": EXPORT_DIR, "projectName": NEW_PROJECT})
+        im = import_xml_call({"importPath": rooted(EXPORT_DIR), "projectName": NEW_PROJECT})
         assert_ok(im, "import the dumped XML into a new project")
 
         # 3) Verify the new project deployed: it appears in list_projects (wait for indexing).

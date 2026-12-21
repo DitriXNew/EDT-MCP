@@ -9,7 +9,7 @@ Compare a project's working tree against two git revisions (three-way) and repor
 | otherRevision | — | string | Git revision compared against, e.g. a branch, tag or commit id. Required unless releaseComparisonId is given. |
 | ancestorRevision | — | string | Git revision used as the common ancestor of the other two sides. Required unless releaseComparisonId is given. |
 | scope | — | array | Qualified names to compare, e.g. Catalog.Products. Omit for everything. |
-| mergeRulesFile | — | string | Path to a merge-rules file to apply to the comparison before it starts. |
+| mergeRulesFile | — | string | Merge-rules file to apply to the comparison before it starts. As '<root>/<path>'; root names: get_server_status. |
 | waitSeconds | — | integer | Seconds this start call may wait before returning its job snapshot; defaults to 5, accepts 0 to 25. |
 | limit | — | integer | Largest number of top objects listed in the report; counts stay whole. |
 | changedOnly | — | boolean | List only top objects that differ. Defaults to true. |

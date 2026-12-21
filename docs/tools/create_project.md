@@ -8,7 +8,7 @@ Start a new EDT configuration, extension, or external-objects project. Parameter
 | projectKind | yes | string (one of: configuration, extension, externalObjects) | Kind of project to create (required): 'configuration' = standalone 1C configuration; 'extension' = configuration extension bound to a base project; 'externalObjects' = external data processors/reports project. |
 | name | yes | string | Name of the new Configuration object (required). For configuration/extension: the programmatic Configuration name. For externalObjects: used as the default project name (no Configuration object exists). Must be a valid 1C identifier: starts with a letter or underscore, then letters, digits and underscores only (Cyrillic allowed). Also used as the default EDT project name if projectName is not supplied. |
 | projectName | — | string | The EDT project to create (default: name; extension: <baseProjectName>.<name>). name is the Configuration's own Name inside it. |
-| location | — | string | Absolute project folder. Default: <workspace>/<projectName>. |
+| location | — | string | Project folder. Default: <projectName> in the workspace folder. As '<root>/<path>'; root names: get_server_status. |
 | version | — | string | Platform version, e.g. '8.3.27'; default: the base runtime when bound, else the latest; must match the base. REJECTED for an extension (inherited from the base). |
 | externalObject | — | string | externalObjects only (REJECTED otherwise): the root to seed, 'ExternalDataProcessor.<Name>' or 'ExternalReport.<Name>' (type token English or Russian); omit for an empty project. |
 | normalizeYo | — | boolean | Default true: stores 'ё' / 'Ё' as 'е' / 'Е' in the seeded externalObject root Name (never in the type token); false keeps 'ё'. |
@@ -57,7 +57,7 @@ The `name` must not already exist as a workspace project (the tool rejects dupli
 - **projectName** (optional): the EDT workspace project name. Defaults to:
   - extension: `<baseProjectName>.<name>`
   - configuration/externalObjects: `<name>`
-- **location** (optional): absolute project folder. Use a new or empty directory with no workspace overlap. The folder name can differ from `projectName`.
+- **location** (optional): project folder as `<root>/<path>`. Use a new or empty directory with no workspace overlap. The folder name can differ from `projectName`.
 - **standardChecks** (optional, default `true`): enable 1C:Standards BSL checks. Only
   applied when `com.e1c.v8codestyle` is installed; otherwise ignored.
 - **commonChecks** (optional, default `true`): enable common project-level BSL checks.

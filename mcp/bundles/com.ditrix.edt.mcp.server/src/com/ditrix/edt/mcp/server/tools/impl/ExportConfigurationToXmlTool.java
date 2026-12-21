@@ -6,13 +6,12 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.tools.exportxml.XmlExport;
 import com.ditrix.edt.mcp.server.tools.exportxml.ExportSupport;
 
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -104,8 +103,8 @@ public class ExportConfigurationToXmlTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME, "EDT project name to export (required)", true) //$NON-NLS-1$
-            .stringProperty(KEY_OUTPUT_PATH, "XML directory: new, empty or a previous XML export; " //$NON-NLS-1$
-                + "success replaces its entire contents (required)", true) //$NON-NLS-1$
+            .stringProperty(KEY_OUTPUT_PATH, AllowedRoots.describe("XML directory (required): new, empty or a " //$NON-NLS-1$
+                + "previous XML export; success replaces its entire contents"), true) //$NON-NLS-1$
             .integerProperty(WAIT_SECONDS,
                 "Per-call wait, default 20, integer 0..45; expiry does not cancel export", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
@@ -130,7 +129,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         String err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
         if (err == null)
         {
-            err = JsonUtils.requireArgument(params, KEY_OUTPUT_PATH, WorkspacePaths.REQUIRED_PATH_HINT);
+            err = JsonUtils.requireArgument(params, KEY_OUTPUT_PATH, ". " + AllowedRoots.advice()); //$NON-NLS-1$
         }
         if (err != null)
         {
@@ -140,12 +139,16 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         String outputPathStr = JsonUtils.extractStringArgument(params, KEY_OUTPUT_PATH);
         try
         {
-            Path outputPath = Paths.get(outputPathStr).toAbsolutePath().normalize();
-            String pathProblem = WorkspacePaths.allowedRootProblem(outputPath, KEY_OUTPUT_PATH);
-            if (pathProblem != null)
+            AllowedRoots.Location location;
+            try
             {
-                return ToolResult.error(pathProblem).toJson();
+                location = AllowedRoots.resolve(outputPathStr, KEY_OUTPUT_PATH);
             }
+            catch (IllegalArgumentException refused)
+            {
+                return ToolResult.error(refused.getMessage()).toJson();
+            }
+            Path outputPath = location.path();
             long configured = Long.getLong("edt.mcp.export.timeoutMs", DEFAULT_TIMEOUT_MS); //$NON-NLS-1$
             long budget = configured > 0 ? configured : DEFAULT_TIMEOUT_MS;
             BackgroundJobAdmission owner = submissions == null
@@ -155,12 +158,12 @@ public class ExportConfigurationToXmlTool implements IMcpTool
             if (!submission.admitted())
             {
                 return ToolResult.error("Project '" + projectName + "' or outputPath '" //$NON-NLS-1$ //$NON-NLS-2$
-                    + outputPath + "' is owned by an active project job. Poll get_job_status with this jobId; " //$NON-NLS-1$
+                    + location.display() + "' is owned by an active project job. Poll get_job_status with this jobId; " //$NON-NLS-1$
                     + "no second export was started.") //$NON-NLS-1$
                     .put(JOB_ID, submission.job().getId()).toJson();
             }
             JobSnapshot latest = owner.await(submission.job().getId(), waitSeconds);
-            return render(latest);
+            return AllowedRoots.scrub(render(latest));
         }
         catch (RejectedExecutionException e)
         {
@@ -168,15 +171,10 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 NAME, PlatformFailures.describe(e)) + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$
                 + " Poll existing jobs with get_job_status and retry.").toJson(); //$NON-NLS-1$
         }
-        catch (java.nio.file.InvalidPathException e)
-        {
-            return ToolResult.error("Invalid outputPath '" + outputPathStr //$NON-NLS-1$
-                + "'. Pass a valid filesystem directory path.").toJson(); //$NON-NLS-1$
-        }
         catch (UncheckedIOException e)
         {
-            return ToolResult.error("Cannot resolve outputPath '" + outputPathStr //$NON-NLS-1$
-                + "'. Check its existing parent directories and permissions: " + PlatformFailures.describe(e)) //$NON-NLS-1$
+            return ToolResult.error(AllowedRoots.scrub("Cannot resolve outputPath '" + outputPathStr //$NON-NLS-1$
+                + "'. Check its existing parent directories and permissions: " + PlatformFailures.describe(e))) //$NON-NLS-1$
                 .toJson();
         }
     }

@@ -69,6 +69,9 @@ import com.google.gson.JsonParser;
  */
 public class TemplateContentSupportTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private static final Class<?>[] INIT = {BasicTemplate.class, TemplateType.class,
         IBmTransaction.class, IDtProject.class, ITopObjectFqnGenerator.class, IFile.class};
 
@@ -704,7 +707,7 @@ public class TemplateContentSupportTest
                 BasicTemplate template = template(TemplateType.SPREADSHEET_DOCUMENT);
                 assertNull(context.initialize(template, type, mock(IBmTransaction.class)));
                 context.commit();
-                assertEquals(path.toString(), context.templateFilePath());
+                assertTrue(context.binaryNote(), context.binaryNote().contains("It has no content file"));
                 assertSame(type, template.getTemplateType());
                 assertNull(template.getTemplate());
                 assertNull(file.bytes.get());
@@ -1796,6 +1799,23 @@ public class TemplateContentSupportTest
                 bytes.set(pendingSave);
                 pendingSave = null;
             }
+        }
+    }
+
+    /** A templateFile that cannot be read after resolution is named by its root address, never its folder. */
+    @Test public void testACopyFailureNamesTheFileByItsRootAddress() throws Exception
+    {
+        java.nio.file.Path source = Files.createTempFile("template-source", ".bin");
+        Files.delete(source);
+        java.io.IOException failure = assertThrows(java.io.IOException.class, () -> Files.newInputStream(source));
+        org.eclipse.core.runtime.CoreException wrapped = new org.eclipse.core.runtime.CoreException(
+            new org.eclipse.core.runtime.Status(org.eclipse.core.runtime.IStatus.ERROR, "test", failure.getMessage(), failure));
+        for (Throwable error : new Throwable[] {failure, wrapped})
+        {
+            String message = TemplateContentSupport.Context.copyFailure(source, error);
+            assertTrue(message, message.contains("'" + AllowedRootsFixture.rooted(source) + "'"));
+            assertFalse(message, message.contains(source.getParent().toString()));
+            assertTrue(message, message.contains("NoSuchFileException"));
         }
     }
 }
