@@ -194,6 +194,7 @@ public class QueryValidationService
             // Bind the own index separately from the parent-scope union, before parsing.
             ql.setDtProject(v8Project.getDtProject());
             ql.setParentScopeAware(true);
+            QueryFieldAccess.bind(ql, project);
             ql.addOptions(QlDcsResource.DCS_VALIDATION_MODE_OPTION, dcsMode);
             ql.setPreComputeAnnounceAlias(dcsMode);
             String scope = validationScope(ql, v8Project);
