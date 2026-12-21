@@ -231,7 +231,7 @@ public class MetadataReferenceService
     static ReferenceScanResult strictResult(ReferenceCollector collector)
     {
         return new ReferenceScanResult(collector.getAllReferences(),
-            collector.isBslScanComplete() && !collector.isTruncated());
+            collector.isBslScanComplete() && !collector.isTruncated(), collector.skippedChecks);
     }
 
     /** The target, its collector and the base project of an adopted copy, all read in one model read. */
@@ -553,7 +553,7 @@ public class MetadataReferenceService
      */
     static String skippedChecksScanNote(String objectFqn, SkippedChecks skipped)
     {
-        if (!skipped.everywhere() && skipped.projects().isEmpty())
+        if (!skipped.any())
         {
             return null;
         }
@@ -561,11 +561,10 @@ public class MetadataReferenceService
             + "Use search_in_code for a literal search of the object name"; //$NON-NLS-1$
         if (skipped.everywhere())
         {
-            return "**Scan incomplete:** EDT runs with " + SkippedChecks.JVM_FLAG_CAUSE + ". " //$NON-NLS-1$ //$NON-NLS-2$
+            return "**Scan incomplete:** " + skipped.cause() + ". " //$NON-NLS-1$ //$NON-NLS-2$
                 + INDEXED_AFTER_CHECKS + ", so BSL references to " + objectFqn + literalSearch + '.'; //$NON-NLS-1$
         }
-        return "**Scan incomplete:** the setting '" + SkippedChecks.PROJECT_SETTING + "' is on in project(s) " //$NON-NLS-1$ //$NON-NLS-2$
-            + String.join(", ", skipped.projects()) //$NON-NLS-1$
+        return "**Scan incomplete:** " + skipped.cause() //$NON-NLS-1$
             + ", so EDT does not check modules changed outside its module editor there. " + INDEXED_AFTER_CHECKS //$NON-NLS-1$
             + ", so BSL references to " + objectFqn + " in these projects" + literalSearch //$NON-NLS-1$ //$NON-NLS-2$
             + ", or ask the user to turn the setting off in " + SkippedChecks.PROJECT_SETTING_PAGE //$NON-NLS-1$
@@ -869,11 +868,14 @@ public class MetadataReferenceService
     {
         public final List<ReferenceInfo> refs;
         public final boolean complete;
+        /** Where EDT skips the checks that fill the BSL index: a completed scan may still lack references there. */
+        public final SkippedChecks skippedChecks;
 
-        ReferenceScanResult(List<ReferenceInfo> refs, boolean complete)
+        ReferenceScanResult(List<ReferenceInfo> refs, boolean complete, SkippedChecks skippedChecks)
         {
             this.refs = refs;
             this.complete = complete;
+            this.skippedChecks = skippedChecks;
         }
     }
 
@@ -1459,6 +1461,12 @@ public class MetadataReferenceService
             collectBslReferences(target, searchLookup, searchScopeLookup, SkippedChecks::in);
         }
 
+        /** The projects a search over the whole index reads. Package-visible seam. */
+        Collection<IProject> indexedProjects()
+        {
+            return SkippedChecks.startedProjects();
+        }
+
         /** Package-visible seam: {@code skippedChecksLookup} names where in the scope EDT skips its checks. */
         void collectBslReferences(IBmObject target,
             Supplier<BslReferenceSearch> searchLookup,
@@ -1482,8 +1490,9 @@ public class MetadataReferenceService
                 SearchDependenciesResult searchDependencies = searchScopeLookup.apply(bslScope);
                 captureScanGap(searchDependencies);
                 // Report-only: the strict result keeps its meaning (a finder that ran over the index).
-                skippedChecks = skippedChecksLookup.apply(searchDependencies.isDetermined() || bslScope == null
-                    ? searchDependencies.getProjects() : List.of(bslScope));
+                // Without a determined scope the search runs over the whole index, so every project counts.
+                skippedChecks = skippedChecksLookup.apply(searchDependencies.isDetermined()
+                    ? searchDependencies.getProjects() : indexedProjects());
 
                 BslReferenceTargets.Resolution baseTargets = BslReferenceTargets.resolve(target);
                 List<URI> targetURIs = new ArrayList<>(baseTargets.targetURIs());

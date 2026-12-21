@@ -42,6 +42,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.ConfigurationRoot;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemModules;
+import com.ditrix.edt.mcp.server.tools.problems.ProblemWarnings;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
@@ -49,6 +50,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 
 /**
  * Tool to get problem summary (counts by project and severity), optionally narrowed by severity,
@@ -260,6 +262,7 @@ public class GetProblemSummaryTool implements IMcpTool
                 MarkerRows.appendOtherSeveritiesNote(md, severityFilter, severityCounts(unfiltered, severityFilter));
             }
             modules.appendWithoutFileNote(md);
+            ProblemWarnings.appendSkippedChecks(md, SkippedChecks.of(projectName));
             return md.toString();
         }
         catch (Exception e)
@@ -669,6 +672,7 @@ public class GetProblemSummaryTool implements IMcpTool
 
             // Projects section
             appendByProjectSection(md, projectSummaries);
+            ProblemWarnings.appendSkippedChecks(md, SkippedChecks.of(projectName));
         }
         catch (Exception e)
         {

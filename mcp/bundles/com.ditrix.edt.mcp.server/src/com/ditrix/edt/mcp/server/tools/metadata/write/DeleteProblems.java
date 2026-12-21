@@ -14,6 +14,7 @@ import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoringProblem;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BmObjectAddress;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 
 /** Classifies deletion blockers and reports references separately from platform prohibitions. */
@@ -51,10 +52,17 @@ public final class DeleteProblems
     static ToolResult putRefactoringProblems(ToolResult result, RefactoringProblems problems)
     {
         putPlatformProhibitions(putBlockingReferences(result, problems.references), problems.prohibitions);
-        return problems.bslScanIncomplete ? result.put(KEY_BSL_SCAN_COMPLETE, false) : result;
+        return putBslScanState(result, problems);
     }
 
-    /** Set to false when the incoming-BSL-reference scan did not complete. */
+    /** Emits {@link #KEY_BSL_SCAN_COMPLETE} when a caller in BSL code may be missing. */
+    static ToolResult putBslScanState(ToolResult result, RefactoringProblems problems)
+    {
+        return problems.bslScanIncomplete || problems.skippedChecks.any() ? result.put(KEY_BSL_SCAN_COMPLETE, false)
+            : result;
+    }
+
+    /** Set to false when the incoming-BSL-reference scan did not complete or EDT skips the checks that feed it. */
     public static final String KEY_BSL_SCAN_COMPLETE = "bslReferenceScanComplete"; //$NON-NLS-1$
 
     /** The two semantically different categories returned by EDT's refactoring status. */
@@ -66,6 +74,8 @@ public final class DeleteProblems
         public int supportLocks;
         /** The incoming-BSL-reference scan did not complete: a caller in code may be missing. */
         public boolean bslScanIncomplete;
+        /** Where EDT skips the checks that index BSL references. */
+        public SkippedChecks skippedChecks = SkippedChecks.NONE;
 
         public boolean blocksDelete()
         {

@@ -746,8 +746,8 @@ public final class MetadataClonePlan
         content.append(relations).append('\n');
         appendRoles(content, config);
         appendTransfers(content, config, relations, transfer);
-        boolean complete = scanReferences
-            && scanIncoming(project, origin.model(), source, fqn, graph, rootFile, relations);
+        ReferenceScanResult scan = scanReferences
+            ? scanIncoming(project, origin.model(), source, fqn, graph, rootFile, relations) : null;
         if (!files.equals(ownedFileHashes(graph, fs, rootFile)))
         {
             throw new IllegalArgumentException("Source files changed while previewing '" + fqn
@@ -755,7 +755,9 @@ public final class MetadataClonePlan
         }
         JsonArray incoming = groupedRelations(relations);
         List<String> warnings = cloneWarnings(project, targetConfig, source, newName, extensionProject, destination);
-        return new MetadataClonePlan(fqn, content.toString(), incoming, complete, new Footprint(files, topFqns,
+        // Outside the fingerprint: the user may switch the checks between the preview and the confirm.
+        addSkippedChecksWarning(warnings, scan);
+        return new MetadataClonePlan(fqn, content.toString(), incoming, scanComplete(scan), new Footprint(files, topFqns,
             rootFile.getParent().getProjectRelativePath().toPortableString(),
             rootFile.getProjectRelativePath().toPortableString(), String.valueOf(source.getUuid()),
             graph.size()), warnings);
@@ -860,12 +862,25 @@ public final class MetadataClonePlan
         content.append(selected);
     }
 
-    private static boolean scanIncoming(IProject project, IBmModel model, MdObject source, String fqn,
+    /** A scan of a project whose checks EDT skips is not complete: the BSL index may lack references. */
+    static boolean scanComplete(ReferenceScanResult scan)
+    {
+        return scan != null && scan.complete && !scan.skippedChecks.any();
+    }
+
+    static void addSkippedChecksWarning(List<String> warnings, ReferenceScanResult scan)
+    {
+        if (scan != null && scan.skippedChecks.any())
+        {
+            warnings.add(scan.skippedChecks.referencesNote());
+        }
+    }
+
+    private static ReferenceScanResult scanIncoming(IProject project, IBmModel model, MdObject source, String fqn,
         Map<String, EObject> graph, IFile rootFile, JsonArray relations)
     {
         ReferenceScanResult scan = new MetadataReferenceService().collectReferencesForObjectStrict(
             project, model, (IBmObject)source, Integer.MAX_VALUE / 100);
-        boolean complete = scan.complete;
         for (ReferenceInfo ref : scan.refs)
         {
             if (isOwnedReference(ref, fqn, graph,
@@ -875,7 +890,7 @@ public final class MetadataClonePlan
             }
             relations.add(reportedReference(ref));
         }
-        return complete;
+        return scan;
     }
 
     private static JsonObject reportedReference(ReferenceInfo ref)

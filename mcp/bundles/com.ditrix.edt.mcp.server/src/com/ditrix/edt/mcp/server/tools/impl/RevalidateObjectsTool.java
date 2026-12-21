@@ -9,11 +9,15 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
@@ -25,7 +29,9 @@ import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.derived.IDerivedDataManager;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com._1c.g5.v8.dt.core.platform.IDerivedDataManagerProvider;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
@@ -45,6 +51,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
+import com.ditrix.edt.mcp.server.utils.CheckPermits;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -52,6 +59,8 @@ import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectRevalidationJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
+import com.e1c.g5.dt.core.api.dependencies.IDependenciesManager;
 import com.e1c.g5.v8.dt.check.ICheckScheduler;
 
 /**
@@ -90,6 +99,11 @@ public class RevalidateObjectsTool implements IMcpTool
 
     /** Result {@code mode} value: a targeted object-list revalidation (vs. full project). */
     private static final String MODE_OBJECTS = "objects"; //$NON-NLS-1$
+
+    /** Result key, present when EDT skips its checks: {@code skipped} or {@code namedObjectsOnly}. */
+    private static final String KEY_CHECKS = "checks"; //$NON-NLS-1$
+
+    private static final String CHECKS_SKIPPED = "skipped"; //$NON-NLS-1$
 
     private static final int DEFAULT_WAIT_SECONDS = 20;
     private static final int MAX_WAIT_SECONDS = 45;
@@ -312,7 +326,7 @@ public class RevalidateObjectsTool implements IMcpTool
                     return;
                 }
                 // A refusal after refresh still needs settlement; never discard either error.
-                state.operation = refreshAndRevalidate(projectName, project, objectFqns, progress, monitor);
+                state.operation = refreshAndRevalidate(projectName, project, objectFqns, progress, monitor, state);
                 awaitValidation(projectName, project, progress, monitor, watch, state);
             }
         }
@@ -326,7 +340,7 @@ public class RevalidateObjectsTool implements IMcpTool
 
     /** Refreshes the project, then builds it or validates the objects; the summary or the failure result. */
     private String refreshAndRevalidate(String projectName, IProject project, List<String> objectFqns,
-        ProgressReporter progress, IProgressMonitor monitor)
+        ProgressReporter progress, IProgressMonitor monitor, PlatformState state)
     {
         try
         {
@@ -337,21 +351,51 @@ public class RevalidateObjectsTool implements IMcpTool
                 progress.add("Running the incremental project build."); //$NON-NLS-1$
                 project.build(IncrementalProjectBuilder.INCREMENTAL_BUILD, monitor);
                 checkBudget(monitor);
-                return FrontMatter.create()
+                FrontMatter fm = FrontMatter.create()
                     .put("tool", NAME) //$NON-NLS-1$
                     .put(STATUS, "success") //$NON-NLS-1$
                     .put("project", projectName) //$NON-NLS-1$
-                    .put("mode", "full") //$NON-NLS-1$ //$NON-NLS-2$
-                    .wrapContent("# Full project revalidation completed\n\n" //$NON-NLS-1$
-                        + "- Project: " + projectName + "\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                    .put("mode", "full"); //$NON-NLS-1$ //$NON-NLS-2$
+                String projectLine = "- Project: " + projectName + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+                SkippedChecks skipped = support.skippedChecks(project);
+                // Checking a whole project in spite of the setting is the massive run the user switched off.
+                return skipped.any()
+                    ? fm.put(KEY_CHECKS, CHECKS_SKIPPED).wrapContent("# Project refreshed and built, not re-checked\n\n" //$NON-NLS-1$
+                        + projectLine + "\n" + skipped.nothingCheckedNote() + "\n") //$NON-NLS-1$ //$NON-NLS-2$
+                    : fm.wrapContent("# Full project revalidation completed\n\n" + projectLine); //$NON-NLS-1$
+            }
+            SkippedChecks skipped = support.skippedChecks(project);
+            if (skipped.any())
+            {
+                // The skipped check of a file this refresh found would cancel a permitted one that ran before it.
+                progress.add("Waiting for EDT to load the refreshed files."); //$NON-NLS-1$
+                awaitLoadedFiles(project, progress, monitor);
             }
             progress.add("Resolving and scheduling targeted validation."); //$NON-NLS-1$
-            return revalidateSpecificObjects(project, objectFqns, monitor);
+            return revalidateSpecificObjects(project, objectFqns, skipped, monitor, state);
         }
         catch (Exception e)
         {
             PlatformFailures.restoreInterrupt(e);
             return revalidationFailure(projectName, e);
+        }
+    }
+
+    /** Waits until EDT has processed the refresh; what stops it early is judged by {@link #awaitValidation}. */
+    private void awaitLoadedFiles(IProject project, ProgressReporter progress, IProgressMonitor monitor)
+        throws InterruptedException
+    {
+        while (progress.remainingMillis() > 0)
+        {
+            checkBudget(monitor);
+            BuildUtils.BuildWait build = support.awaitBuild(project, Math.min(1000L, progress.remainingMillis()));
+            BuildUtils.Validation validation = support.validation(project);
+            if (build == BuildUtils.BuildWait.DRAINED && validation == BuildUtils.Validation.VALIDATED
+                || build == BuildUtils.BuildWait.INTERRUPTED || validation == BuildUtils.Validation.UNKNOWN)
+            {
+                return;
+            }
+            support.pause();
         }
     }
 
@@ -369,6 +413,8 @@ public class RevalidateObjectsTool implements IMcpTool
         final AtomicReference<SettlementObservation> observation =
             new AtomicReference<>(new SettlementObservation(null, null, false));
         volatile String operation;
+        /** Composes the answer from what EDT did, once settled; {@code null} when {@link #operation} is the answer. */
+        volatile Supplier<String> settledAnswer;
         boolean interrupted;
 
         synchronized boolean tryEnter(IProgressMonitor monitor)
@@ -385,6 +431,12 @@ public class RevalidateObjectsTool implements IMcpTool
         {
             revoked = true;
             monitor.setCanceled(true);
+        }
+
+        String answer()
+        {
+            Supplier<String> composed = settledAnswer;
+            return composed == null ? operation : composed.get();
         }
 
         synchronized void observeSettled(String result)
@@ -464,13 +516,15 @@ public class RevalidateObjectsTool implements IMcpTool
      * 
      * @param project the IProject to work with
      * @param objectFqns list of object FQNs to revalidate
+     * @param skipped where EDT skips its checks
      * @param monitor progress monitor
+     * @param state gets the answer to compose after the validation settled, when EDT skips its checks
      * @return MARKDOWN summary on success, or a {@link ToolResult#error} JSON payload
      *     on failure
      * @throws Exception on platform or interruption failure
      */
-    private String revalidateSpecificObjects(IProject project, List<String> objectFqns,
-            IProgressMonitor monitor) throws Exception
+    private String revalidateSpecificObjects(IProject project, List<String> objectFqns, SkippedChecks skipped,
+            IProgressMonitor monitor, PlatformState state) throws Exception
     {
         checkBudget(monitor);
         String projectName = project.getName();
@@ -485,13 +539,12 @@ public class RevalidateObjectsTool implements IMcpTool
         }
         ICheckScheduler checkScheduler = services.checkScheduler;
         IBmModel bmModel = services.bmModel;
+        // The JVM flag lets no check through; the project setting lets the named objects through.
+        IDependenciesManager permitScope = skipped.any() && !skipped.everywhere() ? services.dependencies : null;
 
         // Find objects by FQN (read-only lookup): classifies each requested FQN into
         // found / not-found / skipped buckets and collects the bmIds to validate.
-        ObjectLookupResult lookup = lookupObjectsToValidate(bmModel, objectFqns, monitor);
-        List<String> found = lookup.found;
-        List<String> notFound = lookup.notFound;
-        List<String> skippedNullUri = lookup.skippedNullUri;
+        ObjectLookupResult lookup = lookupObjectsToValidate(bmModel, objectFqns, permitScope, monitor);
         Collection<Object> objectsToValidate = lookup.objectsToValidate;
 
         // Schedule validation if we found objects
@@ -512,12 +565,37 @@ public class RevalidateObjectsTool implements IMcpTool
                 // Use 4-parameter version without IBmTransaction
                 // Use empty set for checkIds = validate with all checks
                 checkBudget(monitor);
-                checkScheduler.scheduleValidation(project, Collections.emptySet(),
-                        validObjects, monitor);
+                if (permitScope == null)
+                {
+                    checkScheduler.scheduleValidation(project, Collections.emptySet(),
+                            validObjects, monitor);
+                }
+                else
+                {
+                    CheckPermits.schedule(checkScheduler, project, validObjects, lookup.permits(), monitor);
+                }
                 checkBudget(monitor);
             }
         }
         
+        if (!skipped.any())
+        {
+            return targetedAnswer(projectName, objectFqns.size(), lookup, lookup.found, null);
+        }
+        state.settledAnswer = () -> {
+            List<String> checked = permitScope == null ? List.of() : lookup.checked(services.derivedData);
+            return targetedAnswer(projectName, objectFqns.size(), lookup, checked, skipped);
+        };
+        return null; // NOSONAR the answer is composed once EDT has settled
+    }
+
+    /**
+     * @param checked the found objects EDT checked
+     * @param skipped where EDT skips its checks, or {@code null} when it skips none
+     */
+    private static String targetedAnswer(String projectName, int requested, ObjectLookupResult lookup,
+        List<String> checked, SkippedChecks skipped)
+    {
         // Action result: counts + per-object outcome lists. No round-trip ID or
         // machine-structured payload, so MARKDOWN is the right format (see the
         // "Response format policy" in docs/output-formats.md / edt-mcp-tool-conventions). FQNs are
@@ -528,18 +606,33 @@ public class RevalidateObjectsTool implements IMcpTool
             .put(STATUS, "success") //$NON-NLS-1$
             .put("project", projectName) //$NON-NLS-1$
             .put("mode", MODE_OBJECTS) //$NON-NLS-1$
-            .put("objectsRequested", objectFqns.size()) //$NON-NLS-1$
-            .put("objectsFound", found.size()); //$NON-NLS-1$
+            .put("objectsRequested", requested) //$NON-NLS-1$
+            .put("objectsFound", lookup.found.size()); //$NON-NLS-1$
+        if (skipped != null)
+        {
+            fm.put(KEY_CHECKS, checked.isEmpty() ? CHECKS_SKIPPED : "namedObjectsOnly"); //$NON-NLS-1$
+        }
 
         StringBuilder body = new StringBuilder();
-        body.append("# Revalidation completed\n\n"); //$NON-NLS-1$
+        body.append(skipped != null && checked.isEmpty() ? "# Nothing was re-checked\n\n" //$NON-NLS-1$
+            : "# Revalidation completed\n\n"); //$NON-NLS-1$
         body.append("- Project: ").append(projectName).append('\n'); //$NON-NLS-1$
-        body.append("- Objects requested: ").append(objectFqns.size()).append('\n'); //$NON-NLS-1$
-        body.append("- Objects found: ").append(found.size()).append('\n'); //$NON-NLS-1$
+        body.append("- Objects requested: ").append(requested).append('\n'); //$NON-NLS-1$
+        body.append("- Objects found: ").append(lookup.found.size()).append('\n'); //$NON-NLS-1$
 
-        appendFqnSection(body, "Validated", found); //$NON-NLS-1$
-        appendFqnSection(body, "Not found", notFound); //$NON-NLS-1$
-        appendFqnSection(body, "Skipped (no persistent id)", skippedNullUri); //$NON-NLS-1$
+        if (skipped != null)
+        {
+            body.append('\n').append(checked.isEmpty() ? "EDT skipped the checks: " //$NON-NLS-1$
+                : "Only the validated objects, their own forms and modules were checked: ") //$NON-NLS-1$
+                .append(skipped.cause()).append(".\n"); //$NON-NLS-1$
+        }
+
+        appendFqnSection(body, "Validated", checked); //$NON-NLS-1$
+        List<String> unchecked = new ArrayList<>(lookup.found);
+        unchecked.removeAll(checked);
+        appendFqnSection(body, "Not checked", unchecked); //$NON-NLS-1$
+        appendFqnSection(body, "Not found", lookup.notFound); //$NON-NLS-1$
+        appendFqnSection(body, "Skipped (no persistent id)", lookup.skippedNullUri); //$NON-NLS-1$
 
         return fm.wrapContent(body.toString());
     }
@@ -635,7 +728,7 @@ public class RevalidateObjectsTool implements IMcpTool
                 "A project build failed for '" + projectName //$NON-NLS-1$
                     + "'. Check get_project_errors and EDT services before retrying."), //$NON-NLS-1$
                 build, validation, true).toJson() : null;
-            state.observeSettled(combineSettlementError(refusal, state.operation));
+            state.observeSettled(combineSettlementError(refusal, state.answer()));
             return true;
         }
         if (Thread.currentThread().isInterrupted())
@@ -698,6 +791,11 @@ public class RevalidateObjectsTool implements IMcpTool
                 throw new IllegalArgumentException("Project is closed: " + projectName); //$NON-NLS-1$
             }
             return ctx.project();
+        }
+
+        SkippedChecks skippedChecks(IProject project)
+        {
+            return SkippedChecks.in(List.of(project));
         }
 
         RevalidateServices resolveServices(IProject project, String projectName)
@@ -781,6 +879,9 @@ public class RevalidateObjectsTool implements IMcpTool
 
         services.checkScheduler = checkScheduler;
         services.bmModel = bmModel;
+        services.dependencies = EdtAccess.validation().getDependenciesManager();
+        IDerivedDataManagerProvider derivedData = EdtAccess.projects().getDerivedDataManagerProvider();
+        services.derivedData = derivedData == null ? null : derivedData.get(dtProject);
         return services;
     }
 
@@ -792,10 +893,11 @@ public class RevalidateObjectsTool implements IMcpTool
      * @param bmModel the BM model to query
      * @param objectFqns the user-supplied FQNs (normalized to English singular for lookup,
      *     reported back in their original form)
+     * @param permitScope names what each found object owns; {@code null} when no permits are needed
      * @return an {@link ObjectLookupResult} with the per-bucket FQN lists and the bmIds
      */
     private static ObjectLookupResult lookupObjectsToValidate(IBmModel bmModel, List<String> objectFqns,
-        IProgressMonitor monitor)
+        IDependenciesManager permitScope, IProgressMonitor monitor)
     {
         ObjectLookupResult result = new ObjectLookupResult();
 
@@ -827,6 +929,10 @@ public class RevalidateObjectsTool implements IMcpTool
                         Log.info("Found object: " + originalFqn + " -> bmId: " + bmId); //$NON-NLS-1$ //$NON-NLS-2$
                         result.objectsToValidate.add(Long.valueOf(bmId));
                         result.found.add(originalFqn);
+                        if (permitScope != null)
+                        {
+                            result.owned.put(originalFqn, CheckPermits.ownedBy(obj, permitScope, tx));
+                        }
                     }
                     else
                     {
@@ -856,6 +962,9 @@ public class RevalidateObjectsTool implements IMcpTool
     {
         ICheckScheduler checkScheduler;
         IBmModel bmModel;
+        /** {@code null} when EDT does not offer it: then no skipped check is let through. */
+        IDependenciesManager dependencies;
+        IDerivedDataManager derivedData;
         String error;
     }
 
@@ -869,6 +978,20 @@ public class RevalidateObjectsTool implements IMcpTool
         final List<String> notFound = new ArrayList<>();
         final List<String> skippedNullUri = new ArrayList<>();
         final Collection<Object> objectsToValidate = new ArrayList<>();
+        /** What each found object owns, when EDT checks only what is permitted. */
+        final Map<String, Set<Object>> owned = new LinkedHashMap<>();
+
+        Set<Object> permits()
+        {
+            Set<Object> all = new LinkedHashSet<>();
+            owned.values().forEach(all::addAll);
+            return all;
+        }
+
+        List<String> checked(IDerivedDataManager derivedData)
+        {
+            return found.stream().filter(fqn -> CheckPermits.ran(derivedData, owned.get(fqn))).toList();
+        }
     }
 
     /**

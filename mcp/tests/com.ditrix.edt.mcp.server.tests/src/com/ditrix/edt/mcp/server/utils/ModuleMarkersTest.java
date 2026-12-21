@@ -312,10 +312,46 @@ public class ModuleMarkersTest
     public void disabledChecksAreIncompleteButAnyWaitReasonOutranksIt()
     {
         Scripted env = new Scripted();
-        env.checksDisabled = true;
+        env.skippedChecks = new SkippedChecks(true, List.of());
         assertEquals(Reason.CHECKS_DISABLED, collect(env, Collections.<Entry> emptyList()).reason());
         env.derivedDataDone = false;
         assertEquals(Reason.VALIDATION_PENDING, collect(env, Collections.<Entry> emptyList()).reason());
+    }
+
+    @Test
+    public void skippedChecksLeaveNewErrorsUnknownInsteadOfZero()
+    {
+        for (SkippedChecks skipped : List.of(new SkippedChecks(false, List.of("P")), //$NON-NLS-1$
+            new SkippedChecks(true, List.of())))
+        {
+            Scripted env = new Scripted();
+            env.skippedChecks = skipped;
+            Report report = collect(env, Collections.<Entry> emptyList());
+
+            assertTrue(report.incomplete());
+            assertEquals(-1, report.newMarkerCount());
+            String sentence = ModuleMarkers.sentence(report);
+            assertEquals("EDT does not check the written module: " + skipped.cause() + ". New errors are unknown - " //$NON-NLS-1$ //$NON-NLS-2$
+                + "do not treat it as clean." + (skipped.everywhere() ? "" //$NON-NLS-1$ //$NON-NLS-2$
+                    : " revalidate_objects with objects still checks the objects you name.") //$NON-NLS-1$
+                + " Seen so far: 0 markers (new ones unknown).", sentence); //$NON-NLS-1$
+            FrontMatter frontMatter = FrontMatter.create();
+            ModuleMarkers.putFrontMatter(frontMatter, report);
+            String lines = frontMatter.build();
+            assertTrue(lines, lines.contains("markersIncompleteReason: checksDisabled")); //$NON-NLS-1$
+            assertFalse(lines, lines.contains("newMarkerCount")); //$NON-NLS-1$
+            assertEquals(NewMarkerGate.Kind.UNDECIDED,
+                NewMarkerGate.decide(RejectLevel.ERRORS, report, true).kind());
+        }
+    }
+
+    @Test
+    public void aMarkerThatAppearedInSpiteOfSkippedChecksIsStillNew()
+    {
+        Scripted env = new Scripted();
+        env.skippedChecks = new SkippedChecks(false, List.of("P")); //$NON-NLS-1$
+        env.after = Arrays.asList(ofObject("10", "SU1", "new")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(1, collect(env, Collections.<Entry> emptyList()).newMarkerCount());
     }
 
     @Test

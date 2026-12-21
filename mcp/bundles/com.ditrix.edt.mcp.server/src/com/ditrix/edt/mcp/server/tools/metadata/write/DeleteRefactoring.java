@@ -107,11 +107,7 @@ final class DeleteRefactoring
             }
             else
             {
-                if (problems.bslScanIncomplete)
-                {
-                    result.put(DeleteProblems.KEY_BSL_SCAN_COMPLETE, false);
-                }
-                result.put(McpKeys.MESSAGE, "Delete refactoring completed successfully." //$NON-NLS-1$
+                DeleteProblems.putBslScanState(result, problems).put(McpKeys.MESSAGE, "Delete refactoring completed successfully." //$NON-NLS-1$
                     + DeleteRefactoringReport.bslScanNote(problems, true) + exportLag);
             }
             return result.toJson();

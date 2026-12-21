@@ -25,6 +25,7 @@ import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.PredefinedLookup;
 import com.ditrix.edt.mcp.server.utils.PredefinedTree;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 
 /** Read-only incoming-reference scan for a predefined item and the descendants it would remove. */
 public final class PredefinedDeleteReferences
@@ -109,14 +110,14 @@ public final class PredefinedDeleteReferences
                     MetadataReferenceService referenceService = new MetadataReferenceService();
                     List<Map<String, Object>> refs = new ArrayList<>();
                     java.util.Set<String> seen = new java.util.HashSet<>();
-                    boolean completed = collectOnePredefinedItemReferences(referenceService, project,
+                    PredefinedRefScan scan = collectOnePredefinedItemReferences(referenceService, project,
                         bmModel, item, ownerBmId, seen, refs);
                     for (PredefinedItem descendant : PredefinedTree.descendants(item))
                     {
-                        completed = collectOnePredefinedItemReferences(referenceService, project, bmModel,
-                            descendant, ownerBmId, seen, refs) && completed;
+                        scan = scan.and(collectOnePredefinedItemReferences(referenceService, project, bmModel,
+                            descendant, ownerBmId, seen, refs));
                     }
-                    return new PredefinedRefScan(refs, completed);
+                    return scan;
                 });
         }
         catch (Exception e)
@@ -140,7 +141,7 @@ public final class PredefinedDeleteReferences
      * own top container IS the item's owner AND whose feature is the structural predefined-data-source
      * linkage is dropped - see {@link #isOwnerSelfReference}.
      *
-     * @return {@code true} when the scan for THIS item completed without error AND its BSL
+     * @return {@code out} with {@code completed=true} when the scan for THIS item completed without error AND its BSL
      *     code-reference step ({@link MetadataReferenceService.ReferenceScanResult#complete}) itself ran
      *     to completion (issue #293 P1 fix-round: an unavailable/throwing BSL index now fails the scan
      *     CLOSED instead of silently reading as "no BSL references"), {@code false} when either {@link
@@ -149,7 +150,7 @@ public final class PredefinedDeleteReferences
      *     caller's loop already gathered - the caller ANDs this flag across every item/descendant it
      *     scans, per {@link PredefinedRefScan#completed})
      */
-    private static boolean collectOnePredefinedItemReferences(MetadataReferenceService referenceService,
+    private static PredefinedRefScan collectOnePredefinedItemReferences(MetadataReferenceService referenceService,
         IProject project, IBmModel bmModel, PredefinedItem item, long ownerTopId, java.util.Set<String> seen,
         List<Map<String, Object>> out)
     {
@@ -163,7 +164,7 @@ public final class PredefinedDeleteReferences
         {
             Log.error("Error collecting references for predefined item '" + item.getName() //$NON-NLS-1$
                 + "'", e); //$NON-NLS-1$
-            return false;
+            return new PredefinedRefScan(out, false);
         }
         for (MetadataReferenceService.ReferenceInfo info : scanResult.refs)
         {
@@ -179,7 +180,7 @@ public final class PredefinedDeleteReferences
                 out.add(row);
             }
         }
-        return scanResult.complete;
+        return new PredefinedRefScan(out, scanResult.complete, scanResult.skippedChecks);
     }
 
     /**
@@ -267,11 +268,26 @@ public final class PredefinedDeleteReferences
     {
         public final List<Map<String, Object>> refs;
         public final boolean completed;
+        /** Where EDT skips the checks that index BSL references; disclosed, never a reason to block. */
+        public final SkippedChecks skippedChecks;
 
         public PredefinedRefScan(List<Map<String, Object>> refs, boolean completed)
         {
+            this(refs, completed, SkippedChecks.NONE);
+        }
+
+        public PredefinedRefScan(List<Map<String, Object>> refs, boolean completed, SkippedChecks skippedChecks)
+        {
             this.refs = refs;
             this.completed = completed;
+            this.skippedChecks = skippedChecks;
+        }
+
+        /** This scan together with the one of a nested item over the same rows and the same project. */
+        private PredefinedRefScan and(PredefinedRefScan nested)
+        {
+            return new PredefinedRefScan(refs, completed && nested.completed,
+                skippedChecks.any() ? skippedChecks : nested.skippedChecks);
         }
     }
 

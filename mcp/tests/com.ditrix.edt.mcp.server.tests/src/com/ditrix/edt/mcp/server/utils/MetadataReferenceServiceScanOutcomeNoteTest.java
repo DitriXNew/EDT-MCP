@@ -10,6 +10,7 @@ import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
@@ -234,20 +235,31 @@ public class MetadataReferenceServiceScanOutcomeNoteTest
         assertEquals(HEADER + NO_REFERENCES, reportOf(false, null));
     }
 
-    /** An undetermined scope still asks for the searched project. */
+    /** The search over the whole index reads the dependent project too, although nothing names it dependent. */
     @Test
-    public void anUndeterminedScopeAsksForTheSearchedProject()
+    public void anUndeterminedScopeNamesADependentProjectThatSkipsChecks()
     {
+        IProject base = mock(IProject.class);
+        when(base.getName()).thenReturn("TestConfiguration");
+        IProject dependent = mock(IProject.class);
+        when(dependent.getName()).thenReturn("TestConfiguration.tests");
         IBmObject target = eObjectTarget();
-        ReferenceCollector collector = collector(target);
+        ReferenceCollector collector = new ReferenceCollector(base, mock(IBmModel.class), target, 100)
+        {
+            @Override
+            Collection<IProject> indexedProjects()
+            {
+                return List.of(base, dependent);
+            }
+        };
         BslReferenceSearch search =
             new BslReferenceSearch(mock(IResourceServiceProvider.class), new RecordingReferenceFinder());
 
         collector.collectBslReferences(target, () -> search, project -> SearchDependenciesResult.undetermined(),
-            scope -> SkippedChecks.in(scope, false, settingOnIn("TestConfiguration")));
+            scope -> SkippedChecks.in(scope, false, settingOnIn("TestConfiguration.tests")));
 
         String report = MetadataReferenceService.formatOutput(FQN, collector);
-        assertTrue(report, report.contains(settingNote("TestConfiguration")));
+        assertTrue(report, report.contains(settingNote("TestConfiguration.tests")));
     }
 
     @Test

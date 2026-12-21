@@ -8,7 +8,9 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
@@ -43,6 +45,7 @@ import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
+import com._1c.g5.v8.derived.IDerivedDataManager;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.SavedToolsAndHistory;
@@ -54,6 +57,8 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ProjectRevalidationJobs;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
+import com.e1c.g5.dt.core.api.dependencies.IDependenciesManager;
 import com.e1c.g5.v8.dt.check.ICheckScheduler;
 
 /** Exercises the real owner pipeline, including both platform branches, without an EDT workspace. */
@@ -188,6 +193,82 @@ public class RevalidateObjectsJobTest
             verify(f.model, never()).execute(any());
             assertEquals(List.of("resolve", "refresh", "services", "lookup", "schedule", "join", "probe"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
                 f.events);
+        }
+    }
+
+    private static final SkippedChecks SETTING_ON = new SkippedChecks(false, List.of("Test")); //$NON-NLS-1$
+
+    private static final SkippedChecks JVM_FLAG = new SkippedChecks(true, List.of());
+
+    @Test
+    public void aNamedObjectIsCheckedInSpiteOfTheProjectSetting() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.skippedChecks = SETTING_ON;
+            when(f.derivedData.isComputed(anyLong(), anyCollection())).thenReturn(true);
+            String result = f.call("45", List.of("Catalog.Products")); //$NON-NLS-1$ //$NON-NLS-2$
+
+            verify(f.scheduler).permitDeactivatedCheckRequest(17L, f.project);
+            assertTrue(result, result.contains("checks: namedObjectsOnly\n")); //$NON-NLS-1$
+            assertTrue(result, result.contains("## Validated (1)")); //$NON-NLS-1$
+            assertTrue(result, result.contains("Only the validated objects, their own forms and modules were checked: " //$NON-NLS-1$
+                + SETTING_ON.cause() + '.'));
+            assertEquals("the refreshed files are loaded before the permitted check is scheduled", //$NON-NLS-1$
+                List.of("resolve", "refresh", "join", "probe", "services", "lookup", "schedule", "join", "probe"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
+                f.events);
+        }
+    }
+
+    @Test
+    public void anObjectEdtStillSkippedIsNotListedAsValidated() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.skippedChecks = SETTING_ON;
+            String result = f.call("45", List.of("Catalog.Products", "Catalog.Absent")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+            assertTrue(result, result.contains("checks: skipped\n")); //$NON-NLS-1$
+            assertTrue(result, result.contains("# Nothing was re-checked\n")); //$NON-NLS-1$
+            assertTrue(result, result.contains("EDT skipped the checks: " + SETTING_ON.cause() + '.')); //$NON-NLS-1$
+            assertTrue(result, result.contains("## Not checked (1)")); //$NON-NLS-1$
+            assertTrue(result, result.contains("## Not found (1)")); //$NON-NLS-1$
+            assertFalse(result, result.contains("## Validated")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void theJvmFlagLetsNoNamedObjectThrough() throws Exception
+    {
+        try (Fixture f = new Fixture())
+        {
+            f.skippedChecks = JVM_FLAG;
+            when(f.derivedData.isComputed(anyLong(), anyCollection())).thenReturn(true);
+            String result = f.call("45", List.of("Catalog.Products")); //$NON-NLS-1$ //$NON-NLS-2$
+
+            verify(f.scheduler, never()).permitDeactivatedCheckRequest(any(), any());
+            assertTrue(result, result.contains("EDT skipped the checks: " + JVM_FLAG.cause() + '.')); //$NON-NLS-1$
+            assertTrue(result, result.contains("## Not checked (1)")); //$NON-NLS-1$
+            assertFalse(result, result.contains("## Validated")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void aFullRevalidationOfASkippedProjectSaysNothingWasReChecked() throws Exception
+    {
+        for (SkippedChecks skipped : List.of(SETTING_ON, JVM_FLAG))
+        {
+            try (Fixture f = new Fixture())
+            {
+                f.skippedChecks = skipped;
+                String result = f.call("45", null); //$NON-NLS-1$
+
+                verify(f.project).build(eq(IncrementalProjectBuilder.INCREMENTAL_BUILD), any());
+                verify(f.scheduler, never()).permitDeactivatedCheckRequest(any(), any());
+                assertTrue(result, result.contains("checks: skipped\n")); //$NON-NLS-1$
+                assertTrue(result, result.contains("Nothing was re-checked: " + skipped.cause() + '.')); //$NON-NLS-1$
+                assertFalse(result, result.contains("revalidation completed")); //$NON-NLS-1$
+            }
         }
     }
 
@@ -1110,6 +1191,9 @@ public class RevalidateObjectsJobTest
         final IBmModel model = mock(IBmModel.class);
         final IBmTransaction tx = mock(IBmTransaction.class);
         final ICheckScheduler scheduler = mock(ICheckScheduler.class);
+        final IDependenciesManager dependencies = mock(IDependenciesManager.class);
+        final IDerivedDataManager derivedData = mock(IDerivedDataManager.class);
+        SkippedChecks skippedChecks = SkippedChecks.NONE;
         final List<String> events = new ArrayList<>();
         final AtomicInteger resolutionCalls = new AtomicInteger();
         final CountDownLatch resolving = new CountDownLatch(1);
@@ -1242,6 +1326,12 @@ public class RevalidateObjectsJobTest
         }
 
         @Override
+        SkippedChecks skippedChecks(IProject ignored)
+        {
+            return skippedChecks;
+        }
+
+        @Override
         RevalidateObjectsTool.RevalidateServices resolveServices(IProject ignored, String name)
         {
             events.add("services"); //$NON-NLS-1$
@@ -1249,6 +1339,8 @@ public class RevalidateObjectsJobTest
             RevalidateObjectsTool.RevalidateServices services = new RevalidateObjectsTool.RevalidateServices();
             services.bmModel = model;
             services.checkScheduler = scheduler;
+            services.dependencies = dependencies;
+            services.derivedData = derivedData;
             services.error = serviceError;
             return services;
         }

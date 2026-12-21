@@ -62,6 +62,7 @@ import com.ditrix.edt.mcp.server.utils.FormAttributeDeletion;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
 import com.e1c.g5.dt.applications.IApplicationManager;
+import com.e1c.g5.dt.core.api.dependencies.IDependenciesManager;
 import com.e1c.g5.v8.dt.check.ICheckScheduler;
 import com.e1c.g5.v8.dt.check.qfix.IFixManager;
 import com.e1c.g5.v8.dt.check.qfix.IFixRepository;
@@ -472,6 +473,12 @@ public class Activator extends AbstractUIPlugin implements PluginContext, EdtAcc
     public ICheckRepository getCheckRepository()
     {
         return services.getCheckRepository();
+    }
+
+    @Override
+    public IDependenciesManager getDependenciesManager()
+    {
+        return services.getDependenciesManager();
     }
 
     /**

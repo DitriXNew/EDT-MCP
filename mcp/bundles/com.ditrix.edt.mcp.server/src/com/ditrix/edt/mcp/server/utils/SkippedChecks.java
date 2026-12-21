@@ -32,13 +32,99 @@ public record SkippedChecks(boolean everywhere, List<String> projects)
 
     private static final String JVM_FLAG = "disableProjectChecks"; //$NON-NLS-1$
 
+    /** How every {@link #problemsNote()} starts. */
+    public static final String PROBLEMS_NOTE_START = "Checks skipped: "; //$NON-NLS-1$
+
     /** Checks run everywhere, as far as is known. */
-    static final SkippedChecks NONE = new SkippedChecks(false, List.of());
+    public static final SkippedChecks NONE = new SkippedChecks(false, List.of());
 
     /** @return whether EDT was started with its checks disabled */
     public static boolean disabledByJvmFlag()
     {
         return Boolean.getBoolean(JVM_FLAG);
+    }
+
+    /** @return whether EDT skips its checks anywhere in the scope */
+    public boolean any()
+    {
+        return everywhere || !projects.isEmpty();
+    }
+
+    /** @return which switch is on and where; a clause that has a meaning only when {@link #any()} */
+    public String cause()
+    {
+        return everywhere ? "EDT runs with " + JVM_FLAG_CAUSE //$NON-NLS-1$
+            : "the setting '" + PROJECT_SETTING + "' is on in project(s) " + String.join(", ", projects); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /** @return the line for a list of problems; empty when the checks run */
+    public String problemsNote()
+    {
+        return any() ? PROBLEMS_NOTE_START + cause() + ", so problems may be missing from this answer." //$NON-NLS-1$
+            + namedObjectsAdvice() : ""; //$NON-NLS-1$
+    }
+
+    /** @return the sentence for a list of incoming references; empty when the checks run */
+    public String referencesNote()
+    {
+        return any() ? "BSL references may be missing: " + cause() //$NON-NLS-1$
+            + ", and EDT indexes them only when it checks a module. " //$NON-NLS-1$
+            + "Look for the name with search_in_code before you rely on this list." : ""; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * @param change what changed, such as {@code "the written module"}
+     * @return the sentence for a change EDT does not check; empty when the checks run
+     */
+    public String changeNote(String change)
+    {
+        return any() ? "EDT does not check " + change + ": " + cause() //$NON-NLS-1$ //$NON-NLS-2$
+            + ". New errors are unknown - do not treat it as clean." + namedObjectsAdvice() : ""; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** @return the sentence for a revalidation that checked nothing; empty when the checks run */
+    public String nothingCheckedNote()
+    {
+        return any() ? "Nothing was re-checked: " + cause() + '.' + namedObjectsAdvice() : ""; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** The project setting lets a named object through; the JVM flag lets nothing through. */
+    private String namedObjectsAdvice()
+    {
+        return everywhere ? "" : " revalidate_objects with objects still checks the objects you name."; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * Reads both switches for the project an answer is about.
+     *
+     * @param projectName the project; {@code null} or empty for every open EDT project
+     * @return where checks are skipped, never {@code null}
+     */
+    public static SkippedChecks of(String projectName)
+    {
+        return in(projectName == null || projectName.isEmpty() ? startedProjects()
+            : started(ProjectContext.of(projectName).project()));
+    }
+
+    /** @return every started EDT project of the workspace: the scope of an answer that no project bounds */
+    static List<IProject> startedProjects()
+    {
+        return started(ProjectContext.allProjects());
+    }
+
+    private static List<IProject> started(IProject... candidates)
+    {
+        List<IProject> scope = new ArrayList<>();
+        for (IProject project : candidates)
+        {
+            // Only a started EDT project has check settings to ask for.
+            if (project.isOpen()
+                && !Boolean.FALSE.equals(ProjectStateChecker.readStarted(EdtAccess.projects(), project)))
+            {
+                scope.add(project);
+            }
+        }
+        return scope;
     }
 
     /**

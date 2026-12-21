@@ -25,6 +25,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
 import com.ditrix.edt.mcp.server.utils.ObjectScopeFilter;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 
 import com.ditrix.edt.mcp.server.tools.problems.ProblemMarkers.CollectContext;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemMarkers.ErrorInfo;
@@ -177,6 +178,7 @@ public final class ProjectProblems
             ProblemWarnings.appendUnresolvedWarnings(md, unresolvedShown, unresolvedFilteredOut);
             // A named module that was never written is a provable miss, not a clean module.
             modules.appendWithoutFileNote(md);
+            ProblemWarnings.appendSkippedChecks(md, SkippedChecks.of(projectName));
 
             return md.toString();
         }

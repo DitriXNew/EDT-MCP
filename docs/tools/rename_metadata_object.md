@@ -104,7 +104,8 @@ changes the rename or its outcome.
   markers table does not show them.
 - `markersIncomplete: true` means the list is not confirmed complete (`validationPending`,
   `validationUnobservable`, `readFailed`, `autoBuildDisabled`, `checksDisabled`, or `uiThread`): re-check with
-  `get_project_errors`. Never read "no `newMarkerCount`" as "no new markers".
+  `get_project_errors`. Never read "no `newMarkerCount`" as "no new markers". With `checksDisabled` EDT skips the
+  checks (setting `Disable massive checks computation`, or `-DdisableProjectChecks`) and new errors stay unknown.
 - `awaitMarkers=false` skips the wait, the read (`markersSkipped: true`) and the handlers note below; preview ignores it. The wait adds up
   to about 10 s to a confirm, and the closing read after it up to about 4 s more (about 14 s at worst); the
   rename's `timeout` does not cover it.

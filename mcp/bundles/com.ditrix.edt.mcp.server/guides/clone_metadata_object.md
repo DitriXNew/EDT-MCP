@@ -3,7 +3,7 @@ Clone one Catalog, Document, Report, DataProcessor, Constant, Enum, InformationR
 ## Preview and confirm
 
 1. Call without `confirm` (or with `confirm:false`). Supply the intended `newName` and `transfer` selection in this preview too.
-2. Inspect `resources`, `incomingRelations`, `notCopied`, `referenceScanComplete` and the warning. Incoming entries identify their `kind`, `owner` and `transferSupport`. The indexed reference scan is best effort; an incomplete scan never means there are no incoming relations. Dynamically constructed code names are not enumerable.
+2. Inspect `resources`, `incomingRelations`, `notCopied`, `referenceScanComplete` and the warning. Incoming entries identify their `kind`, `owner` and `transferSupport`. The indexed reference scan is best effort; an incomplete scan never means there are no incoming relations. It is also incomplete when EDT skips the checks that index code references; the warning then names the switch. Dynamically constructed code names are not enumerable.
 3. Repeat the same project, source, name and selection with `confirm:true` and `expectedHash` equal to preview's `contentHash`. Missing/stale hashes refuse before copying. Changing the transfer selection requires another preview. A name is not reserved by preview.
 
 ```json
