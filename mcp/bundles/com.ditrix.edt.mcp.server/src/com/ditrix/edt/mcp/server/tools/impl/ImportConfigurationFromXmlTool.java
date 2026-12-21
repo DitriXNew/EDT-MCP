@@ -294,10 +294,10 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             JsonUtils.extractStringArgument(params, KEY_BASE_PROJECT_NAME));
         String xmlVersion = ProjectImportValidation.trimToNull(
             JsonUtils.extractStringArgument(params, "xmlVersion")); //$NON-NLS-1$
-        if (platformVersion != null && xmlVersion != null && !platformVersion.equals(xmlVersion))
+        String conflict = versionConflict(platformVersion, xmlVersion);
+        if (conflict != null)
         {
-            return ToolResult.error("platformVersion '" + platformVersion + "' conflicts with deprecated " //$NON-NLS-1$ //$NON-NLS-2$
-                + "xmlVersion '" + xmlVersion + "'. Pass platformVersion only, or use matching values.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            return conflict;
         }
         platformVersion = platformVersion != null ? platformVersion : xmlVersion;
 
@@ -342,84 +342,18 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
                 Log.warning("import_configuration_from_xml: importPath is OUTSIDE the EDT workspace: " //$NON-NLS-1$
                     + importPath + " (trusted-caller-only — see docs/security.md)."); //$NON-NLS-1$
             }
-            if (!Files.exists(importPath))
+            String refusal = preflightRefusal(importPath, baseProjectName, platformVersion, projectName, location);
+            if (refusal != null)
             {
-                return ToolResult.error(
-                    "importPath does not exist: " + importPath).toJson(); //$NON-NLS-1$
-            }
-            if (!Files.isDirectory(importPath))
-            {
-                return ToolResult.error(
-                    "importPath is not a directory: " + importPath).toJson(); //$NON-NLS-1$
+                return refusal;
             }
 
-            if (baseProjectName == null)
+            RuntimeResolution runtime = resolveRuntime(importPath, projectNature, baseProjectName, platformVersion);
+            if (runtime.refusal != null)
             {
-                String versionError = ProjectImportValidation.validateRuntimeVersion(platformVersion);
-                if (versionError != null)
-                {
-                    return ToolResult.error(versionError).toJson();
-                }
+                return runtime.refusal;
             }
-
-            // Preserve the existing-project refusal before dump/base validation. Repeat this
-            // preflight check under the claim, because a project can be created during validation.
-            if (location != null)
-            {
-                String nameProblem = WorkspacePaths.projectNameProblem(projectName);
-                if (nameProblem != null)
-                {
-                    return ToolResult.error("Invalid projectName '" + projectName + "'. " + nameProblem //$NON-NLS-1$ //$NON-NLS-2$
-                        + " Choose a legal name and make the last folder of location match.").toJson(); //$NON-NLS-1$
-                }
-            }
-            IProject existing = WorkspacePaths.existingProjectVariant(projectName);
-            String existingProjectError = existingProjectError(projectName);
-            if (existing != null)
-            {
-                // A running import creates its project early, so the project is already visible
-                // while the claim is still held: that duplicate must name the running job.
-                ImportClaim runningImport = importClaimedAt(projectName);
-                if (runningImport != null)
-                {
-                    return ToolResult.error(importInProgressMessage(projectName, location, runningImport)).toJson();
-                }
-                return ToolResult.error(existingProjectMessage(projectName, existing, existingProjectError,
-                    IMPORT_REQUIRES_NEW_NAME, location)).toJson();
-            }
-            if (location != null)
-            {
-                String locationProblem = ProjectLocation.validate(projectName, location);
-                if (locationProblem != null)
-                {
-                    return ToolResult.error(locationProblem).toJson();
-                }
-            }
-
-            AtomicReference<IProject> baseProject = new AtomicReference<>();
-            String dumpError = ProjectImportValidation.validateXmlDump(importPath, projectNature,
-                baseProjectName, baseProject);
-            if (dumpError != null)
-            {
-                return ToolResult.error(dumpError).toJson();
-            }
-
-            if (baseProject.get() != null && platformVersion != null)
-            {
-                return ToolResult.error("platformVersion '" + platformVersion //$NON-NLS-1$
-                    + "' cannot be set with baseProjectName '" + baseProjectName //$NON-NLS-1$
-                    + "': the runtime version is inherited from the base project. " //$NON-NLS-1$
-                    + "Omit platformVersion and its deprecated alias xmlVersion.").toJson(); //$NON-NLS-1$
-            }
-            String runtimeVersion = baseProject.get() == null ? platformVersion
-                : ProjectImportValidation.runtimeVersionOf(baseProject.get());
-
-            if (baseProject.get() != null && runtimeVersion == null)
-            {
-                return ToolResult.error("Base project '" + baseProjectName //$NON-NLS-1$
-                    + "' is not ready: its runtime version cannot be read yet. " //$NON-NLS-1$
-                    + "Retry when list_projects shows it ready.").toJson(); //$NON-NLS-1$
-            }
+            String runtimeVersion = runtime.version;
 
             // Claim only after all dump, base and runtime refusals have passed. The claim is taken
             // together with the job, so a duplicate is refused with the running job's id.
@@ -453,15 +387,144 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         }
         catch (Exception e)
         {
-            if (jobStarted)
-            {
-                return ImportJobAnswers.unknownOutcome(
-                    CliReflectionErrors.toErrorMessage(e, IMPORT_2, "CLI") //$NON-NLS-1$
-                        + " The import job was started and may have committed: check list_projects for project '" //$NON-NLS-1$
-                        + projectName + "' before importing again.").toJson(); //$NON-NLS-1$
-            }
-            return CliReflectionErrors.toErrorJson(e, IMPORT_2, "CLI"); //$NON-NLS-1$
+            return unexpectedFailure(e, jobStarted, projectName);
         }
+    }
+
+    /** The refusal of a platformVersion that contradicts its deprecated alias xmlVersion, or {@code null}. */
+    private static String versionConflict(String platformVersion, String xmlVersion)
+    {
+        if (platformVersion != null && xmlVersion != null && !platformVersion.equals(xmlVersion))
+        {
+            return ToolResult.error("platformVersion '" + platformVersion + "' conflicts with deprecated " //$NON-NLS-1$ //$NON-NLS-2$
+                + "xmlVersion '" + xmlVersion + "'. Pass platformVersion only, or use matching values.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return null;
+    }
+
+    /**
+     * The refusal of a missing dump folder, an unusable runtime version, or a destination that
+     * {@link #destinationRefusal} refuses; {@code null} when the import may go on to the dump checks.
+     */
+    private static String preflightRefusal(Path importPath, String baseProjectName, String platformVersion,
+        String projectName, Path location)
+    {
+        if (!Files.exists(importPath))
+        {
+            return ToolResult.error(
+                "importPath does not exist: " + importPath).toJson(); //$NON-NLS-1$
+        }
+        if (!Files.isDirectory(importPath))
+        {
+            return ToolResult.error(
+                "importPath is not a directory: " + importPath).toJson(); //$NON-NLS-1$
+        }
+
+        if (baseProjectName == null)
+        {
+            String versionError = ProjectImportValidation.validateRuntimeVersion(platformVersion);
+            if (versionError != null)
+            {
+                return ToolResult.error(versionError).toJson();
+            }
+        }
+        return destinationRefusal(projectName, location);
+    }
+
+    /** The refusal of an illegal name, a taken name or an unusable location, or {@code null}. */
+    private static String destinationRefusal(String projectName, Path location)
+    {
+        // Preserve the existing-project refusal before dump/base validation. Repeat this
+        // preflight check under the claim, because a project can be created during validation.
+        if (location != null)
+        {
+            String nameProblem = WorkspacePaths.projectNameProblem(projectName);
+            if (nameProblem != null)
+            {
+                return ToolResult.error("Invalid projectName '" + projectName + "'. " + nameProblem //$NON-NLS-1$ //$NON-NLS-2$
+                    + " Choose a legal name and make the last folder of location match.").toJson(); //$NON-NLS-1$
+            }
+        }
+        IProject existing = WorkspacePaths.existingProjectVariant(projectName);
+        String existingProjectError = existingProjectError(projectName);
+        if (existing != null)
+        {
+            // A running import creates its project early, so the project is already visible
+            // while the claim is still held: that duplicate must name the running job.
+            ImportClaim runningImport = importClaimedAt(projectName);
+            if (runningImport != null)
+            {
+                return ToolResult.error(importInProgressMessage(projectName, location, runningImport)).toJson();
+            }
+            return ToolResult.error(existingProjectMessage(projectName, existing, existingProjectError,
+                IMPORT_REQUIRES_NEW_NAME, location)).toJson();
+        }
+        if (location != null)
+        {
+            String locationProblem = ProjectLocation.validate(projectName, location);
+            if (locationProblem != null)
+            {
+                return ToolResult.error(locationProblem).toJson();
+            }
+        }
+        return null;
+    }
+
+    /** The runtime version the import runs with, or the refusal that stops it. */
+    private static final class RuntimeResolution
+    {
+        final String version;
+        final String refusal;
+
+        RuntimeResolution(String version, String refusal)
+        {
+            this.version = version;
+            this.refusal = refusal;
+        }
+    }
+
+    /** Validates the dump and its base project, then settles the runtime version: inherited from the base, or given. */
+    private static RuntimeResolution resolveRuntime(Path importPath, String projectNature, String baseProjectName,
+        String platformVersion)
+    {
+        AtomicReference<IProject> baseProject = new AtomicReference<>();
+        String dumpError = ProjectImportValidation.validateXmlDump(importPath, projectNature,
+            baseProjectName, baseProject);
+        if (dumpError != null)
+        {
+            return new RuntimeResolution(null, ToolResult.error(dumpError).toJson());
+        }
+
+        if (baseProject.get() != null && platformVersion != null)
+        {
+            return new RuntimeResolution(null, ToolResult.error("platformVersion '" + platformVersion //$NON-NLS-1$
+                + "' cannot be set with baseProjectName '" + baseProjectName //$NON-NLS-1$
+                + "': the runtime version is inherited from the base project. " //$NON-NLS-1$
+                + "Omit platformVersion and its deprecated alias xmlVersion.").toJson()); //$NON-NLS-1$
+        }
+        String runtimeVersion = baseProject.get() == null ? platformVersion
+            : ProjectImportValidation.runtimeVersionOf(baseProject.get());
+
+        if (baseProject.get() != null && runtimeVersion == null)
+        {
+            return new RuntimeResolution(null, ToolResult.error("Base project '" + baseProjectName //$NON-NLS-1$
+                + "' is not ready: its runtime version cannot be read yet. " //$NON-NLS-1$
+                + "Retry when list_projects shows it ready.").toJson()); //$NON-NLS-1$
+        }
+        return new RuntimeResolution(runtimeVersion, null);
+    }
+
+    /** The answer to an unexpected failure: once the job has started, the import may already have committed. */
+    private static String unexpectedFailure(Exception e, boolean jobStarted, String projectName)
+    {
+        if (jobStarted)
+        {
+            return ImportJobAnswers.unknownOutcome(
+                CliReflectionErrors.toErrorMessage(e, IMPORT_2, "CLI") //$NON-NLS-1$
+                    + " The import job was started and may have committed: check list_projects for project '" //$NON-NLS-1$
+                    + projectName + "' before importing again.").toJson(); //$NON-NLS-1$
+        }
+        return CliReflectionErrors.toErrorJson(e, IMPORT_2, "CLI"); //$NON-NLS-1$
     }
 
     /** Deadline wording for the job's pre-commit budget, owned by this tool. */
@@ -557,21 +620,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         String projectName = request.projectName;
         Path location = request.location;
         progress.add("Checking the destination of project " + projectName + "."); //$NON-NLS-1$ //$NON-NLS-2$
-        // The name was free when the call came; the job may have waited in the queue since.
-        IProject existing = WorkspacePaths.existingProjectVariant(projectName);
-        if (existing != null)
-        {
-            throw new MarkedFailure(existingProjectMessage(projectName, existing,
-                existingProjectError(projectName), IMPORT_REQUIRES_NEW_NAME, location), null);
-        }
-        if (location != null)
-        {
-            String locationProblem = ProjectLocation.validate(projectName, location);
-            if (locationProblem != null)
-            {
-                throw new MarkedFailure(locationProblem, null);
-            }
-        }
+        recheckDestination(projectName, location);
 
         Object api = request.runner.importApi();
         if (api == null)
@@ -593,21 +642,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             effectiveLifecycle = platformLifecycle();
         }
 
-        // The job may have waited in the queue: the dump and the base project can have changed.
-        if (!Files.isDirectory(request.importPath))
-        {
-            throw new MarkedFailure("importPath is no longer a directory: " + request.importPath //$NON-NLS-1$
-                + ". No project was created.", null); //$NON-NLS-1$
-        }
-        if (request.baseProjectName != null)
-        {
-            IProject base = ProjectContext.of(request.baseProjectName).project();
-            if (base == null || !base.exists() || !base.isOpen())
-            {
-                throw new MarkedFailure("Base project '" + request.baseProjectName //$NON-NLS-1$
-                    + "' no longer exists or is closed. No project was created.", null); //$NON-NLS-1$
-            }
-        }
+        recheckSources(request);
 
         // Immediately before the import: a cancellation that won until now leaves no project.
         if (!progress.tryCommit())
@@ -625,15 +660,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         }
         catch (Exception e) // NOSONAR the CLI API is reached by reflection
         {
-            String message = CliReflectionErrors.toErrorMessage(e, IMPORT_2, "CLI"); //$NON-NLS-1$
-            if (location != null)
-            {
-                message += " Check the destination folder '" + ProjectLocation.shown(location) + "' before retrying."; //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            IProject created = ProjectContext.of(projectName).project();
-            // Derived from the workspace after the failure: the import may have created the project.
-            throw new MarkedFailure(message, created != null && created.exists()
-                ? ImportJobAnswers.MARKER_COMMITTED : ImportJobAnswers.MARKER_UNKNOWN);
+            throw importFailure(e, projectName, location);
         }
         marker.set(ImportJobAnswers.MARKER_COMMITTED);
 
@@ -660,6 +687,60 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         }
         return renderImportAnswer(projectName, request.importPath, request.outsideWorkspace, outcome,
             request.startBudgetMs, ProjectLocation.actual(project));
+    }
+
+    /** Fails the job when, since the call was admitted, the name was taken or the location became unusable. */
+    private static void recheckDestination(String projectName, Path location) throws MarkedFailure
+    {
+        // The name was free when the call came; the job may have waited in the queue since.
+        IProject existing = WorkspacePaths.existingProjectVariant(projectName);
+        if (existing != null)
+        {
+            throw new MarkedFailure(existingProjectMessage(projectName, existing,
+                existingProjectError(projectName), IMPORT_REQUIRES_NEW_NAME, location), null);
+        }
+        if (location != null)
+        {
+            String locationProblem = ProjectLocation.validate(projectName, location);
+            if (locationProblem != null)
+            {
+                throw new MarkedFailure(locationProblem, null);
+            }
+        }
+    }
+
+    /** Fails the job when the dump folder or the base project went away while the job was queued. */
+    private static void recheckSources(ImportRequest request) throws MarkedFailure
+    {
+        // The job may have waited in the queue: the dump and the base project can have changed.
+        if (!Files.isDirectory(request.importPath))
+        {
+            throw new MarkedFailure("importPath is no longer a directory: " + request.importPath //$NON-NLS-1$
+                + ". No project was created.", null); //$NON-NLS-1$
+        }
+        if (request.baseProjectName != null)
+        {
+            IProject base = ProjectContext.of(request.baseProjectName).project();
+            if (base == null || !base.exists() || !base.isOpen())
+            {
+                throw new MarkedFailure("Base project '" + request.baseProjectName //$NON-NLS-1$
+                    + "' no longer exists or is closed. No project was created.", null); //$NON-NLS-1$
+            }
+        }
+    }
+
+    /** The job's failure for an import call that threw, marked by whether the project now exists. */
+    private static MarkedFailure importFailure(Exception e, String projectName, Path location)
+    {
+        String message = CliReflectionErrors.toErrorMessage(e, IMPORT_2, "CLI"); //$NON-NLS-1$
+        if (location != null)
+        {
+            message += " Check the destination folder '" + ProjectLocation.shown(location) + "' before retrying."; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        IProject created = ProjectContext.of(projectName).project();
+        // Derived from the workspace after the failure: the import may have created the project.
+        return new MarkedFailure(message, created != null && created.exists()
+            ? ImportJobAnswers.MARKER_COMMITTED : ImportJobAnswers.MARKER_UNKNOWN);
     }
 
     private static String existingProjectError(String projectName)

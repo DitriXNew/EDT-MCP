@@ -203,16 +203,21 @@ final class ProviderFactory {
                 var proxy = context.getService(reference);
                 if (proxy == null) { return null; }
                 try {
-                    for (IProxyData data : proxy.getProxyData()) {
-                        if (data.isRequiresAuthentication() && getRequestingHost().equalsIgnoreCase(data.getHost())
-                            && getRequestingPort() == data.getPort() && data.getUserId() != null && data.getPassword() != null) {
-                            return new PasswordAuthentication(data.getUserId(), data.getPassword().toCharArray());
-                        }
-                    }
-                    return null;
+                    return proxyCredentials(proxy.getProxyData(), getRequestingHost(), getRequestingPort());
                 } finally { context.ungetService(reference); }
             }
         });
         return selector;
+    }
+
+    /** The credentials of the authenticated proxy entry at this host and port; null when none has them. */
+    private static PasswordAuthentication proxyCredentials(IProxyData[] entries, String host, int port) {
+        for (IProxyData data : entries) {
+            if (data.isRequiresAuthentication() && host.equalsIgnoreCase(data.getHost())
+                && port == data.getPort() && data.getUserId() != null && data.getPassword() != null) {
+                return new PasswordAuthentication(data.getUserId(), data.getPassword().toCharArray());
+            }
+        }
+        return null;
     }
 }

@@ -411,17 +411,22 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             try {
                 if (!hashes.equals(store.hashes())) { throw new IOException("Model hash changed"); }
             } catch (IOException e) {
-                if (!store.supplied) {
-                    verified = false;
-                    if (!preparing) { state = "Managed model missing or corrupt; start indexing in EDT and confirm the repair download"; }
-                    throw new ModelStore.ModelUnavailable(
-                        "Managed model missing or corrupt; start indexing in EDT and confirm the repair download", e);
-                }
-                identityProblem = "Local model files changed or are corrupt; repair the model, restart EDT and rebuild";
-                state = identityProblem;
-                throw new ModelStore.ModelUnavailable(identityProblem, e);
+                throw identityFailure(e);
             }
         }
+    }
+
+    /** Records a failed model identity check and returns the failure to throw. */
+    private ModelStore.ModelUnavailable identityFailure(IOException e) {
+        if (!store.supplied) {
+            verified = false;
+            if (!preparing) { state = "Managed model missing or corrupt; start indexing in EDT and confirm the repair download"; }
+            return new ModelStore.ModelUnavailable(
+                "Managed model missing or corrupt; start indexing in EDT and confirm the repair download", e);
+        }
+        identityProblem = "Local model files changed or are corrupt; repair the model, restart EDT and rebuild";
+        state = identityProblem;
+        return new ModelStore.ModelUnavailable(identityProblem, e);
     }
 
     @Override public List<float[]> canary(List<String> texts, Role role, boolean forQuery) throws IOException {
@@ -453,35 +458,20 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     private PreparedBatch preparedBatch(List<String> texts, Role role, boolean forQuery, boolean finalEmbedding) throws IOException {
         QueryLease lease = forQuery ? queryLease.get() : null;
         Long deadline = lease == null ? null : lease.deadline();
-        refreshBreaker();
-        if (breaker != null) { throw new BreakerOpen(breaker); }
-        if (identityProblem != null) { throw new IOException(identityProblem); }
-        if (preparing) { throw new ModelStore.ModelUnavailable(SIDECAR_MODEL_DOWNLOAD_IN_PROGRESS); }
+        requireAvailable(forQuery);
         var slot = forQuery ? query : bulk;
-        if (!forQuery && !bulkRefusal.isEmpty()) { throw new BulkRefused(bulkRefusal); }
         BooleanSupplier stop = cancelled();
         boolean validated = false;
-        try {
-            while (!slot.lock.tryLock(100, TimeUnit.MILLISECONDS)) { ModelStore.checkCancelled(stop); }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            if (deadline != null) { throw new QueryNotReady(EMBEDDING_STOPPED); }
-            throw new Stopped(EMBEDDING_STOPPED, e);
-        }
+        lockSlot(slot, deadline, stop);
         try {
             // The query slot never takes the bulk lock, including during canary checks.
             ModelStore.checkCancelled(stop);
-            if (breaker != null) { throw new BreakerOpen(breaker); }
-            if (!forQuery && !bulkRefusal.isEmpty()) { throw new BulkRefused(bulkRefusal); }
-            if (preparing) { throw new ModelStore.ModelUnavailable(SIDECAR_MODEL_DOWNLOAD_IN_PROGRESS); }
+            requireStillAvailable(forQuery);
             try {
                 if (deadline != null && !slot.alive()) {
                     throw new IOException("Query sidecar exited during the request");
                 }
-                String trigger = "canary";
-                if (finalEmbedding) { trigger = forQuery ? QUERY_2 : "embedding"; }
-                Boolean explicit = download.get();
-                if (explicit != null && !forQuery) { trigger += explicit ? " (explicit indexing)" : " (automatic refresh)"; }
+                String trigger = launchTrigger(forQuery, finalEmbedding);
                 var process = deadline == null ? connect(slot, forQuery, stop, trigger) : slot.process.get();
                 validated = true;
                 notice = "";
@@ -493,35 +483,80 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                         // Never send a second request before validating/discarding the old id.
                         drainLeftover(slot, deadline, stop);
                     }
-                    com.google.gson.JsonObject reply;
-                    if (lease == null) {
-                        reply = process.call(EMBED, params, bulkRequestTimeout, stop);
-                    } else {
-                        requireQueryBudget(deadline);
-                        // A leftover was drained above; a superseded caller sends nothing new.
-                        if (lease.superseded().getAsBoolean()) { throw new QueryNotReady("Search superseded"); }
-                        Duration stall = lease.budget().multipliedBy(QUERY_STALL_BUDGET_MULTIPLIER);
-                        if (stall.compareTo(MIN_QUERY_STALL) < 0) { stall = MIN_QUERY_STALL; }
-                        slot.pending = process.send(EMBED, params, stall, nanoClock);
-                        reply = drain(slot, deadline, stop);
-                    }
+                    var reply = embedReply(slot, process, lease, params, stop);
                     result.addAll(SidecarProtocol.decode(reply, descriptor.outputDim(), chunk.size()));
                 }
                 if (forQuery && finalEmbedding) { querySlow = ""; }
                 state = READY;
                 return new PreparedBatch(result, slot.directML);
             } catch (IOException e) {
-                if (deadline != null && (e instanceof QueryNotReady || Thread.currentThread().isInterrupted())) {
-                    if (!Thread.currentThread().isInterrupted() && !stop.getAsBoolean()) {
-                        querySlow = "Query embedding slower than the " + lease.budget().toSeconds()
-                            + " s budget; raise EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS / -Dedt.mcp.semantic.queryTimeoutSeconds";
-                    }
-                    throw e instanceof QueryNotReady ? e : new QueryNotReady(EMBEDDING_STOPPED);
-                }
-                if (!(e instanceof QueryNotReady)) { throw processFailure(slot, stop, e, true, validated && finalEmbedding); }
-                throw e;
+                throw requestFailure(slot, lease, stop, e, validated && finalEmbedding);
             } finally { slot.last = clock.getAsLong(); }
         } finally { slot.lock.unlock(); }
+    }
+
+    /** Fails fast, before waiting for the slot, while the breaker is open, the model is unusable or bulk is refused. */
+    private void requireAvailable(boolean forQuery) throws IOException {
+        refreshBreaker();
+        if (breaker != null) { throw new BreakerOpen(breaker); }
+        if (identityProblem != null) { throw new IOException(identityProblem); }
+        if (preparing) { throw new ModelStore.ModelUnavailable(SIDECAR_MODEL_DOWNLOAD_IN_PROGRESS); }
+        if (!forQuery && !bulkRefusal.isEmpty()) { throw new BulkRefused(bulkRefusal); }
+    }
+
+    /** The same checks again once the slot lock is held: they may have changed while this caller waited. */
+    private void requireStillAvailable(boolean forQuery) throws IOException {
+        if (breaker != null) { throw new BreakerOpen(breaker); }
+        if (!forQuery && !bulkRefusal.isEmpty()) { throw new BulkRefused(bulkRefusal); }
+        if (preparing) { throw new ModelStore.ModelUnavailable(SIDECAR_MODEL_DOWNLOAD_IN_PROGRESS); }
+    }
+
+    /** Takes the slot lock, checking for a stop every 100 ms; an interrupt stops the request. */
+    private static void lockSlot(Slot slot, Long deadline, BooleanSupplier stop) throws IOException {
+        try {
+            while (!slot.lock.tryLock(100, TimeUnit.MILLISECONDS)) { ModelStore.checkCancelled(stop); }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            if (deadline != null) { throw new QueryNotReady(EMBEDDING_STOPPED); }
+            throw new Stopped(EMBEDDING_STOPPED, e);
+        }
+    }
+
+    /** What a launch made by this request is logged as. */
+    private String launchTrigger(boolean forQuery, boolean finalEmbedding) {
+        String trigger = "canary";
+        if (finalEmbedding) { trigger = forQuery ? QUERY_2 : "embedding"; }
+        Boolean explicit = download.get();
+        if (explicit != null && !forQuery) { trigger += explicit ? " (explicit indexing)" : " (automatic refresh)"; }
+        return trigger;
+    }
+
+    /** Embeds one chunk: a bulk call waits up to the bulk timeout, a leased query within its budget. */
+    private com.google.gson.JsonObject embedReply(Slot slot, SidecarProcess process, QueryLease lease,
+        Map<String, ?> params, BooleanSupplier stop) throws IOException {
+        if (lease == null) {
+            return process.call(EMBED, params, bulkRequestTimeout, stop);
+        }
+        requireQueryBudget(lease.deadline());
+        // A leftover was drained above; a superseded caller sends nothing new.
+        if (lease.superseded().getAsBoolean()) { throw new QueryNotReady("Search superseded"); }
+        Duration stall = lease.budget().multipliedBy(QUERY_STALL_BUDGET_MULTIPLIER);
+        if (stall.compareTo(MIN_QUERY_STALL) < 0) { stall = MIN_QUERY_STALL; }
+        slot.pending = process.send(EMBED, params, stall, nanoClock);
+        return drain(slot, lease.deadline(), stop);
+    }
+
+    /** The failure an embedding request throws: a slow or stopped query is not a process failure. */
+    private IOException requestFailure(Slot slot, QueryLease lease, BooleanSupplier stop, IOException e, boolean inferring) {
+        if (lease != null && (e instanceof QueryNotReady || Thread.currentThread().isInterrupted())) {
+            if (!Thread.currentThread().isInterrupted() && !stop.getAsBoolean()) {
+                querySlow = "Query embedding slower than the " + lease.budget().toSeconds()
+                    + " s budget; raise EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS / -Dedt.mcp.semantic.queryTimeoutSeconds";
+            }
+            return e instanceof QueryNotReady ? e : new QueryNotReady(EMBEDDING_STOPPED);
+        }
+        if (!(e instanceof QueryNotReady)) { return processFailure(slot, stop, e, true, inferring); }
+        return e;
     }
 
     /** Drains a previous caller's pending reply; a tokenizer rejection of that caller's text is not this request's failure. */
@@ -564,8 +599,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         if (e instanceof SidecarProtocol.RemoteError remote && TOKENIZE_FAILED.equals(remote.code())) {
             return e;
         }
-        boolean inference = e instanceof SidecarProcess.ProcessExited || e instanceof SidecarProcess.RequestTimeout
-            || e instanceof SidecarProtocol.RemoteError remote && "embed_failed".equals(remote.code());
+        boolean inference = inferenceFailure(e);
         // A validated DirectML session first retries with a smaller batch: memory pressure fails large batches.
         boolean shrink = inferring && slot == bulk && slot.directML && bulkBatch.get() > 1 && inference;
         boolean fallback = !shrink && slot == bulk && (slot.directML || slot.autoConfiguring) && "auto".equals(configuredDevice) && inference;
@@ -573,27 +607,40 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         slot.close();
         if (slot == query) { querySlow = ""; }
         if (!stop.getAsBoolean() && !Thread.currentThread().isInterrupted()) {
-            String reason = String.valueOf(e.getMessage());
-            if (!preparing) { state = reason; }
-            if (shrink) { bulkBatch.updateAndGet(batch -> Math.max(1, batch / 2)); }
-            // A missing model is reported in the status; a refused call repeats the failure that opened the breaker.
-            if (!(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)) {
-                warn((slot == query ? QUERY_2 : "indexing") + " session failed on " + (failedOnDirectML ? "DirectML" : "CPU")
-                    + ": " + reason + nextLaunchNote(fallback, shrink));
-            }
-            if (shrink) {
-                // Like the CPU fallback: no partial vectors, and the retry does not count toward the breaker.
-                return new EmbeddingProvider.FallbackArmed(reason, e);
-            }
-            if (fallback) {
-                // Do not publish partial vectors. The caller may retry the whole
-                // batch; the next bulk launch must use CPU even after idle unload.
-                armFallback(reason);
-                return new EmbeddingProvider.FallbackArmed(reason, e);
-            } else if (countFailures && !(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)
-                && !(e instanceof CpuCanaryFailure) && !(e instanceof BulkRefused)) {
-                failure(reason);
-            }
+            return reportSessionFailure(slot, e, failedOnDirectML, shrink, fallback, countFailures);
+        }
+        return e;
+    }
+
+    /** A crash, timeout or failed embedding of a running session, as opposed to a launch or configuration failure. */
+    private static boolean inferenceFailure(IOException e) {
+        return e instanceof SidecarProcess.ProcessExited || e instanceof SidecarProcess.RequestTimeout
+            || e instanceof SidecarProtocol.RemoteError remote && "embed_failed".equals(remote.code());
+    }
+
+    /** Reports a session failure the caller did not stop: status, warning, batch shrink, CPU fallback or a strike. */
+    private IOException reportSessionFailure(Slot slot, IOException e, boolean failedOnDirectML, boolean shrink,
+        boolean fallback, boolean countFailures) {
+        String reason = String.valueOf(e.getMessage());
+        if (!preparing) { state = reason; }
+        if (shrink) { bulkBatch.updateAndGet(batch -> Math.max(1, batch / 2)); }
+        // A missing model is reported in the status; a refused call repeats the failure that opened the breaker.
+        if (!(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)) {
+            warn((slot == query ? QUERY_2 : "indexing") + " session failed on " + (failedOnDirectML ? "DirectML" : "CPU")
+                + ": " + reason + nextLaunchNote(fallback, shrink));
+        }
+        if (shrink) {
+            // Like the CPU fallback: no partial vectors, and the retry does not count toward the breaker.
+            return new EmbeddingProvider.FallbackArmed(reason, e);
+        }
+        if (fallback) {
+            // Do not publish partial vectors. The caller may retry the whole
+            // batch; the next bulk launch must use CPU even after idle unload.
+            armFallback(reason);
+            return new EmbeddingProvider.FallbackArmed(reason, e);
+        } else if (countFailures && !(e instanceof ModelStore.ModelUnavailable) && !(e instanceof BreakerOpen)
+            && !(e instanceof CpuCanaryFailure) && !(e instanceof BulkRefused)) {
+            failure(reason);
         }
         return e;
     }
@@ -606,80 +653,108 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     private SidecarProcess connect(Slot slot, boolean forQuery, BooleanSupplier stop, String trigger) throws IOException {
         var resident = slot.process.get();
         if (resident != null && resident.alive()) { return resident; }
-        if (resident != null) {
-            boolean fallback = slot == bulk && slot.directML && "auto".equals(configuredDevice);
-            slot.close();
-            // Speculation exempts its own launch failure, not the crash of
-            // an already resident process discovered by that launch.
-            warn("sidecar process exited unexpectedly" + (fallback ? "; the next indexing launch uses CPU" : ""));
-            if (fallback) { armFallback("Sidecar crashed"); }
-            else { failure("Sidecar crashed"); }
-            if (breaker != null) { throw new BreakerOpen(breaker); }
-        }
+        if (resident != null) { retireCrashed(slot); }
         if (sidecarStore != null) { ensureSidecarInstalled(stop); }
         store.ensure(false, stop, s -> state = s);
         if (!hashes.equals(store.hashes())) { throw new ModelStore.ModelUnavailable("Local model files changed; restart EDT and rebuild"); }
-        state = "starting " + (forQuery ? QUERY_2 : "bulk");
-        slot.process.set(spawn(stop, forQuery ? QUERY_2 : "bulk", trigger));
-        int pool = forQuery ? 1 : sessions;
-        int threads = forQuery ? Math.min(2, Runtime.getRuntime().availableProcessors()) : intraThreads;
-        String requested = forQuery || !runtimeFallback.isEmpty() ? "cpu" : configuredDevice;
-        int batch = "cpu".equals(requested) ? 1 : bulkBatch.get();
+        String slotName = forQuery ? QUERY_2 : "bulk";
+        state = "starting " + slotName;
+        slot.process.set(spawn(stop, slotName, trigger));
+        var launch = launchSettings(forQuery);
         // Until validated, auto may be running DirectML: its crash or timeout is a fallback, not a strike.
-        slot.autoConfiguring = slot == bulk && windows && "auto".equals(requested);
+        slot.autoConfiguring = slot == bulk && windows && "auto".equals(launch.requested());
         var info = slot.process.get().call("configure", Map.ofEntries(
             Map.entry("model_path", store.directory.toString()), Map.entry("model_file", store.modelFile()),
             Map.entry("max_length", 512), Map.entry("truncate_dim", descriptor.truncateDim()),
-            Map.entry("sessions", pool), Map.entry("intra_threads", threads), Map.entry("micro_batch", batch),
-            Map.entry("query_prefix", ""), Map.entry("document_prefix", ""), Map.entry(DEVICE, requested)),
+            Map.entry("sessions", launch.pool()), Map.entry("intra_threads", launch.threads()),
+            Map.entry("micro_batch", launch.batch()),
+            Map.entry("query_prefix", ""), Map.entry("document_prefix", ""), Map.entry(DEVICE, launch.requested())),
             Duration.ofMinutes(3), stop);
         try {
-            if (!info.get("configured").getAsBoolean()
-                || !hashes.get(store.modelFile()).equals(info.get("model_fingerprint").getAsString())
-                || info.get("model_dim").getAsInt() != ProviderDescriptor.USER2.outputDim()
-                || info.get("dim").getAsInt() != descriptor.outputDim() || info.get("max_length").getAsInt() != 512
-                || !info.get("query_prefix").getAsString().isEmpty()
-                || !info.get("module_chain").toString().equals("[\"mean_pooling\",\"l2_normalize\"]")
-                || !info.get("document_prefix").getAsString().isEmpty()) {
-                throw new IOException("Sidecar configuration or model fingerprint mismatch");
-            }
-            String effective = validateDevice(info, requested, pool, threads, batch);
-            if (!windows && "dml".equals(info.get(DEVICE).getAsString())) { throw new IOException("DirectML response on non-Windows sidecar"); }
-            var actual = info.getAsJsonObject("file_sha256");
-            if (!actual.keySet().equals(hashes.keySet())) { throw new IOException("Unexpected sidecar model files"); }
-            for (var entry : hashes.entrySet()) {
-                if (!entry.getValue().equals(actual.get(entry.getKey()).getAsString())) {
-                    throw new IOException("Sidecar model bundle fingerprint mismatch");
-                }
-            }
+            String effective = validateConfigured(info, launch);
             slot.directML = "dml".equals(info.get(DEVICE).getAsString());
             slot.autoConfiguring = false;
             if (forQuery) { queryDevice = effective; } else { bulkDevice = effective; }
         } catch (RuntimeException e) { throw new IOException("Invalid sidecar configure response", e); }
-        if (slot.directML) {
-            double min;
-            try { min = crossDeviceCanaries(slot, stop); }
-            catch (SidecarProtocol.RemoteError e) {
-                if (TOKENIZE_FAILED.equals(e.code())) {
-                    throw new CpuCanaryFailure(e);
-                }
-                throw e;
-            }
-            launchLog.accept(String.format(Locale.ROOT, "DirectML/CPU canary min cosine %.9f", min));
-            if (min < EmbeddingProvider.CANARY_COSINE) {
-                String reason = String.format(Locale.ROOT, "DirectML vectors deviate from CPU (cosine %.9f)", min);
-                if (!"auto".equals(configuredDevice)) {
-                    bulkRefusal = reason + "; set device=auto or cpu";
-                    throw new BulkRefused(bulkRefusal);
-                }
-                slot.close();
-                armFallback(reason);
-                return connect(slot, false, stop, trigger);
-            }
+        if (slot.directML && !directMLMatchesCpu(slot, stop)) {
+            return connect(slot, false, stop, trigger);
         }
         verified = true;
         slot.generation.incrementAndGet();
         return slot.process.get();
+    }
+
+    /** Session pool, intra-op threads, requested device and inference batch of a sidecar launch. */
+    private record LaunchSettings(int pool, int threads, String requested, int batch) {}
+
+    private LaunchSettings launchSettings(boolean forQuery) {
+        int pool = forQuery ? 1 : sessions;
+        int threads = forQuery ? Math.min(2, Runtime.getRuntime().availableProcessors()) : intraThreads;
+        String requested = forQuery || !runtimeFallback.isEmpty() ? "cpu" : configuredDevice;
+        int batch = "cpu".equals(requested) ? 1 : bulkBatch.get();
+        return new LaunchSettings(pool, threads, requested, batch);
+    }
+
+    /** Closes a resident process found dead: a strike, or the CPU fallback for an auto DirectML bulk session. */
+    private void retireCrashed(Slot slot) throws BreakerOpen {
+        boolean fallback = slot == bulk && slot.directML && "auto".equals(configuredDevice);
+        slot.close();
+        // Speculation exempts its own launch failure, not the crash of
+        // an already resident process discovered by that launch.
+        warn("sidecar process exited unexpectedly" + (fallback ? "; the next indexing launch uses CPU" : ""));
+        if (fallback) { armFallback("Sidecar crashed"); }
+        else { failure("Sidecar crashed"); }
+        if (breaker != null) { throw new BreakerOpen(breaker); }
+    }
+
+    /** Checks the configure reply against the pinned model and the requested launch; returns the effective device. */
+    private String validateConfigured(com.google.gson.JsonObject info, LaunchSettings launch) throws IOException {
+        if (!info.get("configured").getAsBoolean()
+            || !hashes.get(store.modelFile()).equals(info.get("model_fingerprint").getAsString())
+            || info.get("model_dim").getAsInt() != ProviderDescriptor.USER2.outputDim()
+            || info.get("dim").getAsInt() != descriptor.outputDim() || info.get("max_length").getAsInt() != 512
+            || !info.get("query_prefix").getAsString().isEmpty()
+            || !info.get("module_chain").toString().equals("[\"mean_pooling\",\"l2_normalize\"]")
+            || !info.get("document_prefix").getAsString().isEmpty()) {
+            throw new IOException("Sidecar configuration or model fingerprint mismatch");
+        }
+        String effective = validateDevice(info, launch.requested(), launch.pool(), launch.threads(), launch.batch());
+        if (!windows && "dml".equals(info.get(DEVICE).getAsString())) { throw new IOException("DirectML response on non-Windows sidecar"); }
+        var actual = info.getAsJsonObject("file_sha256");
+        if (!actual.keySet().equals(hashes.keySet())) { throw new IOException("Unexpected sidecar model files"); }
+        for (var entry : hashes.entrySet()) {
+            if (!entry.getValue().equals(actual.get(entry.getKey()).getAsString())) {
+                throw new IOException("Sidecar model bundle fingerprint mismatch");
+            }
+        }
+        return effective;
+    }
+
+    /**
+     * Compares the configured DirectML session with CPU. False after a deviation under device=auto, which closes the
+     * slot and arms the CPU fallback; any other device refuses bulk work.
+     */
+    private boolean directMLMatchesCpu(Slot slot, BooleanSupplier stop) throws IOException {
+        double min;
+        try { min = crossDeviceCanaries(slot, stop); }
+        catch (SidecarProtocol.RemoteError e) {
+            if (TOKENIZE_FAILED.equals(e.code())) {
+                throw new CpuCanaryFailure(e);
+            }
+            throw e;
+        }
+        launchLog.accept(String.format(Locale.ROOT, "DirectML/CPU canary min cosine %.9f", min));
+        if (min < EmbeddingProvider.CANARY_COSINE) {
+            String reason = String.format(Locale.ROOT, "DirectML vectors deviate from CPU (cosine %.9f)", min);
+            if (!"auto".equals(configuredDevice)) {
+                bulkRefusal = reason + "; set device=auto or cpu";
+                throw new BulkRefused(bulkRefusal);
+            }
+            slot.close();
+            armFallback(reason);
+            return false;
+        }
+        return true;
     }
 
     // The bulk lock owns this unpublished process. The query slot never
@@ -712,23 +787,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
     // starts configuring. Its owner has an independent cancellation budget.
     private float[] cpuCanary(String text, Role role, BooleanSupplier stop) throws IOException {
         try {
-            while (true) {
-                ModelStore.checkCancelled(stop);
-                var startup = queryStartup.get();
-                if (startup == null || startup.isDone()) {
-                    if (!query.lock.tryLock(100, TimeUnit.MILLISECONDS)) { continue; }
-                    try {
-                        startup = queryStartup.get();
-                        if (startup == null || startup.isDone()) {
-                            if (query.alive()) {
-                                return embedOn(List.of(text), role, true, false).get(0);
-                            }
-                            startup = startQueryIfNeeded("canary", true);
-                        }
-                    } finally { query.lock.unlock(); }
-                }
-                do { ModelStore.checkCancelled(stop); } while (!startupDone(startup));
-            }
+            return cpuCanaryOnQuerySlot(text, role, stop);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new Stopped(EMBEDDING_STOPPED, e);
@@ -736,6 +795,43 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             if (e.getCause() instanceof IOException io) { throw io; }
             throw new IOException("CPU canary startup failed", e.getCause());
         }
+    }
+
+    private float[] cpuCanaryOnQuerySlot(String text, Role role, BooleanSupplier stop)
+        throws IOException, InterruptedException, ExecutionException {
+        while (true) {
+            ModelStore.checkCancelled(stop);
+            var startup = queryStartup.get();
+            if (isSettled(startup)) {
+                if (!query.lock.tryLock(100, TimeUnit.MILLISECONDS)) { continue; }
+                CanaryStep step;
+                try {
+                    step = canaryStep(text, role);
+                } finally { query.lock.unlock(); }
+                if (step.vector != null) { return step.vector; }
+                startup = step.startup;
+            }
+            do { ModelStore.checkCancelled(stop); } while (!startupDone(startup));
+        }
+    }
+
+    /** The CPU canary vector, or else the query startup to wait for. */
+    private static final class CanaryStep {
+        final float[] vector;
+        final CompletableFuture<Void> startup;
+        CanaryStep(float[] vector, CompletableFuture<Void> startup) { this.vector = vector; this.startup = startup; }
+    }
+
+    /** Under the query lock: embeds on a live query slot, or starts one when no startup is pending. */
+    private CanaryStep canaryStep(String text, Role role) throws IOException {
+        var startup = queryStartup.get();
+        if (isSettled(startup)) {
+            if (query.alive()) {
+                return new CanaryStep(embedOn(List.of(text), role, true, false).get(0), null);
+            }
+            startup = startQueryIfNeeded("canary", true);
+        }
+        return new CanaryStep(null, startup);
     }
 
     /** Waits up to 100 ms for the query startup; true once it has completed. */
@@ -748,12 +844,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         String actual = info.get(DEVICE).getAsString();
         boolean gpu = "dml".equals(actual);
         String fallback = optionalString(info, "fallback_reason");
-        if (!(gpu || "cpu".equals(actual)) || (!"auto".equals(requested) && !requested.equals(actual))
-            || ((!"auto".equals(requested) || gpu) && !fallback.isEmpty()) || ("auto".equals(requested) && !gpu && fallback.isBlank())
-            || info.get("sessions").getAsInt() != (gpu ? 1 : pool)
-            || info.get("intra_threads").getAsInt() != threads
-            || info.get("inference_batch_size").getAsInt() != (gpu ? batch : 1)
-            || info.get("query_batch_size").getAsInt() != 1) {
+        if (deviceRejected(requested, actual, gpu, fallback) || sizesMismatch(info, gpu, pool, threads, batch)) {
             throw new IOException("Sidecar device configuration mismatch");
         }
         String result;
@@ -768,6 +859,20 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         return result + (fallback.isEmpty() ? "" : "; fallback: " + fallback)
             + (clamp.isEmpty() ? "" : "; " + clamp);
     }
+    /** True when the reported device or fallback reason contradicts the requested device. */
+    private static boolean deviceRejected(String requested, String actual, boolean gpu, String fallback) {
+        return !(gpu || "cpu".equals(actual)) || (!"auto".equals(requested) && !requested.equals(actual))
+            || ((!"auto".equals(requested) || gpu) && !fallback.isEmpty()) || ("auto".equals(requested) && !gpu && fallback.isBlank());
+    }
+
+    /** True when the reported sessions, threads or batch sizes differ from the launch on that device. */
+    private static boolean sizesMismatch(com.google.gson.JsonObject info, boolean gpu, int pool, int threads, int batch) {
+        return info.get("sessions").getAsInt() != (gpu ? 1 : pool)
+            || info.get("intra_threads").getAsInt() != threads
+            || info.get("inference_batch_size").getAsInt() != (gpu ? batch : 1)
+            || info.get("query_batch_size").getAsInt() != 1;
+    }
+
     private static String optionalString(com.google.gson.JsonObject info, String key) {
         var value = info.get(key);
         return value == null || value.isJsonNull() ? "" : value.getAsString();
@@ -777,27 +882,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         var future = new CompletableFuture<SidecarProcess>();
         boolean handedOff = false;
         try {
-            spawner.execute(() -> {
-                try {
-                    ModelStore.checkCancelled(stop);
-                    launchLog.accept("Launching sidecar slot=" + slot + " trigger=" + trigger);
-                    // Acquire before checking the installed executable and
-                    // keep the lease until the actual process exits (also on
-                    // cancelled/late spawn, close or idle eviction).
-                    Runnable release = acquireSidecarUse();
-                    try { // NOSONAR the lease is released only when not handed to the process
-                        if (sidecarStore != null) { ensureSidecarInstalled(stop); }
-                        var executable = sidecarStore == null ? command : List.of(sidecarStore.executable().toString());
-                        Runnable processLease = release;
-                        release = null; // The constructor owns this lease, including launch failure.
-                        var child = new SidecarProcess(executable, windows, log, processLease);
-                        if (!future.complete(child)) { child.close(); }
-                    } finally { if (release != null) { release.run(); } }
-                } catch (Throwable e) { // NOSONAR fail the future for its waiters; an Error is rethrown
-                    future.completeExceptionally(e);
-                    if (e instanceof Error fatal) { throw fatal; }
-                }
-            });
+            spawner.execute(() -> launchSidecar(future, stop, slot, trigger));
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             while (true) {
                 ModelStore.checkCancelled(stop);
@@ -819,6 +904,29 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
                 future.thenAccept(SidecarProcess::close);
                 future.cancel(false);
             }
+        }
+    }
+
+    /** Runs on the spawner thread: launches the sidecar process and completes {@code future} with it. */
+    private void launchSidecar(CompletableFuture<SidecarProcess> future, BooleanSupplier stop, String slot, String trigger) {
+        try {
+            ModelStore.checkCancelled(stop);
+            launchLog.accept("Launching sidecar slot=" + slot + " trigger=" + trigger);
+            // Acquire before checking the installed executable and
+            // keep the lease until the actual process exits (also on
+            // cancelled/late spawn, close or idle eviction).
+            Runnable release = acquireSidecarUse();
+            try { // NOSONAR the lease is released only when not handed to the process
+                if (sidecarStore != null) { ensureSidecarInstalled(stop); }
+                var executable = sidecarStore == null ? command : List.of(sidecarStore.executable().toString());
+                Runnable processLease = release;
+                release = null; // The constructor owns this lease, including launch failure.
+                var child = new SidecarProcess(executable, windows, log, processLease);
+                if (!future.complete(child)) { child.close(); }
+            } finally { if (release != null) { release.run(); } }
+        } catch (Throwable e) { // NOSONAR fail the future for its waiters; an Error is rethrown
+            future.completeExceptionally(e);
+            if (e instanceof Error fatal) { throw fatal; }
         }
     }
 
@@ -876,17 +984,7 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         for (Slot slot : List.of(bulk, query)) {
             if (!slot.lock.tryLock()) { continue; }
             try {
-                if (slot.pending != null) {
-                    try {
-                        // Poll even without a new query. A timeout only counts if the send-time
-                        // bound elapsed, not because the caller left or the idle TTL expired.
-                        if (slot.pending.stalled()) { throw new SidecarProcess.RequestTimeout(); }
-                        if (slot.pending.reply.isDone()) {
-                            drain(slot, nanoClock.getAsLong() + MIN_QUERY_STALL.toNanos(), () -> closed);
-                            slot.last = clock.getAsLong();
-                        }
-                    } catch (IOException e) { processFailure(slot, () -> closed, e); }
-                }
+                pollPending(slot);
                 if (slot.pending == null && slot.process.get() != null && clock.getAsLong() - slot.last >= idle.toMillis()) {
                     slot.unload();
                     if (slot == query) { querySlow = ""; }
@@ -894,6 +992,20 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
             } finally { slot.lock.unlock(); }
         }
         if (bulk.process.get() == null && query.process.get() == null && READY.equals(state)) { state = IDLE_UNLOADED; }
+    }
+
+    /** Under the slot lock: settles a pending reply that has landed, or fails a stalled one. */
+    private void pollPending(Slot slot) {
+        if (slot.pending == null) { return; }
+        try {
+            // Poll even without a new query. A timeout only counts if the send-time
+            // bound elapsed, not because the caller left or the idle TTL expired.
+            if (slot.pending.stalled()) { throw new SidecarProcess.RequestTimeout(); }
+            if (slot.pending.reply.isDone()) {
+                drain(slot, nanoClock.getAsLong() + MIN_QUERY_STALL.toNanos(), () -> closed);
+                slot.last = clock.getAsLong();
+            }
+        } catch (IOException e) { processFailure(slot, () -> closed, e); }
     }
 
     @Override public void close() {

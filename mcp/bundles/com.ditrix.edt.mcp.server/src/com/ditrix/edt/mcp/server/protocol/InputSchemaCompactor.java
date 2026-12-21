@@ -486,6 +486,24 @@ public final class InputSchemaCompactor
             return kept;
         }
         JsonObject declared = properties.getAsJsonObject();
+        addLocationParameters(declared, kept);
+        for (List<String> pair : MODULE_ADDRESS_PAIRS)
+        {
+            if (declared.has(pair.get(0)) && declared.has(pair.get(1)))
+            {
+                kept.addAll(pair);
+            }
+        }
+        if (declaresModuleList(declared))
+        {
+            kept.add(McpKeys.MODULES);
+        }
+        return kept;
+    }
+
+    /** Adds each parameter of {@code declared} whose text ends with {@link #LOCATION_SHAPE}. */
+    private static void addLocationParameters(JsonObject declared, Set<String> kept)
+    {
         for (String name : declared.keySet())
         {
             JsonElement param = declared.get(name);
@@ -495,21 +513,15 @@ public final class InputSchemaCompactor
                 kept.add(name);
             }
         }
-        for (List<String> pair : MODULE_ADDRESS_PAIRS)
-        {
-            if (declared.has(pair.get(0)) && declared.has(pair.get(1)))
-            {
-                kept.addAll(pair);
-            }
-        }
+    }
+
+    /** Whether {@code declared} has a {@code modules} list whose items declare {@code fqn}. */
+    private static boolean declaresModuleList(JsonObject declared)
+    {
         JsonElement list = declared.get(McpKeys.MODULES);
         JsonElement items = list != null && list.isJsonObject() ? list.getAsJsonObject().get(KEY_ITEMS) : null;
         JsonElement members = items != null && items.isJsonObject() ? items.getAsJsonObject().get(KEY_PROPERTIES) : null;
-        if (members != null && members.isJsonObject() && members.getAsJsonObject().has(McpKeys.FQN))
-        {
-            kept.add(McpKeys.MODULES);
-        }
-        return kept;
+        return members != null && members.isJsonObject() && members.getAsJsonObject().has(McpKeys.FQN);
     }
 
     /** Reduces each named parameter to its opaque form: {@code object}, or array of {@code object}. */

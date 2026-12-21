@@ -217,20 +217,32 @@ public final class HeadlessLifetime implements AutoCloseable
         return new Lease() {
             private boolean released;
             @Override public void close() {
-                Runnable ready = null;
+                Runnable ready;
                 synchronized (HeadlessLifetime.this) {
                     if (released) { return; }
                     released = true;
-                    if (client) { clients--; } else { tools--; }
-                    if (tools == 0 && preDrainDone && afterDrain != null) {
-                        ready = afterDrain;
-                        afterDrain = null;
-                    }
-                    arm();
+                    ready = releaseLocked(client);
                 }
                 if (ready != null) { ready.run(); }
             }
         };
+    }
+
+    /**
+     * Counts a lease out; the caller holds this lifetime's monitor.
+     *
+     * @return the after-drain callback to run outside the monitor, or {@code null}
+     */
+    private Runnable releaseLocked(boolean client)
+    {
+        Runnable ready = null;
+        if (client) { clients--; } else { tools--; }
+        if (tools == 0 && preDrainDone && afterDrain != null) {
+            ready = afterDrain;
+            afterDrain = null;
+        }
+        arm();
+        return ready;
     }
 
     /** A worker retains its lease until exit is confirmed or the stop grace expires. */
