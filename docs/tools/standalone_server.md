@@ -11,6 +11,7 @@ Report, stop or start the EDT standalone server (ibsrv) of a wst-server applicat
 | confirm | — | boolean | For stop/restart: omit to preview what ends, true to do it. Refused on status/start. |
 | standaloneServerPortConflict | — | string | For start/restart only. On a standalone-server port conflict: cancel (default) = fail and name the busy ports; reassign = move the server to free ports (rewrites its configuration). |
 | waitSeconds | — | integer | Seconds a start, stop or restart waits before returning a jobId; defaults to 20, accepts 0 to 45. |
+| waitSeconds | — | integer | Seconds this call waits before returning the job; default 20, integer 0..45; expiry does not cancel the operation |
 
 ## Guide
 Reports, stops, starts or restarts the EDT standalone server (`ibsrv`) of a `wst-server` application - for example to release a file infobase so Designer or `ibcmd` can open it directly, and to bring the server back afterwards.
@@ -28,7 +29,7 @@ Only applications whose EDT type is `wst-server` are served; a file or client/se
 
 ## Job mode
 
-`status` and the previews answer in the call. A confirmed `stop` or `restart` obtains consent in the call; it and a `start` then run as a job. A job that ends within `waitSeconds` (default 20, 0..45) answers directly. Otherwise the answer is `status: "running"` with a `jobId`: poll `get_job_status`, which delivers the same final JSON, and do not repeat the call - a second one is refused with that `jobId`. `action=status` keeps reading the server meanwhile.
+`status` and the previews answer in the call. A confirmed `stop` or `restart` obtains consent in the call; it and a `start` then run as a job. A job that ends within `waitSeconds` (default 20, 0..45) answers directly. Otherwise the answer is `status: "running"` with a `jobId`: poll `get_job_status`, which delivers the same final JSON, and do not repeat the call - a second one is refused and names that job as `blockingJobId`. `action=status` keeps reading the server meanwhile.
 
 `cancel_job` stops the job only while it is queued or waits for the infobase lock; then nothing changed. Once EDT is asked to stop or start the server it answers `alreadyCommitted` and the job runs to its end. A job that does not get its turn within 5 minutes is dropped with nothing started.
 

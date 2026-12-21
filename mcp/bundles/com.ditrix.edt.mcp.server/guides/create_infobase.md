@@ -74,6 +74,8 @@ The arguments, the project, the existing database (`register`) and the registere
 
 `cancel_job` stops the job only before the first change (the database directory, the launcher registration or the server). After that it answers `alreadyCommitted` and the job runs to its end. An error after the first change carries `mutationCommitted` when a database or a server was left behind, otherwise `mutationOutcomeUnknown`, and names what was created and what the rollback removed.
 
+The job holds the project: a `delete_project` or another project job on it is refused meanwhile, and `create_infobase` is refused while such a job runs; `blockingJobId` names the running one.
+
 The user and password are not kept with the job, and the call history omits the bodies of this call and of the polls of its job.
 
 ## What it does

@@ -112,7 +112,8 @@ final class RenameExecution
         // The confirm job's point of no return, after every check: a cancelled job never starts the cascade.
         if (!progress.admitApply())
         {
-            return RenameConfirmJobs.cancelledError(objectFqn, newName);
+            return ToolResult.error("The rename of '" + objectFqn + "' to '" + newName //$NON-NLS-1$ //$NON-NLS-2$
+                + "' was stopped before EDT applied it. Nothing was renamed.").toJson(); //$NON-NLS-1$
         }
 
         // Past the gate the rename is authorised to rewrite the model, and from here on a caller

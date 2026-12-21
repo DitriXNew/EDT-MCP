@@ -24,10 +24,10 @@ import java.util.Map;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.utils.LocationScrubber;
-import com.ditrix.edt.mcp.server.utils.SetupJobs;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreation;
 
 /**
@@ -75,14 +75,14 @@ public class CreateInfobaseTool implements IMcpTool
             + "EDT may open a Designer connection during binding when a runtime is installed. " //$NON-NLS-1$
             + "Passing user/password/access STORES those credentials in EDT's infobase settings - " //$NON-NLS-1$
             + "the secret PERSISTS beyond this call and is reused by later connections. " //$NON-NLS-1$
-            + SetupJobs.DESCRIPTION
+            + OperationJob.DESCRIPTION
             + "Parameters and examples: get_tool_guide('create_infobase')."; //$NON-NLS-1$
     }
 
     @Override
     public String getInputSchema()
     {
-        return SetupJobs.waitProperty(JsonSchemaBuilder.object()
+        return OperationJob.waitProperty(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
                 "EDT configuration project to bind the new infobase to (required).", true) //$NON-NLS-1$
             .enumProperty("mode", //$NON-NLS-1$
@@ -139,7 +139,7 @@ public class CreateInfobaseTool implements IMcpTool
     @Override
     public String getOutputSchema()
     {
-        return SetupJobs.jobProperties(JsonSchemaBuilder.object()
+        return OperationJob.jobProperties(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.ACTION, "'created' (mode=create) or 'registered' (mode=register).") //$NON-NLS-1$
             .stringProperty(KEY_APPLICATION_KIND,

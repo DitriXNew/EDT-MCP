@@ -113,7 +113,7 @@ public class RenameConfirmJobsTest
         assertEquals(CancellationOutcome.CANCELLED, jobs.cancel(id).getOutcome());
         JobSnapshot cancelled = jobs.await(id, 30_000L);
         assertEquals(Status.CANCELLED, cancelled.getStatus());
-        assertTrue(BackgroundJobRenderer.render(cancelled).contains("Nothing was renamed.")); //$NON-NLS-1$
+        assertTrue(BackgroundJobRenderer.render(cancelled).contains("before the first change. Nothing ran.")); //$NON-NLS-1$
         assertEquals("EDT still runs the check, so the project stays held", id, //$NON-NLS-1$
             BackgroundJobAdmission.activeProjectJob(jobs, PROJECT).getId());
 

@@ -76,7 +76,7 @@ public final class BackgroundJobAdmission
     /**
      * One job over a tool-local target and every project its work rewrites, e.g. a repository and its projects.
      *
-     * @param target the tool-local target
+     * @param target the tool-local target, or {@code null} for none
      * @param projectNames the projects held too, against every tool; may be empty
      * @param cancellation the owner's committed-work cancellation capability, or {@code null} for none
      * @param work the work
@@ -100,7 +100,10 @@ public final class BackgroundJobAdmission
     private List<Object> targets(Object target, Collection<String> projectNames)
     {
         List<Object> targets = new ArrayList<>();
-        targets.add(new ToolTarget(owningTool, target));
+        if (target != null)
+        {
+            targets.add(new ToolTarget(owningTool, target));
+        }
         projectNames.forEach(name -> targets.add(new ProjectTarget(name)));
         return targets;
     }

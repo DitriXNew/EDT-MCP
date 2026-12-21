@@ -10,7 +10,6 @@ import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseAssociation.valid
 import static com.ditrix.edt.mcp.server.tools.infobase.StandaloneCreation.createStandaloneServer;
 
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -21,12 +20,12 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.tools.impl.CreateInfobaseTool;
 import com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport;
 import com.ditrix.edt.mcp.server.utils.InfobaseTarget;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.ServerInfobaseTarget;
-import com.ditrix.edt.mcp.server.utils.SetupJobs;
 
 /** Validates creation options and dispatches to the requested infobase kind. */
 public final class InfobaseCreation
@@ -106,13 +105,14 @@ public final class InfobaseCreation
             }
         }
 
-        Integer waitSeconds = SetupJobs.readWaitSeconds(params);
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
         if (waitSeconds == null)
         {
-            return SetupJobs.waitSecondsError(params);
+            return OperationJob.waitSecondsError(params);
         }
-        return dispatch(params, serverTarget, infobaseServer, infobaseRef,
-            job(params, jobs, waitSeconds.intValue(), serverTarget));
+        InfobaseJob job = job(params, jobs, waitSeconds.intValue(), serverTarget);
+        String busy = OperationJob.busyRefusal(jobs, job.call());
+        return busy != null ? busy : dispatch(params, serverTarget, infobaseServer, infobaseRef, job);
     }
 
     /** What the call's answers say about its job, and what the job's record must not keep. */
@@ -122,12 +122,11 @@ public final class InfobaseCreation
         String infobase = serverTarget ? JsonUtils.extractStringArgument(params, KEY_INFOBASE_SERVER) + "/" //$NON-NLS-1$
             + JsonUtils.extractStringArgument(params, KEY_INFOBASE_REF)
             : JsonUtils.extractStringArgument(params, KEY_INFOBASE_FILE);
-        Map<String, Object> identity = new LinkedHashMap<>();
-        identity.put(McpKeys.PROJECT, projectName);
-        SetupJobs.Call call = new SetupJobs.Call(CreateInfobaseTool.NAME, "the creation or registration of infobase '" //$NON-NLS-1$
+        OperationJob.Call call = new OperationJob.Call(CreateInfobaseTool.NAME, "the creation or registration of infobase '" //$NON-NLS-1$
             + infobase + "' for project '" + projectName + "'", //$NON-NLS-1$ //$NON-NLS-2$
             "Check get_applications for project '" + projectName + "' and the infobase itself before creating or " //$NON-NLS-1$ //$NON-NLS-2$
-                + "registering it again.", identity); //$NON-NLS-1$
+                + "registering it again.", OperationJob.DEFAULT_BUDGET_MS, OperationJob.Hold.project(projectName), //$NON-NLS-1$
+            Map.of(McpKeys.PROJECT, projectName));
         return new InfobaseJob(jobs, waitSeconds, call, SECRET_KEYS.stream()
             .map(key -> JsonUtils.extractStringArgument(params, key)).filter(Objects::nonNull).collect(Collectors.toSet()));
     }

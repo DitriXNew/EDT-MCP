@@ -135,7 +135,7 @@ public class InfobaseExtensionsJobTest
         assertEquals(BackgroundJobs.Status.CANCELLED, jobs.await(jobId, 30_000L).getStatus());
         // The Designer connection still hangs, so the application is not free yet.
         String busy = tool.execute(confirm);
-        assertEquals(jobId, json(busy).get("jobId").getAsString()); //$NON-NLS-1$
+        assertEquals(jobId, json(busy).get("blockingJobId").getAsString()); //$NON-NLS-1$
         assertTrue(busy, ToolResult.isErrorPayload(busy));
         assertEquals("a busy application asks nobody", 1, platform.consents.get()); //$NON-NLS-1$
 

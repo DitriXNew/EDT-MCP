@@ -27,6 +27,7 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationMan
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationContext;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
@@ -104,6 +105,17 @@ public class DeleteInfobaseJobTest
             () -> branch)).getAsJsonObject();
     }
 
+    /** The project stays held until the cancelled worker has unwound. */
+    private void awaitProjectFree() throws InterruptedException
+    {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (BackgroundJobAdmission.activeProjectJob(jobs, "project") != null) //$NON-NLS-1$
+        {
+            assertTrue("the project was never released", System.nanoTime() < end); //$NON-NLS-1$
+            Thread.sleep(10);
+        }
+    }
+
     private static void await(CountDownLatch latch)
     {
         try
@@ -179,6 +191,7 @@ public class DeleteInfobaseJobTest
         // The bindings lock was given back: the next deletion runs.
         phases.set(0);
         betweenPhases = () -> { };
+        awaitProjectFree();
         assertTrue(delete(true, 30).get("success").getAsBoolean()); //$NON-NLS-1$
     }
 
@@ -196,6 +209,9 @@ public class DeleteInfobaseJobTest
         assertEquals("running", pending.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         String id = pending.get("jobId").getAsString(); //$NON-NLS-1$
         await(removing);
+        int asked = prompts.get();
+        assertEquals("a held project asks nobody", id, delete(true, 0).get("blockingJobId").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(asked, prompts.get());
         assertEquals(CancellationOutcome.ALREADY_COMMITTED, jobs.cancel(id).getOutcome());
         finish.countDown();
         JobSnapshot done = BackgroundJobPolling.poll(jobs, id, 30);

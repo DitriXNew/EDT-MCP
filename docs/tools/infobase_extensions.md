@@ -16,7 +16,7 @@ List installed infobase extensions and install, update or uninstall .cfe files. 
 | confirm | — | boolean | Default false previews; true requests consent and executes the write. |
 | expectedHash | — | string | Required with confirm=true: contentHash from the preview; changed inputs require a fresh preview. |
 | timeoutSeconds | — | integer | Operation deadline, 10..386; default 120; bounds the job, planning included. A timeout does not imply rollback. |
-| waitSeconds | — | integer | Seconds to wait before returning a jobId; defaults to 20, accepts 0 to 45. |
+| waitSeconds | — | integer | Seconds this call waits before returning the job; default 20, integer 0..45; expiry does not cancel the operation |
 
 ## Guide
 Manage compiled configuration extensions directly in an infobase, without importing an extension
@@ -72,7 +72,7 @@ Creating an extension only in the infobase, without an EDT project or a `.cfe`, 
 Every action runs as a job; consent for a write is asked in the call, before the job starts. A job that ends within
 `waitSeconds` answers directly. Otherwise the answer is `status:"running"` with a `jobId`: poll `get_job_status`,
 which delivers the same final JSON, and do not repeat the call. While a confirmed write holds an application, a
-second confirmed write on it is refused with that `jobId`.
+second confirmed write on it is refused and names that job as `blockingJobId`.
 
 `cancel_job` stops a list, a preview, and a write until the Designer write starts; such a cancel changes nothing.
 After that it answers `alreadyCommitted`: a Designer operation is not transactional, so the job runs to its end.

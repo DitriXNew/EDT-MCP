@@ -45,7 +45,7 @@ import com.ditrix.edt.mcp.server.tools.impl.ResyncToDiskTool;
 import com.ditrix.edt.mcp.server.tools.impl.SearchInCodeTool;
 import com.ditrix.edt.mcp.server.tools.impl.SearchInDcsTool;
 import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
-import com.ditrix.edt.mcp.server.utils.SetupJobs;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 
@@ -107,7 +107,7 @@ public class SchemaExecuteParamParityTest
 
     /** The setup tools' shared reader of {@code waitSeconds}. */
     private static final Pattern SETUP_WAIT_READER = Pattern.compile(
-        "SetupJobs\\s*\\.\\s*readWaitSeconds\\s*\\(\\s*params\\s*\\)"); //$NON-NLS-1$
+        "OperationJob\\s*\\.\\s*readWaitSeconds\\s*\\(\\s*params\\s*\\)"); //$NON-NLS-1$
 
     /** A {@code [modifier] static final String NAME = "value"} constant definition. */
     private static final Pattern STRING_CONSTANT = Pattern.compile(
@@ -148,7 +148,7 @@ public class SchemaExecuteParamParityTest
     public void theSetupWaitReaderReadsItsKey()
     {
         org.junit.Assert.assertEquals(Set.of("waitSeconds"), //$NON-NLS-1$
-            readKeys("Integer waitSeconds = SetupJobs.readWaitSeconds(params);", Map.of())); //$NON-NLS-1$
+            readKeys("Integer waitSeconds = OperationJob.readWaitSeconds(params);", Map.of())); //$NON-NLS-1$
     }
 
     @After
@@ -285,7 +285,7 @@ public class SchemaExecuteParamParityTest
         }
         if (SETUP_WAIT_READER.matcher(source).find())
         {
-            keys.add(SetupJobs.WAIT_SECONDS);
+            keys.add(OperationJob.KEY_WAIT_SECONDS);
         }
         m = MULTI_KEY.matcher(source);
         while (m.find())

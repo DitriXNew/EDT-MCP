@@ -469,7 +469,8 @@ def _assert_pending_or_final(result, tool, action):
         return
     assert data["jobId"] and data["project"] == PROJECT, data
     assert "action" not in data, data
-    for text in ("get_job_status", "do not call %s again" % tool, "cancel_job", "get_applications"):
+    outcome = "it changes nothing" if action == "preview" else "get_applications"
+    for text in ("get_job_status", "do not call %s again" % tool, "cancel_job", outcome):
         assert text in data["message"], data
 
 

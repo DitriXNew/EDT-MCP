@@ -25,8 +25,8 @@ import java.util.Map;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseDeletion;
-import com.ditrix.edt.mcp.server.utils.SetupJobs;
 
 /**
  * Removes a FILE infobase association from a configuration project and, optionally,
@@ -56,14 +56,14 @@ public class DeleteInfobaseTool implements IMcpTool
         return "Remove a project's infobase or its standalone-server registration, optionally deleting the " //$NON-NLS-1$
             + "database files. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to " //$NON-NLS-1$
             + "preview, then again with confirm=true to apply. " //$NON-NLS-1$
-            + SetupJobs.DESCRIPTION
+            + OperationJob.DESCRIPTION
             + "Parameters and examples: get_tool_guide('delete_infobase')."; //$NON-NLS-1$
     }
 
     @Override
     public String getInputSchema()
     {
-        return SetupJobs.waitProperty(JsonSchemaBuilder.object()
+        return OperationJob.waitProperty(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
                 "EDT configuration project the infobase is bound to (required).", true) //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
@@ -89,7 +89,7 @@ public class DeleteInfobaseTool implements IMcpTool
     @Override
     public String getOutputSchema()
     {
-        return SetupJobs.jobProperties(JsonSchemaBuilder.object()
+        return OperationJob.jobProperties(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.ACTION, "Either 'preview' (nothing changed) or 'deleted' (removed).") //$NON-NLS-1$
             .booleanProperty(KEY_CONFIRMATION_REQUIRED,

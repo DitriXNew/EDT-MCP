@@ -9,7 +9,7 @@ Remove an EDT project from the workspace, optionally with its sources on disk. D
 | deleteContent | — | boolean | true = also delete the project's files from disk; default false = only unregister the project from the workspace (files stay on disk). |
 | deleteExternalContent | — | boolean | Required with deleteContent=true for a folder outside the workspace; default false. Ignored when files are kept or the folder is inside the workspace. |
 | confirm | — | boolean | true = perform the removal; default false = preview only (what would be removed, no change). |
-| waitSeconds | — | integer | confirm=true: seconds this call waits before returning a jobId; default 20, integer 0..45; expiry does not cancel the deletion. |
+| waitSeconds | — | integer | Seconds this call waits before returning the job; default 20, integer 0..45; expiry does not cancel the operation |
 
 ## Guide
 Removes an EDT project from the workspace. It is the inverse of `import_configuration_from_xml` and the natural cleanup step after an import round-trip (export -> import -> verify -> delete).

@@ -114,9 +114,9 @@ public class MutationBoundaryRatchetTest
         String tool = Files.readString(sources().resolve("tools/impl/InfobaseExtensionsTool.java"), //$NON-NLS-1$
             StandardCharsets.UTF_8);
         assertEquals("the lifecycle's mutationEntered callback is the admission, exactly once", 1, //$NON-NLS-1$
-            count(tool, "}, () -> enterMutation(progress))")); //$NON-NLS-1$
-        int entry = tool.indexOf("void enterMutation(ProgressReporter progress)"); //$NON-NLS-1$
-        int commit = tool.indexOf("if (!progress.tryCommit())", entry); //$NON-NLS-1$
+            count(tool, "}, () -> enterMutation(steps))")); //$NON-NLS-1$
+        int entry = tool.indexOf("void enterMutation(OperationJob.Steps steps)"); //$NON-NLS-1$
+        int commit = tool.indexOf("if (!steps.commit(", entry); //$NON-NLS-1$
         assertTrue("the job commits before the write is admitted", entry > 0 && commit > entry //$NON-NLS-1$
             && commit < tool.indexOf(ADMIT, entry));
         assertEquals("one lifecycle execution in the tool", 1, count(tool, "InfobaseExtensionLifecycle.execute(")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -184,15 +184,13 @@ public class MutationBoundaryRatchetTest
             "Revalidation owner: entered without build/validation settlement; deadline or observation failure.")), //$NON-NLS-1$
         Map.entry("tools/extension/BaseProjectWrite.java", new MarkerOwner(1, //$NON-NLS-1$
             "Parent change/restart evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/extension/BaseProjectJobs.java", new MarkerOwner(2, //$NON-NLS-1$
-            "Base change job (#1080): a lost job record and an Error after EDT was asked for the change.")), //$NON-NLS-1$
-        Map.entry("tools/git/GitRepositoryJobs.java", new MarkerOwner(2, //$NON-NLS-1$
-            "git job (#1080): a lost job record and a push, pull or merge killed after it started.")), //$NON-NLS-1$
+        Map.entry("tools/git/GitRepositoryJobs.java", new MarkerOwner(1, //$NON-NLS-1$
+            "git job (#1080): a push, pull or merge killed after it started.")), //$NON-NLS-1$
         Map.entry("tools/impl/SetExtensionObjectMappingTool.java", new MarkerOwner(2, //$NON-NLS-1$
             "Mapping transaction evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/SetInfobaseCredentialsTool.java", new MarkerOwner(1, //$NON-NLS-1$
             "Credential binding evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/impl/StandaloneServerTool.java", new MarkerOwner(7, //$NON-NLS-1$
+        Map.entry("tools/impl/StandaloneServerTool.java", new MarkerOwner(6, //$NON-NLS-1$
             "Standalone lifecycle evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/launch/UpdateDatabaseTool.java", new MarkerOwner(3, //$NON-NLS-1$
             "Database API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
@@ -213,16 +211,12 @@ public class MutationBoundaryRatchetTest
             "Independent dialog commit evidence, outside the capped tool paths.")), //$NON-NLS-1$
         Map.entry("utils/git/GitCheckoutJobs.java", new MarkerOwner(2, //$NON-NLS-1$
             "Checkout job (#1080): a lost job record and a finished job with no answer.")), //$NON-NLS-1$
-        Map.entry("utils/InfobaseOperationJobs.java", new MarkerOwner(1, //$NON-NLS-1$
-            "Infobase and standalone-server jobs (#1080): a lost job record of an operation that writes.")), //$NON-NLS-1$
         Map.entry("tools/impl/SwitchGitBranchTool.java", new MarkerOwner(6, //$NON-NLS-1$
             "A checkout once scheduled that timed out, was interrupted, threw or ended without a clean status.")), //$NON-NLS-1$
         Map.entry("tools/launch/LaunchJobs.java", new MarkerOwner(2, //$NON-NLS-1$
             "Launch job (#1080): a lost job record and a dispatch that threw after EDT may have the launch.")), //$NON-NLS-1$
         Map.entry("tools/launch/RestartTermination.java", new MarkerOwner(2, //$NON-NLS-1$
             "A launch failure after a restartIfRunning stop: an unconfirmed stop, or EDT may have the new launch.")), //$NON-NLS-1$
-        Map.entry("utils/SetupJobs.java", new MarkerOwner(2, //$NON-NLS-1$
-            "Project and infobase jobs (#1080): a lost job record and an unmarked error after the first change.")), //$NON-NLS-1$
         Map.entry("utils/LanguageToolJobs.java", new MarkerOwner(2, //$NON-NLS-1$
             "LanguageTool job (#1080): a lost job record and the call that failed after entry.")), //$NON-NLS-1$
         Map.entry("utils/ImportJobAnswers.java", new MarkerOwner(3, //$NON-NLS-1$
@@ -232,8 +226,8 @@ public class MutationBoundaryRatchetTest
         Map.entry("tools/base/MetadataWriteJobs.java", new MarkerOwner(3, //$NON-NLS-1$
             "Metadata-write job (#582): a lost job record, a job failure after tryCommit " //$NON-NLS-1$
             + "and its marked failure.")), //$NON-NLS-1$
-        Map.entry("tools/base/ConfirmedWriteJob.java", new MarkerOwner(3, //$NON-NLS-1$
-            "Rename/delete-project job (#1080): a lost job record and a failure that escaped after the commit.")), //$NON-NLS-1$
+        Map.entry("tools/base/OperationJob.java", new MarkerOwner(2, //$NON-NLS-1$
+            "Operation jobs (#1080): a job lost, stopped or failed after the commit, and an unmarked error a tool cannot prove.")), //$NON-NLS-1$
         Map.entry("tools/base/MetadataBatchRunner.java", new MarkerOwner(2, //$NON-NLS-1$
             "The FAILED snapshot and a cancellation that left no account.")), //$NON-NLS-1$
         Map.entry("tools/base/MetadataBatchJob.java", new MarkerOwner(3, //$NON-NLS-1$

@@ -7,9 +7,8 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -20,17 +19,11 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationCapability;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CommittedCancellation;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobs.MarkedFailure;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
-import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
 import com.ditrix.edt.mcp.server.utils.git.GitFailureLog;
 import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
@@ -61,9 +54,6 @@ final class GitRepositoryJobs
     /** The most such a git process may run before it is killed, as for a clone. */
     static final long TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(GitClone.CLONE_TIMEOUT_SECONDS);
 
-    /** The job budget: it bounds only the queue and the lock wait; a started git has its own limit. */
-    private static final long START_BUDGET_MILLIS = TimeUnit.MINUTES.toMillis(10);
-
     private final BackgroundJobs jobs;
 
     /** Test seam: the limit of the git process. */
@@ -84,8 +74,7 @@ final class GitRepositoryJobs
     }
 
     /** One command: what its job runs and what the job shares with the call that started it. */
-    private record Run(List<String> argv, File workTree, Supplier<String> recheck, GitRunControl control,
-        AtomicReference<String> outcome)
+    private record Run(List<String> argv, File workTree, Supplier<String> recheck, GitRunControl control)
     {
         String subcommand()
         {
@@ -94,7 +83,7 @@ final class GitRepositoryJobs
 
         String safeCommand()
         {
-            return GitRedaction.redactCredentialUrls(String.join(" ", argv)); //$NON-NLS-1$
+            return GitRepositoryJobs.safeCommand(argv);
         }
     }
 
@@ -114,13 +103,8 @@ final class GitRepositoryJobs
      */
     String activeJobRefusal(List<String> argv, File workTree, String projectName)
     {
-        if (GitRepositoryCommand.destructiveForm(argv) == null)
-        {
-            return null;
-        }
-        JobSnapshot active = admission(argv.get(1)).activeJob(repositoryKey(workTree),
-            heldProjects(argv, workTree, projectName));
-        return active == null ? null : busy(argv, active);
+        return GitRepositoryCommand.destructiveForm(argv) == null ? null
+            : OperationJob.busyRefusal(jobs, call(argv, workTree, projectName));
     }
 
     /**
@@ -135,33 +119,25 @@ final class GitRepositoryJobs
      */
     String start(List<String> argv, File workTree, String projectName, int waitSeconds, Supplier<String> recheck)
     {
-        Run run = new Run(argv, workTree, recheck, controls.get(), new AtomicReference<>());
-        BackgroundJobAdmission admission = admission(run.subcommand());
-        BackgroundJobAdmission.Submission submission;
-        try
-        {
-            submission = admission.start(repositoryKey(workTree), heldProjects(argv, workTree, projectName),
-                cancellation(run), progress -> work(run, progress));
-        }
-        catch (RejectedExecutionException e)
-        {
-            return notStarted(run.subcommand(), PlatformFailures.describe(e));
-        }
-        if (!submission.admitted())
-        {
-            return busy(argv, submission.job());
-        }
-        return answer(run, submission.job().getId(), admission.await(submission.job().getId(), waitSeconds));
+        Run run = new Run(argv, workTree, recheck, controls.get());
+        return OperationJob.run(jobs, call(argv, workTree, projectName), waitSeconds, cancellation(run),
+            steps -> work(run, steps), job -> running(run, job.getId()));
     }
 
-    private BackgroundJobAdmission admission(String subcommand)
+    /** What the answers say about the job of a command, and what it holds. */
+    private static OperationJob.Call call(List<String> argv, File workTree, String projectName)
     {
-        return new BackgroundJobAdmission(jobs, GitCommand.NAME,
-            "Accepted git " + subcommand + "; it waits for its turn.", START_BUDGET_MILLIS, //$NON-NLS-1$ //$NON-NLS-2$
-            new TimeoutMessages(notStarted(subcommand, "the job waited " + START_BUDGET_MILLIS / 60_000 //$NON-NLS-1$
-                + " minutes for its turn"), //$NON-NLS-1$
-                "git " + subcommand + " is still running; it is killed after " + timeoutMillis / 60_000 //$NON-NLS-1$ //$NON-NLS-2$
-                    + " minutes.")); //$NON-NLS-1$
+        String subcommand = argv.get(1);
+        // The job budget bounds only the queue and the lock wait; a started git has its own limit.
+        return new OperationJob.Call(GitCommand.NAME, "git " + subcommand, whatIsLeft(subcommand), //$NON-NLS-1$
+            OperationJob.DEFAULT_BUDGET_MS, new OperationJob.Hold("this repository or a project of its work tree", //$NON-NLS-1$
+                repositoryKey(workTree), heldProjects(argv, workTree, projectName)),
+            Map.of(GitCommand.KEY_COMMAND, safeCommand(argv)));
+    }
+
+    private static String safeCommand(List<String> argv)
+    {
+        return GitRedaction.redactCredentialUrls(String.join(" ", argv)); //$NON-NLS-1$
     }
 
     /** The repository, however its folder is spelled. */
@@ -190,12 +166,12 @@ final class GitRepositoryJobs
 
     // ==================== the job ====================
 
-    private Object work(Run run, ProgressReporter progress) throws MarkedFailure
+    private String work(Run run, OperationJob.Steps steps)
     {
         String json;
         try
         {
-            json = runCommand(run, progress);
+            json = runCommand(run, steps);
         }
         catch (RuntimeException e)
         {
@@ -203,37 +179,29 @@ final class GitRepositoryJobs
             json = unfinished(run, ToolResult.error("Failed to run git. Check the repository and access " //$NON-NLS-1$
                 + "permissions.").put(GitCommand.KEY_COMMAND, run.safeCommand()).toJson()); //$NON-NLS-1$
         }
-        if (json == null || progress.isCancellationRequested() && !run.control().stopRequested())
+        if (json == null || steps.cancelled() && !run.control().stopRequested())
         {
             return null; // a cancel or the budget won before git started: the registry has answered
         }
-        run.outcome().set(json);
         if (run.control().stopRequested())
         {
             // A cancel that gave up waiting settled the job without this report.
-            progress.cancellationResult(json);
+            steps.cancellationResult(json);
         }
         run.control().finished(json);
-        if (ToolResult.isErrorPayload(json))
-        {
-            throw new MarkedFailure(json, MutationMarkers.markerOf(json));
-        }
         return json;
     }
 
-    private String runCommand(Run run, ProgressReporter progress)
+    private String runCommand(Run run, OperationJob.Steps steps)
     {
         AtomicReference<String> refusal = new AtomicReference<>();
         String json = GitRepositoryCommand.runGitWith(run.argv(), run.workTree(), () -> {
             refusal.set(run.recheck().get());
-            return refusal.get() == null && progress.tryCommit();
-        }, () -> {
-            progress.add("git started."); //$NON-NLS-1$
-            return runProcess(run);
-        }, change -> {
+            return refusal.get() == null && steps.commit("git started."); //$NON-NLS-1$
+        }, () -> runProcess(run), change -> {
             if (GitRefresh.changesWorkTree(run.argv()))
             {
-                progress.add("git ended; the projects of the work tree are being refreshed."); //$NON-NLS-1$
+                steps.reached("git ended; the projects of the work tree are being refreshed."); //$NON-NLS-1$
                 BoundedJob.Deadline deadline = new BoundedJob.Deadline(
                     TimeUnit.SECONDS.toMillis(GitCheckoutSupport.REFRESH_TIMEOUT_SECONDS));
                 GitRefresh.refreshWorkTree(run.workTree(), deadline::remainingMs, change);
@@ -337,52 +305,15 @@ final class GitRepositoryJobs
 
     // ==================== answers ====================
 
-    /** The answer of the call that started the job. */
-    private String answer(Run run, String jobId, JobSnapshot latest)
+    private String running(Run run, String jobId)
     {
-        if (latest == null)
-        {
-            return ToolResult.errorWithUnknownMutationOutcome("The git " + run.subcommand() + " job " + jobId //$NON-NLS-1$ //$NON-NLS-2$
-                + " is no longer available. " + McpConstants.OUTCOME_UNKNOWN_NO_TOOL + " " //$NON-NLS-1$ //$NON-NLS-2$
-                + whatIsLeft(run.subcommand())).put(GitCommand.KEY_COMMAND, run.safeCommand()).toJson();
-        }
-        if (latest.getStatus() == BackgroundJobs.Status.RUNNING)
-        {
-            return GitJobAnswer.running(jobId).put(GitCommand.KEY_COMMAND, run.safeCommand())
-                .put(GitCommand.KEY_NEXT_STEP, "git " + run.subcommand() + " runs in the background (up to " //$NON-NLS-1$ //$NON-NLS-2$
-                    + timeoutMillis / 60_000 + " minutes). Poll get_job_status with this jobId until it ends; do not " //$NON-NLS-1$
-                    + "send the command again meanwhile - write commands for this repository are refused until then. " //$NON-NLS-1$
-                    + (GitRefresh.changesWorkTree(run.argv())
-                        ? "cancel_job stops it only before git starts: after that the work tree is being rewritten." //$NON-NLS-1$
-                        : "cancel_job kills git.")) //$NON-NLS-1$
-                .toJson();
-        }
-        String outcome = run.outcome().get();
-        if (outcome != null)
-        {
-            return outcome;
-        }
-        if (latest.getStatus() == BackgroundJobs.Status.CANCELLED)
-        {
-            return cancelledBeforeStart(run);
-        }
-        return ToolResult.isErrorPayload(latest.getErrorMessage()) ? latest.getErrorMessage()
-            : BackgroundJobPolling.failedAnswer(latest);
-    }
-
-    private static String busy(List<String> argv, JobSnapshot holder)
-    {
-        String safeCommand = GitRedaction.redactCredentialUrls(String.join(" ", argv)); //$NON-NLS-1$
-        String reason = "the " + holder.getOwningTool() + " job " + holder.getId() //$NON-NLS-1$ //$NON-NLS-2$
-            + " is still working on this repository or a project of its work tree"; //$NON-NLS-1$
-        return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, "'" + safeCommand + "'", reason) //$NON-NLS-1$ //$NON-NLS-2$
-            + " " + McpConstants.NOTHING_RAN + " " + McpConstants.RETRY_SAME_CALL //$NON-NLS-1$ //$NON-NLS-2$
-            + " when that job has ended (get_job_status).").put(GitCommand.KEY_COMMAND, safeCommand).toJson(); //$NON-NLS-1$
-    }
-
-    private static String notStarted(String subcommand, String reason)
-    {
-        return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, "git " + subcommand, reason) //$NON-NLS-1$
-            + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(); //$NON-NLS-1$
+        return GitJobAnswer.running(jobId).put(GitCommand.KEY_COMMAND, run.safeCommand())
+            .put(GitCommand.KEY_NEXT_STEP, "git " + run.subcommand() + " runs in the background (up to " //$NON-NLS-1$ //$NON-NLS-2$
+                + timeoutMillis / 60_000 + " minutes). Poll get_job_status with this jobId until it ends; do not " //$NON-NLS-1$
+                + "send the command again meanwhile - write commands for this repository are refused until then. " //$NON-NLS-1$
+                + (GitRefresh.changesWorkTree(run.argv())
+                    ? "cancel_job stops it only before git starts: after that the work tree is being rewritten." //$NON-NLS-1$
+                    : "cancel_job kills git.")) //$NON-NLS-1$
+            .toJson();
     }
 }

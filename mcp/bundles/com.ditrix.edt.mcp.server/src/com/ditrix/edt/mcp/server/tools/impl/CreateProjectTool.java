@@ -17,7 +17,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.LongFunction;
@@ -68,6 +67,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.ImportClaim;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.StartedImport;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -85,7 +85,6 @@ import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
 import com.ditrix.edt.mcp.server.utils.ProjectLocation;
-import com.ditrix.edt.mcp.server.utils.SetupJobs;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 
 /**
@@ -274,14 +273,14 @@ public class CreateProjectTool implements IMcpTool
     public String getDescription()
     {
         return "Start a new EDT configuration, extension, or external-objects project. " //$NON-NLS-1$
-            + SetupJobs.DESCRIPTION
+            + OperationJob.DESCRIPTION
             + "Parameters and examples: get_tool_guide('create_project')."; //$NON-NLS-1$
     }
 
     @Override
     public String getInputSchema()
     {
-        return SetupJobs.waitProperty(JsonSchemaBuilder.object()
+        return OperationJob.waitProperty(JsonSchemaBuilder.object()
             .enumProperty(KEY_PROJECT_KIND,
                 "Kind of project to create (required): " //$NON-NLS-1$
                     + "'configuration' = standalone 1C configuration; " //$NON-NLS-1$
@@ -353,7 +352,7 @@ public class CreateProjectTool implements IMcpTool
     @Override
     public String getOutputSchema()
     {
-        return SetupJobs.jobProperties(JsonSchemaBuilder.object()
+        return OperationJob.jobProperties(JsonSchemaBuilder.object()
             .booleanProperty("success", //$NON-NLS-1$
                 "Whether the tool returned project status instead of an immediate error; inspect action and " //$NON-NLS-1$
                     + "externalObjectConfirmed for a slow seeded create", true)
@@ -502,10 +501,10 @@ public class CreateProjectTool implements IMcpTool
             return ToolResult.error(e.getMessage()).toJson();
         }
 
-        Integer waitSeconds = SetupJobs.readWaitSeconds(params);
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
         if (waitSeconds == null)
         {
-            return SetupJobs.waitSecondsError(params);
+            return OperationJob.waitSecondsError(params);
         }
 
         // Dispatch to kind-specific handler
@@ -2088,25 +2087,26 @@ public class CreateProjectTool implements IMcpTool
         Map<String, Object> identity = new LinkedHashMap<>();
         identity.put(McpKeys.PROJECT, projectName);
         identity.put(KEY_PROJECT_KIND, creation.kind());
-        SetupJobs.Call call = new SetupJobs.Call(NAME, "the creation of project '" + projectName + "'", //$NON-NLS-1$ //$NON-NLS-2$
-            "Check list_projects for project '" + projectName + "' before creating it again.", identity); //$NON-NLS-1$ //$NON-NLS-2$
+        OperationJob.Call call = new OperationJob.Call(NAME, "the creation of project '" + projectName + "'", //$NON-NLS-1$ //$NON-NLS-2$
+            "Check list_projects for project '" + projectName + "' before creating it again.", //$NON-NLS-1$ //$NON-NLS-2$
+            OperationJob.DEFAULT_BUDGET_MS, OperationJob.Hold.project(projectName), identity);
         StartedImport started;
         try
         {
             started = ImportConfigurationFromXmlTool.startClaimedImport(projectName, location, jobs,
-                () -> SetupJobs.startOnProject(jobs, call, projectName, steps -> LocationScrubber.scrubAnswer(
-                    createClaimed(steps, creation, concluded))));
+                () -> OperationJob.start(jobs, call, steps -> steps.markUnproven(
+                    LocationScrubber.scrubAnswer(createClaimed(steps, creation, concluded)))));
         }
-        catch (RejectedExecutionException e)
+        catch (OperationJob.Refused e)
         {
-            return SetupJobs.notStarted(call, e);
+            return e.answer();
         }
         if (started.running != null)
         {
             return ToolResult.error(ImportConfigurationFromXmlTool.importInProgressMessage(projectName, location,
                 started.running)).toJson();
         }
-        return SetupJobs.await(jobs, call, started.job.getId(), waitSeconds);
+        return OperationJob.await(jobs, call, started.job.getId(), waitSeconds);
     }
 
     /**
@@ -2123,7 +2123,7 @@ public class CreateProjectTool implements IMcpTool
     }
 
     /** The job: re-checks the name under the claim, commits, runs EDT's create and concludes it. */
-    private static String createClaimed(SetupJobs.Steps steps, Creation creation,
+    private static String createClaimed(OperationJob.Steps steps, Creation creation,
         Function<CreateJobResult, String> concluded)
     {
         String projectName = creation.projectName();

@@ -2,13 +2,14 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.rename;
 
+import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.tools.base.ConfirmedWriteJob;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight.CascadeSettler;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -56,12 +57,12 @@ public final class RenameConfirmJobs
         {
             return ToolResult.error(unknown).toJson();
         }
-        String accepted = "Accepted the rename of " + MetadataTypeUtils.normalizeFqn(objectFqn) + " -> " + newName + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        String inspect = "Check with " + RenameOutcome.inspectorFor(objectFqn) //$NON-NLS-1$
-            + " / get_project_errors which name exists before renaming again."; //$NON-NLS-1$
-        ConfirmedWriteJob.Call call = new ConfirmedWriteJob.Call(RenameOptions.NAME, projectName, accepted,
-            jobBudgetMs(timeoutMs), cancelledError(objectFqn, newName), inspect);
-        return ConfirmedWriteJob.run(jobs, call, waitSeconds, steps -> {
+        OperationJob.Call call = new OperationJob.Call(RenameOptions.NAME,
+            "the rename of '" + MetadataTypeUtils.normalizeFqn(objectFqn) + "' to '" + newName + "'", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "Check with " + RenameOutcome.inspectorFor(objectFqn) //$NON-NLS-1$
+                + " / get_project_errors which name exists before renaming again.", jobBudgetMs(timeoutMs), //$NON-NLS-1$
+            OperationJob.Hold.project(projectName), Map.of());
+        return OperationJob.run(jobs, call, waitSeconds, null, steps -> {
             steps.reached("Draining the derived-data pipeline"); //$NON-NLS-1$
             String building = settle(projectName);
             if (building != null)
@@ -70,7 +71,7 @@ public final class RenameConfirmJobs
             }
             if (steps.cancelled())
             {
-                return cancelledError(objectFqn, newName);
+                return null;
             }
             steps.reached("Computing the change points on EDT's UI thread, then asking for consent where EDT asks for " //$NON-NLS-1$
                 + "it; nothing is renamed yet"); //$NON-NLS-1$
@@ -96,13 +97,6 @@ public final class RenameConfirmJobs
     {
         return Math.max(MetadataCascadeBudget.Path.RENAME_CONFIRM.totalMs(timeoutMs, HostKind.WINDOWED),
             MetadataCascadeBudget.Path.RENAME_CONFIRM.totalMs(timeoutMs, HostKind.HEADLESS));
-    }
-
-    /** The error of a confirm that a cancellation stopped before the cascade. */
-    static String cancelledError(String objectFqn, String newName)
-    {
-        return ToolResult.error("The rename of '" + objectFqn + "' to '" + newName + "' was cancelled before EDT " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + "applied it. Nothing was renamed.").toJson(); //$NON-NLS-1$
     }
 
     private static String pending(JobSnapshot job, String objectFqn, String newName)

@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.infobase;
 
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -16,12 +15,12 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationCont
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteInfobaseTool;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseDeletionTarget.DeleteContext;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.InfobaseRegistration;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
-import com.ditrix.edt.mcp.server.utils.SetupJobs;
 
 /** Validates a deletion request before attempting to resolve any removable target. */
 public final class InfobaseDeletion
@@ -125,10 +124,10 @@ public final class InfobaseDeletion
                 + "infobaseName is required.").toJson(); //$NON-NLS-1$
         }
 
-        Integer waitSeconds = SetupJobs.readWaitSeconds(params);
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
         if (waitSeconds == null)
         {
-            return SetupJobs.waitSecondsError(params);
+            return OperationJob.waitSecondsError(params);
         }
 
         // Refuse only the transient BUILDING state.
@@ -169,6 +168,11 @@ public final class InfobaseDeletion
         {
             return job.run(steps -> removals.get().deleteInfobase(context, request, currentContext));
         }
+        String busy = OperationJob.busyRefusal(jobs, job.call());
+        if (busy != null)
+        {
+            return busy;
+        }
         DeletionConsent consent = new DeletionConsent();
         InfobaseRemoval asking = removals.get();
         String refused = asking.gatedBy(consent.ask(target -> asking.checkDestructiveConsent(target.name(),
@@ -181,14 +185,15 @@ public final class InfobaseDeletion
             + targetName(request) + "; not cancellable any more."))).deleteInfobase(context, request, currentContext)); //$NON-NLS-1$
     }
 
-    private static SetupJobs.Call call(InfobaseRemoval.DeleteRequest request)
+    private static OperationJob.Call call(InfobaseRemoval.DeleteRequest request)
     {
         String project = request.projectName();
-        Map<String, Object> identity = new LinkedHashMap<>();
-        identity.put(McpKeys.PROJECT, project);
-        return new SetupJobs.Call(DeleteInfobaseTool.NAME, (request.confirm() ? "the deletion of " //$NON-NLS-1$
+        boolean confirm = request.confirm();
+        return new OperationJob.Call(DeleteInfobaseTool.NAME, (confirm ? "the deletion of " //$NON-NLS-1$
             : "the deletion preview of ") + targetName(request) + " from project '" + project + "'", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "Check get_applications for project '" + project + "' before deleting again.", identity); //$NON-NLS-1$ //$NON-NLS-2$
+            confirm ? "Check get_applications for project '" + project + "' before deleting again." : null, //$NON-NLS-1$ //$NON-NLS-2$
+            OperationJob.DEFAULT_BUDGET_MS, confirm ? OperationJob.Hold.project(project) : OperationJob.Hold.NOTHING,
+            Map.of(McpKeys.PROJECT, project));
     }
 
     private static String targetName(InfobaseRemoval.DeleteRequest request)

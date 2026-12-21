@@ -34,7 +34,7 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.tools.base.ConfirmedWriteJob;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -116,7 +116,7 @@ public class DeleteProjectJobTest
         String answer = delete(30);
 
         assertEquals(DeleteProjectTool.deleteOutcome(PROJECT, true, false, false), answer);
-        assertNull(ConfirmedWriteJob.heldRefusalOrNull(jobs, DeleteProjectTool.NAME, PROJECT));
+        assertNull(OperationJob.busyRefusal(jobs, DeleteProjectTool.call(PROJECT, true)));
     }
 
     @Test
@@ -132,7 +132,7 @@ public class DeleteProjectJobTest
 
         // The project is held: neither a second deletion nor its consent prompt starts.
         assertEquals(id, json(delete(0)).get("blockingJobId").getAsString()); //$NON-NLS-1$
-        assertEquals(id, json(ConfirmedWriteJob.heldRefusalOrNull(jobs, DeleteProjectTool.NAME, PROJECT))
+        assertEquals(id, json(OperationJob.busyRefusal(jobs, DeleteProjectTool.call(PROJECT, true)))
             .get("blockingJobId").getAsString()); //$NON-NLS-1$
 
         rule.countDown();
@@ -152,7 +152,7 @@ public class DeleteProjectJobTest
 
         JobSnapshot cancelled = jobs.await(id, 30_000L);
         assertEquals(Status.CANCELLED, cancelled.getStatus());
-        assertTrue(String.valueOf(cancelled.getResult()).contains("was cancelled before the deletion. Nothing ran.")); //$NON-NLS-1$
+        assertTrue(String.valueOf(cancelled.getResult()).contains("it was cancelled before the first change. Nothing ran.")); //$NON-NLS-1$
         verify(project, never()).delete(anyBoolean(), anyBoolean(), any(IProgressMonitor.class));
         deleted.countDown();
         assertEquals("deleted", json(delete(30)).get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$

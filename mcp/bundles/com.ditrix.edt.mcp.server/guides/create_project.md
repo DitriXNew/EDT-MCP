@@ -36,7 +36,7 @@ that it answers `alreadyCommitted` and the job runs to its end. An error after t
 carries `mutationCommitted` when the project exists, otherwise `mutationOutcomeUnknown`.
 
 While EDT creates the project, its name is taken: a second create or an import of the name is
-refused with the running `jobId`, and so is another project job, such as `delete_project`.
+refused and the error names the running job, and so is another project job, such as `delete_project`.
 
 ## Parameter details
 

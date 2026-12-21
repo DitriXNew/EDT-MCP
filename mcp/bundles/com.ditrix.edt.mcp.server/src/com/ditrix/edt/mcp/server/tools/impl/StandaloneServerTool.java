@@ -11,8 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -22,21 +22,16 @@ import org.eclipse.core.resources.IProject;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
-import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
-import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DebugServerTargetSupport;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
-import com.ditrix.edt.mcp.server.utils.InfobaseOperationJobs;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionErrorProjection;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.ReadResult;
@@ -79,7 +74,6 @@ public class StandaloneServerTool implements IMcpTool
 
     static final String KEY_CONFIRM = "confirm"; //$NON-NLS-1$
     static final String KEY_PORT_CONFLICT = "standaloneServerPortConflict"; //$NON-NLS-1$
-    private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
     private static final String KEY_SERVER_NAME = "serverName"; //$NON-NLS-1$
     private static final String KEY_STATE = "state"; //$NON-NLS-1$
     private static final String KEY_LIVE_LAUNCH = "liveLaunch"; //$NON-NLS-1$
@@ -134,7 +128,7 @@ public class StandaloneServerTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.waitProperty(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
                 "EDT project that owns the standalone-server application (required).", true) //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
@@ -147,18 +141,14 @@ public class StandaloneServerTool implements IMcpTool
             .booleanProperty(KEY_CONFIRM,
                 "For stop/restart: omit to preview what ends, true to do it. Refused on status/start.") //$NON-NLS-1$
             .stringProperty(KEY_PORT_CONFLICT,
-                "For start/restart only. " + StandaloneServerPortConflictPolicy.PARAMETER_DESCRIPTION) //$NON-NLS-1$
-            .integerProperty(KEY_WAIT_SECONDS,
-                "Seconds a start, stop or restart waits before returning a jobId; defaults to " //$NON-NLS-1$
-                    + InfobaseOperationJobs.DEFAULT_WAIT_SECONDS + ", accepts 0 to " //$NON-NLS-1$
-                    + InfobaseOperationJobs.MAX_WAIT_SECONDS + ".", 0, InfobaseOperationJobs.MAX_WAIT_SECONDS) //$NON-NLS-1$
+                "For start/restart only. " + StandaloneServerPortConflictPolicy.PARAMETER_DESCRIPTION)) //$NON-NLS-1$
             .build();
     }
 
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.jobProperties(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the tool call succeeded.", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("error", "Human-readable failure message when success=false.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.ACTION,
@@ -197,10 +187,7 @@ public class StandaloneServerTool implements IMcpTool
             .booleanProperty(KEY_MUTATION_COMMITTED, "true when the server was stopped or started.") //$NON-NLS-1$
             .booleanProperty(KEY_MUTATION_OUTCOME_UNKNOWN,
                 "true when a stop or start may still be running.") //$NON-NLS-1$
-            .stringProperty(BackgroundJobPolling.KEY_JOB_ID,
-                "Job to poll with get_job_status when the operation is not finished.") //$NON-NLS-1$
-            .stringProperty(InfobaseOperationJobs.KEY_STATUS, "running while the job is not finished.") //$NON-NLS-1$
-            .stringProperty(McpKeys.MESSAGE, "Human-readable summary and next step.") //$NON-NLS-1$
+            .stringProperty(McpKeys.MESSAGE, "Human-readable summary and next step.")) //$NON-NLS-1$
             .build();
     }
 
@@ -239,12 +226,10 @@ public class StandaloneServerTool implements IMcpTool
         }
         StandaloneServerPortConflictPolicy portPolicy =
             StandaloneServerPortConflictPolicy.parse(rawPortPolicy);
-        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS,
-            InfobaseOperationJobs.DEFAULT_WAIT_SECONDS, InfobaseOperationJobs.MAX_WAIT_SECONDS);
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
         if (waitSeconds == null)
         {
-            return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS, params.get(KEY_WAIT_SECONDS),
-                InfobaseOperationJobs.DEFAULT_WAIT_SECONDS, InfobaseOperationJobs.MAX_WAIT_SECONDS);
+            return OperationJob.waitSecondsError(params);
         }
 
         String building = ProjectStateChecker.buildingErrorOrNull(projectName);
@@ -274,17 +259,15 @@ public class StandaloneServerTool implements IMcpTool
         }
         catch (Exception e)
         {
-            return unexpected(projectName, e, false);
+            return unexpected(projectName, e);
         }
     }
 
-    /** The answer of an exception; one raised after EDT was asked to act leaves the outcome unknown. */
-    private static String unexpected(String projectName, Exception e, boolean started)
+    private static String unexpected(String projectName, Exception e)
     {
         Log.error("standalone_server failed for project " + projectName, e); //$NON-NLS-1$
-        return MutationMarkers.markErrorAfterAdmittedMutation(ToolResult.error("standalone_server failed: " //$NON-NLS-1$
-            + PlatformFailures.describe(e)
-            + ". Check the server with standalone_server(action='status') before retrying.").toJson(), started); //$NON-NLS-1$
+        return ToolResult.error("standalone_server failed: " + PlatformFailures.describe(e) //$NON-NLS-1$
+            + ". Check the server with standalone_server(action='status') before retrying.").toJson(); //$NON-NLS-1$
     }
 
     /**
@@ -380,21 +363,14 @@ public class StandaloneServerTool implements IMcpTool
     static String changeServer(Request request, IApplicationManager manager, IProject project,
         IApplication application, Environment env, BackgroundJobs jobs)
     {
-        InfobaseOperationJobs.Target target =
-            new InfobaseOperationJobs.Target(request.projectName, application.getId());
-        BackgroundJobAdmission admission = new BackgroundJobAdmission(jobs, NAME,
-            "Accepted " + request.action + " of the standalone server.", BEFORE_START_BUDGET_MS, //$NON-NLS-1$ //$NON-NLS-2$
-            new TimeoutMessages(ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, NAME,
-                "the job waited " + BEFORE_START_BUDGET_MS / 1000L + " s for its turn") + " " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(),
-                "The operation is taking long; the job reports its outcome when it ends.")); //$NON-NLS-1$
-        InfobaseOperationJobs.Call call = new InfobaseOperationJobs.Call(NAME,
-            request.action + " of the standalone server", true, //$NON-NLS-1$
-            "cancel_job stops it only while it waits for the infobase lock; once EDT is asked to stop or start " //$NON-NLS-1$
-                + "the server it runs to its end.", //$NON-NLS-1$
+        String where = "application '" + application.getId() + "'"; //$NON-NLS-1$ //$NON-NLS-2$
+        OperationJob.Call call = new OperationJob.Call(NAME,
+            "the " + request.action + " of the standalone server of " + where, //$NON-NLS-1$ //$NON-NLS-2$
+            "Check the server with standalone_server(action='status') before retrying.", BEFORE_START_BUDGET_MS, //$NON-NLS-1$
+            new OperationJob.Hold(where, List.of(request.projectName, application.getId()), Set.of()),
             Map.of(McpKeys.ACTION, request.action, McpKeys.PROJECT, request.projectName, McpKeys.APPLICATION_ID,
                 application.getId()));
-        String busy = InfobaseOperationJobs.busyRefusal(admission, target, call);
+        String busy = OperationJob.busyRefusal(jobs, call);
         if (busy != null)
         {
             return busy;
@@ -411,18 +387,16 @@ public class StandaloneServerTool implements IMcpTool
                 return answer;
             }
         }
-        return InfobaseOperationJobs.run(admission, target, call, request.waitSeconds, progress -> {
-            AtomicBoolean started = new AtomicBoolean();
+        return OperationJob.run(jobs, call, request.waitSeconds, steps -> {
             try
             {
-                progress.add("Waiting for the infobase lock."); //$NON-NLS-1$
+                steps.reached("Waiting for the infobase lock."); //$NON-NLS-1$
                 return underLock(request, application, () -> {
-                    if (!progress.tryCommit())
+                    if (!steps.commit("EDT is asked to " + request.action //$NON-NLS-1$
+                        + " the server; it can no longer be cancelled.")) //$NON-NLS-1$
                     {
                         return null;
                     }
-                    started.set(true);
-                    progress.add("EDT is asked to " + request.action + " the server; it can no longer be cancelled."); //$NON-NLS-1$ //$NON-NLS-2$
                     return ACTION_START.equals(request.action)
                         ? start(request, manager, project, application, env, null)
                         : stop(request, manager, project, application, env, approval.get());
@@ -430,7 +404,7 @@ public class StandaloneServerTool implements IMcpTool
             }
             catch (RuntimeException e)
             {
-                return unexpected(request.projectName, e, started.get());
+                return steps.markUnproven(unexpected(request.projectName, e));
             }
         });
     }

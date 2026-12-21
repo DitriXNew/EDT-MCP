@@ -51,7 +51,7 @@ Creating an extension only in the infobase, without an EDT project or a `.cfe`, 
 Every action runs as a job; consent for a write is asked in the call, before the job starts. A job that ends within
 `waitSeconds` answers directly. Otherwise the answer is `status:"running"` with a `jobId`: poll `get_job_status`,
 which delivers the same final JSON, and do not repeat the call. While a confirmed write holds an application, a
-second confirmed write on it is refused with that `jobId`.
+second confirmed write on it is refused and names that job as `blockingJobId`.
 
 `cancel_job` stops a list, a preview, and a write until the Designer write starts; such a cancel changes nothing.
 After that it answers `alreadyCommitted`: a Designer operation is not transactional, so the job runs to its end.

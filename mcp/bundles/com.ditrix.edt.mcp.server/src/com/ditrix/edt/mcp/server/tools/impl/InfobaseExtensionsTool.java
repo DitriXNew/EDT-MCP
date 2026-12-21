@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -26,12 +27,9 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.BranchInfobaseBinding;
@@ -46,7 +44,6 @@ import com.ditrix.edt.mcp.server.utils.InfobaseExtensionLifecycle;
 import com.ditrix.edt.mcp.server.utils.InfobaseExtensionLifecycle.Inventories;
 import com.ditrix.edt.mcp.server.utils.InfobaseExtensionLifecycle.Request;
 import com.ditrix.edt.mcp.server.utils.InfobaseExtensionLifecycle.Target;
-import com.ditrix.edt.mcp.server.utils.InfobaseOperationJobs;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.e1c.g5.dt.applications.IApplication;
@@ -61,7 +58,6 @@ public class InfobaseExtensionsTool implements IMcpTool
     private static final String VERIFICATION = "verification"; //$NON-NLS-1$
     private static final String CFE_PATH = "cfePath"; //$NON-NLS-1$
 
-    private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
 
     /** The operation bound; it runs inside the job, not inside the open call. */
     static final int MAX_TIMEOUT_SECONDS = MetadataCascadeBudget.MAX_EXTENSION_TIMEOUT_SECONDS;
@@ -124,7 +120,7 @@ public class InfobaseExtensionsTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.waitProperty(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME, "Configuration project owning the application.", true)
             .stringProperty(McpKeys.APPLICATION_ID, "Exact target ID from get_applications; never inferred.", true)
             .enumProperty(McpKeys.ACTION, "Default list.", "list", "install", "update", "uninstall")
@@ -136,17 +132,14 @@ public class InfobaseExtensionsTool implements IMcpTool
             .booleanProperty(CONFIRM, "Default false previews; true requests consent and executes the write.")
             .stringProperty("expectedHash", "Required with confirm=true: contentHash from the preview; changed inputs require a fresh preview.")
             .integerProperty("timeoutSeconds", "Operation deadline, 10.." + MAX_TIMEOUT_SECONDS //$NON-NLS-1$ //$NON-NLS-2$
-                + "; default 120; bounds the job, planning included. A timeout does not imply rollback.") //$NON-NLS-1$
-            .integerProperty(KEY_WAIT_SECONDS, "Seconds to wait before returning a jobId; defaults to " //$NON-NLS-1$
-                + InfobaseOperationJobs.DEFAULT_WAIT_SECONDS + ", accepts 0 to " //$NON-NLS-1$
-                + InfobaseOperationJobs.MAX_WAIT_SECONDS + ".", 0, InfobaseOperationJobs.MAX_WAIT_SECONDS) //$NON-NLS-1$
+                + "; default 120; bounds the job, planning included. A timeout does not imply rollback.")) //$NON-NLS-1$
             .build();
     }
 
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.jobProperties(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the requested operation succeeded.", true)
             .stringProperty(McpKeys.PROJECT_NAME, "Resolved project.")
             .stringProperty(McpKeys.APPLICATION_ID, "Resolved target application ID.")
@@ -158,8 +151,6 @@ public class InfobaseExtensionsTool implements IMcpTool
             .booleanProperty("requestedSafeMode", "Effective safeMode in the preview.")
             .booleanProperty("requestedProtectionFromDangerousActions", "Effective protection in the preview.")
             .stringProperty("message", "Preview instructions, or what to do while the job runs.")
-            .stringProperty(BackgroundJobPolling.KEY_JOB_ID, "Job to poll with get_job_status when the operation is not finished.")
-            .stringProperty(InfobaseOperationJobs.KEY_STATUS, "running while the job is not finished.")
             .integerProperty("count", "Number of installed extensions.")
             .booleanProperty("requiresConfirmation", "True for a write preview.")
             .stringProperty("contentHash", "Preview state hash; pass as expectedHash with confirm=true.")
@@ -168,7 +159,7 @@ public class InfobaseExtensionsTool implements IMcpTool
             .stringProperty("verificationReason", "Why read-back could not verify the operation.")
             .stringProperty("verificationScope", "The observations this verification proves.")
             .booleanProperty("mutationOutcomeUnknown", "A failed or cancelled write may have changed the infobase.")
-            .stringProperty("error", "Actionable error when success=false.")
+            .stringProperty("error", "Actionable error when success=false."))
             .build();
     }
 
@@ -249,12 +240,10 @@ public class InfobaseExtensionsTool implements IMcpTool
                     + "; correct it and retry.").toJson(); //$NON-NLS-1$
             }
             int timeout = timeoutArgument;
-            Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS,
-                InfobaseOperationJobs.DEFAULT_WAIT_SECONDS, InfobaseOperationJobs.MAX_WAIT_SECONDS);
+            Integer waitSeconds = OperationJob.readWaitSeconds(params);
             if (waitSeconds == null)
             {
-                return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS, params.get(KEY_WAIT_SECONDS),
-                    InfobaseOperationJobs.DEFAULT_WAIT_SECONDS, InfobaseOperationJobs.MAX_WAIT_SECONDS);
+                return OperationJob.waitSecondsError(params);
             }
             Resolved resolved = environment.resolve(projectName, applicationId);
             if (resolved.errorJson() != null)
@@ -282,25 +271,22 @@ public class InfobaseExtensionsTool implements IMcpTool
     {
         String applicationId = target.applicationId();
         long timeoutMs = timeoutSeconds * 1000L;
-        BackgroundJobAdmission admission = new BackgroundJobAdmission(jobs != null ? jobs : BackgroundJobs.shared(),
-            NAME, "Accepted " + request.action() + " in application '" + applicationId + "'.", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            // The operation's own deadline answers first; the registry's covers a job still queued.
-            timeoutMs + ToolWaitBudget.PHASE_SLACK_MS, new TimeoutMessages(
-                ToolWaitBudget.unadmittedMutation(NAME, timeoutMs).toJson(), "timeoutSeconds expired after the write " //$NON-NLS-1$
-                    + "started; the job reports what is known of its outcome.")); //$NON-NLS-1$
+        BackgroundJobs registry = jobs != null ? jobs : BackgroundJobs.shared();
         boolean write = request.confirm();
-        InfobaseOperationJobs.Call call = new InfobaseOperationJobs.Call(NAME, "extension " + request.action() //$NON-NLS-1$
-            + (write || "list".equals(request.action()) ? "" : " preview"), write, write //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                ? "cancel_job stops it only until the Designer write starts; after that it runs to its end and " //$NON-NLS-1$
-                    + "nothing rolls it back." //$NON-NLS-1$
-                : "cancel_job can stop it: it changes nothing.", //$NON-NLS-1$
+        String where = "application '" + applicationId + "'"; //$NON-NLS-1$ //$NON-NLS-2$
+        // Reads never exclude each other here; the application lock orders them inside the job.
+        OperationJob.Call call = new OperationJob.Call(NAME, "the extension " + request.action() //$NON-NLS-1$
+            + (write || "list".equals(request.action()) ? "" : " preview") + " in " + where, write //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                ? "Check the installed extensions with action='list' before writing again; nothing rolls a write back." //$NON-NLS-1$
+                : null,
+            // The operation's own deadline answers first; the registry's covers a job still queued.
+            timeoutMs + ToolWaitBudget.PHASE_SLACK_MS,
+            write ? new OperationJob.Hold(where, target, Set.of()) : OperationJob.Hold.NOTHING,
             Map.of(McpKeys.PROJECT_NAME, target.projectName(), McpKeys.APPLICATION_ID, applicationId,
                 McpKeys.ACTION, request.action()));
-        // Reads never exclude each other here; the application lock orders them inside the job.
-        Object held = write ? target : new Object();
         if (write)
         {
-            String busy = InfobaseOperationJobs.busyRefusal(admission, held, call);
+            String busy = OperationJob.busyRefusal(registry, call);
             if (busy != null)
             {
                 return busy;
@@ -312,15 +298,15 @@ public class InfobaseExtensionsTool implements IMcpTool
                 return identified(refusal, request, target);
             }
         }
-        return InfobaseOperationJobs.run(admission, held, call, waitSeconds, progress -> {
+        return OperationJob.run(registry, call, waitSeconds, steps -> {
             try
             {
                 // Answers name a location by its Allowed root in the job's record too.
-                return LocationScrubber.scrubAnswer(operate(request, target, resolved, timeoutMs, progress));
+                return LocationScrubber.scrubAnswer(operate(request, target, resolved, timeoutMs, steps));
             }
             catch (RuntimeException e)
             {
-                return unexpected(applicationId, e);
+                return steps.markUnproven(unexpected(applicationId, e));
             }
         });
     }
@@ -341,12 +327,12 @@ public class InfobaseExtensionsTool implements IMcpTool
 
     /** The job: the application lock, the Designer connection and the lifecycle under one {@code timeoutSeconds}. */
     private String operate(Request request, Target target, Resolved resolved, long timeoutMs,
-        ProgressReporter progress)
+        OperationJob.Steps steps)
     {
         String projectName = target.projectName();
         String applicationId = target.applicationId();
         // Queue time is spent timeout; the slack is the registry's own.
-        long operationMs = Math.max(1L, Math.min(timeoutMs, progress.remainingMillis() - ToolWaitBudget.PHASE_SLACK_MS));
+        long operationMs = Math.max(1L, Math.min(timeoutMs, steps.remainingMillis() - ToolWaitBudget.PHASE_SLACK_MS));
         ConsentOperationBudget budget = operationBudget(operationMs, request.confirm());
         AtomicReference<ToolResult> result = new AtomicReference<>();
         AtomicBoolean sessionsChecked = new AtomicBoolean();
@@ -358,7 +344,7 @@ public class InfobaseExtensionsTool implements IMcpTool
                 ConsentOperationBudget operation = ConsentOperationBudget.current();
                 try
                 {
-                    progress.add("Waiting for the application lock."); //$NON-NLS-1$
+                    steps.reached("Waiting for the application lock."); //$NON-NLS-1$
                     var lock = LaunchLifecycleUtils.lockFor(projectName, applicationId);
                     // I2: never past the live operation remainder minus slack, so the lock refusal is the answer.
                     long lockWaitMs = ToolWaitBudget.innerWaitMs(LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS);
@@ -371,7 +357,7 @@ public class InfobaseExtensionsTool implements IMcpTool
                     }
                     try
                     {
-                        progress.add("Connecting to the Designer and reading the installed extensions."); //$NON-NLS-1$
+                        steps.reached("Connecting to the Designer and reading the installed extensions."); //$NON-NLS-1$
                         result.set(environment.withConnection(resolved, monitor,
                             backend -> ConsentOperationBudget.call(operation,
                                 () -> InfobaseExtensionLifecycle.execute(request, target, backend, inventories,
@@ -384,7 +370,7 @@ public class InfobaseExtensionsTool implements IMcpTool
                                         {
                                             throw new IllegalArgumentException(invalidFile);
                                         }
-                                    }, () -> enterMutation(progress)))));
+                                    }, () -> enterMutation(steps)))));
                     }
                     finally
                     {
@@ -395,20 +381,19 @@ public class InfobaseExtensionsTool implements IMcpTool
                 {
                     InfobaseAuthDialogSuppressor.markActivityEnd();
                 }
-            }, progress.retainSlot());
+            }, steps.retainSlot());
         String response = result.get() == null ? null : identified(result.get(), request, target);
         return answer(bounded, budget, operationMs, applicationId, response);
     }
 
     /** The point of no return: the job commits before the write is admitted, so a won cancellation writes nothing. */
-    private static void enterMutation(ProgressReporter progress)
+    private static void enterMutation(OperationJob.Steps steps)
     {
-        if (!progress.tryCommit())
+        if (!steps.commit("The Designer write starts; it can no longer be cancelled.")) //$NON-NLS-1$
         {
             throw new OperationCanceledException("The job was cancelled before the write started."); //$NON-NLS-1$
         }
         ToolWaitBudget.beginMutation();
-        progress.add("The Designer write has started; it can no longer be cancelled."); //$NON-NLS-1$
     }
 
     /**

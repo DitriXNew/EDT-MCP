@@ -16,6 +16,8 @@ With `confirm=true` the call itself checks the target and asks for the consent; 
 
 A job that ends within `waitSeconds` (0..45, default 20) gives the final answer. Otherwise the answer is `status: running` with `jobId`, `project` and a `message` that names the stage: poll `get_job_status` with the `jobId` for the same final answer, and do not call `delete_infobase` again.
 
+A confirmed deletion holds the project: it is refused before the consent while another project job runs there, and such a job is refused while it runs; `blockingJobId` names the running one.
+
 `cancel_job` stops the job only before the first removal. After that it answers `alreadyCommitted` and the job runs to its end; an error then carries `mutationOutcomeUnknown` - check `get_applications`.
 
 ## Parameter details

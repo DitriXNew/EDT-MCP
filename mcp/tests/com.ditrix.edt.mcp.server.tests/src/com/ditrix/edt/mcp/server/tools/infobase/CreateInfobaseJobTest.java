@@ -15,6 +15,8 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.runtime.Status;
@@ -24,6 +26,7 @@ import org.junit.Test;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationManager;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseManager;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -128,6 +131,67 @@ public class CreateInfobaseJobTest
         {
             assertFalse(text, text.contains("secret-")); //$NON-NLS-1$
         }
+    }
+
+    @Test
+    public void aCreationIsRefusedWhileTheProjectIsBeingDeletedAndHoldsItItself() throws InterruptedException
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        try
+        {
+            var deletion = OperationJob.start(jobs, onProject("delete_project"), steps -> held(release)); //$NON-NLS-1$
+            assertBlocked(deletion.getId(), InfobaseCreation.execute(ARGUMENTS, jobs));
+            release.countDown();
+            awaitProjectFree();
+
+            CountDownLatch creating = new CountDownLatch(1);
+            String pending = InfobaseCreation.job(ARGUMENTS, jobs, 0, true).run(steps -> held(creating));
+            String id = JsonParser.parseString(pending).getAsJsonObject().get("jobId").getAsString(); //$NON-NLS-1$
+            // delete_project asks exactly this before its consent and again when it starts its job.
+            String refusal = OperationJob.busyRefusal(jobs, onProject("delete_project")); //$NON-NLS-1$
+            creating.countDown();
+            assertBlocked(id, refusal);
+            assertTrue(refusal, refusal.contains("host/base")); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
+
+    private void awaitProjectFree() throws InterruptedException
+    {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (OperationJob.busyRefusal(jobs, onProject("delete_project")) != null) //$NON-NLS-1$
+        {
+            assertTrue("the project was never released", System.nanoTime() < end); //$NON-NLS-1$
+            Thread.sleep(10);
+        }
+    }
+
+    private static OperationJob.Call onProject(String tool)
+    {
+        return new OperationJob.Call(tool, "the operation", "Check it.", 60_000L, OperationJob.Hold.project("Project"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            Map.of());
+    }
+
+    private static void assertBlocked(String jobId, String refusal)
+    {
+        assertTrue(refusal, ToolResult.isErrorPayload(refusal));
+        assertEquals(jobId, JsonParser.parseString(refusal).getAsJsonObject().get("blockingJobId").getAsString()); //$NON-NLS-1$
+    }
+
+    private static String held(CountDownLatch release)
+    {
+        try
+        {
+            assertTrue(release.await(30, TimeUnit.SECONDS));
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+        return ToolResult.success().toJson();
     }
 
     @Test

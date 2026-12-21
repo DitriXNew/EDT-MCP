@@ -8,7 +8,7 @@ Change the base configuration project of an existing extension project, as EDT's
 | projectName | yes | string | Extension project whose base project changes. |
 | baseProjectName | yes | string | Open configuration project that becomes the base. |
 | confirm | — | boolean | true = apply; default false = preview only (no change). |
-| waitSeconds | — | integer | Per-call wait of a confirmed change, default 20, integer 0..45; expiry does not cancel the change |
+| waitSeconds | — | integer | Seconds this call waits before returning the job; default 20, integer 0..45; expiry does not cancel the operation |
 
 ## Guide
 Changes which configuration project an existing EXTENSION is based on, the way the base project field of EDT's extension editor does: EDT rewrites `DT-INF/PROJECT.PMF` (`Base-Project`) and restarts the extension. Adopted objects, their UUIDs and the extension's properties are not touched, and no extension file is rewritten. Call it once WITHOUT `confirm` to preview, then again with `confirm=true`.

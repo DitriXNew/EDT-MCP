@@ -194,6 +194,12 @@ final class MetadataWriteJobs
      */
     static String busy(String name, String why, JobSnapshot holder)
     {
+        return busyResult(name, why, holder).toJson();
+    }
+
+    /** {@link #busy} for a caller that adds its own fields. */
+    static ToolResult busyResult(String name, String why, JobSnapshot holder)
+    {
         String holderTarget = holder.getProgress().isEmpty() ? holder.getOwningTool()
             : holder.getProgress().get(0).getMessage();
         // A job that has ended but keeps its slot is still running its UI work: get_job_status already shows it
@@ -206,8 +212,7 @@ final class MetadataWriteJobs
             + holderTarget + "). " + McpConstants.NOTHING_RAN + " This request started no job; that job's result " //$NON-NLS-1$ //$NON-NLS-2$
             + "is not the answer to this request. " + repeat) //$NON-NLS-1$
             .put("reason", WriteReadinessWait.REASON_BUSY) //$NON-NLS-1$
-            .put(KEY_BLOCKING_JOB_ID, holder.getId())
-            .toJson();
+            .put(KEY_BLOCKING_JOB_ID, holder.getId());
     }
 
     /**

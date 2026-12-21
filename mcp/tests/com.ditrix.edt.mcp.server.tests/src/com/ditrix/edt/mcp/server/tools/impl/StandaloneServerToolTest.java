@@ -684,7 +684,7 @@ public class StandaloneServerToolTest
             assertEquals(CancellationOutcome.ALREADY_COMMITTED, jobs.cancel(jobId).getOutcome());
             JsonObject second = json(change(fixture, jobs, "stop", true, 0)); //$NON-NLS-1$
             assertFalse(second.get("success").getAsBoolean()); //$NON-NLS-1$
-            assertEquals(jobId, second.get("jobId").getAsString()); //$NON-NLS-1$
+            assertEquals(jobId, second.get("blockingJobId").getAsString()); //$NON-NLS-1$
             assertEquals("a busy server asks nobody", 1, fixture.env.consents.get()); //$NON-NLS-1$
 
             release.countDown();

@@ -28,15 +28,13 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.tools.base.ConfirmedWriteJob;
-import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.BoundedRule;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
-import com.ditrix.edt.mcp.server.utils.ServerTiming;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectReleaseWaiter;
@@ -73,16 +71,6 @@ public class DeleteProjectTool implements IMcpTool
     /** How long a confirmed deletion may stay unstarted: the rule wait plus the wait for a free job worker. */
     static final long JOB_BUDGET_MS = 4 * RULE_WAIT_MS;
 
-    /** Input param: how long the confirmed call waits before returning a jobId. */
-    private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
-
-    /** Output key: the state of an unfinished job. */
-    private static final String KEY_STATUS = "status"; //$NON-NLS-1$
-
-    private static final int DEFAULT_WAIT_SECONDS = 20;
-
-    private static final int MAX_WAIT_SECONDS = (int)(ServerTiming.CLIENT_ANSWER_BUDGET_MS / 1000L);
-
     private static final String STARTED = "The deletion started: from here it cannot be cancelled."; //$NON-NLS-1$
 
     @Override
@@ -105,7 +93,7 @@ public class DeleteProjectTool implements IMcpTool
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.waitProperty(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME, "Name of the EDT project to remove from the workspace.", true) //$NON-NLS-1$
             .booleanProperty(KEY_DELETE_CONTENT,
                 "true = also delete the project's files from disk; default false = only unregister " //$NON-NLS-1$
@@ -115,17 +103,14 @@ public class DeleteProjectTool implements IMcpTool
                 + "Ignored when files are kept or the folder is inside the workspace.") //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
                 "true = perform the removal; default false = preview only (what would be removed, " //$NON-NLS-1$
-                + "no change).") //$NON-NLS-1$
-            .integerProperty(KEY_WAIT_SECONDS, "confirm=true: seconds this call waits before returning a jobId; " //$NON-NLS-1$
-                + "default " + DEFAULT_WAIT_SECONDS + ", integer 0.." + MAX_WAIT_SECONDS //$NON-NLS-1$ //$NON-NLS-2$
-                + "; expiry does not cancel the deletion.", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
+                + "no change).")) //$NON-NLS-1$
             .build();
     }
 
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.jobProperties(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded. On a running job (status, jobId) true " //$NON-NLS-1$ //$NON-NLS-2$
                 + "means only that the deletion was accepted.", true) //$NON-NLS-1$
             .stringProperty(McpKeys.ACTION, "Either 'preview' (nothing changed) or 'deleted' (removed).") //$NON-NLS-1$
@@ -134,10 +119,7 @@ public class DeleteProjectTool implements IMcpTool
             .stringProperty(McpKeys.PROJECT, "Name of the targeted project.") //$NON-NLS-1$
             .booleanProperty(KEY_DELETE_CONTENT, "Whether disk files were (or would be) deleted too.") //$NON-NLS-1$
             .stringProperty("state", "EDT context release: released, releasing, or unverified; absent on preview.") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(BackgroundJobPolling.KEY_JOB_ID, "Job of a deletion that is still running; poll " //$NON-NLS-1$
-                + "get_job_status.") //$NON-NLS-1$
-            .stringProperty(KEY_STATUS, "'running' while the job is not finished; absent on every final answer.") //$NON-NLS-1$
-            .stringProperty(McpKeys.MESSAGE, "Human-readable status message.") //$NON-NLS-1$
+            .stringProperty(McpKeys.MESSAGE, "Human-readable status message.")) //$NON-NLS-1$
             .build();
     }
 
@@ -160,12 +142,10 @@ public class DeleteProjectTool implements IMcpTool
         boolean deleteContent = JsonUtils.extractBooleanArgument(params, KEY_DELETE_CONTENT, false);
         boolean deleteExternalContent = JsonUtils.extractBooleanArgument(params, KEY_DELETE_EXTERNAL_CONTENT, false);
         boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
-        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS, DEFAULT_WAIT_SECONDS,
-            MAX_WAIT_SECONDS);
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
         if (waitSeconds == null)
         {
-            return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS, params.get(KEY_WAIT_SECONDS),
-                DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
+            return OperationJob.waitSecondsError(params);
         }
 
         ProjectContext ctx = ProjectContext.of(projectName);
@@ -180,7 +160,7 @@ public class DeleteProjectTool implements IMcpTool
         }
         IProject project = ctx.project();
         BackgroundJobs jobs = BackgroundJobs.shared();
-        String held = confirm ? ConfirmedWriteJob.heldRefusalOrNull(jobs, NAME, projectName) : null;
+        String held = confirm ? OperationJob.busyRefusal(jobs, call(projectName, deleteContent)) : null;
         if (held != null)
         {
             return held;
@@ -200,28 +180,23 @@ public class DeleteProjectTool implements IMcpTool
      * the job commits under the workspace rule right before the project is deleted.
      */
     static String runJob(BackgroundJobs jobs, String projectName, boolean deleteContent, int waitSeconds,
-        ConfirmedWriteJob.Work deletion)
+        OperationJob.Work deletion)
     {
-        ConfirmedWriteJob.Call call = new ConfirmedWriteJob.Call(NAME, projectName,
-            "Accepted the deletion of project '" + projectName + "'.", JOB_BUDGET_MS, //$NON-NLS-1$ //$NON-NLS-2$
-            ToolResult.error("The deletion of project '" + projectName + "' was cancelled before the deletion. " //$NON-NLS-1$ //$NON-NLS-2$
-                + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(),
-            "Check list_projects before calling again: with deleteContent=true part of the files may be gone."); //$NON-NLS-1$
-        return ConfirmedWriteJob.run(jobs, call, waitSeconds, deletion, job -> ToolResult.success()
-            .put(BackgroundJobPolling.KEY_JOB_ID, job.getId())
-            .put(KEY_STATUS, job.getStatus().value())
-            .put(McpKeys.PROJECT, projectName)
-            .put(KEY_DELETE_CONTENT, deleteContent)
-            .put(McpKeys.MESSAGE, NAME + " is running as job " + job.getId() + ". " //$NON-NLS-1$ //$NON-NLS-2$
-                + (job.isCommitted() ? STARTED
-                    : "Nothing is deleted yet; cancel_job stops it only until the deletion starts.") //$NON-NLS-1$
-                + " Poll get_job_status with this jobId for the final answer; until then do not repeat the call " //$NON-NLS-1$
-                + "and do not create or import a project with this name.") //$NON-NLS-1$
-            .toJson());
+        return OperationJob.run(jobs, call(projectName, deleteContent), waitSeconds, deletion);
+    }
+
+    /** What the answers say about the job of a confirmed deletion, and what it holds. */
+    static OperationJob.Call call(String projectName, boolean deleteContent)
+    {
+        return new OperationJob.Call(NAME, "the deletion of project '" + projectName + "'", //$NON-NLS-1$ //$NON-NLS-2$
+            "Check list_projects before calling again: with deleteContent=true part of the files may be gone. Until " //$NON-NLS-1$
+                + "then do not create or import a project with this name.", JOB_BUDGET_MS, //$NON-NLS-1$
+            OperationJob.Hold.project(projectName),
+            Map.of(McpKeys.PROJECT, projectName, KEY_DELETE_CONTENT, deleteContent));
     }
 
     /** The bound of the rule wait, closed by a cancellation too; the job commits when the gate admits the deletion. */
-    static WriteStartGate gate(ConfirmedWriteJob.Steps steps)
+    static WriteStartGate gate(OperationJob.Steps steps)
     {
         BoundedJob.Deadline ruleWait = new BoundedJob.Deadline(RULE_WAIT_MS);
         return WriteStartGate.of(() -> steps.cancelled() || ruleWait.remainingMs() == 0L,
@@ -294,7 +269,7 @@ public class DeleteProjectTool implements IMcpTool
     }
 
     private static String deleteWithReleaseWait(IProject project, boolean deleteContent, IProjectDeleter deleter,
-        ConfirmedWriteJob.Steps steps)
+        OperationJob.Steps steps)
     {
         String projectName = project.getName();
         return deleteProject(project, projectName, deleteContent,
