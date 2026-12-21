@@ -150,11 +150,16 @@ final class GitProcess
         }
     }
 
+    /** {@code init} prints a computed path and git's own messages only: its whole output is scrubbed by known roots. */
+    static final java.util.Set<String> LOCATION_SUBCOMMANDS = java.util.Set.of(GitCommand.INIT);
+
     /**
-     * Subcommands whose output cannot carry repository content: {@code rev-parse} and {@code init} print
-     * computed paths and git's own messages only. Their whole output is scrubbed by known roots.
+     * The {@code rev-parse} options that print a location of this host; with one of them its whole output is scrubbed.
+     * {@code --show-cdup} and {@code --show-prefix} print relative paths and are not here.
      */
-    static final java.util.Set<String> LOCATION_SUBCOMMANDS = java.util.Set.of("rev-parse", GitCommand.INIT); //$NON-NLS-1$
+    static final java.util.Set<String> REV_PARSE_LOCATION_OPTIONS = java.util.Set.of("--show-toplevel", "--git-dir", //$NON-NLS-1$ //$NON-NLS-2$
+        "--absolute-git-dir", "--git-common-dir", "--git-path", "--show-superproject-working-tree", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        "--resolve-git-dir", "--shared-index-path"); //$NON-NLS-1$ //$NON-NLS-2$
 
     /** How git starts a diagnostic line; its message language is pinned to C by {@link GitEnvironment}. */
     private static final java.util.regex.Pattern DIAGNOSTIC = java.util.regex.Pattern.compile(
@@ -162,7 +167,8 @@ final class GitProcess
 
     /**
      * The folders of this host that git itself prints are replaced by name, except what the command passed: the
-     * whole output of the {@link #LOCATION_SUBCOMMANDS}, and elsewhere only git's diagnostic lines
+     * whole output of the {@link #LOCATION_SUBCOMMANDS} and of a {@code rev-parse} with one of the
+     * {@link #REV_PARSE_LOCATION_OPTIONS}, and elsewhere only git's diagnostic lines
      * ({@code fatal:}, {@code error:}, {@code warning:}, {@code hint:}). Every other line is passed through byte for
      * byte: git mixes repository content and stored configuration on arbitrary lines.
      */
@@ -176,7 +182,8 @@ final class GitProcess
             : List.of(LocationScrubber.Root.of(workTree.getAbsolutePath(), LocationScrubber.REPOSITORY));
         LocationScrubber scrubber = LocationScrubber.current(repository);
         List<String> operands = argv.size() > 1 ? argv.subList(1, argv.size()) : List.of();
-        if (argv.size() > 1 && LOCATION_SUBCOMMANDS.contains(argv.get(1)))
+        if (argv.size() > 1 && (LOCATION_SUBCOMMANDS.contains(argv.get(1))
+            || ("rev-parse".equals(argv.get(1)) && argv.stream().anyMatch(REV_PARSE_LOCATION_OPTIONS::contains)))) //$NON-NLS-1$
         {
             return scrubber.scrub(output, operands);
         }

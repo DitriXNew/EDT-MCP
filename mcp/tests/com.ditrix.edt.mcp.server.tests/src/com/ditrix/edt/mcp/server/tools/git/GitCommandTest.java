@@ -2037,7 +2037,21 @@ public class GitCommandTest
         String remote = HOME + "/private-backups/project.git"; //$NON-NLS-1$
         String listed = "origin\t" + remote + " (fetch)\norigin\t" + remote + " (push)\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals(listed, GitProcess.withoutLocations(listed, List.of("git", "remote", "-v"), tree)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals(java.util.Set.of("rev-parse", "init"), GitProcess.LOCATION_SUBCOMMANDS); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(java.util.Set.of("init"), GitProcess.LOCATION_SUBCOMMANDS); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testRevParseIsScrubbedOnlyWhenItIsAskedForALocation()
+    {
+        java.io.File tree = new java.io.File(HOME, "work-tree"); //$NON-NLS-1$
+        // A branch name is repository content, even one that spells a folder of this host.
+        String branch = "fix-" + HOME + "/config\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(branch, GitProcess.withoutLocations(branch, List.of("git", "rev-parse", "--abbrev-ref", "HEAD"), tree)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals("{repository}\n", GitProcess.withoutLocations(tree.getAbsolutePath() + "\n", //$NON-NLS-1$ //$NON-NLS-2$
+            List.of("git", "rev-parse", "--show-toplevel"), tree)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String gitDir = tree.getAbsolutePath() + "/.git\n"; //$NON-NLS-1$
+        assertFalse(GitProcess.withoutLocations(gitDir, List.of("git", "rev-parse", "--absolute-git-dir"), tree) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .contains(tree.getAbsolutePath()));
     }
 
     @Test
