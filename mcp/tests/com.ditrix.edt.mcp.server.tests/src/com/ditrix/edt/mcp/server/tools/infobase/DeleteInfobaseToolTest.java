@@ -118,7 +118,7 @@ public class DeleteInfobaseToolTest
         };
         var result = parse(tool.deleteInfobase(
             InfobaseDeletionTarget.DeleteContext.of(target.project, target.manager, associations, infobases),
-            "project", "prior", null, null, true, false, true, () -> context));
+            new InfobaseRemoval.DeleteRequest("project", "prior", null, null, true, false, true), () -> context));
         assertTrue(result.toString(), result.get("success").getAsBoolean());
         assertEquals(ref.getUuid().toString(), result.get("registrationId").getAsString());
         assertNull(result.toString(), target.defaultId.get());
@@ -239,7 +239,8 @@ public class DeleteInfobaseToolTest
             };
             var result = JsonParser.parseString(tool.deleteInfobase(
                 InfobaseDeletionTarget.DeleteContext.of(state.project, state.manager, associations, null),
-                "project", "non-default", null, null, false, false, true, () -> context)).getAsJsonObject();
+                new InfobaseRemoval.DeleteRequest("project", "non-default", null, null, false, false, true),
+                () -> context)).getAsJsonObject();
             assertEquals(result.toString(), !failRestore, result.get("success").getAsBoolean());
             assertEquals(failRestore ? null : "prior", state.defaultId.get());
             assertEquals("prior", state.launchId.get());
@@ -286,8 +287,9 @@ public class DeleteInfobaseToolTest
                     }
                 };
                 var context = InfobaseDeletionTarget.DeleteContext.of(project, manager, associations, infobases);
-                var response = JsonParser.parseString(tool.deleteInfobase(context, "project", "target", //$NON-NLS-1$ //$NON-NLS-2$
-                    null, null, true, false, confirm, () -> {
+                var response = JsonParser.parseString(tool.deleteInfobase(context,
+                    new InfobaseRemoval.DeleteRequest("project", "target", null, null, true, false, confirm), //$NON-NLS-1$ //$NON-NLS-2$
+                    () -> {
                         captureAttempts.incrementAndGet();
                         throw new IllegalStateException("provider temporarily unavailable"); //$NON-NLS-1$
                     })).getAsJsonObject();
@@ -311,7 +313,8 @@ public class DeleteInfobaseToolTest
         var infobases = mock(com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseManager.class);
         var result = JsonParser.parseString(new InfobaseRemoval().deleteInfobase(
             InfobaseDeletionTarget.DeleteContext.of(project, manager, associations, infobases),
-            "project", null, "exact-name", java.util.UUID.randomUUID().toString(), true, false, true, //$NON-NLS-1$ //$NON-NLS-2$
+            new InfobaseRemoval.DeleteRequest("project", null, "exact-name", java.util.UUID.randomUUID().toString(), //$NON-NLS-1$ //$NON-NLS-2$
+                true, false, true),
             () -> null)).getAsJsonObject();
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertTrue(result.get("error").getAsString().contains("current infobase context")); //$NON-NLS-1$ //$NON-NLS-2$

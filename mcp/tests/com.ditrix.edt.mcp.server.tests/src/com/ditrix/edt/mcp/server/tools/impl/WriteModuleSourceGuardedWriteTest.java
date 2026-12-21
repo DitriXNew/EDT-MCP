@@ -443,7 +443,8 @@ public class WriteModuleSourceGuardedWriteTest
         Callable<WritePlan> planner, Facts facts) throws Exception
     {
         return WriteModuleSourceTool.writeExisting(module.file(), guarded, planner,
-            () -> workspace.journal.add(BASELINE), OPEN, facts.entered, facts.committed, facts.hash);
+            () -> workspace.journal.add(BASELINE), OPEN,
+            new WriteModuleSourceTool.WriteProgress(facts.entered, facts.committed, facts.hash));
     }
 
     @Test
@@ -626,8 +627,8 @@ public class WriteModuleSourceGuardedWriteTest
     private static Landed writeNew(DiskFile module, boolean guarded, List<IFolder> created, Facts facts)
         throws Exception
     {
-        return WriteModuleSourceTool.writeNew(module.file(), newModulePlan(), guarded, created, OPEN, facts.entered,
-            facts.committed, facts.hash);
+        return WriteModuleSourceTool.writeNew(module.file(), newModulePlan(), guarded, created, OPEN,
+            new WriteModuleSourceTool.WriteProgress(facts.entered, facts.committed, facts.hash));
     }
 
     private static String made(DiskFolder folder)

@@ -34,11 +34,11 @@ public class WriteModuleSourceNormalizationTest
         BitSet supplied = new BitSet();
         supplied.set(7, text.length());
         InvalidFileCharacters.Result result = InvalidFileCharacters.normalizeSupplied(text, supplied, true);
-        String response = WriteModuleSourceTool.buildSuccessResponse(
+        String response = WriteModuleSourceTool.buildSuccessResponse(new WriteModuleSourceTool.ModuleWrite(
             "P", "CommonModules/X/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
             "append", false, List.of("// old", "A = data;"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            true, 1, "hash", result.summary(), //$NON-NLS-1$
-            AdoptedModuleState.Result.notApplicable(), null, null, null, result);
+            true, 1), new WriteModuleSourceTool.TextReport("hash", result.summary(), result, null), //$NON-NLS-1$
+            AdoptedModuleState.Result.notApplicable(), null, null, null);
         assertTrue(response, response.contains("normalizedCharacters: EM DASH (U+2014) x1")); //$NON-NLS-1$
         assertTrue(response, response.contains("keptInvalidCharacters: NO-BREAK SPACE (U+00A0) x1")); //$NON-NLS-1$
         assertTrue(response, response.contains("keptInvalidCharacterLines: [2]")); //$NON-NLS-1$

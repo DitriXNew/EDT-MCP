@@ -2257,9 +2257,9 @@ public class LaunchToolTest
             for (boolean restart : new boolean[] {false, true})
             {
                 AtomicBoolean lookedUp = new AtomicBoolean();
-                assertNull(ClientLaunchSessions.handleExistingNamedClientSession(true, "app-3", restart, //$NON-NLS-1$
-                    new RestartTermination(), attachConfig,
-                    "com._1c.g5.v8.dt.debug.core.RemoteRuntime", "MyProject", appId -> //$NON-NLS-1$ //$NON-NLS-2$
+                assertNull(ClientLaunchSessions.handleExistingNamedClientSession(new NamedClientLaunch.NamedTarget(
+                    attachConfig, "com._1c.g5.v8.dt.debug.core.RemoteRuntime", true, "MyProject", "app-3"), restart, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    new RestartTermination(), appId ->
                     {
                         lookedUp.set(true);
                         return session;

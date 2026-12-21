@@ -41,14 +41,17 @@ import com.e1c.g5.dt.applications.IApplicationManager;
 /** Coordinates preview, consent and mutation under the captured project bindings. */
 class InfobaseRemoval
 {
-    String deleteInfobase(DeleteContext context, String projectName, String applicationId,
-            String infobaseName, String registrationId, boolean deleteRegistration,
-            boolean deleteDatabaseFiles, boolean confirm,
+    /** The caller's delete_infobase arguments, as validated by {@link InfobaseDeletion}. */
+    record DeleteRequest(String projectName, String applicationId, String infobaseName, String registrationId,
+        boolean deleteRegistration, boolean deleteDatabaseFiles, boolean confirm)
+    {
+    }
+
+    String deleteInfobase(DeleteContext context, DeleteRequest request,
             Supplier<InfobaseAssociationContext> currentContext)
     {
-        return captureBindings(context.appManager).run(() -> deleteWithBindings(context, projectName,
-            applicationId, infobaseName, registrationId, deleteRegistration, deleteDatabaseFiles, confirm,
-            currentContext), projectName, false, true);
+        return captureBindings(context.appManager).run(() -> deleteWithBindings(context, request,
+            currentContext), request.projectName(), false, true);
     }
 
     InfobaseBindings captureBindings(IApplicationManager manager)
@@ -56,11 +59,10 @@ class InfobaseRemoval
         return InfobaseBindings.capture(manager);
     }
 
-    private String deleteWithBindings(DeleteContext context, String projectName, String applicationId,
-            String infobaseName, String registrationId, boolean deleteRegistration,
-            boolean deleteDatabaseFiles, boolean confirm,
+    private String deleteWithBindings(DeleteContext context, DeleteRequest request,
             Supplier<InfobaseAssociationContext> currentContext)
     {
+        String registrationId = request.registrationId();
         IProject project = context.project;
         IInfobaseManager ibManager = context.ibManager;
         InfobaseAssociationContext capturedContext;
@@ -79,25 +81,28 @@ class InfobaseRemoval
             {
                 return InfobaseDeletionGuard.unavailableContextError();
             }
-            return deleteRegistration(projectName, infobaseName, UUID.fromString(registrationId), ibManager,
-                project, associationContext, confirm);
+            return deleteRegistration(request.projectName(), request.infobaseName(), UUID.fromString(registrationId),
+                ibManager, project, associationContext, request.confirm());
         }
 
-        return deleteApplication(context, projectName, applicationId, infobaseName, deleteRegistration,
-            deleteDatabaseFiles, confirm, currentContext, associationContext);
+        return deleteApplication(context, request, currentContext, associationContext);
     }
 
-    private String deleteApplication(DeleteContext context, String projectName, String applicationId,
-        String infobaseName, boolean deleteRegistration, boolean deleteDatabaseFiles, boolean confirm,
+    private String deleteApplication(DeleteContext context, DeleteRequest request,
         Supplier<InfobaseAssociationContext> currentContext, InfobaseAssociationContext associationContext)
     {
+        String projectName = request.projectName();
+        boolean deleteRegistration = request.deleteRegistration();
+        boolean deleteDatabaseFiles = request.deleteDatabaseFiles();
+        boolean confirm = request.confirm();
         IProject project = context.project;
         IApplicationManager appManager = context.appManager;
         IInfobaseAssociationManager assocManager = context.assocManager;
         IInfobaseManager ibManager = context.ibManager;
         // --- Find the target application ---
         TargetApplication target =
-            InfobaseDeletionTarget.resolveTargetApplication(appManager, project, projectName, applicationId, infobaseName);
+            InfobaseDeletionTarget.resolveTargetApplication(appManager, project, projectName, request.applicationId(),
+                request.infobaseName());
         if (target.error != null)
         {
             return target.error;
@@ -151,7 +156,7 @@ class InfobaseRemoval
             IApplication targetApp, boolean deleteRegistration, boolean deleteDatabaseFiles, boolean confirm)
     {
         return StandaloneDeletion.deleteStandaloneServer(this, projectName, project, appManager, targetApp,
-            deleteRegistration, deleteDatabaseFiles, confirm);
+            new StandaloneDeletion.DeleteOptions(deleteRegistration, deleteDatabaseFiles, confirm));
     }
 
     private String deleteRegistration(String projectName, String name, UUID registrationId,
