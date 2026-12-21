@@ -124,6 +124,21 @@ final class JavaFormPreview implements FormPreview
     }
 
     @Override
+    public boolean selectForm() throws Exception
+    {
+        Object form = ReflectionUtils.getFieldValue(representation, "form"); //$NON-NLS-1$
+        EdtUi.run(() -> viewer.setSelection(new StructuredSelection(form), true));
+        return true;
+    }
+
+    /** The control paints on the caller's request, so a frame is never older than the selection. */
+    @Override
+    public boolean selectsAtOnce()
+    {
+        return true;
+    }
+
+    @Override
     public void restoreSelection() throws Exception
     {
         EdtUi.run(() -> viewer.setSelection(selection, true));
@@ -133,7 +148,7 @@ final class JavaFormPreview implements FormPreview
     public void startOver() throws Exception
     {
         restoreSelection();
-        EdtUi.run(viewer::refresh);
+        refresh();
     }
 
     @Override

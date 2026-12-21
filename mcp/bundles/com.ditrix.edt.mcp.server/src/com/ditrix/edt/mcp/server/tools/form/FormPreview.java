@@ -35,10 +35,16 @@ interface FormPreview
      */
     boolean select(FormItem item) throws Exception; // NOSONAR reflective boundary
 
+    /** Selects the form itself: it is always drawn, with an outline along its edges. Same answer as {@link #select}. */
+    boolean selectForm() throws Exception; // NOSONAR reflective boundary
+
+    /** Whether the next frame already shows a selection that was just made. */
+    boolean selectsAtOnce();
+
     /** Shows the editor's own selection again. */
     void restoreSelection() throws Exception; // NOSONAR reflective boundary
 
-    /** Starts the preview over with its default pages and the editor's own selection. */
+    /** Starts the preview over with its default pages and the editor's own selection; {@link #rendered()} tells when. */
     void startOver() throws Exception; // NOSONAR reflective boundary
 
     /** Gives the preview its place in the editor back. */

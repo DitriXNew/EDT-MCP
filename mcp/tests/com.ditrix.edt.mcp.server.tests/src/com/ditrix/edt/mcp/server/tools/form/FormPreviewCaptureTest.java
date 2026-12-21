@@ -85,13 +85,19 @@ public class FormPreviewCaptureTest
         boolean answered = true;
         boolean editorSelection = true;
         boolean pagesStick;
+        /** The preview ignores this many selections, as a busy render process does. */
+        int ignoredSelections;
+        boolean atOnce;
+        boolean drawsAfterStartOver = true;
         FormItem hidden;
         /** The page of the outer and of the inner group; 0 is the first one. */
         int outerPage;
         int innerPage;
         boolean outlined = true;
+        boolean formOutlined;
         int width;
         int height;
+        long startsUntil;
 
         @Override
         public void refresh()
@@ -102,7 +108,7 @@ public class FormPreviewCaptureTest
         @Override
         public boolean rendered()
         {
-            return answered;
+            return answered && millis >= startsUntil;
         }
 
         @Override
@@ -122,7 +128,8 @@ public class FormPreviewCaptureTest
             }
             // The page index is the colour, so two pages never look the same.
             int shade = FORM_COLOR + outerPage * 16 + (outerPage == 1 ? innerPage : 0);
-            return painted.computeIfAbsent(List.of(width, height, formWidth, formHeight, shade, outlined, emptyForm),
+            return painted.computeIfAbsent(
+                List.of(width, height, formWidth, formHeight, shade, outlined, emptyForm, formOutlined),
                 state -> paint(shade));
         }
 
@@ -137,6 +144,16 @@ public class FormPreviewCaptureTest
             if (outlined)
             {
                 image.setPixel(0, 0, OUTLINE);
+            }
+            for (int x = 0; formOutlined && x < formWidth; x++)
+            {
+                image.setPixel(x, 0, OUTLINE);
+                image.setPixel(x, formHeight - 1, OUTLINE);
+            }
+            for (int y = 0; formOutlined && y < formHeight; y++)
+            {
+                image.setPixel(0, y, OUTLINE);
+                image.setPixel(formWidth - 1, y, OUTLINE);
             }
             return RenderedFrame.of(image);
         }
@@ -157,6 +174,11 @@ public class FormPreviewCaptureTest
         public boolean select(FormItem item)
         {
             calls.add("select " + (item == null ? "-" : item.getName())); //$NON-NLS-1$ //$NON-NLS-2$
+            if (ignoredSelections-- > 0)
+            {
+                return true;
+            }
+            formOutlined = false;
             outlined = item != null && item != hidden;
             if (item == null || item == hidden || pagesStick && calls.contains("select Target") && item != field) //$NON-NLS-1$
             {
@@ -171,6 +193,24 @@ public class FormPreviewCaptureTest
         }
 
         @Override
+        public boolean selectForm()
+        {
+            calls.add("select form"); //$NON-NLS-1$
+            if (ignoredSelections-- <= 0)
+            {
+                outlined = false;
+                formOutlined = true;
+            }
+            return true;
+        }
+
+        @Override
+        public boolean selectsAtOnce()
+        {
+            return atOnce;
+        }
+
+        @Override
         public void restoreSelection()
         {
             calls.add("restoreSelection"); //$NON-NLS-1$
@@ -180,6 +220,8 @@ public class FormPreviewCaptureTest
         public void startOver()
         {
             calls.add("startOver"); //$NON-NLS-1$
+            startsUntil = millis + 5_000;
+            answered = drawsAfterStartOver;
         }
 
         @Override
@@ -228,7 +270,7 @@ public class FormPreviewCaptureTest
         assertEquals(40, image.height());
         assertEquals("the editor's outline is not part of the form", FORM_COLOR, image.toImageData().getPixel(0, 0)); //$NON-NLS-1$
         assertFalse(preview.calls.contains("refresh")); //$NON-NLS-1$
-        assertEquals("select -,restoreSelection,release", preview.last(3)); //$NON-NLS-1$
+        assertEquals("select -,release,restoreSelection", preview.last(3)); //$NON-NLS-1$
     }
 
     @Test
@@ -248,7 +290,7 @@ public class FormPreviewCaptureTest
         preview.formHeight = 9000;
         String refusal = refusal(null, false);
         assertTrue(refusal, refusal.contains("does not fit 2048x8192 pixels")); //$NON-NLS-1$
-        assertEquals("release", preview.last(1)); //$NON-NLS-1$
+        assertEquals("release,restoreSelection", preview.last(2)); //$NON-NLS-1$
     }
 
     @Test
@@ -258,7 +300,7 @@ public class FormPreviewCaptureTest
         String refusal = refusal(null, false);
         assertTrue(refusal, refusal.contains("stayed blank")); //$NON-NLS-1$
         assertTrue(millis >= FormPreviewCapture.FRAME_MS && millis < FormPreviewCapture.FRAME_MS * 2);
-        assertEquals("release", preview.last(1)); //$NON-NLS-1$
+        assertEquals("release,restoreSelection", preview.last(2)); //$NON-NLS-1$
     }
 
     @Test
@@ -269,6 +311,46 @@ public class FormPreviewCaptureTest
         preview.outlined = false;
         String refusal = refusal(null, false);
         assertTrue(refusal, refusal.contains("stayed blank")); //$NON-NLS-1$
+    }
+
+    /** The preview keeps the outline of a drawn item: an image with the outline is not the form. */
+    @Test
+    public void anOutlineThatStaysIsRefused() throws Exception
+    {
+        preview.ignoredSelections = Integer.MAX_VALUE;
+        String refusal = refusal(null, false);
+        assertTrue(refusal, refusal.contains("without its selection outline")); //$NON-NLS-1$
+        assertTrue(millis < FormPreviewCapture.FRAME_MS * 2);
+        assertEquals("release,restoreSelection", preview.last(2)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void anOutlineAroundNothingIsRefused() throws Exception
+    {
+        preview.emptyForm = true;
+        String refusal = refusal(null, false);
+        assertTrue(refusal, refusal.contains("without its selection outline")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aLatePreviewIsAskedUntilTheOutlineIsGone() throws Exception
+    {
+        preview.ignoredSelections = 1;
+        RenderedFrame image = capture(null, false);
+        assertEquals(FORM_COLOR, image.toImageData().getPixel(0, 0));
+        assertEquals("select -,select form,select -,release,restoreSelection", preview.last(5)); //$NON-NLS-1$
+    }
+
+    /** The editor's selection is an item the form does not draw: there is no outline to remove. */
+    @Test
+    public void aSelectedHiddenItemDoesNotStopTheCapture() throws Exception
+    {
+        preview.outlined = false;
+        assertEquals(FORM_COLOR, capture(null, false).toImageData().getPixel(0, 0));
+        preview.calls.clear();
+        preview.atOnce = true;
+        assertEquals(FORM_COLOR, capture(null, false).toImageData().getPixel(0, 0));
+        assertFalse("a frame drawn on request needs no proof", preview.calls.contains("select form")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -293,7 +375,7 @@ public class FormPreviewCaptureTest
             shown.toImageData().getPixel(0, 0) == OUTLINE);
         assertEquals(0, preview.outerPage);
         assertEquals(0, preview.innerPage);
-        assertEquals("select -,select Target,select -,select InA,select OutA,select Head,select -,restoreSelection,release", //$NON-NLS-1$
+        assertEquals("select -,select Target,select -,select InA,select OutA,select Head,select -,release,restoreSelection", //$NON-NLS-1$
             preview.last(9));
         assertTrue(capture(null, false).sameAs(plain));
     }
@@ -304,7 +386,7 @@ public class FormPreviewCaptureTest
         RenderedFrame plain = capture(null, false);
         preview.calls.clear();
         assertTrue(capture(head, false).sameAs(plain));
-        assertEquals("select Head,select -,restoreSelection,release", preview.last(4)); //$NON-NLS-1$
+        assertEquals("select Head,select -,release,restoreSelection", preview.last(4)); //$NON-NLS-1$
     }
 
     @Test
@@ -312,7 +394,18 @@ public class FormPreviewCaptureTest
     {
         preview.pagesStick = true;
         assertNotNull(capture(field, false));
-        assertEquals("startOver,release", preview.last(2)); //$NON-NLS-1$
+        assertEquals("startOver,release,restoreSelection", preview.last(3)); //$NON-NLS-1$
+        assertTrue("the editor shows the form again when the call ends", preview.rendered()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aPreviewThatDoesNotStartOverIsReported() throws Exception
+    {
+        preview.pagesStick = true;
+        preview.drawsAfterStartOver = false;
+        String refusal = refusal(field, false);
+        assertTrue(refusal, refusal.contains("could not be returned to the page")); //$NON-NLS-1$
+        assertEquals("startOver,release,restoreSelection", preview.last(3)); //$NON-NLS-1$
     }
 
     @Test
@@ -321,7 +414,7 @@ public class FormPreviewCaptureTest
         preview.hidden = field;
         String refusal = refusal(field, false);
         assertTrue(refusal, refusal.contains("does not draw element 'Target'")); //$NON-NLS-1$
-        assertEquals("startOver,release", preview.last(2)); //$NON-NLS-1$
+        assertEquals("startOver,release,restoreSelection", preview.last(3)); //$NON-NLS-1$
     }
 
     @Test
@@ -336,6 +429,6 @@ public class FormPreviewCaptureTest
         {
             assertEquals("The screenshot was cancelled.", e.getMessage()); //$NON-NLS-1$
         }
-        assertEquals("restoreSelection,release", preview.last(2)); //$NON-NLS-1$
+        assertEquals("release,restoreSelection", preview.last(2)); //$NON-NLS-1$
     }
 }

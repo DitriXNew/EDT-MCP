@@ -371,6 +371,23 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
     assert_no_diff("a screenshot read must not touch the project on disk")
 
 
+@e2e_test(tool="get_form_screenshot", kind="write-metadata")
+def test_refresh_shows_an_edit_made_after_the_last_capture():
+    """refresh=true must return the form as it is after the edit, not the picture rendered before it."""
+    before = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
+    _assert_capture(before)
+    if before.is_error:
+        raise E2ESkip("this install renders no form image: %s" % before.error_text()[:160])
+    assert_ok(call("modify_metadata", {
+        "projectName": PROJECT, "fqn": "CommonForm.Form.Decoration.MainPageLabel",
+        "properties": [{"name": "title", "value": "Edited after the first capture", "language": "en"}],
+    }), "edit the label on the first page")
+    after = call("get_form_screenshot", {"refresh": True})
+    _assert_capture(after)
+    assert _png(after, "capture after the edit") != _png(before, "capture before the edit"), (
+        "refresh=true returned the picture from before the edit")
+
+
 @e2e_test(tool="get_form_screenshot", kind="read")
 def test_no_fqn_captures_active_or_clean_no_active_sentinel():
     """Boundary: omit fqn entirely. This is NOT an error condition — it is

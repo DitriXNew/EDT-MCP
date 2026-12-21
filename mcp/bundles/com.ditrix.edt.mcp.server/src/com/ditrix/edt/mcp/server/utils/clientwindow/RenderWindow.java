@@ -2,8 +2,13 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils.clientwindow;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
 
 import org.eclipse.swt.graphics.Rectangle;
 
@@ -19,6 +24,9 @@ public final class RenderWindow
     public record Pixels(int width, int height, int[] rgb) { }
 
     private static final int CLIENT_WITH_FULL_CONTENT = 1 | 2; // PW_CLIENTONLY | PW_RENDERFULLCONTENT
+
+    /** The last print of each render process: a hung one gets no second worker. */
+    private static final Map<Long, WindowWorker<?>> PRINTS = new HashMap<>();
 
     private final String id;
     private final long pid;
@@ -51,7 +59,7 @@ public final class RenderWindow
     }
 
     /** What the window paints, or {@code null} when it is gone, hidden or does not answer. */
-    public Pixels pixels()
+    public Pixels pixels() throws Exception // NOSONAR passes on the interrupt and the failure of the worker
     {
         RECT client = new RECT();
         HWND window = hwnd();
@@ -60,7 +68,8 @@ public final class RenderWindow
         {
             return null;
         }
-        int[] rgb = WindowsScreenshot.print(window, pid, client.right, client.bottom, CLIENT_WITH_FULL_CONTENT);
+        int[] rgb = bounded(pid, WindowWorker.ANSWER_MS,
+            () -> WindowsScreenshot.print(window, pid, client.right, client.bottom, CLIENT_WITH_FULL_CONTENT));
         if (rgb == null)
         {
             return null;
@@ -70,6 +79,33 @@ public final class RenderWindow
             rgb[i] &= 0xFFFFFF;
         }
         return new Pixels(client.right, client.bottom, rgb);
+    }
+
+    /** Runs the call for that process, or gives {@code null} when it or an earlier one does not return in time. */
+    static <T> T bounded(long pid, long millis, Callable<T> call) throws Exception // NOSONAR the call's own failure
+    {
+        WindowWorker<T> worker = new WindowWorker<>("EDT-MCP form preview print", call); //$NON-NLS-1$
+        synchronized (PRINTS)
+        {
+            PRINTS.values().removeIf(earlier -> !earlier.running());
+            if (PRINTS.putIfAbsent(pid, worker) != null)
+            {
+                return null;
+            }
+            worker.start();
+        }
+        try
+        {
+            return worker.answer(millis);
+        }
+        catch (TimeoutException e)
+        {
+            return null;
+        }
+        catch (ExecutionException e)
+        {
+            throw e.getCause() instanceof Exception failure ? failure : e;
+        }
     }
 
     private HWND hwnd()

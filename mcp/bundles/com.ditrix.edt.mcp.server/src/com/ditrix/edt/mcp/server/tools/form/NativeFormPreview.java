@@ -24,6 +24,8 @@ final class NativeFormPreview implements FormPreview
     private static final int OFFSCREEN_X = -30_000;
     private static final int OFFSCREEN_Y = 100;
     private static final long[] NOTHING = {};
+    /** EDT's id of the form itself in a selection. */
+    private static final long[] FORM = { 0 };
 
     private final Viewer viewer;
     private final Object view;
@@ -111,10 +113,27 @@ final class NativeFormPreview implements FormPreview
     @Override
     public boolean select(FormItem item) throws Exception
     {
+        return select(item == null ? NOTHING : new long[] { item.getId() });
+    }
+
+    @Override
+    public boolean selectForm() throws Exception
+    {
+        return select(FORM);
+    }
+
+    /** The render process gets a selection as a message and does not confirm it. */
+    @Override
+    public boolean selectsAtOnce()
+    {
+        return false;
+    }
+
+    private boolean select(long[] ids) throws Exception
+    {
         Object service = service();
         return service != null && (Boolean)ReflectionUtils.invoke(
-            method(service, "selectionUpdate", long.class, long[].class), service, formId(), //$NON-NLS-1$
-            item == null ? NOTHING : new long[] { item.getId() });
+            method(service, "selectionUpdate", long.class, long[].class), service, formId(), ids); //$NON-NLS-1$
     }
 
     @Override

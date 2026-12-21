@@ -7,8 +7,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import com.ditrix.edt.mcp.server.host.Log;
@@ -96,7 +94,7 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
     private int exitCode = 1;
     /** Guarded by this; true while one thread runs {@link #release()}. */
     private boolean closing;
-    private Thread diagnosticWorker;
+    private WindowWorker<?> diagnosticWorker;
     /** Guarded by this; threads that may still be attached to {@link #desktop} via SetThreadDesktop. */
     private final List<Thread> desktopWorkers = new ArrayList<>();
 
@@ -233,8 +231,8 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
     synchronized Map<String, Object> diagnose(String windowId) throws Exception
     {
         if (desktop == null || closing || !alive()) { throw new IllegalStateException("Isolated client stopped."); }
-        // PrintWindow is synchronous and cannot be cancelled. Never pile up workers on a hung client.
-        if (diagnosticWorker != null && diagnosticWorker.isAlive())
+        // Never pile up workers on a hung client.
+        if (diagnosticWorker != null && diagnosticWorker.running())
         {
             throw new IllegalStateException("Previous window inspection is still running. Retry later.");
         }
@@ -247,7 +245,7 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
         Set<Long> pids = new java.util.HashSet<>();
         pids.add(pid);
         ProcessHandle.of(pid).ifPresent(handle -> handle.descendants().forEach(child -> pids.add(child.pid())));
-        FutureTask<T> enumeration = new FutureTask<>(() -> {
+        WindowWorker<T> worker = new WindowWorker<>("EDT-MCP isolated desktop windows", () -> {
             if (!desktops.SetThreadDesktop(ownedDesktop))
             {
                 throw WindowsNative.failure("SetThreadDesktop");
@@ -263,14 +261,12 @@ public final class WindowsIsolatedClient implements IsolatedClientLauncher.Owned
             if (!enumerated && Native.getLastError() != 0) { throw WindowsNative.failure("EnumDesktopWindows"); }
             return action.apply(result);
         });
-        Thread worker = new Thread(enumeration, "EDT-MCP isolated desktop windows");
-        worker.setDaemon(true);
         if (diagnostics) { diagnosticWorker = worker; }
         desktopWorkers.removeIf(attached -> !attached.isAlive());
-        desktopWorkers.add(worker);
+        desktopWorkers.add(worker.thread());
         worker.start();
-        try { return enumeration.get(3, TimeUnit.SECONDS); }
-        finally { worker.join(1000); }
+        try { return worker.answer(WindowWorker.ANSWER_MS); }
+        finally { worker.thread().join(1000); }
     }
 
     /**

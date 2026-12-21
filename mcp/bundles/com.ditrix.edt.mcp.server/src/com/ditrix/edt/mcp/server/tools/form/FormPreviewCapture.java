@@ -4,9 +4,9 @@ package com.ditrix.edt.mcp.server.tools.form;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.function.LongPredicate;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.swt.graphics.Rectangle;
@@ -16,6 +16,7 @@ import com._1c.g5.v8.dt.form.model.FormGroup;
 import com._1c.g5.v8.dt.form.model.FormItem;
 import com._1c.g5.v8.dt.form.model.ManagedFormGroupType;
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 
 /**
@@ -101,10 +102,10 @@ final class FormPreviewCapture
 
     private void awaitRender(boolean refresh) throws Exception // NOSONAR reflective boundary
     {
-        long end = deadline(RENDER_MS);
+        BoundedJob.Deadline deadline = deadline(RENDER_MS);
         while (!preview.rendered())
         {
-            if (expired(end))
+            if (!deadline.admit())
             {
                 throw Refusals.state((refresh
                     ? "refresh=true was requested but the form could not be re-rendered in time, so no stale image is returned. " //$NON-NLS-1$
@@ -118,26 +119,20 @@ final class FormPreviewCapture
     private RenderedFrame read(Target target, Pages pages) throws Exception // NOSONAR reflective boundary
     {
         preview.resize(width, height);
-        RenderedFrame first = settle(null, FRAME_MS);
+        RenderedFrame first = settle(ANY, FRAME_MS);
         if (first == null)
         {
-            throw Refusals.state("The form preview stayed blank, so no screenshot was taken. Check that the form " //$NON-NLS-1$
+            throw Refusals.state("The form preview stayed blank or did not answer, so no screenshot was taken. Check that the form " //$NON-NLS-1$
                 + "has visible elements, the form editor shows them and the EDT log has no error of the form preview, then retry."); //$NON-NLS-1$
         }
-        RenderedFrame clean = first;
-        if (preview.hasSelection())
-        {
-            select(null);
-            RenderedFrame cleared = settle(first, OUTLINE_MS);
-            clean = cleared != null ? cleared : first;
-        }
+        RenderedFrame clean = preview.hasSelection() ? withoutOutline(first) : first;
         if (target == null)
         {
             return clean;
         }
         pages.switching(clean);
         select(target.item());
-        RenderedFrame outlined = settle(clean, SELECTION_MS);
+        RenderedFrame outlined = settle(changedFrom(clean), SELECTION_MS);
         if (outlined == null)
         {
             throw Refusals.state("EDT's form preview does not draw element '" + target.name() //$NON-NLS-1$
@@ -145,7 +140,7 @@ final class FormPreviewCapture
                 + "Check it with get_metadata_details, or capture without showElement."); //$NON-NLS-1$
         }
         select(null);
-        RenderedFrame shown = settle(outlined, SELECTION_MS);
+        RenderedFrame shown = settle(changedFrom(outlined), SELECTION_MS);
         if (shown == null)
         {
             throw Refusals.state("EDT kept the selection outline of element '" + target.name() //$NON-NLS-1$
@@ -153,6 +148,33 @@ final class FormPreviewCapture
         }
         pages.shown(shown);
         return shown;
+    }
+
+    /** The form after the selection was cleared: the frame must prove that the preview has done it. */
+    private RenderedFrame withoutOutline(RenderedFrame first) throws Exception // NOSONAR reflective boundary
+    {
+        select(null);
+        RenderedFrame cleared = settle(changedFrom(first), OUTLINE_MS);
+        if (cleared == null && preview.selectsAtOnce())
+        {
+            cleared = settle(ANY, OUTLINE_MS);
+        }
+        else if (cleared == null)
+        {
+            // Either the selected item is not drawn or the preview is late. The outline of the form tells them apart.
+            submit(preview::selectForm);
+            if (settle(RenderedFrame::isOutlined, SELECTION_MS) != null)
+            {
+                select(null);
+                cleared = settle(frame -> !frame.isOutlined(), SELECTION_MS);
+            }
+        }
+        if (cleared == null)
+        {
+            throw Refusals.state("The form preview did not show the form without its selection outline, so no " //$NON-NLS-1$
+                + "screenshot was taken. Check that the form has visible elements, then retry with refresh=true."); //$NON-NLS-1$
+        }
+        return cleared;
     }
 
     /** Restores the pages, the selection and the place of the preview. Returns what could not be restored. */
@@ -164,10 +186,11 @@ final class FormPreviewCapture
             if (!pages.back())
             {
                 preview.startOver();
-            }
-            else
-            {
-                preview.restoreSelection();
+                awaitRender(false);
+                if (settle(ANY, FRAME_MS) == null)
+                {
+                    throw Refusals.state("the new preview shows no form"); //$NON-NLS-1$
+                }
             }
         }
         catch (Exception e) // NOSONAR reported to the caller
@@ -178,6 +201,8 @@ final class FormPreviewCapture
         try
         {
             preview.release();
+            // Last: only the window in its own place scrolls to the selection as the editor had it.
+            preview.restoreSelection();
         }
         catch (Exception e) // NOSONAR reported to the caller
         {
@@ -224,20 +249,30 @@ final class FormPreviewCapture
             for (FormItem item : target.defaults())
             {
                 select(item);
-                RenderedFrame outlined = settle(last, OUTLINE_MS);
+                RenderedFrame outlined = settle(changedFrom(last), OUTLINE_MS);
                 last = outlined != null ? outlined : last;
             }
             select(null);
-            return before.sameAs(settle(last, OUTLINE_MS));
+            return before.sameAs(settle(changedFrom(last), OUTLINE_MS));
         }
+    }
+
+    private interface Selection
+    {
+        boolean submit() throws Exception; // NOSONAR reflective boundary
     }
 
     private void select(FormItem item) throws Exception // NOSONAR reflective boundary
     {
-        long end = deadline(SELECTION_MS);
-        while (!preview.select(item))
+        submit(() -> preview.select(item));
+    }
+
+    private void submit(Selection selection) throws Exception // NOSONAR reflective boundary
+    {
+        BoundedJob.Deadline deadline = deadline(SELECTION_MS);
+        while (!selection.submit())
         {
-            if (expired(end))
+            if (!deadline.admit())
             {
                 throw Refusals.state("EDT's form preview does not accept a selection, so no screenshot was taken. " //$NON-NLS-1$
                     + "Retry with refresh=true."); //$NON-NLS-1$
@@ -246,10 +281,17 @@ final class FormPreviewCapture
         }
     }
 
-    /** The form once two consecutive frames are equal and differ from {@code previous}; {@code null} at the bound. */
-    private RenderedFrame settle(RenderedFrame previous, long bound) throws Exception // NOSONAR reflective boundary
+    private static final Predicate<RenderedFrame> ANY = form -> true;
+
+    private static Predicate<RenderedFrame> changedFrom(RenderedFrame previous)
     {
-        long end = deadline(bound);
+        return form -> !form.sameAs(previous);
+    }
+
+    /** The painted form once two consecutive frames are equal and it is the wanted one; {@code null} at the bound. */
+    private RenderedFrame settle(Predicate<RenderedFrame> wanted, long bound) throws Exception // NOSONAR reflective boundary
+    {
+        BoundedJob.Deadline deadline = deadline(bound);
         RenderedFrame last = null;
         while (true)
         {
@@ -264,21 +306,21 @@ final class FormPreviewCapture
                 if (area == null)
                 {
                     grow(frame);
-                    end = deadline(bound);
+                    deadline = deadline(bound);
                     frame = null;
                 }
                 else
                 {
                     RenderedFrame form = frame.crop(area);
                     // A border around one flat colour is a form whose content is not painted yet.
-                    if (!form.isBlank() && !form.sameAs(previous))
+                    if (!form.isBlank() && wanted.test(form))
                     {
                         return form;
                     }
                 }
             }
             last = frame;
-            if (expired(end))
+            if (!deadline.admit())
             {
                 return null;
             }
@@ -303,14 +345,9 @@ final class FormPreviewCapture
         preview.resize(width, height);
     }
 
-    private long deadline(long millis)
+    private BoundedJob.Deadline deadline(long millis)
     {
-        return nanoClock.getAsLong() + TimeUnit.MILLISECONDS.toNanos(millis);
-    }
-
-    private boolean expired(long end)
-    {
-        return nanoClock.getAsLong() - end >= 0;
+        return new BoundedJob.Deadline(millis, nanoClock);
     }
 
     private void pause()
