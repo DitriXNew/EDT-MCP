@@ -835,7 +835,7 @@ public class DeleteMetadataToolTest
         // The blocked outcome belongs to the refactoring path; a description that promised it for
         // every FQN shape (the pre-#321 text) said something the form / XDTO branches never do.
         assertTrue("description must except the branches that never cascade or block", //$NON-NLS-1$
-            desc.contains("exception: a form, a form member or an xdto package member")); //$NON-NLS-1$
+            desc.contains("exception: an owned form, a form member or an xdto package member")); //$NON-NLS-1$
     }
 
     /**

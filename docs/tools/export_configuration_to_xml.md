@@ -1,6 +1,6 @@
 # export_configuration_to_xml
 
-Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. cancel_job stops it only before the files are published. An external-objects project needs a new or empty outputPath and gets one ExternalDataProcessors|ExternalReports/<Name>.xml root per object, no Configuration.xml.
+Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. cancel_job stops it only before EDT starts the export; after that the files may still be published. An external-objects project needs a new or empty outputPath and gets one ExternalDataProcessors|ExternalReports/<Name>.xml root per object, no Configuration.xml.
 
 ## Parameters
 | Parameter | Required | Type | Description |

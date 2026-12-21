@@ -2207,7 +2207,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Delete a metadata object or member (FQN-addressed). DESTRUCTIVE and CASCADING: EDT also removes the REFERENCES to it across forms and metadata; the referring objects stay. Two-phase: call once WITHOUT confirm to preview what will be removed, then again with confirm=true to apply. A reference EDT cannot clean, or an EDT prohibition, leaves the delete BLOCKED and is listed; force=true overrides both and leaves the references dangling, but never overrides vendor support. EXCEPTION: a FORM, a FORM member or an XDTO package member is removed straight away, with no block and no cleanup: references to it stay broken, re-check with get_metadata_details. Pass exactly one of fqn or operations (members of one form, deleted atomically). May return a jobId: poll get_job_status, never repeat the delete while it runs. Parameters and examples: get_tool_guide('delete_metadata').",
+    "description": "Delete a metadata object or member (FQN-addressed). DESTRUCTIVE and CASCADING: EDT also removes the REFERENCES to it across forms and metadata; the referring objects stay. Two-phase: call once WITHOUT confirm to preview what will be removed, then again with confirm=true to apply. A reference EDT cannot clean, or an EDT prohibition, leaves the delete BLOCKED and is listed; force=true overrides both and leaves the references dangling, but never overrides vendor support. EXCEPTION: an owned FORM, a FORM member or an XDTO package member is removed straight away, with no block and no cleanup: references to it stay broken, re-check with get_metadata_details. Pass exactly one of fqn or operations (members of one form, deleted atomically). May return a jobId: poll get_job_status, never repeat the delete while it runs. Parameters and examples: get_tool_guide('delete_metadata').",
     "inputSchema": {
       "properties": {
         "atomic": {
@@ -2805,7 +2805,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. cancel_job stops it only before the files are published. An external-objects project needs a new or empty outputPath and gets one ExternalDataProcessors|ExternalReports/<Name>.xml root per object, no Configuration.xml.",
+    "description": "Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. cancel_job stops it only before EDT starts the export; after that the files may still be published. An external-objects project needs a new or empty outputPath and gets one ExternalDataProcessors|ExternalReports/<Name>.xml root per object, no Configuration.xml.",
     "inputSchema": {
       "properties": {
         "outputPath": {

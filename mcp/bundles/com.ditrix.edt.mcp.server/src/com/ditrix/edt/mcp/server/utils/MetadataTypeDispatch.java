@@ -47,11 +47,11 @@ final class MetadataTypeDispatch
         Result append(JsonObject source, String sourceKind)
         {
             // {kind:'CatalogRef.Goods'} means {kind:'CatalogRef', ref:'Goods'}.
-            int split = source.has("ref") ? -1 : MetadataTypeNames.inlineRefSplit(sourceKind); //$NON-NLS-1$
             JsonObject item = source;
             String kind = sourceKind;
-            if (split > 0)
+            if (!source.has("ref") && MetadataTypeGenericRef.objectAddressOfRefTypeName(sourceKind) != null) //$NON-NLS-1$
             {
+                int split = sourceKind.indexOf('.');
                 kind = sourceKind.substring(0, split).trim();
                 item = source.deepCopy();
                 item.addProperty("ref", sourceKind.substring(split + 1).trim()); //$NON-NLS-1$

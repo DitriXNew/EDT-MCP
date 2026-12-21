@@ -43,6 +43,7 @@ import com._1c.g5.v8.dt.mcore.TypeItem;
 import com._1c.g5.v8.dt.mcore.TypeSet;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.DefinedType;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
@@ -567,10 +568,14 @@ public class MetadataTypeBuilderTest
         String missing = appendKind(json("{\"kind\":\"CatalogRef.Missing\"}").getAsJsonObject(), //$NON-NLS-1$
             "CatalogRef.Missing", null, config, MetadataTypeBuilder.TypeTarget.METADATA).error; //$NON-NLS-1$
         assertTrue(missing, missing.contains("kind 'CatalogRef' ref 'Missing'")); //$NON-NLS-1$
-        for (String other : List.of("CatalogRef", "CatalogRef.", ".Goods", "DefinedType.Goods", "Characteristic.Goods", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-            "CatalogObject.Goods", "String")) //$NON-NLS-1$ //$NON-NLS-2$
+        DefinedType definedType = MdClassFactory.eINSTANCE.createDefinedType();
+        definedType.setName("Goods"); //$NON-NLS-1$
+        config.getDefinedTypes().add(definedType);
+        for (String other : List.of("CatalogRef.", ".Goods", "Ref.Goods", "DefinedTypeRef.Goods", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "CatalogRef.Goods.Attribute")) //$NON-NLS-1$
         {
-            assertEquals(other, -1, MetadataTypeNames.inlineRefSplit(other));
+            assertTrue(other, appendKind(json("{\"kind\":\"" + other + "\"}").getAsJsonObject(), other, null, config, //$NON-NLS-1$ //$NON-NLS-2$
+                MetadataTypeBuilder.TypeTarget.METADATA).error.contains("'" + other + "'")); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
