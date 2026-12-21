@@ -122,6 +122,25 @@ public class RenameConfirmJobsTest
         verify(refactoring, never()).perform();
     }
 
+    /** No deadline closes here, so the job's refusal alone must keep the cascade from starting. */
+    @Test
+    public void aRefusedCommitAloneKeepsTheCascadeFromStarting() throws Exception
+    {
+        stubRefactoring();
+        RenameProgress refused = new RenameProgress();
+        refused.admitApplyWith(() -> false);
+
+        JsonObject error = error(perform(refused, () -> null));
+
+        assertTrue(error.toString(), error.get("error").getAsString().contains("Nothing was renamed.")); //$NON-NLS-1$ //$NON-NLS-2$
+        verify(refactoring, never()).perform();
+
+        RenameProgress admitted = new RenameProgress();
+        admitted.admitApplyWith(() -> true);
+        perform(admitted, () -> null);
+        verify(refactoring).perform();
+    }
+
     @Test
     public void aStartedRenameIsNotCancellableAndReportsItsOutcome() throws Exception
     {
@@ -187,8 +206,7 @@ public class RenameConfirmJobsTest
     /** The confirm as production runs it, with {@code lastCheck} as the plan's last guard before the apply. */
     private String confirm(int waitSeconds, Supplier<String> lastCheck)
     {
-        when(refactoring.getItems()).thenReturn(List.of());
-        when(refactoring.getTitle()).thenReturn("Rename"); //$NON-NLS-1$
+        stubRefactoring();
         RenameConfirmJobs confirms = new RenameConfirmJobs((project, timeout) -> {
             settles.incrementAndGet();
             return null;
@@ -198,6 +216,12 @@ public class RenameConfirmJobsTest
                 progress.admitApplyWith(commit);
                 return perform(progress, lastCheck);
             }, slot.get()));
+    }
+
+    private void stubRefactoring()
+    {
+        when(refactoring.getItems()).thenReturn(List.of());
+        when(refactoring.getTitle()).thenReturn("Rename"); //$NON-NLS-1$
     }
 
     /** Headless consent, so that no dialog is asked; the property is read on every decision. */
