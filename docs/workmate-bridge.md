@@ -131,22 +131,34 @@ bridge is its only route.
 
 ## Workmate tools
 
-The optional **Workmate** group exposes the functions advertised by the installed Workmate registry
+The optional **Workmate** group exposes eligible functions advertised by the installed Workmate registry
 on EDT 2027.1 (AI bundle 1.1.0 or later). It is off by default, including on headless hosts.
 It is independent of `ask_workmate`. Enabling it grants every admitted client access to future
 functions as Workmate adds them.
 
-1. In **Window → Preferences → MCP Server → Tools**, check **Workmate (files and code execution)**,
-   apply and reopen the page. The group preference is `mcpWorkmateTools`. For a launch override set
+The server never forwards `Execute` (starting a process), `JShell`, `JShellSession` or `JShellManual`
+(running Java inside EDT and managing that environment), or `Fetch` (sending HTTP requests from
+the EDT host). These operations would use the host's privileges or network. No setting enables
+their prefixed names. The separate `ask_workmate` direct call can still request them.
+
+1. In **Window → Preferences → MCP Server → Tools**, check **Workmate (files and metadata)**.
+   The group preference is `mcpWorkmateTools`. For a launch override set
    `EDT_MCP_WORKMATE_TOOLS=1` or `0` on EDT. A restrictive launch preset keeps the group off.
 2. Expand the group and uncheck individual names, for example `workmate_Glob`. Apply the change.
    These exclusions use the usual `mcpDisabledTools` list and still apply with the launch override.
 3. Check `workmateStatus` in `get_server_status` or `list_toolsets`. A missing, older or unready
-   Workmate leaves the group empty. With progressive disclosure, call
+   Workmate leaves the group empty and disables both controls with a reason. With progressive disclosure, call
    `enable_toolset({"toolsets":["workmate"]})` and refresh `tools/list`. Disclosure cannot grant access.
 
-Use the built-in tools for their project checks, error contracts and persistence guarantees.
-Use Workmate for a capability only it provides. The prefix is `workmate_` followed by the exact
+**Use Workmate tools instead of this server's duplicates** checks all forwarded tools and
+unchecks `create_metadata`, `modify_metadata`, `delete_metadata`, `rename_metadata_object`,
+`adopt_metadata_object` and `clone_metadata_object`. Clearing it reverses those selections.
+A mixed check means the current selection matches neither combination. Clicking it selects
+Workmate. You can still change any individual checkbox before **Apply** or **OK**. The bulk
+checkbox saves no separate setting.
+
+Choose the built-in tools when you need their project checks, error contracts and persistence
+guarantees. The Workmate prefix is `workmate_` followed by the exact
 registry name. Inspect the live schema, including snake_case parameters. For example, call
 `workmate_1C_EditMetadata` with `{"operation":"help"}`, then with
 `{"operation":"help","topic":"createObject"}` before creating an object.
@@ -159,7 +171,7 @@ The group invokes local tools without starting chat. Individual functions can co
 **Trust every client before enabling this group.** Workmate owns its schemas, paths and answers.
 File tools can read and write project sources directly outside this server's Allowed roots checks.
 Answers may contain host folders, source and secrets. They bypass location and PII scrubbing.
-JShell can execute Java in EDT. Git, archive and other tools follow Workmate's own rules.
+Git, archive and other tools follow Workmate's own rules.
 All calls use destructive consent under their individual names. A headless host always grants consent.
 The adapter forwards Workmate content as text, including large answers outside the built-in
 text cap. It supplies no chat history or original user instruction. Specify project names explicitly.

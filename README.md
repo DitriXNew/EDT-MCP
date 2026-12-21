@@ -163,7 +163,7 @@ Codex and Claude Code already load MCP tools on demand, so it saves them nothing
 | `project` | Diagnostics, applications, infobases, database updates and import of existing project folders | [Project](docs/tools/README.md#project) |
 | `comparison` | Three-way configuration comparison and merge rules | [Comparison](docs/tools/README.md#comparison) |
 | `git` | Git commands and branch/infobase bindings | [Git](docs/tools/README.md#git) |
-| `workmate` | Optional Workmate registry, including direct file access and Java execution. Off by default. | [Workmate tools](docs/workmate-bridge.md#workmate-tools) |
+| `workmate` | Optional Workmate registry, including direct file access and metadata edits. Off by default. | [Workmate tools](docs/workmate-bridge.md#workmate-tools) |
 
 ## Skills
 

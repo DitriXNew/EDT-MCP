@@ -53,9 +53,16 @@ exclusions apply to listing and dispatch. Progressive disclosure grants no permi
 function as a write and check destructive consent per prefixed name before invoking it. Headless
 consent always allows. History suppresses both bodies, but Workmate may record calls itself.
 
-The registry can change after an upgrade. File and archive operations bypass server path controls,
-Git bypasses server subcommand grants, and JShell executes code with EDT privileges. Sources and
-credentials may leave the machine. Workmate answers bypass location and PII scrubbing. A disabled
+The server never forwards `Execute` (process launch), `JShell`, `JShellSession` or `JShellManual`
+(Java execution and its supporting tools inside EDT), or `Fetch` (HTTP requests from the EDT host).
+These functions would give clients access to the host's privileges or network. The group omits
+them from discovery and treats their prefixed names as unknown, regardless of settings or case.
+The independent `ask_workmate` direct call can still request these names with its own authorization
+and consent. Disable it separately when clients must have no such access.
+
+The registry can change after an upgrade. File and archive operations bypass server path controls
+and Git bypasses server subcommand grants. Sources and credentials may leave the machine.
+Workmate answers bypass location and PII scrubbing. A disabled
 function can have equivalents through other enabled tools. Cancellation cannot undo committed work.
 
 ## Accepted exposure and limits

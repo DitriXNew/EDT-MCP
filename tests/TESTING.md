@@ -120,7 +120,7 @@ set `EDT_MCP_WORKMATE_E2E=1` and run
 python tests/e2e/run_all.py --project TestConfiguration --filter test_workmate_
 ```
 
-The tests read fixture source and create a real catalog. Check the fixture cleanup verdict.
+The tests check the filtered inventory, read fixture source and create a real catalog. Check the fixture cleanup verdict.
 For the individual switch check, uncheck only `workmate_Glob` in the group, apply, set
 `EDT_MCP_WORKMATE_DISABLED=workmate_Glob` on the runner and repeat. This compares the remaining
 names against the full runtime inventory and checks a direct call is refused. Clear both runner
