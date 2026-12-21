@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
@@ -38,7 +39,7 @@ import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.metadata.dbview.DbViewFactory;
 import com._1c.g5.v8.dt.ql.dcs.resource.QlDcsResource;
 import com._1c.g5.v8.dt.ql.model.QlFactory;
-import com._1c.g5.v8.dt.ql.typesystem.IDynamicDbViewFieldComputer;
+import com._1c.g5.v8.dt.ql.typesystem.services.IDynamicDbViewFieldComputer;
 import com.ditrix.edt.mcp.server.Activator;
 import com.google.gson.JsonParser;
 
@@ -137,14 +138,14 @@ public class QueryValidationServiceProjectScopeTest
             assertTrue("Native validation must run inside the BM read boundary", reading);
             return List.of();
         });
-        when(computer.computeDbView(any())).thenAnswer(invocation -> {
+        when(computer.computeDbView(any(EObject.class))).thenAnswer(invocation -> {
             assertTrue("The source census must run inside the BM read boundary", reading);
             return DbViewFactory.eINSTANCE.createDbViewTableDef();
         });
         var field = DbViewFactory.eINSTANCE.createDbViewFieldFieldDef();
         field.setName("ExtValue");
         field.setNameRu("ExtValue");
-        when(computer.computeFieldsBySemanticObject(any())).thenReturn(List.of(field));
+        when(computer.computeFieldsBySemanticObject(any(EObject.class))).thenReturn(List.of(field));
         IResourceServiceProvider.Registry.INSTANCE.getExtensionToFactoryMap().put("qldcs", provider);
     }
 

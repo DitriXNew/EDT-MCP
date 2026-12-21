@@ -15,7 +15,6 @@ import org.eclipse.xtext.diagnostics.Severity;
 import com._1c.g5.v8.dt.metadata.dbview.DbViewFactory;
 import com._1c.g5.v8.dt.ql.model.QlFactory;
 import com._1c.g5.v8.dt.ql.model.QuerySchemaTable;
-import com._1c.g5.v8.dt.ql.typesystem.IDynamicDbViewFieldComputer;
 
 public class QueryValidationServiceTest
 {
@@ -41,7 +40,7 @@ public class QueryValidationServiceTest
         XtextResource resource = resource();
         QuerySchemaTable source = source("Catalog.Catalog");
         resource.getContents().add(source);
-        var computer = mock(IDynamicDbViewFieldComputer.class);
+        var computer = mock(DbViewFieldComputer.class);
         when(computer.computeDbView(source.getTable())).thenReturn(DbViewFactory.eINSTANCE.createDbViewTableDef());
         when(computer.computeFieldsBySemanticObject(source.getTable()))
             .thenReturn(List.of(DbViewFactory.eINSTANCE.createDbViewFieldFieldDef()));
@@ -58,7 +57,7 @@ public class QueryValidationServiceTest
         XtextResource resource = resource();
         QuerySchemaTable source = source("Catalog.Catalog");
         resource.getContents().add(source);
-        var computer = mock(IDynamicDbViewFieldComputer.class);
+        var computer = mock(DbViewFieldComputer.class);
         when(computer.computeDbView(source.getTable())).thenReturn(DbViewFactory.eINSTANCE.createDbViewTableDef());
         when(computer.computeFieldsBySemanticObject(source.getTable())).thenReturn(List.of());
         var result = QueryValidationService.inspect(resource,
@@ -77,7 +76,7 @@ public class QueryValidationServiceTest
         source.setTable(parameter);
         resource.getContents().add(source);
         var result = QueryValidationService.inspect(resource, validator(),
-            mock(IDynamicDbViewFieldComputer.class), false);
+            mock(DbViewFieldComputer.class), false);
         assertEquals(QueryValidationService.State.PARTIAL, result.state());
         assertTrue(result.toJson().contains("statically known field schema"));
     }
@@ -96,7 +95,7 @@ public class QueryValidationServiceTest
         source.setQuery(query);
         resource.getContents().add(source);
         var result = QueryValidationService.inspect(resource, validator(),
-            mock(IDynamicDbViewFieldComputer.class), false);
+            mock(DbViewFieldComputer.class), false);
         assertEquals(QueryValidationService.State.VALID, result.state());
         assertTrue(result.toJson(true).contains("Amount"));
     }
@@ -110,7 +109,7 @@ public class QueryValidationServiceTest
             XtextResource resource = resource();
             QuerySchemaTable source = source(name);
             resource.getContents().add(source);
-            var computer = mock(IDynamicDbViewFieldComputer.class);
+            var computer = mock(DbViewFieldComputer.class);
             var view = DbViewFactory.eINSTANCE.createDbViewSelectDef();
             var field = DbViewFactory.eINSTANCE.createDbViewFieldFieldDef();
             field.setName("QuantityBalance");
@@ -133,7 +132,7 @@ public class QueryValidationServiceTest
         XtextResource resource = resource();
         QuerySchemaTable source = source("Catalog.Future");
         resource.getContents().add(source);
-        var computer = mock(IDynamicDbViewFieldComputer.class);
+        var computer = mock(DbViewFieldComputer.class);
         when(computer.computeDbView(source.getTable())).thenReturn(QlFactory.eINSTANCE.createUnresolvedDbView());
         var result = QueryValidationService.inspect(resource,
             validator(issue(source.getTable(), "Table not found")), computer, true);
@@ -161,7 +160,7 @@ public class QueryValidationServiceTest
         XtextResource resource = resource();
         QuerySchemaTable source = source("Document.Order.Items");
         resource.getContents().add(source);
-        var computer = mock(IDynamicDbViewFieldComputer.class);
+        var computer = mock(DbViewFieldComputer.class);
         when(computer.computeDbView(source.getTable())).thenThrow(new IllegalStateException("index unavailable"));
         var result = QueryValidationService.inspect(resource, validator(), computer, false);
         assertEquals(QueryValidationService.State.PARTIAL, result.state());
