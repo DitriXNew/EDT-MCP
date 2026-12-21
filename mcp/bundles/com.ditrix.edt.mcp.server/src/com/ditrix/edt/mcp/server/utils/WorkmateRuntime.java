@@ -42,21 +42,23 @@ final class WorkmateRuntime
 
     static WorkmateAccess authorizedWorkmate(ProgressListener progress) throws GatewayException
     {
-        Bundle aiBundle = WorkmateBundles.requireBundle(WorkmateBundles.AI_BUNDLE);
+        WorkmateAccess access = localWorkmate(WorkmateBundles.requireBundle(WorkmateBundles.AI_BUNDLE));
+        progress.onProgress("Located the 1C:Workmate plugin.");
+        requireEnabledAndAuthorized(access.aiBundle(), access.injector(), access.getInstance());
+        progress.onProgress("Verified that Workmate is enabled and holds an access key.");
+        return access;
+    }
+
+    static WorkmateAccess localWorkmate(Bundle aiBundle) throws GatewayException
+    {
         Bundle uiCommonBundle = WorkmateBundles.requireBundle(WorkmateBundles.UI_COMMON_BUNDLE);
         WorkmateBundles.requireBundle(WorkmateBundles.UI_BUNDLE);
-        progress.onProgress("Located the 1C:Workmate plugin."); //$NON-NLS-1$
 
         Object injector = resolveInjector(uiCommonBundle);
 
         Class<?> injectorClass = WorkmateBundles.requireClass(uiCommonBundle, GUICE_INJECTOR);
         Method getInstance = WorkmateReflection.requireMethod(injectorClass, "getInstance", Class.class); //$NON-NLS-1$
 
-        // Refuse BEFORE building a request: an off switch or a missing key is a
-        // user-fixable setup problem, and Workmate's own cloud call would otherwise fail
-        // deep inside the future with a message that does not name the fix.
-        requireEnabledAndAuthorized(aiBundle, injector, getInstance);
-        progress.onProgress("Verified that Workmate is enabled and holds an access key."); //$NON-NLS-1$
         return new WorkmateAccess(aiBundle, uiCommonBundle, injector, getInstance);
     }
 

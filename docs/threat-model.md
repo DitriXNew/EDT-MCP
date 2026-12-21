@@ -45,6 +45,19 @@ EDT instances. Build jobs produce executable plugins and update sites.
 | Input to shared resources | Bound request and response bytes, nesting, regex work, queues, session count and idle lifetime. A timeout must stop waiting even after headers. Verify slot recovery and concurrent progress. |
 | Source to release | Trace the revision of every executable step, pinned action, dependency, cache and artifact. Keep PR-controlled code away from secrets and write tokens. Verify tag ancestry, protected publication, checksums and provenance. |
 
+## Workmate registry
+
+An admitted HTTP, stdio or in-process client can supply arbitrary arguments to the installed registry
+when the operator enables Workmate. The separate group defaults off on every host. Individual
+exclusions apply to listing and dispatch. Progressive disclosure grants no permission. Treat every
+function as a write and check destructive consent per prefixed name before invoking it. Headless
+consent always allows. History suppresses both bodies, but Workmate may record calls itself.
+
+The registry can change after an upgrade. File and archive operations bypass server path controls,
+Git bypasses server subcommand grants, and JShell executes code with EDT privileges. Sources and
+credentials may leave the machine. Workmate answers bypass location and PII scrubbing. A disabled
+function can have equivalents through other enabled tools. Cancellation cannot undo committed work.
+
 ## Accepted exposure and limits
 
 A client that can write code and launch the application can run that code.

@@ -1,13 +1,11 @@
 # 1C:Workmate in-process bridge
 
-The MCP-to-Workmate conversation adapter supports 1C:Workmate (`com.e1c.edt.ai*`
-1.0.5 or 1.0.7) in the same EDT JVM. The two builds differ in the conversation
-API — 1.0.5 wraps the project in `ProjectId`, 1.0.7 takes the Eclipse `IProject`
-and adds a progress-listener argument — and the adapter picks the layout by
-probing the installed classes, so no version has to be configured. One behaviour
-follows from that difference: on 1.0.7 a conversation is bound to a project, so
-`projectName` is required there and omitting it is refused before the question is
-sent.
+For direct tool access without chat, see [Workmate tools](#workmate-tools).
+
+The conversation adapter detects the installed Workmate API at runtime. Workmate 1.0.5
+wraps the project in `ProjectId`. The 1.0.7 and 1.1.0 layouts take an Eclipse `IProject`
+and support a progress listener. For those layouts, supply `projectName` when starting
+a conversation. The bridge checks this before sending the question.
 
 - `ask_workmate` starts Workmate's full conversation/tool loop in a bounded
   background job and returns a pollable `jobId`, so the MCP transport request
@@ -130,3 +128,39 @@ ask the user to enable the tool in the Tools tab before retrying.
 The chat cannot reach the HTTP endpoint at all — `java.net.URL`, `java.net.Socket`
 and `ProcessBuilder` are on Workmate's restricted-types list — so the in-process
 bridge is its only route.
+
+## Workmate tools
+
+The optional **Workmate** group exposes the functions advertised by the installed Workmate registry
+on EDT 2027.1 (AI bundle 1.1.0 or later). It is off by default, including on headless hosts.
+It is independent of `ask_workmate`. Enabling it grants every admitted client access to future
+functions as Workmate adds them.
+
+1. In **Window → Preferences → MCP Server → Tools**, check **Workmate (files and code execution)**,
+   apply and reopen the page. The group preference is `mcpWorkmateTools`. For a launch override set
+   `EDT_MCP_WORKMATE_TOOLS=1` or `0` on EDT. A restrictive launch preset keeps the group off.
+2. Expand the group and uncheck individual names, for example `workmate_Glob`. Apply the change.
+   These exclusions use the usual `mcpDisabledTools` list and still apply with the launch override.
+3. Check `workmateStatus` in `get_server_status` or `list_toolsets`. A missing, older or unready
+   Workmate leaves the group empty. With progressive disclosure, call
+   `enable_toolset({"toolsets":["workmate"]})` and refresh `tools/list`. Disclosure cannot grant access.
+
+Use the built-in tools for their project checks, error contracts and persistence guarantees.
+Use Workmate for a capability only it provides. The prefix is `workmate_` followed by the exact
+registry name. Inspect the live schema, including snake_case parameters. For example, call
+`workmate_1C_EditMetadata` with `{"operation":"help"}`, then with
+`{"operation":"help","topic":"createObject"}` before creating an object.
+For a disposable fixture, `{"operation":"createObject","project_name":"TestConfiguration","object_name":"Catalog.E1453Workmate"}`
+requests a real write. Check `success`, `changed` and `target`, then confirm the catalog with
+`get_metadata_objects`. Workmate exports can complete asynchronously.
+
+The group invokes local tools without starting chat. Individual functions can contact external services.
+
+**Trust every client before enabling this group.** Workmate owns its schemas, paths and answers.
+File tools can read and write project sources directly outside this server's Allowed roots checks.
+Answers may contain host folders, source and secrets. They bypass location and PII scrubbing.
+JShell can execute Java in EDT. Git, archive and other tools follow Workmate's own rules.
+All calls use destructive consent under their individual names. A headless host always grants consent.
+The adapter forwards Workmate content as text, including large answers outside the built-in
+text cap. It supplies no chat history or original user instruction. Specify project names explicitly.
+Disabling one name cannot block equivalent operations through another tool or through `ask_workmate`.

@@ -50,7 +50,7 @@ public final class BuiltInToolRegistrar
         MetadataToolCatalogue.appendTo(catalogue);
 
         registry.setPolicy(ToolSettingsService.getInstance());
-        registry.replaceAll(catalogue);
-        Log.info("Registered " + registry.getToolCount() + " MCP tools"); //$NON-NLS-1$ //$NON-NLS-2$
+        registry.replaceAll(catalogue, WorkmateToolCatalogue.live());
+        Log.info("Registered " + catalogue.size() + " built-in MCP tools"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 }

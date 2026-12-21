@@ -270,10 +270,7 @@ public class AskWorkmateTool implements IMcpTool
         }
 
         // Ask before admitting a job. Neither its caller-controlled name nor its arguments belong in the log.
-        ConsentPreview preview = ConsentPreview.withUnloggableNames(
-            "Run a Workmate tool directly", //$NON-NLS-1$
-            "This may execute arbitrary code in EDT. Argument length: " //$NON-NLS-1$
-                + (workmateArgs == null ? 0 : workmateArgs.length()), 1, java.util.List.of(workmateTool));
+        ConsentPreview preview = ConsentPreview.workmate(workmateTool, workmateArgs);
         ConsentDecision decision = consent.apply(NAME, preview);
         if (decision != ConsentDecision.ALLOW)
         {

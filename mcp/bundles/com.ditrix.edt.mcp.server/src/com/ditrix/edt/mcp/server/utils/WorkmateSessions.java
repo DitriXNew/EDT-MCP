@@ -115,7 +115,7 @@ final class WorkmateSessions
         // the removal listener and close the session - so this costs one extra entry of
         // Workmate's 16, and both keys are kept warm on every pass above.
         WorkmateReflection.invoke(put, cache, WorkmateGateway.CHAT_SESSION_ID, session);
-        generatedSessionId = readSessionId(session);
+        generatedSessionId = readSessionId(getOrCreate.getReturnType(), session);
         return session;
     }
 
@@ -170,17 +170,18 @@ final class WorkmateSessions
      * Reads the id Workmate assigned to a session, so both of its cache keys can be kept
      * warm. Returns {@code null} when unavailable; the caller then simply cannot touch it.
      *
+     * @param sessionType public interface returned by the manager
      * @param session the session object to inspect
      * @return the session's own id, or {@code null}
      */
-    private static String readSessionId(Object session)
+    static String readSessionId(Class<?> sessionType, Object session)
     {
         try
         {
-            Object id = session.getClass().getMethod("getSessionId").invoke(session); //$NON-NLS-1$
+            Object id = WorkmateReflection.invoke(WorkmateReflection.requireMethod(sessionType, "getSessionId"), session); //$NON-NLS-1$
             return id instanceof String ? (String)id : null;
         }
-        catch (ReflectiveOperationException | RuntimeException e)
+        catch (GatewayException | RuntimeException e)
         {
             return null;
         }

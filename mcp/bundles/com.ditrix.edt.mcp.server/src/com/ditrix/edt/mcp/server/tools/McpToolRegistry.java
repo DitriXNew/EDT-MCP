@@ -12,11 +12,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.settings.ToolPolicy;
+import com.ditrix.edt.mcp.server.tools.WorkmateTools.Forwarded;
+import com.ditrix.edt.mcp.server.utils.WorkmateGateway;
 
 /**
  * Registry for MCP tools.
@@ -35,8 +38,25 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
      * as unknown, so a bulk update publishes a finished map instead: every reader sees either
      * the whole previous catalogue or the whole new one.
      */
-    private final AtomicReference<Map<String, IMcpTool>> tools =
-        new AtomicReference<>(new ConcurrentHashMap<>());
+    private record Publication(Map<String, IMcpTool> builtIns,
+        Function<Set<String>, WorkmateTools> discovery) {}
+
+    private final AtomicReference<Publication> tools =
+        new AtomicReference<>(new Publication(new ConcurrentHashMap<>(), null));
+
+    public WorkmateTools workmate()
+    {
+        return workmate(tools.get());
+    }
+
+    private WorkmateTools workmate(Publication publication)
+    {
+        if (publication.discovery() == null || !policy().workmateEnabled())
+        {
+            return WorkmateTools.empty("Disabled. Enable Workmate in MCP Server > Tools.");
+        }
+        return publication.discovery().apply(publication.builtIns().keySet());
+    }
 
     // A bare registry has no preference store. The registrar binds the live policy before
     // publishing the built-ins, including when the bridge starts without an HTTP listener.
@@ -83,7 +103,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
         {
             return;
         }
-        tools.get().put(tool.getName(), tool);
+        tools.get().builtIns().put(tool.getName(), tool);
         Log.info("Registered MCP tool: " + tool.getName()); //$NON-NLS-1$
     }
 
@@ -100,6 +120,12 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
      */
     public void replaceAll(Collection<IMcpTool> replacement)
     {
+        replaceAll(replacement, null);
+    }
+
+    public void replaceAll(Collection<IMcpTool> replacement,
+        Function<Set<String>, WorkmateTools> discovery)
+    {
         Map<String, IMcpTool> published = new ConcurrentHashMap<>();
         if (replacement != null)
         {
@@ -114,7 +140,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
             }
         }
         // The single point where readers switch over, and they switch over completely.
-        tools.set(published);
+        tools.set(new Publication(published, discovery));
     }
 
     /**
@@ -125,7 +151,9 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
      */
     public IMcpTool getTool(String name)
     {
-        return name == null ? null : tools.get().get(name);
+        Publication current = tools.get();
+        IMcpTool builtIn = name == null ? null : current.builtIns().get(name);
+        return builtIn == null && WorkmateGateway.forwarded(name) ? workmate(current).tools().get(name) : builtIn;
     }
     
     /**
@@ -137,7 +165,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
     {
         if (name != null)
         {
-            tools.get().remove(name);
+            tools.get().builtIns().remove(name);
         }
     }
 
@@ -148,7 +176,9 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
      */
     public Collection<IMcpTool> getAllTools()
     {
-        return tools.get().values().stream()
+        Publication current = tools.get();
+        return java.util.stream.Stream.concat(current.builtIns().values().stream(),
+            workmate(current).tools().values().stream())
             .sorted(Comparator.comparing(IMcpTool::getName))
             .collect(Collectors.toUnmodifiableList());
     }
@@ -162,14 +192,12 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
      */
     public Collection<IMcpTool> getEnabledTools()
     {
-        if (HostKind.current() == HostKind.HEADLESS) { return getAllTools(); }
-        Set<String> disabled = policy().getDisabledTools();
-        if (disabled.isEmpty())
-        {
-            return getAllTools();
-        }
-        return getAllTools().stream()
-            .filter(tool -> !disabled.contains(tool.getName()))
+        Set<String> disabled = HostKind.current() == HostKind.HEADLESS ? Set.of() : policy().getDisabledTools();
+        var all = getAllTools();
+        Set<String> excluded = all.stream().anyMatch(Forwarded.class::isInstance)
+            ? policy().workmateDisabledTools() : Set.of();
+        return all.stream()
+            .filter(tool -> !(tool instanceof Forwarded ? excluded : disabled).contains(tool.getName()))
             .collect(Collectors.toUnmodifiableList());
     }
 
@@ -213,7 +241,15 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
         {
             return false;
         }
-        IMcpTool tool = getTool(name);
+        return enabled(getTool(name));
+    }
+
+    public boolean enabled(IMcpTool tool)
+    {
+        if (tool instanceof Forwarded)
+        {
+            return policy().workmateEnabled() && !policy().workmateDisabledTools().contains(tool.getName());
+        }
         return tool != null
             && (HostKind.current() == HostKind.HEADLESS
                 || !policy().getDisabledTools().contains(tool.getName()));
@@ -226,7 +262,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
      */
     public int getToolCount()
     {
-        return tools.get().size();
+        return getAllTools().size();
     }
     
     /**
@@ -237,6 +273,6 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
      */
     public void clear()
     {
-        tools.set(new ConcurrentHashMap<>());
+        tools.set(new Publication(new ConcurrentHashMap<>(), null));
     }
 }

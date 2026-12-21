@@ -137,9 +137,13 @@ final class WorkmateToolResult
         // rejected by its dispatch loop without any tool being entered: that call is safe to
         // correct and repeat, and warning "the project may have changed" would be a lie.
         rejectUnknownTool(result, toolName);
+        String text;
+        boolean failure;
         try
         {
-            return extractToolText(result, toolName);
+            Object message = firstToolMessage(result, toolName);
+            text = extractToolText(message);
+            failure = failed(message);
         }
         catch (GatewayException e)
         {
@@ -148,6 +152,11 @@ final class WorkmateToolResult
             throw GatewayException.failedAfterDispatch(WORKMATE_TOOL + toolName
                 + "' ran, but its result could not be read - " + e.getDetail()); //$NON-NLS-1$
         }
+        if (failure)
+        {
+            throw GatewayException.failedAfterDispatch(text);
+        }
+        return text;
     }
 
     /**
@@ -194,14 +203,12 @@ final class WorkmateToolResult
      * over {@code details.responseMarkdown}: the markdown is the human sentence and drops
      * machine-readable values such as {@code repl_session_id}.
      *
-     * @param result the value returned by {@code IMcpTools.callTools}
-     * @param toolName the tool that produced it, for the error message
+     * @param message the first message returned by {@code IMcpTools.callTools}
      * @return the tool's text, never {@code null}
      * @throws GatewayException when the result carries no message at all
      */
-    private static String extractToolText(Object result, String toolName) throws GatewayException
+    private static String extractToolText(Object message) throws GatewayException
     {
-        Object message = firstToolMessage(result, toolName);
         Object content = WorkmateReflection.readField(WorkmateReflection.requirePublicField(message.getClass(), "content"), message); //$NON-NLS-1$
         if (content != null && !content.toString().isEmpty())
         {
@@ -218,6 +225,19 @@ final class WorkmateToolResult
             }
         }
         return ""; //$NON-NLS-1$
+    }
+
+    private static boolean failed(Object message) throws GatewayException
+    {
+        try
+        {
+            Object status = WorkmateReflection.readField(message.getClass().getField("status"), message);
+            return status != null && !"ok".equals(status);
+        }
+        catch (NoSuchFieldException legacy)
+        {
+            return false;
+        }
     }
 
     private static Object firstToolMessage(Object result, String toolName) throws GatewayException

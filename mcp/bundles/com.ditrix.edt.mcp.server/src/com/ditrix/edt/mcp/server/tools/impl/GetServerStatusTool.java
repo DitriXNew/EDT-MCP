@@ -223,6 +223,7 @@ public class GetServerStatusTool implements IMcpTool
             result.put("pluginVersion", McpConstants.PLUGIN_VERSION); //$NON-NLS-1$
             result.put("edtVersion", EdtVersion.getEdtVersion()); //$NON-NLS-1$
 
+            result.put("workmateStatus", registry.workmate().status());
             result.put("enabledTools", enabledTools); //$NON-NLS-1$
             result.put("totalTools", totalTools); //$NON-NLS-1$
 

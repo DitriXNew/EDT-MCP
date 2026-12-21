@@ -43,16 +43,17 @@ import org.eclipse.swt.widgets.Spinner;
 import org.eclipse.swt.widgets.Text;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.settings.EnvSwitch;
 import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.settings.WholeModuleOverwrite;
-import com.ditrix.edt.mcp.server.host.PluginContext;
-import com.ditrix.edt.mcp.server.utils.ConsentSettingsService;
-import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
-import com.ditrix.edt.mcp.server.utils.ToolParameterSettings.ParameterDef;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.Toolsets;
+import com.ditrix.edt.mcp.server.utils.ConsentSettingsService;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings.ParameterDef;
+import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 
 /**
  * Tools management tab for MCP Server preferences.
@@ -78,6 +79,7 @@ public class ToolsTab
 
     /** Pending progressive-disclosure choice (committed on performOk) */
     private boolean progressiveDisclosure;
+    private boolean workmate = ToolSettingsService.getInstance().storedWorkmateEnabled();
 
     private Button progressiveDisclosureCheck;
 
@@ -173,6 +175,12 @@ public class ToolsTab
     private void createSessionPresetNote()
     {
         String text = getSessionPresetNote();
+        String override = System.getenv("EDT_MCP_WORKMATE_TOOLS");
+        if (EnvSwitch.forcesOn(override) || EnvSwitch.forcesOff(override))
+        {
+            text = (text == null ? "" : text + " ")
+                + "EDT_MCP_WORKMATE_TOOLS overrides the saved Workmate group switch.";
+        }
         if (text != null)
         {
             Label note = new Label(composite, SWT.WRAP);
@@ -270,6 +278,7 @@ public class ToolsTab
     /** Enable all is an explicit All Tools choice, pending until the page is saved. */
     void enableAllTools()
     {
+        workmate = false;
         selectedPreset = ToolPreset.ALL_TOOLS;
         disabledTools.clear();
         refreshCheckStates();
@@ -280,6 +289,7 @@ public class ToolsTab
     /** Disable all opts out of preset-owed additions. */
     void disableAllTools()
     {
+        workmate = false;
         selectedPreset = ToolPreset.CUSTOM;
         disabledTools.clear();
         for (ToolGroup group : ToolGroup.values())
@@ -297,6 +307,7 @@ public class ToolsTab
         selectedPreset = preset;
         if (preset != ToolPreset.CUSTOM && preset.getDisabledTools() != null)
         {
+            workmate = false;
             disabledTools.clear();
             disabledTools.addAll(preset.getDisabledTools());
             refreshCheckStates();
@@ -384,7 +395,12 @@ public class ToolsTab
      */
     private void applyCheckChange(Object element, boolean checked)
     {
-        if (element instanceof ToolGroup group)
+        if (element == ToolGroup.WORKMATE)
+        {
+            workmate = checked;
+            if (checked) { selectedPreset = ToolPreset.CUSTOM; }
+        }
+        else if (element instanceof ToolGroup group)
         {
             for (String toolName : group.getToolNames())
             {
@@ -669,8 +685,8 @@ public class ToolsTab
                     }
                 }
 
-                treeViewer.setChecked(group, allEnabled || anyEnabled);
-                treeViewer.setGrayed(group, anyEnabled && !allEnabled);
+                treeViewer.setChecked(group, group == ToolGroup.WORKMATE ? workmate : allEnabled || anyEnabled);
+                treeViewer.setGrayed(group, group == ToolGroup.WORKMATE ? workmate && !allEnabled : anyEnabled && !allEnabled);
             }
         }
         finally
@@ -779,7 +795,9 @@ public class ToolsTab
     public void performOk()
     {
         savePendingSpinnerValues();
+        if (!workmate) { ToolSettingsService.getInstance().setWorkmateEnabled(false); }
         ToolSettingsService.getInstance().setDisabledTools(disabledTools, selectedPreset);
+        if (workmate) { ToolSettingsService.getInstance().setWorkmateEnabled(true); }
         ConsentSettingsService.getInstance().setAllowedTools(destructiveAllowedTools);
         ToolSettingsService.getInstance().setProgressiveDisclosure(progressiveDisclosure);
         boolean overwriteBefore = WholeModuleOverwrite.enabled();
@@ -811,6 +829,7 @@ public class ToolsTab
         disabledTools.clear();
         disabledTools.addAll(
             ToolSettingsService.parseDisabledTools(PreferenceConstants.DEFAULT_DISABLED_TOOLS));
+        workmate = false;
         destructiveAllowedTools.clear();
         progressiveDisclosure = PreferenceConstants.DEFAULT_PROGRESSIVE_DISCLOSURE;
         if (progressiveDisclosureCheck != null)
@@ -841,7 +860,8 @@ public class ToolsTab
      */
     public boolean hasChanges()
     {
-        return !disabledTools.equals(ToolSettingsService.getInstance().getStoredDisabledTools());
+        return workmate != ToolSettingsService.getInstance().storedWorkmateEnabled()
+            || !disabledTools.equals(ToolSettingsService.getInstance().getStoredDisabledTools());
     }
 
     /**

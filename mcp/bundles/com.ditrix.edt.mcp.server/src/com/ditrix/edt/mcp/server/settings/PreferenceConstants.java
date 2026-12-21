@@ -78,6 +78,8 @@ public final class PreferenceConstants
 
     // === Tool enablement preferences ===
 
+    public static final String PREF_WORKMATE_TOOLS = "mcpWorkmateTools";
+
     /** Comma-separated list of disabled tool names */
     public static final String PREF_DISABLED_TOOLS = "mcpDisabledTools"; //$NON-NLS-1$
 

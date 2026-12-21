@@ -12,6 +12,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.ditrix.edt.mcp.server.tools.Toolsets;
+import com.ditrix.edt.mcp.server.utils.WorkmateGateway;
+
 /**
  * Defines logical groups for MCP tools.
  * Each group contains a set of related tools that can be enabled/disabled together.
@@ -96,6 +99,9 @@ public enum ToolGroup
             + " and read or author the merge-rules file", //$NON-NLS-1$
         "compare_configurations", "get_comparison_node", "merge_rules"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
+    WORKMATE("workmate", "Workmate (files and code execution)",
+        "Expose Workmate tools directly. Apply and reopen to configure individual tools."),
+
     /**
      * Git tools. The {@code git} command tool ships DISABLED by default, and this tree is the UI its
      * description points at - so it MUST appear here, otherwise there is no way to enable it from the
@@ -170,7 +176,7 @@ public enum ToolGroup
      */
     public List<String> getToolNames()
     {
-        return toolNames;
+        return this == WORKMATE ? Toolsets.toolNamesOf(id) : toolNames;
     }
 
     /**
@@ -178,7 +184,8 @@ public enum ToolGroup
      */
     public static ToolGroup getGroupForTool(String toolName)
     {
-        return TOOL_TO_GROUP.get(toolName);
+        return TOOL_TO_GROUP.getOrDefault(toolName,
+            WorkmateGateway.forwarded(toolName) ? WORKMATE : null);
     }
 
     /**
@@ -186,6 +193,6 @@ public enum ToolGroup
      */
     public static int getTotalToolCount()
     {
-        return TOOL_TO_GROUP.size();
+        return TOOL_TO_GROUP.size() + WORKMATE.getToolNames().size();
     }
 }

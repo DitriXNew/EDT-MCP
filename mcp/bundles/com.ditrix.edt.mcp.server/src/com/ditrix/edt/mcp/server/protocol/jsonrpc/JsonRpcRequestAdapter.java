@@ -88,7 +88,7 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
                     request.setMethod(string(in));
                     break;
                 case McpKeys.PARAMS:
-                    request.setParams(params(in));
+                    request.setParams(params(in, request));
                     break;
                 default:
                     in.skipValue();
@@ -99,7 +99,7 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
         return request;
     }
 
-    private static Map<String, Object> params(JsonReader in) throws IOException
+    private static Map<String, Object> params(JsonReader in, JsonRpcRequest request) throws IOException
     {
         if (in.peek() == JsonToken.NULL)
         {
@@ -115,6 +115,13 @@ final class JsonRpcRequestAdapter extends TypeAdapter<JsonRpcRequest>
             if (params.containsKey(name))
             {
                 throw new JsonSyntaxException("duplicate key: " + name); //$NON-NLS-1$
+            }
+            if ("arguments".equals(name))
+            {
+                JsonElement token = JsonParser.parseReader(in);
+                request.setArgumentToken(token);
+                params.put(name, VALUE.fromJsonTree(token));
+                continue;
             }
             Object value = JsonRpcRequest.PARAM_REQUEST_ID.equals(name) ? exact(JsonParser.parseReader(in))
                 : VALUE.read(in);

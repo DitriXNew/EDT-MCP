@@ -28,6 +28,25 @@ import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 public class ToolPresetStoredSessionTest extends ToolPresetSessionTestSupport
 {
     @Test
+    public void workmateIsOptInAndSingleToolExclusionsSurviveReopening() throws Exception
+    {
+        launch("custom");
+        assertFalse(service.storedWorkmateEnabled());
+        service.setGroupEnabled(ToolGroup.WORKMATE, true);
+        service.setToolEnabled("workmate_Glob", false);
+        assertTrue(service.storedWorkmateEnabled());
+        assertTrue(service.getStoredDisabledTools().contains("workmate_Glob"));
+        withTab(tab -> {
+            assertFalse(tab.hasChanges());
+            tab.performOk();
+            assertTrue(service.storedWorkmateEnabled());
+            assertTrue(service.getStoredDisabledTools().contains("workmate_Glob"));
+        });
+        launch("analysis-only");
+        assertFalse(service.workmateEnabled());
+    }
+
+    @Test
     public void testToolsTabLoadAndSavePreservesStoredBytesAndPresetId() throws Exception
     {
         launch("analysis-only");

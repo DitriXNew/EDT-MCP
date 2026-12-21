@@ -12,6 +12,8 @@ public interface ToolPolicy
     List<String> DEFAULT_DISABLED = List.of("git", "ask_workmate", "get_form_screenshot"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     /** Includes any launch preset override. */
+    default boolean workmateEnabled() { return false; }
+    default Set<String> workmateDisabledTools() { return getDisabledTools(); }
     Set<String> getDisabledTools();
 
     /** The stored choice, consulted only when the environment does not override it. */
