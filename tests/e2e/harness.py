@@ -1229,7 +1229,12 @@ def _confirmed(args):
 # Kept honest by test_mutation_set_ratchet.py: a tool that extends AbstractMetadataWriteTool on
 # the Java side and is missing here fails the suite. Hand-maintained membership silently rots -
 # apply_quick_fix landed on master mutating the model, and this set did not know about it.
+WORKMATE_PREFIX = declared("utils/WorkmateGateway.java", "PREFIX")
+WORKMATE_EDIT = WORKMATE_PREFIX + "1C_EditMetadata"
+
+
 MODEL_MUTATION_TOOLS = frozenset({
+    WORKMATE_EDIT,
     "manage_tech_log",  # Writes only config/capture/export files; never the fixture model.
     # A conflict-dialog Import press can rewrite project sources through EDT.
     "edt_dialog",
@@ -1284,6 +1289,8 @@ READ_ONLY_MODEL_ACTIONS = {
 
 
 def _is_read_only_model_action(tool, args):
+    if tool == WORKMATE_EDIT:
+        return isinstance(args, dict) and args.get("operation") == "help" and "operations" not in args
     if tool == "manage_tech_log":
         return isinstance(args, dict) and args.get("mode", "preview") in {"preview", "status"}
     if tool == "sort_metadata":

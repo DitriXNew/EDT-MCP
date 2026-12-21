@@ -38,7 +38,7 @@ import os
 import re
 from pathlib import Path
 
-from harness import MODEL_MUTATION_TOOLS, SERVER_SOURCES, declared, e2e_test, java_type_file, _fail
+from harness import WORKMATE_EDIT, MODEL_MUTATION_TOOLS, SERVER_SOURCES, declared, e2e_test, java_type_file, _fail
 
 _TOOLS_DIR = os.path.join(SERVER_SOURCES, "tools")
 
@@ -142,6 +142,10 @@ def _published_tools():
     """Every Java tool wire name currently published by a NAME constant."""
     published, unread = set(), []
     for entry in _tool_files():
+        # Only the Workmate adapter learns wire names at runtime. Pin the mutation exercised by the suite.
+        if entry == "impl/WorkmateTool.java":
+            published.add(WORKMATE_EDIT)
+            continue
         name = _tool_name(os.path.join(_TOOLS_DIR, entry))
         if name is None:
             unread.append(entry)
