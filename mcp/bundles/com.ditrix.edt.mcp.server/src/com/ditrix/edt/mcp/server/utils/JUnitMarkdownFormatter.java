@@ -102,16 +102,7 @@ public final class JUnitMarkdownFormatter
         StringBuilder sb = new StringBuilder();
         sb.append("# YAXUnit Test Results\n\n"); //$NON-NLS-1$
 
-        Map<String, List<String>> active = new LinkedHashMap<>();
-        if (filters != null)
-        {
-            filters.forEach((family, values) -> {
-                if (values != null && !values.isEmpty())
-                {
-                    active.put(family, values);
-                }
-            });
-        }
+        Map<String, List<String>> active = activeFilters(filters);
         boolean empty = filters != null && results.getTotal() == 0;
         boolean noMatch = empty && !active.isEmpty();
         boolean noneRan = empty && active.isEmpty();
@@ -141,24 +132,43 @@ public final class JUnitMarkdownFormatter
         sb.append("| Errors | ").append(results.getErrors()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append("| Skipped | ").append(results.getSkipped()).append(" |\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        if (noMatch && results.isPassed())
-        {
-            sb.append("**Result: NO TESTS MATCHED**\n"); //$NON-NLS-1$
-        }
-        else if (noneRan && results.isPassed())
-        {
-            sb.append("**Result: NO TESTS RAN**\n"); //$NON-NLS-1$
-        }
-        else
-        {
-            sb.append(results.isPassed() ? "**Result: PASSED**\n" : "**Result: FAILED**\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        }
+        sb.append(resultLine(noMatch, noneRan, results.isPassed()));
 
         appendSection(sb, "Failures", results.getFailureDetails(), true); //$NON-NLS-1$
         appendSection(sb, "Errors", results.getErrorDetails(), true); //$NON-NLS-1$
         appendSkippedSection(sb, results.getSkippedDetails());
 
         return sb.toString();
+    }
+
+    /** The filter families that have values, in the run's order; empty when there are no filters. */
+    private static Map<String, List<String>> activeFilters(Map<String, List<String>> filters)
+    {
+        Map<String, List<String>> active = new LinkedHashMap<>();
+        if (filters != null)
+        {
+            filters.forEach((family, values) -> {
+                if (values != null && !values.isEmpty())
+                {
+                    active.put(family, values);
+                }
+            });
+        }
+        return active;
+    }
+
+    /** The verdict line of the summary. */
+    private static String resultLine(boolean noMatch, boolean noneRan, boolean passed)
+    {
+        if (noMatch && passed)
+        {
+            return "**Result: NO TESTS MATCHED**\n"; //$NON-NLS-1$
+        }
+        if (noneRan && passed)
+        {
+            return "**Result: NO TESTS RAN**\n"; //$NON-NLS-1$
+        }
+        return passed ? "**Result: PASSED**\n" : "**Result: FAILED**\n"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static void appendSection(StringBuilder sb, String title,
@@ -441,49 +451,60 @@ public final class JUnitMarkdownFormatter
         {
             return null;
         }
-        for (String line : trace.split("\n", -1)) //$NON-NLS-1$ // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
+        for (String line : trace.split("\n", -1)) //$NON-NLS-1$
         {
-            if (!isStackFrame(line) || isInternalFrame(line))
+            FrameLocation location = userFrameLocation(line);
+            if (location != null)
             {
-                continue;
-            }
-            Matcher m = FRAME_LOCATION.matcher(line);
-            if (m.find())
-            {
-                // Only a common-module frame maps cleanly to CommonModule.<name> + Module.
-                // Skip other module kinds (object/manager/command modules, common on
-                // the error path) rather than fabricate a wrong address: for an
-                // assertion failure the test frame — itself a common
-                // module — is the first match; for an error thrown deeper we fall
-                // through to the nearest common-module caller (a valid call site).
-                if (!isCommonModulePart(m.group(3)))
-                {
-                    continue;
-                }
-                int lineNo;
-                try
-                {
-                    lineNo = Integer.parseInt(m.group(4));
-                }
-                catch (NumberFormatException e)
-                {
-                    continue;
-                }
-                BslModuleAddress address;
-                try
-                {
-                    address = BslModuleAddress.parse(COMMON_MODULE + '.' + m.group(2),
-                        BslModuleAddress.Kind.MODULE.token());
-                }
-                catch (IllegalArgumentException e)
-                {
-                    // A name no metadata object can carry: not a source location.
-                    continue;
-                }
-                return new FrameLocation(address, lineNo, m.group(1));
+                return location;
             }
         }
         return null;
+    }
+
+    /** The source location of one trace line when it is a parseable user common-module frame, else {@code null}. */
+    private static FrameLocation userFrameLocation(String line)
+    {
+        if (!isStackFrame(line) || isInternalFrame(line))
+        {
+            return null;
+        }
+        Matcher m = FRAME_LOCATION.matcher(line);
+        if (!m.find())
+        {
+            return null;
+        }
+        // Only a common-module frame maps cleanly to CommonModule.<name> + Module.
+        // Skip other module kinds (object/manager/command modules, common on
+        // the error path) rather than fabricate a wrong address: for an
+        // assertion failure the test frame — itself a common
+        // module — is the first match; for an error thrown deeper we fall
+        // through to the nearest common-module caller (a valid call site).
+        if (!isCommonModulePart(m.group(3)))
+        {
+            return null;
+        }
+        int lineNo;
+        try
+        {
+            lineNo = Integer.parseInt(m.group(4));
+        }
+        catch (NumberFormatException e)
+        {
+            return null;
+        }
+        BslModuleAddress address;
+        try
+        {
+            address = BslModuleAddress.parse(COMMON_MODULE + '.' + m.group(2),
+                BslModuleAddress.Kind.MODULE.token());
+        }
+        catch (IllegalArgumentException e)
+        {
+            // A name no metadata object can carry: not a source location.
+            return null;
+        }
+        return new FrameLocation(address, lineNo, m.group(1));
     }
 
     /**

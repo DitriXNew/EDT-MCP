@@ -69,13 +69,7 @@ public final class GuideSections
     /** Scans ATX headings outside backtick/tilde fences, preserving every original byte of each span. */
     public static GuideSections parse(String markdown)
     {
-        List<Heading> headings = new ArrayList<>();
-        Set<String> anchors = new HashSet<>();
-        int firstSection = markdown.length();
-        char fenceChar = 0;
-        int fenceLength = 0;
-        int fenceIndent = 0;
-        List<Integer> listIndents = new ArrayList<>();
+        HeadingScanner scanner = new HeadingScanner(markdown.length());
         int lineStart = 0;
         while (lineStart < markdown.length())
         {
@@ -86,70 +80,16 @@ public final class GuideSections
             {
                 line = line.substring(0, line.length() - 1);
             }
-            String fenceLine = expandTabs(line);
-            int indentation = 0;
-            while (indentation < fenceLine.length() && fenceLine.charAt(indentation) == ' ')
-            {
-                indentation++;
-            }
-            if (!fenceLine.isBlank())
-            {
-                while (!listIndents.isEmpty() && indentation < listIndents.get(listIndents.size() - 1))
-                {
-                    listIndents.remove(listIndents.size() - 1);
-                }
-                if (fenceChar != 0 && indentation < fenceIndent)
-                {
-                    // A fence inside a list ends when its containing item ends.
-                    fenceChar = 0;
-                }
-            }
-            int listIndent = listIndents.isEmpty() ? 0 : listIndents.get(listIndents.size() - 1);
-            String fenceContent = fenceLine.substring(Math.min(listIndent, fenceLine.length()));
-            if (fenceChar == 0)
-            {
-                Matcher marker = LIST_MARKER.matcher(fenceContent);
-                while (marker.find())
-                {
-                    listIndent += marker.end();
-                    listIndents.add(listIndent);
-                    fenceContent = fenceContent.substring(marker.end());
-                    marker = LIST_MARKER.matcher(fenceContent);
-                }
-            }
-            Matcher fence = FENCE.matcher(fenceContent);
-            if (fenceChar != 0)
-            {
-                if (fence.matches() && fence.group(1).charAt(0) == fenceChar
-                    && fence.group(1).length() >= fenceLength && fence.group(2).isBlank())
-                {
-                    fenceChar = 0;
-                }
-            }
-            else if (fence.matches()
-                && (fence.group(1).charAt(0) != '`' || fence.group(2).indexOf('`') < 0))
-            {
-                fenceChar = fence.group(1).charAt(0);
-                fenceLength = fence.group(1).length();
-                fenceIndent = listIndent;
-            }
-            else
-            {
-                Matcher atx = HEADING.matcher(line);
-                if (atx.matches())
-                {
-                    int level = atx.group(1).length();
-                    String title = atx.group(2) == null ? "" //$NON-NLS-1$
-                        : CLOSING_HASHES.matcher(atx.group(2)).replaceFirst("").strip(); //$NON-NLS-1$
-                    headings.add(new Heading(level, title, uniqueAnchor(title, anchors), lineStart));
-                    if (level == 2)
-                    {
-                        firstSection = Math.min(firstSection, lineStart);
-                    }
-                }
-            }
+            scanner.scanLine(line, lineStart);
             lineStart = newline >= 0 ? newline + 1 : markdown.length();
         }
+        List<Section> sections = sectionsOf(markdown, scanner.headings);
+        return new GuideSections(markdown, scanner.firstSection, scanner.headings, sections);
+    }
+
+    /** Each heading's span: up to the next heading of the same or a higher level, or the end. */
+    private static List<Section> sectionsOf(String markdown, List<Heading> headings)
+    {
         List<Section> sections = new ArrayList<>();
         for (int i = 0; i < headings.size(); i++)
         {
@@ -165,7 +105,123 @@ public final class GuideSections
             }
             sections.add(new Section(heading.title(), heading.anchor(), markdown.substring(heading.start(), end)));
         }
-        return new GuideSections(markdown, firstSection, headings, sections);
+        return sections;
+    }
+
+    /** Line-by-line state of {@link #parse}: open fence, enclosing list items and the headings found. */
+    private static final class HeadingScanner
+    {
+        private final List<Heading> headings = new ArrayList<>();
+        private final Set<String> anchors = new HashSet<>();
+        private final List<Integer> listIndents = new ArrayList<>();
+        private int firstSection;
+        private char fenceChar;
+        private int fenceLength;
+        private int fenceIndent;
+        private int listIndent;
+
+        HeadingScanner(int firstSection)
+        {
+            this.firstSection = firstSection;
+        }
+
+        /** Advances the fence state over one line (without its terminator) and records its heading. */
+        void scanLine(String line, int lineStart)
+        {
+            String fenceContent = containerContent(expandTabs(line));
+            Matcher fence = FENCE.matcher(fenceContent);
+            if (fenceChar != 0)
+            {
+                if (closesFence(fence))
+                {
+                    fenceChar = 0;
+                }
+            }
+            else if (opensFence(fence))
+            {
+                fenceChar = fence.group(1).charAt(0);
+                fenceLength = fence.group(1).length();
+                fenceIndent = listIndent;
+            }
+            else
+            {
+                addHeading(line, lineStart);
+            }
+        }
+
+        /** Closes list items and a list fence the line leaves, then strips the list prefixes it keeps or opens. */
+        private String containerContent(String fenceLine)
+        {
+            if (!fenceLine.isBlank())
+            {
+                closeContainers(leadingSpaces(fenceLine));
+            }
+            listIndent = listIndents.isEmpty() ? 0 : listIndents.get(listIndents.size() - 1);
+            String fenceContent = fenceLine.substring(Math.min(listIndent, fenceLine.length()));
+            if (fenceChar == 0)
+            {
+                Matcher marker = LIST_MARKER.matcher(fenceContent);
+                while (marker.find())
+                {
+                    listIndent += marker.end();
+                    listIndents.add(listIndent);
+                    fenceContent = fenceContent.substring(marker.end());
+                    marker = LIST_MARKER.matcher(fenceContent);
+                }
+            }
+            return fenceContent;
+        }
+
+        private void closeContainers(int indentation)
+        {
+            while (!listIndents.isEmpty() && indentation < listIndents.get(listIndents.size() - 1))
+            {
+                listIndents.remove(listIndents.size() - 1);
+            }
+            if (fenceChar != 0 && indentation < fenceIndent)
+            {
+                // A fence inside a list ends when its containing item ends.
+                fenceChar = 0;
+            }
+        }
+
+        private boolean closesFence(Matcher fence)
+        {
+            return fence.matches() && fence.group(1).charAt(0) == fenceChar
+                && fence.group(1).length() >= fenceLength && fence.group(2).isBlank();
+        }
+
+        private static boolean opensFence(Matcher fence)
+        {
+            return fence.matches()
+                && (fence.group(1).charAt(0) != '`' || fence.group(2).indexOf('`') < 0);
+        }
+
+        private void addHeading(String line, int lineStart)
+        {
+            Matcher atx = HEADING.matcher(line);
+            if (atx.matches())
+            {
+                int level = atx.group(1).length();
+                String title = atx.group(2) == null ? "" //$NON-NLS-1$
+                    : CLOSING_HASHES.matcher(atx.group(2)).replaceFirst("").strip(); //$NON-NLS-1$
+                headings.add(new Heading(level, title, uniqueAnchor(title, anchors), lineStart));
+                if (level == 2)
+                {
+                    firstSection = Math.min(firstSection, lineStart);
+                }
+            }
+        }
+    }
+
+    private static int leadingSpaces(String fenceLine)
+    {
+        int indentation = 0;
+        while (indentation < fenceLine.length() && fenceLine.charAt(indentation) == ' ')
+        {
+            indentation++;
+        }
+        return indentation;
     }
 
     private static String expandTabs(String line)
@@ -352,17 +408,34 @@ public final class GuideSections
             if (fold(line).contains(needle))
             {
                 total++;
-                matchingSections.add(current != null ? current.anchor() : ""); //$NON-NLS-1$
+                matchingSections.add(anchorOf(current));
                 if (hits.size() < MAX_QUERY_HITS)
                 {
-                    String snippet = snippet(line.strip(), needle);
-                    String owner = current != null ? current.heading() + " (#" + current.anchor() + ")" //$NON-NLS-1$ //$NON-NLS-2$
-                        : "Introduction"; //$NON-NLS-1$
-                    hits.add("- " + owner + ": " + snippet + "\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    hits.add(hitLine(current, line, needle));
                 }
             }
             lineStart = newline >= 0 ? newline + 1 : markdown.length();
         }
+        return queryResult(query, total, matchingSections.size(), hits);
+    }
+
+    /** The anchor of the section a line belongs to, {@code ""} for the introduction. */
+    private static String anchorOf(Section current)
+    {
+        return current != null ? current.anchor() : ""; //$NON-NLS-1$
+    }
+
+    /** One query hit: the owning heading and anchor (or the introduction) and the line's snippet. */
+    private static String hitLine(Section current, String line, String needle)
+    {
+        String snippet = snippet(line.strip(), needle);
+        String owner = current != null ? current.heading() + " (#" + current.anchor() + ")" //$NON-NLS-1$ //$NON-NLS-2$
+            : "Introduction"; //$NON-NLS-1$
+        return "- " + owner + ": " + snippet + "\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    private String queryResult(String query, int total, int sectionCount, List<String> hits)
+    {
         if (total == 0)
         {
             return "No sections match query " + MarkdownUtils.inlineCode(query) //$NON-NLS-1$
@@ -370,8 +443,8 @@ public final class GuideSections
         }
         StringBuilder result = new StringBuilder().append(total)
             .append(total == 1 ? " matching line in " : " matching lines in ") //$NON-NLS-1$ //$NON-NLS-2$
-            .append(matchingSections.size())
-            .append(matchingSections.size() == 1 ? " section;" : " sections;") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(sectionCount)
+            .append(sectionCount == 1 ? " section;" : " sections;") //$NON-NLS-1$ //$NON-NLS-2$
             .append(" fetch one with section=<heading|#anchor>.\n\n"); //$NON-NLS-1$
         hits.forEach(result::append);
         if (total > hits.size())

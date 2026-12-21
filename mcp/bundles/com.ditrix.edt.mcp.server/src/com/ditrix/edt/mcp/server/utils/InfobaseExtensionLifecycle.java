@@ -159,30 +159,37 @@ public final class InfobaseExtensionLifecycle
         }
         else
         {
-            if (actual.safeMode() != safe)
-            {
-                parts.add("requested safeMode=" + safe + "; read back safeMode=" + actual.safeMode());
-            }
-            if (actual.protectionFromDangerousActions() != protection)
-            {
-                parts.add("requested protectionFromDangerousActions=" + protection
-                    + "; read back protectionFromDangerousActions=" + actual.protectionFromDangerousActions());
-            }
-            if (previous != null && previous.active() != actual.active())
-            {
-                parts.add("the active state changed from " + previous.active() + " to " + actual.active());
-            }
-            if (request.expectedVersion() != null && !afterUnknown && !request.expectedVersion().equals(actual.version()))
-            {
-                parts.add("requested expectedVersion=" + request.expectedVersion() + "; read back version="
-                    + actual.version());
-            }
+            addPresentMismatches(parts, request, previous, actual, safe, protection, afterUnknown);
         }
         if (!othersUnchanged)
         {
             parts.add("other extensions changed");
         }
         return parts.isEmpty() ? "" : " (" + String.join("; ", parts) + ")";
+    }
+
+    /** The failed predicates of an extension that is present after an install or update. */
+    private static void addPresentMismatches(List<String> parts, Request request, Extension previous, Extension actual,
+        boolean safe, boolean protection, boolean afterUnknown)
+    {
+        if (actual.safeMode() != safe)
+        {
+            parts.add("requested safeMode=" + safe + "; read back safeMode=" + actual.safeMode());
+        }
+        if (actual.protectionFromDangerousActions() != protection)
+        {
+            parts.add("requested protectionFromDangerousActions=" + protection
+                + "; read back protectionFromDangerousActions=" + actual.protectionFromDangerousActions());
+        }
+        if (previous != null && previous.active() != actual.active())
+        {
+            parts.add("the active state changed from " + previous.active() + " to " + actual.active());
+        }
+        if (request.expectedVersion() != null && !afterUnknown && !request.expectedVersion().equals(actual.version()))
+        {
+            parts.add("requested expectedVersion=" + request.expectedVersion() + "; read back version="
+                + actual.version());
+        }
     }
 
     /** Refuses unsupported combinations before resolving any application or starting a session. */
@@ -194,6 +201,38 @@ public final class InfobaseExtensionLifecycle
         }
         boolean list = "list".equals(request.action());
         boolean file = INSTALL.equals(request.action()) || "update".equals(request.action());
+        String refusal = nameRefusal(request, list);
+        if (refusal != null)
+        {
+            return refusal;
+        }
+        refusal = fileParameterRefusal(request, list, file);
+        if (refusal != null)
+        {
+            return refusal;
+        }
+        if (file)
+        {
+            refusal = cfeFileRefusal(request.cfePath());
+            if (refusal != null)
+            {
+                return refusal;
+            }
+        }
+        if (request.confirm() && (request.expectedHash() == null || request.expectedHash().isBlank()))
+        {
+            return "expectedHash is required with confirm=true. Request a fresh preview without confirm and pass its contentHash.";
+        }
+        if (!request.confirm() && request.expectedHash() != null)
+        {
+            return "expectedHash is accepted only with confirm=true; omit it to request a fresh preview.";
+        }
+        return null;
+    }
+
+    /** Refuses write parameters on a list, and a missing or malformed extension name. */
+    private static String nameRefusal(Request request, boolean list)
+    {
         if (list && (request.extensionName() != null || request.cfePath() != null || request.confirm()
             || request.safeMode() != null || request.protectionFromDangerousActions() != null
             || request.expectedVersion() != null || request.expectedHash() != null))
@@ -209,6 +248,12 @@ public final class InfobaseExtensionLifecycle
         {
             return "Invalid extensionName '" + request.extensionName() + "'; pass a single programmatic identifier.";
         }
+        return null;
+    }
+
+    /** Refuses an install or update without a .cfe, and an uninstall with file or runtime-flag parameters. */
+    private static String fileParameterRefusal(Request request, boolean list, boolean file)
+    {
         if (file && request.cfePath() == null)
         {
             String missingFile = "cfePath is required for " + request.action() //$NON-NLS-1$
@@ -224,34 +269,28 @@ public final class InfobaseExtensionLifecycle
         {
             return "action=uninstall accepts no cfePath, expectedVersion or runtime flags; remove those parameters.";
         }
-        if (file)
+        return null;
+    }
+
+    /** Refuses a .cfe path that is not an absolute, existing, readable, non-empty .cfe file. */
+    private static String cfeFileRefusal(Path path)
+    {
+        if (!path.isAbsolute() || path.getFileName() == null
+            || !path.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".cfe")
+            || !Files.isRegularFile(path) || !Files.isReadable(path))
         {
-            Path path = request.cfePath();
-            if (!path.isAbsolute() || path.getFileName() == null
-                || !path.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".cfe")
-                || !Files.isRegularFile(path) || !Files.isReadable(path))
+            return "Invalid cfePath '" + path + "'; pass the '<root>/<path>' of an existing readable .cfe file.";
+        }
+        try
+        {
+            if (Files.size(path) == 0)
             {
-                return "Invalid cfePath '" + path + "'; pass the '<root>/<path>' of an existing readable .cfe file.";
-            }
-            try
-            {
-                if (Files.size(path) == 0)
-                {
-                    return "cfePath '" + path + "' is empty; export a valid .cfe file first.";
-                }
-            }
-            catch (java.io.IOException e)
-            {
-                return "Cannot read cfePath '" + path + "'; check the file permissions and retry.";
+                return "cfePath '" + path + "' is empty; export a valid .cfe file first.";
             }
         }
-        if (request.confirm() && (request.expectedHash() == null || request.expectedHash().isBlank()))
+        catch (java.io.IOException e)
         {
-            return "expectedHash is required with confirm=true. Request a fresh preview without confirm and pass its contentHash.";
-        }
-        if (!request.confirm() && request.expectedHash() != null)
-        {
-            return "expectedHash is accepted only with confirm=true; omit it to request a fresh preview.";
+            return "Cannot read cfePath '" + path + "'; check the file permissions and retry.";
         }
         return null;
     }
@@ -274,19 +313,12 @@ public final class InfobaseExtensionLifecycle
         Extension previous = find(before, request.extensionName());
         boolean install = INSTALL.equals(request.action());
         boolean uninstall = "uninstall".equals(request.action());
-        if (install && previous != null)
+        ToolResult presence = presenceRefusal(request, previous, install);
+        if (presence != null)
         {
-            return ToolResult.error("Extension '" + request.extensionName()
-                + "' already exists; use action=update to replace it.");
+            return presence;
         }
-        if (!install && previous == null)
-        {
-            return ToolResult.error("Extension '" + request.extensionName()
-                + "' is not installed; call action=list and use its exact name, or action=install.");
-        }
-        boolean safe = request.safeMode() != null ? request.safeMode() : install || previous.safeMode();
-        boolean protection = request.protectionFromDangerousActions() != null
-            ? request.protectionFromDangerousActions() : install || previous.protectionFromDangerousActions();
+        Write write = Write.of(request, previous, install, uninstall);
         Path stagedDirectory = null;
         Path staged = null;
         try
@@ -297,32 +329,14 @@ public final class InfobaseExtensionLifecycle
                 staged = Files.createTempFile(stagedDirectory, "extension-", ".cfe");
                 stageCfe(request.cfePath(), staged);
             }
-            String artifactHash = staged == null ? null : sha256(staged);
-            String current = previewContent(request, target, before, safe, protection, artifactHash);
-            if (!request.confirm())
+            String artifactHash = artifactHash(staged);
+            String current = previewContent(request, target, before, write.safe(), write.protection(), artifactHash);
+            ToolResult unconfirmed = unconfirmedResult(write, current);
+            if (unconfirmed != null)
             {
-                return ToolResult.success().put("requiresConfirmation", true).put("action", request.action())
-                    .put("extensionName", request.extensionName()).put("stateBefore", previous == null ? null : previous.details())
-                    .put("requestedSafeMode", uninstall ? null : safe)
-                    .put("requestedProtectionFromDangerousActions", uninstall ? null : protection)
-                    .put("contentHash", ContentHash.of(current))
-                    .put("message", "Preview only. Back up the infobase, then repeat with confirm=true and expectedHash=contentHash. "
-                        + (uninstall ? "Uninstall can permanently delete extension data." : "Loading and restructuring can change infobase data."));
+                return unconfirmed;
             }
-            // Staleness check for an honest agent, not an authentication token.
-            if (!ContentHash.matches(current, request.expectedHash()))
-            {
-                return ToolResult.error("expectedHash does not match the current extension preview. "
-                    + "The target, parameters, installed extensions or .cfe bytes changed; nothing was changed. "
-                    + "Request a fresh preview without confirm and retry with its up-to-date contentHash.");
-            }
-            ConsentPreview preview = new ConsentPreview("Modify infobase extension",
-                request.action() + "; extension data can be changed or permanently deleted."
-                    + (uninstall ? "" : " safeMode=" + safe + ", protectionFromDangerousActions=" + protection
-                        + ", expectedVersion=" + request.expectedVersion() + ", source=" + request.cfePath())
-                    + (previous == null ? "" : ", installedVersion=" + previous.version() + ", active=" + previous.active()),
-                1, List.of(request.extensionName()));
-            if (!consent.test(preview))
+            if (!consent.test(consentPreview(write)))
             {
                 return ToolResult.error("Extension operation was not approved; nothing was changed. Request consent and retry.");
             }
@@ -338,120 +352,279 @@ public final class InfobaseExtensionLifecycle
                     + "Request a fresh preview before retrying.");
             }
             // A local writer can still change bytes between this check and Designer opening the file.
-            mutationEntered.run();
-            try
-            {
-                if (uninstall)
-                {
-                    backend.delete(request.extensionName());
-                }
-                else
-                {
-                    backend.load(staged, request.extensionName());
-                    guard.check();
-                    backend.flags(request.extensionName(), safe, protection, previous == null ? null : previous.active());
-                    guard.check();
-                    backend.update(request.extensionName());
-                }
-                List<Extension> after = checked(backend.read());
-                Extension actual = find(after, request.extensionName());
-                // The version after the write is unknown: it neither matches nor contradicts expectedVersion.
-                boolean afterUnknown = !uninstall && actual != null && actual.version() == null;
-                // The version before the write is unknown: an update's transition cannot be observed.
-                boolean beforeUnknown = !install && previous != null && previous.version() == null;
-                boolean matches = uninstall ? actual == null : actual != null && actual.safeMode() == safe
-                    && actual.protectionFromDangerousActions() == protection
-                    && (previous == null || previous.active() == actual.active())
-                    && (request.expectedVersion() == null || afterUnknown
-                        || request.expectedVersion().equals(actual.version()));
-                boolean othersUnchanged = before.stream().filter(e -> !e.name().equals(request.extensionName())).toList()
-                    .equals(after.stream().filter(e -> !e.name().equals(request.extensionName())).toList());
-                boolean versionUnreported = afterUnknown && request.expectedVersion() != null;
-                boolean transitionUnreported = !install && !uninstall && beforeUnknown && request.expectedVersion() != null;
-                boolean updateEvidence = install || uninstall || request.expectedVersion() != null
-                    && previous.version() != null && !request.expectedVersion().equals(previous.version());
-                boolean verified = matches && othersUnchanged && updateEvidence && !versionUnreported;
-                // Update that changed a runtime flag: the read-back of the new flag values is the only evidence (#1051).
-                boolean flagsChanged = !install && !uninstall && previous != null
-                    && (previous.safeMode() != safe || previous.protectionFromDangerousActions() != protection);
-                // Flag-only evidence is allowed only when the caller claims no new version.
-                boolean noVersionClaim = request.expectedVersion() == null
-                    || request.expectedVersion().equals(previous == null ? null : previous.version());
-                boolean flagsOnly = !verified && matches && othersUnchanged && flagsChanged && noVersionClaim;
-                boolean hashChanged = flagsOnly && actual != null && previous.hash() != null && actual.hash() != null
-                    && !previous.hash().equals(actual.hash());
-                // A version change that the caller did not claim via expectedVersion: observed, but not validated.
-                boolean observedTransition = flagsOnly && actual != null && previous.version() != null
-                    && actual.version() != null && !previous.version().equals(actual.version());
-                String flagsOnlyReason = observedTransition
-                    ? FLAGS_ONLY_REASON_OBSERVED.formatted(previous.version(), actual.version()) : FLAGS_ONLY_REASON;
-                ToolResult result;
-                if (flagsOnly)
-                {
-                    result = ToolResult.success().put(VERIFICATION_REASON,
-                        hashChanged ? flagsOnlyReason + " " + HASH_CHANGED_NOTE : flagsOnlyReason); //$NON-NLS-1$
-                }
-                else if (verified)
-                {
-                    result = ToolResult.success();
-                }
-                else if (matches && othersUnchanged)
-                {
-                    result = unprovenUpdate(versionUnreported, transitionUnreported);
-                }
-                else
-                {
-                    result = ToolResult.error("The Designer operation returned, but extension read-back mismatched the request" //$NON-NLS-1$
-                        + mismatchDetail(request, previous, actual, safe, protection, afterUnknown, othersUnchanged, uninstall)
-                        + ". Inspect action=list and the EDT Error Log before retrying."); //$NON-NLS-1$
-                }
-                return result.put("verification", verificationOf(verified, flagsOnly, matches && othersUnchanged)) //$NON-NLS-1$
-                    .put("extensionInstalled", actual != null).put("actualState", actual == null ? null : actual.details()) //$NON-NLS-1$ //$NON-NLS-2$
-                    .put("stateBefore", previous == null ? null : previous.details()) //$NON-NLS-1$
-                    .put("verificationScope", //$NON-NLS-1$
-                        verificationScopeOf(uninstall, flagsOnly, observedTransition, afterUnknown, beforeUnknown));
-            }
-            catch (Exception failure)
-            {
-                ToolResult failed = ToolResult.error("Designer extension operation failed: " //$NON-NLS-1$
-                    + PlatformFailures.describeWithRootCause(failure)
-                    + ". Inspect action=list and the EDT Error Log before retrying.") //$NON-NLS-1$
-                    .put("verification", "notVerified");
-                try
-                {
-                    Extension observed = find(checked(backend.read()), request.extensionName());
-                    failed.put("extensionInstalled", observed != null)
-                        .put("actualState", observed == null ? null : observed.details());
-                }
-                catch (Exception readFailure)
-                {
-                    failed.put(VERIFICATION_REASON, "Post-failure inventory could not be read: "
-                        + PlatformFailures.describeWithRootCause(readFailure));
-                }
-                return failed;
-            }
+            return applyAndReadBack(write, backend, guard, mutationEntered, staged, before);
         }
         finally
         {
-            if (staged != null)
+            deleteStaged(staged, stagedDirectory);
+        }
+    }
+
+    /**
+     * The request resolved against the installed state: the extension it replaces or removes (null for an
+     * install) and the runtime flags it writes.
+     */
+    private record Write(Request request, Extension previous, boolean safe, boolean protection, boolean install,
+        boolean uninstall)
+    {
+        /** Requested flags win; otherwise an install turns them on and an update keeps the installed ones. */
+        static Write of(Request request, Extension previous, boolean install, boolean uninstall)
+        {
+            boolean safe = request.safeMode() != null ? request.safeMode() : install || previous.safeMode();
+            boolean protection = request.protectionFromDangerousActions() != null
+                ? request.protectionFromDangerousActions() : install || previous.protectionFromDangerousActions();
+            return new Write(request, previous, safe, protection, install, uninstall);
+        }
+    }
+
+    /** Refuses an install of an installed extension and any other action on a missing one, else {@code null}. */
+    private static ToolResult presenceRefusal(Request request, Extension previous, boolean install)
+    {
+        if (install && previous != null)
+        {
+            return ToolResult.error("Extension '" + request.extensionName()
+                + "' already exists; use action=update to replace it.");
+        }
+        if (!install && previous == null)
+        {
+            return ToolResult.error("Extension '" + request.extensionName()
+                + "' is not installed; call action=list and use its exact name, or action=install.");
+        }
+        return null;
+    }
+
+    /** The content hash of the staged .cfe, {@code null} when nothing was staged. */
+    private static String artifactHash(Path staged) throws IOException, NoSuchAlgorithmException
+    {
+        return staged == null ? null : sha256(staged);
+    }
+
+    /** The preview without confirm, the refusal of a stale expectedHash, or {@code null} to go on. */
+    private static ToolResult unconfirmedResult(Write write, String current)
+    {
+        Request request = write.request();
+        Extension previous = write.previous();
+        boolean uninstall = write.uninstall();
+        if (!request.confirm())
+        {
+            return ToolResult.success().put("requiresConfirmation", true).put("action", request.action())
+                .put("extensionName", request.extensionName()).put("stateBefore", previous == null ? null : previous.details())
+                .put("requestedSafeMode", uninstall ? null : write.safe())
+                .put("requestedProtectionFromDangerousActions", uninstall ? null : write.protection())
+                .put("contentHash", ContentHash.of(current))
+                .put("message", "Preview only. Back up the infobase, then repeat with confirm=true and expectedHash=contentHash. "
+                    + (uninstall ? "Uninstall can permanently delete extension data." : "Loading and restructuring can change infobase data."));
+        }
+        // Staleness check for an honest agent, not an authentication token.
+        if (!ContentHash.matches(current, request.expectedHash()))
+        {
+            return ToolResult.error("expectedHash does not match the current extension preview. "
+                + "The target, parameters, installed extensions or .cfe bytes changed; nothing was changed. "
+                + "Request a fresh preview without confirm and retry with its up-to-date contentHash.");
+        }
+        return null;
+    }
+
+    /** What the user is asked to approve. */
+    private static ConsentPreview consentPreview(Write write)
+    {
+        Request request = write.request();
+        Extension previous = write.previous();
+        return new ConsentPreview("Modify infobase extension",
+            request.action() + "; extension data can be changed or permanently deleted."
+                + (write.uninstall() ? "" : " safeMode=" + write.safe() + ", protectionFromDangerousActions=" + write.protection()
+                    + ", expectedVersion=" + request.expectedVersion() + ", source=" + request.cfePath())
+                + (previous == null ? "" : ", installedVersion=" + previous.version() + ", active=" + previous.active()),
+            1, List.of(request.extensionName()));
+    }
+
+    /**
+     * Enters the mutation, runs the Designer write, then reports what the read-back proves; a failure of the
+     * write or its read-back is reported, never thrown.
+     */
+    private static ToolResult applyAndReadBack(Write write, Backend backend, WriteGuard guard, Runnable mutationEntered,
+        Path staged, List<Extension> before)
+    {
+        mutationEntered.run();
+        Request request = write.request();
+        Extension previous = write.previous();
+        try
+        {
+            if (write.uninstall())
             {
-                try
-                {
-                    Files.deleteIfExists(staged);
-                }
-                catch (java.io.IOException e)
-                {
-                    Log.warning("Could not remove staged .cfe file: " + staged);
-                }
+                backend.delete(request.extensionName());
             }
-            if (stagedDirectory != null)
+            else
             {
-                try { Files.deleteIfExists(stagedDirectory); }
-                catch (java.io.IOException e)
-                {
-                    Log.warning("Could not remove staged .cfe directory: " + stagedDirectory);
-                }
+                backend.load(staged, request.extensionName());
+                guard.check();
+                backend.flags(request.extensionName(), write.safe(), write.protection(), previous == null ? null : previous.active());
+                guard.check();
+                backend.update(request.extensionName());
             }
+            List<Extension> after = checked(backend.read());
+            return new ReadBack(write, before, after).result();
+        }
+        catch (Exception failure)
+        {
+            return failedWrite(request, backend, failure);
+        }
+    }
+
+    /** The error of a failed Designer write, with the inventory observed after it when it can be read. */
+    private static ToolResult failedWrite(Request request, Backend backend, Exception failure)
+    {
+        ToolResult failed = ToolResult.error("Designer extension operation failed: " //$NON-NLS-1$
+            + PlatformFailures.describeWithRootCause(failure)
+            + ". Inspect action=list and the EDT Error Log before retrying.") //$NON-NLS-1$
+            .put("verification", "notVerified");
+        try
+        {
+            Extension observed = find(checked(backend.read()), request.extensionName());
+            failed.put("extensionInstalled", observed != null)
+                .put("actualState", observed == null ? null : observed.details());
+        }
+        catch (Exception readFailure)
+        {
+            failed.put(VERIFICATION_REASON, "Post-failure inventory could not be read: "
+                + PlatformFailures.describeWithRootCause(readFailure));
+        }
+        return failed;
+    }
+
+    /** Removes the staged .cfe and its directory, logging what could not be removed. */
+    private static void deleteStaged(Path staged, Path stagedDirectory)
+    {
+        if (staged != null)
+        {
+            try
+            {
+                Files.deleteIfExists(staged);
+            }
+            catch (java.io.IOException e)
+            {
+                Log.warning("Could not remove staged .cfe file: " + staged);
+            }
+        }
+        if (stagedDirectory != null)
+        {
+            try { Files.deleteIfExists(stagedDirectory); }
+            catch (java.io.IOException e)
+            {
+                Log.warning("Could not remove staged .cfe directory: " + stagedDirectory);
+            }
+        }
+    }
+
+    /** The inventory read back after a completed write and what it proves about the request. */
+    private static final class ReadBack
+    {
+        private final Write write;
+        private final Extension actual;
+        private final boolean afterUnknown;
+        private final boolean beforeUnknown;
+        private final boolean matches;
+        private final boolean othersUnchanged;
+        private final boolean versionUnreported;
+        private final boolean transitionUnreported;
+        private final boolean verified;
+        private final boolean flagsOnly;
+        private final boolean hashChanged;
+        private final boolean observedTransition;
+
+        ReadBack(Write write, List<Extension> before, List<Extension> after)
+        {
+            Request request = write.request();
+            Extension previous = write.previous();
+            boolean install = write.install();
+            boolean uninstall = write.uninstall();
+            this.write = write;
+            actual = find(after, request.extensionName());
+            // The version after the write is unknown: it neither matches nor contradicts expectedVersion.
+            afterUnknown = !uninstall && actual != null && actual.version() == null;
+            // The version before the write is unknown: an update's transition cannot be observed.
+            beforeUnknown = !install && previous != null && previous.version() == null;
+            matches = readBackMatches(write, actual, afterUnknown);
+            othersUnchanged = before.stream().filter(e -> !e.name().equals(request.extensionName())).toList()
+                .equals(after.stream().filter(e -> !e.name().equals(request.extensionName())).toList());
+            versionUnreported = afterUnknown && request.expectedVersion() != null;
+            transitionUnreported = !install && !uninstall && beforeUnknown && request.expectedVersion() != null;
+            boolean updateEvidence = hasUpdateEvidence(write);
+            verified = matches && othersUnchanged && updateEvidence && !versionUnreported;
+            // Update that changed a runtime flag: the read-back of the new flag values is the only evidence (#1051).
+            boolean flagsChanged = flagsChanged(write);
+            // Flag-only evidence is allowed only when the caller claims no new version.
+            boolean noVersionClaim = request.expectedVersion() == null
+                || request.expectedVersion().equals(previous == null ? null : previous.version());
+            flagsOnly = !verified && matches && othersUnchanged && flagsChanged && noVersionClaim;
+            hashChanged = flagsOnly && actual != null && previous.hash() != null && actual.hash() != null
+                && !previous.hash().equals(actual.hash());
+            // A version change that the caller did not claim via expectedVersion: observed, but not validated.
+            observedTransition = flagsOnly && actual != null && previous.version() != null
+                && actual.version() != null && !previous.version().equals(actual.version());
+        }
+
+        /** Whether the extension's presence, runtime flags, active state and version read back as requested. */
+        private static boolean readBackMatches(Write write, Extension actual, boolean afterUnknown)
+        {
+            Request request = write.request();
+            Extension previous = write.previous();
+            return write.uninstall() ? actual == null : actual != null && actual.safeMode() == write.safe()
+                && actual.protectionFromDangerousActions() == write.protection()
+                && (previous == null || previous.active() == actual.active())
+                && (request.expectedVersion() == null || afterUnknown
+                    || request.expectedVersion().equals(actual.version()));
+        }
+
+        /** An install or uninstall proves itself; an update needs an expectedVersion other than the installed one. */
+        private static boolean hasUpdateEvidence(Write write)
+        {
+            Request request = write.request();
+            return write.install() || write.uninstall() || request.expectedVersion() != null
+                && write.previous().version() != null && !request.expectedVersion().equals(write.previous().version());
+        }
+
+        /** Whether an update requests runtime flags other than the installed ones. */
+        private static boolean flagsChanged(Write write)
+        {
+            Extension previous = write.previous();
+            return !write.install() && !write.uninstall() && previous != null
+                && (previous.safeMode() != write.safe() || previous.protectionFromDangerousActions() != write.protection());
+        }
+
+        /** The result of the completed write. */
+        ToolResult result()
+        {
+            Request request = write.request();
+            Extension previous = write.previous();
+            String flagsOnlyReason = observedTransition
+                ? FLAGS_ONLY_REASON_OBSERVED.formatted(previous.version(), actual.version()) : FLAGS_ONLY_REASON;
+            ToolResult result;
+            if (flagsOnly)
+            {
+                result = ToolResult.success().put(VERIFICATION_REASON,
+                    hashChanged ? flagsOnlyReason + " " + HASH_CHANGED_NOTE : flagsOnlyReason); //$NON-NLS-1$
+            }
+            else if (verified)
+            {
+                result = ToolResult.success();
+            }
+            else if (matches && othersUnchanged)
+            {
+                result = unprovenUpdate(versionUnreported, transitionUnreported);
+            }
+            else
+            {
+                result = ToolResult.error("The Designer operation returned, but extension read-back mismatched the request" //$NON-NLS-1$
+                    + mismatchDetail(request, previous, actual, write.safe(), write.protection(), afterUnknown,
+                        othersUnchanged, write.uninstall())
+                    + ". Inspect action=list and the EDT Error Log before retrying."); //$NON-NLS-1$
+            }
+            return result.put("verification", verificationOf(verified, flagsOnly, matches && othersUnchanged)) //$NON-NLS-1$
+                .put("extensionInstalled", actual != null).put("actualState", actual == null ? null : actual.details()) //$NON-NLS-1$ //$NON-NLS-2$
+                .put("stateBefore", previous == null ? null : previous.details()) //$NON-NLS-1$
+                .put("verificationScope", //$NON-NLS-1$
+                    verificationScopeOf(write.uninstall(), flagsOnly, observedTransition, afterUnknown, beforeUnknown));
         }
     }
 

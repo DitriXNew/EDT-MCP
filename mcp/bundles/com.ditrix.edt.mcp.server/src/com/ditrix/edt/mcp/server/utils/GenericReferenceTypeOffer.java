@@ -106,6 +106,13 @@ final class GenericReferenceTypeOffer
         {
             return unavailable(owner);
         }
+        return firstNotOffered(owner, info, generic);
+    }
+
+    /** The refusal for the first generic reference {@code info} does not offer, or {@code null}. */
+    private static Problem firstNotOffered(EObject owner, TypeDescriptionInfoWithCategories info,
+        Map<TypeItem, String> generic)
+    {
         for (Map.Entry<TypeItem, String> entry : generic.entrySet())
         {
             boolean offered;

@@ -603,15 +603,15 @@ public final class InfobaseAccessSupport
     }
 
     /**
-     * Core write/read-back path. The deadline permission check and {@code updateSettings} share the
-     * same infobase-keyed critical section as every other credentials write.
+     * The write half of {@link #storeCredentials}, under the infobase-keyed lock and the mutation
+     * coordinator.
+     *
+     * @return the refusal or write failure, or {@code null} when the settings were written
      */
-    static StoreResult storeCredentials(InfobaseReference ref, String user, String password,
-            InfobaseAccess access, IInfobaseAccessManager manager, Runnable writeCommitted,
-            CredentialWriteControl writeAllowed)
+    private static StoreResult writeUnderLock(InfobaseReference ref, InfobaseAccess access,
+            IInfobaseAccessManager manager, String requestedUser, String requestedPassword,
+            Runnable writeCommitted, CredentialWriteControl writeAllowed)
     {
-        String requestedUser = user == null ? "" : user; //$NON-NLS-1$
-        String requestedPassword = password == null ? "" : password; //$NON-NLS-1$
         synchronized (writeLockFor(ref))
         {
             try (var coordination = InfobaseMutationCoordinator.acquire())
@@ -626,17 +626,31 @@ public final class InfobaseAccessSupport
                     return StoreResult.failed(
                         "Credential storage was cancelled before the settings write.", ref); //$NON-NLS-1$
                 }
-                StoreResult writeFailure = writeSettings(ref, access, manager, requestedUser,
+                return writeSettings(ref, access, manager, requestedUser,
                     requestedPassword, writeCommitted, permit);
-                if (writeFailure != null)
-                {
-                    return writeFailure;
-                }
             }
             catch (InfobaseMutationCoordinator.Unavailable unavailable)
             {
                 return StoreResult.failed(unavailable.getMessage(), ref);
             }
+        }
+    }
+
+    /**
+     * Core write/read-back path. The deadline permission check and {@code updateSettings} share the
+     * same infobase-keyed critical section as every other credentials write.
+     */
+    static StoreResult storeCredentials(InfobaseReference ref, String user, String password,
+            InfobaseAccess access, IInfobaseAccessManager manager, Runnable writeCommitted,
+            CredentialWriteControl writeAllowed)
+    {
+        String requestedUser = user == null ? "" : user; //$NON-NLS-1$
+        String requestedPassword = password == null ? "" : password; //$NON-NLS-1$
+        StoreResult writeFailure = writeUnderLock(ref, access, manager, requestedUser, requestedPassword,
+            writeCommitted, writeAllowed);
+        if (writeFailure != null)
+        {
+            return writeFailure;
         }
 
         IInfobaseAccessSettings readBack;
