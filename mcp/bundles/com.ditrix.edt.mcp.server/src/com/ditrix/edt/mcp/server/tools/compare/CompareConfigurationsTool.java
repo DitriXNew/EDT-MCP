@@ -184,16 +184,13 @@ public class CompareConfigurationsTool implements IMcpTool
         // The load-bearing facts live HERE, not in the parameter prose: InputSchemaCompactor
         // strips parameter descriptions that are not on its allowlist, so a fact stated only
         // there would not reach the client at all.
-        return "Compare a project's working tree against two git revisions (three-way) and " //$NON-NLS-1$
-            + "report which top objects differ. Read-only: it never merges and never writes " //$NON-NLS-1$
-            + "the project. Returns a jobId immediately - the comparison runs in background; " //$NON-NLS-1$
-            + "poll it with get_job_status and stop it with cancel_job. EDT runs ONE " //$NON-NLS-1$
-            + "comparison at a time, so a second call while one is live is refused, naming " //$NON-NLS-1$
-            + "the live comparison, and is never queued. Omitting scope compares the WHOLE " //$NON-NLS-1$
-            + "configuration. Expand one object with get_comparison_node. A FINISHED " //$NON-NLS-1$
-            + "comparison stays open and keeps the slot - cancel_job cannot end it then; " //$NON-NLS-1$
-            + "free it by calling this tool with releaseComparisonId alone. Full parameters " //$NON-NLS-1$
-            + "and examples: call get_tool_guide('compare_configurations')."; //$NON-NLS-1$
+        return "Compare a project's working tree against two git revisions (three-way) and report which top objects " //$NON-NLS-1$
+            + "differ. Read-only: never merges, never writes the project. Returns a jobId immediately: poll " //$NON-NLS-1$
+            + "get_job_status, stop with cancel_job. EDT runs ONE comparison at a time; a second call while one is " //$NON-NLS-1$
+            + "live is refused and names it. A FINISHED comparison keeps the slot: free it by calling this tool " //$NON-NLS-1$
+            + "with releaseComparisonId alone. Omitting scope compares the WHOLE configuration. Expand one object " //$NON-NLS-1$
+            + "with get_comparison_node. Full parameters and examples: call " //$NON-NLS-1$
+            + "get_tool_guide('compare_configurations')."; //$NON-NLS-1$
     }
 
     @Override

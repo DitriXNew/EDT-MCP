@@ -184,14 +184,12 @@ public class CleanProjectTool implements IMcpTool
     public String getInputSchema()
     {
         return JsonSchemaBuilder.object()
-            .stringProperty("projectName", "Name of the project to clean (optional, cleans all EDT projects if not specified)") //$NON-NLS-1$ //$NON-NLS-2$
-            .integerProperty(KEY_TIMEOUT, "How long to wait for the clean build itself, per project, " //$NON-NLS-1$
-                + "in seconds (default " //$NON-NLS-1$
+            .stringProperty("projectName", "Project to clean; omit to clean ALL EDT projects.") //$NON-NLS-1$ //$NON-NLS-2$
+            .integerProperty(KEY_TIMEOUT, "Seconds allowed for the clean build of one project (default " //$NON-NLS-1$
                 + DEFAULT_CLEAN_TIMEOUT_SECONDS + ", clamped to " + MIN_CLEAN_TIMEOUT_SECONDS + ".." //$NON-NLS-1$ //$NON-NLS-2$
-                + MAX_CLEAN_TIMEOUT_SECONDS + "). On expiry the job reports a timeout error (it is not a wait " //$NON-NLS-1$
-                + "that ends the call early); the clean may still be running in EDT afterwards. Does not cover the " //$NON-NLS-1$
-                + "subsequent revalidation wait. All phases share a call budget of this timeout " //$NON-NLS-1$
-                + "plus 180 seconds, counted from the call.") //$NON-NLS-1$
+                + MAX_CLEAN_TIMEOUT_SECONDS + "). On expiry the job reports a timeout error while the clean may " //$NON-NLS-1$
+                + "still run in EDT. The revalidation wait is separate; the whole job gets this timeout plus 180 " //$NON-NLS-1$
+                + "seconds.") //$NON-NLS-1$
             .integerProperty(KEY_WAIT_SECONDS, "Per-call wait, default " + DEFAULT_WAIT_SECONDS //$NON-NLS-1$
                 + ", integer 0.." + MAX_WAIT_SECONDS + "; expiry does not cancel the clean", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$ //$NON-NLS-2$
             .build();

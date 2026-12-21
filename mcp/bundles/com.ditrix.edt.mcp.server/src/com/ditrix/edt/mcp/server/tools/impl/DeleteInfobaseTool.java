@@ -75,13 +75,10 @@ public class DeleteInfobaseTool implements IMcpTool
                 + "deleteRegistration=true, deleteDatabaseFiles=false and no applicationId. Clears credentials " //$NON-NLS-1$
                 + "before removal; never selects a registration by name alone. Repeat this same UUID on confirm.") //$NON-NLS-1$
             .booleanProperty(KEY_DELETE_REGISTRATION,
-                "true = also deregister the infobase from the global EDT infobases list " //$NON-NLS-1$
-                + "(equivalent to 'Delete' in the Infobases view); default true.") //$NON-NLS-1$
+                "Default true: also removes the infobase from EDT's global infobase list.") //$NON-NLS-1$
             .booleanProperty("deleteDatabaseFiles", //$NON-NLS-1$
-                "true = ALSO delete the infobase database files/directory from disk (the 1Cv8.1CD " //$NON-NLS-1$
-                + "directory) — IRREVERSIBLE. Default false = keep the database files on disk (the " //$NON-NLS-1$
-                + "registration is removed but the data stays). Works for both a file infobase and a " //$NON-NLS-1$
-                + "standalone server (deletes the served database directory).") //$NON-NLS-1$
+                "true = ALSO delete the database files from disk (the 1Cv8.1CD directory, also of a standalone " //$NON-NLS-1$
+                    + "server): IRREVERSIBLE. Default false keeps them.") //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
                 "true = perform the removal; default false = preview only (no change).") //$NON-NLS-1$
             .build();

@@ -72,12 +72,12 @@ public class ModifyMetadataTool extends ModifyMetadataService
                 + "on its .mdo; only an all-content batch goes to the content root. Type / kind tokens may " //$NON-NLS-1$
                 + "be English or Russian; the Name parts are the programmatic Name.", true) //$NON-NLS-1$
             .property("properties", //$NON-NLS-1$
-                "Properties to set, as [{name, value, language?}], e.g. {name: 'synonym', value: " //$NON-NLS-1$
-                + "'Products', language: 'en'}; 'language' defaults to the configuration's default " //$NON-NLS-1$
-                + "language. In an extension project, {name, state: None|Checked|Extended|Notify} (no value, not " //$NON-NLS-1$
-                + "mixed with value entries) sets the control state of an adopted property of 'Configuration' or of " //$NON-NLS-1$
-                + "any adopted object, e.g. {name: 'compatibilityMode', state: 'None'}; Checked copies the base " //$NON-NLS-1$
-                + "value. Required unless a Role payload (rights / templates / roleProperties) is given.", //$NON-NLS-1$
+                "Properties to set, as [{name, value, language?}], e.g. {name: 'synonym', value: 'Products', " //$NON-NLS-1$
+                    + "language: 'en'} or {name: 'type', value: {types: [{kind: 'String', length: 50}, {kind: 'CatalogRef', " //$NON-NLS-1$
+                    + "ref: 'Products'}]}}; 'language' defaults to the configuration's default language. In an extension " //$NON-NLS-1$
+                    + "project, {name, state: None|Checked|Extended|Notify} (no value, not mixed with value entries) sets " //$NON-NLS-1$
+                    + "the control state of an adopted property of 'Configuration' or of any adopted object; Checked copies " //$NON-NLS-1$
+                    + "the base value. Required unless a Role payload (rights / templates / roleProperties) is given.", //$NON-NLS-1$
                 MODIFY_PROPERTY_ENTRIES_SCHEMA)
             .property(KEY_RIGHTS,
                 "ROLE only: [{object, right, value?, rls?, rlsFields?}]. object = metadata FQN; right = " //$NON-NLS-1$

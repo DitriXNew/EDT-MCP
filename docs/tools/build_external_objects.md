@@ -1,6 +1,6 @@
 # build_external_objects
 
-Compile external 1C data processors and reports into deployable files. NOT self-contained: the project needs an associated infobase AND a resolvable 1C runtime - without either the call fails with a setup error, not a compile error (see create_infobase / set_infobase_credentials). If a jobId is returned, poll get_job_status until terminal; do not repeat the build while it runs. Parameters and examples: get_tool_guide('build_external_objects').
+Compile external 1C data processors and reports into .epf/.erf files. The project needs an associated infobase AND an installed 1C runtime (see create_infobase / set_infobase_credentials). If a jobId is returned, poll get_job_status until terminal; do not repeat the build while it runs. Parameters and examples: get_tool_guide('build_external_objects').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -8,7 +8,7 @@ Compile external 1C data processors and reports into deployable files. NOT self-
 | projectName | yes | string | EDT external-object project name to build (required). Must be a project created with create_project projectKind=externalObjects. |
 | objectName | — | string | Name of a single external data processor/report to build. Omit to build ALL external objects of the project. |
 | outputDir | yes | string | Directory for the built .epf/.erf files (required); created if missing. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
-| recordBuildTime | — | boolean | Optional, default true. When true, the build time is written into each built object's Comment property ("Время сборки: <yyyy-MM-dd HH:mm:ss>") and the .mdo is flushed to disk, so the object records when it was last built. Set false to build without modifying the object (no Comment change, no .mdo diff); the build time is still reported in the response message either way. |
+| recordBuildTime | — | boolean | Default true: writes the build time into each built object's Comment and flushes its .mdo to disk. false builds without changing the object. |
 | waitSeconds | — | integer | Per-call wait, default 20, integer 0..45; expiry does not cancel the build |
 
 ## Guide

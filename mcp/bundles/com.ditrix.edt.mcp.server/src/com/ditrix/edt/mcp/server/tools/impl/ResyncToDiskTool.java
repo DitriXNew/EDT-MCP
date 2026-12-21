@@ -145,18 +145,14 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
     @Override
     public String getDescription()
     {
-        return "Write the in-memory model back out to the on-disk src/ files and report model-to-disk " //$NON-NLS-1$
-            + "desync; fixes 'object file does not exist' failures and dangling Configuration.mdo " //$NON-NLS-1$
-            + "references, and re-saves named objects or forms (objects) from the model without changing " //$NON-NLS-1$
-            + "them. Direction MODEL -> DISK, the opposite of clean_project. Dangling references are " //$NON-NLS-1$
-            + "REPORTED by default, not removed. Three opt-in modes are DESTRUCTIVE: re-exporting every " //$NON-NLS-1$
-            + "object or re-saving named ones overwrites on-disk edits - a value the model does not hold, " //$NON-NLS-1$
-            + "such as an enum literal EDT dropped on load, is lost for good - and removing dangling " //$NON-NLS-1$
-            + "references rewrites Configuration.mdo. Role-rights entries whose object no longer exists are also REPORTED by " //$NON-NLS-1$
-            + "default; call once to review them, then again with cleanOrphanRoleRights=true to remove " //$NON-NLS-1$
-            + "the proven-absent ones. objects also reports the re-saved objects' EDT markers. revalidate=true runs " //$NON-NLS-1$
-            + "clean_project as a job: an unfinished one returns its jobId - poll get_job_status; the export is " //$NON-NLS-1$
-            + "already done. Parameters and examples: get_tool_guide('resync_to_disk')."; //$NON-NLS-1$
+        return "Write the in-memory model back to the on-disk src/ files and report model-to-disk desync; fixes " //$NON-NLS-1$
+            + "'object file does not exist' failures and dangling Configuration.mdo references. Direction MODEL -> " //$NON-NLS-1$
+            + "DISK, the opposite of clean_project. Dangling references and role-rights entries of missing objects " //$NON-NLS-1$
+            + "are REPORTED by default: call once to review them, then again with cleanDanglingReferences=true / " //$NON-NLS-1$
+            + "cleanOrphanRoleRights=true to remove them. fullExport and objects are DESTRUCTIVE: they overwrite " //$NON-NLS-1$
+            + "on-disk edits, and a value EDT dropped on load is lost for good. revalidate=true may return a jobId: " //$NON-NLS-1$
+            + "poll get_job_status; the export is already done. Parameters and examples: " //$NON-NLS-1$
+            + "get_tool_guide('resync_to_disk')."; //$NON-NLS-1$
     }
 
     @Override

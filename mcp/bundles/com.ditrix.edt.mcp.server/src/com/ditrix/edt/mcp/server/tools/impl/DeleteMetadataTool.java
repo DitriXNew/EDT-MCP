@@ -97,24 +97,15 @@ public class DeleteMetadataTool extends DeleteMetadataService
     @Override
     public String getDescription()
     {
-        return "Delete a metadata object or member (FQN-addressed). DESTRUCTIVE and CASCADING: on the " //$NON-NLS-1$
-            + "md-refactoring path EDT cleans the REFERENCES to the deleted object across forms " //$NON-NLS-1$
-            + "and metadata - the referring objects themselves are NOT deleted. Two-phase: call once " //$NON-NLS-1$
-            + "WITHOUT confirm to preview what will be removed, then again with confirm=true to apply. A " //$NON-NLS-1$
-            + "reference EDT cannot auto-clean leaves the delete BLOCKED and lists the referring " //$NON-NLS-1$
-            + "objects; an EDT platform prohibition is listed separately and also blocks. force=true " //$NON-NLS-1$
-            + "overrides either block and leaves only genuine incoming references dangling, but never " //$NON-NLS-1$
-            + "vendor support: a delete touching an object whose support rule forbids changes is " //$NON-NLS-1$
-            + "refused. EXCEPTION - an owned FORM object, a FORM " //$NON-NLS-1$
-            + "member or an XDTO package member is removed straight from its container: nothing else " //$NON-NLS-1$
-            + "blocks it (force is ignored) and no cross-object cascade runs, so references from elsewhere (a " //$NON-NLS-1$
-            + "button's command, an XDTO type) are left broken - re-check with " //$NON-NLS-1$
-            + "get_metadata_details (find_references takes TOP-level FQNs only, not these members). " //$NON-NLS-1$
-            + "Pass exactly one of fqn or operations: operations deletes members of one form atomically; " //$NON-NLS-1$
-            + "preview the complete batch before confirming. confirm=true (or waitForReadySeconds) returns a jobId " //$NON-NLS-1$
-            + "when not finished within waitSeconds: poll get_job_status; never repeat the delete while it runs. " //$NON-NLS-1$
-            + "Parameters and examples: " //$NON-NLS-1$
-            + "get_tool_guide('delete_metadata')."; //$NON-NLS-1$
+        return "Delete a metadata object or member (FQN-addressed). DESTRUCTIVE and CASCADING: EDT also removes the " //$NON-NLS-1$
+            + "REFERENCES to it across forms and metadata; the referring objects stay. Two-phase: call once WITHOUT " //$NON-NLS-1$
+            + "confirm to preview what will be removed, then again with confirm=true to apply. A reference EDT " //$NON-NLS-1$
+            + "cannot clean, or an EDT prohibition, leaves the delete BLOCKED and is listed; force=true overrides " //$NON-NLS-1$
+            + "both and leaves the references dangling, but never overrides vendor support. EXCEPTION: a FORM, a " //$NON-NLS-1$
+            + "FORM member or an XDTO package member is removed straight away, with no block and no cleanup: " //$NON-NLS-1$
+            + "references to it stay broken, re-check with get_metadata_details. Pass exactly one of fqn or " //$NON-NLS-1$
+            + "operations (members of one form, deleted atomically). May return a jobId: poll get_job_status, never " //$NON-NLS-1$
+            + "repeat the delete while it runs. Parameters and examples: get_tool_guide('delete_metadata')."; //$NON-NLS-1$
     }
 
     @Override

@@ -63,13 +63,11 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
     @Override
     public String getDescription()
     {
-        return "Inspect current metadata order with mode=list, or reorder by Name, explicit order, or one sibling move. "
-            + "Review order-sensitive changes: register DIMENSIONS define indexes and query speed; "
-            + "enum values affect ORDER BY/comparisons; subsystem content affects command interface order. "
-            + "Web-service parameter order defines handler signatures. "
-            + "Other ordered collections can affect presentation or positional access. "
-            + "Autosort maintains governed lists; ask the user about manual order. "
-            + "Full parameters and examples: call get_tool_guide('sort_metadata').";
+        return "Inspect metadata order with mode=list, or reorder by Name, explicit order, or one sibling move. " //$NON-NLS-1$
+            + "Order can carry meaning - register DIMENSIONS define indexes, enum values affect ORDER BY, subsystem " //$NON-NLS-1$
+            + "content the command interface, web-service parameters the handler signatures - so review such " //$NON-NLS-1$
+            + "changes. Autosort maintains governed lists; ask the user about manual order. Full parameters and " //$NON-NLS-1$
+            + "examples: call get_tool_guide('sort_metadata')."; //$NON-NLS-1$
     }
 
     @Override

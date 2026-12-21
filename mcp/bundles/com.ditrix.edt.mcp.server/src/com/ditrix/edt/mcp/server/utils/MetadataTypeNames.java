@@ -127,6 +127,16 @@ final class MetadataTypeNames
         return suffixLength > 0 && k.length() > suffixLength && !isDefinedTypeKind(k);
     }
 
+    /**
+     * Where an inline reference kind such as {@code CatalogRef.Goods} splits into the typed reference and the
+     * object's Name: the index of the dot, or {@code -1} for any other kind.
+     */
+    static int inlineRefSplit(String kind)
+    {
+        int dot = kind == null ? -1 : kind.indexOf('.');
+        return dot > 0 && !kind.substring(dot + 1).isBlank() && isTypedRefKind(kind.substring(0, dot)) ? dot : -1;
+    }
+
     static boolean isStandardPeriodKind(String kind)
     {
         if (kind == null)

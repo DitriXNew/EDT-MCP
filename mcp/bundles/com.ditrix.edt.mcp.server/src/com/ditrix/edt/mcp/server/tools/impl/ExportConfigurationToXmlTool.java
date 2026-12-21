@@ -92,10 +92,9 @@ public class ExportConfigurationToXmlTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Export an EDT configuration into 1C XML files. " //$NON-NLS-1$
-            + "If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. " //$NON-NLS-1$
-            + McpConstants.EXPORT_CANCELLATION_GUIDANCE
-            + " An external-objects project needs a new or empty outputPath and writes one " //$NON-NLS-1$
+        return "Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until " //$NON-NLS-1$
+            + "terminal; do not repeat the export while it runs. cancel_job stops it only before the files are " //$NON-NLS-1$
+            + "published. An external-objects project needs a new or empty outputPath and gets one " //$NON-NLS-1$
             + "ExternalDataProcessors|ExternalReports/<Name>.xml root per object, no Configuration.xml."; //$NON-NLS-1$
     }
 

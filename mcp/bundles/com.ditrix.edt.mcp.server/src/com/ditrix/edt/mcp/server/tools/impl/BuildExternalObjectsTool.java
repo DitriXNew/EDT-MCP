@@ -238,12 +238,10 @@ public class BuildExternalObjectsTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Compile external 1C data processors and reports into deployable files. NOT self-contained: " //$NON-NLS-1$
-            + "the project needs an associated infobase AND a resolvable 1C runtime - without either the " //$NON-NLS-1$
-            + "call fails with a setup error, not a compile error (see create_infobase / " //$NON-NLS-1$
-            + "set_infobase_credentials). If a jobId is returned, poll get_job_status until terminal; " //$NON-NLS-1$
-            + "do not repeat the build while it runs. Parameters and examples: " //$NON-NLS-1$
-            + "get_tool_guide('build_external_objects')."; //$NON-NLS-1$
+        return "Compile external 1C data processors and reports into .epf/.erf files. The project needs an " //$NON-NLS-1$
+            + "associated infobase AND an installed 1C runtime (see create_infobase / set_infobase_credentials). If " //$NON-NLS-1$
+            + "a jobId is returned, poll get_job_status until terminal; do not repeat the build while it runs. " //$NON-NLS-1$
+            + "Parameters and examples: get_tool_guide('build_external_objects')."; //$NON-NLS-1$
     }
 
     @Override
@@ -260,11 +258,8 @@ public class BuildExternalObjectsTool implements IMcpTool
                 AllowedRoots.describe("Directory for the built .epf/.erf files (required); created if missing"), //$NON-NLS-1$
                 true)
             .booleanProperty(KEY_RECORD_BUILD_TIME,
-                "Optional, default true. When true, the build time is written into each built object's " //$NON-NLS-1$
-                    + "Comment property (\"" + STAMP_PREFIX + "<yyyy-MM-dd HH:mm:ss>\") and the .mdo is " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "flushed to disk, so the object records when it was last built. Set false to build " //$NON-NLS-1$
-                    + "without modifying the object (no Comment change, no .mdo diff); the build time is " //$NON-NLS-1$
-                    + "still reported in the response message either way.") //$NON-NLS-1$
+                "Default true: writes the build time into each built object's Comment and flushes its .mdo to disk. " //$NON-NLS-1$
+                    + "false builds without changing the object.") //$NON-NLS-1$
             .integerProperty(KEY_WAIT_SECONDS,
                 "Per-call wait, default 20, integer 0..45; expiry does not cancel the build", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();

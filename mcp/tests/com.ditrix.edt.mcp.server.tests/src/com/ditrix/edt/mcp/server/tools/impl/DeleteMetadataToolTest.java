@@ -832,10 +832,10 @@ public class DeleteMetadataToolTest
         assertTrue("description must mention dangling references left by force", //$NON-NLS-1$
             desc.contains("dangling")); //$NON-NLS-1$
         assertTrue("description must name the force override itself", desc.contains("force=true")); //$NON-NLS-1$ //$NON-NLS-2$
-        // The blocked outcome belongs to the md-refactoring path; a description that promised it for
+        // The blocked outcome belongs to the refactoring path; a description that promised it for
         // every FQN shape (the pre-#321 text) said something the form / XDTO branches never do.
-        assertTrue("description must attribute the cascade to the refactoring path", //$NON-NLS-1$
-            desc.contains("md-refactoring")); //$NON-NLS-1$
+        assertTrue("description must except the branches that never cascade or block", //$NON-NLS-1$
+            desc.contains("exception: a form, a form member or an xdto package member")); //$NON-NLS-1$
     }
 
     /**
