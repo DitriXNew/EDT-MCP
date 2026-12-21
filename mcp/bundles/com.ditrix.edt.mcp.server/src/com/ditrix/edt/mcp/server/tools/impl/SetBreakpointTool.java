@@ -140,42 +140,12 @@ public class SetBreakpointTool implements IMcpTool
         String hitCondition = JsonUtils.extractStringArgument(params, KEY_HIT_CONDITION);
         boolean conditionProvided = params.containsKey(KEY_CONDITION);
         boolean hitCountProvided = params.containsKey(KEY_HIT_COUNT);
-        String effectiveCondition = condition == null || condition.isBlank() ? "" : condition; //$NON-NLS-1$
+        String effectiveCondition = effectiveCondition(condition);
 
-        // A value the parser could not read comes back as the DEFAULT, which here would mean
-        // "clear the hit count" - so 'abc' or 1.5 would silently reconfigure an existing
-        // breakpoint and be reported as success. MCP dispatch does not validate arguments against
-        // the advertised schema, so the refusal has to happen here. The sentinel is outside the
-        // range this parameter accepts, so it cannot collide with a real value.
-        // A BLANK value is refused too, unlike the sibling 'condition': that one is a STRING whose
-        // empty value legitimately means "no condition", while hitCount is an INTEGER, for which a
-        // blank is not a value at all - and letting it through would clear a configured hit count
-        // and answer success, the very behaviour this guard exists to stop. A JSON null stays
-        // exempt: that is a field the caller left unset, not a value it got wrong.
-        String rawHitCount = JsonUtils.extractStringArgument(params, KEY_HIT_COUNT);
-        if (hitCountProvided && rawHitCount != null
-            && JsonUtils.extractIntArgument(params, KEY_HIT_COUNT, Integer.MIN_VALUE)
-                == Integer.MIN_VALUE)
+        String hitCountError = hitCountError(params, hitCount, hitCondition);
+        if (hitCountError != null)
         {
-            return ToolResult.error("Invalid hitCount '" + rawHitCount //$NON-NLS-1$
-                + "': it must be a whole number. Use a positive integer, or 0/omit hitCount " //$NON-NLS-1$
-                + "to clear it.").toJson(); //$NON-NLS-1$
-        }
-        if (hitCount < 0)
-        {
-            return ToolResult.error("Invalid hitCount " + hitCount //$NON-NLS-1$
-                + ": use a positive integer, or 0/omit hitCount to clear it.").toJson(); //$NON-NLS-1$
-        }
-        if (hitCondition != null && hitCount <= 0)
-        {
-            return ToolResult.error("hitCondition '" + hitCondition //$NON-NLS-1$
-                + "' requires a positive hitCount; set hitCount above 0 or omit hitCondition.").toJson(); //$NON-NLS-1$
-        }
-        if (hitCondition != null && !BreakpointUtils.isValidHitCondition(hitCondition))
-        {
-            return ToolResult.error("Unknown hitCondition '" + hitCondition //$NON-NLS-1$
-                + "'. Valid values are: " + String.join(", ", BreakpointUtils.getValidHitConditions()) //$NON-NLS-1$ //$NON-NLS-2$
-                + ".").toJson(); //$NON-NLS-1$
+            return hitCountError;
         }
         String effectiveHitCondition = hitCondition == null ? "EQUALS" : hitCondition; //$NON-NLS-1$
 
@@ -184,7 +154,22 @@ public class SetBreakpointTool implements IMcpTool
         {
             return invalid;
         }
+        return setBreakpoint(params, projectName, lineNumber, new Settings(effectiveCondition, hitCount,
+            effectiveHitCondition, conditionProvided, hitCountProvided));
+    }
 
+    /**
+     * Creates or reconciles the breakpoints at the validated line and answers the outcome.
+     *
+     * @param params the call's arguments, for the module address
+     * @param projectName the project
+     * @param lineNumber the requested line
+     * @param settings the validated settings to configure
+     * @return the JSON answer
+     */
+    private static String setBreakpoint(Map<String, String> params, String projectName, int lineNumber,
+        Settings settings)
+    {
         // Filled as the loop below walks the duplicates, and read by the failure handler: an
         // UPDATE that dies halfway leaves the members it already reached carrying the new
         // settings, and nothing withdraws them. Their ids are the only handle the caller has.
@@ -225,67 +210,30 @@ public class SetBreakpointTool implements IMcpTool
             // Read once, before anything is configured: the withdrawal below needs this id
             // exactly when the marker has gone bad, so asking the marker for it at that moment
             // would leave the created breakpoint registered and half-configured.
-            IMarker createdMarker = created ? bp.getMarker() : null;
-            long createdId = createdMarker == null ? -1L : createdMarker.getId();
-            // Captured while the loop walks, and rendered from afterwards: reading the markers
-            // again to build the response happens AFTER every setter has succeeded, so a marker
-            // that goes stale in between would report the whole call as failed for a change
-            // that took effect - and invite a retry that mutates it a second time.
-            long representativeId = -1L;
+            Reconciliation reconciliation = new Reconciliation(created, bp, reconciledIds, alreadyChanged);
             try // NOSONAR configuring the duplicates needs over a dozen of this call's locals; a helper would exceed 7 parameters
             {
-                // AGGREGATED across the duplicates, not "whichever came last": with a native
-                // breakpoint beside a marker-only one, keeping the final result would report
-                // the condition as applied - or as degraded - depending on registration order.
-                // Applied only when EVERY duplicate applied it; the fallbacks are unioned.
-                boolean appliedEverywhere = true;
-                List<String> fallbacks = new ArrayList<>();
                 for (IBreakpoint each : existing)
                 {
                     // Recorded BEFORE the mutation, not after: a member that throws halfway
                     // through may already carry the new condition, and a list of "fully done"
                     // ids would hide exactly the one the caller must look at. Only on the
                     // update path - a breakpoint this call created is withdrawn on failure.
-                    IMarker marker = created ? createdMarker : each.getMarker();
-                    if (marker != null)
-                    {
-                        Long id = Long.valueOf(created ? createdId : marker.getId());
-                        if (each == bp)
-                        {
-                            representativeId = id.longValue();
-                        }
-                        reconciledIds.add(id);
-                        if (!created)
-                        {
-                            alreadyChanged.add(id);
-                        }
-                    }
+                    IMarker marker = reconciliation.markerOf(each);
+                    reconciliation.record(marker, each == bp);
                     // The marker READ ABOVE is handed over, not looked up again: a second lookup
                     // can throw before any setter runs, and this id is already recorded as one
                     // this call began changing - so the failure would name a breakpoint whose
                     // state was never touched.
-                    BreakpointUtils.LineBreakpointConfiguration one =
-                        BreakpointUtils.configureLineBreakpoint(each, marker, effectiveCondition,
-                            hitCount, effectiveHitCondition);
-                    appliedEverywhere = appliedEverywhere && one.isApplied();
-                    for (String fallback : one.getMarkerFallbacks())
-                    {
-                        if (!fallbacks.contains(fallback))
-                        {
-                            fallbacks.add(fallback);
-                        }
-                    }
+                    reconciliation.add(BreakpointUtils.configureLineBreakpoint(each, marker, settings.condition(),
+                        settings.hitCount(), settings.hitCondition()));
                     // A breakpoint reused at this line may have been switched OFF in EDT. Asking for
                     // a breakpoint means "stop here", so leaving it disabled would report success for
                     // one that never fires - and this tool has no 'enabled' parameter to fix that.
                     each.setEnabled(true);
                 }
-                BreakpointUtils.LineBreakpointConfiguration configuration =
-                    aggregate(appliedEverywhere, fallbacks);
-                return buildSuccessResult(existing, target.file, target.answer, lineNumber, action,
-                    effectiveCondition, hitCount, effectiveHitCondition, conditionProvided,
-                    hitCountProvided, configuration,
-                    created ? createdId : representativeId, reconciledIds);
+                return buildSuccessResult(existing, target.file, target.answer, lineNumber, action, settings,
+                    reconciliation.configuration(), reconciliation.markerId(), reconciledIds);
             }
             catch (Exception configurationFailure)
             {
@@ -305,19 +253,73 @@ public class SetBreakpointTool implements IMcpTool
         }
         catch (BreakpointRequestInterrupted e)
         {
-            // Keep the interrupt that ended the wait; a request stopped because its response already went out
-            // was never interrupted, so there is nothing to keep.
-            if (e.interrupted)
-            {
-                Thread.currentThread().interrupt();
-            }
-            return ToolResult.error(e.getMessage()).toJson();
+            return interruptedResponse(e);
         }
         catch (Exception e)
         {
             Log.error("Failed to set breakpoint", e); //$NON-NLS-1$
             return ToolResult.error(failureMessage(e, alreadyChanged)).toJson();
         }
+    }
+
+    /** The answer of a request that stopped waiting. */
+    private static String interruptedResponse(BreakpointRequestInterrupted e)
+    {
+        // Keep the interrupt that ended the wait; a request stopped because its response already went out
+        // was never interrupted, so there is nothing to keep.
+        if (e.interrupted)
+        {
+            Thread.currentThread().interrupt();
+        }
+        return ToolResult.error(e.getMessage()).toJson();
+    }
+
+    /** The condition to configure: the caller's one, or empty when it is absent or blank. */
+    private static String effectiveCondition(String condition)
+    {
+        return condition == null || condition.isBlank() ? "" : condition; //$NON-NLS-1$
+    }
+
+    /** The refusal of a hitCount or hitCondition argument, or {@code null} when both are usable. */
+    private static String hitCountError(Map<String, String> params, int hitCount, String hitCondition)
+    {
+        boolean hitCountProvided = params.containsKey(KEY_HIT_COUNT);
+        // A value the parser could not read comes back as the DEFAULT, which here would mean
+        // "clear the hit count" - so 'abc' or 1.5 would silently reconfigure an existing
+        // breakpoint and be reported as success. MCP dispatch does not validate arguments against
+        // the advertised schema, so the refusal has to happen here. The sentinel is outside the
+        // range this parameter accepts, so it cannot collide with a real value.
+        // A BLANK value is refused too, unlike the sibling 'condition': that one is a STRING whose
+        // empty value legitimately means "no condition", while hitCount is an INTEGER, for which a
+        // blank is not a value at all - and letting it through would clear a configured hit count
+        // and answer success, the very behaviour this guard exists to stop. A JSON null stays
+        // exempt: that is a field the caller left unset, not a value it got wrong.
+        String rawHitCount = JsonUtils.extractStringArgument(params, KEY_HIT_COUNT);
+        if (hitCountProvided && rawHitCount != null
+            && JsonUtils.extractIntArgument(params, KEY_HIT_COUNT, Integer.MIN_VALUE)
+                == Integer.MIN_VALUE)
+        {
+            return ToolResult.error("Invalid hitCount '" + rawHitCount //$NON-NLS-1$
+                + "': it must be a whole number. Use a positive integer, or 0/omit hitCount " //$NON-NLS-1$
+                + "to clear it.").toJson(); //$NON-NLS-1$
+        }
+        if (hitCount < 0)
+        {
+            return ToolResult.error("Invalid hitCount " + hitCount //$NON-NLS-1$
+                + ": use a positive integer, or 0/omit hitCount to clear it.").toJson(); //$NON-NLS-1$
+        }
+        if (hitCondition != null && hitCount <= 0)
+        {
+            return ToolResult.error("hitCondition '" + hitCondition //$NON-NLS-1$
+                + "' requires a positive hitCount; set hitCount above 0 or omit hitCondition.").toJson(); //$NON-NLS-1$
+        }
+        if (hitCondition != null && !BreakpointUtils.isValidHitCondition(hitCondition))
+        {
+            return ToolResult.error("Unknown hitCondition '" + hitCondition //$NON-NLS-1$
+                + "'. Valid values are: " + String.join(", ", BreakpointUtils.getValidHitConditions()) //$NON-NLS-1$ //$NON-NLS-2$
+                + ".").toJson(); //$NON-NLS-1$
+        }
+        return null;
     }
 
     /**
@@ -738,19 +740,14 @@ public class SetBreakpointTool implements IMcpTool
      * @return the success result JSON
      */
     private static String buildSuccessResult(List<IBreakpoint> reconciled, IFile file, ModuleAddressAnswer module,
-        int lineNumber, String action, String condition, int hitCount, String hitCondition,
-        boolean conditionProvided, boolean hitCountProvided,
+        int lineNumber, String action, Settings settings,
         BreakpointUtils.LineBreakpointConfiguration configuration, long markerId,
         List<Long> reconciledIds)
     {
         // ANY of the reconciled breakpoints being marker-only degrades the answer: taking the
         // flag from the first one made the warning depend on registration order, so a native
         // breakpoint listed before a marker-only twin hid the degradation entirely.
-        int markerOnly = 0;
-        for (IBreakpoint each : reconciled)
-        {
-            markerOnly += each instanceof BreakpointUtils.MarkerOnlyBreakpoint ? 1 : 0;
-        }
+        int markerOnly = countMarkerOnly(reconciled);
         boolean degraded = markerOnly > 0;
         Log.info("Breakpoint set: " + file.getFullPath() + ":" + lineNumber //$NON-NLS-1$ //$NON-NLS-2$
             + (degraded ? " (degraded — marker-only)" : "")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -773,23 +770,7 @@ public class SetBreakpointTool implements IMcpTool
         }
         if (configuration.isApplied())
         {
-            if (conditionProvided)
-            {
-                if (!condition.isEmpty())
-                {
-                    res.put(KEY_CONDITION, condition);
-                }
-                res.put(CONDITION_APPLIED, true);
-            }
-            if (hitCountProvided)
-            {
-                if (hitCount > 0)
-                {
-                    res.put(KEY_HIT_COUNT, hitCount)
-                        .put(KEY_HIT_CONDITION, hitCondition);
-                }
-                res.put(HIT_COUNT_APPLIED, true);
-            }
+            putAppliedSettings(res, settings);
         }
         // OUTSIDE the applied branch: a mixed set aggregates to "not applied", and the native
         // member may still have written marker attributes on the way. Reporting the fallback
@@ -802,18 +783,145 @@ public class SetBreakpointTool implements IMcpTool
         }
         if (degraded)
         {
-            res.put("degraded", true); //$NON-NLS-1$
-            if (conditionProvided)
-            {
-                res.put(CONDITION_APPLIED, false);
-            }
-            if (hitCountProvided)
-            {
-                res.put(HIT_COUNT_APPLIED, false);
-            }
-            res.put("warning", degradedWarning("created".equals(action), markerOnly, //$NON-NLS-1$ //$NON-NLS-2$
-                reconciled.size(), conditionProvided, hitCountProvided));
+            putDegraded(res, settings, "created".equals(action), markerOnly, reconciled.size()); //$NON-NLS-1$
         }
         return res.toJson();
+    }
+
+    /** How many of the reconciled breakpoints are marker-only. */
+    private static int countMarkerOnly(List<IBreakpoint> reconciled)
+    {
+        int markerOnly = 0;
+        for (IBreakpoint each : reconciled)
+        {
+            markerOnly += each instanceof BreakpointUtils.MarkerOnlyBreakpoint ? 1 : 0;
+        }
+        return markerOnly;
+    }
+
+    /** Puts the requested settings that every reconciled breakpoint applied. */
+    private static void putAppliedSettings(ToolResult res, Settings settings)
+    {
+        if (settings.conditionProvided())
+        {
+            if (!settings.condition().isEmpty())
+            {
+                res.put(KEY_CONDITION, settings.condition());
+            }
+            res.put(CONDITION_APPLIED, true);
+        }
+        if (settings.hitCountProvided())
+        {
+            if (settings.hitCount() > 0)
+            {
+                res.put(KEY_HIT_COUNT, settings.hitCount())
+                    .put(KEY_HIT_CONDITION, settings.hitCondition());
+            }
+            res.put(HIT_COUNT_APPLIED, true);
+        }
+    }
+
+    /** Marks the answer degraded: the requested settings as not applied, and the warning. */
+    private static void putDegraded(ToolResult res, Settings settings, boolean created, int markerOnly, int total)
+    {
+        res.put("degraded", true); //$NON-NLS-1$
+        if (settings.conditionProvided())
+        {
+            res.put(CONDITION_APPLIED, false);
+        }
+        if (settings.hitCountProvided())
+        {
+            res.put(HIT_COUNT_APPLIED, false);
+        }
+        res.put("warning", degradedWarning(created, markerOnly, //$NON-NLS-1$
+            total, settings.conditionProvided(), settings.hitCountProvided()));
+    }
+
+    /** The validated settings a call configures. */
+    private record Settings(String condition, int hitCount, String hitCondition, boolean conditionProvided,
+        boolean hitCountProvided)
+    {
+    }
+
+    /**
+     * What the configuration loop records per reconciled breakpoint: the marker ids and the
+     * aggregated configuration outcome.
+     */
+    private static final class Reconciliation
+    {
+        private final boolean created;
+        private final IMarker createdMarker;
+        private final long createdId;
+        private final List<Long> reconciledIds;
+        private final List<Long> alreadyChanged;
+        // Captured while the loop walks, and rendered from afterwards: reading the markers
+        // again to build the response happens AFTER every setter has succeeded, so a marker
+        // that goes stale in between would report the whole call as failed for a change
+        // that took effect - and invite a retry that mutates it a second time.
+        private long representativeId = -1L;
+        // AGGREGATED across the duplicates, not "whichever came last": with a native
+        // breakpoint beside a marker-only one, keeping the final result would report
+        // the condition as applied - or as degraded - depending on registration order.
+        // Applied only when EVERY duplicate applied it; the fallbacks are unioned.
+        private boolean appliedEverywhere = true;
+        private final List<String> fallbacks = new ArrayList<>();
+
+        Reconciliation(boolean created, IBreakpoint bp, List<Long> reconciledIds, List<Long> alreadyChanged)
+        {
+            this.created = created;
+            this.createdMarker = created ? bp.getMarker() : null;
+            this.createdId = createdMarker == null ? -1L : createdMarker.getId();
+            this.reconciledIds = reconciledIds;
+            this.alreadyChanged = alreadyChanged;
+        }
+
+        /** The marker of a reconciled breakpoint: the one read at creation, or its own. */
+        IMarker markerOf(IBreakpoint each)
+        {
+            return created ? createdMarker : each.getMarker();
+        }
+
+        /** Records a marker's id as reconciled and, on the update path, as one this call began changing. */
+        void record(IMarker marker, boolean representative)
+        {
+            if (marker != null)
+            {
+                Long id = Long.valueOf(created ? createdId : marker.getId());
+                if (representative)
+                {
+                    representativeId = id.longValue();
+                }
+                reconciledIds.add(id);
+                if (!created)
+                {
+                    alreadyChanged.add(id);
+                }
+            }
+        }
+
+        /** Aggregates one breakpoint's configuration outcome. */
+        void add(BreakpointUtils.LineBreakpointConfiguration one)
+        {
+            appliedEverywhere = appliedEverywhere && one.isApplied();
+            for (String fallback : one.getMarkerFallbacks())
+            {
+                if (!fallbacks.contains(fallback))
+                {
+                    fallbacks.add(fallback);
+                }
+            }
+        }
+
+        /** The configuration aggregated across every reconciled breakpoint. */
+        BreakpointUtils.LineBreakpointConfiguration configuration()
+        {
+            return aggregate(appliedEverywhere, fallbacks);
+        }
+
+        /** The id the answer reports: the created breakpoint's, or the representative one's. */
+        long markerId()
+        {
+            return created ? createdId : representativeId;
+        }
     }
 }

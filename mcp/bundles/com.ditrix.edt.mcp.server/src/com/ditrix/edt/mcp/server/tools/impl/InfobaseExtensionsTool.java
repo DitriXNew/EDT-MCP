@@ -200,12 +200,10 @@ public class InfobaseExtensionsTool implements IMcpTool
         String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
         try
         {
-            for (String key : List.of(CONFIRM, SAFE_MODE, PROTECTION_FROM_DANGEROUS_ACTIONS))
+            String booleanError = booleanArgumentError(params);
+            if (booleanError != null)
             {
-                if (params.containsKey(key) && !List.of("true", "false").contains(params.get(key)))
-                {
-                    return ToolResult.error(key + " must be a JSON boolean true or false; correct the value and retry.").toJson();
-                }
+                return booleanError;
             }
             String action = JsonUtils.extractStringArgument(params, McpKeys.ACTION);
             action = action == null ? "list" : action;
@@ -213,22 +211,13 @@ public class InfobaseExtensionsTool implements IMcpTool
             Path cfe;
             try
             {
-                // Only install and update read the file; other actions refuse it as a parameter.
-                boolean reads = "install".equals(action) || "update".equals(action); //$NON-NLS-1$ //$NON-NLS-2$
-                cfe = file == null ? null : reads ? AllowedRoots.resolve(file, "cfePath").path() : Path.of(""); //$NON-NLS-1$ //$NON-NLS-2$
+                cfe = resolveCfe(action, file);
             }
             catch (IllegalArgumentException refused)
             {
                 return ToolResult.error(refused.getMessage()).toJson();
             }
-            Request request = new Request(action, JsonUtils.extractStringArgument(params, EXTENSION_NAME),
-                cfe,
-                params.containsKey(SAFE_MODE) ? JsonUtils.extractBooleanArgument(params, SAFE_MODE, true) : null,
-                params.containsKey(PROTECTION_FROM_DANGEROUS_ACTIONS)
-                    ? JsonUtils.extractBooleanArgument(params, PROTECTION_FROM_DANGEROUS_ACTIONS, true) : null,
-                JsonUtils.extractStringArgument(params, "expectedVersion"),
-                JsonUtils.extractBooleanArgument(params, CONFIRM, false),
-                JsonUtils.extractStringArgument(params, "expectedHash"));
+            Request request = buildRequest(params, action, cfe);
             String validation = InfobaseExtensionLifecycle.validate(request);
             if (validation != null)
             {
@@ -257,6 +246,49 @@ public class InfobaseExtensionsTool implements IMcpTool
         {
             return unexpected(applicationId, e);
         }
+    }
+
+    /** The refusal of the first boolean argument that is not {@code true} or {@code false}, or {@code null}. */
+    private static String booleanArgumentError(Map<String, String> params)
+    {
+        for (String key : List.of(CONFIRM, SAFE_MODE, PROTECTION_FROM_DANGEROUS_ACTIONS))
+        {
+            if (params.containsKey(key) && !List.of("true", "false").contains(params.get(key)))
+            {
+                return ToolResult.error(key + " must be a JSON boolean true or false; correct the value and retry.").toJson();
+            }
+        }
+        return null;
+    }
+
+    /** The resolved .cfe path; {@code null} without one. Throws IllegalArgumentException when the root refuses it. */
+    private static Path resolveCfe(String action, String file)
+    {
+        if (file == null)
+        {
+            return null;
+        }
+        // Only install and update read the file; other actions refuse it as a parameter.
+        boolean reads = "install".equals(action) || "update".equals(action); //$NON-NLS-1$ //$NON-NLS-2$
+        return reads ? AllowedRoots.resolve(file, "cfePath").path() : Path.of(""); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** The lifecycle request of the call's arguments. */
+    private static Request buildRequest(Map<String, String> params, String action, Path cfe)
+    {
+        return new Request(action, JsonUtils.extractStringArgument(params, EXTENSION_NAME),
+            cfe,
+            optionalBoolean(params, SAFE_MODE),
+            optionalBoolean(params, PROTECTION_FROM_DANGEROUS_ACTIONS),
+            JsonUtils.extractStringArgument(params, "expectedVersion"),
+            JsonUtils.extractBooleanArgument(params, CONFIRM, false),
+            JsonUtils.extractStringArgument(params, "expectedHash"));
+    }
+
+    /** The boolean argument when passed, otherwise {@code null}. */
+    private static Boolean optionalBoolean(Map<String, String> params, String key)
+    {
+        return params.containsKey(key) ? JsonUtils.extractBooleanArgument(params, key, true) : null;
     }
 
     private static String unexpected(String applicationId, Exception e)

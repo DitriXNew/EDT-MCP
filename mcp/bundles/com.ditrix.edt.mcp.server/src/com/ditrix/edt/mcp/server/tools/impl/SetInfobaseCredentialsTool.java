@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
@@ -568,24 +569,11 @@ public class SetInfobaseCredentialsTool implements IMcpTool
         BoundedStoreResult<String> storeRun = InfobaseAccessSupport.runBoundedCredentialStore(
             finalApplicationId, InfobaseAccessSupport.CREDENTIAL_STORE_TIMEOUT_MS,
             (publish, writeCommitted, writeAllowed) -> {
-                Optional<IApplication> appOpt;
-                try
+                IApplication application = resolveApplication(appManager, project, finalApplicationId, publish);
+                if (application == null)
                 {
-                    appOpt = appManager.getApplication(project, finalApplicationId);
-                }
-                catch (Exception e) // NOSONAR EDT application lookup — surface as an actionable error
-                {
-                    publish.accept(ToolResult.error("Error resolving application '" + finalApplicationId //$NON-NLS-1$
-                        + "': " + e.getMessage()).toJson()); //$NON-NLS-1$
                     return;
                 }
-                if (!appOpt.isPresent())
-                {
-                    publish.accept(ToolResult.error("Application not found: " + finalApplicationId //$NON-NLS-1$
-                        + ". Use get_applications to get valid application IDs.").toJson()); //$NON-NLS-1$
-                    return;
-                }
-                IApplication application = appOpt.get();
 
                 InfobaseAccess accessKind = InfobaseAccessSupport.parseAccess(finalAccess);
                 StoreResult storeResult =
@@ -606,7 +594,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
                 // The credentials have committed and verification has concluded. Record the result
                 // before the cosmetic display-name read-back and before the client half starts.
                 boolean passwordSet = finalPassword != null && !finalPassword.isEmpty();
-                String storedUser = finalUser == null ? "" : finalUser; //$NON-NLS-1$
+                String storedUser = storedUserOf(finalUser);
                 publish.accept(buildSuccess(finalProjectName, finalApplicationId,
                     finalDerivedApplicationId, finalApplicationId,
                     storedUser, passwordSet, accessKind, storeResult, finalClientConfigName,
@@ -639,6 +627,36 @@ public class SetInfobaseCredentialsTool implements IMcpTool
                 }
             });
         return finishBoundedStore(storeRun, projectName, applicationId);
+    }
+
+    /** The application to store for; {@code null} after publishing why it could not be resolved. */
+    private static IApplication resolveApplication(IApplicationManager appManager, IProject project,
+        String applicationId, Consumer<String> publish)
+    {
+        Optional<IApplication> appOpt;
+        try
+        {
+            appOpt = appManager.getApplication(project, applicationId);
+        }
+        catch (Exception e) // NOSONAR EDT application lookup — surface as an actionable error
+        {
+            publish.accept(ToolResult.error("Error resolving application '" + applicationId //$NON-NLS-1$
+                + "': " + e.getMessage()).toJson()); //$NON-NLS-1$
+            return null;
+        }
+        if (!appOpt.isPresent())
+        {
+            publish.accept(ToolResult.error("Application not found: " + applicationId //$NON-NLS-1$
+                + ". Use get_applications to get valid application IDs.").toJson()); //$NON-NLS-1$
+            return null;
+        }
+        return appOpt.get();
+    }
+
+    /** The user the answer reports: the stored one, or empty for none. */
+    private static String storedUserOf(String user)
+    {
+        return user == null ? "" : user; //$NON-NLS-1$
     }
 
     StoreResult storeCredentials(IApplication application, String user, String password,
