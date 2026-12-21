@@ -28,11 +28,11 @@ public class SkillsTab
     private final Composite composite;
     private final SkillsTabModel model;
 
-    private List skillList;
-    private Text uriText;
-    private Text descriptionText;
-    private Text toolsText;
-    private Text bodyText;
+    private final List skillList;
+    private final Text uriText;
+    private final Text descriptionText;
+    private final Text toolsText;
+    private final Text bodyText;
 
     public SkillsTab(Composite parent)
     {
@@ -64,7 +64,11 @@ public class SkillsTab
             }
         });
 
-        createDetails(sash);
+        Composite details = details(sash);
+        uriText = field(details, Messages.SkillsTab_Uri, SWT.SINGLE);
+        descriptionText = field(details, Messages.SkillsTab_Description, SWT.MULTI | SWT.WRAP);
+        toolsText = field(details, Messages.SkillsTab_Tools, SWT.MULTI | SWT.WRAP);
+        bodyText = body(details);
         sash.setWeights(new int[] { 1, 3 });
 
         if (skillList.getItemCount() > 0)
@@ -79,26 +83,27 @@ public class SkillsTab
         return composite;
     }
 
-    private void createDetails(Composite parent)
+    private static Composite details(Composite parent)
     {
         Composite details = new Composite(parent, SWT.NONE);
         GridLayout layout = new GridLayout(2, false);
         layout.marginWidth = 5;
         layout.marginHeight = 0;
         details.setLayout(layout);
+        return details;
+    }
 
-        uriText = field(details, Messages.SkillsTab_Uri, SWT.SINGLE);
-        descriptionText = field(details, Messages.SkillsTab_Description, SWT.MULTI | SWT.WRAP);
-        toolsText = field(details, Messages.SkillsTab_Tools, SWT.MULTI | SWT.WRAP);
-
+    private static Text body(Composite details)
+    {
         Label bodyLabel = new Label(details, SWT.NONE);
         bodyLabel.setText(Messages.SkillsTab_Text);
         bodyLabel.setLayoutData(new GridData(SWT.LEFT, SWT.TOP, false, false, 2, 1));
-        bodyText = new Text(details, SWT.BORDER | SWT.MULTI | SWT.WRAP | SWT.V_SCROLL | SWT.READ_ONLY);
+        Text body = new Text(details, SWT.BORDER | SWT.MULTI | SWT.WRAP | SWT.V_SCROLL | SWT.READ_ONLY);
         GridData bodyGd = new GridData(SWT.FILL, SWT.FILL, true, true, 2, 1);
         bodyGd.widthHint = 400;
         bodyGd.heightHint = 240;
-        bodyText.setLayoutData(bodyGd);
+        body.setLayoutData(bodyGd);
+        return body;
     }
 
     private static Text field(Composite parent, String label, int style)

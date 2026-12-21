@@ -781,7 +781,7 @@ public class StandaloneServerTool implements IMcpTool
         Boolean fileInfobase = env.fileInfobase(application);
         if (fileInfobase != null)
         {
-            result.put(KEY_FILE_INFOBASE, fileInfobase.booleanValue());
+            result.put(KEY_FILE_INFOBASE, fileInfobase);
         }
         if (state != null && state.intValue() == WST_STARTED)
         {
