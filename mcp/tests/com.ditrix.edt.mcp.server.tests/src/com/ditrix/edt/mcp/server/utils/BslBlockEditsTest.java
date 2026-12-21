@@ -240,15 +240,19 @@ public class BslBlockEditsTest
     @Test
     public void anEditThatLeavesAMethodOpenLosesJudgeability()
     {
-        assertNull(BslBlockEdits.judgeabilityLost(MODULE, "mode=insertLines"));
-        String error = BslBlockEdits.judgeabilityLost(with(MODULE, 0, "Var Counter;", "Procedure C()"),
+        assertNull(BslBlockEdits.judgeabilityLost(MODULE, MODULE, "mode=insertLines"));
+        String error = BslBlockEdits.judgeabilityLost(MODULE, with(MODULE, 0, "Var Counter;", "Procedure C()"),
             "mode=insertLines");
         assertNotNull(error);
         assertTrue(error, error.contains("on a line of its own"));
-        String inline = BslBlockEdits.judgeabilityLost(with(MODULE, 9, "EndFunction", "", "Procedure C() EndProcedure"),
-            "mode=append");
+        String inline = BslBlockEdits.judgeabilityLost(MODULE,
+            with(MODULE, 9, "EndFunction", "", "Procedure C() EndProcedure"), "mode=append");
         assertNotNull(inline);
         assertTrue(inline, inline.startsWith("mode=append leaves a module the method scan cannot read"));
+        // A blank module has nothing to protect, an unreadable one nothing to keep.
+        assertNull(BslBlockEdits.judgeabilityLost(List.of("", " "), List.of("Procedure C() EndProcedure"), "mode=create"));
+        assertNull(BslBlockEdits.judgeabilityLost(List.of("Procedure A()"), List.of("Procedure A() EndProcedure"),
+            "mode=append"));
     }
 
     /** A deleted method the module still declares (a batch moved it) is not reported as still called. */

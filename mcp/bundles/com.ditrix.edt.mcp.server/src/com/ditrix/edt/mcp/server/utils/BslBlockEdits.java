@@ -179,13 +179,19 @@ public final class BslBlockEdits
     }
 
     /**
-     * The refusal of an edit that turns a module the method scan can read into one it cannot, or {@code null}.
+     * The refusal of a write that turns a module the method scan reads into one it cannot, or {@code null}. A blank
+     * module has no method a later edit could damage, and one the scan already cannot read has nothing to keep.
      *
-     * @param after the module after the edit; the module before it was judgeable
-     * @param label how a message names the edit
+     * @param before the module as read
+     * @param after the module after the write
+     * @param label how a message names the write
      */
-    public static String judgeabilityLost(List<String> after, String label)
+    public static String judgeabilityLost(List<String> before, List<String> after, String label)
     {
+        if (before.stream().allMatch(String::isBlank) || unjudgeable(before) != null)
+        {
+            return null;
+        }
         String why = unjudgeable(after);
         return why == null ? null
             : label + " leaves a module the method scan cannot read: " + why + ". Nothing was written. Put every " //$NON-NLS-1$ //$NON-NLS-2$

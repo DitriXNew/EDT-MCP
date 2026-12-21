@@ -2201,11 +2201,12 @@ public class WriteModuleSourceTool implements IMcpTool
                 return WritePlan.refused(syntaxError);
             }
         }
-        // Every mode (#1430): a module the method scan reads (a blank or missing one included) stays readable, so the
-        // next line edit is still judged. Only the deprecated whole-module overwrite opt-in may write anything.
-        if (!(MODE_REPLACE.equals(req.mode) && req.overwriteEnabled) && BslBlockEdits.unjudgeable(originalLines) == null)
+        // Every mode (#1430): a module with code the method scan reads stays readable, so the next line edit is still
+        // judged. Only the deprecated whole-module overwrite opt-in may write anything.
+        if (!(MODE_REPLACE.equals(req.mode) && req.overwriteEnabled))
         {
-            String unreadable = BslBlockEdits.judgeabilityLost(newLines, req.isEdits() ? "edits" : "mode=" + req.mode); //$NON-NLS-1$ //$NON-NLS-2$
+            String unreadable = BslBlockEdits.judgeabilityLost(originalLines, newLines,
+                req.isEdits() ? "edits" : "mode=" + req.mode); //$NON-NLS-1$ //$NON-NLS-2$
             if (unreadable != null)
             {
                 return WritePlan.refused(ToolResult.error(unreadable).toJson());
@@ -3292,10 +3293,12 @@ public class WriteModuleSourceTool implements IMcpTool
             }
             BslBlockEdits.Splice splice =
                 BslBlockEdits.Splice.covering(current, step.lines, change.at + shift, change.end + shift);
-            String refusal = unjudgeable != null ? null : BslBlockEdits.judgeabilityLost(step.lines, label);
-            if (refusal == null && unjudgeable == null && change.edit.isTextEdit())
+            // The boundary rule names the edit's own fault, so it answers before the readability of the result.
+            String refusal = unjudgeable == null && change.edit.isTextEdit()
+                ? BslBlockEdits.boundaryViolation(current, splice, step.lines, label, shift) : null;
+            if (refusal == null)
             {
-                refusal = BslBlockEdits.boundaryViolation(current, splice, step.lines, label, shift);
+                refusal = BslBlockEdits.judgeabilityLost(original, step.lines, label);
             }
             if (refusal != null)
             {

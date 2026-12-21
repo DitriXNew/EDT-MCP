@@ -496,18 +496,34 @@ public class WriteModuleSourceBlockEditsTest
         assertTrue(tree.text(file), tree.text(file).endsWith("// new\r\n")); //$NON-NLS-1$
     }
 
-    /** create of a missing or blank module with a method written on one line is refused: the module stays readable. */
+    /**
+     * A blank module has no method a later edit could damage: create writes a method on one line. An append of the
+     * same text to a module with methods is refused.
+     */
     @Test
-    public void createOfAMethodWrittenOnOneLineIsRefused() throws Exception
+    public void createOfABlankModuleMayWriteAMethodOnOneLine() throws Exception
     {
         IFile file = tree.module("src/" + MODULE, "\r\n"); //$NON-NLS-1$
-        String message = error(write(Map.of("mode", "create", "source", "Procedure B() EndProcedure\n"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertTrue(message, message.contains("mode=create leaves a module the method scan cannot read")); //$NON-NLS-1$
-        assertTrue(message, message.contains("on a line of its own")); //$NON-NLS-1$
-        assertEquals("\r\n", tree.text(file)); //$NON-NLS-1$
-        tree.contents.get(file).set(null);
-        error(write(Map.of("mode", "create", "source", "Procedure B() EndProcedure\n"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertEquals(null, tree.contents.get(file).get());
+        hashOf(write(Map.of("mode", "create", "source", "Procedure B() EndProcedure\n"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(tree.text(file), tree.text(file).contains("Procedure B() EndProcedure")); //$NON-NLS-1$
+        String module = "Procedure A()\nEndProcedure\n"; //$NON-NLS-1$
+        tree.contents.get(file).set(module.getBytes(StandardCharsets.UTF_8));
+        String message = error(write(Map.of("mode", "append", "source", "Procedure B() EndProcedure\n"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(message, message.contains("mode=append leaves a module the method scan cannot read")); //$NON-NLS-1$
+        assertEquals(module, tree.text(file));
+    }
+
+    /** A line edit across two methods is refused by the boundary rule, even when it also leaves a method open. */
+    @Test
+    public void aLineEditAcrossMethodsNamesTheBoundaryFirst() throws Exception
+    {
+        String module = "Function Add()\n\tReturn 1;\nEndFunction\n\nProcedure Test()\nEndProcedure\n"; //$NON-NLS-1$
+        IFile file = tree.module("src/" + MODULE, module); //$NON-NLS-1$
+        String message = error(write(Map.of("mode", "deleteLines", "startLine", "3", "endLine", "5", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            "expectedHash", readHash()))); //$NON-NLS-1$
+        assertTrue(message, message.contains("crosses the boundary of method Add, Test")); //$NON-NLS-1$
+        assertFalse(message, message.contains("on a line of its own")); //$NON-NLS-1$
+        assertEquals(module, tree.text(file));
     }
 
     /** With the whole-module overwrite off, replace of a module that holds code is refused; on, it writes. */
