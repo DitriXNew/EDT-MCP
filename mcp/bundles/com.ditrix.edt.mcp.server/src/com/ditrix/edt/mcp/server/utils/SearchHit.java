@@ -35,9 +35,14 @@ public final class SearchHit
     /**
      * @param projectRelativePath the file's path relative to its project ({@code src/...}), either separator
      * @return how the file is named
+     * @throws IllegalArgumentException when the path is {@code null} or empty
      */
     public static SearchHit ofPath(String projectRelativePath)
     {
+        if (projectRelativePath == null || projectRelativePath.isEmpty())
+        {
+            throw new IllegalArgumentException("projectRelativePath is required"); //$NON-NLS-1$
+        }
         String template = templateFqn(projectRelativePath);
         return template != null ? new SearchHit(template, null)
             : new SearchHit(null, ModuleAddressAnswer.ofPath(projectRelativePath));

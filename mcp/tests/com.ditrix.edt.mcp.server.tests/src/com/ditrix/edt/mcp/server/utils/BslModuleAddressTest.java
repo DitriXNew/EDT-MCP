@@ -95,6 +95,16 @@ public class BslModuleAddressTest
      * declared elsewhere is the BSL scope spec's, which owns no module.
      */
     @Test
+    public void sourcePathOfNamesNoFileWithoutAKindOrAFolder()
+    {
+        assertEquals("Catalogs/Goods/ObjectModule.bsl", //$NON-NLS-1$
+            BslModuleAddress.sourcePathOf(List.of("Catalog", "Goods"), Kind.OBJECT_MODULE)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(BslModuleAddress.sourcePathOf(List.of("Catalog", "Goods"), null)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(BslModuleAddress.sourcePathOf(List.of("NoSuchType", "Goods"), Kind.OBJECT_MODULE)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(BslModuleAddress.sourcePathOf(List.of("Catalog"), Kind.OBJECT_MODULE)); //$NON-NLS-1$
+    }
+
+    @Test
     public void everyModuleReferenceInTheMetamodelIsAKind()
     {
         int seen = 0;

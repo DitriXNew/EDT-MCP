@@ -207,10 +207,11 @@ public final class BslModuleAddress
         return segments.size() >= 4 ? segments.get(segments.size() - 2) : null;
     }
 
-    /** @return the module file path relative to the {@code src} folder */
+    /** @return the module file path relative to the {@code src} folder, or {@code null} when the owner names no folder */
     public String sourcePath()
     {
-        return isConfiguration() ? CONFIGURATION_DIRECTORY + '/' + kind.fileName() : sourcePathOf(segments, kind);
+        return isConfiguration() ? CONFIGURATION_DIRECTORY + '/' + kind.fileName()
+            : inFolder(MetadataPathResolver.objectFolder(segments), kind);
     }
 
     /** @return the module file path relative to the project */
@@ -255,7 +256,12 @@ public final class BslModuleAddress
      */
     public static String sourcePathOf(List<String> ownerSegments, Kind kind)
     {
-        String folder = kind == null ? null : MetadataPathResolver.objectFolder(ownerSegments);
+        return kind == null ? null : inFolder(MetadataPathResolver.objectFolder(ownerSegments), kind);
+    }
+
+    /** @return the kind's file in {@code folder}, or {@code null} when there is no folder */
+    private static String inFolder(String folder, Kind kind)
+    {
         return folder == null ? null : folder + '/' + kind.fileName();
     }
 
