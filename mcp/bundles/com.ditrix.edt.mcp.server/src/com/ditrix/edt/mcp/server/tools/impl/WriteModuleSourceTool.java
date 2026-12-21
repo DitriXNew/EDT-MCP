@@ -2201,6 +2201,16 @@ public class WriteModuleSourceTool implements IMcpTool
                 return WritePlan.refused(syntaxError);
             }
         }
+        // Every mode (#1430): a module the method scan reads (a blank or missing one included) stays readable, so the
+        // next line edit is still judged. Only the deprecated whole-module overwrite opt-in may write anything.
+        if (!(MODE_REPLACE.equals(req.mode) && req.overwriteEnabled) && BslBlockEdits.unjudgeable(originalLines) == null)
+        {
+            String unreadable = BslBlockEdits.judgeabilityLost(newLines, req.isEdits() ? "edits" : "mode=" + req.mode); //$NON-NLS-1$ //$NON-NLS-2$
+            if (unreadable != null)
+            {
+                return WritePlan.refused(ToolResult.error(unreadable).toJson());
+            }
+        }
         // Method names (#987): the block-balance check cannot see a second procedure or function of one name,
         // and the platform then refuses to load the whole module. Judged on the text this write produces
         // against the text it replaces, in every mode - and again under the modify rule, with the rest of the plan.

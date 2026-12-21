@@ -496,6 +496,20 @@ public class WriteModuleSourceBlockEditsTest
         assertTrue(tree.text(file), tree.text(file).endsWith("// new\r\n")); //$NON-NLS-1$
     }
 
+    /** create of a missing or blank module with a method written on one line is refused: the module stays readable. */
+    @Test
+    public void createOfAMethodWrittenOnOneLineIsRefused() throws Exception
+    {
+        IFile file = tree.module("src/" + MODULE, "\r\n"); //$NON-NLS-1$
+        String message = error(write(Map.of("mode", "create", "source", "Procedure B() EndProcedure\n"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(message, message.contains("mode=create leaves a module the method scan cannot read")); //$NON-NLS-1$
+        assertTrue(message, message.contains("on a line of its own")); //$NON-NLS-1$
+        assertEquals("\r\n", tree.text(file)); //$NON-NLS-1$
+        tree.contents.get(file).set(null);
+        error(write(Map.of("mode", "create", "source", "Procedure B() EndProcedure\n"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals(null, tree.contents.get(file).get());
+    }
+
     /** With the whole-module overwrite off, replace of a module that holds code is refused; on, it writes. */
     @Test
     public void replaceOverCodeFollowsTheOverwriteSwitch() throws Exception

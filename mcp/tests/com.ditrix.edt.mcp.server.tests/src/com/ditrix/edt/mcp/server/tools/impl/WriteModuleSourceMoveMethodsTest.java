@@ -294,6 +294,18 @@ public class WriteModuleSourceMoveMethodsTest
         assertTrue(tree.text(target), tree.text(target).contains("\"a–b c\"")); //$NON-NLS-1$
     }
 
+    /** A method written on one line cannot be copied: the source refuses it, so the target stays readable. */
+    @Test
+    public void aCopyOfAMethodWrittenOnOneLineIsRefused() throws Exception
+    {
+        tree.module(SOURCE_FILE, "Procedure P() EndProcedure\n"); //$NON-NLS-1$
+        String before = "Procedure Existing()\nEndProcedure\n"; //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, before);
+        String error = refused(write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(error, error.contains("keep the terminator on a line of its own")); //$NON-NLS-1$
+        assertEquals(before, tree.text(target));
+    }
+
     /** replace creates a module that does not exist yet from the copied methods alone, in request order. */
     @Test
     public void aCopyWithReplaceCreatesANewModule() throws Exception
