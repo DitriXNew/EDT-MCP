@@ -1,7 +1,7 @@
 name: E2E Tests (reusable)
 
 # REUSABLE workflow (on: workflow_call) — invoked by the thin caller workflow
-# e2e-2026.2.yml (parameterized by EDT version so it stays ready for a future matrix),
+# e2e-2027.1.yml (parameterized by EDT version so it stays ready for a future matrix),
 # which gives the gate its OWN status badge. Black-box e2e gate on a STOCK
 # GitHub-hosted runner (pinned to ubuntu-24.04, not ubuntu-latest, which moves to Ubuntu 26):
 # no docker image, no self-hosted runner. The `build` job builds the plugin; the `e2e`

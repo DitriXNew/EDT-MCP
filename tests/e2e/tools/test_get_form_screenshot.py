@@ -24,18 +24,9 @@ WIRE SHAPE (why this file reads r.raw, not r.text/r.structured)
                   and r.error_text() returns the "error" string -> consumable by
                   assert_error / assert_error_quality.
 
-RENDER DEPENDENCY (the headline trap — a blank/empty result is NOT a bug)
-  The primary capture path (getFormImageData) only yields real pixels when EDT is
-  launched with the JVM flag  -DnativeFormBufferedLayoutRender=true . Without it
-  the offscreen handler is absent, extractFormImageData + the Control.print
-  fallback both return null, and the tool returns the CLEAN sentinel error
-  "Form image data is not available" (or "WYSIWYG viewer is not available" /
-  "...WYSIWYG page is not available"). Changing the launch flag requires an
-  EDT restart; the screenshot tool only reads the render mode. Therefore the happy
-  path asserts the REAL render-dependent contract: EITHER a genuine PNG blob OR
-  one of the documented render-unavailable sentinels — never a crash, never an
-  opaque/empty response, never a no-image-no-error. It does NOT assert a specific
-  image. This is by design, see SKILL "FORM-RENDER tools" guidance.
+RENDER DEPENDENCY
+  EDT 2027.1 must refuse without an image. EDT 2026.2 native buffered captures must return PNG,
+  except on a Linux/macOS host whose virtual display gives EDT nothing to buffer.
 
   Read-only w.r.t. model + disk (it only opens/activates an editor and reads
   pixels), so every test ends with assert_no_diff().
@@ -146,11 +137,40 @@ def test_screenshot_is_explicitly_enabled_and_advertises_the_session_warning():
         "Enable get_form_screenshot in Window > Preferences > MCP Server > Tools before "
         "running screenshot e2e; CI seeds this explicit opt-in before EDT boots")
     description = entry.get("description", "")
-    for clause in ("ATTENTION", "disabled by default", "-DnativeFormBufferedLayoutRender=true",
+    for clause in ("EDT 2027.1 exposes no form image", "EDT 2026.2", "ATTENTION", "disabled by default", "-DnativeFormBufferedLayoutRender=true",
                    "1cedt.ini", "grey rectangle", "EDT behaviour", "whole session", "restart",
                    "get_tool_guide('get_form_screenshot')"):
         assert clause in description, "screenshot description lost %r: %s" % (clause, description)
     assert_no_diff("listing the explicitly enabled screenshot tool is read-only")
+
+
+def _assert_no_image_source(result):
+    error = assert_error(result, "EDT without a form image source")
+    assert "EDT 2027.1 exposes no form image" in error and "get_form_layout_snapshot" in error, error
+    assert "nativeFormBufferedLayoutRender" not in error and "wait budget" not in error, error
+    assert not _blob(result), "the host control is not the form"
+
+
+def _virtual_display_refusal(result):
+    """EDT 2026.2 on Linux/macOS buffers without a flag, but a virtual display (CI's xvfb)
+    still yields no image. Only the advice given on those hosts is accepted, so a Windows
+    host that reports the buffer on must really capture."""
+    return os.name != "nt" and result.is_error and _NO_DISPLAY_IMAGE in result.error_text() \
+        and any(s in result.error_text() for s in _RENDER_UNAVAILABLE_SENTINELS)
+
+
+def _assert_capture(result):
+    buffered = buffered_form_render_at_startup()
+    if buffered is None:
+        _assert_no_image_source(result)
+    elif _virtual_display_refusal(result):
+        return
+    elif buffered == "on" and native_form_layout_render_mode() == "on":
+        _png(result, "native buffered form capture")
+    elif result.is_error:
+        assert any(s in result.error_text() for s in _RENDER_UNAVAILABLE_SENTINELS), result.error_text()
+    else:
+        _png(result, "form capture")
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
@@ -160,10 +180,7 @@ def test_screenshot_preserves_startup_modes_and_requested_properties():
     assert_ok(before, "render flags before capture")
     before_flags = before.structured["formRenderFlags"]
     r = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
-    if r.is_error:
-        assert any(sentinel in r.error_text() for sentinel in _RENDER_UNAVAILABLE_SENTINELS), r.error_text()
-    else:
-        _png(r, "capture without any render-mode mutation")
+    _assert_capture(r)
     after = call("get_server_status", {})
     assert_ok(after, "render flags after capture")
     assert after.structured["formRenderFlags"] == before_flags, (
@@ -184,6 +201,9 @@ _RENDER_UNAVAILABLE_SENTINELS = (
     "WYSIWYG viewer is not available",
     "WYSIWYG page is not available",
 )
+
+# Only the capture-failure advice of a non-Windows host says this.
+_NO_DISPLAY_IMAGE = "ensure EDT has a working display"
 
 
 def _blob(result):
@@ -208,52 +228,13 @@ def _blob(result):
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="get_form_screenshot", kind="read")
 def test_capture_commonform_real_image_or_clean_render_sentinel():
-    """Open + capture the real fixture CommonForm.Form. The outcome is
-    render-dependent (see module docstring: the JVM flag governs whether real
-    pixels are produced), so BOTH of these are a VALID, healthy contract:
-
-      (a) JVM flag present  -> a genuine PNG blob (base64 starting with the PNG
-          signature) on the success channel, is_error == False; OR
-      (b) JVM flag absent / cold render -> a CLEAN, documented render-unavailable
-          sentinel error on the error channel, is_error == True.
-
-    What is NOT acceptable (and what this test FAILS on, proving it is not a
-    rubber-stamp): a crash/stacktrace, an opaque error that neither carries a
-    documented sentinel nor is otherwise actionable, OR a success channel with no
-    real PNG blob (a 'succeeded but produced nothing' regression).
-
-    DOCUMENTED DEPENDENCY: -DnativeFormBufferedLayoutRender=true. A blank result
-    here is a deployment/JVM-flag condition, not a code bug.
-    """
+    """Only legacy configurations without a usable image prerequisite may return a render sentinel."""
     r = call("get_form_screenshot", {
         "projectName": PROJECT,
         "fqn": "CommonForm.Form",
     })
 
-    if r.is_error:
-        # Branch (b): a render-unavailable outcome MUST be one of the clean,
-        # documented sentinels. Any other error here (e.g. "Project not found",
-        # "is not a form FQN", "not found") would mean the tool
-        # mis-resolved a form that genuinely exists on disk -> a real bug.
-        err = r.error_text()
-        assert any(s in err for s in _RENDER_UNAVAILABLE_SENTINELS), (
-            "for an existing CommonForm.Form, an error MUST be a documented "
-            "render-unavailable sentinel %r, not a resolution failure; got: %r"
-            % (list(_RENDER_UNAVAILABLE_SENTINELS), err[:300])
-        )
-    else:
-        # Branch (a): success MUST carry a real PNG blob on the resource channel.
-        # A success with no blob = the IMAGE contract is broken.
-        blob = _blob(r)
-        assert blob, (
-            "success channel for get_form_screenshot must carry an image blob at "
-            "content[0].resource.blob; got none (raw: %r)" % (str(r.raw)[:300])
-        )
-        assert blob.startswith(_PNG_B64_PREFIX), (
-            "the image blob must be a real PNG (base64 must start with the PNG "
-            "signature %r); got prefix %r" % (_PNG_B64_PREFIX, blob[:16])
-        )
-
+    _assert_capture(r)
     assert_no_diff("a screenshot read must not touch the project on disk")
 
 
@@ -296,13 +277,14 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
     """showElement must really switch the page, and the editor must not stay on it.
 
     The prerequisites come from get_server_status, never from the tool's own failure:
-      * Java render (-DnativeFormLayoutRender=false): a KNOWN name is refused with the
+      * EDT 2027.1: a known name gets the image-source refusal in either mode.
+      * EDT 2026.2 Java render (-DnativeFormLayoutRender=false): a KNOWN name is refused with the
         restart advice - never a not-found, never the default page as success.
       * Native render with -DnativeFormBufferedLayoutRender reported OFF at startup: no
         form image exists on this install, so the test is skipped before any capture.
         A status that cannot be read fails the test instead.
       * Native render with the flag on, but the plain opening capture (no showElement)
-        reports a documented render-unavailable sentinel (CI's xvfb): skipped.
+        gets the virtual-display refusal (CI's xvfb): skipped.
       * Native render with the buffered image: every capture below MUST succeed. The form
         is opened, then everything runs on the ACTIVE editor (no fqn), so no capture
         reopens it and only the restore can bring it back:
@@ -317,6 +299,12 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
     from a plain default-page render. The restore is best effort by EDT's design (it
     re-selects the editor's last selection; other Pages groups return to their default
     pages); FormPageSwitchTest pins its render sequence, not native pixels."""
+    if buffered_form_render_at_startup() is None:
+        _assert_no_image_source(call("get_form_screenshot", {
+            "projectName": PROJECT, "fqn": "CommonForm.Form", "showElement": "ExtraPageLabel", "refresh": True,
+        }))
+        assert_no_diff("a refused screenshot must not change the form")
+        return
     mode = native_form_layout_render_mode()
     if mode == "off":
         r = call("get_form_screenshot", {
@@ -335,9 +323,8 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
                       "install produces no form image")
 
     opening = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
-    if opening.is_error and any(s in opening.error_text() for s in _RENDER_UNAVAILABLE_SENTINELS):
-        # A plain capture is the base contract, not showElement: a virtual display (CI xvfb)
-        # renders no image even with the flag on. Every capture after this one must succeed.
+    if _virtual_display_refusal(opening):
+        # The base capture, not showElement, is what is missing. Every capture after this one must succeed.
         raise E2ESkip("this install renders no form image even without showElement: %s"
                       % opening.error_text()[:160])
     _png(opening, "opening capture")
@@ -372,32 +359,10 @@ def test_no_fqn_captures_active_or_clean_no_active_sentinel():
     """
     r = call("get_form_screenshot", {})
 
-    if r.is_error:
-        err = r.error_text()
-        # The active-editor-absent sentinel names the situation AND the fix
-        # (specify fqn) -> genuinely actionable. A render sentinel is also
-        # acceptable if an editor was active but its image was unavailable.
-        actionable = (
-            "No active form editor page found" in err
-            or any(s in err for s in _RENDER_UNAVAILABLE_SENTINELS)
-        )
-        assert actionable, (
-            "no-fqn with no active form editor must return the actionable "
-            "'No active form editor page found. Specify fqn ...' sentinel "
-            "(or a render sentinel); got: %r" % (err[:300])
-        )
-        # Assert the actionable next step is present when it is the no-active case.
-        if "No active form editor page found" in err:
-            assert "Specify fqn" in err, (
-                "the no-active sentinel must point at the fqn fix; got: %r"
-                % (err[:300])
-            )
+    if r.is_error and "No active form editor page found" in r.error_text():
+        assert "Specify fqn" in r.error_text(), r.error_text()
     else:
-        blob = _blob(r)
-        assert blob and blob.startswith(_PNG_B64_PREFIX), (
-            "if an active form editor was captured, the success channel must "
-            "carry a real PNG blob; got: %r" % (str(r.raw)[:300])
-        )
+        _assert_capture(r)
 
     assert_no_diff("a screenshot read must not touch the project on disk")
 
@@ -556,10 +521,5 @@ def test_russian_tokens_address_the_same_form():
     """Type tokens are bilingual: the Russian common-form token reaches the same form, so the outcome
     is the image or a render sentinel - never a resolution failure."""
     r = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "ОбщаяФорма.Form"})
-    if r.is_error:
-        err = r.error_text()
-        assert any(s in err for s in _RENDER_UNAVAILABLE_SENTINELS), (
-            "a Russian token must resolve the existing form; got: %r" % (err[:300],))
-    else:
-        _png(r, "capture by the Russian common-form token")
+    _assert_capture(r)
     assert_no_diff("a screenshot read must not touch the project on disk")

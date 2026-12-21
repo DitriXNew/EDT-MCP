@@ -46,7 +46,6 @@ import com._1c.g5.v8.dt.ql.model.QuerySchemaTable;
 import com._1c.g5.v8.dt.ql.model.QuerySchemaNestedQuery;
 import com._1c.g5.v8.dt.ql.model.QuerySchemaTempTableDescription;
 import com._1c.g5.v8.dt.ql.model.UnresolvedDbView;
-import com._1c.g5.v8.dt.ql.typesystem.IDynamicDbViewFieldComputer;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 /** Native QL validation shared by the read tool and query-bearing writers. */
@@ -182,7 +181,7 @@ public class QueryValidationService
                 return Result.unavailable(dcsMode, "QL language support is unavailable. Install the EDT QL plugin.");
             IResourceSetProvider sets = provider.get(IResourceSetProvider.class);
             IResourceValidator validator = provider.get(IResourceValidator.class);
-            IDynamicDbViewFieldComputer computer = provider.get(IDynamicDbViewFieldComputer.class);
+            DbViewFieldComputer computer = DbViewFieldComputer.from(provider);
             if (sets == null || validator == null || computer == null)
                 return Result.unavailable(dcsMode, "Native QL services are unavailable. Reopen the project and retry.");
             ResourceSet set = sets.get(project);
@@ -195,6 +194,7 @@ public class QueryValidationService
             // Bind the own index separately from the parent-scope union, before parsing.
             ql.setDtProject(v8Project.getDtProject());
             ql.setParentScopeAware(true);
+            QueryFieldAccess.bind(ql, project);
             ql.addOptions(QlDcsResource.DCS_VALIDATION_MODE_OPTION, dcsMode);
             ql.setPreComputeAnnounceAlias(dcsMode);
             String scope = validationScope(ql, v8Project);
@@ -229,13 +229,13 @@ public class QueryValidationService
 
     /** Keep parser diagnostics and native validator issues separately observable. */
     static Result inspect(XtextResource resource, IResourceValidator validator,
-        IDynamicDbViewFieldComputer computer, boolean dcsMode)
+        DbViewFieldComputer computer, boolean dcsMode)
     {
         return inspect(resource, validator, computer, dcsMode, CancelIndicator.NullImpl);
     }
 
     static Result inspect(XtextResource resource, IResourceValidator validator,
-        IDynamicDbViewFieldComputer computer, boolean dcsMode, CancelIndicator indicator)
+        DbViewFieldComputer computer, boolean dcsMode, CancelIndicator indicator)
     {
         if (indicator.isCanceled()) return canceled(dcsMode);
         List<Problem> problems = new ArrayList<>();
@@ -284,7 +284,7 @@ public class QueryValidationService
             sources.stream().map(Source::detached).toList(), null);
     }
 
-    private static Source inspectSource(QuerySchemaTable source, IDynamicDbViewFieldComputer computer)
+    private static Source inspectSource(QuerySchemaTable source, DbViewFieldComputer computer)
     {
         AbstractQuerySchemaTable table = source.getTable();
         String name = table == null ? "<missing source>" : table.getFullTableName();

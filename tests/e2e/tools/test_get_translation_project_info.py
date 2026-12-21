@@ -92,7 +92,7 @@ def test_renders_structured_info_or_clear_unavailable_sentinel():
     get_translation_project_info wraps LanguageTool's IProjectInformationApi.
     - WITH LanguageTool installed: returns the structured MARKDOWN info document
       (FrontMatter tool/project tags + the two fixed section headings).
-    - WITHOUT LanguageTool (the standard E2E 2026.2 workflow): Activator.getProjectInformationApi() is null
+    - WITHOUT LanguageTool (the standard E2E workflow): Activator.getProjectInformationApi() is null
       and the tool returns a CLEAR, ACTIONABLE error: "LanguageTool ... is not
       available. Install LanguageTool in EDT." Both are correct behavior.
 

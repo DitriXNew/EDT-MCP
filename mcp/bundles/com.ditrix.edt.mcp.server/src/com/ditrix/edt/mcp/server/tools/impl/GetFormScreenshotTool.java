@@ -36,7 +36,9 @@ public class GetFormScreenshotTool implements IMcpTool, ActiveEditorFallback
     /** What this tool returns, named in the wrong-form errors. */
     private static final String PRODUCT = "screenshot"; //$NON-NLS-1$
 
-    /** Input param: form element whose page must be shown before the capture. */
+    static final String NO_FORM_IMAGE = "EDT 2027.1 exposes no form image for get_form_screenshot or showElement. "
+        + "Use get_metadata_details for the form tree or get_form_layout_snapshot in Java render mode for bounds.";
+
     private static final String KEY_SHOW_ELEMENT = "showElement"; //$NON-NLS-1$
 
     @Override
@@ -48,7 +50,8 @@ public class GetFormScreenshotTool implements IMcpTool, ActiveEditorFallback
     @Override
     public String getDescription()
     {
-        return "Visually inspect an EDT form. ATTENTION: disabled by default; on Windows it needs EDT started " //$NON-NLS-1$
+        return "Visually inspect an EDT form. ATTENTION: disabled by default. EDT 2027.1 exposes no form image. "
+            + "On EDT 2026.2 on Windows it needs EDT started " //$NON-NLS-1$
             + "with -DnativeFormBufferedLayoutRender=true in 1cedt.ini, which makes EDT's form designer show " //$NON-NLS-1$
             + "a grey rectangle instead of the form for the whole session (EDT behaviour); changing the " //$NON-NLS-1$
             + "flag needs an EDT restart. Parameters and examples: get_tool_guide('get_form_screenshot')."; //$NON-NLS-1$
@@ -110,8 +113,12 @@ public class GetFormScreenshotTool implements IMcpTool, ActiveEditorFallback
             return target.errorJson();
         }
 
+        boolean modern = NativeRenderModeProbe.hasRenderingPreferences();
+        if (modern && (showElement == null || showElement.isEmpty()))
+            return ToolResult.error(NO_FORM_IMAGE).toJson();
+
         AtomicReference<CaptureResult> resultRef = new AtomicReference<>();
-        if (!ReadToolExecution.dispatchRendering(() -> resultRef.set(captureScreenshot(target, showElement, refresh))))
+        if (!ReadToolExecution.dispatchRendering(() -> resultRef.set(captureScreenshot(target, showElement, refresh, modern))))
         {
             return ToolResult.error("Display is not available").toJson(); //$NON-NLS-1$
         }
@@ -128,7 +135,8 @@ public class GetFormScreenshotTool implements IMcpTool, ActiveEditorFallback
     /**
      * Main capture logic. Runs on the UI thread.
      */
-    private CaptureResult captureScreenshot(FormEditorAddress requested, String showElement, boolean refresh)
+    private CaptureResult captureScreenshot(FormEditorAddress requested, String showElement, boolean refresh,
+        boolean modern)
     {
         try
         {
@@ -152,12 +160,16 @@ public class GetFormScreenshotTool implements IMcpTool, ActiveEditorFallback
             EditorScreenshotHelper.ShowElementTarget showTarget = null;
             if (showElement != null && !showElement.isEmpty())
             {
-                showTarget = EditorScreenshotHelper.resolveShowElementForScreenshot(representation, showElement);
+                showTarget = modern ? EditorScreenshotHelper.resolveShowElement(representation, showElement)
+                    : EditorScreenshotHelper.resolveShowElementForScreenshot(representation, showElement);
                 if (showTarget.getError() != null)
                 {
                     return CaptureResult.error(ToolResult.error(showTarget.getError()).toJson());
                 }
             }
+
+            if (modern)
+                return CaptureResult.error(ToolResult.error(NO_FORM_IMAGE).toJson());
 
             if (refresh)
             {
@@ -361,6 +373,8 @@ public class GetFormScreenshotTool implements IMcpTool, ActiveEditorFallback
      */
     static String renderFailureAdvice(NativeRenderMode live, NativeRenderMode startup, boolean windows)
     {
+        if (live == NativeRenderMode.ABSENT || (live == NativeRenderMode.UNKNOWN && startup == NativeRenderMode.ABSENT))
+            return NO_FORM_IMAGE;
         if (!windows)
         {
             return "EDT could not produce the offscreen form image. Check the EDT log for errors around " //$NON-NLS-1$

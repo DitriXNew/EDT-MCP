@@ -3,6 +3,7 @@
 package com.ditrix.edt.mcp.server.tools.form;
 import static org.junit.Assert.*;
 import org.junit.Test;
+import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe.NativeRenderMode;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EcoreFactory;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
@@ -168,5 +169,64 @@ public class FormLayoutSnapshotServiceTest
         required.setAccessible(true);
         assertNull(required.invoke(service, new Object(), "getBounds"));
         assertEquals(1, ((java.util.Set<?>)failures.get(service)).size());
+    }
+
+    public static class RectangleModel
+    {
+        public int getLeft() { return 3; }
+        public int getTop() { return 5; }
+        public int getWidth() { return 7; }
+        public int getHeight() { return 11; }
+    }
+
+    public record Mapping(Object source, Object target)
+    {
+        public Object getModel(Object element) { return element == source ? target : null; }
+    }
+
+    public static class JavaView
+    {
+        final Object presentation = new Object();
+        final Mapping modelProjection;
+        final Mapping layoutProjection = new Mapping(presentation, new RectangleModel());
+        final Mapping viewProjection = new Mapping(presentation, null);
+
+        JavaView(Object element)
+        {
+            modelProjection = new Mapping(element, presentation);
+        }
+    }
+
+    public static class Editor
+    {
+        Object view;
+        public boolean isNativeWindow() { return !(view instanceof JavaView); }
+    }
+
+    @Test
+    public void projectionsFollowTheCurrentViewAndProduceNamedBounds() throws Exception
+    {
+        var editor = new Editor();
+        var service = new FormLayoutSnapshotService();
+        var element = EcoreFactory.eINSTANCE.createEClass();
+        element.setName("ExtraPageLabel");
+        editor.view = new JavaView(new Object());
+        var old = FormLayoutSnapshotService.projections(editor, true, NativeRenderMode.OFF);
+        var view = new JavaView(element);
+        editor.view = view;
+        assertEquals(NativeRenderMode.OFF, FormLayoutSnapshotService.renderMode(editor, true));
+        var current = FormLayoutSnapshotService.projections(editor, true, NativeRenderMode.OFF);
+        assertNotSame(old.model(), current.model());
+        assertSame(view.viewProjection, current.view());
+        assertEquals(current, FormLayoutSnapshotService.projections(view, false, NativeRenderMode.OFF));
+        var items = service.collectElements(element, null, current, false, java.util.List.of());
+        assertEquals(1, items.size());
+        assertEquals("ExtraPageLabel", items.get(0).get("name"));
+        assertEquals(java.util.Map.of("left", 3, "top", 5, "width", 7, "height", 11, "right", 10, "bottom", 16),
+            items.get(0).get("bounds"));
+        editor.view = new Object();
+        assertEquals(NativeRenderMode.ON, FormLayoutSnapshotService.renderMode(editor, true));
+        var nativeView = FormLayoutSnapshotService.projections(editor, true, NativeRenderMode.ON);
+        assertEquals(new FormLayoutSnapshotService.Projections(null, null, null), nativeView);
     }
 }

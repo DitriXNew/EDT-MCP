@@ -40,7 +40,9 @@ public class GetFormScreenshotRenderRefusalTest
         {
             for (NativeRenderMode startup : NativeRenderMode.values())
             {
-                assertEquals("Unix, live=" + live + ", startup=" + startup, expected, //$NON-NLS-1$ //$NON-NLS-2$
+                assertEquals("Unix, live=" + live + ", startup=" + startup,
+                    live == NativeRenderMode.ABSENT || (live == NativeRenderMode.UNKNOWN && startup == NativeRenderMode.ABSENT)
+                        ? GetFormScreenshotTool.NO_FORM_IMAGE : expected,
                     GetFormScreenshotTool.renderFailureAdvice(live, startup, false));
             }
         }

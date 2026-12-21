@@ -38,7 +38,7 @@ test below isolates exactly ONE bad field):
 
 ENVIRONMENT DEPENDENCY (documented, not a bug — mirrors get_translation_project_info):
   This action REQUIRES EDT with LanguageTool installed. Without it (the standard
-  E2E 2026.2 workflow) Activator.getSynchronizeProjectApi() returns null and the
+  E2E workflow) Activator.getSynchronizeProjectApi() returns null and the
   happy call returns the clear, actionable "not available" sentinel (guard #7).
   The happy-path test is therefore ENV-ROBUST: it supplies a fully valid call
   (real open project + a real target language) and accepts EITHER
@@ -95,7 +95,7 @@ def test_translate_succeeds_or_reports_languagetool_unavailable():
       - WITH LanguageTool installed: synchronizeProject runs and the tool returns
         the FrontMatter success document (tool/project/targetLanguages tags +
         status: success + the "completed" line).
-      - WITHOUT LanguageTool (the standard E2E 2026.2 workflow): getSynchronizeProjectApi() is null and the
+      - WITHOUT LanguageTool (the standard E2E workflow): getSynchronizeProjectApi() is null and the
         tool returns the CLEAR, ACTIONABLE "LanguageTool ... is not available.
         Install LanguageTool in EDT." sentinel.
       - WITH LanguageTool installed, refusing the fixture by its own check ("Project

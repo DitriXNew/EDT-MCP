@@ -1,5 +1,9 @@
 # get_form_screenshot — how to test
 
+EDT 2027.1 exposes no form image. Enable the tool and assert an immediate refusal with no PNG, no buffered flag advice and a pointer to Java layout bounds. A typo in `showElement` must still fail by name.
+
+## EDT 2026.2 only
+
 **Purpose.** Renders a managed form's WYSIWYG editor to a **PNG image** and returns it as an `IMAGE` response (base64 PNG). It can either capture the currently active form editor, or — when given `fqn` — open + activate the form editor automatically by metadata FQN, then capture it.
 
 **Preconditions.**

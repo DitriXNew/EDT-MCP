@@ -9,10 +9,10 @@
 
 > [!IMPORTANT]
 > **EDT version compatibility:**
-> Supports the latest 1C:EDT release, currently **2026.2.2** (Ruby); all CI runs on it.
+> Supports 1C:EDT **2027.1.0** and **2026.2.2** (Ruby); CI runs the e2e and conformance suites on both.
 > **Compatibility with earlier EDT versions is not guaranteed:** the plugin may work
 > there, but nothing checks it and such a problem does not block a release.
-> The plugin is COMPILED against the 2026.2 target platform but **to Java 17**
+> The plugin is COMPILED against the 2027.1 target platform but **to Java 17**
 > (`release 17` plus `Bundle-RequiredExecutionEnvironment: JavaSE-17`).
 
 ## Features

@@ -314,15 +314,15 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 - **Automated:** `tests/e2e/tools/test_validate_query.py` (EN valid / RU valid / broken‑field) asserts this against `TestConfiguration` — closes card a8.
 
 ### get_form_layout_snapshot
-- **Type:** read (opens form WYSIWYG) · **Runnable on IRP:** form‑level only (needs render config)
+- **Type:** read (opens form WYSIWYG) · **Runnable on IRP:** bounds in Java mode
 - **Cases:** `{projectName:"IRP", fqn:"Catalog.Agreements.Form.ItemForm", mode:"compact"}`; `mode:"full"`; active‑form (no fqn).
-- **Assert:** `success:true`, `formSize` populated. **Per‑element bounds (`elements`, `elementCount`) are only populated in non‑native render mode** — in the default native render they're empty with a "not fully rendered" warning. Not a bug (form‑render flag dependency).
+- **Assert:** Require positive Java bounds. In native mode require a structural warning, zero bounds and a nonempty full tree. On EDT 2027.1 `formSize` is unavailable.
 - **Validated 2026‑06‑01:** PARTIAL — formSize 978×731, elementCount 0 (native render; warning present). Needs render config for element bounds.
 
 ### get_form_screenshot
-- **Type:** read (opens form WYSIWYG) · **Runnable on IRP:** needs JVM flag
+- **Type:** read (opens form WYSIWYG) · **Runnable on IRP:** PNG on EDT 2026.2 only
 - **Cases:** `{projectName:"IRP", fqn:"Catalog.Agreements.Form.ItemForm", refresh:true}` → PNG.
-- **Assert:** PNG with real content **only if EDT launched with `-DnativeFormBufferedLayoutRender=true`** in `1cedt.ini -vmargs`; otherwise a blank/gray rectangle. Not a code bug (offscreen buffer not constructed). The test EDT (`D:\Soft` copy) had the flag added; re‑test after restart.
+- **Assert:** EDT 2027.1 refuses without an image and suggests Java layout bounds. EDT 2026.2 with native buffered rendering must return a real PNG (Windows requires `-DnativeFormBufferedLayoutRender=true`).
 - **Validated 2026‑06‑01:** blank PNG (flag was absent). Flag added to test EDT; re‑validate after next restart.
 
 ---
@@ -515,7 +515,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 |---|---------|------|--------|
 | 1 | `get_method_call_hierarchy direction:"callers"` returned 0 for clearly‑called methods | **bug → FIXED** | card `b1` closed; text‑prefilter + AST confirm (callers 37 / 8 validated live) |
 | 2 | `validate_query` issues list sometimes duplicated (same error with/without `offset`) | polish | note here; card if confirmed systematic |
-| 3 | Form tools blank without `-DnativeFormBufferedLayoutRender=true`; per‑element bounds need non‑native render | env/config | flag added to test EDT; re‑validate after restart |
+| 3 | Per-element bounds require Java rendering. Only EDT 2026.2 supports form screenshots | env/config | check `get_server_status` |
 | 4 | `update_database` blocked by safety classifier even on error path | expected | document as approval‑gated |
 | 5 | `rename`/`delete` preview on real objects classifier‑gated | expected | document as approval‑gated |
 | 6 | `create_metadata` + `terminate_launch` absent from session tool registry (stale cached tools/list; server was down at start) | harness | re‑validate with a fresh MCP connection |

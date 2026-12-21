@@ -85,6 +85,59 @@ public class FormLayoutSnapshotService
         "GroupTitle", "TopCommandBar", "SearchControl", "BottomCommandBar", "CreateButton", "FABCommandBar", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         "CollapsibleGroupCollapseButton", "EditInCommandBar", "Last"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
+    record Projections(Object model, Object layout, Object view)
+    {
+        boolean complete()
+        {
+            return model != null && layout != null && view != null;
+        }
+    }
+
+    static NativeRenderMode renderMode(Object representation, boolean modern)
+    {
+        if (!modern)
+            return NativeRenderModeProbe.getNativeRenderMode();
+        try
+        {
+            Method method = representation.getClass().getMethod("isNativeWindow");
+            method.setAccessible(true); // NOSONAR EDT internals
+            return (boolean)method.invoke(representation) ? NativeRenderMode.ON : NativeRenderMode.OFF;
+        }
+        catch (Exception | LinkageError failure)
+        {
+            EditorScreenshotHelper.warnMissingRenderMember("isNativeWindow");
+            return NativeRenderMode.UNKNOWN;
+        }
+    }
+
+    static Projections projections(Object representation, boolean modern, NativeRenderMode mode) throws Exception
+    {
+        if (modern && mode != NativeRenderMode.OFF)
+            return new Projections(null, null, null);
+        Object owner = modern ? ReflectionUtils.getFieldValue(representation, "view") : representation;
+        if (owner == null)
+        {
+            EditorScreenshotHelper.warnMissingRenderMember("view");
+            return new Projections(null, null, null);
+        }
+        Projections result = new Projections(ReflectionUtils.getFieldValue(owner, MODEL_PROJECTION_FIELD),
+            ReflectionUtils.getFieldValue(owner, LAYOUT_PROJECTION_FIELD),
+            ReflectionUtils.getFieldValue(owner, VIEW_PROJECTION_FIELD));
+        if (modern && !result.complete())
+            EditorScreenshotHelper.warnMissingRenderMember("Java view projections");
+        return result;
+    }
+
+    static String modernDiagnosis(NativeRenderMode mode)
+    {
+        if (mode == NativeRenderMode.UNKNOWN)
+            return "EDT's effective native render mode could not be read. Check the form preview in EDT "
+                + "or use get_metadata_details with the form FQN for the element tree.";
+        return "EDT 2027.1 returns no per-element bounds in native render mode. Retrying or setting refresh "
+            + "will not help. Disable native rendering in EDT form preferences or restart with "
+            + "-DnativeFormLayoutRender=false if overridden. Use get_metadata_details with the form FQN for the tree.";
+    }
+
     /** Refreshes the viewer and renders the form now; a form that could not be re-rendered gets a warning. */
     private static void refreshAndRender(Object wysiwygViewer, Object representation, List<String> warnings)
     {
@@ -134,11 +187,12 @@ public class FormLayoutSnapshotService
             Object wysiwygViewer = editor.getViewer();
             Object representation = editor.getRepresentation();
 
+            boolean modern = NativeRenderModeProbe.hasRenderingPreferences();
             // Before the refresh: an unknown name or a mode where the element can have no bounds fails fast.
             if (showRequested)
             {
                 String showError = checkShowElement(representation, showElement,
-                    NativeRenderModeProbe.getNativeRenderMode());
+                    renderMode(representation, modern), modern);
                 if (showError != null)
                 {
                     return errorYaml(showError);
@@ -157,12 +211,14 @@ public class FormLayoutSnapshotService
             }
 
             Object hippoSession = ReflectionUtils.getFieldValue(representation, HIPPO_SESSION_FIELD);
-            Object modelProjection = ReflectionUtils.getFieldValue(representation, MODEL_PROJECTION_FIELD);
-            Object layoutProjection = ReflectionUtils.getFieldValue(representation, LAYOUT_PROJECTION_FIELD);
-            Object viewProjection = ReflectionUtils.getFieldValue(representation, VIEW_PROJECTION_FIELD);
+            NativeRenderMode modeNow = renderMode(representation, modern);
+            Projections projections = projections(representation, modern, modeNow);
+
+            if (modern && modeNow == NativeRenderMode.OFF && !projections.complete())
+                return errorYaml("EDT Java layout projections are unavailable. Reopen the form and retry.");
 
             List<Map<String, Object>> elements = collectElements((EObject)hippoLayForm, hippoSession,
-                modelProjection, layoutProjection, viewProjection, fullMode, warnings);
+                projections, fullMode, warnings);
 
             Map<String, Object> shownElement = null;
             if (showRequested)
@@ -170,7 +226,8 @@ public class FormLayoutSnapshotService
                 shownElement = findElementWithBounds(elements, showElement);
                 if (shownElement == null)
                 {
-                    return errorYaml(noBoundsForShownElement(showElement, NativeRenderModeProbe.getNativeRenderMode()));
+                    return errorYaml(modern && modeNow != NativeRenderMode.OFF
+                        ? modernDiagnosis(modeNow) : noBoundsForShownElement(showElement, modeNow));
                 }
             }
 
@@ -178,11 +235,11 @@ public class FormLayoutSnapshotService
             int elementsWithBounds = countElementsWithBounds(elements);
             if (elementsWithBounds == 0)
             {
-                warnings.add(buildNoBoundsWarning(elementsWithBounds,
-                    NativeRenderModeProbe.getNativeRenderMode()));
+                warnings.add(modern && modeNow != NativeRenderMode.OFF
+                    ? modernDiagnosis(modeNow) : buildNoBoundsWarning(elementsWithBounds, modeNow));
             }
 
-            Map<String, Object> formSize = getFormSize(wysiwygViewer, representation, refresh);
+            Map<String, Object> formSize = modern ? null : getFormSize(wysiwygViewer, representation, refresh);
 
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("success", true); //$NON-NLS-1$
@@ -260,6 +317,12 @@ public class FormLayoutSnapshotService
      */
     public static String checkShowElement(Object representation, String showElement, NativeRenderMode renderMode)
     {
+        return checkShowElement(representation, showElement, renderMode, false);
+    }
+
+    public static String checkShowElement(Object representation, String showElement, NativeRenderMode renderMode,
+        boolean modern)
+    {
         String error = EditorScreenshotHelper.resolveShowElement(representation, showElement).getError();
         if (error != null)
         {
@@ -267,6 +330,8 @@ public class FormLayoutSnapshotService
         }
         if (renderMode == NativeRenderMode.ON)
         {
+            if (modern)
+                return "showElement cannot change get_form_layout_snapshot. " + modernDiagnosis(renderMode);
             return "showElement cannot change get_form_layout_snapshot in native render mode: EDT returns no " //$NON-NLS-1$
                 + "per-element bounds there, on any page. To see the page holding '" + showElement //$NON-NLS-1$
                 + "', call get_form_screenshot with showElement; for its elements' bounds, relaunch EDT with " //$NON-NLS-1$
@@ -366,10 +431,10 @@ public class FormLayoutSnapshotService
         return null;
     }
 
-    private List<Map<String, Object>> collectElements(EObject hippoLayForm, Object hippoSession,
-        Object modelProjection, Object layoutProjection, Object viewProjection, boolean fullMode, List<String> warnings)
+    List<Map<String, Object>> collectElements(EObject hippoLayForm, Object hippoSession,
+        Projections projections, boolean fullMode, List<String> warnings)
     {
-        return collectElementTree(hippoLayForm, hippoSession, modelProjection, layoutProjection, viewProjection,
+        return collectElementTree(hippoLayForm, hippoSession, projections.model(), projections.layout(), projections.view(),
             fullMode, warnings);
     }
 

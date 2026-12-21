@@ -1,6 +1,6 @@
 # get_form_screenshot
 
-Visually inspect an EDT form. ATTENTION: disabled by default; on Windows it needs EDT started with -DnativeFormBufferedLayoutRender=true in 1cedt.ini, which makes EDT's form designer show a grey rectangle instead of the form for the whole session (EDT behaviour); changing the flag needs an EDT restart. Parameters and examples: get_tool_guide('get_form_screenshot').
+Visually inspect an EDT form. ATTENTION: disabled by default. EDT 2027.1 exposes no form image. On EDT 2026.2 on Windows it needs EDT started with -DnativeFormBufferedLayoutRender=true in 1cedt.ini, which makes EDT's form designer show a grey rectangle instead of the form for the whole session (EDT behaviour); changing the flag needs an EDT restart. Parameters and examples: get_tool_guide('get_form_screenshot').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -11,7 +11,9 @@ Visually inspect an EDT form. ATTENTION: disabled by default; on Windows it need
 | refresh | — | boolean | Force a real WYSIWYG re-render before capture; fails with an explicit error instead of returning a stale image when the re-render cannot be completed (default: false) |
 
 ## Guide
-Captures a **PNG screenshot** of a form's WYSIWYG editor as rendered by EDT. The response type is IMAGE - the tool returns the PNG, not text.
+**EDT 2027.1** exposes no form image in either view. Known names and regular captures fail immediately. Unknown names still get a name error. Use `get_form_layout_snapshot` in Java mode for bounds.
+
+**EDT 2026.2 only**. Captures a **PNG screenshot** of a form's WYSIWYG editor as rendered by EDT. The response type is IMAGE - the tool returns the PNG, not text.
 
 ## When to use
 - See what a form looks like rendered, verify a layout/visibility change visually, or attach a before/after image.

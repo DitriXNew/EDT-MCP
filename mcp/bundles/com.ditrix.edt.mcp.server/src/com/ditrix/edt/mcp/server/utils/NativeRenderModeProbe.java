@@ -3,8 +3,13 @@
  */
 package com.ditrix.edt.mcp.server.utils;
 
-import java.lang.reflect.Method;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 
 import com.ditrix.edt.mcp.server.host.Log;
 
@@ -13,170 +18,163 @@ import com.ditrix.edt.mcp.server.host.Log;
  */
 public final class NativeRenderModeProbe
 {
-    private static final String NATIVE_RENDER_SERVICE_CLASS =
-        "com._1c.g5.v8.dt.form.layout.service.NativeRenderService"; //$NON-NLS-1$
-    private static final String IS_NATIVE_RENDER_METHOD = "isNativeRender"; //$NON-NLS-1$
-    private static final String IS_BUFFERED_RENDER_METHOD = "isBufferedRender"; //$NON-NLS-1$
-    private static final AtomicBoolean PROBE_FAILURE_LOGGED = new AtomicBoolean();
-    private static final AtomicBoolean STARTUP_MODES_CAPTURE_ATTEMPTED = new AtomicBoolean();
+    private static final String SERVICE = "com._1c.g5.v8.dt.form.layout.service.";
+    public static final String NATIVE = "nativeFormLayoutRender";
+    public static final String BUFFERED = "nativeFormBufferedLayoutRender";
+    public static final String CALCULATION = "nativeFormLayoutCalculation";
+    public static final String STANDALONE = "nativeFormStandaloneWindow";
+    private static final Set<String> WARNED = ConcurrentHashMap.newKeySet();
+    private static final AtomicBoolean CAPTURED = new AtomicBoolean();
+    private static volatile Modes startup = new Modes(NativeRenderMode.UNKNOWN, NativeRenderMode.UNKNOWN,
+        NativeRenderMode.UNKNOWN, NativeRenderMode.UNKNOWN);
 
-    private static volatile NativeRenderMode startupNativeRenderMode = NativeRenderMode.UNKNOWN;
-    private static volatile NativeRenderMode startupBufferedRenderMode = NativeRenderMode.UNKNOWN;
-    private static volatile boolean startupModesCaptured;
-
-    /** Tri-state result of probing EDT's native form render mode. */
+    /** ABSENT is a release without the capability. UNKNOWN means the value could not be read. */
     public enum NativeRenderMode
     {
-        ON,
-        OFF,
-        UNKNOWN
+        ON, OFF, UNKNOWN, ABSENT
     }
 
     private NativeRenderModeProbe()
     {
-        // Utility class
     }
 
-    /**
-     * Captures EDT's native and buffered form render modes once at MCP activation.
-     * The bundle is lazily activated, so this is not literally JVM start. Both modes are
-     * private static finals initialized from launch properties at class initialization;
-     * changing the launch configuration requires an EDT restart. This probe only reads them.
-     * Reflection failures are logged once and leave both snapshots as
-     * {@link NativeRenderMode#UNKNOWN}; they never escape into plugin startup.
-     */
+    private static Class<?> service(String name)
+    {
+        try
+        {
+            return Class.forName(SERVICE + name, false, NativeRenderModeProbe.class.getClassLoader());
+        }
+        catch (Exception | LinkageError failure)
+        {
+            warnOnce(name, failure);
+            return null;
+        }
+    }
+
+    private static void warnOnce(String member, Throwable failure)
+    {
+        if (WARNED.add(member))
+            Log.warning("Could not read EDT form rendering setting via " + member + ": "
+                + failure.getClass().getSimpleName());
+    }
+
+    private static NativeRenderMode read(Class<?> type, String method)
+    {
+        if (type == null)
+            return NativeRenderMode.UNKNOWN;
+        try
+        {
+            return (boolean)type.getMethod(method).invoke(null) ? NativeRenderMode.ON : NativeRenderMode.OFF;
+        }
+        catch (Exception | LinkageError failure)
+        {
+            warnOnce(method, failure);
+            return NativeRenderMode.UNKNOWN;
+        }
+    }
+
+    private static boolean hasRenderingPreferences(Class<?> type)
+    {
+        if (type == null)
+            return false;
+        try
+        {
+            return ReflectionUtils.findMethod(type, "renderingPreferencesSnapshot") != null
+                || ReflectionUtils.findMethod(type, "isStandaloneWindowPreferred") != null
+                || ReflectionUtils.findMethod(type, "isRenderingPreferenceOverridden", String.class) != null;
+        }
+        catch (RuntimeException | LinkageError failure)
+        {
+            warnOnce("renderingPreferencesSnapshot", failure);
+            return false;
+        }
+    }
+
+    public static boolean hasRenderingPreferences()
+    {
+        return hasRenderingPreferences(service("NativeRenderService"));
+    }
+
+    static Modes probe(Class<?> render, Class<?> transform)
+    {
+        NativeRenderMode nativeMode = read(render, "isNativeRender");
+        if (hasRenderingPreferences(render))
+            return new Modes(nativeMode, NativeRenderMode.ABSENT, read(transform, "isNativeTransformator"),
+                read(render, "isStandaloneWindowPreferred"));
+        return new Modes(nativeMode, read(render, "isBufferedRender"), NativeRenderMode.ABSENT,
+            NativeRenderMode.ABSENT);
+    }
+
+    private static Modes modes()
+    {
+        Class<?> render = service("NativeRenderService");
+        return probe(render, hasRenderingPreferences(render) ? service("TransformatorServiceProvider") : null);
+    }
+
+    /** Freeze activation values once. EDT 2027.1 can change preferences afterwards. */
     public static void captureStartupModes()
     {
-        if (!STARTUP_MODES_CAPTURE_ATTEMPTED.compareAndSet(false, true))
-        {
-            return;
-        }
-
-        try
-        {
-            NativeRenderServiceAccessor accessor = createAccessor();
-            NativeRenderMode nativeMode = toMode(accessor.isNativeRender());
-            NativeRenderMode bufferedMode = toMode(accessor.isBufferedRender());
-            startupNativeRenderMode = nativeMode;
-            startupBufferedRenderMode = bufferedMode;
-            startupModesCaptured = true;
-        }
-        catch (Exception | LinkageError e)
-        {
-            logProbeFailure(
-                "Could not capture EDT form render modes at startup via NativeRenderService", e); //$NON-NLS-1$
-        }
+        if (CAPTURED.compareAndSet(false, true))
+            startup = modes();
     }
 
-    /**
-     * Returns the native form render mode captured at plugin startup.
-     *
-     * @return the startup mode, or {@code UNKNOWN} when capture was not attempted or failed
-     */
     public static NativeRenderMode getStartupNativeRenderMode()
     {
-        return startupModesCaptured ? startupNativeRenderMode : NativeRenderMode.UNKNOWN;
+        return startup.nativeMode();
     }
 
-    /**
-     * Returns the buffered form render mode captured at plugin startup.
-     *
-     * @return the startup mode, or {@code UNKNOWN} when capture was not attempted or failed
-     */
     public static NativeRenderMode getStartupBufferedRenderMode()
     {
-        return startupModesCaptured ? startupBufferedRenderMode : NativeRenderMode.UNKNOWN;
+        return startup.buffered();
     }
 
-    /**
-     * Returns EDT's effective native form render mode. Reflection failures are logged once and
-     * reported as {@link NativeRenderMode#UNKNOWN}; they never escape into a caller.
-     *
-     * @return the effective native render mode, or {@code UNKNOWN} when EDT's internal API changed
-     */
     public static NativeRenderMode getNativeRenderMode()
     {
-        try
-        {
-            return toMode(createAccessor().isNativeRender());
-        }
-        catch (Exception | LinkageError e)
-        {
-            logProbeFailure("Could not determine EDT native form render mode via NativeRenderService", e); //$NON-NLS-1$
-            return NativeRenderMode.UNKNOWN;
-        }
+        return read(service("NativeRenderService"), "isNativeRender");
     }
 
-    /**
-     * Returns EDT's effective buffered form render mode. Reflection failures are logged once and
-     * reported as {@link NativeRenderMode#UNKNOWN}; they never escape into a caller.
-     *
-     * @return the effective buffered render mode, or {@code UNKNOWN} when EDT's internal API changed
-     */
     public static NativeRenderMode getBufferedRenderMode()
     {
-        try
-        {
-            return toMode(createAccessor().isBufferedRender());
-        }
-        catch (Exception | LinkageError e)
-        {
-            logProbeFailure("Could not determine EDT buffered form render mode via NativeRenderService", e); //$NON-NLS-1$
-            return NativeRenderMode.UNKNOWN;
-        }
+        Class<?> type = service("NativeRenderService");
+        return hasRenderingPreferences(type) ? NativeRenderMode.ABSENT : read(type, "isBufferedRender");
     }
 
-    private static NativeRenderServiceAccessor createAccessor() throws ReflectiveOperationException
+    public static Map<String, Object> status()
     {
-        Class<?> serviceClass = Class.forName(NATIVE_RENDER_SERVICE_CLASS);
-        Method isNativeRenderMethod = serviceClass.getMethod(IS_NATIVE_RENDER_METHOD);
-        Method isBufferedRenderMethod = serviceClass.getMethod(IS_BUFFERED_RENDER_METHOD);
-        return new NativeRenderServiceAccessor(isNativeRenderMethod, isBufferedRenderMethod);
+        Modes initial = startup;
+        Modes current = hasRenderingPreferences() ? modes() : initial;
+        return current.status(initial, System::getProperty);
     }
 
-    private static NativeRenderMode toMode(boolean enabled)
+    record Modes(NativeRenderMode nativeMode, NativeRenderMode buffered, NativeRenderMode calculation,
+        NativeRenderMode standalone)
     {
-        return enabled ? NativeRenderMode.ON : NativeRenderMode.OFF;
-    }
-
-    private static void logProbeFailure(String message, Throwable failure)
-    {
-        if (PROBE_FAILURE_LOGGED.compareAndSet(false, true))
+        Map<String, Object> status(Modes initial, Function<String, String> property)
         {
-            Log.warning(message + ": " + failure.getClass().getSimpleName() //$NON-NLS-1$
-                + ": " + failure.getMessage()); //$NON-NLS-1$
-        }
-    }
-
-    private static final class NativeRenderServiceAccessor
-    {
-        private final Method isNativeRenderMethod;
-        private final Method isBufferedRenderMethod;
-
-        NativeRenderServiceAccessor(Method isNativeRenderMethod, Method isBufferedRenderMethod)
-        {
-            this.isNativeRenderMethod = isNativeRenderMethod;
-            this.isBufferedRenderMethod = isBufferedRenderMethod;
-        }
-
-        boolean isNativeRender() throws ReflectiveOperationException
-        {
-            return invokeBoolean(isNativeRenderMethod);
-        }
-
-        boolean isBufferedRender() throws ReflectiveOperationException
-        {
-            return invokeBoolean(isBufferedRenderMethod);
-        }
-
-        private static boolean invokeBoolean(Method method) throws ReflectiveOperationException
-        {
-            Object value = method.invoke(null);
-            if (!(value instanceof Boolean))
+            Map<String, Object> flags = new LinkedHashMap<>();
+            flags.put(NATIVE, state(initial.nativeMode, nativeMode, property.apply(NATIVE)));
+            if (buffered == NativeRenderMode.ABSENT)
             {
-                throw new IllegalStateException(method.getName() + " did not return a boolean"); //$NON-NLS-1$
+                flags.put(CALCULATION, state(initial.calculation, calculation, property.apply(CALCULATION)));
+                flags.put(STANDALONE, state(initial.standalone, standalone, property.apply(STANDALONE)));
             }
-            return (Boolean)value;
+            else
+                flags.put(BUFFERED, state(initial.buffered, buffered, property.apply(BUFFERED)));
+            return flags;
+        }
+
+        private Map<String, Object> state(NativeRenderMode initial, NativeRenderMode current, String requested)
+        {
+            Map<String, Object> state = new LinkedHashMap<>();
+            state.put("atStartup", initial.name().toLowerCase(Locale.ROOT));
+            if (requested != null)
+                state.put("requested", requested);
+            if (buffered == NativeRenderMode.ABSENT)
+            {
+                state.put("current", current.name().toLowerCase(Locale.ROOT));
+                state.put("overridden", requested != null);
+            }
+            return state;
         }
     }
 }

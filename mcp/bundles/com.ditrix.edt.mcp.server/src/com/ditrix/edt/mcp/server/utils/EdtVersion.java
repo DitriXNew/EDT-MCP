@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.regex.Pattern;
+
 import org.eclipse.core.runtime.Platform;
 import org.osgi.framework.Bundle;
 
@@ -9,157 +11,43 @@ import com.ditrix.edt.mcp.server.host.Log;
 /** Installed EDT version shared by tools and transports. */
 public final class EdtVersion
 {
+    private static final String EDT_CORE_BUNDLE = "com._1c.g5.v8.dt.core"; //$NON-NLS-1$
+    private static final String UNKNOWN = "Unknown"; //$NON-NLS-1$
+    private static final Pattern RELEASE = Pattern.compile("20\\d\\d\\.\\d"); //$NON-NLS-1$
+
     private EdtVersion() {}
 
     /**
-     * Returns the EDT version.
-     * 
+     * Returns the EDT release (e.g. "2025.2.0.454"), or the version of the EDT core bundle when the
+     * installation does not name its release: an EDT assembled from the update site carries the
+     * Eclipse build id instead.
+     *
      * @return EDT version or "Unknown" if cannot be determined
      */
     public static String getEdtVersion()
     {
         try
         {
-            // Method 1: via eclipse.buildId system property (e.g., "2025.2.0.454")
-            String buildId = System.getProperty("eclipse.buildId"); //$NON-NLS-1$
-            if (buildId != null && !buildId.isEmpty())
-            {
-                return buildId;
-            }
-
-            // Method 2: via Eclipse product
-            String productVersion = versionFromProduct();
-            if (productVersion != null)
-            {
-                return productVersion;
-            }
-
-            // Methods 3 & 4: search the installed bundles for an EDT bundle
-            String bundleVersion = versionFromBundles();
-            if (bundleVersion != null)
-            {
-                return bundleVersion;
-            }
-
-            // Method 5: via system property
-            String product = System.getProperty("eclipse.product"); //$NON-NLS-1$
-            if (product != null)
-            {
-                return product;
-            }
+            Bundle core = Platform.getBundle(EDT_CORE_BUNDLE);
+            return select(System.getProperty("eclipse.buildId"), System.getProperty("product.version"), //$NON-NLS-1$ //$NON-NLS-2$
+                core == null ? null : core.getVersion().toString());
         }
         catch (Exception e)
         {
             Log.error("Failed to get EDT version", e); //$NON-NLS-1$
         }
-
-        return "Unknown"; //$NON-NLS-1$
+        return UNKNOWN;
     }
 
-    /**
-     * Resolves the version string from the running Eclipse product's defining bundle.
-     *
-     * @return the (possibly marketing-formatted) version, or {@code null} when no product
-     *     or defining bundle is available
-     */
-    private static String versionFromProduct()
+    static String select(String buildId, String productVersion, String coreVersion)
     {
-        if (Platform.getProduct() != null)
-        {
-            Bundle productBundle = Platform.getProduct().getDefiningBundle();
-            if (productBundle != null)
-            {
-                return formatVersion(productBundle.getVersion().toString());
-            }
-        }
-        return null;
+        if (isRelease(buildId)) { return buildId; }
+        if (isRelease(productVersion)) { return productVersion; }
+        return coreVersion == null ? UNKNOWN : coreVersion;
     }
 
-    /**
-     * Searches the installed bundles for an EDT bundle: first the EDT RCP bundle
-     * ({@code com._1c.g5.v8.dt.rcp}), then any bundle whose symbolic name starts with
-     * {@code com._1c.g5.v8.dt}.
-     *
-     * @return the (possibly marketing-formatted) version of the first matching bundle,
-     *     or {@code null} when none is found
-     */
-    private static String versionFromBundles()
+    private static boolean isRelease(String value)
     {
-        Bundle coreBundle = Platform.getBundle("org.eclipse.core.runtime"); //$NON-NLS-1$
-        if (coreBundle == null || coreBundle.getBundleContext() == null)
-        {
-            return null;
-        }
-        Bundle[] bundles = coreBundle.getBundleContext().getBundles();
-
-        // Method 3: search for EDT RCP bundle
-        for (Bundle bundle : bundles)
-        {
-            String symbolicName = bundle.getSymbolicName();
-            if (symbolicName != null && symbolicName.equals("com._1c.g5.v8.dt.rcp")) //$NON-NLS-1$
-            {
-                return formatVersion(bundle.getVersion().toString());
-            }
-        }
-
-        // Method 4: search for any EDT bundle
-        for (Bundle bundle : bundles)
-        {
-            String symbolicName = bundle.getSymbolicName();
-            if (symbolicName != null && symbolicName.startsWith("com._1c.g5.v8.dt")) //$NON-NLS-1$
-            {
-                return formatVersion(bundle.getVersion().toString());
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Formats an OSGi version: when a marketing version can be derived, returns
-     * {@code "<marketing> (<version>)"}; otherwise returns the raw version unchanged.
-     *
-     * @param version the raw OSGi version string
-     * @return the formatted version string
-     */
-    private static String formatVersion(String version)
-    {
-        String marketingVersion = convertToMarketingVersion(version);
-        if (marketingVersion != null)
-        {
-            return marketingVersion + " (" + version + ")"; //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return version;
-    }
-    
-    /**
-     * Converts OSGi bundle version to marketing version.
-     * 
-     * @param version OSGi version string
-     * @return marketing version or null if cannot convert
-     */
-    private static String convertToMarketingVersion(String version)
-    {
-        try
-        {
-            // Parse qualifier: v202512221402 -> YYYYMMDDHHMI
-            int qualifierIdx = version.indexOf(".v"); //$NON-NLS-1$
-            if (qualifierIdx > 0 && version.length() > qualifierIdx + 6)
-            {
-                String qualifier = version.substring(qualifierIdx + 2);
-                if (qualifier.length() >= 6)
-                {
-                    String year = qualifier.substring(0, 4);
-                    String month = qualifier.substring(4, 6);
-                    int monthNum = Integer.parseInt(month);
-                    int release = monthNum <= 6 ? 1 : 2;
-                    return year + "." + release + ".0"; //$NON-NLS-1$ //$NON-NLS-2$
-                }
-            }
-        }
-        catch (Exception e)
-        {
-            // Ignore parsing errors
-        }
-        return null;
+        return value != null && RELEASE.matcher(value).lookingAt();
     }
 }

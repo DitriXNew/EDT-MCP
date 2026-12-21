@@ -9,7 +9,6 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -40,7 +39,6 @@ import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.CheckDescriptionLoader;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
-import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe.NativeRenderMode;
 
 /**
  * Self-diagnosis tool: returns the running MCP server's introspection snapshot
@@ -49,8 +47,7 @@ import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe.NativeRenderMode;
  * <p>
  * Reports: listening port, MCP protocol version, plugin and EDT version, the
  * enabled/total tool counts, the {@code plainTextMode} and {@code checksFolder}
- * preference flags, the startup modes and requested properties of the two form-render modes
- * ({@code -DnativeFormBufferedLayoutRender} / {@code -DnativeFormLayoutRender}),
+ * preference flags, the release-specific form render settings,
  * whether authentication is enabled, and what the server is busy with: the tool calls executing
  * now ({@link InFlightToolCalls}, this call itself left out) and the running background jobs.
  * <p>
@@ -110,12 +107,6 @@ public class GetServerStatusTool implements IMcpTool
     /** Output key: the background jobs whose status is running, oldest first. */
     static final String KEY_RUNNING_JOBS = "runningJobs"; //$NON-NLS-1$
 
-    /** Form-render JVM flag: enables the offscreen buffered layout render. */
-    private static final String FLAG_BUFFERED_LAYOUT_RENDER = "nativeFormBufferedLayoutRender"; //$NON-NLS-1$
-
-    /** Form-render JVM flag: selects the native (C++) layout render path. */
-    private static final String FLAG_NATIVE_LAYOUT_RENDER = "nativeFormLayoutRender"; //$NON-NLS-1$
-
     /** Output key: whether the MCP server is currently running. */
     private static final String KEY_RUNNING = "running"; //$NON-NLS-1$
 
@@ -130,7 +121,7 @@ public class GetServerStatusTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Diagnose the EDT MCP server: its configuration and the tool calls and background jobs " //$NON-NLS-1$
+        return "Diagnose the EDT MCP server: its configuration, form render settings and the tool calls and background jobs " //$NON-NLS-1$
             + "running right now. Parameters and examples: get_tool_guide('get_server_status')."; //$NON-NLS-1$
     }
 
@@ -144,6 +135,30 @@ public class GetServerStatusTool implements IMcpTool
     public String getInputSchema()
     {
         return JsonSchemaBuilder.object().build();
+    }
+
+    private static Map<String, Object> renderFlagsSchema(boolean preferences)
+    {
+        JsonSchemaBuilder state = JsonSchemaBuilder.object()
+            .enumProperty("atStartup", "Mode at plugin activation", true, "on", "off", "unknown")
+            .stringProperty("requested", "Raw JVM property when present");
+        if (preferences)
+        {
+            state.enumProperty("current", "Current mode", true, "on", "off", "unknown")
+                .booleanProperty("overridden", "A JVM property overrides the preference", true);
+        }
+        JsonSchemaBuilder flags = JsonSchemaBuilder.object()
+            .objectProperty(NativeRenderModeProbe.NATIVE, "Native rendering", state, true);
+        if (preferences)
+        {
+            flags.objectProperty(NativeRenderModeProbe.CALCULATION, "Native layout calculation", state, true)
+                .objectProperty(NativeRenderModeProbe.STANDALONE, "Standalone window preferred", state, true);
+        }
+        else
+            flags.objectProperty(NativeRenderModeProbe.BUFFERED, "Buffered rendering", state, true);
+        Map<String, Object> schema = flags.buildMap();
+        schema.put("additionalProperties", false);
+        return schema;
     }
 
     @Override
@@ -167,10 +182,8 @@ public class GetServerStatusTool implements IMcpTool
             .booleanProperty("checksFolderConfigured", "Whether a checks folder path is configured") //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("authEnabled", "Whether bearer-token authentication is enabled") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty(KEY_ALLOWED_ROOTS, "Allowed root names for location parameters ('<root>/<path>')")
-            .objectProperty("formRenderFlags", //$NON-NLS-1$
-                "atStartup is the mode when this plugin activated; requested is the current " //$NON-NLS-1$
-                    + "system property. EDT binds these modes at class initialization; changing them " //$NON-NLS-1$
-                    + "requires an EDT restart") //$NON-NLS-1$
+            .property("formRenderFlags", "EDT 2026.2 launch settings or EDT 2027.1 live preferences",
+                Map.of("type", "object", "oneOf", List.of(renderFlagsSchema(false), renderFlagsSchema(true))))
             .objectArrayProperty(KEY_ACTIVE_CALLS, "Tool calls whose EDT work is running now, oldest first, " //$NON-NLS-1$
                 + "without this call: tool, projectName (when the call passed one), startedAtMs, elapsedMs, " //$NON-NLS-1$
                 + "responseSent (only when true: the client already has an answer and the work goes on)") //$NON-NLS-1$
@@ -244,16 +257,7 @@ public class GetServerStatusTool implements IMcpTool
             // Names only: a location parameter takes '<root>/<path>'; the folders are never shown.
             result.put(KEY_ALLOWED_ROOTS, AllowedRoots.names());
 
-            // EDT-startup render modes and raw requested System properties:
-            // the diagnostic for a blank get_form_screenshot / get_form_layout_snapshot.
-            Map<String, Object> formRenderFlags = new LinkedHashMap<>();
-            formRenderFlags.put(FLAG_NATIVE_LAYOUT_RENDER,
-                createRenderFlagState(NativeRenderModeProbe.getStartupNativeRenderMode(),
-                    System.getProperty(FLAG_NATIVE_LAYOUT_RENDER)));
-            formRenderFlags.put(FLAG_BUFFERED_LAYOUT_RENDER,
-                createRenderFlagState(NativeRenderModeProbe.getStartupBufferedRenderMode(),
-                    System.getProperty(FLAG_BUFFERED_LAYOUT_RENDER)));
-            result.put("formRenderFlags", formRenderFlags); //$NON-NLS-1$
+            result.put("formRenderFlags", NativeRenderModeProbe.status());
 
             putRunningWork(result);
 
@@ -308,23 +312,5 @@ public class GetServerStatusTool implements IMcpTool
             jobs.add(entry);
         }
         result.put(KEY_RUNNING_JOBS, jobs);
-    }
-
-    /**
-     * Builds one render-flag state from the mode at MCP activation and the raw requested
-     * system property. EDT reads the flags into static finals at class initialization and
-     * binds its offscreen handler once in {@code HippoLayoutService.INSTANCE}; changing
-     * a property later cannot reconfigure that handler. An EDT restart is required.
-     */
-    private static Map<String, Object> createRenderFlagState(NativeRenderMode startupMode,
-        String requested)
-    {
-        Map<String, Object> state = new LinkedHashMap<>();
-        state.put("atStartup", startupMode.name().toLowerCase(Locale.ROOT)); //$NON-NLS-1$
-        if (requested != null)
-        {
-            state.put("requested", requested); //$NON-NLS-1$
-        }
-        return state;
     }
 }

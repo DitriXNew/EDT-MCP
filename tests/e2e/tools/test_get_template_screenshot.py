@@ -24,7 +24,7 @@ RENDER (no JVM flag - unlike forms; no editor)
   canvas, not print pages) via a standalone MoxelControl.paintViewPort built directly from
   the document, on the UI thread inside an executeAndRollback BM sandbox (painting lazily
   touches the model; the sandbox discards those edits). There is NO
-  -DnativeFormBufferedLayoutRender dependency and no editor is opened, so the render does
+  EDT 2026.2 -DnativeFormBufferedLayoutRender dependency and no editor is opened, so the render does
   not depend on the editor's page structure (which varies across EDT builds / headless
   runs). The happy paths therefore assert STRICTLY: a real, non-empty PNG whose IHDR width
   AND height are > 0; an error here is a real bug.

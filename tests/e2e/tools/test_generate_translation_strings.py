@@ -14,7 +14,7 @@ ENVIRONMENT DEPENDENCY (documented, not a bug — mirrors get_translation_projec
   The tool wraps LanguageTool's CLI API
   (com.e1c.langtool.v8.dt.cli.api.IGenerateTranslationStringsApi) via reflection.
   LanguageTool is installed SEPARATELY (Help -> Install New Software) and is NOT
-  bundled with the EDT base distribution. Without it (the standard E2E 2026.2 workflow)
+  bundled with the EDT base distribution. Without it (the standard E2E workflow)
   Activator.getGenerateTranslationStringsApi() returns null and execute() returns
   the sentinel:
     "LanguageTool IGenerateTranslationStringsApi is not available. Install
@@ -83,7 +83,7 @@ def test_generate_returns_success_doc_or_clear_unavailable_sentinel():
 
     Call with a valid configuration project + a valid target language list. Three
     correct outcomes:
-      - WITHOUT LanguageTool (the standard E2E 2026.2 workflow): api == null -> the tool returns a CLEAR,
+      - WITHOUT LanguageTool (the standard E2E workflow): api == null -> the tool returns a CLEAR,
         ACTIONABLE error naming LanguageTool and telling the caller to Install it.
       - WITH LanguageTool installed: the reflection call runs and the tool returns
         the FrontMatter MARKDOWN document echoing the request (tool/project/
