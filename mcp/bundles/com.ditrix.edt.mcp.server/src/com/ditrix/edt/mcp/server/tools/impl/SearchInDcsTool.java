@@ -174,8 +174,8 @@ public class SearchInDcsTool implements IMcpTool
         }
 
         ResourceTextSearch search = new ResourceTextSearch(pattern, DCS_EXTENSION, scope.scope(), null,
-            limit, contextLines, SearchResultFormatter.MODE_FULL.equals(outputMode)
-                || SearchResultFormatter.MODE_LINES.equals(outputMode),
+            new ResourceTextSearch.Details(limit, contextLines, SearchResultFormatter.MODE_FULL.equals(outputMode)
+                || SearchResultFormatter.MODE_LINES.equals(outputMode)),
             BslModuleText::readFileLines, XmlEntityDecoder::decode);
         try
         {

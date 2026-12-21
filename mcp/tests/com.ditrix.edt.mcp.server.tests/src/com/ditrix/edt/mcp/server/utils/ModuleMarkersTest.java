@@ -136,7 +136,7 @@ public class ModuleMarkersTest
 
     private static Entry ofObject(String objectId, String checkId, String message)
     {
-        return new Entry(MarkerSeverity.MAJOR, checkId, checkId, message, null, null, objectId, null, null);
+        return new Entry(MarkerSeverity.MAJOR, checkId, checkId, message, null, new Entry.Place(null, objectId, null, null));
     }
 
     @Test
@@ -172,9 +172,10 @@ public class ModuleMarkersTest
     public void anUnidentifiedMetadataMarkerKeepsTheOldKeyAndAModuleMarkerIgnoresTheObjectId()
     {
         assertEquals(entry("a", "m", 1).key(), ofObject(null, "a", "m").key()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        Entry withId = new Entry(MarkerSeverity.MINOR, "a", "a", "m", null, "CommonModules/A/Module.bsl", "7", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
-            null);
-        Entry without = new Entry(MarkerSeverity.MINOR, "a", "a", "m", null, "CommonModules/A/Module.bsl", null, null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        Entry withId = new Entry(MarkerSeverity.MINOR, "a", "a", "m", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new Entry.Place("CommonModules/A/Module.bsl", "7", null, null)); //$NON-NLS-1$ //$NON-NLS-2$
+        Entry without = new Entry(MarkerSeverity.MINOR, "a", "a", "m", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new Entry.Place("CommonModules/A/Module.bsl", null, null, null)); //$NON-NLS-1$
         assertEquals(without.key(), withId.key());
     }
 

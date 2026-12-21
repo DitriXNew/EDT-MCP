@@ -70,7 +70,8 @@ public class ProfilingReportTest
         when(method.getLinesCompareResults()).thenReturn(List.of(comparedLine));
         ICompareResult comparison = mock(ICompareResult.class);
         when(comparison.getMethodsCompareResults()).thenReturn(List.of(method));
-        String output = ProfilingReport.compare(result, result, comparison, "object-one", null, 1, 10, 0, 10);
+        String output = ProfilingReport.compare(result, result, comparison,
+            new ProfilingReport.LineFilter("object-one", null, 1), 10, 0, 10);
         assertTrue(output, output.contains("objectId=object-one; propertyId=property-1 | n/a |"));
         assertTrue(output, output.contains("| 3 | 4 |"));
         assertFalse(output, output.contains("<module not found>") || output.contains("<method not found>") || output.contains("<line not found>"));

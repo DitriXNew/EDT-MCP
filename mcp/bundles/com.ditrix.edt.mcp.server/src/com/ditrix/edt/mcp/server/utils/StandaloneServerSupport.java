@@ -164,17 +164,21 @@ public final class StandaloneServerSupport
 
         private GuardedStartResult(BoundedJob.Result bounded, IStatus status,
             String conflictFailure, boolean portsReassigned,
-            boolean portReassignmentOutcomeUnknown, long accessDialogsBefore,
-            long accessDialogsAfter, long timeoutMs)
+            boolean portReassignmentOutcomeUnknown, AccessDialogCounts accessDialogs, long timeoutMs)
         {
             this.bounded = bounded;
             this.status = status;
             this.conflictFailure = conflictFailure;
             this.portsReassigned = portsReassigned;
             this.portReassignmentOutcomeUnknown = portReassignmentOutcomeUnknown;
-            this.accessDialogsBefore = accessDialogsBefore;
-            this.accessDialogsAfter = accessDialogsAfter;
+            this.accessDialogsBefore = accessDialogs.before();
+            this.accessDialogsAfter = accessDialogs.after();
             this.timeoutMs = timeoutMs;
+        }
+
+        /** The access-settings dialog auto-cancel counts read before and after the start. */
+        private record AccessDialogCounts(long before, long after)
+        {
         }
 
         /** Whether the underlying Job has definitely ended. */
@@ -697,36 +701,55 @@ public final class StandaloneServerSupport
      * starts and restoration starts from drifting apart again.
      */
     public static GuardedStartResult startServerGuarded(Object service, Object server,
-        String operationName, String launchMode, String infobaseName, String serverName,
-        StandaloneServerPortConflictPolicy portPolicy, long timeoutMs, long cleanupCapMs)
+        String operationName, String launchMode, ConflictGuard conflictGuard, StartBounds bounds)
     {
-        return startServerGuarded(service, server, operationName, launchMode, infobaseName,
-            serverName, portPolicy, timeoutMs, cleanupCapMs, null, null);
-    }
-
-    /** Same guarded start with another operation claim tied to the Job's exact lifecycle. */
-    public static GuardedStartResult startServerGuarded(Object service, Object server,
-        String operationName, String launchMode, String infobaseName, String serverName,
-        StandaloneServerPortConflictPolicy portPolicy, long timeoutMs, long cleanupCapMs,
-        Runnable operationCleanup, Runnable cleanupInstalled)
-    {
-        return startServerGuarded(service, server, operationName, launchMode, infobaseName,
-            serverName, portPolicy, timeoutMs, cleanupCapMs, operationCleanup, cleanupInstalled,
-            false);
+        return startServerGuarded(service, server, operationName, launchMode, conflictGuard, bounds,
+            new OperationClaim(null, null));
     }
 
     /**
-     * Same guarded start; with {@code operationUntilJobFinished} the operation claim is released
-     * only on the start Job's terminal notification (never by {@code cleanupCapMs}), while the
-     * unattended dialog guards keep their cap. For an explicit start whose claim must outlive an
-     * inconclusive wait for as long as the start can still run.
+     * The port-conflict guard of a start: the infobase and server its answers are scoped to, and
+     * how a port conflict is answered ({@code null} policy: no conflict watch).
      */
-    public static GuardedStartResult startServerGuarded(Object service, Object server, // NOSONAR one argument per independent concern
-        String operationName, String launchMode, String infobaseName, String serverName,
-        StandaloneServerPortConflictPolicy portPolicy, long timeoutMs, long cleanupCapMs,
-        Runnable operationCleanup, Runnable cleanupInstalled, boolean operationUntilJobFinished)
+    public record ConflictGuard(String infobaseName, String serverName,
+        StandaloneServerPortConflictPolicy portPolicy)
+    {
+    }
+
+    /** The bound on waiting for a start, and the safety cap of its unattended guards. */
+    public record StartBounds(long timeoutMs, long cleanupCapMs)
+    {
+    }
+
+    /**
+     * Another operation claim tied to the start Job's lifecycle. {@code cleanup} releases it (or
+     * {@code null} for none), {@code installed} runs once the cleanup is installed (or {@code null}).
+     * With {@code untilJobFinished} the claim is released only on the start Job's terminal
+     * notification (never by the cleanup cap), while the unattended dialog guards keep their cap:
+     * for an explicit start whose claim must outlive an inconclusive wait for as long as the start
+     * can still run.
+     */
+    public record OperationClaim(Runnable cleanup, Runnable installed, boolean untilJobFinished)
+    {
+        /** A claim released with the guards, by their cap at the latest. */
+        public OperationClaim(Runnable cleanup, Runnable installed)
+        {
+            this(cleanup, installed, false);
+        }
+    }
+
+    /** Same guarded start with another operation claim tied to the Job's lifecycle. */
+    public static GuardedStartResult startServerGuarded(Object service, Object server,
+        String operationName, String launchMode, ConflictGuard conflictGuard, StartBounds bounds,
+        OperationClaim claim)
     {
         long accessDialogsBefore = InfobaseAuthDialogSuppressor.accessSettingsAutoCancelCount();
+        String infobaseName = conflictGuard.infobaseName();
+        String serverName = conflictGuard.serverName();
+        StandaloneServerPortConflictPolicy portPolicy = conflictGuard.portPolicy();
+        long timeoutMs = bounds.timeoutMs();
+        Runnable operationCleanup = claim.cleanup();
+        Runnable cleanupInstalled = claim.installed();
         LaunchUpdateDialogAutoConfirmer.ConflictWatch conflicts = portPolicy == null
             ? null : LaunchConflictWatches.beginConflictWatch(infobaseName, serverName);
         boolean autoConfirmerArmed = LaunchUpdateDialogAutoConfirmer.arm(false, false, false, null,
@@ -756,7 +779,7 @@ public final class StandaloneServerSupport
                 }
             }
         };
-        boolean separateOperation = operationUntilJobFinished && operationCleanup != null;
+        boolean separateOperation = claim.untilJobFinished() && operationCleanup != null;
         Runnable cleanup = operationCleanup == null || separateOperation ? guardsCleanup : () -> {
             try
             {
@@ -768,7 +791,7 @@ public final class StandaloneServerSupport
             }
         };
         BoundedJob.DeferredCleanup deferredCleanup = new BoundedJob.DeferredCleanup(cleanup,
-            cleanupCapMs, operationName + " unattended-guard safety cap"); //$NON-NLS-1$
+            bounds.cleanupCapMs(), operationName + " unattended-guard safety cap"); //$NON-NLS-1$
         BoundedJob.DeferredCleanup operationOwnership = separateOperation
             ? BoundedJob.DeferredCleanup.untilJobFinished(operationCleanup) : null;
         IStatus[] status = new IStatus[1];
@@ -810,8 +833,8 @@ public final class StandaloneServerSupport
             boolean portReassignmentOutcomeUnknown = !conclusive
                 && portPolicy == StandaloneServerPortConflictPolicy.REASSIGN;
             return new GuardedStartResult(bounded, status[0], conflictFailure, portsReassigned,
-                portReassignmentOutcomeUnknown, accessDialogsBefore,
-                InfobaseAuthDialogSuppressor.accessSettingsAutoCancelCount(), timeoutMs);
+                portReassignmentOutcomeUnknown, new GuardedStartResult.AccessDialogCounts(accessDialogsBefore,
+                    InfobaseAuthDialogSuppressor.accessSettingsAutoCancelCount()), timeoutMs);
         }
         finally
         {

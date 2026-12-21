@@ -370,7 +370,8 @@ public final class LaunchApplicationUpdate
             {
                 after = StandaloneServerStateRecovery.updateWithRecovery(appManager,
                     application.getProject(), application, applicationId,
-                    ApplicationUpdateType.INCREMENTAL, context, new NullProgressMonitor(),
+                    new StandaloneServerStateRecovery.UpdateRequest(ApplicationUpdateType.INCREMENTAL, context,
+                        new NullProgressMonitor()),
                     armingGuard);
             }
             catch (ApplicationException ex)

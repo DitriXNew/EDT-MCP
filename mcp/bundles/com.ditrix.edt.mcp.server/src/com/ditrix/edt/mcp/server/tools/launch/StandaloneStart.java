@@ -154,8 +154,10 @@ final class StandaloneStart
         try
         {
             result = StandaloneServerSupport.startServerGuarded(target.service(), target.server(),
-                "Starting standalone server: " + configName, launchMode, target.infobaseName(), //$NON-NLS-1$
-                target.serverName(), portPolicy, timeoutMs, cleanupCapMs, claimCleanup, claimHandoff);
+                "Starting standalone server: " + configName, launchMode, //$NON-NLS-1$
+                new StandaloneServerSupport.ConflictGuard(target.infobaseName(), target.serverName(), portPolicy),
+                new StandaloneServerSupport.StartBounds(timeoutMs, cleanupCapMs),
+                new StandaloneServerSupport.OperationClaim(claimCleanup, claimHandoff));
         }
         catch (RuntimeException | Error failure) // NOSONAR undo the partial start, then rethrow the same failure
         {

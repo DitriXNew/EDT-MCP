@@ -163,7 +163,8 @@ public class StandaloneServerRecoveryAcquisitionTest
             if (withinBound)
             {
                 StandaloneServerStateRecovery.ensureStartableWithinBound(project, application,
-                    server, APPLICATION_ID, manager, monitor, null, null);
+                    server, APPLICATION_ID, manager, monitor,
+                    new StandaloneServerStateRecovery.StaleStopHooks(null, null));
             }
             else
             {

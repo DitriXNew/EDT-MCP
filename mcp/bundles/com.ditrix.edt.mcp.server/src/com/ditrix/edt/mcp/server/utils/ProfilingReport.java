@@ -550,15 +550,26 @@ public final class ProfilingReport
         return delta + " ms (" + relative + ")"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    public static String compare(IProfilingResult base, IProfilingResult compared, ICompareResult comparison,
-        String module, String method, int frequency, int top, int offset, int limit)
+    /**
+     * The line filter of a comparison: the module and method filters, the minimum call count of a line and the
+     * resolver that turns module ids into module addresses.
+     */
+    public record LineFilter(String module, String method, int frequency, ProfilingModules.Resolver modules)
     {
-        return compare(base, compared, comparison, module, method, frequency, top, offset, limit, ProfilingModules.NONE);
+        /** A filter that resolves no module addresses. */
+        public LineFilter(String module, String method, int frequency)
+        {
+            this(module, method, frequency, ProfilingModules.NONE);
+        }
     }
 
     public static String compare(IProfilingResult base, IProfilingResult compared, ICompareResult comparison,
-        String module, String method, int frequency, int top, int offset, int limit, ProfilingModules.Resolver modules)
+        LineFilter filter, int top, int offset, int limit)
     {
+        String module = filter.module();
+        String method = filter.method();
+        int frequency = filter.frequency();
+        ProfilingModules.Resolver modules = filter.modules();
         List<Row> baseRows = rows(base);
         List<Row> comparedRows = rows(compared);
         StringBuilder out = new StringBuilder("Base → compared\n\n").append(identity(base)).append(unresolvedNotice(baseRows))

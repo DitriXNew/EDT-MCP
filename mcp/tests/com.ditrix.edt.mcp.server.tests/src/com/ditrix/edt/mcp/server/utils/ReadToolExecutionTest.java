@@ -605,8 +605,8 @@ public class ReadToolExecutionTest
         Refusals.setSink(logged::add);
         String result = ReadToolExecution.dispatchReadTool("Proj", "Error test", () -> "ok",
             e -> "mapped", Runnable::run,
-            (name, budget) -> { throw new AssertionError("a successful read must not settle"); },
-            () -> true, ms -> true, () -> false);
+            new ReadToolExecution.RetrySeams((name, budget) -> { throw new AssertionError("a successful read must not settle"); },
+            () -> true, ms -> true, () -> false));
         assertEquals("ok", result);
         assertTrue(logged.isEmpty());
     }
@@ -620,10 +620,10 @@ public class ReadToolExecutionTest
             events.add("read");
             if (++attempts[0] == 1) { throw restartNpe(); }
             return "ok";
-        }, e -> "mapped", Runnable::run, (name, budget) -> {
+        }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams((name, budget) -> {
             events.add("settle:" + name + ":" + budget);
             return java.util.List.of();
-        }, () -> true, ms -> { events.add("pause:" + ms); return true; }, () -> false);
+        }, () -> true, ms -> { events.add("pause:" + ms); return true; }, () -> false));
         assertEquals("ok", result);
         assertEquals(2, attempts[0]);
         assertEquals(java.util.List.of("read", "pause:" + ReadToolExecution.RESTART_RETRY_PAUSE_MS,
@@ -640,10 +640,10 @@ public class ReadToolExecutionTest
         java.util.List<String> settled = new java.util.ArrayList<>();
         String result = ReadToolExecution.dispatchReadTool("Ext", "Base", "Error test", () -> {
             throw restartNpe();
-        }, e -> "mapped", Runnable::run, (name, budget) -> {
+        }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams((name, budget) -> {
             settled.add(name);
             return java.util.List.of();
-        }, () -> true, ms -> true, () -> false);
+        }, () -> true, ms -> true, () -> false));
         assertEquals(java.util.List.of("Base"), settled);
         String error = errorText(result);
         assertTrue(error, error.contains("'Ext'"));
@@ -658,10 +658,10 @@ public class ReadToolExecutionTest
         String result = ReadToolExecution.dispatchReadTool("Ext", null, "Error test", () -> {
             if (++attempts[0] == 1) { throw restartNpe(); }
             return "ok";
-        }, e -> "mapped", Runnable::run, (name, budget) -> {
+        }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams((name, budget) -> {
             settled.add(name);
             return java.util.List.of();
-        }, () -> true, ms -> true, () -> false);
+        }, () -> true, ms -> true, () -> false));
         assertEquals("ok", result);
         assertEquals(java.util.List.of("Ext"), settled);
     }
@@ -674,8 +674,8 @@ public class ReadToolExecutionTest
             attempts[0]++;
             throw restartNpe();
         }, e -> "mapped", Runnable::run,
-            (name, budget) -> { throw new AssertionError("must not settle after an interrupt"); },
-            () -> true, ms -> false, () -> false);
+            new ReadToolExecution.RetrySeams((name, budget) -> { throw new AssertionError("must not settle after an interrupt"); },
+            () -> true, ms -> false, () -> false));
         assertEquals(1, attempts[0]);
         assertTrue(errorText(result), errorText(result).contains("Proj"));
     }
@@ -687,7 +687,8 @@ public class ReadToolExecutionTest
         String result = ReadToolExecution.dispatchReadTool("Proj", "Error test", () -> {
             attempts[0]++;
             throw restartNpe();
-        }, e -> "mapped", Runnable::run, (name, budget) -> java.util.List.of(), () -> true, ms -> true, () -> false);
+        }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams((name, budget) -> java.util.List.of(),
+            () -> true, ms -> true, () -> false));
         assertEquals(2, attempts[0]);
         String error = errorText(result);
         for (String part : new String[] { "Proj", "list_projects", "ready", "retry", "clean_project" })
@@ -707,8 +708,8 @@ public class ReadToolExecutionTest
             attempts[0]++;
             throw new IllegalStateException("platform broke");
         }, e -> "mapped:" + e.getMessage(), Runnable::run,
-            (name, budget) -> { throw new AssertionError("an ordinary failure must not settle"); },
-            () -> true, ms -> true, () -> false);
+            new ReadToolExecution.RetrySeams((name, budget) -> { throw new AssertionError("an ordinary failure must not settle"); },
+            () -> true, ms -> true, () -> false));
         assertEquals("mapped:platform broke", result);
         assertEquals(1, attempts[0]);
         assertEquals(1, logged(org.eclipse.core.runtime.IStatus.ERROR));
@@ -723,8 +724,8 @@ public class ReadToolExecutionTest
             attempts[0]++;
             throw restartNpe();
         }, e -> "mapped", Runnable::run,
-            (name, budget) -> { delivered[0] = true; return java.util.List.of(); },
-            () -> true, ms -> true, () -> delivered[0]);
+            new ReadToolExecution.RetrySeams((name, budget) -> { delivered[0] = true; return java.util.List.of(); },
+            () -> true, ms -> true, () -> delivered[0]));
         assertEquals(1, attempts[0]);
         assertTrue(errorText(result), errorText(result).contains("list_projects"));
     }
@@ -742,7 +743,7 @@ public class ReadToolExecutionTest
             // The second runnable waits in the UI queue; the response is delivered meanwhile.
             if (++hostRuns[0] == 2) { delivered[0] = true; }
             work.run();
-        }, (name, budget) -> java.util.List.of(), () -> true, ms -> true, () -> delivered[0]);
+        }, new ReadToolExecution.RetrySeams((name, budget) -> java.util.List.of(), () -> true, ms -> true, () -> delivered[0]));
         assertEquals(2, hostRuns[0]);
         assertEquals(1, attempts[0]);
         String error = errorText(result);
@@ -757,8 +758,8 @@ public class ReadToolExecutionTest
         String result = ReadToolExecution.dispatchReadTool("Proj", "Error test", () -> {
             if (++attempts[0] == 1) { throw restartNpe(); }
             return "ok";
-        }, e -> "mapped", Runnable::run, (name, budget) -> java.util.List.of(),
-            () -> true, ms -> true, () -> false);
+        }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams((name, budget) -> java.util.List.of(),
+            () -> true, ms -> true, () -> false));
         assertEquals("ok", result);
         assertEquals(2, attempts[0]);
     }
@@ -775,8 +776,8 @@ public class ReadToolExecutionTest
                 attempts[0]++;
                 throw restartNpe();
             }, e -> "mapped", Runnable::run,
-                (name, budget) -> { Thread.currentThread().interrupt(); return java.util.List.of(); },
-                () -> true, ms -> true, () -> false);
+                new ReadToolExecution.RetrySeams((name, budget) -> { Thread.currentThread().interrupt(); return java.util.List.of(); },
+                () -> true, ms -> true, () -> false));
             stillInterrupted = Thread.currentThread().isInterrupted();
         }
         finally
@@ -796,7 +797,8 @@ public class ReadToolExecutionTest
             attempts[0]++;
             throw Refusals.state("not allowed");
         }, e -> "mapped", Runnable::run,
-            (name, budget) -> { throw new AssertionError("a refusal must not settle"); }, () -> true, ms -> true, () -> false);
+            new ReadToolExecution.RetrySeams((name, budget) -> { throw new AssertionError("a refusal must not settle"); },
+                () -> true, ms -> true, () -> false));
         assertEquals("mapped", result);
         assertEquals(1, attempts[0]);
         assertEquals(1, logged(org.eclipse.core.runtime.IStatus.INFO));
@@ -811,8 +813,8 @@ public class ReadToolExecutionTest
             attempts[0]++;
             throw restartNpe();
         }, e -> "mapped", Runnable::run,
-            (name, budget) -> { throw new AssertionError("must not wait on the UI thread"); },
-            () -> false, ms -> true, () -> false);
+            new ReadToolExecution.RetrySeams((name, budget) -> { throw new AssertionError("must not wait on the UI thread"); },
+            () -> false, ms -> true, () -> false));
         assertEquals(1, attempts[0]);
         assertTrue(errorText(result), errorText(result).contains("Proj"));
         assertEquals(1, logged(org.eclipse.core.runtime.IStatus.WARNING));
@@ -839,7 +841,7 @@ public class ReadToolExecutionTest
             onHost[0] = true;
             try { work.run(); }
             finally { onHost[0] = false; }
-        }, (name, budget) -> {
+        }, new ReadToolExecution.RetrySeams((name, budget) -> {
             scopes.add(name);
             return java.util.List.of();
         }, () -> true, ms -> true, () -> false, name -> {
@@ -848,7 +850,7 @@ public class ReadToolExecutionTest
             assertTrue(logged.isEmpty());
             scopes.add(name);
             return "Base".equals(name) ? "lifecycle STARTED 7 ms ago" : null; //$NON-NLS-1$ //$NON-NLS-2$
-        });
+        }));
         assertEquals("ok", result); //$NON-NLS-1$
         assertEquals(2, attempts[0]);
         assertEquals(java.util.List.of("Ext", "Base", "Base"), scopes); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -867,8 +869,8 @@ public class ReadToolExecutionTest
             "Error test", () -> { //$NON-NLS-1$
             attempts[0]++;
             throw stacklessNpe();
-        }, e -> "mapped", Runnable::run, (name, budget) -> java.util.List.of(), //$NON-NLS-1$
-            () -> true, ms -> true, () -> false, name -> "lifecycle STARTED 7 ms ago"); //$NON-NLS-1$
+        }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams((name, budget) -> java.util.List.of(), //$NON-NLS-1$
+            () -> true, ms -> true, () -> false, name -> "lifecycle STARTED 7 ms ago")); //$NON-NLS-1$
         assertEquals(2, attempts[0]);
         String error = errorText(result);
         assertTrue(error, error.contains("'Ext'")); //$NON-NLS-1$
@@ -901,10 +903,10 @@ public class ReadToolExecutionTest
                         assertEquals(retainedEvidence, PlatformFailures.restartReason(failure, "Ext")); //$NON-NLS-1$
                     }
                     throw failure;
-                }, e -> "mapped", Runnable::run, (name, budget) -> { //$NON-NLS-1$
+                }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams((name, budget) -> { //$NON-NLS-1$
                     now.addAndGet(budget);
                     return java.util.List.of();
-                }, () -> true, ms -> { now.addAndGet(ms); return true; }, () -> false, journal::evidence);
+                }, () -> true, ms -> { now.addAndGet(ms); return true; }, () -> false, journal::evidence));
             assertEquals(2, attempts[0]);
             assertEquals(16_750L, now.get());
             assertTrue(errorText(result), errorText(result).contains("list_projects")); //$NON-NLS-1$
@@ -919,10 +921,10 @@ public class ReadToolExecutionTest
             attempts[0] = 0;
             result = ReadToolExecution.dispatchReadTool("Ext", "Base", //$NON-NLS-1$ //$NON-NLS-2$
                 "Error test", () -> { attempts[0]++; throw stacklessNpe(); }, //$NON-NLS-1$
-                e -> "mapped", Runnable::run, //$NON-NLS-1$
+                e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams(//$NON-NLS-1$
                 (name, budget) -> { throw new AssertionError("must not settle without evidence"); }, //$NON-NLS-1$
                 () -> true, ms -> { throw new AssertionError("must not pause"); }, //$NON-NLS-1$
-                () -> false, journal::evidence);
+                () -> false, journal::evidence));
             assertEquals("mapped", result); //$NON-NLS-1$
             assertEquals(1, attempts[0]);
             assertEquals(1, logged(org.eclipse.core.runtime.IStatus.ERROR));
@@ -951,11 +953,11 @@ public class ReadToolExecutionTest
                             PlatformFailures.restartReason(failure, "Ext")); //$NON-NLS-1$
                     }
                     throw failure;
-                }, e -> "mapped", Runnable::run, (name, budget) -> { //$NON-NLS-1$
+                }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams((name, budget) -> { //$NON-NLS-1$
                     now.addAndGet(budget);
                     journal.record(base, com._1c.g5.v8.dt.lifecycle.ServiceState.STOPPED);
                     return java.util.List.of();
-                }, () -> true, ms -> { now.addAndGet(ms); return true; }, () -> false, journal::evidence);
+                }, () -> true, ms -> { now.addAndGet(ms); return true; }, () -> false, journal::evidence));
             assertEquals(2, attempts[0]);
             assertTrue(errorText(result), errorText(result).contains("list_projects")); //$NON-NLS-1$
             assertEquals(2, logged(org.eclipse.core.runtime.IStatus.WARNING));
@@ -974,8 +976,8 @@ public class ReadToolExecutionTest
             "Error test", () -> { //$NON-NLS-1$
                 if (++attempts[0] == 1) { throw restartNpe(); }
                 throw stacklessNpe();
-            }, e -> "mapped", Runnable::run, (name, budget) -> java.util.List.of(), //$NON-NLS-1$
-            () -> true, ms -> true, () -> false, name -> null);
+            }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams((name, budget) -> java.util.List.of(), //$NON-NLS-1$
+            () -> true, ms -> true, () -> false, name -> null));
         assertEquals("mapped", result); //$NON-NLS-1$
         assertEquals(2, attempts[0]);
         assertEquals(1, logged(org.eclipse.core.runtime.IStatus.WARNING));
@@ -991,9 +993,9 @@ public class ReadToolExecutionTest
             "Error test", () -> { //$NON-NLS-1$
                 if (++attempts[0] == 1) { throw stacklessNpe(); }
                 throw new NullPointerException("ordinary failure"); //$NON-NLS-1$
-            }, e -> "mapped", Runnable::run, (name, budget) -> java.util.List.of(), //$NON-NLS-1$
+            }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams((name, budget) -> java.util.List.of(), //$NON-NLS-1$
             () -> true, ms -> true, () -> false,
-            name -> attempts[0] == 1 ? "lifecycle STARTED 5000 ms ago" : null); //$NON-NLS-1$
+            name -> attempts[0] == 1 ? "lifecycle STARTED 5000 ms ago" : null)); //$NON-NLS-1$
         assertEquals("mapped", result); //$NON-NLS-1$
         assertEquals(2, attempts[0]);
         assertEquals(1, logged(org.eclipse.core.runtime.IStatus.WARNING));
@@ -1009,12 +1011,12 @@ public class ReadToolExecutionTest
             "Error test", () -> { //$NON-NLS-1$
             attempts[0]++;
             throw stacklessNpe();
-        }, e -> "mapped", Runnable::run, //$NON-NLS-1$
+        }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams(//$NON-NLS-1$
             (name, budget) -> { throw new AssertionError("must not settle"); }, //$NON-NLS-1$
             () -> true, ms -> true, () -> false, name -> {
                 assertEquals("Proj", name); //$NON-NLS-1$
                 return null;
-            });
+            }));
         assertEquals("mapped", result); //$NON-NLS-1$
         assertEquals(1, attempts[0]);
         assertEquals(1, logged(org.eclipse.core.runtime.IStatus.ERROR));
@@ -1031,13 +1033,13 @@ public class ReadToolExecutionTest
             "Error test", () -> { //$NON-NLS-1$
             attempts[0]++;
             throw new NullPointerException();
-        }, e -> "mapped", Runnable::run, //$NON-NLS-1$
+        }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams(//$NON-NLS-1$
             (name, budget) -> { throw new AssertionError("must not settle"); }, //$NON-NLS-1$
             () -> true, ms -> true, () -> false,
             name -> {
                 evidenceCalls[0]++;
                 return "STARTED 7 ms ago"; //$NON-NLS-1$
-            });
+            }));
         assertEquals("mapped", result); //$NON-NLS-1$
         assertEquals(1, attempts[0]);
         assertEquals(0, evidenceCalls[0]);
@@ -1054,9 +1056,9 @@ public class ReadToolExecutionTest
                 "Error test", () -> { //$NON-NLS-1$
                     attempts[0]++;
                     throw stacklessNpe();
-                }, e -> "mapped", Runnable::run, //$NON-NLS-1$
+                }, e -> "mapped", Runnable::run, new ReadToolExecution.RetrySeams(//$NON-NLS-1$
                 (name, budget) -> { throw new AssertionError("must not settle"); }, //$NON-NLS-1$
-                () -> true, ms -> true, () -> false, name -> null));
+                () -> true, ms -> true, () -> false, name -> null)));
         assertEquals("mapped", result); //$NON-NLS-1$
         assertEquals(1, attempts[0]);
         assertEquals(1, logged(org.eclipse.core.runtime.IStatus.ERROR));

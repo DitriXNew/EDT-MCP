@@ -3628,7 +3628,8 @@ public class UpdateDatabaseToolTest
         });
 
         ApplicationUpdateState state = com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery
-            .updateWithRecovery(manager, mock(IProject.class), application, "Infobase.Trade", null, null, null, //$NON-NLS-1$
+            .updateWithRecovery(manager, mock(IProject.class), application, "Infobase.Trade", //$NON-NLS-1$
+                new com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery.UpdateRequest(null, null, null),
                 recordingCheck(events, armed));
 
         assertEquals(ApplicationUpdateState.UPDATED, state);
@@ -3653,7 +3654,8 @@ public class UpdateDatabaseToolTest
         try
         {
             com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery.updateWithRecovery(manager,
-                mock(IProject.class), application, "Infobase.Trade", null, null, null, //$NON-NLS-1$
+                mock(IProject.class), application, "Infobase.Trade", //$NON-NLS-1$
+                new com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery.UpdateRequest(null, null, null),
                 recordingCheck(events, armed));
             fail("the failure of the update must reach the caller"); //$NON-NLS-1$
         }

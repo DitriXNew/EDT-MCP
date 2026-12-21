@@ -305,51 +305,52 @@ public final class ReadToolExecution
         BooleanSupplier responseDelivered = ExecutingToolCall.capture();
         return dispatchReadTool(projectName, settleProjectName, logContext, read, failureJson,
             host,
-            (name, budgetMs) -> ProjectStateChecker.awaitSearchScopeReady(name, budgetMs)
+            new RetrySeams((name, budgetMs) -> ProjectStateChecker.awaitSearchScopeReady(name, budgetMs)
                 .getNotReadyProjectNames(),
-            () -> HostKind.current() == HostKind.HEADLESS || Windowed.notOnUiThread(),
-            InterruptiblePause::pause, responseDelivered, ProjectRestartEvidence::forProject);
+                () -> HostKind.current() == HostKind.HEADLESS || Windowed.notOnUiThread(),
+                InterruptiblePause::pause, responseDelivered, ProjectRestartEvidence::forProject));
     }
 
     /**
-     * Seam. {@code host} is how the read is dispatched, {@code settle} maps (projectName,
-     * budgetMs) to the not-ready project names, {@code mayWait} is false on the UI thread,
-     * {@code pause} sleeps the given milliseconds and returns false when interrupted,
-     * {@code responseDelivered} tells whether the executing call was already answered.
+     * The seams of the restart retry. {@code settle} maps (projectName, budgetMs) to the not-ready
+     * project names, {@code mayWait} is false on the UI thread, {@code pause} sleeps the given
+     * milliseconds and returns false when interrupted, {@code responseDelivered} tells whether the
+     * executing call was already answered, {@code evidence} gives a project's lifecycle evidence.
      */
-    static String dispatchReadTool(String projectName, String logContext, Supplier<String> read,
-        Function<Exception, String> failureJson, Consumer<Runnable> host,
-        BiFunction<String, Long, List<String>> settle, BooleanSupplier mayWait,
-        LongPredicate pause, BooleanSupplier responseDelivered)
+    record RetrySeams(BiFunction<String, Long, List<String>> settle, BooleanSupplier mayWait,
+        LongPredicate pause, BooleanSupplier responseDelivered, UnaryOperator<String> evidence)
     {
-        return dispatchReadTool(projectName, projectName, logContext, read, failureJson, host,
-            settle, mayWait, pause, responseDelivered);
+        /** The seams without lifecycle evidence. */
+        RetrySeams(BiFunction<String, Long, List<String>> settle, BooleanSupplier mayWait,
+            LongPredicate pause, BooleanSupplier responseDelivered)
+        {
+            this(settle, mayWait, pause, responseDelivered, name -> null);
+        }
+    }
+
+    /** Seam. {@code host} is how the read is dispatched; {@code seams} drive the restart retry. */
+    static String dispatchReadTool(String projectName, String logContext, Supplier<String> read,
+        Function<Exception, String> failureJson, Consumer<Runnable> host, RetrySeams seams)
+    {
+        return dispatchReadTool(projectName, projectName, logContext, read, failureJson, host, seams);
     }
 
     /**
      * Seam with a separate project to settle; see the public overload. The retryable answer
      * always names the REQUESTED project: the settle scope may be wider (a base whose scope
      * covers the extension), but the advice must target the project the caller asked about.
+     * Inner catches use the same captured names on the host thread; final classification/logging
+     * run after host dispatch and BM transactions, using this read's scope.
      */
     static String dispatchReadTool(String requestedProject, String settleProjectName,
         String logContext, Supplier<String> read, Function<Exception, String> failureJson,
-        Consumer<Runnable> host, BiFunction<String, Long, List<String>> settle,
-        BooleanSupplier mayWait, LongPredicate pause, BooleanSupplier responseDelivered)
+        Consumer<Runnable> host, RetrySeams seams)
     {
-        return dispatchReadTool(requestedProject, settleProjectName, logContext, read, failureJson,
-            host, settle, mayWait, pause, responseDelivered, name -> null);
-    }
-
-    /**
-     * Event-source seam. Inner catches use the same captured names on the host thread; final
-     * classification/logging run after host dispatch and BM transactions, using this read's scope.
-     */
-    static String dispatchReadTool(String requestedProject, String settleProjectName,
-        String logContext, Supplier<String> read, Function<Exception, String> failureJson,
-        Consumer<Runnable> host, BiFunction<String, Long, List<String>> settle,
-        BooleanSupplier mayWait, LongPredicate pause, BooleanSupplier responseDelivered,
-        UnaryOperator<String> evidence)
-    {
+        BiFunction<String, Long, List<String>> settle = seams.settle();
+        BooleanSupplier mayWait = seams.mayWait();
+        LongPredicate pause = seams.pause();
+        BooleanSupplier responseDelivered = seams.responseDelivered();
+        UnaryOperator<String> evidence = seams.evidence();
         String settleProject = settleProjectName == null || settleProjectName.isEmpty()
             ? requestedProject : settleProjectName;
         UnaryOperator<String> scopedEvidence =

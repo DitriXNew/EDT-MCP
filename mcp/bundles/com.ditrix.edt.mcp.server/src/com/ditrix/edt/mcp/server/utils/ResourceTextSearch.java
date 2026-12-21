@@ -178,42 +178,53 @@ public final class ResourceTextSearch implements IResourceVisitor
     public ResourceTextSearch(Pattern pattern, String extension, SearchScope scope, String folderPrefix,
         int maxResults, int contextLines, boolean collectDetails)
     {
-        this(pattern, extension, scope, folderPrefix, maxResults, contextLines, collectDetails,
+        this(pattern, extension, scope, folderPrefix, new Details(maxResults, contextLines, collectDetails),
             BslModuleText::readFileLines);
+    }
+
+    /**
+     * What the scan keeps of the matches beyond their counts.
+     *
+     * @param maxResults how many detailed matches to keep
+     * @param contextLines lines of context kept before and after each detailed match
+     * @param collect whether to keep detailed matches at all (counts are always kept)
+     */
+    public record Details(int maxResults, int contextLines, boolean collect)
+    {
     }
 
     /**
      * Creates a scanner with an explicit line reader (the test seam).
      *
+     * @param details what the scan keeps of the matches
      * @param lineReader reads one file's lines
      * @see #ResourceTextSearch(Pattern, String, SearchScope, String, int, int, boolean)
      */
     public ResourceTextSearch(Pattern pattern, String extension, SearchScope scope, String folderPrefix,
-        int maxResults, int contextLines, boolean collectDetails, LineReader lineReader)
+        Details details, LineReader lineReader)
     {
-        this(pattern, extension, scope, folderPrefix, maxResults, contextLines, collectDetails,
-            lineReader, UnaryOperator.identity());
+        this(pattern, extension, scope, folderPrefix, details, lineReader, UnaryOperator.identity());
     }
 
     /**
      * Creates a scanner that transforms each source line for matching only. Detailed context and
      * line numbers still refer to the original file, including when a transform decodes a newline.
      *
+     * @param details what the scan keeps of the matches
      * @param lineReader reads one file's lines
      * @param matchLineTransform transforms one source line before matching, without splitting lines
      * @see #ResourceTextSearch(Pattern, String, SearchScope, String, int, int, boolean)
      */
     public ResourceTextSearch(Pattern pattern, String extension, SearchScope scope, String folderPrefix,
-        int maxResults, int contextLines, boolean collectDetails, LineReader lineReader,
-        UnaryOperator<String> matchLineTransform)
+        Details details, LineReader lineReader, UnaryOperator<String> matchLineTransform)
     {
         this.pattern = pattern;
         this.extension = extension;
         this.scope = scope == null ? SearchScope.ALL : scope;
         this.folderPrefix = folderPrefix;
-        this.maxResults = maxResults;
-        this.contextLines = contextLines;
-        this.collectDetails = collectDetails;
+        this.maxResults = details.maxResults();
+        this.contextLines = details.contextLines();
+        this.collectDetails = details.collect();
         this.lineReader = lineReader;
         this.matchLineTransform = matchLineTransform;
     }

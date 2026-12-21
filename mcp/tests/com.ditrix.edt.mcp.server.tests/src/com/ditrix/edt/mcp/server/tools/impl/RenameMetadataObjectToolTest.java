@@ -1172,7 +1172,8 @@ public class RenameMetadataObjectToolTest
         platform.reads.add(new ArrayList<>());
         platform.reads.add(java.util.Arrays.asList(new com.ditrix.edt.mcp.server.utils.ModuleMarkers.Entry(
             com._1c.g5.v8.dt.validation.marker.MarkerSeverity.MINOR, "bsl-x", "u", "boom", Integer.valueOf(4), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "CommonModules/U/Module.bsl", null, null))); //$NON-NLS-1$
+            new com.ditrix.edt.mcp.server.utils.ModuleMarkers.Entry.Place("CommonModules/U/Module.bsl", null, null, //$NON-NLS-1$
+                null))));
         RenameMetadataObjectTool tool = toolWith(platform, (p, f, n) -> "## Handlers named after the old name\n\nx"); //$NON-NLS-1$
         com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation observation =
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.of(platform);
