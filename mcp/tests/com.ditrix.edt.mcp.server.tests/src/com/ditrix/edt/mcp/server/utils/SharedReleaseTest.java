@@ -122,7 +122,7 @@ public class SharedReleaseTest
         String text = Files.readString(source);
         assertFalse(text.contains("markers.close()")); //$NON-NLS-1$
         assertTrue(text.contains("new SharedRelease(markers::close)")); //$NON-NLS-1$
-        assertTrue(text.contains("observation.hold(), budget)")); //$NON-NLS-1$
+        assertTrue(text.contains("both(observation.hold(), slot.get()), budget)")); //$NON-NLS-1$
         assertTrue(text.contains("false, observation.hold())")); //$NON-NLS-1$
     }
 }

@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.rename;
 
+import java.util.function.BooleanSupplier;
+
 /**
  * How far a cascade rename had got when the caller stopped waiting.
  *
@@ -69,6 +71,20 @@ public final class RenameProgress
     }
 
     private volatile Phase phase = Phase.QUEUED;
+
+    private volatile BooleanSupplier applyAdmission = () -> true;
+
+    /** The owner's last word before the apply phase: a confirm's job commits here, in one step with its cancel. */
+    public void admitApplyWith(BooleanSupplier admission)
+    {
+        applyAdmission = admission;
+    }
+
+    /** @return whether the cascade may start rewriting; {@code false} means nothing may be changed */
+    public boolean admitApply()
+    {
+        return applyAdmission.getAsBoolean();
+    }
 
     /**
      * Records that the work entered {@code phase}. Phases are entered in declaration order; this

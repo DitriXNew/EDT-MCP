@@ -25,6 +25,7 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import com.ditrix.edt.mcp.server.tools.impl.DeleteProjectTool.IReleaseWait;
+import com.ditrix.edt.mcp.server.utils.WriteStartGate;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -60,7 +61,8 @@ public class DeleteProjectToolReleaseTest
                 assertTrue("Deletion must exclude concurrent workspace changes and batch notifications", inside[0]);
                 return null;
             }).when(project).delete(eq(deleteContent), eq(true), any(IProgressMonitor.class));
-            assertNull(DeleteProjectTool.deleteProjectResources(project, deleteContent, false));
+            assertNull(DeleteProjectTool.deleteProjectResources(project, deleteContent, false,
+                WriteStartGate.within(DeleteProjectTool.RULE_WAIT_MS), project.getLocation()));
             verify(project).delete(eq(deleteContent), eq(true), any(IProgressMonitor.class));
             verify(workspace).run(any(ICoreRunnable.class), same(root), eq(IWorkspace.AVOID_UPDATE),
                 any(IProgressMonitor.class));

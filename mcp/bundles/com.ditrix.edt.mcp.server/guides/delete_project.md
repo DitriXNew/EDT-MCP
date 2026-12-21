@@ -4,7 +4,7 @@ Removes an EDT project from the workspace. It is the inverse of `import_configur
 
 Removing a project is destructive. With `deleteContent=true` the project's files are ALSO deleted from disk and cannot be recovered. The tool is guarded by a two-phase workflow (mirroring delete_metadata):
 1. **Preview** (`confirm` omitted / false, the default): resolves the project and returns `action='preview'`, `confirmationRequired=true`, the project name and the `deleteContent` flag - WITHOUT removing anything.
-2. **Delete** (`confirm=true`): removes the project; the result reports `action='deleted'`.
+2. **Delete** (`confirm=true`): removes the project; the result reports `action='deleted'`. A deletion that takes longer than `waitSeconds` continues as a [background job](#background-job).
 
 For a project folder **outside the workspace**, `deleteContent=true` is refused unless
 `deleteExternalContent=true` is also supplied, even for a preview. The refusal says the project's entire
@@ -21,14 +21,24 @@ deletion flags, inspect the folder warning, then repeat with `confirm=true` and 
   it permits erasing that entire folder. It does not replace preview, `confirm` or consent.
   Ignored when files are kept or the project folder is inside the workspace.
 - **confirm** (boolean, default false): false previews; true performs the removal.
+- **waitSeconds** (integer, default 20, 0..45): how long the confirmed call waits before it returns a `jobId`; 0 returns at once. Consent is asked before the job starts and is not part of this wait. A preview ignores it.
 
 ## Result
 
-JSON with `action` ('preview'/'deleted'), `confirmationRequired` (preview only), `project`, `deleteContent`, and a `message`. A deletion also includes `state` (see below).
+JSON with `action` ('preview'/'deleted'), `confirmationRequired` (preview only), `project`, `deleteContent`, and a `message`. A deletion also includes `state` (see below). An unfinished deletion has `jobId` and `status` instead of `action`.
+
+## Background job
+
+When the call returns a `jobId`, poll `get_job_status` until it is done: its Result is the same JSON the call would have returned. Do not repeat the deletion.
+
+- The project is held until the job ends: another deletion or another project job on it is refused and names the `blockingJobId`. A deletion is refused the same way, before consent, while another job holds the project.
+- `cancel_job` stops the job only while it still waits for its turn or for the workspace lock; nothing is deleted then. Once the deletion has begun, cancellation is refused as already committed.
+- An error with `mutationOutcomeUnknown` means the deletion had begun: part of the files can be gone. Check `list_projects` and the folder before you retry.
+- The job refuses with nothing deleted if the project's folder is no longer the one that was confirmed.
 
 ## What 'deleted' means
 
-`action='deleted'` means the Eclipse workspace resource was deleted. EDT releases its project context asynchronously, after outstanding builds finish. The call waits up to **30 s** for that release and reports it separately:
+`action='deleted'` means the Eclipse workspace resource was deleted. EDT releases its project context asynchronously, after outstanding builds finish. The deletion waits up to **30 s** for that release and reports it separately:
 
 - `state='released'`: EDT has processed a DELETE stop, or its DT registration is absent and its workspace context is no longer started. Sequential callers can now `clean_project` the base or `create_project` the same name.
 - `state='releasing'`: the resource is gone, but EDT has not released its context within 30 s. Do not `clean_project` its base or `create_project` the same name yet: EDT may try to restart the deleted project and fail. Let EDT finish its background work; if release cannot be verified, restart EDT before retrying.

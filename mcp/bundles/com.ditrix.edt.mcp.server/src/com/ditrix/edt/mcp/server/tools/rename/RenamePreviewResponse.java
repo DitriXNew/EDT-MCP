@@ -56,7 +56,7 @@ final class RenamePreviewResponse
                 + "`. Nothing was or will be renamed by it. Poll `get_job_status` with " //$NON-NLS-1$
                 + "`jobId=\"" + job.getId() + "\"`; its Result is the preview - take contentHash " //$NON-NLS-1$ //$NON-NLS-2$
                 + "and the '#' indices from there, then call rename_metadata_object again with " //$NON-NLS-1$
-                + "confirm=true (a synchronous call bounded by timeout).\n\n" //$NON-NLS-1$
+                + "confirm=true.\n\n" //$NON-NLS-1$
                 + BackgroundJobRenderer.render(job);
         default:
             return BackgroundJobRenderer.render(job);

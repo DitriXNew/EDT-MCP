@@ -132,7 +132,7 @@ public class MetadataWriteDefaultJobModeTest
     @Test
     public void renameDoesNotShareThisBase()
     {
-        assertFalse("rename_metadata_object has its own confirm path, untouched here", //$NON-NLS-1$
+        assertFalse("rename_metadata_object has its own confirm job (ConfirmedWriteJob)", //$NON-NLS-1$
             AbstractMetadataWriteTool.class.isAssignableFrom(RenameMetadataObjectTool.class));
     }
 

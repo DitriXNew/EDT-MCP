@@ -6,7 +6,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
-from harness import assert_ok, assert_contains, poll_disk_contains_all, rooted, wait_for_named_projects_ready
+from harness import (PENDING_PREFIX, assert_ok, assert_contains, poll_disk_contains_all, rooted,
+                     wait_for_named_projects_ready)
 
 
 READ_TOOLS = ("go_to_definition", "find_references", "get_method_call_hierarchy", "validate_query",
@@ -76,9 +77,14 @@ def _ok(invoke, name, arguments):
 
 
 def _finished_job(invoke, name, result):
-    """A call that outlives waitSeconds answers with a jobId: poll it to a successful end and take its final answer."""
+    """A write that outlives waitSeconds answers with a jobId, a rename in Markdown: poll it to a successful end."""
     job = result.structured if isinstance(result.structured, dict) else {}
-    if job.get("status") != "running" or not job.get("jobId"):
+    markdown = result.text.startswith(PENDING_PREFIX)
+    if markdown:
+        named = re.search(r"^\| jobId \| (\S+) \|", result.text, re.MULTILINE)
+        assert named, name + " answered Pending without a jobId: " + result.text
+        job = {"jobId": named.group(1)}
+    elif job.get("status") != "running" or not job.get("jobId"):
         return
     for _ in range(20):
         status = invoke("get_job_status", {"jobId": job["jobId"], "waitSeconds": 45})
@@ -86,6 +92,8 @@ def _finished_job(invoke, name, result):
         if "# Background job: running" in status.text:
             continue
         assert "# Background job: done" in status.text and "\n## Result\n\n" in status.text, status.text
+        if markdown:
+            return
         payload = json.loads(status.text.split("\n## Result\n\n", 1)[1])
         assert payload.get("success") is True, name + " job failed on the unattended host: " + status.text
         result.structured = payload

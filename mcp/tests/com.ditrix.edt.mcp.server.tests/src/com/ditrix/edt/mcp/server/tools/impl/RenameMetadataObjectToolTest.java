@@ -1122,7 +1122,14 @@ public class RenameMetadataObjectToolTest
     {
         MarkerPlatform platform = new MarkerPlatform();
         RenameMetadataObjectTool tool = new RenameMetadataObjectTool((projectName, timeoutMs) -> "busy", //$NON-NLS-1$
-            com.ditrix.edt.mcp.server.utils.BackgroundJobs.shared(), platform, (p, f, n) -> "");
+            com.ditrix.edt.mcp.server.utils.BackgroundJobs.shared(), platform, (p, f, n) -> "")
+        {
+            @Override
+            String unknownProjectOrNull(String projectName)
+            {
+                return null;
+            }
+        };
         Map<String, String> params = new HashMap<>();
         params.put("projectName", "Demo"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("objectFqn", "CommonModule.A"); //$NON-NLS-1$ //$NON-NLS-2$

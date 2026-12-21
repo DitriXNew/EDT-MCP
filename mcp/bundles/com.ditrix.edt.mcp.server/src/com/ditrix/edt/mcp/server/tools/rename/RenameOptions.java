@@ -72,9 +72,9 @@ public final class RenameOptions
     public static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
     public static final String KEY_TEXT_OCCURRENCES = "textOccurrences"; //$NON-NLS-1$
     /**
-     * Default preview wait: the transport-safe maximum the other job tools use. A preview that
-     * finishes within it is answered inline exactly as before the job path existed, so existing
-     * callers that read the preview from the answer keep working on a slow machine.
+     * Default wait of both phases: the transport-safe maximum the other job tools use. A preview or
+     * confirm that finishes within it is answered inline exactly as before the job path existed, so
+     * existing callers that read the report from the answer keep working on a slow machine.
      */
     public static final int DEFAULT_WAIT_SECONDS = 45;
     public static final int MAX_WAIT_SECONDS = MetadataCascadeBudget.RENAME_PREVIEW_WAIT_SECONDS;
@@ -125,24 +125,12 @@ public final class RenameOptions
         {
             return err;
         }
-        err = validateTarget(objectFqn, newName, disableRequest, confirm, expectedHash);
-        if (err != null)
-        {
-            return err;
-        }
-        if (confirm && params.containsKey(KEY_WAIT_SECONDS))
-        {
-            return ToolResult.error("waitSeconds applies to the preview only; a confirm runs " //$NON-NLS-1$
-                + "synchronously under timeout. Omit waitSeconds when confirm=true.").toJson(); //$NON-NLS-1$
-        }
-        return null;
+        return validateTarget(objectFqn, newName, disableRequest, confirm, expectedHash);
     }
 
-    static Integer waitSeconds(Map<String, String> params, boolean confirm)
+    static Integer waitSeconds(Map<String, String> params)
     {
-        return confirm ? Integer.valueOf(0)
-            : BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS,
-                DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
+        return BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
     }
 
     private static String validateTarget(String objectFqn, String newName, DisableRequest disableRequest,

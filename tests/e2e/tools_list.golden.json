@@ -2482,7 +2482,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Remove an EDT project from the workspace, optionally with its sources on disk. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview, then again with confirm=true to apply. To erase a folder OUTSIDE the workspace, also pass deleteExternalContent=true; otherwise use deleteContent=false to keep the files. Parameters and examples: get_tool_guide('delete_project').",
+    "description": "Remove an EDT project from the workspace, optionally with its sources on disk. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview, then again with confirm=true to apply. To erase a folder OUTSIDE the workspace, also pass deleteExternalContent=true; otherwise use deleteContent=false to keep the files. An unfinished deletion returns a jobId - poll get_job_status, do not repeat it. Parameters and examples: get_tool_guide('delete_project').",
     "inputSchema": {
       "properties": {
         "confirm": {
@@ -2497,6 +2497,11 @@
         },
         "projectName": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -2516,6 +2521,9 @@
         "deleteContent": {
           "type": "boolean"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
         },
@@ -2523,6 +2531,9 @@
           "type": "string"
         },
         "state": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {
@@ -6325,7 +6336,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Rename a metadata object or member and rewrite the references EDT RESOLVES for it. CASCADES ACROSS THE WHOLE CONFIGURATION - BSL, forms, roles, subsystems - but a reference the refactoring cannot resolve (a dynamically built name) is left pointing at the old name. Two-phase: call once WITHOUT confirm to see the edit scope, then again with confirm=true to apply. A long preview continues as a background job - poll get_job_status. Parameters and examples: get_tool_guide('rename_metadata_object').",
+    "description": "Rename a metadata object or member and rewrite the references EDT RESOLVES for it. CASCADES ACROSS THE WHOLE CONFIGURATION - BSL, forms, roles, subsystems - but a reference the refactoring cannot resolve (a dynamically built name) is left pointing at the old name. Two-phase: call once WITHOUT confirm to see the edit scope, then again with confirm=true to apply. A long call continues as a background job - poll get_job_status, never repeat a running confirm. Parameters and examples: get_tool_guide('rename_metadata_object').",
     "inputSchema": {
       "properties": {
         "awaitMarkers": {
@@ -6362,11 +6373,11 @@
           "type": "string"
         },
         "timeout": {
-          "description": "Bounds the server-side computation, not the HTTP call (default 374, clamped to 60..374 seconds); it cannot keep the call alive. waitSeconds bounds the preview call. A preview timeout produces a FAILED job naming the stage. Confirm stays synchronous and EDT may still finish the rename after its timeout; verify the model. The pre-flight index drain has a separate 60s bound inside the preview job or before confirm; confirm reserves consent separately (prompt capped at 55s, plus its probe).",
+          "description": "Bounds the server-side computation, not the HTTP call (default 374, clamped to 60..374 seconds); it cannot keep the call alive. waitSeconds bounds the call. A timeout ends in a FAILED job naming the stage; EDT may still finish a confirmed rename after it: verify the model. The pre-flight index drain has a separate 60s bound inside the job; confirm reserves consent separately (prompt capped at 55s, plus its probe).",
           "type": "integer"
         },
         "waitSeconds": {
-          "description": "Preview only: how long this call waits before returning a jobId (default 45, accepts 0..45; 0 returns immediately). Poll get_job_status for the preview and contentHash. Refused with confirm=true; confirm runs synchronously under timeout.",
+          "description": "How long this call waits before returning a jobId (default 45, accepts 0..45; 0 returns immediately). Poll get_job_status for the preview with its contentHash, or for the confirm's report.",
           "maximum": 45,
           "minimum": 0,
           "type": "integer"

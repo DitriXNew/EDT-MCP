@@ -109,6 +109,12 @@ final class RenameExecution
             return ToolResult.error(guardRefusal).toJson();
         }
 
+        // The confirm job's point of no return, after every check: a cancelled job never starts the cascade.
+        if (!progress.admitApply())
+        {
+            return RenameConfirmJobs.cancelledError(objectFqn, newName);
+        }
+
         // Past the gate the rename is authorised to rewrite the model, and from here on a caller
         // that stops waiting must be told the configuration CAN be partially renamed - the one
         // outcome it must not mistake for "nothing happened". Entered before applyDisableIndices

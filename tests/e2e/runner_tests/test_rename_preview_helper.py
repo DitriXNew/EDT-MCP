@@ -1,6 +1,7 @@
 """The shared Pending follower every rename e2e routes through (#803); no EDT server required."""
 
 import importlib.util
+import json
 import os
 import unittest
 from unittest import mock
@@ -73,6 +74,28 @@ class FollowPendingTest(unittest.TestCase):
             with self.assertRaises(HARNESS.E2EAssertion) as raised:
                 HARNESS.rename_call({"projectName": "P", "objectFqn": "Catalog.A", "newName": "B"})
         self.assertIn("still running", str(raised.exception))
+
+    def test_a_pending_confirm_is_followed_to_its_report(self):
+        report = "---\naction: executed\n---\n"
+        _, patched = self._route([_pending(), _status("done", "\n## Result\n\n" + report)])
+        with patched:
+            result = HARNESS.rename_call({"projectName": "P", "objectFqn": "Catalog.A", "newName": "B", "confirm": True})
+        self.assertFalse(result.is_error)
+        self.assertEqual(report, result.text)
+
+    def test_a_failed_confirm_keeps_its_structured_error(self):
+        error = {"success": False, "error": "lost", "mutationOutcomeUnknown": True}
+        _, patched = self._route([_pending(), _status("failed", "\n## Error\n\n" + json.dumps(error))])
+        with patched:
+            result = HARNESS.rename_call({"confirm": True})
+        self.assertTrue(result.is_error)
+        self.assertEqual(error, result.structured)
+
+    def test_a_confirm_still_running_at_the_call_timeout_stops_the_run(self):
+        _, patched = self._route([_pending()] + [_status("running")] * 3)
+        with patched, mock.patch.object(HARNESS, "CALL_TIMEOUT", 0.0):
+            with self.assertRaises(HARNESS.E2ECallTimeout):
+                HARNESS.rename_call({"confirm": True})
 
     def test_every_rename_call_in_the_e2e_modules_goes_through_the_helper(self):
         tools = os.path.join(os.path.dirname(os.path.dirname(__file__)), "tools")

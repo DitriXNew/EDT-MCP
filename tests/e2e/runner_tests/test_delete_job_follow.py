@@ -1,4 +1,4 @@
-"""A confirmed delete_metadata runs as a job (#1080): call() hands back its final answer unless the test sets waitSeconds."""
+"""A confirmed delete runs as a job (#1080): call() hands back its final answer unless the test sets waitSeconds."""
 import importlib.util
 import json
 import os
@@ -41,6 +41,17 @@ class DeleteJobFollowTest(unittest.TestCase):
         self.assertEqual(DONE, result.structured)
         self.assertEqual(["delete_metadata", "get_job_status", "get_job_status"],
                          [item.args[1]["name"] for item in posts.call_args_list])
+
+    def test_a_pending_project_deletion_is_followed_but_its_preview_is_not(self):
+        done = {"success": True, "action": "deleted", "project": "P", "state": "released"}
+        replies = [raw(PENDING), status("done", "\n## Result\n\n" + json.dumps(done))]
+        with mock.patch.object(H, "_post", side_effect=replies):
+            result = H.call("delete_project", {"projectName": "P", "confirm": True})
+        self.assertEqual(done, result.structured)
+        for args in ({"projectName": "P"}, {"projectName": "P", "confirm": True, "waitSeconds": 0}):
+            with mock.patch.object(H, "_post", return_value=raw(PENDING)) as posts:
+                self.assertEqual(PENDING, H.call("delete_project", args).structured, args)
+            self.assertEqual(1, posts.call_count, args)
 
     def test_a_call_with_its_own_wait_seconds_gets_the_pending_answer(self):
         with mock.patch.object(H, "_post", return_value=raw(PENDING)) as posts:
