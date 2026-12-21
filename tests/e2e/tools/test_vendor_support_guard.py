@@ -313,19 +313,33 @@ def test_vendor_module_write_through_another_projects_name_refused():
     assert_no_diff("the named project is not touched either")
 
 
-@e2e_test(tool="rename_metadata_object", kind="write")
-def test_vendor_rename_refused_when_it_would_update_a_locked_referrer():
-    """The attribute is editable, but its rename would also update the locked role that grants a
-    right on it: EDT records that as a problem and performs the edit anyway. The preview is asked
-    first, so an EDT that reports no problem fails here without renaming anything."""
+@e2e_test(tool="rename_metadata_object", kind="write-metadata")
+def test_vendor_rename_past_a_locked_referrer_follows_the_platform_rule():
+    """The attribute is editable, but its rename also updates the locked role that grants a right on
+    it. EDT 2026.2 records that as a problem (and performs the edit anyway), so the tool refuses;
+    EDT 2027.1 allows reference updates inside locked objects, so the rename must reach the role -
+    a right left on the old name would be lost."""
     before = _start()
     fqn = "Catalog.Open.Attribute.Note"
-    for confirm in (False, True):
-        err = _refused("rename_metadata_object",
-                       {"objectFqn": fqn, "newName": "E2EVendorNote", "confirm": confirm},
-                       [fqn, "LockedRole"], "rename past a locked referrer (confirm=%s)" % confirm)
-        assert_contains(err, "would update references inside", "the refusal names the cascade")
-    _assert_byte_identical(before, "refused renames past a locked referrer")
+    rights = "src/Roles/LockedRole/Rights.rights"
+    assert_contains(read_fixture_file(SUPPORTED_REL, rights), fqn + "<", "the locked role holds the right")
+    status = call("get_server_status", {})
+    assert_ok(status, "the EDT release decides the rule")
+    release = tuple(int(part) for part in status.structured["edtVersion"].split(".")[:2])
+    if release < (2027, 1):
+        for confirm in (False, True):
+            err = _refused("rename_metadata_object",
+                           {"objectFqn": fqn, "newName": "E2EVendorNote", "confirm": confirm},
+                           [fqn, "LockedRole"], "rename past a locked referrer (confirm=%s)" % confirm)
+            assert_contains(err, "would update references inside", "the refusal names the cascade")
+        _assert_byte_identical(before, "refused renames past a locked referrer")
+        return
+    assert_ok(rename_call({"projectName": SUPPORTED_PROJECT, "objectFqn": fqn,
+                           "newName": "E2EVendorNote", "confirm": True}),
+              "rename past a locked referrer")
+    poll_diff_contains_rel(SUPPORTED_REL, "Catalog.Open.Attribute.E2EVendorNote",
+                           ctx="the locked role follows the rename")
+    assert_not_contains(read_fixture_file(SUPPORTED_REL, rights), fqn + "<", "no right stays on the old name")
 
 
 @e2e_test(tool="dcs", kind="write")
