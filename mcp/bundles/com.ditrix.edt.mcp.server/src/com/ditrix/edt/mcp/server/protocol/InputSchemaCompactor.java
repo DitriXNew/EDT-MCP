@@ -127,6 +127,12 @@ public final class InputSchemaCompactor
     private static final List<List<String>> MODULE_ADDRESS_PAIRS = List.of(
         List.of(McpKeys.FQN, McpKeys.MODULE_TYPE), List.of(McpKeys.FROM_FQN, McpKeys.FROM_MODULE_TYPE));
 
+    /**
+     * The value shape that ends every location parameter's text ({@code AllowedRoots}): a bare string whose form is
+     * stated nowhere else, so such a description is kept in every tool.
+     */
+    public static final String LOCATION_SHAPE = "As '<root>/<path>' (headless EDT: any path); root names: get_server_status."; //$NON-NLS-1$
+
     /** The conflict-policy parameter shared by the launch tools and {@code update_database}. */
     private static final String KEY_EXTERNAL_CHANGES = "externalInfobaseChanges"; //$NON-NLS-1$
 
@@ -465,8 +471,9 @@ public final class InputSchemaCompactor
     }
 
     /**
-     * The module-address parameters this schema declares: each {@link #MODULE_ADDRESS_PAIRS} pair declared whole,
-     * and a {@code modules} list whose items declare {@code fqn}.
+     * The address parameters this schema declares: each {@link #MODULE_ADDRESS_PAIRS} pair declared whole, a
+     * {@code modules} list whose items declare {@code fqn}, and every location whose text ends with
+     * {@link #LOCATION_SHAPE}.
      */
     private static Set<String> moduleAddressParameters(JsonElement schema)
     {
@@ -477,6 +484,15 @@ public final class InputSchemaCompactor
             return kept;
         }
         JsonObject declared = properties.getAsJsonObject();
+        for (String name : declared.keySet())
+        {
+            JsonElement param = declared.get(name);
+            JsonElement text = param.isJsonObject() ? param.getAsJsonObject().get(KEY_DESCRIPTION) : null;
+            if (text != null && text.isJsonPrimitive() && text.getAsString().endsWith(LOCATION_SHAPE))
+            {
+                kept.add(name);
+            }
+        }
         for (List<String> pair : MODULE_ADDRESS_PAIRS)
         {
             if (declared.has(pair.get(0)) && declared.has(pair.get(1)))

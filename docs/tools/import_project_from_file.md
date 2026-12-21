@@ -5,9 +5,9 @@ Create a NEW EDT project from a 1C binary file: .cf (configuration), .cfe (exten
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
-| filePath | yes | string | Absolute path of the .cf, .cfe, .epf or .erf file. |
+| filePath | yes | string | The .cf, .cfe, .epf or .erf file. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | projectName | yes | string | Name of the NEW EDT project to create (must not already exist). |
-| location | — | string | Absolute project folder. Default: <workspace>/<projectName>. Its last folder is the project name. |
+| location | — | string | Project folder; its last folder is the project name. Default: <projectName> in the workspace folder. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | baseProjectName | — | string | Configuration project the result depends on: REQUIRED for .cfe, optional for .epf/.erf, refused for .cf. |
 | platformVersion | — | string | Installed platform version or mask used for the conversion, e.g. '8.3.24'; default: the best match. |
 | waitSeconds | — | integer | Seconds this call may wait before returning the job; defaults to 30, accepts 0 to 45. |
@@ -30,9 +30,9 @@ Creates a brand-new EDT project from a 1C binary file. EDT cannot read these fil
 
 ## Parameter details
 
-- **filePath** (required): absolute path of the file on the machine EDT runs on. The kind is taken from the extension (case-insensitive) and then checked against what the platform actually dumped: a `.cf` that holds an extension, or a `.cfe` that holds a configuration, is refused before any project is created. So is an `.epf`/`.erf` named `Configuration`: its dump's root file would be `Configuration.xml`, which EDT imports as a configuration; import a copy under another name.
+- **filePath** (required): `<root>/<path>` of the file on the machine EDT runs on. The kind is taken from the extension (case-insensitive) and then checked against what the platform actually dumped: a `.cf` that holds an extension, or a `.cfe` that holds a configuration, is refused before any project is created. So is an `.epf`/`.erf` named `Configuration`: its dump's root file would be `Configuration.xml`, which EDT imports as a configuration; import a copy under another name.
 - **projectName** (required): unused Eclipse project name, including case variants on a case-insensitive file system. For the default location, the workspace folder of that name must be absent.
-- **location** (optional): absolute destination in a new or empty directory with no workspace overlap. Its last folder must exactly match `projectName`.
+- **location** (optional): `<root>/<path>` destination in a new or empty directory with no workspace overlap. Its last folder must exactly match `projectName`.
 - **baseProjectName**: an open CONFIGURATION project (not an extension, not an external-objects project). The extension or external objects are linked to it and get its runtime version; the platform used for the conversion is picked to fit it.
 - **platformVersion**: a version (`8.3.24.1691`) or mask (`8.3.24`) of an installed platform to convert with. Omitted, EDT picks the best installed platform (one compatible with the base project when there is one).
 - **waitSeconds**: how long this call waits for the job, 0 to 45, default 30.

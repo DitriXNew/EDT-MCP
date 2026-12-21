@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.Map;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.tools.metadata.write.CreationLifecycle;
 
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
@@ -93,6 +94,8 @@ public class CreateMetadataTool extends CreateMetadataService
                 + "('Report.R.Template.T'): makes the new template the report's main data composition " //$NON-NLS-1$
                 + "schema; templateType then defaults to DataCompositionSchema. Ignored for other create " //$NON-NLS-1$
                 + "kinds.") //$NON-NLS-1$
+            .stringProperty("templateFile", //$NON-NLS-1$
+                AllowedRoots.describe("AddIn or BinaryData template create: the file copied in as its content")) //$NON-NLS-1$
             .enumProperty(KEY_FORM_TYPE,
                 "Owned form purpose. Default: LIST for registers, OBJECT for other owners. "
                 + "Use RECORD only for an independent InformationRegister. Names do not determine purpose.",
@@ -153,7 +156,6 @@ public class CreateMetadataTool extends CreateMetadataService
             .stringProperty("fqn", "Normalized full-name FQN of the created node") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("kind", "EClass of the created node (e.g. 'Catalog', 'CatalogAttribute')") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("name", "Programmatic name of the created node") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty("templateFilePath", "Absolute destination for a new AddIn or BinaryData template. After persistence, copy the file there and refresh EDT.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("tablePath", "Table path of the additional-column entry the column landed in (canonical for a new entry, the stored spelling for a reused one)") //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty(KEY_PERSISTED, //$NON-NLS-1$
                 "Whether the platform accepted a save task for the change. The tool then waits for the " //$NON-NLS-1$

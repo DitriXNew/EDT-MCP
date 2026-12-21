@@ -35,6 +35,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportLifecycle;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportRunner;
@@ -57,6 +58,9 @@ import com.google.gson.JsonParser;
  */
 public class ImportConfigurationFromXmlJobTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private static final long SANE_WAIT_MS = 30_000;
     private static final long AMPLE_START_BUDGET_MS = 30_000L;
     private static final long SHORT_START_BUDGET_MS = 100L;
@@ -79,7 +83,7 @@ public class ImportConfigurationFromXmlJobTest
             "<MetaDataObject xmlns=\"http://v8.1c.ru/8.3/MDClasses\"><Configuration><Properties>"
                 + "</Properties></Configuration></MetaDataObject>", StandardCharsets.UTF_8);
         projectName = "ZZImport1080" + UUID.randomUUID().toString().replace("-", "");
-        params.put("importPath", dump.toString());
+        params.put("importPath", AllowedRootsFixture.rooted(dump));
         params.put("projectName", projectName);
         params.put("waitSeconds", "0");
     }

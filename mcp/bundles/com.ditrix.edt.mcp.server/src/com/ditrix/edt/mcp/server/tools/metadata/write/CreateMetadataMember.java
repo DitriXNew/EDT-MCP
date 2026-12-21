@@ -147,8 +147,8 @@ final class CreateMetadataMember
         final String[] templateContentFqn = { null };
         return () -> {
             final EClass createdKind;
-            final String templateFilePath;
-            try (TemplateContentSupport.Context templates = new TemplateContentSupport.Context(project))
+            final String binaryNote;
+            try (TemplateContentSupport.Context templates = new TemplateContentSupport.Context(project, props.templateFile))
             {
                 createdKind = BmTransactions.<EClass>write(bm.bmModel, "CreateMetadataMember", (tx, pm) -> //$NON-NLS-1$
                 {
@@ -171,7 +171,7 @@ final class CreateMetadataMember
                     return child.eClass();
                 });
                 templates.commit();
-                templateFilePath = templates.templateFilePath();
+                binaryNote = templates.binaryNote();
             }
             catch (Exception e)
             {
@@ -183,7 +183,7 @@ final class CreateMetadataMember
             boolean persisted = BmTransactions.forceExportToDisk(project, templateContentFqn[0] == null
                 ? List.of(fileOwnerFqn[0]) : List.of(fileOwnerFqn[0], templateContentFqn[0]));
             return session.created(new SuccessInfo(createdFqn[0], createdKind, name, persisted, props, synonyms,
-                localesMissing, localeUnused, null, normReport), templateFilePath);
+                localesMissing, localeUnused, null, normReport), binaryNote);
         };
     }
 

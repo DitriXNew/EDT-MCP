@@ -42,6 +42,7 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.git.GitCloneTarget;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryBoundary;
@@ -60,6 +61,9 @@ import com.google.gson.JsonParser;
  */
 public class GitToolCloneProcessTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private static final int HELPER_TIMEOUT_SECONDS = 60;
 
     private static String gitExecutable;
@@ -139,9 +143,8 @@ public class GitToolCloneProcessTest
     {
         String url = serveRepositoryWithOneCommit();
         Path target = scratchFolder().resolve("clone"); //$NON-NLS-1$
-        // Spelled with '/' (on Windows a different spelling of the same path): git must be handed the
-        // real path that was judged, not the spelling.
-        String spelled = target.toString().replace('\\', '/');
+        // Spelled by its root: git must be handed the real path that was judged, not the spelling.
+        String spelled = AllowedRootsFixture.rooted(target);
 
         JsonObject result = startClone("clone -b trunk " + url + " '" + spelled + "'", target, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             TimeUnit.MINUTES.toMillis(2), 90);
@@ -180,7 +183,7 @@ public class GitToolCloneProcessTest
         Path target = scratchFolder().resolve("clone"); //$NON-NLS-1$
         long started = System.nanoTime();
 
-        JsonObject result = startClone("clone git://127.0.0.1:" + closedPort + "/repo.git '" + target + "'", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        JsonObject result = startClone("clone git://127.0.0.1:" + closedPort + "/repo.git '" + AllowedRootsFixture.rooted(target) + "'", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             target, TimeUnit.MINUTES.toMillis(2), 60);
 
         long seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started);
@@ -234,7 +237,7 @@ public class GitToolCloneProcessTest
         HangingRemote remote = hangingRemote();
         Path target = scratchFolder().resolve("clone"); //$NON-NLS-1$
 
-        JsonObject started = startClone("clone " + remote.url + " '" + target + "'", target, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        JsonObject started = startClone("clone " + remote.url + " '" + AllowedRootsFixture.rooted(target) + "'", target, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             TimeUnit.MINUTES.toMillis(10), 0);
         assertEquals(started.toString(), "running", started.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("git reached the remote", remote.connected.await(30, TimeUnit.SECONDS)); //$NON-NLS-1$
@@ -320,7 +323,7 @@ public class GitToolCloneProcessTest
         HangingRemote remote = hangingRemote();
         Path target = scratchFolder().resolve("clone"); //$NON-NLS-1$
 
-        JsonObject result = startClone("clone " + remote.url + " '" + target + "'", target, 2_000, 60); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        JsonObject result = startClone("clone " + remote.url + " '" + AllowedRootsFixture.rooted(target) + "'", target, 2_000, 60); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertFalse(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("failed", result.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
@@ -406,7 +409,7 @@ public class GitToolCloneProcessTest
         Path parent = scratchFolder();
         Path target = parent.resolve("clone"); //$NON-NLS-1$
 
-        JsonObject started = startClone("clone " + remote.url + " '" + target + "'", target, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        JsonObject started = startClone("clone " + remote.url + " '" + AllowedRootsFixture.rooted(target) + "'", target, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             TimeUnit.MINUTES.toMillis(10), 0);
         assertTrue("git reached the remote", remote.connected.await(30, TimeUnit.SECONDS)); //$NON-NLS-1$
         Path staging;

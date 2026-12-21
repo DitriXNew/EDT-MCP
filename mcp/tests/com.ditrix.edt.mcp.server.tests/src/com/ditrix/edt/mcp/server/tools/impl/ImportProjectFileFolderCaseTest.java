@@ -19,6 +19,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.tools.impl.ImportProjectFromFileTool.IProjectImporter;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter.ConversionException;
@@ -27,6 +28,9 @@ import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter.IThickClient;
 /** File-import preflight and the two places a name may become taken after it. */
 public class ImportProjectFileFolderCaseTest extends ImportFolderCaseTestSupport
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private BackgroundJobs jobs;
     private IThickClient client;
     private RecordingImporter importer;
@@ -213,7 +217,7 @@ public class ImportProjectFileFolderCaseTest extends ImportFolderCaseTestSupport
             }
             return client;
         }, importer, new ReadyLifecycle(), 5_000, ImportProjectFromFileTool.CONVERSION_BUDGET_MS, dump);
-        return tool.execute(Map.of("filePath", binary.toString(), "projectName", name, "waitSeconds", "45"));
+        return tool.execute(Map.of("filePath", AllowedRootsFixture.rooted(binary), "projectName", name, "waitSeconds", "45"));
     }
 
     /** The package-private interface needs a recorder, not a cross-loader Mockito proxy. */

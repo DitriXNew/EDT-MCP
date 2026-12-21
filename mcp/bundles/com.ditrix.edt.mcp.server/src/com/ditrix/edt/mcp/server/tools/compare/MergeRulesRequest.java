@@ -6,8 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.compare;
 
-import static com.ditrix.edt.mcp.server.tools.compare.MergeRulesFiles.invalidPath;
-import static com.ditrix.edt.mcp.server.tools.compare.MergeRulesFiles.relativePathRefusal;
 import static com.ditrix.edt.mcp.server.tools.compare.MergeRulesFiles.wrongCaseExtensionRefusal;
 import static com.ditrix.edt.mcp.server.tools.compare.MergeRulesTool.AUTHORABLE_RULES;
 import static com.ditrix.edt.mcp.server.tools.compare.MergeRulesTool.KEY_BASED_ON;
@@ -16,11 +14,10 @@ import static com.ditrix.edt.mcp.server.tools.compare.MergeRulesTool.KEY_DECISIO
 import static com.ditrix.edt.mcp.server.tools.compare.MergeRulesTool.KEY_FILE_PATH;
 
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.compare.MergeRulesTool.ConsentRequester;
 import com.ditrix.edt.mcp.server.tools.compare.MergeRulesTool.MergeRuleAuthoritySupplier;
@@ -39,21 +36,15 @@ final class MergeRulesRequest
     static String write(String filePath, String basedOn, String comparisonId, List<JsonObject> rawDecisions,
         int limit, MergeRuleAuthoritySupplier authoritySupplier, ConsentRequester consentRequester)
     {
-        Path given;
+        Path file;
         try
         {
-            given = Paths.get(filePath);
+            file = AllowedRoots.resolve(filePath, KEY_FILE_PATH).path();
         }
-        catch (InvalidPathException e)
+        catch (IllegalArgumentException refused)
         {
-            return invalidPath(KEY_FILE_PATH, filePath, e);
+            return ToolResult.error(refused.getMessage()).toJson();
         }
-        String relative = relativePathRefusal(KEY_FILE_PATH, filePath, given);
-        if (relative != null)
-        {
-            return relative;
-        }
-        Path file = given.toAbsolutePath().normalize();
         Path fileName = file.getFileName();
         if (fileName == null)
         {
@@ -97,21 +88,14 @@ final class MergeRulesRequest
         // today and would go back to lying the moment that refusal moved.
         if (basedOn != null)
         {
-            Path givenBase;
             try
             {
-                givenBase = Paths.get(basedOn);
+                base = AllowedRoots.resolve(basedOn, KEY_BASED_ON).path();
             }
-            catch (InvalidPathException e)
+            catch (IllegalArgumentException refused)
             {
-                return invalidPath(KEY_BASED_ON, basedOn, e);
+                return ToolResult.error(refused.getMessage()).toJson();
             }
-            String relativeBase = relativePathRefusal(KEY_BASED_ON, basedOn, givenBase);
-            if (relativeBase != null)
-            {
-                return relativeBase;
-            }
-            base = givenBase.toAbsolutePath().normalize();
             if (!Files.isRegularFile(base))
             {
                 return ToolResult.error(KEY_BASED_ON + " file not found: " + base //$NON-NLS-1$

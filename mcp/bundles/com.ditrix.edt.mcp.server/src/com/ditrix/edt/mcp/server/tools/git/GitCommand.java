@@ -115,7 +115,7 @@ public final class GitCommand
         LocationScrubber.keepAsCaller(argv.subList(1, argv.size()));
         return switch (argv.get(1))
         {
-            case CLONE -> new GitClone().executeClone(projectName, argv);
+            case CLONE -> LocationScrubber.scrubAnswer(new GitClone().executeClone(projectName, argv));
             case INIT -> GitInit.executeInit(projectName, argv);
             default -> GitRepositoryCommand.execute(projectName, argv);
         };

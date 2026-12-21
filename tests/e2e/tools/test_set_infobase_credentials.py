@@ -80,6 +80,7 @@ from harness import (
     assert_error,
     assert_error_quality,
     assert_no_diff,
+    rooted,
     requires_live_infobase,
     snapshot_application_bindings,
     e2e_test,
@@ -186,12 +187,12 @@ def test_live_standalone_server_application_id_roundtrip():
         # Seed: a plain FILE infobase, then a standalone server registered over it (no credentials
         # here -- this test exercises set_infobase_credentials targeting the app directly).
         r_seed = call("create_infobase",
-                      {"projectName": PROJECT, "infobaseFile": _SRV_IB_DIR,
+                      {"projectName": PROJECT, "infobaseFile": rooted(_SRV_IB_DIR),
                        "infobaseName": _SRV_IB_NAME})
         assert_ok(r_seed, "seed plain infobase for the standalone-server credentials round-trip")
 
         r_reg = call("create_infobase",
-                     {"projectName": PROJECT, "infobaseFile": _SRV_IB_DIR,
+                     {"projectName": PROJECT, "infobaseFile": rooted(_SRV_IB_DIR),
                       "infobaseName": _SRV_IB_NAME, "applicationKind": "standaloneServer",
                       "mode": "register"})
         assert_ok(r_reg, "register standalone server for the credentials round-trip")

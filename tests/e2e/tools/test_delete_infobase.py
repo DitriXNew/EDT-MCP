@@ -58,6 +58,7 @@ from harness import (
     PROJECT,
     cleanup_cluster_registration_probe,
     _workspace_dir,
+    rooted,
     snapshot_application_bindings,
 )
 
@@ -374,7 +375,7 @@ def _kept_directory_case(locked):
     locked_file = None
     try:
         created = call("create_infobase", {"projectName": PROJECT, "mode": "register",
-                       "infobaseFile": str(directory), "infobaseName": name, "setDefault": False})
+                       "infobaseFile": rooted(directory), "infobaseName": name, "setDefault": False})
         registration_id = (created.structured or {}).get("registrationId")
         # Read the disk before another MCP round trip can mask an early return or unexpected write.
         assert marker.read_bytes() == contents

@@ -58,7 +58,7 @@ public class ImportConfigurationFromXmlArgumentsTest
         dump = Files.createTempDirectory("import-xml-669-");
         writeDump(false);
         params = new HashMap<>();
-        params.put("importPath", dump.toString());
+        params.put("importPath", AllowedRootsFixture.rooted(dump));
         params.put("projectName", uniqueName());
         runner = new RecordingRunner();
     }
@@ -82,7 +82,7 @@ public class ImportConfigurationFromXmlArgumentsTest
         Path location = Files.createTempDirectory("xml-project-").resolve(params.get("projectName"));
         try
         {
-            params.put("location", location.toString());
+            params.put("location", AllowedRootsFixture.rooted(location));
             params.put("platformVersion", "8.3.24");
             assertImported("8.3.24", null);
             assertEquals(location, runner.api.location);
@@ -96,7 +96,7 @@ public class ImportConfigurationFromXmlArgumentsTest
     @Test
     public void testLocationMismatchIsRefusedBeforeResolvingImportApi()
     {
-        params.put("location", dump.resolve("OtherFolder").toString());
+        params.put("location", AllowedRootsFixture.rooted(dump.resolve("OtherFolder")));
         assertRefused(params.get("projectName"), "OtherFolder", "Make projectName and the last folder equal");
     }
 

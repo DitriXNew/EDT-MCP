@@ -6,7 +6,7 @@ Dumps the configuration to a `.cf` file, or one configuration extension to a `.c
 
 ## Parameter details
 - `projectName` (required) - a configuration project, or an extension project. An extension project exports THAT extension: the dump is taken from the infobase of its base configuration project's application, and `extensionName` may be omitted.
-- `outputFile` (required) - the absolute path of the file to create. It must end in `.cf` for a configuration and `.cfe` for an extension, its folder must already exist, and the file must NOT exist: the tool never replaces a file. Pass a new name, or remove the old file yourself first.
+- `outputFile` (required) - the file to create, as `<root>/<path>`. It must end in `.cf` for a configuration and `.cfe` for an extension, its folder must already exist, and the file must NOT exist: the tool never replaces a file. Pass a new name, or remove the old file yourself first.
 - `applicationId` (optional) - the application whose infobase is dumped, from `get_applications`. Default: the project's default application. For an extension project, the application belongs to the base configuration project.
 - `extensionName` (optional) - export this extension of the configuration instead of the configuration itself. Give the extension's name as the infobase knows it (the extension configuration's `Name`); the EDT project name of an extension project of this configuration is accepted too. With an extension project in `projectName` it must be omitted or name that same extension.
 - `allowOutOfDate` (optional, default `false`) - see "Infobase vs project" below.

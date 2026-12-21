@@ -130,6 +130,26 @@ public class GetJobStatusToolTest
             "Accepted | safely", "Finished work", "## Result", "terminal result"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
+    /** A dedicated registry's job (search_in_code) keeps on a poll the location its starting call supplied. */
+    @Test
+    public void testADedicatedJobKeepsTheLocationItsStartingCallSupplied() throws Exception
+    {
+        try (BackgroundJobs search = new BackgroundJobs(20, 2))
+        {
+            GetJobStatusTool withSearch = new GetJobStatusTool(jobs, null, search);
+            String supplied = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "caller-search-root") //$NON-NLS-1$
+                .toString();
+            JobSnapshot started;
+            try (var caller = com.ditrix.edt.mcp.server.utils.LocationScrubber.asCaller(java.util.List.of(supplied)))
+            {
+                started = search.start("search_in_code", 5_000L, "Accepted", progress -> "searched " + supplied); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            }
+            search.await(started.getId(), 2_000L);
+            String result = withSearch.execute(Map.of("jobId", started.getId(), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertContains(result, "searched " + supplied); //$NON-NLS-1$
+        }
+    }
+
     private static void assertContains(String value, String... expected)
     {
         for (String part : expected)

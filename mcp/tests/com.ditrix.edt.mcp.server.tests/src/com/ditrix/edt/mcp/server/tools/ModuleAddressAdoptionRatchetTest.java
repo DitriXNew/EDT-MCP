@@ -347,7 +347,7 @@ public class ModuleAddressAdoptionRatchetTest
         return properties != null && properties.isJsonObject() ? properties.getAsJsonObject() : new JsonObject();
     }
 
-    private static Path sourceRoot()
+    static Path sourceRoot()
     {
         Path root = Path.of(System.getProperty("user.dir")).toAbsolutePath(); //$NON-NLS-1$
         while (root != null && !Files.isRegularFile(root.resolve("CLAUDE.md"))) //$NON-NLS-1$

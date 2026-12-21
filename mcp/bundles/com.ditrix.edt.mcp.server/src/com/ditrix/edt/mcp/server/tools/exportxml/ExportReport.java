@@ -11,6 +11,7 @@ import java.util.List;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.utils.FrontMatter;
 
 /** Formats observed success or an absent root after the last export attempt. */
@@ -23,11 +24,12 @@ final class ExportReport
     /** @param externalRoots the proven external roots, or {@code null} for a configuration or extension */
     static String success(String projectName, Path outputPath, List<String> externalRoots, boolean outsideWorkspace)
     {
+        String shown = AllowedRoots.displayOr(outputPath, outputPath.toString());
         FrontMatter fm = FrontMatter.create()
             .put("tool", XmlExport.NAME) //$NON-NLS-1$
             .put("status", "success") //$NON-NLS-1$ //$NON-NLS-2$
             .put(McpKeys.PROJECT, projectName)
-            .put(XmlExport.KEY_OUTPUT_PATH, outputPath.toString());
+            .put(XmlExport.KEY_OUTPUT_PATH, shown);
         if (outsideWorkspace)
         {
             fm.put("outsideWorkspace", true); //$NON-NLS-1$
@@ -37,7 +39,7 @@ final class ExportReport
         body.append(externalRoots == null ? "# Configuration exported to XML files\n\n" //$NON-NLS-1$
             : "# External objects exported to XML files\n\n"); //$NON-NLS-1$
         body.append("- Project: ").append(projectName).append('\n'); //$NON-NLS-1$
-        body.append("- Output path: ").append(outputPath).append('\n'); //$NON-NLS-1$
+        body.append("- Output path: ").append(shown).append('\n'); //$NON-NLS-1$
         if (externalRoots != null)
         {
             body.append("- Root files: ").append(ExportRoot.list(externalRoots)).append('\n'); //$NON-NLS-1$

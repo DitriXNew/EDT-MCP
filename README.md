@@ -196,6 +196,11 @@ below common client timeouts ([request timeouts](docs/clients.md#request-timeout
 **Explicit stdio `-headless` allows everything:** per-tool disabling, read-only presets and the consent window do not apply.
 Preview/confirm steps and tool preconditions still apply. See the [security and trust model](docs/security.md).
 
+**Locations outside a project go through named Allowed roots.** No tool takes an absolute path: pass
+`<root>/<relative path>`; `get_server_status` lists the root names. Upgrading: existing unnamed entries in
+**Allowed roots** get names from their last folder on first use (shown on the General tab); a headless or CI EDT
+declares `EDT_MCP_ALLOWED_ROOTS=name=folder;name=folder`. See [Allowed roots](docs/security.md).
+
 ## Documentation
 
 | Article | Contents |

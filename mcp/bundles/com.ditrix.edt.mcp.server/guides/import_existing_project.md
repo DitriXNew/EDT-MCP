@@ -8,7 +8,7 @@ Adds an EXISTING EDT project folder to the workspace where it lies, like File ->
 
 ## Parameter details
 
-- **path** (required): absolute path of the project folder that directly contains `.project` (not its parent, not `src`). The project name is read from `<name>` in `.project`; there is no way to rename on import, because `Base-Project` and `PROJECT.PMF` of dependent projects refer to that name.
+- **path** (required): `<root>/<path>` of the project folder that directly contains `.project` (not its parent, not `src`). The project name is read from `<name>` in `.project`; there is no way to rename on import, because `Base-Project` and `PROJECT.PMF` of dependent projects refer to that name.
 - **waitSeconds** (default `20`, integer `0..45`): how long this call waits for the registration and the start before it answers with the background `jobId`. Expiry does not cancel anything.
 
 ## Example
@@ -27,7 +27,7 @@ then, for an extension from the same clone:
 
 Each refusal names the cause and what to do; the workspace is untouched when one is returned.
 
-- the path is absolute, exists and is a directory;
+- the path lies inside its Allowed root, exists and is a directory;
 - the folder has `.project` (readable, with a `<name>`) and a complete `DT-INF/PROJECT.PMF`;
 - `.project` declares a configuration, extension or external-objects nature;
 - no workspace project has that name (a case variant counts on a case-insensitive file system). If that project already points at this folder the answer says it is already imported and what state it is in; if it is closed, it is simply opened;

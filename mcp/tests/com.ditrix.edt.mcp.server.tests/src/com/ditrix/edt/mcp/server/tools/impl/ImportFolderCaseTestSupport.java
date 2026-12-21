@@ -30,6 +30,7 @@ import org.junit.Before;
 import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportLifecycle;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportRunner;
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -150,7 +151,7 @@ public abstract class ImportFolderCaseTestSupport
     String executeXml(String name, RecordingRunner runner)
     {
         return ImportXmlTestJobs.run(
-            Map.of("importPath", dump.toString(), "projectName", name), runner, new ReadyLifecycle(), 5_000);
+            Map.of("importPath", AllowedRootsFixture.rooted(dump), "projectName", name), runner, new ReadyLifecycle(), 5_000);
     }
 
     static class RecordingRunner implements IImportRunner

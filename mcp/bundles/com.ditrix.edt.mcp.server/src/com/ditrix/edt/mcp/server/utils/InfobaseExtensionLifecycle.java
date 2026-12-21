@@ -212,7 +212,7 @@ public final class InfobaseExtensionLifecycle
         if (file && request.cfePath() == null)
         {
             String missingFile = "cfePath is required for " + request.action() //$NON-NLS-1$
-                + "; pass an absolute path to a readable .cfe file."; //$NON-NLS-1$
+                + "; pass the '<root>/<path>' of a readable .cfe file."; //$NON-NLS-1$
             return INSTALL.equals(request.action()) ? missingFile
                 + " To create an empty extension without a .cfe, use create_project with projectKind='extension', " //$NON-NLS-1$
                 + "name and baseProjectName, then preview update_database on the base project's application " //$NON-NLS-1$
@@ -231,7 +231,7 @@ public final class InfobaseExtensionLifecycle
                 || !path.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".cfe")
                 || !Files.isRegularFile(path) || !Files.isReadable(path))
             {
-                return "Invalid cfePath '" + path + "'; pass an absolute path to an existing readable .cfe file.";
+                return "Invalid cfePath '" + path + "'; pass the '<root>/<path>' of an existing readable .cfe file.";
             }
             try
             {

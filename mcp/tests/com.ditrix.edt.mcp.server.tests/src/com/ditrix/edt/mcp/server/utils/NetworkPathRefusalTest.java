@@ -8,8 +8,6 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -110,68 +108,39 @@ public class NetworkPathRefusalTest
         }
     }
 
-    @Test
-    public void anAbsoluteToolPathOnAShareIsRefusedUnlessUnderAnAllowedRoot()
-    {
-        String problem = WorkspacePaths.networkPathProblem(SHARE + "\\x.cfe", "cfePath"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNotNull(problem);
-        assertTrue(problem, problem.startsWith("cfePath '" + SHARE + "\\x.cfe'")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(problem, problem.contains("ask the user to add the share to Allowed roots in EDT Preferences > MCP Server")); //$NON-NLS-1$
-        for (String device : new String[] { "\\\\?\\C:\\x.cfe", "\\\\.\\pipe\\x", "\\??\\C:\\x" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        {
-            assertNotNull(device, WorkspacePaths.networkPathProblem(device, "cfePath")); //$NON-NLS-1$
-        }
-        assertNull(WorkspacePaths.networkPathProblem("C:\\local\\x.cfe", "cfePath")); //$NON-NLS-1$ //$NON-NLS-2$
-        IllegalArgumentException profiling = assertThrows(IllegalArgumentException.class,
-            () -> ProfilingFiles.absolute(SHARE + "\\x.pff", "path")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(profiling.getMessage(), profiling.getMessage().contains("network share")); //$NON-NLS-1$
-    }
-
-    private static boolean windows()
-    {
-        return java.io.File.separatorChar == '\\';
-    }
-
     /** A native absolute root that never exists, so nothing below it can be probed by accident. */
-    private static Path nativeRoot()
+    private static AllowedRoots.Config noSuchRoot()
     {
-        return Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().resolve("zz-no-such-allowed-root"); //$NON-NLS-1$ //$NON-NLS-2$
+        Path root = Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().resolve("zz-no-such-allowed-root"); //$NON-NLS-1$ //$NON-NLS-2$
+        return new AllowedRoots.Config(List.of(new AllowedRoots.Root("r", root)), List.of(), false); //$NON-NLS-1$
     }
 
-    /** Elsewhere a Windows share spelling is not an absolute path, so no root can contain it. */
+    /** A share or device spelling is no '<root>/<path>': refused by its spelling, before anything is probed. */
     @Test
-    public void aWindowsShareSpellingIsUnderNoRootOffWindows()
-    {
-        org.junit.Assume.assumeFalse(windows());
-        String configured = nativeRoot().toString();
-        assertFalse(WorkspacePaths.isUnderAllowedRootByName(SHARE + "\\x.cfe", null, configured)); //$NON-NLS-1$
-        assertNotNull(WorkspacePaths.networkPathProblem(SHARE + "\\x.cfe", "cfePath")); //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    @Test
-    public void aShareNamedByAnAllowedRootIsJudgedByNameOnly()
-    {
-        org.junit.Assume.assumeTrue("a share is an absolute root only on Windows", windows()); //$NON-NLS-1$
-        String configured = SHARE + ";" + nativeRoot(); //$NON-NLS-1$
-        assertTrue(WorkspacePaths.isUnderAllowedRootByName(SHARE + "\\x.cfe", null, configured)); //$NON-NLS-1$
-        assertFalse(WorkspacePaths.isUnderAllowedRootByName("\\\\192.0.2.2\\share\\x.cfe", null, configured)); //$NON-NLS-1$
-        assertFalse(WorkspacePaths.isUnderAllowedRootByName(SHARE + "\\..\\other\\x.cfe", null, configured)); //$NON-NLS-1$
-        assertFalse(WorkspacePaths.isUnderAllowedRootByName("relative\\x.cfe", null, configured)); //$NON-NLS-1$
-    }
-
-    /** The Allowed-roots check asks nothing about a path that lies under no root by name. */
-    @Test
-    public void theAllowedRootsCheckNeverAsksAboutAPathUnderNoRoot() throws IOException
+    public void aShareOrDeviceLocationIsRefusedWithoutAProbe()
     {
         RecordingProbe probe = new RecordingProbe();
-        String configured = nativeRoot().toString();
-        for (String value : new String[] { SHARE + "\\x", "//192.0.2.1/share/x" }) //$NON-NLS-1$ //$NON-NLS-2$
+        for (String value : new String[] { SHARE + "\\x.cfe", "//192.0.2.1/share/x", "\\\\?\\C:\\x.cfe", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "\\\\.\\pipe\\x", "\\??\\C:\\x" }) //$NON-NLS-1$ //$NON-NLS-2$
         {
-            assertFalse(WorkspacePaths.isAllowed(Path.of(value), null, configured, probe));
+            IllegalArgumentException refused = assertThrows(value, IllegalArgumentException.class,
+                () -> AllowedRoots.resolve(value, "cfePath", noSuchRoot(), probe)); //$NON-NLS-1$
+            assertTrue(refused.getMessage(), refused.getMessage().startsWith("cfePath must be '<root>/<relative path>'")); //$NON-NLS-1$
+            assertFalse("the share is not echoed: " + refused.getMessage(), refused.getMessage().contains("192.0.2.1")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Allowed roots: r.")); //$NON-NLS-1$
         }
         assertTrue("asked about " + probe.asked, probe.asked.isEmpty()); //$NON-NLS-1$
-        // A path under a root by name is asked about, so the probe is genuinely the one consulted.
-        WorkspacePaths.isAllowed(nativeRoot().resolve("x"), null, configured, probe); //$NON-NLS-1$
+        IllegalArgumentException profiling = assertThrows(IllegalArgumentException.class,
+            () -> ProfilingFiles.location(SHARE + "\\x.pff", "exportPath")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(profiling.getMessage(), profiling.getMessage().contains("must be '<root>/<relative path>'")); //$NON-NLS-1$
+    }
+
+    /** A location under a root by name is probed, so the probe is genuinely the one consulted. */
+    @Test
+    public void aLocationUnderARootIsProbed()
+    {
+        RecordingProbe probe = new RecordingProbe();
+        assertThrows(IllegalArgumentException.class, () -> AllowedRoots.resolve("r/x", "cfePath", noSuchRoot(), probe)); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(probe.asked.isEmpty());
     }
 }

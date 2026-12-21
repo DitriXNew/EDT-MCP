@@ -60,6 +60,8 @@ from harness import (
     EXT_OBJECTS_REL,
     TESTS_PROJECT_REL,
     REPO_ROOT,
+    allowed_roots,
+    rooted,
 )
 
 TOOL = "import_project_from_file"
@@ -169,7 +171,7 @@ def test_cf_file_becomes_a_started_configuration_project():
     requires_live_infobase("the .cf conversion needs an installed 1C:Enterprise platform")
     _ensure_absent(_CF_PROJECT)
     try:
-        finished, text = _import_to_completion({"filePath": _CF, "projectName": _CF_PROJECT})
+        finished, text = _import_to_completion({"filePath": rooted(_CF), "projectName": _CF_PROJECT})
         assert finished, "the .cf import must succeed:\n" + text
         assert_contains(text, "| Project | %s |" % _CF_PROJECT, "the answer names the new project")
         assert_contains(text, "| Project kind | configuration |", "EDT made a configuration project")
@@ -195,7 +197,7 @@ def test_cfe_file_becomes_an_extension_linked_to_its_base():
     _ensure_absent(_CFE_PROJECT)
     try:
         finished, text = _import_to_completion(
-            {"filePath": _CFE, "projectName": _CFE_PROJECT, "baseProjectName": PROJECT})
+            {"filePath": rooted(_CFE), "projectName": _CFE_PROJECT, "baseProjectName": PROJECT})
         assert finished, "the .cfe import must succeed:\n" + text
         assert_contains(text, "| Project kind | extension |", "EDT made an extension project")
         assert_contains(text, "| Base project | %s |" % PROJECT, "the extension is linked to its base")
@@ -214,7 +216,7 @@ def test_epf_file_becomes_a_standalone_external_objects_project():
     requires_live_infobase("the .epf conversion needs an installed 1C:Enterprise platform")
     _ensure_absent(_EPF_PROJECT)
     try:
-        finished, text = _import_to_completion({"filePath": _EPF, "projectName": _EPF_PROJECT})
+        finished, text = _import_to_completion({"filePath": rooted(_EPF), "projectName": _EPF_PROJECT})
         assert finished, "the .epf import must succeed:\n" + text
         assert_contains(text, "| Project kind | external objects |", "EDT made an external-objects project")
         assert_contains(text, "| External objects | ExternalDataProcessor.ExtProc |",
@@ -236,8 +238,8 @@ def test_epf_import_into_an_external_location():
         folder = os.path.join(root, name)
         os.mkdir(folder)
         try:
-            finished, text = _import_to_completion({"filePath": _EPF, "projectName": name,
-                                                    "location": folder})
+            finished, text = _import_to_completion({"filePath": rooted(_EPF), "projectName": name,
+                                                    "location": rooted(folder)})
             assert finished, "the .epf import at an explicit location must succeed:\n" + text
             assert_contains(text, "| Placement | external |")
             assert_not_contains(text, "| Path |", "the answer has no project folder row")
@@ -271,12 +273,14 @@ def test_binary_import_rejects_a_location_name_mismatch():
     with tempfile.TemporaryDirectory(prefix="edt_binary_mismatch_") as root:
         folder = os.path.join(root, other)
         try:
-            result = call(TOOL, {"filePath": _EPF, "projectName": name, "location": folder})
+            result = call(TOOL, {"filePath": rooted(_EPF), "projectName": name, "location": rooted(folder)})
             if not result.is_error:
                 _import_to_completion_from(result)
             error = assert_error(result, "binary import project name mismatch must fail before starting a job")
-            assert_error_quality(error, names=[name, other, folder],
+            # The folder is named by its Allowed root, never as an absolute path.
+            assert_error_quality(error, names=[name, other, rooted(folder)],
                                  suggests=["Make projectName and the last folder equal"])
+            assert_names_no_location(error, folder, "the refusal prints no absolute folder")
             assert not os.path.exists(folder)
             projects = call("list_projects", {"format": "json"})
             assert_ok(projects, "check that the mismatch left no project")
@@ -300,7 +304,7 @@ def test_erf_file_with_a_base_is_linked_to_it():
     _ensure_absent(_ERF_PROJECT)
     try:
         finished, text = _import_to_completion(
-            {"filePath": _ERF, "projectName": _ERF_PROJECT, "baseProjectName": PROJECT,
+            {"filePath": rooted(_ERF), "projectName": _ERF_PROJECT, "baseProjectName": PROJECT,
              "waitSeconds": 0})
         assert finished, "the .erf import must succeed:\n" + text
         assert_contains(text, "| External objects | ExternalReport.ExtReport |",
@@ -322,7 +326,7 @@ def test_a_damaged_file_fails_the_conversion_and_creates_nothing():
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(b"this is not a 1C external data processor")
-        finished, text = _import_to_completion({"filePath": broken, "projectName": _BROKEN_PROJECT})
+        finished, text = _import_to_completion({"filePath": rooted(broken), "projectName": _BROKEN_PROJECT})
         assert not finished, "a damaged file must not import:\n" + text
         assert_contains(text, "No project was created", "the failure says nothing was left behind")
         lp = call("list_projects", {})
@@ -338,7 +342,7 @@ def test_a_damaged_file_fails_the_conversion_and_creates_nothing():
 def test_a_platform_version_that_matches_nothing_is_refused_naming_it():
     """platformVersion is resolved before any job starts; an unmatched one is refused at once and
     named, with or without a platform on the machine."""
-    r = call(TOOL, {"filePath": _CF, "projectName": _REFUSED_PROJECT, "platformVersion": "0.0.1"})
+    r = call(TOOL, {"filePath": rooted(_CF), "projectName": _REFUSED_PROJECT, "platformVersion": "0.0.1"})
     e = assert_error(r, "an unmatched platformVersion")
     assert_error_quality(e, names=["0.0.1"], suggests=["platformVersion"],
                          ctx="the refusal names the value and the parameter")
@@ -385,7 +389,7 @@ def test_without_a_platform_the_call_is_refused_at_once():
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(b"this is not a 1C configuration file")
-        r = call(TOOL, {"filePath": damaged, "projectName": _REFUSED_PROJECT})
+        r = call(TOOL, {"filePath": rooted(damaged), "projectName": _REFUSED_PROJECT})
         side = platform_precondition(r.is_error, r.error_text() if r.is_error else r.text)
         if side == "admitted":
             finished, text = _import_to_completion_from(r)
@@ -425,9 +429,22 @@ def test_missing_file_path_is_refused():
 
 
 @e2e_test(tool=TOOL, kind="action")
+def test_an_absolute_file_path_is_refused_naming_the_allowed_roots():
+    r = call(TOOL, {"filePath": _CF, "projectName": _REFUSED_PROJECT})
+    e = assert_error(r, "an absolute filePath")
+    assert_error_quality(e, names=["filePath"] + [n for n, _ in allowed_roots()],
+                         suggests=["must be '<root>/<relative path>'"],
+                         ctx="the refusal states the shape and lists the root names")
+    assert_not_contains(e, "jobId", "a refusal starts no job")
+    lp = call("list_projects", {})
+    assert _project_state(lp.text, _REFUSED_PROJECT) is None, "a refusal creates nothing"
+    assert_no_diff("a refused call touches nothing")
+
+
+@e2e_test(tool=TOOL, kind="action")
 def test_missing_project_name_is_refused_without_sending_to_list_projects():
     """The name is of a NEW project, so pointing at list_projects would be the wrong advice."""
-    r = call(TOOL, {"filePath": _CF})
+    r = call(TOOL, {"filePath": rooted(_CF)})
     e = assert_error(r, "no projectName")
     assert_error_quality(e, names=["projectName"], suggests=["NEW project"],
                          ctx="the refusal says the name is for a new project")
@@ -438,7 +455,7 @@ def test_missing_project_name_is_refused_without_sending_to_list_projects():
 @e2e_test(tool=TOOL, kind="action")
 def test_missing_file_is_refused_naming_it():
     missing = os.path.join(REPO_ROOT, "tests", "ImportFiles", "no_such_file_e2e_zzz.cf")
-    r = call(TOOL, {"filePath": missing, "projectName": _REFUSED_PROJECT})
+    r = call(TOOL, {"filePath": rooted(missing), "projectName": _REFUSED_PROJECT})
     e = assert_error(r, "a missing file")
     assert_error_quality(e, names=["no_such_file_e2e_zzz.cf"], suggests=[".cf"],
                          ctx="the refusal echoes the path")
@@ -448,7 +465,7 @@ def test_missing_file_is_refused_naming_it():
 
 @e2e_test(tool=TOOL, kind="action")
 def test_a_directory_is_refused_and_pointed_at_the_xml_tool():
-    r = call(TOOL, {"filePath": _FILES, "projectName": _REFUSED_PROJECT})
+    r = call(TOOL, {"filePath": rooted(_FILES), "projectName": _REFUSED_PROJECT})
     e = assert_error(r, "a directory instead of a file")
     assert_error_quality(e, names=["ImportFiles"], suggests=["import_configuration_from_xml"],
                          ctx="a directory of XML belongs to the XML tool")
@@ -458,7 +475,7 @@ def test_a_directory_is_refused_and_pointed_at_the_xml_tool():
 
 @e2e_test(tool=TOOL, kind="action")
 def test_an_unsupported_extension_is_refused_listing_the_supported_ones():
-    r = call(TOOL, {"filePath": os.path.join(REPO_ROOT, "CLAUDE.md"), "projectName": _REFUSED_PROJECT})
+    r = call(TOOL, {"filePath": rooted(os.path.join(REPO_ROOT, "CLAUDE.md")), "projectName": _REFUSED_PROJECT})
     e = assert_error(r, "an .md file")
     assert_error_quality(e, names=["CLAUDE.md"], suggests=[".cf, .cfe, .epf, .erf"],
                          ctx="the refusal lists what is supported")
@@ -467,7 +484,7 @@ def test_an_unsupported_extension_is_refused_listing_the_supported_ones():
 
 @e2e_test(tool=TOOL, kind="action")
 def test_an_existing_project_name_is_refused():
-    r = call(TOOL, {"filePath": _CF, "projectName": PROJECT})
+    r = call(TOOL, {"filePath": rooted(_CF), "projectName": PROJECT})
     e = assert_error(r, "the fixture's own name")
     assert_error_quality(e, names=[PROJECT], suggests=["new project name"],
                          ctx="the taken-name guard names the project and the fix")
@@ -477,7 +494,7 @@ def test_an_existing_project_name_is_refused():
 
 @e2e_test(tool=TOOL, kind="action")
 def test_an_illegal_project_name_is_refused():
-    r = call(TOOL, {"filePath": _CF, "projectName": "bad/name"})
+    r = call(TOOL, {"filePath": rooted(_CF), "projectName": "bad/name"})
     e = assert_error(r, "a project name with a slash")
     assert_error_quality(e, names=["bad/name"], suggests=["another name"],
                          ctx="the refusal names the value")
@@ -487,7 +504,7 @@ def test_an_illegal_project_name_is_refused():
 
 @e2e_test(tool=TOOL, kind="action")
 def test_a_cfe_without_a_base_is_refused():
-    r = call(TOOL, {"filePath": _CFE, "projectName": _REFUSED_PROJECT})
+    r = call(TOOL, {"filePath": rooted(_CFE), "projectName": _REFUSED_PROJECT})
     e = assert_error(r, "a .cfe with no base")
     assert_error_quality(e, names=["baseProjectName"], suggests=["list_projects"],
                          ctx="an extension needs the project it extends")
@@ -496,7 +513,7 @@ def test_a_cfe_without_a_base_is_refused():
 
 @e2e_test(tool=TOOL, kind="action")
 def test_a_cf_with_a_base_is_refused():
-    r = call(TOOL, {"filePath": _CF, "projectName": _REFUSED_PROJECT, "baseProjectName": PROJECT})
+    r = call(TOOL, {"filePath": rooted(_CF), "projectName": _REFUSED_PROJECT, "baseProjectName": PROJECT})
     e = assert_error(r, "a .cf with a base")
     assert_error_quality(e, names=["baseProjectName"], suggests=["Omit baseProjectName"],
                          ctx="a configuration depends on nothing")
@@ -505,7 +522,7 @@ def test_a_cf_with_a_base_is_refused():
 
 @e2e_test(tool=TOOL, kind="action")
 def test_an_unknown_base_is_refused():
-    r = call(TOOL, {"filePath": _EPF, "projectName": _REFUSED_PROJECT,
+    r = call(TOOL, {"filePath": rooted(_EPF), "projectName": _REFUSED_PROJECT,
                     "baseProjectName": "NoSuchBaseProject_e2e_zzz"})
     e = assert_error(r, "an unknown base")
     assert_error_quality(e, names=["NoSuchBaseProject_e2e_zzz"], suggests=["list_projects"],
@@ -516,7 +533,7 @@ def test_an_unknown_base_is_refused():
 @e2e_test(tool=TOOL, kind="action")
 def test_an_extension_is_refused_as_a_base():
     """The base must be a CONFIGURATION project; the extension fixture is not one."""
-    r = call(TOOL, {"filePath": _CFE, "projectName": _REFUSED_PROJECT,
+    r = call(TOOL, {"filePath": rooted(_CFE), "projectName": _REFUSED_PROJECT,
                     "baseProjectName": TESTS_PROJECT})
     e = assert_error(r, "an extension as the base")
     assert_error_quality(e, names=[TESTS_PROJECT], suggests=["configuration project"],
@@ -526,7 +543,7 @@ def test_an_extension_is_refused_as_a_base():
 
 @e2e_test(tool=TOOL, kind="action")
 def test_wait_seconds_out_of_range_is_refused():
-    r = call(TOOL, {"filePath": _CF, "projectName": _REFUSED_PROJECT, "waitSeconds": 46})
+    r = call(TOOL, {"filePath": rooted(_CF), "projectName": _REFUSED_PROJECT, "waitSeconds": 46})
     e = assert_error(r, "waitSeconds above the maximum")
     assert_error_quality(e, names=["waitSeconds"], suggests=["0 to 45"],
                          ctx="the refusal names the range")

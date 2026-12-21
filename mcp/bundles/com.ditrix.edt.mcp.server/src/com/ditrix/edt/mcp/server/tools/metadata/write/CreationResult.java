@@ -25,7 +25,7 @@ public final class CreationResult
 {
     private CreationResult() {}
 
-    static String success(SuccessInfo info, String templateFilePath)
+    static String success(SuccessInfo info, String binaryNote)
     {
         ToolResult result = ToolResult.success()
             .put(McpKeys.ACTION, VAL_CREATED)
@@ -49,12 +49,9 @@ public final class CreationResult
         String created = MetadataTypeUtils.toCanonicalEnglishFqn(info.fqn);
         String message = "Created " + created + templateNote(info.kind, info.props, created) //$NON-NLS-1$
             + writerNote(info.props) + moduleNote(info.kind, info.name);
-        if (templateFilePath != null)
+        if (binaryNote != null)
         {
-            result.put("templateFilePath", templateFilePath); //$NON-NLS-1$
-            message += info.persisted
-                ? ". Create missing parent folders, copy the file to templateFilePath without overwriting, then refresh the project in EDT." //$NON-NLS-1$
-                : ". Disk export is unconfirmed. Wait for successful export before copying to templateFilePath, then refresh EDT."; //$NON-NLS-1$
+            message += binaryNote;
         }
         if (info.props.setAsDefault && info.kind != null && MdClassPackage.Literals.BASIC_TEMPLATE.isSuperTypeOf(info.kind))
         {

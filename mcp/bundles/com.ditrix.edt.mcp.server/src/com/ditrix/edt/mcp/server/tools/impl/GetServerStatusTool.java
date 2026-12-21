@@ -21,6 +21,7 @@ import com.ditrix.edt.mcp.server.execution.ServerRuntime;
 import com.ditrix.edt.mcp.server.host.PluginState;
 import com.ditrix.edt.mcp.server.host.PluginContext;
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.utils.EdtVersion;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
@@ -118,6 +119,8 @@ public class GetServerStatusTool implements IMcpTool
     /** Output key: whether the MCP server is currently running. */
     private static final String KEY_RUNNING = "running"; //$NON-NLS-1$
 
+    private static final String KEY_ALLOWED_ROOTS = "allowedRoots"; //$NON-NLS-1$
+
     @Override
     public String getName()
     {
@@ -163,6 +166,7 @@ public class GetServerStatusTool implements IMcpTool
             .booleanProperty("plainTextMode", "Whether JSON responses are forced to plain text") //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("checksFolderConfigured", "Whether a checks folder path is configured") //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("authEnabled", "Whether bearer-token authentication is enabled") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringArrayProperty(KEY_ALLOWED_ROOTS, "Allowed root names for location parameters ('<root>/<path>')")
             .objectProperty("formRenderFlags", //$NON-NLS-1$
                 "atStartup is the mode when this plugin activated; requested is the current " //$NON-NLS-1$
                     + "system property. EDT binds these modes at class initialization; changing them " //$NON-NLS-1$
@@ -237,6 +241,8 @@ public class GetServerStatusTool implements IMcpTool
             result.put("plainTextMode", plainTextMode); //$NON-NLS-1$
             result.put("checksFolderConfigured", checksFolderConfigured); //$NON-NLS-1$
             result.put("authEnabled", authEnabled); //$NON-NLS-1$
+            // Names only: a location parameter takes '<root>/<path>'; the folders are never shown.
+            result.put(KEY_ALLOWED_ROOTS, AllowedRoots.names());
 
             // EDT-startup render modes and raw requested System properties:
             // the diagnostic for a blank get_form_screenshot / get_form_layout_snapshot.

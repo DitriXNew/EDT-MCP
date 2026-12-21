@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -142,36 +141,24 @@ public final class ConfigurationFileExportSupport
     }
 
     /**
-     * Checks the shape of the requested output file without touching EDT: absolute, named
+     * Checks the shape of the requested output file without touching EDT: inside an Allowed root, named
      * {@code .cf}/{@code .cfe}, in an existing folder, and not existing yet (never overwritten).
      *
      * @param key the parameter name to use in messages
-     * @param raw the caller's value (non-blank)
+     * @param raw the caller's value, {@code <root>/<relative path>}
      * @return the validated path or the refusal
      */
     public static OutputFile validateOutputFile(String key, String raw)
     {
-        String network = WorkspacePaths.networkPathProblem(raw.trim(), key);
-        if (network != null)
-        {
-            return new OutputFile(null, network);
-        }
         Path path;
         try
         {
-            path = Path.of(raw.trim());
+            path = AllowedRoots.resolve(raw.trim(), key).path();
         }
-        catch (InvalidPathException e)
+        catch (IllegalArgumentException refused)
         {
-            return new OutputFile(null, key + " '" + raw + "' is not a valid file path: " //$NON-NLS-1$ //$NON-NLS-2$
-                + e.getReason() + ". Pass the absolute path of the .cf/.cfe file to create."); //$NON-NLS-1$
+            return new OutputFile(null, refused.getMessage());
         }
-        if (!path.isAbsolute())
-        {
-            return new OutputFile(null, key + " must be an absolute path, but was '" + raw //$NON-NLS-1$
-                + "'. Pass the full path of the file to create, e.g. C:\\export\\MyConfiguration.cf."); //$NON-NLS-1$
-        }
-        path = path.normalize();
         Path fileName = path.getFileName();
         String lower = lowerName(path);
         boolean cf = lower.endsWith(CF);

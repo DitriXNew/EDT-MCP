@@ -10,6 +10,7 @@ import static com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataServi
 import static com.ditrix.edt.mcp.server.tools.metadata.write.CreateNestedSubsystem.NestedSubsystemRequest;
 import static com.ditrix.edt.mcp.server.tools.metadata.write.CreateTopObject.TopLevelRequest;
 
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -24,17 +25,22 @@ import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService.Session;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver.CreateTarget;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
+import com.ditrix.edt.mcp.server.utils.TemplateContentSupport;
 import com.google.gson.JsonObject;
 
 /** Resolves existing owners and chooses a collection or external root before the write. */
 final class CreationTarget
 {
+    /** The file a new AddIn or BinaryData template copies in, as {@code <root>/<file>}. */
+    static final String KEY_TEMPLATE_FILE = "templateFile"; //$NON-NLS-1$
+
     private final Session session;
 
     /**
@@ -73,6 +79,11 @@ final class CreationTarget
         {
             return propErr;
         }
+        String templateFileError = resolveTemplateFile(params, props);
+        if (templateFileError != null)
+        {
+            return templateFileError;
+        }
 
         ResolvedProject lookup = session.resolve(request.projectName(), normFqn);
         if (lookup.hasError())
@@ -80,6 +91,35 @@ final class CreationTarget
             return lookup.error;
         }
         return Session.prepare(lookup.project, () -> prepareMetadataNode(lookup, request, props));
+    }
+
+    /** Resolves {@code templateFile} for a binary template, before anything is written. */
+    private static String resolveTemplateFile(Map<String, String> params, Props props)
+    {
+        String value = JsonUtils.extractStringArgument(params, KEY_TEMPLATE_FILE);
+        if (value == null)
+        {
+            return null;
+        }
+        if (props.templateType == null || !TemplateContentSupport.isBinary(props.templateType))
+        {
+            return ToolResult.error("templateFile applies only with templateType AddIn or BinaryData. Set " //$NON-NLS-1$
+                + "templateType to one of them, or drop templateFile.").toJson(); //$NON-NLS-1$
+        }
+        try
+        {
+            props.templateFile = AllowedRoots.resolve(value, KEY_TEMPLATE_FILE).path();
+        }
+        catch (IllegalArgumentException e)
+        {
+            return ToolResult.error(e.getMessage()).toJson();
+        }
+        if (!Files.isRegularFile(props.templateFile))
+        {
+            return ToolResult.error("templateFile '" + value + "' is not an existing file. Pass the " //$NON-NLS-1$ //$NON-NLS-2$
+                + "'<root>/<file>' of the add-in or binary file to copy in.").toJson(); //$NON-NLS-1$
+        }
+        return null;
     }
 
     private Supplier<String> prepareMetadataNode(ResolvedProject lookup, NodeRequest request, Props props)

@@ -51,6 +51,7 @@ from harness import (
     default_project_dir,
     read_disk,
     read_fixture_file,
+    rooted,
     settle_or_fail,
     wait_for_project_ready,
     e2e_test,
@@ -732,7 +733,7 @@ def test_extension_compatibility_defaults_to_the_base_mode_not_the_runtime():
     _ensure_absent(NEW_BASE_8327)
     dump_dir = tempfile.mkdtemp(prefix="edt_706_e2e_")
     try:
-        ex = export_call({"projectName": PROJECT, "outputPath": dump_dir})
+        ex = export_call({"projectName": PROJECT, "outputPath": rooted(dump_dir)})
         if ex.is_error and _EXPORT_API_ABSENT in (ex.error_text() or ""):
             raise E2ESkip("the CLI export API is not installed in this EDT; no base with a lower "
                           "compatibility mode can be manufactured")
@@ -747,7 +748,7 @@ def test_extension_compatibility_defaults_to_the_base_mode_not_the_runtime():
         with open(configuration_xml, "w", encoding="utf-8") as f:
             f.write(text)
 
-        im = import_xml_call({"importPath": dump_dir, "projectName": NEW_BASE_8327})
+        im = import_xml_call({"importPath": rooted(dump_dir), "projectName": NEW_BASE_8327})
         assert_ok(im, "import the patched dump as a new base")
         settle_or_fail("the imported base before it is extended")
 
@@ -828,11 +829,12 @@ def test_create_configuration_in_an_external_folder():
         folder = os.path.join(root, "DifferentFolderName")
         try:
             result = call("create_project", {"projectKind": "configuration", "name": name,
-                                             "location": folder})
+                                             "location": rooted(folder)})
             assert_ok(result, "create a configuration at an explicit location")
             assert result.structured["project"] == name
             assert result.structured["placement"] == "external" and "path" not in result.structured
             assert_contains(result.structured["message"], "deleteExternalContent=true")
+            assert_names_no_location(result.text, folder, "the answer names no absolute folder")
             assert os.path.isfile(os.path.join(folder, ".project"))
             projects = call("list_projects", {"format": "json"})
             assert_ok(projects, "look up the new project independently")

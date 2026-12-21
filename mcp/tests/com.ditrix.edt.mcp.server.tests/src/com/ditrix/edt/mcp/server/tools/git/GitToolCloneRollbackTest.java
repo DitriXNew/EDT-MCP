@@ -28,6 +28,7 @@ import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.git.GitCloneTarget;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryBoundary;
@@ -42,6 +43,9 @@ import com.google.gson.JsonParser;
  */
 public class GitToolCloneRollbackTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private final List<Path> scratch = new ArrayList<>();
 
     private final List<ServerSocket> servers = new ArrayList<>();
@@ -118,7 +122,7 @@ public class GitToolCloneRollbackTest
         holder.start();
         Path target = scratchFolder().resolve("clone"); //$NON-NLS-1$
         List<String> argv = GitCommand.parseCommand("clone git://127.0.0.1:" + server.getLocalPort() + "/repo.git '" //$NON-NLS-1$ //$NON-NLS-2$
-            + target + "'"); //$NON-NLS-1$
+            + AllowedRootsFixture.rooted(target) + "'"); //$NON-NLS-1$
         GitCloneTarget.Checked checked = GitCloneTarget.check(target, List.of());
         assertTrue(String.valueOf(checked.refusal()), checked.ok());
 
@@ -167,7 +171,7 @@ public class GitToolCloneRollbackTest
         holder.start();
         Path target = scratchFolder().resolve("clone"); //$NON-NLS-1$
         List<String> argv = GitCommand.parseCommand("clone git://127.0.0.1:" + server.getLocalPort() + "/repo.git '" //$NON-NLS-1$ //$NON-NLS-2$
-            + target + "'"); //$NON-NLS-1$
+            + AllowedRootsFixture.rooted(target) + "'"); //$NON-NLS-1$
         GitCloneTarget.Checked checked = GitCloneTarget.check(target, List.of());
         assertTrue(String.valueOf(checked.refusal()), checked.ok());
         GitClone tool = new GitClone(jobs);

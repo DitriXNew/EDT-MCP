@@ -62,7 +62,7 @@ final class MergeRulesArguments
         if (params.containsKey(KEY_BASED_ON) && !isSet(params.get(KEY_BASED_ON)))
         {
             return ToolResult.error("Nothing was written: '" + KEY_BASED_ON //$NON-NLS-1$
-                + "' was sent blank, and a blank path names no file. Pass the absolute path of " //$NON-NLS-1$
+                + "' was sent blank, and a blank path names no file. Pass the '<root>/<path>' of " //$NON-NLS-1$
                 + "the rules file whose decisions this write should start from, or omit the " //$NON-NLS-1$
                 + "parameter entirely to author a fresh file.").toJson(); //$NON-NLS-1$
         }

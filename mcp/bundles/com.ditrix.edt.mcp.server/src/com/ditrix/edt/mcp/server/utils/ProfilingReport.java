@@ -344,6 +344,34 @@ public final class ProfilingReport
         return out.append('\n').toString();
     }
 
+    private static final java.util.regex.Pattern FILE_INFOBASE =
+        java.util.regex.Pattern.compile("(?i)(File\\s*=\\s*\"?)([^\";]*)"); //$NON-NLS-1$
+
+    /** A connection string with a file infobase's folder named by its Allowed root, or hidden. */
+    static String infobase(String connectionString)
+    {
+        if (connectionString == null)
+        {
+            return null;
+        }
+        java.util.regex.Matcher m = FILE_INFOBASE.matcher(connectionString);
+        StringBuilder out = new StringBuilder();
+        while (m.find())
+        {
+            String shown;
+            try
+            {
+                shown = AllowedRoots.displayOr(java.nio.file.Path.of(m.group(2).strip()), "<folder outside Allowed roots>"); //$NON-NLS-1$
+            }
+            catch (RuntimeException invalid)
+            {
+                shown = "<folder outside Allowed roots>"; //$NON-NLS-1$
+            }
+            m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(m.group(1) + shown));
+        }
+        return m.appendTail(out).toString();
+    }
+
     public static String identity(IProfilingResult result)
     {
         return "Measurement: " + MarkdownUtils.inlineCode(result.getName()) + "; date: "
@@ -403,7 +431,7 @@ public final class ProfilingReport
     public static String summary(IProfilingResult result, List<Row> all, List<Row> selected, int top)
     {
         StringBuilder out = new StringBuilder(identity(result)).append(unresolvedNotice(all)).append(totals(all));
-        out.append("Infobase: ").append(MarkdownUtils.inlineCode(result.getConnectionString()))
+        out.append("Infobase: ").append(MarkdownUtils.inlineCode(infobase(result.getConnectionString())))
             .append(". Debug targets: ").append(MarkdownUtils.inlineCode(result.getDebugTargets().toString()))
             .append(".\n\nModules: ").append(rollups(all, false).size()).append("; methods: ")
             .append(rollups(all, true).size()).append("; line records: ").append(all.size())
@@ -497,7 +525,7 @@ public final class ProfilingReport
         for (IProfilingResult result : shown)
         {
             out.append(MarkdownUtils.tableRow(text(result.getUuid()), result.getName(), text(result.getDateOfSession()),
-                result.getConnectionString(), number(rows(result).stream().mapToDouble(Row::time).sum()), text(result.getDebugTargets()),
+                infobase(result.getConnectionString()), number(rows(result).stream().mapToDouble(Row::time).sum()), text(result.getDebugTargets()),
                 text(result.getProfilingResults().size())));
         }
         return out.append('\n').toString();

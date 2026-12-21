@@ -6,7 +6,7 @@ Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT project name to export (required) |
-| outputPath | yes | string | XML directory: new, empty or a previous XML export; success replaces its entire contents (required) |
+| outputPath | yes | string | XML directory (required): new, empty or a previous XML export; success replaces its entire contents. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | waitSeconds | — | integer | Per-call wait, default 20, integer 0..45; expiry does not cancel export |
 
 ## Guide
@@ -14,7 +14,7 @@ Exports an EDT configuration project to 1C XML source files, equivalent to **Exp
 
 ## Parameters
 - `projectName` (required): an existing configuration, extension or external-objects project; a closed project is opened by EDT. The owner resolves it before preparing files.
-- `outputPath` (required): a new or empty directory, or a previous XML export; its contents are fully replaced on success. Relative paths are normalized to absolute. Use a fresh path to keep an earlier export. Refused before EDT handoff: the workspace root or a folder containing it, anything inside the workspace `.metadata`, a project folder or a folder containing one, and the home directory itself. A subfolder inside the workspace or a project is allowed. A populated destination is replaced only when it is a previous export: it holds a regular top-level `Configuration.xml`, no top-level entry is a symbolic link or junction, and every other top-level entry is a 1C XML export name (`Configuration.xml`, `ConfigDumpInfo.xml`, `Ext`, metadata-type folders), is written by the new export, or is an OS metadata file (`.DS_Store`, `Thumbs.db`, `desktop.ini`). Anything else (`.git`, README, CI files, a link, no `Configuration.xml`) refuses publication and keeps the old content. Only top-level entries are checked; links inside the old export are removed, never followed.
+- `outputPath` (required): a new or empty directory, or a previous XML export; its contents are fully replaced on success. Pass it as `<root>/<path>`. Use a fresh path to keep an earlier export. Refused before EDT handoff: the workspace root or a folder containing it, anything inside the workspace `.metadata`, a project folder or a folder containing one, and the home directory itself. A subfolder inside the workspace or a project is allowed. A populated destination is replaced only when it is a previous export: it holds a regular top-level `Configuration.xml`, no top-level entry is a symbolic link or junction, and every other top-level entry is a 1C XML export name (`Configuration.xml`, `ConfigDumpInfo.xml`, `Ext`, metadata-type folders), is written by the new export, or is an OS metadata file (`.DS_Store`, `Thumbs.db`, `desktop.ini`). Anything else (`.git`, README, CI files, a link, no `Configuration.xml`) refuses publication and keeps the old content. Only top-level entries are checked; links inside the old export are removed, never followed.
 - `waitSeconds`: per-call wait, default 20, integer 0..45. Zero returns immediately; expiry does not cancel export.
 
 ## Results and ownership

@@ -26,7 +26,7 @@ final class TechLogSources
     static List<Source> sources(Path path, Path named, long deadline) throws IOException
     {
         if (!path.isAbsolute() || !Files.exists(path))
-            throw new IOException("Path '" + path + "' must be an existing absolute file or directory; pass path again.");
+            throw new IOException("Path '" + path + "' must be an existing file or directory; pass path again.");
         List<Path> files = Files.isDirectory(path) ? discover(path, deadline) : List.of(path);
         List<Source> result = new ArrayList<>();
         for (Path file : files)

@@ -22,6 +22,8 @@ import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreation.KIND_STA
 
 import java.util.Map;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
@@ -89,8 +91,8 @@ public class CreateInfobaseTool implements IMcpTool
                 + "wraps an EXISTING file infobase (a 1Cv8.1CD must be present) with a standalone " //$NON-NLS-1$
                 + "server instead of creating a new one.", //$NON-NLS-1$
                 "create", "register") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(KEY_INFOBASE_FILE,
-                "Absolute file-infobase directory. Required unless infobaseServer + infobaseRef are given.") //$NON-NLS-1$
+            .stringProperty(KEY_INFOBASE_FILE, AllowedRoots.describe(
+                "File-infobase directory. Required unless infobaseServer + infobaseRef are given")) //$NON-NLS-1$
             .stringProperty(KEY_INFOBASE_SERVER,
                 "Existing cluster address, e.g. localhost:1541. Requires infobaseRef and mode='register'; " //$NON-NLS-1$
                 + "mutually exclusive with infobaseFile. Does not create a server database.") //$NON-NLS-1$
@@ -144,7 +146,7 @@ public class CreateInfobaseTool implements IMcpTool
             .stringProperty(KEY_APPLICATION_KIND,
                 "'infobase' or 'standaloneServer' — the kind of application created.") //$NON-NLS-1$
             .stringProperty(McpKeys.PROJECT, "Name of the configuration project.") //$NON-NLS-1$
-            .stringProperty(KEY_INFOBASE_FILE, "Path of the created infobase directory.") //$NON-NLS-1$
+            .stringProperty(KEY_INFOBASE_FILE, "The infobase directory, as '<root>/<path>'.") //$NON-NLS-1$
             .stringProperty(KEY_INFOBASE_SERVER, "Registered cluster address; server infobases only.") //$NON-NLS-1$
             .stringProperty(KEY_INFOBASE_REF, "Registered cluster infobase name; server infobases only.") //$NON-NLS-1$
             .stringProperty(KEY_INFOBASE_NAME, "Display name of the created infobase.") //$NON-NLS-1$
@@ -205,6 +207,12 @@ public class CreateInfobaseTool implements IMcpTool
 
     @Override
     public String execute(Map<String, String> params)
+    {
+        // Answers name a location by its Allowed root, never by the folder.
+        return LocationScrubber.scrubAnswer(executeInRoots(params));
+    }
+
+    private String executeInRoots(Map<String, String> params)
     {
         return InfobaseCreation.execute(params);
     }

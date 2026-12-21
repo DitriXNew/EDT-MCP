@@ -70,7 +70,7 @@ public class ExportConfigurationToXmlJobTest
                 String field = result.lines().filter(line -> line.startsWith("outputPath: ")).findFirst().orElseThrow();
                 String value = field.substring("outputPath: ".length());
                 // Windows paths use a double-quoted YAML scalar with escaped backslashes.
-                assertEquals(f.output.toString(), value.startsWith("\"")
+                assertEquals(AllowedRootsFixture.rooted(f.output), value.startsWith("\"")
                     ? JsonParser.parseString(value).getAsString() : value);
                 assertFalse(result, result.contains("jobId:")); //$NON-NLS-1$
                 assertEquals("<Metadata/>", Files.readString(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
@@ -254,7 +254,7 @@ public class ExportConfigurationToXmlJobTest
             assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
             assertTrue(result, result.contains("attempted twice")); //$NON-NLS-1$
             String message = JsonParser.parseString(result).getAsJsonObject().get("error").getAsString();
-            assertTrue(message, message.contains("'" + f.output.resolve("Configuration.xml") + "'"));
+            assertTrue(message, message.contains("'" + AllowedRootsFixture.shown(f.output.resolve("Configuration.xml")) + "'"));
             assertTrue(f.poll(id, "0").endsWith("\n## Result\n\n" + result)); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse(Files.exists(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$
         }
@@ -550,7 +550,7 @@ public class ExportConfigurationToXmlJobTest
         {
             Map<String, String> params = new HashMap<>();
             params.put("projectName", project); //$NON-NLS-1$
-            params.put("outputPath", destination.toString()); //$NON-NLS-1$
+            params.put("outputPath", AllowedRootsFixture.rooted(destination)); //$NON-NLS-1$
             if (wait != null)
             {
                 params.put("waitSeconds", wait); //$NON-NLS-1$

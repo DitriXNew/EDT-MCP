@@ -7,7 +7,7 @@ Compile external 1C data processors and reports into deployable files. NOT self-
 | --- | --- | --- | --- |
 | projectName | yes | string | EDT external-object project name to build (required). Must be a project created with create_project projectKind=externalObjects. |
 | objectName | — | string | Name of a single external data processor/report to build. Omit to build ALL external objects of the project. |
-| outputDir | yes | string | Filesystem directory the built .epf/.erf files are written to (required). Relative paths are resolved to absolute; the directory is created if missing. If the path exists but is a file, the call errors. |
+| outputDir | yes | string | Directory for the built .epf/.erf files (required); created if missing. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | recordBuildTime | — | boolean | Optional, default true. When true, the build time is written into each built object's Comment property ("Время сборки: <yyyy-MM-dd HH:mm:ss>") and the .mdo is flushed to disk, so the object records when it was last built. Set false to build without modifying the object (no Comment change, no .mdo diff); the build time is still reported in the response message either way. |
 | waitSeconds | — | integer | Per-call wait, default 20, integer 0..45; expiry does not cancel the build |
 
@@ -29,14 +29,14 @@ The platform compiles the object against an **associated infobase + a resolvable
 ## Parameter details
 - `projectName` (required) - the EDT external-object project to build. Must be a `projectKind=externalObjects` project.
 - `objectName` (optional) - the name of a single external data processor/report to build. **Omit to build ALL** external objects of the project.
-- `outputDir` (required) - filesystem directory the `.epf`/`.erf` files are written to. Relative paths are resolved to absolute; the directory is created if missing. If the path exists but is a file, the call errors. A directory outside the EDT workspace is allowed but flagged (`outsideWorkspace: true`) - the server is trusted-caller-only.
+- `outputDir` (required) - the directory the `.epf`/`.erf` files are written to, as `<root>/<path>` (an Allowed root name, see get_server_status); it is created if missing. If the path exists but is a file, the call errors. A directory outside the EDT workspace is allowed but flagged (`outsideWorkspace: true`) - the server is trusted-caller-only.
 - `waitSeconds` (optional, default `20`, integer `0..45`) - how long this call waits for the build. Finished within the wait: the terminal result inline. Otherwise a pending answer `{success: true, status: "running", jobId}` - `success` there means only "accepted"; poll `get_job_status` with the `jobId` until it is terminal and do not start the same build again. An invalid value is refused before anything runs; expiry of the wait never cancels the build.
 - `recordBuildTime` (optional, default `true`) - when `true`, the build time is written into each built object's `Comment` (`Время сборки: <yyyy-MM-dd HH:mm:ss>`) and flushed to the `.mdo`, so the object records when it was last built. Set `false` to build **without mutating the object** (no `Comment` change, no `.mdo` diff). The build time is reported in the response `message` either way.
 
 ## What you get
 A JSON result:
 - `success` - `true` only when **every** requested object built; `false` (with `isError`) when any object failed.
-- `project`, `outputDir` (absolute), `built`, `failed`.
+- `project`, `outputDir` (as `<root>/<path>`), `built`, `failed`.
 - `results` - one entry per attempted object: `{name, success, path, durationMs}` on success (only when the dump left a non-empty file at `path`; a dump that returned without writing is a failure) or `{name, success:false, error, durationMs}` on failure (a build of all objects continues past one bad object). `durationMs` is that object's build time in milliseconds. Facts of what the object changed: `buildTimeRecorded: true` (its Comment stamp was committed; an object that left the model before its stamp is a failure without this fact and is not built), `stampExportRefused: true` (EDT refused the save task of its stamped `.mdo`), `staleOutputDeleted: true` (a previous file was removed first), `unverifiedOutput` (a file the failed dump left behind - never a valid build).
 - `notBuilt` - requested objects not attempted: skipped after a stop between objects was requested (owner budget expiry or interrupt), or left unattempted by a fatal failure (the `message` then says "Not attempted after the failure" instead of naming a stop); `success` is then `false`.
 - `mutationCommitted: true` on an error after any Comment stamp was committed.

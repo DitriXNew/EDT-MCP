@@ -180,8 +180,7 @@ public class ImportConfigurationFromXmlToolTest
     {
         // A source path that does not exist is rejected on disk, before the
         // workspace project lookup — reachable headless.
-        String nonExistent = System.getProperty("java.io.tmpdir") //$NON-NLS-1$
-            + "/import-does-not-exist-" + UUID.randomUUID(); //$NON-NLS-1$
+        String nonExistent = AllowedRootsFixture.TEMP + "/import-does-not-exist-" + UUID.randomUUID(); //$NON-NLS-1$
         Map<String, String> params = new HashMap<>();
         params.put("importPath", nonExistent); //$NON-NLS-1$
         params.put("projectName", "NewConfig"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -200,7 +199,7 @@ public class ImportConfigurationFromXmlToolTest
         try
         {
             Map<String, String> params = new HashMap<>();
-            params.put("importPath", tempFile.toString()); //$NON-NLS-1$
+            params.put("importPath", AllowedRootsFixture.rooted(tempFile)); //$NON-NLS-1$
             params.put("projectName", "NewConfig"); //$NON-NLS-1$ //$NON-NLS-2$
             String result = new ImportConfigurationFromXmlTool().execute(params);
             assertTrue("a file importPath must be rejected as not a directory", //$NON-NLS-1$
@@ -1535,7 +1534,7 @@ public class ImportConfigurationFromXmlToolTest
     private static Map<String, String> params(Path importPath, String projectName)
     {
         Map<String, String> params = new HashMap<>();
-        params.put("importPath", importPath.toString()); //$NON-NLS-1$
+        params.put("importPath", AllowedRootsFixture.rooted(importPath)); //$NON-NLS-1$
         params.put("projectName", projectName); //$NON-NLS-1$
         return params;
     }

@@ -183,7 +183,7 @@ public class ImportProjectFromFileToolTest
     @Test
     public void testMissingProjectNameIsRefusedAndNamesANewProject() throws IOException
     {
-        String result = tool().execute(Map.of("filePath", tempFile(".cf").toString())); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = tool().execute(Map.of("filePath", AllowedRootsFixture.rooted(tempFile(".cf")))); //$NON-NLS-1$ //$NON-NLS-2$
         assertError(result, "projectName is required"); //$NON-NLS-1$
         assertFalse("a NEW project name must not be sent to list_projects", //$NON-NLS-1$
             result.contains("list_projects")); //$NON-NLS-1$
@@ -342,7 +342,8 @@ public class ImportProjectFromFileToolTest
         assertError(result, "The temporary infobase of a .cf conversion is created under "); //$NON-NLS-1$
         String error = errorText(result);
         assertTrue(error, error.startsWith("The temporary infobase of a .cf conversion is created under " //$NON-NLS-1$
-            + root + ", and that path holds ")); //$NON-NLS-1$
+            + "the EDT temp folder (java.io.tmpdir), and that path holds ")); //$NON-NLS-1$
+        assertFalse("the temp folder is never named", error.contains(root.toString())); //$NON-NLS-1$
         assertTrue(error, error.endsWith(". Start EDT with -Djava.io.tmpdir=<a directory whose path has " //$NON-NLS-1$
             + "no spaces> (after -vmargs in 1cedt.ini) and retry. No project was created.")); //$NON-NLS-1$
         assertNoMutationMarker(result);
@@ -476,7 +477,7 @@ public class ImportProjectFromFileToolTest
         Map<String, String> args = params(tempFile(".epf").toString(), name, FULL_WAIT);
         Path location = Files.createTempDirectory("binary-location-");
         foldersToDelete.add(location);
-        args.put("location", location.toString());
+        args.put("location", AllowedRootsFixture.rooted(location));
         assertError(tool().execute(args), "projectName '" + name + "' differs from the last folder '"
             + location.getFileName() + "'");
         assertEquals(0, providerCalls);
@@ -502,10 +503,10 @@ public class ImportProjectFromFileToolTest
             }
         };
         Map<String, String> args = params(tempFile(".cf").toString(), name, FULL_WAIT);
-        args.put("location", location.toString());
+        args.put("location", AllowedRootsFixture.rooted(location));
         String result = executeAsCall(args);
         assertError(result, "is a non-empty directory.");
-        assertEquals("location '" + location + "' is a non-empty directory. Choose a new or empty folder. Nothing was imported.",
+        assertEquals("location '" + AllowedRootsFixture.rooted(location) + "' is a non-empty directory. Choose a new or empty folder. Nothing was imported.",
             JsonParser.parseString(result).getAsJsonObject().get("error").getAsString());
         assertNoMutationMarker(result);
         assertTrue(importer.calls.isEmpty());
@@ -529,12 +530,12 @@ public class ImportProjectFromFileToolTest
         foldersToDelete.add(root);
         Path location = Files.createDirectory(root.resolve(name));
         Map<String, String> args = params(tempFile(".cf").toString(), name, FULL_WAIT);
-        args.put("location", location.toString());
+        args.put("location", AllowedRootsFixture.rooted(location));
         importer.failure = new IllegalStateException("CLI failed");
         String result = executeAsCall(args);
         assertError(result, "CLI failed");
         String error = JsonParser.parseString(result).getAsJsonObject().get("error").getAsString();
-        assertTrue(error, error.contains("at " + location + ":"));
+        assertTrue(error, error.contains("at " + AllowedRootsFixture.rooted(location) + ":"));
         assertEquals(location, importer.destination);
         assertFalse(error, error.contains(WorkspacePaths.defaultProjectFolder(name).toString()));
     }
@@ -722,7 +723,7 @@ public class ImportProjectFromFileToolTest
     private static Map<String, String> params(String filePath, String projectName)
     {
         Map<String, String> params = new HashMap<>();
-        params.put("filePath", filePath); //$NON-NLS-1$
+        params.put("filePath", filePath != null && java.nio.file.Path.of(filePath).isAbsolute() ? AllowedRootsFixture.rooted(java.nio.file.Path.of(filePath)) : filePath); //$NON-NLS-1$
         params.put("projectName", projectName); //$NON-NLS-1$
         return params;
     }

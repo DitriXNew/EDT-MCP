@@ -509,8 +509,9 @@ jobs:
           mcpDisabledTools=git,ask_workmate
           mcpToolPrefsMigration=15
           EOF
-          # Scratch directories and committed log fixtures used by this disposable test workspace.
-          echo "mcpAllowedRoots=$RUNNER_TEMP;$GITHUB_WORKSPACE;/tmp" >> "$PREFS/com.ditrix.edt.mcp.server.prefs"
+          # Named Allowed roots for scratch folders and committed fixtures; the suite reads the same value.
+          export EDT_MCP_ALLOWED_ROOTS="runner=$RUNNER_TEMP;repo=$GITHUB_WORKSPACE;tmp=/tmp"
+          echo "EDT_MCP_ALLOWED_ROOTS=$EDT_MCP_ALLOWED_ROOTS" >> "$GITHUB_ENV"
           echo "edt_log=$LOG" >> "$GITHUB_ENV"
           export EDT_MCP_GUIDED_WORKFLOWS=true
           export EDT_MCP_AUTO_START=true

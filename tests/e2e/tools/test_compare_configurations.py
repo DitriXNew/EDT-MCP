@@ -52,13 +52,16 @@ import time
 
 from harness import (
     E2ESkip,
+    allowed_roots,
     assert_contains,
     assert_error,
     assert_error_quality,
     assert_no_diff,
+    assert_not_contains,
     assert_ok,
     call,
     e2e_test,
+    rooted,
     PROJECT,
 )
 
@@ -391,14 +394,15 @@ def test_unreadable_merge_rules_file_is_refused_before_anything_starts():
     """Checked before the launch on purpose: a typo that took EDT's single comparison
     slot and only then failed would block the next honest attempt as well.
 
-    ABSOLUTE on purpose: a relative path is refused one check earlier, for being
-    relative, so a relative spelling here would pin the wrong refusal.
+    Inside a root on purpose: a value outside the roots is refused one check earlier,
+    so an unrooted spelling here would pin the wrong refusal.
     """
-    missing = os.path.join(tempfile.gettempdir(), "no-such-directory-cmpcfg-zzz",
-                           "rules.xml")
+    missing = rooted(tempfile.gettempdir()) + "/no-such-directory-cmpcfg-zzz/rules.xml"
     result = _start(mergeRulesFile=missing, waitSeconds=10)
     error = assert_error(result, "unreadable merge-rules file")
-    assert_error_quality(error, names=["mergeRulesFile"], suggests=["omit"])
+    assert_error_quality(error, names=["mergeRulesFile", missing], suggests=["omit"])
+    assert_not_contains(error, "does not start with a configured root name",
+                        "a rooted value passes the root check and fails on readability")
     assert_no_diff()
 
 
@@ -422,18 +426,23 @@ def test_a_blank_merge_rules_file_is_refused_before_anything_starts():
 
 
 @e2e_test(tool="compare_configurations", kind="action")
-def test_a_relative_merge_rules_file_is_refused_instead_of_resolved_against_edts_directory():
-    """A relative path is resolved against the working directory of the EDT PROCESS,
-    while the MCP client that wrote it means its OWN directory. That resolution never
-    fails: whenever the relative spelling happens to name a readable file beside EDT,
-    the comparison silently applies THAT file's decisions and the report names the
-    caller's spelling as the one it used.
-
-    Run on the wire because that is where the promise lives - the same rule merge_rules
-    keeps for filePath and basedOn, kept here for the third path parameter of the family.
+def test_an_unrooted_merge_rules_file_is_refused_before_anything_starts():
+    """mergeRulesFile is '<root>/<relative path>': a bare file name (no root) and an
+    absolute path are both refused before the slot is claimed, naming the root names and
+    never a root's folder - the same rule merge_rules keeps for filePath and basedOn.
     """
-    result = _start(mergeRulesFile="rules.xml", waitSeconds=10)
-    error = assert_error(result, "a relative mergeRulesFile")
-    assert_error_quality(error, names=["rules.xml", "mergeRulesFile"],
-                         suggests=["ABSOLUTE"], ctx="relative mergeRulesFile")
+    names = [n for n, _ in allowed_roots()]
+    absolute = os.path.join(tempfile.gettempdir(), "rules.xml")
+    # An absolute value under a root is not echoed; the refusal names its root form instead.
+    cases = (("rules.xml", ["rules.xml", "does not start with a configured root name"]),
+             (absolute, ["must be '<root>/<relative path>'"]))
+    for value, expected in cases:
+        result = _start(mergeRulesFile=value, waitSeconds=10)
+        error = assert_error(result, "an unrooted mergeRulesFile %r" % value)
+        assert_error_quality(error, names=["mergeRulesFile"] + expected + names,
+                             suggests=["'<root>/<relative path>'"], ctx="unrooted mergeRulesFile")
+        for _, folder in allowed_roots():
+            assert_not_contains(error, folder, "the refusal must not print a root's folder")
+        assert _started_comparison_id(result) is None, \
+            "an unrooted mergeRulesFile must not have started a comparison"
     assert_no_diff()

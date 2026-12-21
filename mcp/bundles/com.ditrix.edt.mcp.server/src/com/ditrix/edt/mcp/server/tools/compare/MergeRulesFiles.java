@@ -11,12 +11,10 @@ import static com.ditrix.edt.mcp.server.tools.compare.MergeRulesTool.KEY_FILE_PA
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Locale;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.utils.compare.ComparisonFailures;
 import com.ditrix.edt.mcp.server.utils.compare.MergeRulesCodec;
 
 /** Validates caller-supplied paths before any write. */
@@ -108,25 +106,6 @@ final class MergeRulesFiles
     }
 
     /**
-     * Refuses a path that is not absolute, or {@code null} when it is. The schema has always said
-     * "absolute path"; this is what makes that a contract rather than a hope.
-     * <p>
-     * The refusal itself is {@link ComparisonFailures#relativePath}, shared with the other tool
-     * that takes a merge-rules path: the reasoning and the wording belong to the situation, not
-     * to whichever tool observed it.
-     *
-     * @param parameter the parameter name, for the message
-     * @param value the value exactly as the caller passed it
-     * @param path that value parsed
-     * @return the refusal, or {@code null} when the path is absolute
-     */
-    static String relativePathRefusal(String parameter, String value, Path path)
-    {
-        ToolResult refusal = ComparisonFailures.relativePath(parameter, value, path);
-        return refusal == null ? null : refusal.toJson();
-    }
-
-    /**
      * Refuses a target whose extension is right but SPELLED in the wrong case.
      * <p>
      * Its own sentence, because the generic "name it .zip or .xml" refusal reads as nonsense over
@@ -162,12 +141,6 @@ final class MergeRulesFiles
             + "' is not '" + extension + "'. The file would be written and then refused inside " //$NON-NLS-1$
             + "the launch meant to apply it, with the platform's own assertion. Re-send with the " //$NON-NLS-1$
             + "extension in lower case.").toJson(); //$NON-NLS-1$
-    }
-
-    static String invalidPath(String parameter, String value, InvalidPathException e)
-    {
-        return ToolResult.error(parameter + " is not a usable file path: '" + value + "' (" //$NON-NLS-1$ //$NON-NLS-2$
-            + describe(e) + ").").toJson(); //$NON-NLS-1$
     }
 
     static String describe(Exception e)

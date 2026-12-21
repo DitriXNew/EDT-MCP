@@ -14,9 +14,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import java.util.function.Supplier;
 
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.google.gson.JsonObject;
 
@@ -40,6 +40,11 @@ public final class TechLogCapture
         recovery = new TechLogRecovery(target, files.state());
     }
 
+    /** What the user's 1C settings folder becomes in an answer. */
+    public static final String SETTINGS = "{1C settings}";
+    /** What a 1C installation folder becomes in an answer. */
+    public static final String INSTALLATION = "{1C installation}";
+
     public static TechLogCapture user()
     {
         String local = System.getenv("LOCALAPPDATA");
@@ -49,6 +54,15 @@ public final class TechLogCapture
     }
 
     public Path target() { return target; }
+
+    /** An answer without the user's 1C settings and installation folders; roots are named. */
+    public String hidden(String text)
+    {
+        List<LocationScrubber.Root> folders = new java.util.ArrayList<>();
+        if (target.getParent() != null) folders.add(LocationScrubber.Root.of(target.getParent().toString(), SETTINGS));
+        for (Path installation : installations) folders.add(LocationScrubber.Root.of(installation.toString(), INSTALLATION));
+        return LocationScrubber.current(folders).scrub(text, LocationScrubber.callerValues());
+    }
 
     public record Options(String profile, Path location, int thresholdMs, List<String> extraEvents,
         String infobase, boolean plans, boolean dbmsLocks, int historyHours, int rotationMb)
@@ -69,9 +83,6 @@ public final class TechLogCapture
             return List.copyOf(names);
         }
     }
-
-    public static Path defaultLocation()
-    { return Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().resolve("edt-mcp-tech-log").resolve(UUID.randomUUID().toString()); }
 
     public List<String> shadowing() throws IOException
     {

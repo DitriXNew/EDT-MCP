@@ -9,7 +9,7 @@ List installed infobase extensions and install, update or uninstall .cfe files. 
 | applicationId | yes | string | Exact target ID from get_applications; never inferred. |
 | action | — | string (one of: list, install, update, uninstall) | Default list. |
 | extensionName | — | string | Required for writes: exact programmatic extension name. |
-| cfePath | — | string | Required for install/update: absolute path on the EDT host. |
+| cfePath | — | string | The .cfe file; required for install/update. As '<root>/<path>' (headless EDT: any path); root names: get_server_status. |
 | safeMode | — | boolean | Install defaults true; update preserves the installed value. |
 | protectionFromDangerousActions | — | boolean | Install defaults true; update preserves the installed value. |
 | expectedVersion | — | string | Optional exact read-back version; update verification requires a value different from the installed version unless only a runtime flag changed and no new version is claimed. |
@@ -45,7 +45,7 @@ Creating an extension only in the infobase, without an EDT project or a `.cfe`, 
 - `projectName` and `applicationId` are required, including for reads. The application is never inferred.
 - `action` is `list` (default), `install`, `update` or `uninstall`.
 - Writes require `extensionName`: the exact programmatic name, not a synonym or a guessed file stem.
-- Install/update require `cfePath`: an existing, non-empty `.cfe` on the EDT host, addressed by absolute path.
+- Install/update require `cfePath`: an existing, non-empty `.cfe` on the EDT host, addressed as `<root>/<path>`.
 - Install defaults `safeMode` and `protectionFromDangerousActions` to true. Update preserves each omitted
   flag and the installed active state. Explicit false is supported only through the same consent gate.
 - `expectedVersion` optionally requires an exact version in the post-operation read-back. Supply it

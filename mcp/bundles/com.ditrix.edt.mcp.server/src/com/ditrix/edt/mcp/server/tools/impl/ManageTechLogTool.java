@@ -12,8 +12,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
-import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.preferences.ToolPreset;
 import com.ditrix.edt.mcp.server.preferences.ToolSettingsService;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -55,7 +55,7 @@ public class ManageTechLogTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .enumProperty("mode", "Default preview; start/stop/export write and ask consent.", PREVIEW, START, "status", "stop", EXPORT)
             .enumProperty("profile", "Capture question, default errors.", "errors", "slow-calls", "db", "locks", "memory", "scenario")
-            .stringProperty(McpKeys.LOCATION, "Absolute dedicated empty capture directory; default a new temp/edt-mcp-tech-log/<uuid>.")
+            .stringProperty(McpKeys.LOCATION, AllowedRoots.describe("Dedicated empty capture directory; required for preview and start."))
             .integerProperty(THRESHOLD_MS, "Duration threshold in milliseconds; defaults by profile; errors and locks are unfiltered.")
             .stringProperty("extraEvents", "Comma-separated additional known event names.")
             .stringProperty("infobase", "Optional exact p:processName filter; may exclude client/file events.")
@@ -63,8 +63,8 @@ public class ManageTechLogTool implements IMcpTool
             .booleanProperty("dbmsLocks", "Enable dbmslocks polling and lock annotations; default false.")
             .integerProperty("historyHours", "Retention hours, default 1, range 1..24; not capture duration.")
             .integerProperty("rotationMb", "Per-file size rotation MB, default 100, range 1..1024; not total disk cap.")
-            .stringProperty("path", "Absolute input log path; required for export.")
-            .stringProperty(OUTPUT_PATH, "New absolute CSV file; required for export, never overwritten.")
+            .stringProperty("path", AllowedRoots.describe("Input log file or directory; required for export."))
+            .stringProperty(OUTPUT_PATH, AllowedRoots.describe("New CSV file; required for export, never overwritten."))
             .enumProperty("exportKind", "CSV rows, default events.", EVENTS, "groups")
             .stringProperty("from", "Export window ISO lower bound, as in get_tech_log.")
             .stringProperty("to", "Export window ISO upper bound, as in get_tech_log.").build();
@@ -72,6 +72,12 @@ public class ManageTechLogTool implements IMcpTool
     @Override public ResponseType getResponseType() { return ResponseType.MARKDOWN; }
 
     @Override public String execute(Map<String, String> params)
+    {
+        // Answers name a location by its Allowed root; the 1C and temp folders stay unnamed.
+        return capture.hidden(manage(params));
+    }
+
+    private String manage(Map<String, String> params)
     {
         String warning = "";
         try
@@ -103,8 +109,10 @@ public class ManageTechLogTool implements IMcpTool
                 case PREVIEW, START -> {
                     int ms = threshold == null ? TechLogKnowledge.entry("profiles", profile).get(THRESHOLD_MS).getAsInt()
                         : JsonNumbers.extractStrictInt(params, THRESHOLD_MS, 0, 0, Integer.MAX_VALUE);
-                    Path destination = location == null ? TechLogCapture.defaultLocation()
-                        : WorkspacePaths.requireAllowed(Path.of(location), McpKeys.LOCATION);
+                    if (location == null || location.isBlank())
+                        throw new IllegalArgumentException("location is required for " + mode + "; pass the '<root>/<path>' of a new "
+                            + "or empty capture directory. " + AllowedRoots.advice());
+                    Path destination = AllowedRoots.resolve(location, McpKeys.LOCATION).path();
                     var options = new TechLogCapture.Options(profile, destination, ms,
                         extra.isBlank() ? List.of() : Arrays.stream(extra.split(",")).map(String::trim).toList(),
                         infobase, plans, dbmsLocks, history, rotation);
@@ -146,13 +154,13 @@ public class ManageTechLogTool implements IMcpTool
 
     private String export(String path, String outputPath, String kind, String from, String to) throws IOException
     {
-        if (path == null || outputPath == null) throw new IllegalArgumentException("export requires path and outputPath; use a new absolute CSV destination");
-        Path output = WorkspacePaths.requireAllowed(Path.of(outputPath), OUTPUT_PATH);
-        if (!output.isAbsolute() || Files.exists(output))
-            throw new IllegalArgumentException("outputPath '" + outputPath + "' must be a new absolute file; never overwrite existing files");
+        if (path == null || outputPath == null) throw new IllegalArgumentException("export requires path and outputPath; pass outputPath as the '<root>/<path>' of a new CSV file. " + AllowedRoots.advice());
+        Path output = AllowedRoots.resolve(outputPath, OUTPUT_PATH).path();
+        if (Files.exists(output))
+            throw new IllegalArgumentException("outputPath '" + outputPath + "' already exists; pass a new file, as export never overwrites existing files");
         if (!List.of(EVENTS, "groups").contains(kind)) throw new IllegalArgumentException("exportKind '" + kind + "' must be events or groups");
         // A consented one-off write reads with the largest budgets; a capped window is exported in parts.
-        var index = TechLogReader.read(WorkspacePaths.requireAllowed(Path.of(path), "path"), TechLogReader.MAX_BUDGET_MB, TechLogReader.MAX_BUDGET_SECONDS, from, to);
+        var index = TechLogReader.read(AllowedRoots.resolve(path, "path").path(), TechLogReader.MAX_BUDGET_MB, TechLogReader.MAX_BUDGET_SECONDS, from, to);
         if (index.limited || index.rejected > 0 || index.incompleteTail > 0)
             throw new IllegalArgumentException("Export input incomplete/rejected: " + TechLogAnalysis.header(index)
                 + incompleteExportAdvice(index));

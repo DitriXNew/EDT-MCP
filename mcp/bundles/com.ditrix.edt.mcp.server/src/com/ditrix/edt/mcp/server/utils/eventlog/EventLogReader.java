@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils.eventlog;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import static com.ditrix.edt.mcp.server.utils.eventlog.EventLogPartitions.listAllPartitions;
 import static com.ditrix.edt.mcp.server.utils.eventlog.EventLogPartitions.newestPartition;
 import static com.ditrix.edt.mcp.server.utils.eventlog.EventLogPartitions.selectPartitions;
@@ -241,7 +242,7 @@ public final class EventLogReader
     {
         if (logDir == null || !Files.isDirectory(logDir))
         {
-            throw new EventLogException("Event log directory not found: " + logDir
+            throw new EventLogException("Event log directory not found: " + shown(logDir)
                 + " (expected an infobase 1Cv8Log directory)");
         }
         Path lgf = logDir.resolve(LGF_NAME);
@@ -251,7 +252,7 @@ public final class EventLogReader
             {
                 throw new EventLogException("Event log is in the modern SQLite format (.lgd),"
                     + " which is not supported yet. Only the legacy text format (ver 2.0,"
-                    + " 1Cv8.lgf + *.lgp) can be read. Directory: " + logDir);
+                    + " 1Cv8.lgf + *.lgp) can be read. Directory: " + shown(logDir));
             }
             throw new EventLogException("Event log references file not found: " + lgf
                 + " (expected a legacy text-format 1Cv8.lgf in the log directory)");
@@ -434,4 +435,10 @@ public final class EventLogReader
         return selectPartitions(listAllPartitions(logDir), fromRaw, toRaw, descending);
     }
 
+    /** A log directory as answers show it: by its Allowed root, or a placeholder. */
+    public static String shown(Path logDir)
+    {
+        return logDir == null ? "<none>" //$NON-NLS-1$
+            : AllowedRoots.displayOr(logDir, "<the infobase's 1Cv8Log folder>"); //$NON-NLS-1$
+    }
 }

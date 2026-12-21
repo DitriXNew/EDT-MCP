@@ -24,6 +24,7 @@ import static com.ditrix.edt.mcp.server.tools.infobase.NewApplicationIdentity.ma
 
 import java.nio.file.Path;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.infobase.CreatedApplicationLookup.ApplicationReadBack;
@@ -157,9 +158,9 @@ final class StandaloneCreationReport
     {
         return register
             ? "Registered a standalone server over the existing infobase '" + infobaseName //$NON-NLS-1$
-                + "' at '" + infobaseDir.toAbsolutePath() + "'" //$NON-NLS-1$ //$NON-NLS-2$
+                + "' at '" + AllowedRoots.displayOr(infobaseDir.toAbsolutePath(), infobaseName) + "'" //$NON-NLS-1$ //$NON-NLS-2$
             : "Standalone server for infobase '" + infobaseName //$NON-NLS-1$
-                + "' created at '" + infobaseDir.toAbsolutePath() + "'"; //$NON-NLS-1$ //$NON-NLS-2$
+                + "' created at '" + AllowedRoots.displayOr(infobaseDir.toAbsolutePath(), infobaseName) + "'"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

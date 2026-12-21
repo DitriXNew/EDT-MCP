@@ -88,7 +88,7 @@ public class ExportConfigurationToXmlStagingTest
                 assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
                 assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
                 assertTrue(result, result.contains("Warning: export is published")); //$NON-NLS-1$
-                assertTrue(result, result.contains(f.previous.getParent().toString()));
+                assertTrue(result, result.contains(AllowedRootsFixture.shown(f.previous.getParent())));
                 assertEquals("root", Files.readString(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
                 f.assertPrevious(f.previous);
             }
@@ -109,7 +109,7 @@ public class ExportConfigurationToXmlStagingTest
             assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
             assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
             assertTrue(result, result.contains("cleanup is pending")); //$NON-NLS-1$
-            assertTrue(result, result.contains(f.previous.getParent().toString()));
+            assertTrue(result, result.contains(AllowedRootsFixture.shown(f.previous.getParent())));
             assertTrue(f.jobs.get(id).isSlotHeld());
             assertEquals("root", Files.readString(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
             f.release.countDown();
@@ -151,7 +151,7 @@ public class ExportConfigurationToXmlStagingTest
             f.rejectedMove = 1;
             String result = f.done(f.call());
             assertTrue(result, result.contains("Cannot atomically rename existing outputPath")); //$NON-NLS-1$
-            assertTrue(result, errorMessage(result).contains("'" + f.output + "'"));
+            assertTrue(result, errorMessage(result).contains("'" + AllowedRootsFixture.shown(f.output) + "'"));
             assertTrue(result, result.contains("Use a regular directory")); //$NON-NLS-1$
             f.assertSettledRefusal(result);
             f.assertPrevious(f.output);
@@ -169,7 +169,7 @@ public class ExportConfigurationToXmlStagingTest
             f.rejectedMove = 2;
             String result = f.done(f.call());
             assertTrue(result, result.contains("previous output was restored")); //$NON-NLS-1$
-            assertTrue(result, errorMessage(result).contains("'" + f.output + "'"));
+            assertTrue(result, errorMessage(result).contains("'" + AllowedRootsFixture.shown(f.output) + "'"));
             f.assertSettledRefusal(result);
             f.assertPrevious(f.output);
             assertFalse(Files.exists(f.output.resolve("Catalog.xml"))); //$NON-NLS-1$
@@ -191,8 +191,8 @@ public class ExportConfigurationToXmlStagingTest
             assertTrue(result, result.contains("restore it manually before retrying")); //$NON-NLS-1$
             // Old data away from outputPath is a partially known state: it stays unknown.
             assertTrue(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
-            assertTrue(result, errorMessage(result).contains("'" + f.output + "'"));
-            assertTrue(result, errorMessage(result).contains("'" + f.previous + "'"));
+            assertTrue(result, errorMessage(result).contains("'" + AllowedRootsFixture.shown(f.output) + "'"));
+            assertTrue(result, errorMessage(result).contains("'" + AllowedRootsFixture.shown(f.previous) + "'"));
             assertTrue(result, result.contains("operationError")); //$NON-NLS-1$
             assertFalse(Files.exists(f.output));
             assertFalse(Files.exists(f.staging));
@@ -210,7 +210,7 @@ public class ExportConfigurationToXmlStagingTest
             f.recreateDestination = true;
             String result = f.done(f.call());
             assertTrue(result, result.contains("outputPath was recreated during publication")); //$NON-NLS-1$
-            assertTrue(result, errorMessage(result).contains("'" + f.previous + "'"));
+            assertTrue(result, errorMessage(result).contains("'" + AllowedRootsFixture.shown(f.previous) + "'"));
             assertEquals("foreign", Files.readString(f.output.resolve("other-writer.txt"))); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse(Files.exists(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$
             assertFalse(Files.exists(f.staging));
@@ -576,7 +576,7 @@ public class ExportConfigurationToXmlStagingTest
             String result = f.done(f.call());
             assertTrue(result, result.contains(McpConstants.EXPORT_DESTINATION_CHANGED_RESTORED));
             assertTrue(result, result.contains("not part of a 1C XML export: README.md")); //$NON-NLS-1$
-            assertTrue(result, errorMessage(result).contains("'" + f.output + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(result, errorMessage(result).contains("'" + AllowedRootsFixture.shown(f.output) + "'")); //$NON-NLS-1$ //$NON-NLS-2$
             f.assertSettledRefusal(result);
             Map<String, String> after = snapshot(f.output);
             assertEquals("late writer", Files.readString(f.output.resolve("README.md"))); //$NON-NLS-1$ //$NON-NLS-2$
@@ -875,7 +875,7 @@ public class ExportConfigurationToXmlStagingTest
 
         String call(Path destination)
         {
-            return tool.execute(Map.of("projectName", "Test", "outputPath", destination.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return tool.execute(Map.of("projectName", "Test", "outputPath", AllowedRootsFixture.rooted(destination), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$
         }
 

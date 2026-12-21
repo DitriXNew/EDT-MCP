@@ -15,8 +15,8 @@ import com._1c.g5.v8.dt.platform.services.model.FileConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.IConnectionString;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com._1c.g5.v8.dt.platform.services.model.ServerConnectionString;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.host.Log;
-import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerSupport;
@@ -218,8 +218,8 @@ public final class EventLogLocator
         {
             return Resolution.failed(ToolResult.error(
                 "The standalone server '" + id + "' serves a database that is not file-based, so its " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "1Cv8Log directory cannot be located. Pass logDir with the absolute path to the " //$NON-NLS-1$
-                    + "1Cv8Log directory to read it.").toJson()); //$NON-NLS-1$
+                    + "1Cv8Log directory cannot be located. Pass logDir as the '<root>/<path>' of " //$NON-NLS-1$
+                    + "its 1Cv8Log directory to read it.").toJson()); //$NON-NLS-1$
         }
         return validateExistingLogDir(dbDir.resolve(LOG_DIR_NAME), TYPE_STANDALONE_SERVER);
     }
@@ -233,17 +233,11 @@ public final class EventLogLocator
         Path dir;
         try
         {
-            dir = Paths.get(logDir);
+            dir = AllowedRoots.resolve(logDir, "logDir").path(); //$NON-NLS-1$
         }
-        catch (RuntimeException e)
+        catch (IllegalArgumentException e)
         {
-            return Resolution.failed(ToolResult.error(
-                "logDir '" + logDir + "' is not a valid path: " + e.getMessage()).toJson()); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        String problem = WorkspacePaths.allowedRootProblem(dir, "logDir"); //$NON-NLS-1$
-        if (problem != null)
-        {
-            return Resolution.failed(ToolResult.error(problem).toJson());
+            return Resolution.failed(ToolResult.error(e.getMessage()).toJson());
         }
         return validateExistingLogDir(dir, TYPE_OVERRIDE);
     }
@@ -300,14 +294,14 @@ public final class EventLogLocator
                     + (reference.isEmpty() ? "" : " '" + reference + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + (server.isEmpty() ? "" : " on server '" + server + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + ". Its 1Cv8Log lives inside the 1C server cluster data directory (srvinfo) on the " //$NON-NLS-1$
-                    + "server host, which is not derivable from the connection string. Pass logDir with " //$NON-NLS-1$
-                    + "the absolute path to that infobase's 1Cv8Log directory to read it.").toJson()); //$NON-NLS-1$
+                    + "server host, which is not derivable from the connection string. Pass logDir as " //$NON-NLS-1$
+                    + "the '<root>/<path>' of that infobase's 1Cv8Log directory to read it.").toJson()); //$NON-NLS-1$
         }
         return Resolution.failed(ToolResult.error(
             "Could not determine the infobase location from its connection string" //$NON-NLS-1$
                 + (cs == null ? " (no connection string)" //$NON-NLS-1$
                     : " (" + cs.getClass().getSimpleName() + ")") //$NON-NLS-1$ //$NON-NLS-2$
-                + ". Pass logDir with the absolute path to its 1Cv8Log directory.").toJson()); //$NON-NLS-1$
+                + ". Pass logDir as the '<root>/<path>' of its 1Cv8Log directory.").toJson()); //$NON-NLS-1$
     }
 
     private static Resolution fileLog(FileConnectionString cs)
@@ -333,7 +327,7 @@ public final class EventLogLocator
         if (!Files.isDirectory(logDir))
         {
             return Resolution.failed(ToolResult.error(
-                "No event log directory at '" + logDir //$NON-NLS-1$
+                "No event log directory at '" + EventLogReader.shown(logDir) //$NON-NLS-1$
                     + "'. The infobase may have no event log yet (nothing has been logged) or logging " //$NON-NLS-1$
                     + "is off. Pass logDir if the log lives elsewhere.").toJson()); //$NON-NLS-1$
         }
