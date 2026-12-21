@@ -26,13 +26,42 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 public final class BackgroundJobAdmission
 {
     private static final Map<String, BackgroundJobAdmission> SHARED = new HashMap<>();
-    private static final Map<BackgroundJobs, Map<Object, String>> RESOURCES = new WeakHashMap<>();
+    private static final Map<BackgroundJobs, List<Held>> RESOURCES = new WeakHashMap<>();
     private final BackgroundJobs jobs;
     private final String owningTool;
     private final String acceptedMessage;
     private final long timeoutMs;
     private final TimeoutMessages messages;
-    private final Map<Object, String> running;
+    private final List<Held> running;
+
+    /** What a job does with a project; {@link #excludes} is the one rule for which jobs of a project exclude each other. */
+    public enum ProjectUse
+    {
+        /** Changes or reads the project as a whole; the default of a project job. */
+        EXCLUSIVE,
+        /** Replaces the project's files: a pull, a merge, a checkout. */
+        REWRITE,
+        /** Deletes the project. */
+        DELETE,
+        /** Loads the project into an infobase: a database update, a launch that updates first. */
+        PUBLISH,
+        /** Works on an application of the project: its installed extensions, its server. */
+        APPLICATION;
+
+        /** Whether jobs of these two uses must not run on one project at the same time. */
+        public boolean excludes(ProjectUse other)
+        {
+            if (this == DELETE || other == DELETE)
+            {
+                return true;
+            }
+            if (this == PUBLISH || other == PUBLISH)
+            {
+                return this == REWRITE || other == REWRITE;
+            }
+            return this != APPLICATION && other != APPLICATION;
+        }
+    }
 
     public BackgroundJobAdmission(BackgroundJobs jobs, String owningTool, String acceptedMessage)
     {
@@ -46,7 +75,7 @@ public final class BackgroundJobAdmission
         this.jobs = jobs;
         synchronized (RESOURCES)
         {
-            running = RESOURCES.computeIfAbsent(jobs, key -> new HashMap<>());
+            running = RESOURCES.computeIfAbsent(jobs, key -> new ArrayList<>());
         }
         this.owningTool = owningTool;
         this.acceptedMessage = acceptedMessage;
@@ -74,37 +103,38 @@ public final class BackgroundJobAdmission
     }
 
     /**
-     * One job over a tool-local target and every project its work rewrites, e.g. a repository and its projects.
+     * One job over a tool-local target and the projects it uses, e.g. a repository and its projects.
      *
      * @param target the tool-local target, or {@code null} for none
-     * @param projectNames the projects held too, against every tool; may be empty
+     * @param use what the job does with the projects
+     * @param projectNames the projects, held against the jobs of every tool that {@code use} excludes; may be empty
      * @param cancellation the owner's committed-work cancellation capability, or {@code null} for none
      * @param work the work
      * @return the submission
      */
-    public Submission start(Object target, Collection<String> projectNames,
+    public Submission start(Object target, ProjectUse use, Collection<String> projectNames,
         BackgroundJobs.CancellationCapability cancellation, JobWork work)
     {
-        return startResources(targets(target, projectNames), cancellation, work);
+        return startResources(targets(target, use, projectNames), cancellation, work);
     }
 
     /** The active job that would refuse a job over the same target and projects, or {@code null}; a read-only look. */
-    public JobSnapshot activeJob(Object target, Collection<String> projectNames)
+    public JobSnapshot activeJob(Object target, ProjectUse use, Collection<String> projectNames)
     {
         synchronized (running)
         {
-            return conflicting(jobs, running, targets(target, projectNames));
+            return conflicting(jobs, running, targets(target, use, projectNames));
         }
     }
 
-    private List<Object> targets(Object target, Collection<String> projectNames)
+    private List<Object> targets(Object target, ProjectUse use, Collection<String> projectNames)
     {
         List<Object> targets = new ArrayList<>();
         if (target != null)
         {
             targets.add(new ToolTarget(owningTool, target));
         }
-        projectNames.forEach(name -> targets.add(new ProjectTarget(name)));
+        projectNames.forEach(name -> targets.add(new ProjectTarget(name, use)));
         return targets;
     }
 
@@ -127,19 +157,19 @@ public final class BackgroundJobAdmission
     public Submission startProject(String projectName, Path outputPath, BackgroundJobs.CancellationCapability cancellation,
         JobWork work)
     {
-        List<Object> targets = outputPath == null ? List.of(new ProjectTarget(projectName))
-            : List.of(new ProjectTarget(projectName), new Destination(realDestination(outputPath)));
+        List<Object> targets = outputPath == null ? List.of(exclusive(projectName))
+            : List.of(exclusive(projectName), new Destination(realDestination(outputPath)));
         return startResources(targets, cancellation, work);
     }
 
     /**
      * One job of this tool at a time, over one project or, when {@code allProjects}, over every project. The
-     * all-projects key conflicts with every project key (of any tool), so it is refused while they run and it refuses them while it runs.
+     * all-projects key conflicts with every project key {@link ProjectUse#EXCLUSIVE} excludes, of any tool.
      */
     public Submission startExclusive(String projectName, boolean allProjects, JobWork work)
     {
         return startResources(List.of(new ToolTarget(owningTool, EXCLUSIVE),
-            allProjects ? AllProjects.INSTANCE : new ProjectTarget(projectName)), null, work);
+            allProjects ? AllProjects.INSTANCE : exclusive(projectName)), null, work);
     }
 
     /** Resolve aliases in the existing prefix without requiring the export directory to exist. */
@@ -173,12 +203,24 @@ public final class BackgroundJobAdmission
         {
             return a.outputPath().startsWith(b.outputPath()) || b.outputPath().startsWith(a.outputPath());
         }
-        if (requested instanceof AllProjects && (held instanceof ProjectTarget || held instanceof AllProjects)
-            || held instanceof AllProjects && requested instanceof ProjectTarget)
+        if (requested instanceof ProjectTarget a && held instanceof ProjectTarget b)
         {
-            return true;
+            return a.projectName().equals(b.projectName()) && a.use().excludes(b.use());
+        }
+        if (requested instanceof AllProjects && held instanceof ProjectTarget project)
+        {
+            return project.use().excludes(ProjectUse.EXCLUSIVE);
+        }
+        if (held instanceof AllProjects && requested instanceof ProjectTarget project)
+        {
+            return project.use().excludes(ProjectUse.EXCLUSIVE);
         }
         return requested.equals(held);
+    }
+
+    private static ProjectTarget exclusive(String projectName)
+    {
+        return new ProjectTarget(projectName, ProjectUse.EXCLUSIVE);
     }
 
     /**
@@ -191,7 +233,20 @@ public final class BackgroundJobAdmission
      */
     public static JobSnapshot activeProjectJob(BackgroundJobs jobs, String projectName)
     {
-        Map<Object, String> held;
+        return activeProjectJob(jobs, ProjectUse.EXCLUSIVE, List.of(projectName));
+    }
+
+    /**
+     * The active job that keeps a job of {@code use} off one of {@code projectNames}, or {@code null}.
+     *
+     * @param jobs the registry
+     * @param use what the caller is about to do with the projects
+     * @param projectNames the projects
+     * @return the job
+     */
+    public static JobSnapshot activeProjectJob(BackgroundJobs jobs, ProjectUse use, Collection<String> projectNames)
+    {
+        List<Held> held;
         synchronized (RESOURCES)
         {
             held = RESOURCES.get(jobs);
@@ -202,23 +257,23 @@ public final class BackgroundJobAdmission
         }
         synchronized (held)
         {
-            return conflicting(jobs, held, List.of(new ProjectTarget(projectName)));
+            return conflicting(jobs, held, projectNames.stream().map(name -> (Object)new ProjectTarget(name, use)).toList());
         }
     }
 
-    /** The active job holding one of {@code targets}; prunes ended entries. Called under the map's monitor. */
-    private static JobSnapshot conflicting(BackgroundJobs jobs, Map<Object, String> running, List<Object> targets)
+    /** The active job holding one of {@code targets}; prunes ended entries. Called under the list's monitor. */
+    private static JobSnapshot conflicting(BackgroundJobs jobs, List<Held> running, List<Object> targets)
     {
         JobSnapshot existing = null;
-        for (Iterator<Map.Entry<Object, String>> entries = running.entrySet().iterator(); entries.hasNext();)
+        for (Iterator<Held> entries = running.iterator(); entries.hasNext();)
         {
-            Map.Entry<Object, String> entry = entries.next();
-            JobSnapshot job = jobs.get(entry.getValue());
+            Held entry = entries.next();
+            JobSnapshot job = jobs.get(entry.jobId());
             if (job == null || (!job.isClaimed() && !job.isSlotHeld()))
             {
                 entries.remove();
             }
-            else if (targets.stream().anyMatch(target -> conflicts(target, entry.getKey())))
+            else if (targets.stream().anyMatch(target -> conflicts(target, entry.target())))
             {
                 existing = job;
             }
@@ -240,16 +295,18 @@ public final class BackgroundJobAdmission
                 messages, work);
             for (Object target : targets)
             {
-                running.put(target, started.getId());
+                running.add(new Held(target, started.getId()));
             }
             return new Submission(started, true);
         }
     }
 
     private record ToolTarget(String tool, Object target) { }
-    private record ProjectTarget(String projectName) { }
+    private record ProjectTarget(String projectName, ProjectUse use) { }
     private record Destination(Path outputPath) { }
     private enum AllProjects { INSTANCE }
+    /** One target of an active job; jobs that do not exclude each other may hold the same project. */
+    private record Held(Object target, String jobId) { }
     private static final Object EXCLUSIVE = new Object();
 
     public JobSnapshot await(String jobId, int waitSeconds)

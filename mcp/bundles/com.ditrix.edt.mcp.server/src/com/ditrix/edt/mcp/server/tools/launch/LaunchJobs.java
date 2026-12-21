@@ -2,7 +2,6 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.launch;
 
-import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
@@ -15,6 +14,7 @@ import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.ApplicationUpdateJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
@@ -25,6 +25,7 @@ import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils.LaunchOperation;
 import com.ditrix.edt.mcp.server.utils.LaunchShells;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.PublicationAdmission;
+import com.ditrix.edt.mcp.server.utils.PublicationScope;
 import com.ditrix.edt.mcp.server.utils.ServerTiming;
 import com.ditrix.edt.mcp.server.utils.clientwindow.WindowRequest;
 
@@ -120,7 +121,17 @@ final class LaunchJobs
                 if (updating)
                 {
                     ApplicationUpdateJobs.Submission submission = updateJobs.start(LaunchTool.NAME, ACCEPTED,
-                        lease.project(), lease.applicationId(), work, List.of(lease.project()));
+                        lease.project(), lease.applicationId(), work, PublicationScope.ofName(lease.project()));
+                    if (submission.blockedBy() != null)
+                    {
+                        // Started after the preflight: a restart may already have stopped the running session.
+                        return RestartTermination.notLaunched(ClientPreflight.publishedProject(lease.project())
+                            + " is held by the " + submission.blockedBy().getOwningTool() + " job '" //$NON-NLS-1$ //$NON-NLS-2$
+                            + submission.blockedBy().getId() + "'.", //$NON-NLS-1$
+                            "Nothing was launched; poll get_job_status with that jobId and launch after it finishes.", //$NON-NLS-1$
+                            restarted, configName).put(OperationJob.KEY_BLOCKING_JOB_ID,
+                                submission.blockedBy().getId()).toJson();
+                    }
                     if (submission.reservedBy() != null)
                     {
                         return RestartTermination.notLaunched(PublicationAdmission.refusal(submission.reservedBy(), lease.project()),

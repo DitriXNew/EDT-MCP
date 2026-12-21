@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.jgit.api.CheckoutResult;
@@ -38,6 +39,7 @@ import com.ditrix.edt.mcp.server.utils.git.GitCheckoutNotes;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
 import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
+import com.ditrix.edt.mcp.server.utils.git.WorkTreeProjects;
 
 /**
  * Switches a project's git repository to another branch via the headless EGit
@@ -214,7 +216,8 @@ public class SwitchGitBranchTool implements IMcpTool
     {
         // --- pre-checks (before ANY mutation); an active job may be moving the repository they read ---
 
-        String busy = GitCheckoutJobs.activeJobRefusal(project.getName(),
+        Set<String> rewritten = WorkTreeProjects.rewrittenWith(repo.getWorkTree(), project.getName());
+        String busy = GitCheckoutJobs.activeJobRefusal(rewritten,
             reason -> GitCheckoutJobs.nothingChanged(NAME, reason));
         if (busy != null)
         {
@@ -267,17 +270,18 @@ public class SwitchGitBranchTool implements IMcpTool
 
         // --- the checkout and what follows it run as a job (#1080) ---
 
-        return startJob(project.getName(), refName, previousShort, waitSeconds);
+        return startJob(project.getName(), rewritten, refName, previousShort, waitSeconds);
     }
 
     /** Hands the checkout to a job; the job resolves the repository again, since it may outlive this call. */
-    private String startJob(String projectName, String refName, String previousShort, int waitSeconds)
+    private String startJob(String projectName, Set<String> rewritten, String refName, String previousShort,
+        int waitSeconds)
     {
         String targetShort = refName.substring(REFS_HEADS.length());
         GitCheckoutJobs.Call call = jobCall(projectName, previousShort, targetShort);
         return GitCheckoutJobs.run(GitCheckoutJobs.admission(call,
             GitCheckoutJobs.nothingChanged(NAME, "the job budget ran out before the checkout was scheduled")), //$NON-NLS-1$
-            call, refreshingStage(targetShort), waitSeconds,
+            call, rewritten, refreshingStage(targetShort), waitSeconds,
             steps -> runJob(projectName, refName, previousShort, steps),
             reason -> GitCheckoutJobs.nothingChanged(NAME, reason));
     }

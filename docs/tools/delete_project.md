@@ -45,7 +45,7 @@ JSON with `action` ('preview'/'deleted'), `confirmationRequired` (preview only),
 
 When the call returns a `jobId`, poll `get_job_status` until it is done: its Result is the same JSON the call would have returned. Do not repeat the deletion.
 
-- The project is held until the job ends: another deletion or another project job on it is refused and names the `blockingJobId`. A deletion is refused the same way, before consent, while another job holds the project.
+- The project is held until the job ends: another deletion or another project job on it is refused and names the `blockingJobId`. A deletion is refused the same way, before consent, while another job uses the project: also an `update_database`, a launch job that updates first, an `infobase_extensions` write or a `standalone_server` start, stop or restart.
 - `cancel_job` stops the job only while it still waits for its turn or for the workspace lock; nothing is deleted then. Once the deletion has begun, cancellation is refused as already committed.
 - An error with `mutationOutcomeUnknown` means the deletion had begun: part of the files can be gone. Check `list_projects` and the folder before you retry.
 - The job refuses with nothing deleted if the project's folder is no longer the one that was confirmed.

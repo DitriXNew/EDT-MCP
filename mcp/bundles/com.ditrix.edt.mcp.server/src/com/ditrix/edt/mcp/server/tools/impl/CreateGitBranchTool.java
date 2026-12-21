@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -49,6 +50,7 @@ import com.ditrix.edt.mcp.server.utils.git.GitCheckoutJobs;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
 import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
+import com.ditrix.edt.mcp.server.utils.git.WorkTreeProjects;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
 
@@ -259,9 +261,11 @@ public class CreateGitBranchTool implements IMcpTool
     {
         // --- pre-check (before ANY mutation); a checkout waits for no active job of the project ---
 
+        Set<String> rewritten = checkoutWait == null ? Set.of()
+            : WorkTreeProjects.rewrittenWith(repo.getWorkTree(), project.getName());
         if (checkoutWait != null)
         {
-            String busy = GitCheckoutJobs.activeJobRefusal(project.getName(),
+            String busy = GitCheckoutJobs.activeJobRefusal(rewritten,
                 reason -> GitCheckoutJobs.nothingChanged(NAME, reason));
             if (busy != null)
             {
@@ -317,7 +321,7 @@ public class CreateGitBranchTool implements IMcpTool
         {
             return finish(made, repo, false, new ArrayList<>());
         }
-        return startCheckoutJob(made, checkoutWait.intValue());
+        return startCheckoutJob(made, rewritten, checkoutWait.intValue());
     }
 
     /** The branch this call created, and what the call does with it next. */
@@ -361,13 +365,13 @@ public class CreateGitBranchTool implements IMcpTool
     }
 
     /** Hands the checkout of the new branch, and the attach after it, to a job (#1080). */
-    private static String startCheckoutJob(Created made, int waitSeconds)
+    private static String startCheckoutJob(Created made, Set<String> rewritten, int waitSeconds)
     {
         String projectName = made.project().getName();
         GitCheckoutJobs.Call call = jobCall(projectName, made.branch(), made.startPoint(), made.applicationId());
         String notCheckedOut = notCheckedOutError(made.branch(), made.startPoint(), made.applicationId(),
             "the job budget ran out before its checkout was scheduled"); //$NON-NLS-1$
-        return GitCheckoutJobs.run(GitCheckoutJobs.admission(call, notCheckedOut), call,
+        return GitCheckoutJobs.run(GitCheckoutJobs.admission(call, notCheckedOut), call, rewritten,
             SwitchGitBranchTool.refreshingStage(made.branch()), waitSeconds,
             steps -> runJob(made, steps),
             reason -> notCheckedOutError(made.branch(), made.startPoint(), made.applicationId(),

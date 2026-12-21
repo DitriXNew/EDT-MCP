@@ -30,6 +30,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.BranchInfobaseBinding;
@@ -46,6 +47,7 @@ import com.ditrix.edt.mcp.server.utils.InfobaseExtensionLifecycle.Request;
 import com.ditrix.edt.mcp.server.utils.InfobaseExtensionLifecycle.Target;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
+import com.ditrix.edt.mcp.server.utils.PublicationScope;
 import com.e1c.g5.dt.applications.IApplication;
 
 /** Lists and manages compiled extensions directly in an application's infobase. */
@@ -274,6 +276,7 @@ public class InfobaseExtensionsTool implements IMcpTool
         BackgroundJobs registry = jobs != null ? jobs : BackgroundJobs.shared();
         boolean write = request.confirm();
         String where = "application '" + applicationId + "'"; //$NON-NLS-1$ //$NON-NLS-2$
+        // A write uses the project too, so it and a delete_project refuse each other.
         // Reads never exclude each other here; the application lock orders them inside the job.
         OperationJob.Call call = new OperationJob.Call(NAME, "the extension " + request.action() //$NON-NLS-1$
             + (write || "list".equals(request.action()) ? "" : " preview") + " in " + where, write //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -281,7 +284,8 @@ public class InfobaseExtensionsTool implements IMcpTool
                 : null,
             // The operation's own deadline answers first; the registry's covers a job still queued.
             timeoutMs + ToolWaitBudget.PHASE_SLACK_MS,
-            write ? new OperationJob.Hold(where, target, Set.of()) : OperationJob.Hold.NOTHING,
+            write ? new OperationJob.Hold(where + " or its project", target, ProjectUse.APPLICATION, //$NON-NLS-1$
+                PublicationScope.ofName(target.projectName())) : OperationJob.Hold.NOTHING,
             Map.of(McpKeys.PROJECT_NAME, target.projectName(), McpKeys.APPLICATION_ID, applicationId,
                 McpKeys.ACTION, request.action()));
         if (write)

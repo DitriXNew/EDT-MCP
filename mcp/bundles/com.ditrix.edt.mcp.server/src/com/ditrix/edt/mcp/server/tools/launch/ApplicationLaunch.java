@@ -24,6 +24,7 @@ import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
 import com.ditrix.edt.mcp.server.utils.LaunchOverrides;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils.LaunchOperation;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.e1c.g5.dt.applications.IApplicationManager;
 import com.google.gson.JsonArray;
@@ -60,6 +61,9 @@ final class ApplicationLaunch
             IProject project = ctx.project();
             operation = LaunchLifecycleUtils.tryLaunchOperation(projectName, applicationId);
             if (operation.error() != null) { return ToolResult.error(operation.error()).toJson(); }
+            String busy = ClientPreflight.publicationRefusal(BackgroundJobs.shared(), projectName,
+                options.updateBeforeLaunch());
+            if (busy != null) { return busy; }
 
             ApplicationTarget app = new ApplicationTarget(project, projectName, applicationId,
                 EdtAccess.applications().getApplicationManager());

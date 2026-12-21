@@ -23,6 +23,7 @@ import org.junit.Test;
 import org.mockito.Mockito;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -178,6 +179,45 @@ public class InfobaseExtensionsJobTest
         JsonObject error = json(failed.getErrorMessage());
         assertTrue(error.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
         assertTrue(error.get("error").getAsString().contains("Infobase exclusive lock denied")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void aWriteAndADeletionOfTheProjectRefuseEachOtherAndAListRunsBesideBoth() throws Exception
+    {
+        Map<String, String> confirm = confirmedUninstall(0);
+        CountDownLatch deletion = new CountDownLatch(1);
+        try
+        {
+            JobSnapshot deleting = OperationJob.start(jobs, DeleteProjectTool.call("P", false), steps -> { //$NON-NLS-1$
+                await(deletion);
+                return "{}"; //$NON-NLS-1$
+            });
+            assertEquals(deleting.getId(), json(tool.execute(confirm)).get("blockingJobId").getAsString()); //$NON-NLS-1$
+            assertEquals("a refused write asks nobody", 0, platform.consents.get()); //$NON-NLS-1$
+            assertTrue(json(tool.execute(params("list", 45))).get("success").getAsBoolean()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        finally
+        {
+            deletion.countDown();
+        }
+        awaitDeletable();
+
+        platform.holdDelete();
+        String writing = json(tool.execute(confirm)).get("jobId").getAsString(); //$NON-NLS-1$
+        String refusal = OperationJob.busyRefusal(jobs, DeleteProjectTool.call("P", false)); //$NON-NLS-1$
+        assertEquals(writing, json(refusal).get("blockingJobId").getAsString()); //$NON-NLS-1$
+        platform.delete.countDown();
+        awaitDeletable();
+    }
+
+    private void awaitDeletable() throws InterruptedException
+    {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (OperationJob.busyRefusal(jobs, DeleteProjectTool.call("P", false)) != null) //$NON-NLS-1$
+        {
+            assertTrue("the project was never released", System.nanoTime() < end); //$NON-NLS-1$
+            Thread.sleep(10);
+        }
     }
 
     private void assertLockReleased()

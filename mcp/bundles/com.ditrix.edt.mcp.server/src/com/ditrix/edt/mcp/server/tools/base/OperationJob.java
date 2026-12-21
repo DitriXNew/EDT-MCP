@@ -17,6 +17,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationCapability;
@@ -44,6 +45,9 @@ public final class OperationJob
 
     /** Output key: {@code running} while the job runs; a finished answer has no such key. */
     public static final String KEY_STATUS = MetadataWriteJobs.KEY_STATUS;
+
+    /** Output key of a busy refusal: the job to wait for, never the caller's own {@code jobId}. */
+    public static final String KEY_BLOCKING_JOB_ID = MetadataWriteJobs.KEY_BLOCKING_JOB_ID;
 
     /** The clause of a tool's description that says it may answer a job. */
     public static final String DESCRIPTION = "Runs in background: an unfinished call returns a jobId - poll " //$NON-NLS-1$
@@ -76,17 +80,24 @@ public final class OperationJob
      *
      * @param what the held thing as a refusal names it, e.g. {@code project 'X'}
      * @param target held against this tool only, or {@code null}
-     * @param projects held against every tool
+     * @param use what the job does with the projects
+     * @param projects held against the jobs of every tool that {@code use} excludes
      */
-    public record Hold(String what, Object target, Set<String> projects)
+    public record Hold(String what, Object target, ProjectUse use, Set<String> projects)
     {
         /** Nothing: such jobs never exclude each other. */
-        public static final Hold NOTHING = new Hold("", null, Set.of()); //$NON-NLS-1$
+        public static final Hold NOTHING = new Hold("", null, ProjectUse.EXCLUSIVE, Set.of()); //$NON-NLS-1$
 
-        /** The project, against every tool. */
+        /** The project, against every other project job. */
         public static Hold project(String projectName)
         {
-            return new Hold("project '" + projectName + "'", null, Set.of(projectName)); //$NON-NLS-1$ //$NON-NLS-2$
+            return project(ProjectUse.EXCLUSIVE, projectName);
+        }
+
+        /** The project, against the jobs that {@code use} excludes. */
+        public static Hold project(ProjectUse use, String projectName)
+        {
+            return new Hold("project '" + projectName + "'", null, use, Set.of(projectName)); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 
@@ -229,7 +240,8 @@ public final class OperationJob
      */
     public static String busyRefusal(BackgroundJobs jobs, Call call)
     {
-        JobSnapshot holder = admission(jobs, call).activeJob(call.hold().target(), call.hold().projects());
+        JobSnapshot holder = admission(jobs, call).activeJob(call.hold().target(), call.hold().use(),
+            call.hold().projects());
         return holder == null ? null : busy(call, holder);
     }
 
@@ -275,8 +287,8 @@ public final class OperationJob
         BackgroundJobAdmission.Submission submission;
         try
         {
-            submission = admission(jobs, call).start(call.hold().target(), call.hold().projects(), cancellation,
-                progress -> settle(call, new Steps(progress), work));
+            submission = admission(jobs, call).start(call.hold().target(), call.hold().use(), call.hold().projects(),
+                cancellation, progress -> settle(call, new Steps(progress), work));
         }
         catch (RejectedExecutionException e)
         {

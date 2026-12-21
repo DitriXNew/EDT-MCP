@@ -28,6 +28,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DebugServerTargetSupport;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
@@ -38,6 +39,7 @@ import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.ReadResult;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.SessionInfo;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
+import com.ditrix.edt.mcp.server.utils.PublicationScope;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerPortConflictPolicy;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery;
@@ -367,7 +369,10 @@ public class StandaloneServerTool implements IMcpTool
         OperationJob.Call call = new OperationJob.Call(NAME,
             "the " + request.action + " of the standalone server of " + where, //$NON-NLS-1$ //$NON-NLS-2$
             "Check the server with standalone_server(action='status') before retrying.", BEFORE_START_BUDGET_MS, //$NON-NLS-1$
-            new OperationJob.Hold(where, List.of(request.projectName, application.getId()), Set.of()),
+            new OperationJob.Hold(where + " or its project", List.of(request.projectName, application.getId()), //$NON-NLS-1$
+                // A preview changes nothing: a deletion of the project does not refuse it.
+                ProjectUse.APPLICATION, request.confirm || ACTION_START.equals(request.action)
+                    ? PublicationScope.ofName(request.projectName) : Set.of()),
             Map.of(McpKeys.ACTION, request.action, McpKeys.PROJECT, request.projectName, McpKeys.APPLICATION_ID,
                 application.getId()));
         String busy = OperationJob.busyRefusal(jobs, call);

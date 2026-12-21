@@ -5,7 +5,6 @@ package com.ditrix.edt.mcp.server.tools.git;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,6 +19,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.OperationJob;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationCapability;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CommittedCancellation;
@@ -93,8 +93,8 @@ final class GitRepositoryJobs
     }
 
     /**
-     * The refusal of a write command while a job holds its repository (or, for a {@code pull} or {@code merge}, a
-     * project of the work tree), or {@code null}. Reading commands are never refused.
+     * The refusal of a write command while a job holds its repository or, when the command rewrites files, a project of
+     * the work tree; or {@code null}. Reading commands are never refused.
      *
      * @param argv the validated argument vector
      * @param workTree the repository's work tree
@@ -131,7 +131,7 @@ final class GitRepositoryJobs
         // The job budget bounds only the queue and the lock wait; a started git has its own limit.
         return new OperationJob.Call(GitCommand.NAME, "git " + subcommand, whatIsLeft(subcommand), //$NON-NLS-1$
             OperationJob.DEFAULT_BUDGET_MS, new OperationJob.Hold("this repository or a project of its work tree", //$NON-NLS-1$
-                repositoryKey(workTree), heldProjects(argv, workTree, projectName)),
+                repositoryKey(workTree), ProjectUse.REWRITE, heldProjects(argv, workTree, projectName)),
             Map.of(GitCommand.KEY_COMMAND, safeCommand(argv)));
     }
 
@@ -155,13 +155,7 @@ final class GitRepositoryJobs
 
     private static Set<String> heldProjects(List<String> argv, File workTree, String projectName)
     {
-        if (!runsAsJob(argv) || !GitRefresh.changesWorkTree(argv))
-        {
-            return Set.of();
-        }
-        Set<String> projects = new LinkedHashSet<>(WorkTreeProjects.names(WorkTreeProjects.checkedOutWith(workTree)));
-        projects.add(projectName);
-        return projects;
+        return GitRefresh.changesWorkTree(argv) ? WorkTreeProjects.rewrittenWith(workTree, projectName) : Set.of();
     }
 
     // ==================== the job ====================

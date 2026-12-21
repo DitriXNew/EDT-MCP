@@ -6,7 +6,6 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -16,6 +15,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -57,9 +57,6 @@ public final class GitCheckoutJobs
     public static final String WHAT_TO_CHECK = "list_git_branches shows the branch checked out now, and list_projects " //$NON-NLS-1$
         + "shows when EDT has loaded it (the project is ready)."; //$NON-NLS-1$
 
-    /** The tools whose project jobs rewrite the work tree. */
-    private static final Set<String> REWRITING_TOOLS = Set.of("git", "switch_git_branch", "create_git_branch"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-
     private GitCheckoutJobs()
     {
     }
@@ -82,7 +79,7 @@ public final class GitCheckoutJobs
      * What one call says about its job besides the tool's own answer.
      *
      * @param tool the owning tool
-     * @param projectName the project the job holds
+     * @param projectName the addressed project
      * @param accepted the first progress line: what has already happened and what the job does next
      * @param cancelled the error JSON of a job cancelled before its checkout was scheduled
      * @param lost the error of a job whose record is gone: what is known, what to check
@@ -203,20 +200,21 @@ public final class GitCheckoutJobs
      *
      * @param admission the call's admission ({@link #admission})
      * @param call the call
+     * @param projects the projects the checkout rewrites ({@link WorkTreeProjects#rewrittenWith}): the job holds them
      * @param refreshing the progress line when the checkout ended and the workspace refresh starts
      * @param waitSeconds the validated per-call wait
      * @param work the work
      * @param notQueued the answer when the registry refuses the job, given why
      * @return the answer
      */
-    public static String run(BackgroundJobAdmission admission, Call call, String refreshing, int waitSeconds,
-        Work work, UnaryOperator<String> notQueued)
+    public static String run(BackgroundJobAdmission admission, Call call, Collection<String> projects, String refreshing,
+        int waitSeconds, Work work, UnaryOperator<String> notQueued)
     {
         AtomicReference<String> stage = new AtomicReference<>(call.accepted());
         BackgroundJobAdmission.Submission submission;
         try
         {
-            submission = admission.startProject(call.projectName(), null,
+            submission = admission.start(null, ProjectUse.REWRITE, projects, null,
                 progress -> runWork(work, new Steps(progress, stage, refreshing)));
         }
         catch (RejectedExecutionException e)
@@ -226,51 +224,38 @@ public final class GitCheckoutJobs
         String jobId = submission.job().getId();
         if (!submission.admitted())
         {
-            return notQueued.apply(activeJobReason(call.projectName(), jobId));
+            return notQueued.apply(activeJobReason(projects, submission.job()));
         }
         JobSnapshot latest = admission.await(jobId, waitSeconds);
         return render(call, stage.get(), latest);
     }
 
     /**
-     * The refusal of a call whose project already has an active project job, or {@code null}. Asked before the call's
-     * own pre-checks: they would read a repository that job may be moving.
+     * The refusal of a call while a job works on a project its checkout would rewrite, or {@code null}. Asked before
+     * the call's own pre-checks: they would read a repository that job may be moving.
      *
-     * @param projectName the project
+     * @param projects the projects the checkout rewrites ({@link WorkTreeProjects#rewrittenWith})
      * @param notQueued the answer when the registry refuses the job, given why (as {@link #run} takes it)
      * @return the refusal, or {@code null} when no job holds the project
      */
-    public static String activeJobRefusal(String projectName, UnaryOperator<String> notQueued)
+    public static String activeJobRefusal(Collection<String> projects, UnaryOperator<String> notQueued)
     {
-        return activeJobRefusal(BackgroundJobs.shared(), projectName, notQueued);
+        return activeJobRefusal(BackgroundJobs.shared(), projects, notQueued);
     }
 
-    /** {@link #activeJobRefusal(String, UnaryOperator)} over a given registry; package-visible for tests. */
-    static String activeJobRefusal(BackgroundJobs jobs, String projectName,
+    /** {@link #activeJobRefusal(Collection, UnaryOperator)} over a given registry; package-visible for tests. */
+    static String activeJobRefusal(BackgroundJobs jobs, Collection<String> projects,
         UnaryOperator<String> notQueued)
     {
-        JobSnapshot active = BackgroundJobAdmission.activeProjectJob(jobs, projectName);
-        return active == null ? null : notQueued.apply(activeJobReason(projectName, active.getId()));
+        JobSnapshot active = BackgroundJobAdmission.activeProjectJob(jobs, ProjectUse.REWRITE, projects);
+        return active == null ? null : notQueued.apply(activeJobReason(projects, active));
     }
 
-    /**
-     * The running job of a git tool that rewrites the files of one of {@code projects} (a pull, a merge, a checkout),
-     * or {@code null}. A fetch and a push hold no project.
-     *
-     * @param jobs the registry
-     * @param projects the projects a caller is about to publish
-     * @return the job
-     */
-    public static JobSnapshot rewriting(BackgroundJobs jobs, Collection<String> projects)
+    private static String activeJobReason(Collection<String> projects, JobSnapshot active)
     {
-        return projects.stream().map(project -> BackgroundJobAdmission.activeProjectJob(jobs, project))
-            .filter(job -> job != null && REWRITING_TOOLS.contains(job.getOwningTool())).findFirst().orElse(null);
-    }
-
-    private static String activeJobReason(String projectName, String jobId)
-    {
-        return "project '" + projectName + "' already has an active project job '" + jobId //$NON-NLS-1$ //$NON-NLS-2$
-            + "' (poll it with get_job_status)"; //$NON-NLS-1$
+        String names = "'" + String.join("', '", projects) + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return (projects.size() == 1 ? "project " + names : "one of the projects of the work tree (" + names + ")") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + " already has an active project job '" + active.getId() + "' (poll it with get_job_status)"; //$NON-NLS-1$
     }
 
     /** The job's work: an error answer fails the job with its own marker, so get_job_status keeps it. */

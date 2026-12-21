@@ -33,6 +33,7 @@ import org.junit.Test;
 import org.junit.rules.Timeout;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.ApplicationUpdateJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
@@ -461,5 +462,39 @@ public class GitRepositoryJobsTest
                 open.close();
             }
         }
+    }
+
+    @Test
+    public void aRunningUpdateRefusesEveryCommandThatRewritesItsProject() throws Exception
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        var update = new ApplicationUpdateJobs(jobs).start(PROJECT, "app", () -> { //$NON-NLS-1$
+            try
+            {
+                release.await();
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            return "{}"; //$NON-NLS-1$
+        });
+        String id = update.job().getId();
+        for (String command : List.of("pull", "merge side", "checkout side", "switch side", "reset --hard")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        {
+            String refusal = git.activeJobRefusal(argv(command), workTree(), PROJECT);
+            assertNotNull(command, refusal);
+            assertEquals(command, id, json(refusal).get("blockingJobId").getAsString()); //$NON-NLS-1$
+        }
+        for (String command : List.of("fetch", "push", "commit -m x")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            assertNull(command, git.activeJobRefusal(argv(command), workTree(), PROJECT));
+        }
+        String merge = start("merge side", 0, ALLOWED); //$NON-NLS-1$
+        assertEquals(merge, id, json(merge).get("blockingJobId").getAsString()); //$NON-NLS-1$
+        assertEquals("the merge did not run", "first", content()); //$NON-NLS-1$ //$NON-NLS-2$
+
+        release.countDown();
+        jobs.await(id, 60_000);
     }
 }

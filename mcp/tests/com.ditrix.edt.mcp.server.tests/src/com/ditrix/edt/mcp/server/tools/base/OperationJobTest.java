@@ -21,6 +21,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -55,7 +56,7 @@ public class OperationJobTest
 
     private static OperationJob.Call onApplication(String id)
     {
-        return call(new OperationJob.Hold("application '" + id + "'", id, Set.of()), "Check it."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        return call(new OperationJob.Hold("application '" + id + "'", id, ProjectUse.EXCLUSIVE, Set.of()), "Check it."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     private static JsonObject json(String answer)

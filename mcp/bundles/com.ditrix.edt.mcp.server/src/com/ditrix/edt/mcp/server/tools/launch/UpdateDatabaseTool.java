@@ -61,7 +61,6 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerPortConflictPolicy;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery;
 import com.ditrix.edt.mcp.server.utils.StrayModuleFiles;
-import com.ditrix.edt.mcp.server.utils.git.GitCheckoutJobs;
 import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.ApplicationUpdateState;
 import com.e1c.g5.dt.applications.ApplicationUpdateType;
@@ -892,18 +891,15 @@ public class UpdateDatabaseTool implements IMcpTool
     String startUpdateJob(String projectName, String applicationId, int waitSeconds,
         java.util.function.Supplier<String> work, java.util.Collection<String> effectiveProjects)
     {
-        java.util.Set<String> published = new java.util.LinkedHashSet<>(effectiveProjects);
-        published.add(projectName);
-        JobSnapshot rewriting = GitCheckoutJobs.rewriting(jobs, published);
-        if (rewriting != null)
-        {
-            // EDT would publish a model whose files that job is replacing.
-            return OperationJob.busy(NAME, "project '" + projectName + "' or its base project", rewriting).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
-        }
         try
         {
             ApplicationUpdateJobs.Submission submission =
                 updates.start(projectName, applicationId, work, effectiveProjects);
+            if (submission.blockedBy() != null)
+            {
+                return OperationJob.busy(NAME, ClientPreflight.publishedProject(projectName), submission.blockedBy())
+                    .toJson();
+            }
             if (submission.reservedBy() != null)
             {
                 return ToolResult.error("A base project change is in progress (" + submission.reservedBy() //$NON-NLS-1$

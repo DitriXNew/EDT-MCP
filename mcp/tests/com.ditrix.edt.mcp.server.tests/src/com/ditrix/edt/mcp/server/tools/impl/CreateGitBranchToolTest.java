@@ -419,7 +419,7 @@ public class CreateGitBranchToolTest
     {
         GitCheckoutJobs.Call call = CreateGitBranchTool.jobCall("CgbFallback", "feature/x", "HEAD", "app1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         String pending = GitCheckoutJobs.run(new BackgroundJobAdmission(jobs, CreateGitBranchTool.NAME, "accepted"), //$NON-NLS-1$
-            call, "refreshing", 0, work, reason -> GitCheckoutJobs.nothingChanged(CreateGitBranchTool.NAME, reason)); //$NON-NLS-1$
+            call, java.util.Set.of("CgbFallback"), "refreshing", 0, work, reason -> GitCheckoutJobs.nothingChanged(CreateGitBranchTool.NAME, reason)); //$NON-NLS-1$
         return JsonParser.parseString(pending).getAsJsonObject().get(GitJobAnswer.KEY_JOB_ID).getAsString();
     }
 

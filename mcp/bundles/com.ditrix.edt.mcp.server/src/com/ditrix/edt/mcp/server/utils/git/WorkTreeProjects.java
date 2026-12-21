@@ -12,7 +12,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 
 import org.eclipse.core.resources.IProject;
@@ -115,6 +117,20 @@ public final class WorkTreeProjects
             }
         }
         return true;
+    }
+
+    /**
+     * What a job that rewrites {@code workTree} holds: {@link #checkedOutWith} and the addressed project.
+     *
+     * @param workTree the repository work tree
+     * @param projectName the addressed project
+     * @return the project names
+     */
+    public static Set<String> rewrittenWith(File workTree, String projectName)
+    {
+        Set<String> projects = new LinkedHashSet<>(names(checkedOutWith(workTree)));
+        projects.add(projectName);
+        return projects;
     }
 
     /** @return the names of {@code projects} */

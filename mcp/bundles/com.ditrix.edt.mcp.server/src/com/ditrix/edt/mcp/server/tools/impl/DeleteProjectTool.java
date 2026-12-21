@@ -29,6 +29,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.base.OperationJob;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
@@ -191,7 +192,7 @@ public class DeleteProjectTool implements IMcpTool
         return new OperationJob.Call(NAME, "the deletion of project '" + projectName + "'", //$NON-NLS-1$ //$NON-NLS-2$
             "Check list_projects before calling again: with deleteContent=true part of the files may be gone. Until " //$NON-NLS-1$
                 + "then do not create or import a project with this name.", JOB_BUDGET_MS, //$NON-NLS-1$
-            OperationJob.Hold.project(projectName),
+            OperationJob.Hold.project(ProjectUse.DELETE, projectName),
             Map.of(McpKeys.PROJECT, projectName, KEY_DELETE_CONTENT, deleteContent));
     }
 

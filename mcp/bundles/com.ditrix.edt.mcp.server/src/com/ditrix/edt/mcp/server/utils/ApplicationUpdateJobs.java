@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 
 /**
@@ -135,7 +136,7 @@ public final class ApplicationUpdateJobs
         return admission.reservedBy(projects);
     }
 
-    /** Returns the existing job on refusal, or the newly submitted job on admission. */
+    /** Returns the existing job on refusal, a submission blocked by a job that changes a project underneath, or the newly submitted job on admission. */
     public synchronized Submission start(String project, String applicationId, Supplier<String> work)
     {
         return start(project, applicationId, work, List.of(project));
@@ -165,7 +166,7 @@ public final class ApplicationUpdateJobs
         String holder = reservedBy(keyed);
         if (holder != null)
         {
-            return new Submission(null, false, holder);
+            return new Submission(null, false, holder, null);
         }
         running.values().removeIf(job -> !isLive(job));
         Running existing = running.get(new Target(project, applicationId));
@@ -175,7 +176,8 @@ public final class ApplicationUpdateJobs
             return new Submission(previous, false);
         }
         Target target = new Target(project, applicationId);
-        JobSnapshot started = jobs.start(owningTool, Long.MAX_VALUE, accepted, progress -> {
+        BackgroundJobAdmission.Submission submission = new BackgroundJobAdmission(jobs, owningTool, accepted)
+            .start(null, ProjectUse.PUBLISH, keyed, null, progress -> {
             if (!progress.tryCommit())
             {
                 return null;
@@ -192,19 +194,25 @@ public final class ApplicationUpdateJobs
                 InfobaseAuthDialogSuppressor.markActivityEnd();
             }
         });
+        JobSnapshot started = submission.job();
+        if (!submission.admitted())
+        {
+            return new Submission(null, false, null, started);
+        }
         // The job is recorded with every project it involves: a base change asks by those, not by the key.
         running.put(target, new Running(started.getId(), Set.copyOf(keyed)));
         return new Submission(started, true);
     }
 
     /**
-     * {@code reservedBy} is set (and {@code job} null) when the admission is held by a base change.
+     * On a refusal with a null {@code job}, {@code reservedBy} names the base change or {@code blockedBy} the job that
+     * rewrites or deletes one of the projects ({@link ProjectUse#PUBLISH}).
      */
-    public record Submission(JobSnapshot job, boolean admitted, String reservedBy)
+    public record Submission(JobSnapshot job, boolean admitted, String reservedBy, JobSnapshot blockedBy)
     {
         public Submission(JobSnapshot job, boolean admitted)
         {
-            this(job, admitted, null);
+            this(job, admitted, null, null);
         }
     }
 

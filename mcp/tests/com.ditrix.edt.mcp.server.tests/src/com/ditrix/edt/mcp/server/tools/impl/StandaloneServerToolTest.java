@@ -38,6 +38,7 @@ import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -701,6 +702,56 @@ public class StandaloneServerToolTest
         }
         finally
         {
+            release.countDown();
+        }
+    }
+
+    @Test
+    public void testAStopAndADeletionOfTheProjectRefuseEachOtherAndAPreviewIsNotRefused() throws Exception
+    {
+        Fixture fixture = new Fixture("StandaloneServerJobDeleteProject", 2, true); //$NON-NLS-1$
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch deletion = new CountDownLatch(1);
+        CountDownLatch entered = holdCleanup(fixture, release);
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 2))
+        {
+            String deleting = OperationJob.start(jobs, DeleteProjectTool.call("P", false), steps -> { //$NON-NLS-1$
+                try
+                {
+                    deletion.await();
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+                return "{}"; //$NON-NLS-1$
+            }).getId();
+            for (String action : List.of("stop", "restart")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                assertEquals(deleting, json(change(fixture, jobs, action, true, 0)).get("blockingJobId").getAsString()); //$NON-NLS-1$
+                assertTrue("a preview changes nothing", //$NON-NLS-1$
+                    json(change(fixture, jobs, action, false, 0)).get("success").getAsBoolean()); //$NON-NLS-1$
+            }
+            assertEquals(deleting, json(change(fixture, jobs, "start", false, 0)).get("blockingJobId").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(0, fixture.env.consents.get());
+            deletion.countDown();
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (OperationJob.busyRefusal(jobs, DeleteProjectTool.call("P", false)) != null) //$NON-NLS-1$
+            {
+                assertTrue("the project was never released", System.nanoTime() < end); //$NON-NLS-1$
+                Thread.sleep(10);
+            }
+
+            String stopping = json(change(fixture, jobs, "stop", true, 0)).get("jobId").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(entered.await(30, TimeUnit.SECONDS));
+            String refusal = OperationJob.busyRefusal(jobs, DeleteProjectTool.call("P", false)); //$NON-NLS-1$
+            assertEquals(stopping, json(refusal).get("blockingJobId").getAsString()); //$NON-NLS-1$
+            release.countDown();
+            jobs.await(stopping, 30_000L);
+        }
+        finally
+        {
+            deletion.countDown();
             release.countDown();
         }
     }
