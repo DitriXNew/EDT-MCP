@@ -9,13 +9,17 @@ package com.ditrix.edt.mcp.server.tools;
 import static org.junit.Assert.*;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.junit.After;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.settings.ToolPolicy;
+import com.ditrix.edt.mcp.server.tools.impl.ListToolsetsTool;
 import com.ditrix.edt.mcp.server.tools.impl.WorkmateTool;
 import com.ditrix.edt.mcp.server.tools.registry.WorkmateToolCatalogue;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
@@ -85,13 +89,13 @@ public class WorkmateToolTest
     {
         publish(gateway);
         assertTrue(registry.getVisibleTools().isEmpty());
+        assertEquals(List.of("workmate_Future", "workmate_Read"), registry.workmateForPreferences().names());
         assertNull(registry.getTool("workmate_Read"));
         enabled = true;
         assertEquals(List.of("workmate_Future", "workmate_Read"), registry.workmate().names());
         assertEquals(SCHEMA, registry.getTool("workmate_Read").getInputSchema());
         assertEquals(2, registry.getVisibleTools().size());
-        String listed = new McpProtocolHandler().processRequest(
-            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}");
+        String listed = listTools();
         assertTrue(listed, listed.contains(SCHEMA));
         assertEquals(List.of("workmate_Future"),
             WorkmateToolCatalogue.discover(gateway, Set.of("workmate_Read")).names());
@@ -102,24 +106,88 @@ public class WorkmateToolTest
         assertNull(received);
     }
 
+    private static final Set<String> DENIED = Set.of("Execute", "JShell", "JShellSession", "JShellManual", "Fetch");
+
+    @Test public void deniedFunctionsAreUnknownEvenWithFullOptIn()
+    {
+        enabled = true;
+        assertEquals(DENIED.stream().map(name -> name.toLowerCase(Locale.ROOT))
+            .collect(Collectors.toSet()), WorkmateToolCatalogue.DENIED);
+        for (String original : DENIED)
+        {
+            for (String spelling : List.of(original, original.toLowerCase(Locale.ROOT)))
+            {
+                publish(new WorkmateGateway()
+                {
+                    @Override public List<Specification> specifications()
+                    {
+                        return List.of(READ, new Specification(spelling, "blocked", SCHEMA));
+                    }
+
+                    @Override public String forward(String name, String arguments, long timeout)
+                    {
+                        throw new AssertionError("Unexpected call to " + name);
+                    }
+                });
+                String name = WorkmateGateway.PREFIX + spelling;
+                assertEquals(List.of("workmate_Read"), registry.workmate().names());
+                assertEquals(List.of("workmate_Read"), ToolGroup.WORKMATE.getToolNames());
+                assertEquals(List.of("workmate_Read"), registry.workmateForPreferences().names());
+                String inventory = new ListToolsetsTool().execute(Map.of());
+                assertTrue(inventory, inventory.contains("workmate_Read"));
+                assertFalse(inventory, inventory.contains(name));
+                String listed = listTools();
+                assertTrue(listed, listed.contains("workmate_Read"));
+                assertFalse(listed, listed.contains(name));
+                String unknown = callTool("workmate_Unknown", "{}");
+                assertTrue(unknown, unknown.contains("-32601"));
+                assertEquals(unknown.replace("workmate_Unknown", name), callTool(name, "{}"));
+            }
+        }
+    }
+
+    private String listTools()
+    {
+        return new McpProtocolHandler().processRequest(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}");
+    }
+
     @Test public void absentRegistry()
+    {
+        assertUnavailable(WorkmateGateway.GatewayException.notInstalled("missing bundle"), "NOT_INSTALLED");
+        assertUnavailable(WorkmateGateway.GatewayException.incompatible("old bundle"), "INCOMPATIBLE");
+        assertUnavailable(WorkmateGateway.GatewayException.notReady("unreachable"), "not ready");
+    }
+
+    private void assertUnavailable(WorkmateGateway.GatewayException failure, String reason)
     {
         enabled = true;
         publish(new WorkmateGateway()
         {
             @Override public List<Specification> specifications() throws GatewayException
             {
-                throw GatewayException.notInstalled("missing bundle");
+                throw failure;
             }
         });
-        assertTrue(registry.getVisibleTools().isEmpty());
-        assertTrue(registry.workmate().status().contains("NOT_INSTALLED"));
+        assertTrue(JsonParser.parseString(listTools()).getAsJsonObject().getAsJsonObject("result")
+            .getAsJsonArray("tools").isEmpty());
+        assertTrue(ToolGroup.WORKMATE.getToolNames().isEmpty());
+        assertTrue(registry.workmate().status().contains(reason));
+        enabled = false;
+        WorkmateTools preview = registry.workmateForPreferences();
+        assertTrue(preview.names().isEmpty());
+        assertTrue(preview.status().contains(reason));
     }
 
     private String call(String arguments)
     {
+        return callTool("workmate_Read", arguments);
+    }
+
+    private String callTool(String name, String arguments)
+    {
         return new McpProtocolHandler().processRequest("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
-            + "\"params\":{\"name\":\"workmate_Read\",\"arguments\":" + arguments + "}}");
+            + "\"params\":{\"name\":\"" + name + "\",\"arguments\":" + arguments + "}}");
     }
 
     @Test public void wireKeepsTypesAndOpaqueTextAndRefusesBeforeCalling()

@@ -99,8 +99,8 @@ public enum ToolGroup
             + " and read or author the merge-rules file", //$NON-NLS-1$
         "compare_configurations", "get_comparison_node", "merge_rules"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-    WORKMATE("workmate", "Workmate (files and code execution)",
-        "Expose Workmate tools directly. Apply and reopen to configure individual tools."),
+    WORKMATE("workmate", "Workmate (files and metadata)",
+        "Forward selected Workmate tools directly. File operations bypass Allowed roots checks."),
 
     /**
      * Git tools. The {@code git} command tool ships DISABLED by default, and this tree is the UI its

@@ -15,6 +15,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
+import java.util.Map;
+
+import org.eclipse.jface.viewers.CheckboxTreeViewer;
 
 import org.eclipse.jface.preference.PreferenceStore;
 import org.eclipse.swt.SWT;
@@ -27,6 +30,8 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.WorkmateTools;
 import com.ditrix.edt.mcp.server.Activator;
 
 /** The Progressive disclosure checkbox on the real Tools tab: shown, pending until OK, reset by defaults. */
@@ -85,6 +90,67 @@ public class ToolsTabProgressiveDisclosureTest
         {
             plugin.set(null, previousPlugin);
         }
+    }
+
+    @Test
+    public void workmateControlsFollowAvailabilityAndSaveOnlyOnOk() throws Exception
+    {
+        Button bulk = (Button) field("useWorkmate");
+        Button group = (Button) field("unavailableGroup");
+        var viewer = (CheckboxTreeViewer) field("treeViewer");
+        tab.showWorkmateTools(WorkmateTools.empty("Workmate bundles are missing"));
+        assertFalse(bulk.getEnabled());
+        assertTrue(group.getVisible());
+        assertFalse(group.getEnabled());
+        assertTrue(group.getText().contains("Workmate bundles are missing"));
+        for (var item : viewer.getTree().getItems())
+        {
+            assertFalse(item.getData() == ToolGroup.WORKMATE);
+        }
+
+        tab.showWorkmateTools(new WorkmateTools(Map.of("workmate_Read", mock(IMcpTool.class)), "Available"));
+        assertTrue(bulk.getEnabled());
+        assertFalse(group.getVisible());
+        viewer.setExpandedState(ToolGroup.WORKMATE, true);
+        for (String name : WorkmateSelection.DUPLICATES)
+        {
+            viewer.setExpandedState(ToolGroup.getGroupForTool(name), true);
+        }
+        assertFalse(viewer.getChecked("workmate_Read"));
+        var service = ToolSettingsService.getInstance();
+        var before = service.getStoredDisabledTools();
+        bulk.notifyListeners(SWT.Selection, new Event());
+        assertTrue(viewer.getChecked("workmate_Read"));
+        for (String name : WorkmateSelection.DUPLICATES)
+        {
+            assertFalse(name, viewer.getChecked(name));
+        }
+        assertTrue(bulk.getSelection());
+        assertFalse(bulk.getGrayed());
+        assertFalse(service.storedWorkmateEnabled());
+        assertEquals(before, service.getStoredDisabledTools());
+        tab.performOk();
+        assertTrue(service.storedWorkmateEnabled());
+        assertTrue(service.getStoredDisabledTools().containsAll(WorkmateSelection.DUPLICATES));
+        bulk.notifyListeners(SWT.Selection, new Event());
+        assertFalse(bulk.getSelection());
+        assertFalse(viewer.getChecked("workmate_Read"));
+        assertTrue(service.storedWorkmateEnabled());
+        for (String name : WorkmateSelection.DUPLICATES)
+        {
+            assertTrue(name, viewer.getChecked(name));
+        }
+        tab.performOk();
+        assertFalse(service.storedWorkmateEnabled());
+        assertTrue(service.getStoredDisabledTools().contains("workmate_Read"));
+        assertTrue(java.util.Collections.disjoint(service.getStoredDisabledTools(), WorkmateSelection.DUPLICATES));
+    }
+
+    private Object field(String name) throws Exception
+    {
+        Field field = ToolsTab.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(tab);
     }
 
     @Test

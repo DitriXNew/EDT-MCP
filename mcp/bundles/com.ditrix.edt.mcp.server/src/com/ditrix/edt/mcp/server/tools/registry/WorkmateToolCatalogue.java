@@ -26,6 +26,9 @@ public final class WorkmateToolCatalogue
 {
     private WorkmateToolCatalogue() {}
 
+    /** Workmate registry names in root-locale lowercase. Never create adapters for these functions. */
+    public static final Set<String> DENIED = Set.of("execute", "jshell", "jshellsession", "jshellmanual", "fetch");
+
     private static final Pattern NAME = Pattern.compile("[a-zA-Z0-9_.-]{1,128}");
 
     static Function<Set<String>, WorkmateTools> live()
@@ -44,6 +47,7 @@ public final class WorkmateToolCatalogue
             {
                 String name = WorkmateGateway.PREFIX + spec.name();
                 if (spec.name() != null && !spec.name().isEmpty() && NAME.matcher(name).matches()
+                    && !DENIED.contains(spec.name().toLowerCase(Locale.ROOT))
                     && !reserved.contains(name) && used.add(name.toLowerCase(Locale.ROOT)))
                 {
                     tools.put(name, new WorkmateTool(spec, gateway, DestructiveConsentGate.getInstance()::requireConsent));

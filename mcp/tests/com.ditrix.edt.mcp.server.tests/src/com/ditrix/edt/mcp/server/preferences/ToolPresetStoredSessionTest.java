@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.Set;
 
 import org.eclipse.jface.viewers.CheckboxTreeViewer;
+import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Label;
 import org.junit.Test;
@@ -203,6 +204,7 @@ public class ToolPresetStoredSessionTest extends ToolPresetSessionTestSupport
             setField(tab, "pendingValues", new LinkedHashMap<>());
             setField(tab, "paramSettings", ToolParameterSettings.getInstance());
         }
+        setField(tab, "useWorkmate", mock(Button.class));
         setField(tab, "treeViewer", mock(CheckboxTreeViewer.class));
         setField(tab, "presetCombo", mock(Combo.class));
         setField(tab, "countLabel", mock(Label.class));

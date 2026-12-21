@@ -51,11 +51,24 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
 
     private WorkmateTools workmate(Publication publication)
     {
-        if (publication.discovery() == null || !policy().workmateEnabled())
+        if (!policy().workmateEnabled())
         {
             return WorkmateTools.empty("Disabled. Enable Workmate in MCP Server > Tools.");
         }
-        return publication.discovery().apply(publication.builtIns().keySet());
+        return discoverWorkmate(publication);
+    }
+
+    /** Preview the available checkboxes before opt-in. Does not publish or enable any tool. */
+    public WorkmateTools workmateForPreferences()
+    {
+        return discoverWorkmate(tools.get());
+    }
+
+    private static WorkmateTools discoverWorkmate(Publication publication)
+    {
+        return publication.discovery() == null
+            ? WorkmateTools.empty("Workmate registry unavailable. Start the server and reopen preferences.")
+            : publication.discovery().apply(publication.builtIns().keySet());
     }
 
     // A bare registry has no preference store. The registrar binds the live policy before

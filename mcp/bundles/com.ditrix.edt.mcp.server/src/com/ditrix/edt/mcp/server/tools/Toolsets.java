@@ -126,7 +126,7 @@ public final class Toolsets
                 + "expand a node's differences, and read or author the merge-rules file EDT " //$NON-NLS-1$
                 + "re-applies. Nothing is ever merged - running a merge stays a human action " //$NON-NLS-1$
                 + "in EDT's comparison window."); //$NON-NLS-1$
-        define(WORKMATE, "Workmate", "Optional Workmate registry including file writes and code execution.");
+        define(WORKMATE, "Workmate", "Optional Workmate registry including file writes and metadata edits.");
         define(GIT, "Git",
             "Run raw git commands (status/diff/commit/push/pull/...) in a project's repository via the " //$NON-NLS-1$
             + "'git' tool. Powerful (it can push, checkout, stash); DISABLED by default - check it in the " //$NON-NLS-1$
