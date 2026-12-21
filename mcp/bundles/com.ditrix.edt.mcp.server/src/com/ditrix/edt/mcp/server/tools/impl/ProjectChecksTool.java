@@ -283,11 +283,7 @@ public class ProjectChecksTool implements IMcpTool
                 String source = CheckProfileValidation.validateProfileCopy(repo, project, newProfile,
                     from, COPY_PROFILE.equals(action));
                 var sourceFingerprint = ProjectCheckSettingsSupport.profileFingerprint(repo, project, source);
-                ConsentPreview copyPreview = new ConsentPreview(
-                    (CREATE_PROFILE.equals(action) ? "Create" : "Copy")
-                        + " check profile of " + project.getName(),
-                    "'" + source + "' -> '" + newProfile
-                        + "'; copies stored check settings without switching the active profile", 1, List.of(newProfile));
+                ConsentPreview copyPreview = copyProfilePreview(action, project, source, newProfile);
                 String copyDenied = consentErrorOrNull(copyPreview);
                 if (copyDenied != null)
                 {
@@ -318,6 +314,24 @@ public class ProjectChecksTool implements IMcpTool
                 throw new IllegalArgumentException(
                     "Use list, set, profiles, switch, createProfile, copyProfile or deleteProfile.");
         }
+        return actionResult(action, project, active, data, refreshWarning);
+    }
+
+    /** The consent preview of a createProfile or copyProfile action. */
+    private static ConsentPreview copyProfilePreview(String action, IProject project, String source,
+        String newProfile)
+    {
+        return new ConsentPreview(
+            (CREATE_PROFILE.equals(action) ? "Create" : "Copy")
+                + " check profile of " + project.getName(),
+            "'" + source + "' -> '" + newProfile
+                + "'; copies stored check settings without switching the active profile", 1, List.of(newProfile));
+    }
+
+    /** The success answer of an action: its data, the profile in effect and any workspace refresh warning. */
+    private static String actionResult(String action, IProject project, String active, Map<String, Object> data,
+        String refreshWarning)
+    {
         ToolResult result = ToolResult.success().put(McpKeys.ACTION, action).put("project", project.getName())
             .put(PROFILE, SWITCH.equals(action) && data.containsKey(AFTER)
                 ? ((Map<?, ?>)data.get(AFTER)).get("activeProfile") : active);

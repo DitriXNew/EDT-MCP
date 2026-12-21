@@ -186,22 +186,34 @@ public class ManageProfilingResultsTool implements IMcpTool
             // Another call can import while consent is pending. Recheck both UUID and name before writing.
             var attempted = new java.util.concurrent.atomic.AtomicBoolean();
             // applyObserved runs the recheck and the import together under the store-change lock.
-            viewNote = ProfilingSupport.applyObserved(() -> {
-                for (IProfilingResult current : service.getResults())
-                {
-                    for (IProfilingResult candidate : added)
-                    {
-                        if (current.getUuid().equals(candidate.getUuid()) || current.getName().equalsIgnoreCase(candidate.getName()))
-                        {
-                            throw new IllegalArgumentException("Measurement '" + current.getName() + "' appeared while awaiting consent. Retry mode=import to skip loaded UUIDs.");
-                        }
-                    }
-                }
-                attempted.set(true);
-                service.importResults(added);
-            }, () -> attempted.get() && ProfilingSupport.ids(service).containsAll(added.stream().map(IProfilingResult::getUuid).toList()),
+            viewNote = ProfilingSupport.applyObserved(() -> importUnlessAppeared(service, added, attempted),
+                () -> attempted.get() && ProfilingSupport.ids(service).containsAll(added.stream().map(IProfilingResult::getUuid).toList()),
                 "Import of " + added.size() + " measurement(s)");
         }
+        return importReport(added, skipped, viewNote);
+    }
+
+    /** Fails if a candidate's UUID or name appeared while consent was pending; otherwise imports them all. */
+    private static void importUnlessAppeared(IProfilingService service, List<IProfilingResult> added,
+        java.util.concurrent.atomic.AtomicBoolean attempted)
+    {
+        for (IProfilingResult current : service.getResults())
+        {
+            for (IProfilingResult candidate : added)
+            {
+                if (current.getUuid().equals(candidate.getUuid()) || current.getName().equalsIgnoreCase(candidate.getName()))
+                {
+                    throw new IllegalArgumentException("Measurement '" + current.getName() + "' appeared while awaiting consent. Retry mode=import to skip loaded UUIDs.");
+                }
+            }
+        }
+        attempted.set(true);
+        service.importResults(added);
+    }
+
+    /** The import answer: counts, the view note and a bounded page of the added and skipped measurements. */
+    private static String importReport(List<IProfilingResult> added, List<IProfilingResult> skipped, String viewNote)
+    {
         StringBuilder out = new StringBuilder("Imported measurements. Time unit: ms. Added: ").append(added.size())
             .append("; skipped (UUID already loaded): ").append(skipped.size()).append('.').append(viewNote).append("\n\n");
         // Import may contain arbitrarily many results; report a bounded page and point to list for IDs.

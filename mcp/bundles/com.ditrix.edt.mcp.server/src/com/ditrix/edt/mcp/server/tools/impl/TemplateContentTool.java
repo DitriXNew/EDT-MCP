@@ -293,40 +293,52 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         }
         if (READ.equals(method))
         {
-            for (String key : params.keySet())
-            {
-                if (!READ_PARAMETERS.contains(key))
-                {
-                    return ToolResult.error("Unknown template_content read argument '" + key + "'. "
-                        + "Accepted read arguments: method, projectName, fqn, areaName, offset, limit.").toJson();
-                }
-            }
-            String missing = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, KEY_FQN);
-            if (missing != null)
-            {
-                return missing;
-            }
-            String area = JsonUtils.extractStringArgument(params, KEY_AREA_NAME);
-            if (area != null && (area.isBlank() || area.length() > SpreadsheetTemplateReader.MAX_STRING_LENGTH))
-            {
-                return ToolResult.error("areaName must be a nonblank named cell area of at most "
-                    + SpreadsheetTemplateReader.MAX_STRING_LENGTH + " characters.").toJson();
-            }
-            try
-            {
-                readOffset(params);
-                readLimit(params);
-                return null;
-            }
-            catch (IllegalArgumentException e)
-            {
-                return ToolResult.error(e.getMessage()).toJson();
-            }
+            return validateReadRequest(params);
         }
         if (!MODIFY.equals(method))
         {
             return ToolResult.error("Specify method='help', method='read' or method='modify' for template_content.").toJson();
         }
+        return validateModifyRequest(params);
+    }
+
+    /** Validates a method='read' request: its argument names, required arguments, area and page. */
+    private static String validateReadRequest(Map<String, String> params)
+    {
+        for (String key : params.keySet())
+        {
+            if (!READ_PARAMETERS.contains(key))
+            {
+                return ToolResult.error("Unknown template_content read argument '" + key + "'. "
+                    + "Accepted read arguments: method, projectName, fqn, areaName, offset, limit.").toJson();
+            }
+        }
+        String missing = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, KEY_FQN);
+        if (missing != null)
+        {
+            return missing;
+        }
+        String area = JsonUtils.extractStringArgument(params, KEY_AREA_NAME);
+        if (area != null && (area.isBlank() || area.length() > SpreadsheetTemplateReader.MAX_STRING_LENGTH))
+        {
+            return ToolResult.error("areaName must be a nonblank named cell area of at most "
+                + SpreadsheetTemplateReader.MAX_STRING_LENGTH + " characters.").toJson();
+        }
+        try
+        {
+            readOffset(params);
+            readLimit(params);
+            return null;
+        }
+        catch (IllegalArgumentException e)
+        {
+            return ToolResult.error(e.getMessage()).toJson();
+        }
+    }
+
+    /** Validates a method='modify' request: its argument names, required arguments and template spec. */
+    private static String validateModifyRequest(Map<String, String> params)
+    {
         for (String key : params.keySet())
         {
             if (!PARAMETERS.contains(key))
@@ -453,11 +465,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
             var applied = BmTransactions.write(model, "Modify form spreadsheet", (tx, monitor) -> { //$NON-NLS-1$
                 MdObject form = SpreadsheetContentTarget.formInTransaction(tx, target);
                 var scope = transactionScope(ctx, tx);
-                String refusal = vendorSupportRefusal(form, scope, target.member().formPath, fqn, CHANGED);
-                EObject owner = form.eContainer();
-                if (refusal == null && owner instanceof MdObject && !(owner instanceof Configuration))
-                    refusal = vendorSupportRefusal(owner, scope, target.member().formPath, fqn, CHANGED);
-                if (refusal != null) throw new TemplateWriteException(refusal);
+                requireFormWritable(form, scope, target, fqn);
                 EObject content = SpreadsheetContentTarget.contentForm(form, fqn);
                 var info = SpreadsheetContentTarget.attribute(content, target, true);
                 exports.add(SpreadsheetContentTarget.exportFqn(content, fqn));
@@ -481,6 +489,22 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         {
             Refusals.log("Cannot access form spreadsheet", error); //$NON-NLS-1$
             return ToolResult.error("Cannot access spreadsheet '" + fqn + "': " + unwrapCauseMessage(error)).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    /** Refuses the write when the form, or the metadata object owning it, is under vendor support. */
+    private void requireFormWritable(MdObject form, MetadataScope scope, SpreadsheetContentTarget.Identity target,
+        String fqn)
+    {
+        String refusal = vendorSupportRefusal(form, scope, target.member().formPath, fqn, CHANGED);
+        EObject owner = form.eContainer();
+        if (refusal == null && owner instanceof MdObject && !(owner instanceof Configuration))
+        {
+            refusal = vendorSupportRefusal(owner, scope, target.member().formPath, fqn, CHANGED);
+        }
+        if (refusal != null)
+        {
+            throw new TemplateWriteException(refusal);
         }
     }
 
@@ -715,40 +739,7 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
         try (TemplateContentSupport.Context files = new TemplateContentSupport.Context(ctx.project))
         {
             Supplier<String> write = () -> BmTransactions.write(writeCtx.bmModel, "ModifyTextTemplateContent",
-                (tx, monitor) ->
-            {
-                Object object = tx.getObjectById(writeCtx.templateBmId);
-                if (!(object instanceof BasicTemplate))
-                {
-                    throw new TemplateWriteException(ToolResult.error(TEMPLATE + normFqn
-                        + "' no longer exists; re-read get_metadata_details.").toJson());
-                }
-                BasicTemplate current = (BasicTemplate)object;
-                requireWritable(ctx, tx, current, normFqn, writeCtx.exportFqn);
-                String error = TemplateContentSupport.payloadError(current, templateSpec, normFqn);
-                if (error != null)
-                {
-                    throw new TemplateWriteException(error);
-                }
-                EObject currentContent = current.getTemplate();
-                if (!(currentContent instanceof FileAwareTextDocument)
-                    && !TemplateContentSupport.isPlaceholder(currentContent))
-                {
-                    throw new TemplateWriteException(ToolResult.error(TEMPLATE + normFqn
-                        + "' has incompatible content. Create a separate TextDocument template with create_metadata.") //$NON-NLS-1$
-                        .toJson());
-                }
-                IFile file = TemplateContentSupport.contentFile(ctx.project, current);
-                TemplateContentSupport.TextWriteResult written =
-                    TemplateContentSupport.writeTextResult(current, file, templateSpec, files);
-                if (written.error() != null)
-                {
-                    throw new TemplateWriteException(written.error());
-                }
-                TemplateContentSupport.initialize(current, TemplateType.TEXT_DOCUMENT, tx,
-                    writeCtx.dtProject, writeCtx.fqnGenerator, file);
-                return written.contentHash();
-            });
+                (tx, monitor) -> writeTextTemplate(tx, ctx, normFqn, writeCtx, templateSpec, files));
             // Under the rule taken before the hand-off (#1352) the commit must not wait for an exporter needing it.
             hash = Job.getJobManager().currentRule() == null ? write.get()
                 : WorkspaceModelWrite.withoutImplicitWait(writeCtx.bmModel, NAME, write);
@@ -771,6 +762,43 @@ public class TemplateContentTool extends AbstractMetadataWriteTool
             .put(KEY_FQN, MetadataTypeUtils.toCanonicalEnglishFqn(normFqn))
             .put(KEY_TEMPLATE, applied).put(KEY_PERSISTED, persisted)
             .put(McpKeys.MESSAGE, "Modified text template " + MetadataTypeUtils.toCanonicalEnglishFqn(normFqn)).toJson();
+    }
+
+    /** The text-template write run inside the BM write boundary; returns the new content hash. */
+    private String writeTextTemplate(IBmTransaction tx, ProjectContext ctx, String normFqn,
+        TemplateWriteContext writeCtx, JsonObject templateSpec, TemplateContentSupport.Context files)
+    {
+        Object object = tx.getObjectById(writeCtx.templateBmId);
+        if (!(object instanceof BasicTemplate))
+        {
+            throw new TemplateWriteException(ToolResult.error(TEMPLATE + normFqn
+                + "' no longer exists; re-read get_metadata_details.").toJson());
+        }
+        BasicTemplate current = (BasicTemplate)object;
+        requireWritable(ctx, tx, current, normFqn, writeCtx.exportFqn);
+        String error = TemplateContentSupport.payloadError(current, templateSpec, normFqn);
+        if (error != null)
+        {
+            throw new TemplateWriteException(error);
+        }
+        EObject currentContent = current.getTemplate();
+        if (!(currentContent instanceof FileAwareTextDocument)
+            && !TemplateContentSupport.isPlaceholder(currentContent))
+        {
+            throw new TemplateWriteException(ToolResult.error(TEMPLATE + normFqn
+                + "' has incompatible content. Create a separate TextDocument template with create_metadata.") //$NON-NLS-1$
+                .toJson());
+        }
+        IFile file = TemplateContentSupport.contentFile(ctx.project, current);
+        TemplateContentSupport.TextWriteResult written =
+            TemplateContentSupport.writeTextResult(current, file, templateSpec, files);
+        if (written.error() != null)
+        {
+            throw new TemplateWriteException(written.error());
+        }
+        TemplateContentSupport.initialize(current, TemplateType.TEXT_DOCUMENT, tx,
+            writeCtx.dtProject, writeCtx.fqnGenerator, file);
+        return written.contentHash();
     }
 
     /**
