@@ -79,6 +79,7 @@ public class ProjectYamlStoreTest {
             when(file.getLocation()).thenReturn(org.eclipse.core.runtime.Path.fromOSString(path.toString()));
             when(file.getFullPath()).thenReturn(org.eclipse.core.runtime.Path.fromOSString(path.toString()));
             when(file.getContents()).thenAnswer(invocation -> Files.newInputStream(path));
+            when(file.getContents(anyBoolean())).thenAnswer(invocation -> Files.newInputStream(path));
             doAnswer(invocation -> { Files.deleteIfExists(path); return null; }).when(file).delete(true, null);
             return file;
         } catch (Exception e) {
@@ -385,6 +386,526 @@ public class ProjectYamlStoreTest {
         assertTrue(after.getTagNames("Catalog.Items").isEmpty());
     }
 
+    /** #1375: a merge conflict in the committed file is not replaced by the edit made over an empty store. */
+    @Test
+    public void unparseableTagFileRefusesMutationsAndStaysByteIdentical() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, CONFLICTED_TAGS, StandardCharsets.UTF_8);
+        byte[] before = Files.readAllBytes(path);
+        assertNull(TagService.getInstance().createTag(project, "New", null, null));
+        assertFalse(TagService.getInstance().assignTag(project, "Catalog.Items", "Review"));
+        assertFalse(tags.update(project, storage -> storage.addTag(new Tag("Direct")), Boolean.TRUE::equals));
+        assertArrayEquals(before, Files.readAllBytes(path));
+        assertTrue("reads still answer empty", tags.snapshot(project).getTags().isEmpty());
+        assertTrue(TagService.getInstance().getCurrentTags(project).unparseable());
+
+        Files.writeString(path, "tags:\n- name: Fixed\n", StandardCharsets.UTF_8);
+        assertNotNull("a fixed file is read again by the next edit",
+            TagService.getInstance().createTag(project, "New", null, null));
+        assertFalse(TagService.getInstance().getCurrentTags(project).unparseable());
+        assertNotNull(tags.load(project).getTagByName("Fixed"));
+    }
+
+    /** #1375: the MCP read tools see the file as it is on disk now; the cached snapshot does not re-read. */
+    @Test
+    public void currentReadSeesAFileChangedOutsideTheWorkspaceWithItsParseStatus() throws Exception {
+        TagService service = TagService.getInstance();
+        var empty = service.getCurrentTags(project);
+        assertTrue(empty.storage().getTags().isEmpty());
+        assertFalse(empty.unparseable());
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "tags:\n- name: Pulled\n", StandardCharsets.UTF_8);
+        var pulled = service.getCurrentTags(project);
+        assertNotNull(pulled.storage().getTagByName("Pulled"));
+        assertFalse(pulled.unparseable());
+        // A delta invalidating the cache between two reads cannot split a storage from its status: both
+        // come from one read under one lock, in either direction of the change.
+        assertFalse(tags.currentRead(project).unparseable());
+        Files.writeString(path, CONFLICTED_TAGS, StandardCharsets.UTF_8);
+        tags.invalidate(project);
+        var conflicted = tags.currentRead(project);
+        assertTrue(conflicted.storage().getTags().isEmpty());
+        assertTrue(conflicted.unparseable());
+        assertTrue(service.getCurrentTags(project).unparseable());
+        Files.writeString(path, "tags:\n- name: Fixed\n", StandardCharsets.UTF_8);
+        tags.invalidate(project);
+        var fixed = tags.currentRead(project);
+        assertNotNull(fixed.storage().getTagByName("Fixed"));
+        assertFalse(fixed.unparseable());
+        assertNotNull(service.getCurrentTags(project).storage().getTagByName("Fixed"));
+        Files.delete(path);
+        var gone = service.getCurrentTags(project);
+        assertTrue(gone.storage().getTags().isEmpty());
+        assertFalse(gone.unparseable());
+    }
+
+    /**
+     * Codex P1 on #1397: a second writer (another EDT on the same project) cannot slip in between the first
+     * writer's read and its write; it is refused instead of being overwritten silently.
+     */
+    @Test
+    public void secondWriterIsRefusedWhileTheFirstHoldsTheFile() throws Exception {
+        assertTrue(tags.save(project, new TagStorage()));
+        TagYamlStore first = new TagYamlStore();
+        TagYamlStore second = new TagYamlStore();
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> firstEdit = executor.submit(() -> first.update(project, storage -> {
+                inside.countDown();
+                try {
+                    assertTrue(release.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                return storage.addTag(new Tag("First"));
+            }, Boolean.TRUE::equals));
+            assertTrue(inside.await(60, TimeUnit.SECONDS));
+            assertFalse("the second writer is refused, not lost",
+                second.update(project, storage -> storage.addTag(new Tag("Second")), Boolean.TRUE::equals));
+            release.countDown();
+            assertTrue(firstEdit.get(5, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+        TagStorage onDisk = new TagYamlStore().load(project);
+        assertNotNull(onDisk.getTagByName("First"));
+        assertNull(onDisk.getTagByName("Second"));
+        assertTrue(second.update(project, storage -> storage.addTag(new Tag("Second")), Boolean.TRUE::equals));
+        assertNotNull(new TagYamlStore().load(project).getTagByName("Second"));
+        assertNotNull(new TagYamlStore().load(project).getTagByName("First"));
+    }
+
+    /** Codex P1 on #1397: deleting the last group removes a file that is on disk but not in the workspace tree. */
+    @Test
+    public void deletingTheLastGroupRemovesAFileNotYetInTheWorkspaceTree() throws Exception {
+        GroupStorage pulled = new GroupStorage();
+        pulled.addGroup(new Group("Pulled", "Catalogs"));
+        Path path = directory.resolve(".settings/groups.yaml");
+        Files.writeString(path, groups.dump(pulled), StandardCharsets.UTF_8);
+        IFile file = project.getFile(new org.eclipse.core.runtime.Path(".settings/groups.yaml"));
+        when(file.exists()).thenReturn(false);
+        assertEquals(1, groups.snapshot(project).getGroups().size());
+
+        assertTrue(groups.update(project, storage -> storage.removeGroup("Catalogs/Pulled"), Boolean.TRUE::equals));
+        assertFalse("the file is gone from disk", Files.exists(path));
+        groups.invalidate(project);
+        assertTrue("a reload does not bring the group back", groups.snapshot(project).getGroups().isEmpty());
+    }
+
+    /** Codex P1 on #1397: a save through a symbolic link writes the file it names and keeps the link. */
+    @Test
+    public void saveThroughASymbolicLinkUpdatesItsTargetAndKeepsTheLink() throws Exception {
+        Path real = Files.createDirectories(directory.resolve("shared")).resolve("tags.yaml");
+        Files.writeString(real, "tags:\n- name: Shared\n", StandardCharsets.UTF_8);
+        Path link = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        try {
+            Files.createSymbolicLink(link, real);
+        } catch (java.io.IOException | UnsupportedOperationException e) {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        assertNotNull(TagService.getInstance().createTag(project, "Added", null, null));
+        assertTrue("the link is still a link", Files.isSymbolicLink(link));
+        TagStorage target = tags.readYaml(new StringReader(Files.readString(real, StandardCharsets.UTF_8)));
+        assertNotNull(target.getTagByName("Shared"));
+        assertNotNull(target.getTagByName("Added"));
+    }
+
+    /**
+     * Codex P1 on #1397: between the read an edit applies to and its write, the file stays locked for other
+     * processes too, so a writer in another EDT cannot land in between and be overwritten.
+     */
+    @Test
+    public void fileStaysLockedForOtherProcessesFromTheReadToTheWrite() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "tags:\n- name: Held\n", StandardCharsets.UTF_8);
+        Path launcher = Path.of(System.getProperty("java.home"), "bin",
+            System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java");
+        org.junit.Assume.assumeTrue("a java launcher is required for a second process",
+            Files.isExecutable(launcher));
+        String classpath = Path.of(LockProbe.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+            .toString();
+        java.util.List<String> seen = new java.util.ArrayList<>();
+        assertTrue(tags.update(project, storage -> {
+            try {
+                Process probe = new ProcessBuilder(launcher.toString(), "-cp", classpath, LockProbe.class.getName(),
+                    path.toString()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+                assertTrue("the probe process ends", probe.waitFor(60, TimeUnit.SECONDS));
+                String[] lines = new String(probe.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip()
+                    .split("\\R");
+                seen.add(lines[lines.length - 1]);
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+            return storage.addTag(new Tag("Added"));
+        }, Boolean.TRUE::equals));
+        assertEquals("another process finds the file locked while the edit runs", java.util.List.of("busy"), seen);
+        TagStorage onDisk = tags.load(project);
+        assertNotNull(onDisk.getTagByName("Held"));
+        assertNotNull(onDisk.getTagByName("Added"));
+    }
+
+    /**
+     * #1397: a rename over the file while the edit writes it (a checkout, an editor's safe save) leaves the
+     * write in a file nothing names; the edit is not reported as saved and the replacement stays.
+     */
+    @Test
+    public void renameOverTheFileDuringTheEditIsNotReportedAsSaved() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "tags:\n- name: Before\n", StandardCharsets.UTF_8);
+        org.junit.Assume.assumeNotNull("file keys are not available here",
+            Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class).fileKey());
+        Path replacement = directory.resolve("replacement.yaml");
+        Files.writeString(replacement, "tags:\n- name: Checkout\n", StandardCharsets.UTF_8);
+        assertFalse(tags.update(project, storage -> {
+            try {
+                Files.move(replacement, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+            return storage.addTag(new Tag("Lost"));
+        }, Boolean.TRUE::equals));
+        TagStorage onDisk = new TagYamlStore().load(project);
+        assertNotNull(onDisk.getTagByName("Checkout"));
+        assertNull(onDisk.getTagByName("Lost"));
+    }
+
+    /** A write step that writes part of the content and then fails, as a full disk or a size limit does. */
+    private static AbstractProjectYamlStore.Held.Replace failingAfterPart(Runnable meanwhile) {
+        return (file, content) -> {
+            file.setLength(0);
+            file.seek(0);
+            file.write(content, 0, content.length / 2);
+            meanwhile.run();
+            throw new java.io.IOException("No space left on device");
+        };
+    }
+
+    private static void assertLockFree(Path path) throws Exception {
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            FileLock lock = channel.tryLock();
+            assertNotNull("the lock was released", lock);
+            lock.release();
+        }
+    }
+
+    /** #1397: a write that fails half way puts the previous bytes back through the handle. */
+    @Test
+    public void failedWriteRestoresThePreviousBytes() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "tags:\n- name: Kept\n", StandardCharsets.UTF_8);
+        try (var held = AbstractProjectYamlStore.Held.open(path, false)) {
+            byte[] content = "tags:\n- name: Kept\n- name: New\n".getBytes(StandardCharsets.UTF_8);
+            assertThrows(java.io.IOException.class, () -> held.write(content, failingAfterPart(() -> { })));
+        }
+        assertEquals("tags:\n- name: Kept\n", Files.readString(path, StandardCharsets.UTF_8));
+        assertLockFree(path);
+    }
+
+    /**
+     * #1397: a first save that fails leaves the file it created empty and deletes nothing by path, so a
+     * dangling link through which it was created stays a link.
+     */
+    @Test
+    public void failedFirstSaveLeavesTheCreatedFileEmptyAndTheLinkInPlace() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Path target = directory.resolve(".settings").resolve("target.yaml");
+        boolean linked;
+        try {
+            Files.createSymbolicLink(path, target.getFileName());
+            linked = true;
+        } catch (java.io.IOException | UnsupportedOperationException e) {
+            linked = false;
+        }
+        byte[] content = "tags:\n- name: New\n".getBytes(StandardCharsets.UTF_8);
+        try (var held = AbstractProjectYamlStore.Held.open(path, true)) {
+            assertThrows(java.io.IOException.class, () -> held.write(content, failingAfterPart(() -> { })));
+        }
+        assertTrue(Files.exists(path));
+        assertEquals(0L, Files.size(path));
+        assertTrue("an empty file reads as no tags", new TagYamlStore().load(project).getTags().isEmpty());
+        if (linked) {
+            assertTrue("the link stays", Files.isSymbolicLink(path));
+            assertTrue(Files.exists(target));
+        }
+        assertLockFree(path);
+    }
+
+    /** #1397: a file renamed over the path while a failing first save writes it is not touched. */
+    @Test
+    public void failedFirstSaveLeavesAFileRenamedOverItInPlace() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Path replacement = directory.resolve("replacement.yaml");
+        Files.writeString(replacement, "tags:\n- name: Checkout\n", StandardCharsets.UTF_8);
+        byte[] content = "tags:\n- name: New\n".getBytes(StandardCharsets.UTF_8);
+        try (var held = AbstractProjectYamlStore.Held.open(path, true)) {
+            assertThrows(java.io.IOException.class, () -> held.write(content, failingAfterPart(() -> {
+                try {
+                    Files.move(replacement, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                } catch (java.io.IOException e) {
+                    // Windows does not rename over a file this handle holds open: nothing to replace there.
+                }
+            })));
+        }
+        if (!Files.exists(replacement)) {
+            assertEquals("tags:\n- name: Checkout\n", Files.readString(path, StandardCharsets.UTF_8));
+        }
+    }
+
+    /** #1397: where the file system cannot lock, the last group's file is still deleted, as before. */
+    @Test
+    public void fileSystemWithoutLocksStillDeletesTheEmptiedFile() throws Exception {
+        Path path = directory.resolve(".settings").resolve("groups.yaml");
+        byte[] bytes = "groups: []\n".getBytes(StandardCharsets.UTF_8);
+        Files.write(path, bytes);
+        try (FileChannel channel = new NoLocks(FileChannel.open(path, StandardOpenOption.READ,
+                StandardOpenOption.WRITE))) {
+            assertTrue(AbstractProjectYamlStore.deleteIfUnchanged(channel, path, bytes));
+        }
+        assertFalse(Files.exists(path));
+    }
+
+    /** #1397: a failure after the lock is taken releases it instead of leaving it with an unreachable handle. */
+    @Test
+    public void openReleasesTheLockWhenTheFileCannotBeIdentifiedAfterLocking() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "tags: []\n", StandardCharsets.UTF_8);
+        AtomicInteger lookups = new AtomicInteger();
+        AbstractProjectYamlStore.FileKeys failingSecond = location -> {
+            if (lookups.incrementAndGet() == 2) {
+                throw new java.io.IOException("attributes unavailable");
+            }
+            return AbstractProjectYamlStore.Held.fileKey(location);
+        };
+        assertThrows(java.io.IOException.class, () -> AbstractProjectYamlStore.Held.open(path, false, failingSecond));
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            FileLock lock = channel.tryLock();
+            assertNotNull("the lock was released", lock);
+            lock.release();
+        }
+    }
+
+    /** A channel on a file system that cannot lock: every lock attempt fails as such a file system does. */
+    private static final class NoLocks extends FileChannel {
+        private final FileChannel delegate;
+
+        NoLocks(FileChannel delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public FileLock tryLock(long position, long size, boolean shared) throws java.io.IOException {
+            throw new java.io.IOException("No locks available");
+        }
+
+        @Override
+        public FileLock lock(long position, long size, boolean shared) throws java.io.IOException {
+            throw new java.io.IOException("No locks available");
+        }
+
+        @Override
+        public int read(java.nio.ByteBuffer dst) throws java.io.IOException {
+            return delegate.read(dst);
+        }
+
+        @Override
+        public long read(java.nio.ByteBuffer[] dsts, int offset, int length) throws java.io.IOException {
+            return delegate.read(dsts, offset, length);
+        }
+
+        @Override
+        public int write(java.nio.ByteBuffer src) throws java.io.IOException {
+            return delegate.write(src);
+        }
+
+        @Override
+        public long write(java.nio.ByteBuffer[] srcs, int offset, int length) throws java.io.IOException {
+            return delegate.write(srcs, offset, length);
+        }
+
+        @Override
+        public long position() throws java.io.IOException {
+            return delegate.position();
+        }
+
+        @Override
+        public FileChannel position(long newPosition) throws java.io.IOException {
+            delegate.position(newPosition);
+            return this;
+        }
+
+        @Override
+        public long size() throws java.io.IOException {
+            return delegate.size();
+        }
+
+        @Override
+        public FileChannel truncate(long size) throws java.io.IOException {
+            delegate.truncate(size);
+            return this;
+        }
+
+        @Override
+        public void force(boolean metaData) throws java.io.IOException {
+            delegate.force(metaData);
+        }
+
+        @Override
+        public long transferTo(long position, long count, java.nio.channels.WritableByteChannel target)
+                throws java.io.IOException {
+            return delegate.transferTo(position, count, target);
+        }
+
+        @Override
+        public long transferFrom(java.nio.channels.ReadableByteChannel src, long position, long count)
+                throws java.io.IOException {
+            return delegate.transferFrom(src, position, count);
+        }
+
+        @Override
+        public int read(java.nio.ByteBuffer dst, long position) throws java.io.IOException {
+            return delegate.read(dst, position);
+        }
+
+        @Override
+        public int write(java.nio.ByteBuffer src, long position) throws java.io.IOException {
+            return delegate.write(src, position);
+        }
+
+        @Override
+        public java.nio.MappedByteBuffer map(MapMode mode, long position, long size) throws java.io.IOException {
+            return delegate.map(mode, position, size);
+        }
+
+        @Override
+        protected void implCloseChannel() throws java.io.IOException {
+            delegate.close();
+        }
+    }
+
+    /** Tries the file's lock from its own process and says whether it was free. */
+    public static final class LockProbe {
+        public static void main(String[] args) throws Exception {
+            try (FileChannel channel = FileChannel.open(Path.of(args[0]), StandardOpenOption.WRITE);
+                 FileLock lock = channel.tryLock()) {
+                System.out.println(lock == null ? "busy" : "free");
+            }
+        }
+    }
+
+    /**
+     * #1397: a file that does not exist yet has nothing to lock while the edit is computed; when another
+     * writer creates it meanwhile, the edit is applied again to that content instead of replacing it.
+     */
+    @Test
+    public void fileCreatedByAnotherWriterDuringTheFirstEditIsNotReplaced() throws Exception {
+        TagYamlStore first = new TagYamlStore();
+        TagYamlStore second = new TagYamlStore();
+        AtomicInteger calls = new AtomicInteger();
+        assertTrue(first.update(project, storage -> {
+            if (calls.getAndIncrement() == 0) {
+                assertTrue(second.update(project, other -> other.addTag(new Tag("Second")), Boolean.TRUE::equals));
+            }
+            return storage.addTag(new Tag("First"));
+        }, Boolean.TRUE::equals));
+        assertEquals("the edit was applied again to the file the other writer created", 2, calls.get());
+        TagStorage onDisk = new TagYamlStore().load(project);
+        assertNotNull(onDisk.getTagByName("First"));
+        assertNotNull(onDisk.getTagByName("Second"));
+    }
+
+    /**
+     * Codex P1 on #1397: a dangling relative link inside a linked {@code .settings} resolves against the
+     * physical directory, as the system does, not against the spelled path.
+     */
+    @Test
+    public void danglingRelativeLinkInALinkedFolderCreatesTheFileItNames() throws Exception {
+        Path shared = Files.createDirectories(directory.resolve("shared/settings"));
+        Path settings = directory.resolve(".settings");
+        Files.delete(settings);
+        Path link = settings.resolve(TagConstants.TAGS_FILE);
+        try {
+            Files.createSymbolicLink(settings, Path.of("shared", "settings"));
+            Files.createSymbolicLink(link, Path.of("..", "tags.yaml"));
+        } catch (java.io.IOException | UnsupportedOperationException e) {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        assertNotNull(TagService.getInstance().createTag(project, "Added", null, null));
+        Path intended = shared.getParent().resolve("tags.yaml");
+        assertTrue("the file the link names is created", Files.exists(intended));
+        assertFalse("nothing is written next to the spelled path", Files.exists(directory.resolve("tags.yaml")));
+        assertNotNull(tags.readYaml(new StringReader(Files.readString(intended, StandardCharsets.UTF_8)))
+            .getTagByName("Added"));
+        assertTrue(Files.isSymbolicLink(link));
+    }
+
+    /** Codex P2 on #1397: an edit keeps the permissions of the file it rewrites. */
+    @Test
+    public void editKeepsTheFilePermissions() throws Exception {
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, "tags:\n- name: Shared\n", StandardCharsets.UTF_8);
+        org.junit.Assume.assumeTrue("POSIX permissions are not available here",
+            Files.getFileStore(path).supportsFileAttributeView("posix"));
+        var shared = java.nio.file.attribute.PosixFilePermissions.fromString("rw-rw-r--");
+        Files.setPosixFilePermissions(path, shared);
+        assertNotNull(TagService.getInstance().createTag(project, "Added", null, null));
+        assertEquals(shared, Files.getPosixFilePermissions(path));
+        assertNotNull(tags.load(project).getTagByName("Added"));
+    }
+
+    /** #1375: the same for groups.yaml. */
+    @Test
+    public void unparseableGroupFileRefusesMutationsAndStaysByteIdentical() throws Exception {
+        Path path = directory.resolve(".settings/groups.yaml");
+        Files.writeString(path, "groups:\n<<<<<<< HEAD\n- name: Ours\n  path: Catalogs\n=======\n"
+            + "- name: Theirs\n  path: Catalogs\n>>>>>>> branch\n", StandardCharsets.UTF_8);
+        byte[] before = Files.readAllBytes(path);
+        GroupServiceImpl service = new GroupServiceImpl();
+        assertNull(service.createGroup(project, "New", "Catalogs", null));
+        assertArrayEquals(before, Files.readAllBytes(path));
+    }
+
+    /** #1375: a file replaced on disk without a workspace delta (command-line git pull) is re-read before a write. */
+    @Test
+    public void tagFileChangedOnDiskAfterLoadIsNotOverwritten() throws Exception {
+        TagService service = TagService.getInstance();
+        assertNotNull(service.createTag(project, "Local", null, null));
+        TagStorage pulled = tags.load(project);
+        pulled.addTag(new Tag("Pulled"));
+        pulled.assignTag("Catalog.Items", "Pulled");
+        Path path = directory.resolve(".settings").resolve(TagConstants.TAGS_FILE);
+        Files.writeString(path, tags.dump(pulled), StandardCharsets.UTF_8);
+
+        assertNotNull(service.createTag(project, "After", null, null));
+        TagStorage onDisk = tags.readYaml(new StringReader(Files.readString(path, StandardCharsets.UTF_8)));
+        assertNotNull(onDisk.getTagByName("Local"));
+        assertNotNull("the pulled tag survives the next edit", onDisk.getTagByName("Pulled"));
+        assertEquals(java.util.Set.of("Pulled"), onDisk.getTagNames("Catalog.Items"));
+        assertNotNull(onDisk.getTagByName("After"));
+    }
+
+    /** #1375: a groups.yaml that arrives for the first time is not replaced by the next group edit. */
+    @Test
+    public void groupFileArrivingOnDiskAfterLoadIsNotOverwritten() throws Exception {
+        GroupServiceImpl service = new GroupServiceImpl();
+        assertTrue(service.getAllGroups(project).isEmpty());
+        GroupStorage pulled = new GroupStorage();
+        pulled.addGroup(new Group("Pulled", "Catalogs"));
+        Path path = directory.resolve(".settings/groups.yaml");
+        Files.writeString(path, groups.dump(pulled), StandardCharsets.UTF_8);
+
+        assertNotNull(service.createGroup(project, "Local", "Catalogs", null));
+        GroupStorage onDisk = groups.readYaml(new StringReader(Files.readString(path, StandardCharsets.UTF_8)));
+        assertEquals(2, onDisk.getGroups().size());
+    }
+
+    private static final String CONFLICTED_TAGS = "assignments:\n<<<<<<< HEAD\n  Catalog.Items:\n  - Review\n"
+        + "=======\n  Catalog.Items:\n  - Done\n>>>>>>> branch\ntags:\n- name: Review\n- name: Done\n";
+
     /** An unreadable file is not replaced by a store built from nothing. */
     @Test
     public void unreadableFileRefusesMutations() throws Exception {
@@ -394,6 +915,9 @@ public class ProjectYamlStoreTest {
         assertNull(TagService.getInstance().createTag(project, "Lost", null, null));
         assertTrue(Files.isDirectory(path));
         assertTrue(tags.snapshot(project).getTags().isEmpty());
+        var current = tags.currentRead(project);
+        assertTrue("a file that cannot be read is not reported as an empty one", current.unreadable());
+        assertFalse(current.unparseable());
     }
 
     /** A read that fails mid-stream (Linux opens a directory and fails on read) is not a parse error. */
@@ -403,13 +927,14 @@ public class ProjectYamlStoreTest {
         when(broken.getName()).thenReturn("broken-read");
         IFile file = mock(IFile.class);
         when(file.exists()).thenReturn(true);
-        when(file.getContents()).thenAnswer(invocation -> new java.io.InputStream() {
+        when(file.getContents(anyBoolean())).thenAnswer(invocation -> new java.io.InputStream() {
             @Override public int read() throws java.io.IOException { throw new java.io.IOException("Is a directory"); }
         });
         when(broken.getFile(any(IPath.class))).thenReturn(file);
         assertFalse(tags.update(broken, storage -> storage.addTag(new Tag("Lost")), Boolean.TRUE::equals));
         verify(file, never()).setContents(any(java.io.InputStream.class), anyBoolean(), anyBoolean(), any());
-        verify(file, never()).getLocation();
+        verify(file, never()).create(any(java.io.InputStream.class), anyBoolean(), any());
+        verify(file, never()).refreshLocal(anyInt(), any());
     }
 
     @Test

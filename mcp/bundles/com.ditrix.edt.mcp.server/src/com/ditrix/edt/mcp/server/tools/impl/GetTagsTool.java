@@ -103,12 +103,13 @@ public class GetTagsTool implements IMcpTool
     private String getTags(IProject project)
     {
         TagService tagService = TagService.getInstance();
-        TagStorage storage = tagService.getTagStorage(project);
+        var current = tagService.getCurrentTags(project);
+        TagStorage storage = current.storage();
         List<Tag> tags = storage.getTags();
         
         if (tags.isEmpty())
         {
-            return "No tags defined in project: " + project.getName(); //$NON-NLS-1$
+            return TagService.noteFor(current) + "No tags defined in project: " + project.getName(); //$NON-NLS-1$
         }
         
         StringBuilder sb = new StringBuilder();

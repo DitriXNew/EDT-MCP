@@ -15,7 +15,10 @@ import java.util.Map;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tags.TagService;
+import com.ditrix.edt.mcp.server.tags.model.TagStorage;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.utils.yaml.AbstractProjectYamlStore;
 
 /**
  * Tests for {@link GetTagsTool}.
@@ -31,6 +34,20 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
  */
 public class GetTagsToolTest
 {
+    /** #1375: the read tools say when the file they answer from could not be parsed or read. */
+    @Test
+    public void noteNamesAnUnparseableOrUnreadableFile()
+    {
+        TagStorage empty = new TagStorage();
+        assertEquals("", TagService.noteFor(new AbstractProjectYamlStore.Current<>(empty, false, false))); //$NON-NLS-1$
+        assertEquals(TagService.UNPARSEABLE_NOTE,
+            TagService.noteFor(new AbstractProjectYamlStore.Current<>(empty, true, false)));
+        assertEquals(TagService.UNREADABLE_NOTE,
+            TagService.noteFor(new AbstractProjectYamlStore.Current<>(empty, false, true)));
+        assertTrue(TagService.UNPARSEABLE_NOTE.contains("could not be parsed")); //$NON-NLS-1$
+        assertTrue(TagService.UNREADABLE_NOTE.contains("could not be read")); //$NON-NLS-1$
+    }
+
     @Test
     public void testName()
     {

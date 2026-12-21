@@ -24,6 +24,7 @@ import com.ditrix.edt.mcp.server.host.PluginState;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.tags.model.Tag;
 import com.ditrix.edt.mcp.server.tags.model.TagStorage;
+import com.ditrix.edt.mcp.server.utils.yaml.AbstractProjectYamlStore;
 
 /**
  * Service for managing metadata object tags.
@@ -115,6 +116,40 @@ public class TagService implements IResourceChangeListener {
      */
     public TagStorage getTagStorage(IProject project) {
         return store.snapshot(project);
+    }
+
+    /**
+     * The tag storage as the file is on disk now, together with whether that same read could not parse
+     * it; for the MCP read tools, which report both.
+     *
+     * @param project the project
+     * @return the detached storage and its parse status, never null
+     */
+    public AbstractProjectYamlStore.Current<TagStorage> getCurrentTags(IProject project) {
+        return store.currentRead(project);
+    }
+
+    /** The note the read tools put before their answer while the tag file cannot be parsed. */
+    public static final String UNPARSEABLE_NOTE = "**Warning:** `.settings/" + TagConstants.TAGS_FILE //$NON-NLS-1$
+        + "` could not be parsed (for example an unresolved merge conflict), so its tags are shown " //$NON-NLS-1$
+        + "as empty and tag edits are refused until the file is fixed.\n\n"; //$NON-NLS-1$
+
+    /** The note the read tools put before their answer when the tag file could not be read at all. */
+    public static final String UNREADABLE_NOTE = "**Warning:** `.settings/" + TagConstants.TAGS_FILE //$NON-NLS-1$
+        + "` could not be read (for example another process is writing it), so its tags are shown " //$NON-NLS-1$
+        + "as empty; try again.\n\n"; //$NON-NLS-1$
+
+    /**
+     * The note for a read the tools answer, or an empty string when the file was read and parsed.
+     *
+     * @param current the read the answer is built from
+     * @return the note to put before the answer
+     */
+    public static String noteFor(AbstractProjectYamlStore.Current<TagStorage> current) {
+        if (current.unreadable()) {
+            return UNREADABLE_NOTE;
+        }
+        return current.unparseable() ? UNPARSEABLE_NOTE : ""; //$NON-NLS-1$
     }
 
     /**
