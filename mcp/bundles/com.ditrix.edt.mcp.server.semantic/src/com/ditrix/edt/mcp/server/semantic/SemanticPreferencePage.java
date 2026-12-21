@@ -514,13 +514,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
     @Override public boolean performOk() {
         if (root == null || key == null) { return true; }
         var values = new HashMap<String, String>();
-        fields.forEach((id, field) -> {
-            String value = field.getText();
-            if (id.equals(DOC_DIRS) || id.equals(TEST_DIRS)) {
-                value = String.join(java.io.File.pathSeparator, value.lines().map(String::strip).filter(v -> !v.isEmpty()).toList());
-            }
-            if (!value.isEmpty()) { values.put(id, value); }
-        });
+        fields.forEach((id, field) -> putField(values, id, field));
         if (!local.getSelection()) { values.remove(MODEL_DIR); }
         else if (!values.containsKey(MODEL_DIR) && !inherited.environment().containsKey(SemanticPreferences.PREFIX + MODEL_DIR)) { setErrorMessage(text("folderRequired")); return false; }
         rememberChoice(values, PROVIDER, selectedProvider(), inherited.providerKind());
@@ -533,6 +527,18 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         if (!settings.preferenceProblems().isEmpty()) {
             setErrorMessage(String.join("; ", settings.preferenceProblems())); return false;
         }
+        return save(values, settings);
+    }
+    /** A field's non-empty value; folder lists are stored one stripped line per entry. */
+    private static void putField(Map<String, String> values, String id, Text field) {
+        String value = field.getText();
+        if (id.equals(DOC_DIRS) || id.equals(TEST_DIRS)) {
+            value = String.join(java.io.File.pathSeparator, value.lines().map(String::strip).filter(v -> !v.isEmpty()).toList());
+        }
+        if (!value.isEmpty()) { values.put(id, value); }
+    }
+    /** Stores the validated values and the key, then refreshes the page; false when the secure store fails. */
+    private boolean save(Map<String, String> values, SemanticSettings settings) {
         try {
             boolean keyChanged = originalKey != null && !key.getText().equals(originalKey);
             // What is persisted now: Restore Defaults clears the page's copy, not the store.
