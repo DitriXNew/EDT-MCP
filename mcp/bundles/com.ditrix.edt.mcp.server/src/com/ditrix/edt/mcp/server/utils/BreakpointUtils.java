@@ -461,33 +461,7 @@ public final class BreakpointUtils
         List<IBreakpoint> existing = findExceptionBreakpoints(manager);
         if (!enabled)
         {
-            TouchedBreakpoints begun = new TouchedBreakpoints();
-            for (IBreakpoint breakpoint : existing)
-            {
-                try
-                {
-                    // Inside the guard, because getMarker() itself can throw on a stale marker
-                    // - isExceptionBreakpoint admits such a breakpoint through its interface
-                    // fallback - and outside it that throw would escape carrying nothing.
-                    begun.add(breakpoint);
-                    breakpoint.setEnabled(false);
-                }
-                catch (Exception failure)
-                {
-                    throw new PartialExceptionUpdateException(begun, failure);
-                }
-            }
-            // The reporting re-reads every marker, and one that went stale AFTER its setter
-            // succeeded throws here - past the loop, where nothing would carry the ids of the
-            // breakpoints this call has already changed.
-            try
-            {
-                return ExceptionBreakpointChange.disabled(existing.size(), begun.ids);
-            }
-            catch (Exception reportingFailure)
-            {
-                throw new PartialExceptionUpdateException(begun, reportingFailure);
-            }
+            return disableExceptionBreakpoints(existing);
         }
 
         boolean updateFilter = exceptionMessage != null;
@@ -495,43 +469,7 @@ public final class BreakpointUtils
         String configuredMessage = catchAll ? null : exceptionMessage;
         if (!existing.isEmpty())
         {
-            TouchedBreakpoints begun = new TouchedBreakpoints();
-            for (IBreakpoint breakpoint : existing)
-            {
-                try
-                {
-                    // Recorded BEFORE the mutation and INSIDE the guard: a member that throws
-                    // halfway may already carry the new filter, so the fully done ones alone
-                    // would hide the very entry the caller has to look at - and getMarker()
-                    // itself can throw on a stale marker, which outside the guard would escape
-                    // carrying nothing.
-                    begun.add(breakpoint);
-                    if (updateFilter)
-                    {
-                        configureExceptionBreakpoint(breakpoint, catchAll, configuredMessage);
-                    }
-                    breakpoint.setEnabled(true);
-                }
-                catch (Exception failure)
-                {
-                    throw new PartialExceptionUpdateException(begun, failure);
-                }
-            }
-            // Every one of them was configured, and the caller is told so: a workspace that
-            // holds several (legacy state) is not served by an answer naming one id, since
-            // removing that id would leave the others breaking on error.
-            //
-            // Guarded for the same reason as the disable path: describe() reads the markers
-            // again, and a marker that went stale after its setter succeeded would throw past
-            // the loop, taking the ids of everything already changed with it.
-            try
-            {
-                return describe("updated", existing.get(0), existing, begun.ids); //$NON-NLS-1$
-            }
-            catch (Exception reportingFailure)
-            {
-                throw new PartialExceptionUpdateException(begun, reportingFailure);
-            }
+            return updateExceptionBreakpoints(existing, updateFilter, catchAll, configuredMessage);
         }
 
         IBreakpoint created = createExceptionBreakpointFromService(configuredMessage);
@@ -559,6 +497,82 @@ public final class BreakpointUtils
                 e.addSuppressed(cleanupFailure);
             }
             throw e;
+        }
+    }
+
+    /** Disables every existing exception breakpoint, naming what was touched when one of them fails. */
+    private static ExceptionBreakpointChange disableExceptionBreakpoints(List<IBreakpoint> existing)
+        throws PartialExceptionUpdateException
+    {
+        TouchedBreakpoints begun = new TouchedBreakpoints();
+        for (IBreakpoint breakpoint : existing)
+        {
+            try
+            {
+                // Inside the guard, because getMarker() itself can throw on a stale marker
+                // - isExceptionBreakpoint admits such a breakpoint through its interface
+                // fallback - and outside it that throw would escape carrying nothing.
+                begun.add(breakpoint);
+                breakpoint.setEnabled(false);
+            }
+            catch (Exception failure)
+            {
+                throw new PartialExceptionUpdateException(begun, failure);
+            }
+        }
+        // The reporting re-reads every marker, and one that went stale AFTER its setter
+        // succeeded throws here - past the loop, where nothing would carry the ids of the
+        // breakpoints this call has already changed.
+        try
+        {
+            return ExceptionBreakpointChange.disabled(existing.size(), begun.ids);
+        }
+        catch (Exception reportingFailure)
+        {
+            throw new PartialExceptionUpdateException(begun, reportingFailure);
+        }
+    }
+
+    /** Configures and enables every existing exception breakpoint, naming what was touched when one fails. */
+    private static ExceptionBreakpointChange updateExceptionBreakpoints(List<IBreakpoint> existing,
+        boolean updateFilter, boolean catchAll, String configuredMessage) throws PartialExceptionUpdateException
+    {
+        TouchedBreakpoints begun = new TouchedBreakpoints();
+        for (IBreakpoint breakpoint : existing)
+        {
+            try
+            {
+                // Recorded BEFORE the mutation and INSIDE the guard: a member that throws
+                // halfway may already carry the new filter, so the fully done ones alone
+                // would hide the very entry the caller has to look at - and getMarker()
+                // itself can throw on a stale marker, which outside the guard would escape
+                // carrying nothing.
+                begun.add(breakpoint);
+                if (updateFilter)
+                {
+                    configureExceptionBreakpoint(breakpoint, catchAll, configuredMessage);
+                }
+                breakpoint.setEnabled(true);
+            }
+            catch (Exception failure)
+            {
+                throw new PartialExceptionUpdateException(begun, failure);
+            }
+        }
+        // Every one of them was configured, and the caller is told so: a workspace that
+        // holds several (legacy state) is not served by an answer naming one id, since
+        // removing that id would leave the others breaking on error.
+        //
+        // Guarded for the same reason as the disable path: describe() reads the markers
+        // again, and a marker that went stale after its setter succeeded would throw past
+        // the loop, taking the ids of everything already changed with it.
+        try
+        {
+            return describe("updated", existing.get(0), existing, begun.ids); //$NON-NLS-1$
+        }
+        catch (Exception reportingFailure)
+        {
+            throw new PartialExceptionUpdateException(begun, reportingFailure);
         }
     }
 

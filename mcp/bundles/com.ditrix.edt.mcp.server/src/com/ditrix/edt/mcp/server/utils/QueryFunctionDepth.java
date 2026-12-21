@@ -84,9 +84,7 @@ final class QueryFunctionDepth
 
     static int maximum(String text)
     {
-        var brackets = new ArrayDeque<Boolean>();
-        int depth = 0;
-        int maximum = 0;
+        var calls = new Calls();
         String identifier = null;
         int i = 0;
         while (i < text.length())
@@ -95,7 +93,7 @@ final class QueryFunctionDepth
             if (Character.isWhitespace(c)) i++;
             else if (c == '/' && i + 1 < text.length() && text.charAt(i + 1) == '/')
             {
-                while (i < text.length() && text.charAt(i) != '\n' && text.charAt(i) != '\r') i++;
+                i = lineEnd(text, i);
             }
             else if (c == '"')
             {
@@ -104,24 +102,54 @@ final class QueryFunctionDepth
             }
             else if (Character.isLetter(c) || c == '_')
             {
-                int start = i++;
-                while (i < text.length() && (Character.isLetterOrDigit(text.charAt(i))
-                    || text.charAt(i) == '_')) i++;
+                int start = i;
+                i = identifierEnd(text, i + 1);
                 identifier = text.substring(start, i).toUpperCase(Locale.ROOT);
             }
             else
             {
-                if (c == '(')
-                {
-                    boolean call = identifier != null && !KEYWORDS.contains(identifier);
-                    brackets.push(call);
-                    if (call) maximum = Math.max(maximum, ++depth);
-                }
-                else if (c == ')' && !brackets.isEmpty() && brackets.pop()) depth--;
+                calls.bracket(c, identifier);
                 identifier = null;
                 i++;
             }
         }
-        return maximum;
+        return calls.maximum;
+    }
+
+    /** Where the line holding {@code i} ends: its line break, or the end of the text. */
+    private static int lineEnd(String text, int i)
+    {
+        int end = i;
+        while (end < text.length() && text.charAt(end) != '\n' && text.charAt(end) != '\r') end++;
+        return end;
+    }
+
+    /** Where an identifier continuing at {@code i} ends. */
+    private static int identifierEnd(String text, int i)
+    {
+        int end = i;
+        while (end < text.length() && (Character.isLetterOrDigit(text.charAt(end))
+            || text.charAt(end) == '_')) end++;
+        return end;
+    }
+
+    /** The call brackets open so far: the current call depth and the deepest one seen. */
+    private static final class Calls
+    {
+        private final ArrayDeque<Boolean> brackets = new ArrayDeque<>();
+        private int depth;
+        private int maximum;
+
+        /** Takes {@code c}: an opening bracket after a non-keyword identifier opens a call. */
+        void bracket(char c, String identifier)
+        {
+            if (c == '(')
+            {
+                boolean call = identifier != null && !KEYWORDS.contains(identifier);
+                brackets.push(call);
+                if (call) maximum = Math.max(maximum, ++depth);
+            }
+            else if (c == ')' && !brackets.isEmpty() && brackets.pop()) depth--;
+        }
     }
 }

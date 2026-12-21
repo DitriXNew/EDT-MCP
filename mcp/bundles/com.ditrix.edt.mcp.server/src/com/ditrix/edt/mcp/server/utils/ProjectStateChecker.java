@@ -1369,14 +1369,47 @@ public final class ProjectStateChecker
         // the wait. An unrelated open project takes no part in the refactoring and cannot collide
         // with its batch session, so it is never drained or asked about here: one slow, unrelated
         // project must not eat the shared deadline and delay a rename of an otherwise-ready project.
-        Set<String> settledParticipantNames = new HashSet<>();
-        Set<String> discoveredParticipantNames = new HashSet<>();
-        int newParticipantDiscoveryPasses = 0;
+        CascadeSettle settle = new CascadeSettle(project, deadline, env, operationName, stateStatement);
         while (true)
         {
-            boolean discoveredNewParticipantThisPass = false;
-            IProject lastNewParticipant = null;
+            SettleVerdict verdict = settle.pass();
+            if (verdict != null)
+            {
+                return verdict.error();
+            }
+        }
+    }
 
+    /** The end of the cascade settle: an actionable error, or {@code null} when the cascade may proceed. */
+    private record SettleVerdict(String error)
+    {
+    }
+
+    /** The passes of one cascade settle, sharing one deadline and what earlier passes learned. */
+    private static final class CascadeSettle
+    {
+        private final IProject project;
+        private final long deadline;
+        private final CascadeEnvironment env;
+        private final String operationName;
+        private final String stateStatement;
+        private final Set<String> settledParticipantNames = new HashSet<>();
+        private final Set<String> discoveredParticipantNames = new HashSet<>();
+        private int newParticipantDiscoveryPasses;
+
+        CascadeSettle(IProject project, long deadline, CascadeEnvironment env, String operationName,
+            String stateStatement)
+        {
+            this.project = project;
+            this.deadline = deadline;
+            this.env = env;
+            this.operationName = operationName;
+            this.stateStatement = stateStatement;
+        }
+
+        /** One settle pass: its verdict, or {@code null} when another pass follows. */
+        SettleVerdict pass()
+        {
             // Drain the base UNCONDITIONALLY on every pass. An instant READY probe can become stale
             // while BM models are registering; a quiet pipeline returns immediately, while a project
             // that restarted since the previous pass gets another chance under the shared deadline.
@@ -1389,34 +1422,17 @@ public final class ProjectStateChecker
             String participantReload = participantReloadError(participants, env);
             if (participantReload != null)
             {
-                return participantReload;
+                return new SettleVerdict(participantReload);
             }
-            lastNewParticipant = rememberNewParticipants(participants,
+            IProject lastNewParticipant = rememberNewParticipants(participants,
                 discoveredParticipantNames);
-            discoveredNewParticipantThisPass = lastNewParticipant != null;
+            boolean discoveredNewParticipantThisPass = lastNewParticipant != null;
             IProject stillBuilding = drainParticipants(participants, deadline, env,
                 settledParticipantNames);
             String building = env.buildingErrorOrNull(project);
             if (building != null || stillBuilding != null)
             {
-                if (discoveredNewParticipantThisPass)
-                {
-                    newParticipantDiscoveryPasses++;
-                }
-                String currentError = building != null ? building
-                    : participantBuildingError(project, stillBuilding);
-                if (newParticipantDiscoveryPasses >= MAX_NEW_PARTICIPANT_DISCOVERY_PASSES
-                    || deadline - System.currentTimeMillis() <= 0)
-                {
-                    // Both probes above are fresh: a limit is never allowed to manufacture a
-                    // "still building" claim about a project that was not actually checked.
-                    return currentError;
-                }
-                if (!waitBeforeAnotherSettlePass(deadline, env))
-                {
-                    return currentError;
-                }
-                continue;
+                return stillBuilding(discoveredNewParticipantThisPass, building, stillBuilding);
             }
 
             // Derived data and BM-model registration are separate EDT lifecycles. A storage reopen can
@@ -1428,22 +1444,81 @@ public final class ProjectStateChecker
                 stateStatement);
             if (modelError != null)
             {
-                return modelError;
+                return new SettleVerdict(modelError);
             }
+            return afterModels(discoveredNewParticipantThisPass, lastNewParticipant);
+        }
 
+        /** The base or a participant is still building: refuse at a limit, else wait for another pass. */
+        private SettleVerdict stillBuilding(boolean discoveredNewParticipantThisPass, String building,
+            IProject stillBuilding)
+        {
+            if (discoveredNewParticipantThisPass)
+            {
+                newParticipantDiscoveryPasses++;
+            }
+            String currentError = building != null ? building
+                : participantBuildingError(project, stillBuilding);
+            if (newParticipantDiscoveryPasses >= MAX_NEW_PARTICIPANT_DISCOVERY_PASSES
+                || deadline - System.currentTimeMillis() <= 0)
+            {
+                // Both probes above are fresh: a limit is never allowed to manufacture a
+                // "still building" claim about a project that was not actually checked.
+                return new SettleVerdict(currentError);
+            }
+            if (!waitBeforeAnotherSettlePass(deadline, env))
+            {
+                return new SettleVerdict(currentError);
+            }
+            return null;
+        }
+
+        /** The fresh re-check after the models registered: admit, refuse, or another pass. */
+        private SettleVerdict afterModels(boolean discoveredBeforeModels, IProject lastBeforeModels)
+        {
             // Model polling happens during the same storage-reopen window that can start fresh derived
             // data. Re-check the base and every participant that was already settled; a stale pre-model
             // verdict must never be the one used to release the cascade.
             String refreshedBuilding = env.buildingErrorOrNull(project);
-            participants = findParticipants(project, env);
+            List<IProject> participants = findParticipants(project, env);
             IProject newlyDiscovered = rememberNewParticipants(participants,
                 discoveredParticipantNames);
-            if (newlyDiscovered != null)
-            {
-                discoveredNewParticipantThisPass = true;
-                lastNewParticipant = newlyDiscovered;
-            }
+            boolean discoveredNewParticipantThisPass = newlyDiscovered != null || discoveredBeforeModels;
+            IProject lastNewParticipant = newlyDiscovered != null ? newlyDiscovered : lastBeforeModels;
             Set<String> rebuildingParticipantNames = new HashSet<>();
+            IProject refreshedParticipantBuilding = unsettleRebuilding(participants, rebuildingParticipantNames);
+            List<IProject> unserved = findUnsettledParticipants(participants,
+                settledParticipantNames);
+            // The admission re-reads the reload state of the base AND of every participant: the base check before the
+            // loop is minutes old by now, and a switch of the base by this server meanwhile must not be admitted.
+            String refreshedReload = env.checkoutReloadErrorOrNull(project);
+            if (refreshedReload == null)
+            {
+                refreshedReload = participantReloadError(participants, env);
+            }
+            if (refreshedReload != null)
+            {
+                return new SettleVerdict(refreshedReload);
+            }
+            if (refreshedBuilding == null && unserved.isEmpty())
+            {
+                return new SettleVerdict(null);
+            }
+
+            // Newly discovered participants have not been drained yet. Probe all of them now so a
+            // deadline/discovery-limit refusal names a participant that is verifiably building.
+            refreshedParticipantBuilding = probeUnserved(unserved, rebuildingParticipantNames,
+                refreshedParticipantBuilding);
+            if (discoveredNewParticipantThisPass)
+            {
+                newParticipantDiscoveryPasses++;
+            }
+            return refusalOrRetry(lastNewParticipant, refreshedBuilding, refreshedParticipantBuilding);
+        }
+
+        /** Takes every settled participant that builds again out of the settled set; returns the first one. */
+        private IProject unsettleRebuilding(List<IProject> participants, Set<String> rebuildingParticipantNames)
+        {
             IProject refreshedParticipantBuilding = null;
             for (IProject participant : participants)
             {
@@ -1459,26 +1534,14 @@ public final class ProjectStateChecker
                     }
                 }
             }
-            List<IProject> unserved = findUnsettledParticipants(participants,
-                settledParticipantNames);
-            // The admission re-reads the reload state of the base AND of every participant: the base check before the
-            // loop is minutes old by now, and a switch of the base by this server meanwhile must not be admitted.
-            String refreshedReload = env.checkoutReloadErrorOrNull(project);
-            if (refreshedReload == null)
-            {
-                refreshedReload = participantReloadError(participants, env);
-            }
-            if (refreshedReload != null)
-            {
-                return refreshedReload;
-            }
-            if (refreshedBuilding == null && unserved.isEmpty())
-            {
-                return null;
-            }
+            return refreshedParticipantBuilding;
+        }
 
-            // Newly discovered participants have not been drained yet. Probe all of them now so a
-            // deadline/discovery-limit refusal names a participant that is verifiably building.
+        /** Probes every unserved participant not already known to rebuild; keeps {@code found} when set. */
+        private IProject probeUnserved(List<IProject> unserved, Set<String> rebuildingParticipantNames,
+            IProject found)
+        {
+            IProject refreshedParticipantBuilding = found;
             for (IProject participant : unserved)
             {
                 if (!rebuildingParticipantNames.contains(participant.getName())
@@ -1488,10 +1551,13 @@ public final class ProjectStateChecker
                     refreshedParticipantBuilding = participant;
                 }
             }
-            if (discoveredNewParticipantThisPass)
-            {
-                newParticipantDiscoveryPasses++;
-            }
+            return refreshedParticipantBuilding;
+        }
+
+        /** After a re-check that did not admit: refuse at a limit, else wait for another pass. */
+        private SettleVerdict refusalOrRetry(IProject lastNewParticipant, String refreshedBuilding,
+            IProject refreshedParticipantBuilding)
+        {
             String currentError = refreshedBuilding;
             if (currentError == null && refreshedParticipantBuilding != null)
             {
@@ -1499,19 +1565,20 @@ public final class ProjectStateChecker
             }
             if (newParticipantDiscoveryPasses >= MAX_NEW_PARTICIPANT_DISCOVERY_PASSES)
             {
-                return currentError != null ? currentError
-                    : participantDiscoveryError(project, lastNewParticipant);
+                return new SettleVerdict(currentError != null ? currentError
+                    : participantDiscoveryError(project, lastNewParticipant));
             }
             if (deadline - System.currentTimeMillis() <= 0)
             {
                 // The fresh probes found no busy project. The deadline forbids more waiting, not a
                 // cascade whose complete currently-visible participant set is already idle.
-                return currentError;
+                return new SettleVerdict(currentError);
             }
             if (currentError != null && !waitBeforeAnotherSettlePass(deadline, env))
             {
-                return currentError;
+                return new SettleVerdict(currentError);
             }
+            return null;
         }
     }
 
@@ -1697,31 +1764,82 @@ public final class ProjectStateChecker
             {
                 return SearchDependenciesResult.undetermined();
             }
+            SearchDependencyScan scan = new SearchDependencyScan(base, env);
+            if (!scan.register(openDtProjects) || !scan.collectExtensionNatureNames(openExtensionNatureProjects)
+                || !scan.resolveDependentBases(openDependentNatureProjects) || !scan.classifyExtensions()
+                || !scan.collectSearchProjects())
+            {
+                return SearchDependenciesResult.undetermined();
+            }
+            Map<String, ProjectState> readiness = scan.readiness();
+            if (readiness == null)
+            {
+                return SearchDependenciesResult.undetermined();
+            }
+            return SearchDependenciesResult.determined(scan.searchProjects, scan.extensionProjects, readiness);
+        }
+        catch (RuntimeException e)
+        {
+            return SearchDependenciesResult.undetermined();
+        }
+    }
 
-            Map<String, IProject> registeredProjects = new LinkedHashMap<>();
+    /**
+     * The steps of {@link #determineSearchDependencies(IProject, CascadeEnvironment)}, in their order; a step
+     * that answers {@code false} (or {@code null}) leaves the snapshot undetermined.
+     */
+    private static final class SearchDependencyScan
+    {
+        private final IProject base;
+        private final CascadeEnvironment env;
+        private final Map<String, IProject> registeredProjects = new LinkedHashMap<>();
+        private final Set<String> extensionNatureProjectNames = new HashSet<>();
+        private final Map<String, IProject> resolvedDependentBases = new LinkedHashMap<>();
+        private final Set<String> unlinkedDependentNames = new HashSet<>();
+        private final Map<String, Boolean> extensionKinds = new LinkedHashMap<>();
+        private final List<IProject> searchProjects = new ArrayList<>();
+        private final List<IProject> extensionProjects = new ArrayList<>();
+        private final Set<String> searchProjectNames = new HashSet<>();
+
+        SearchDependencyScan(IProject base, CascadeEnvironment env)
+        {
+            this.base = base;
+            this.env = env;
+        }
+
+        /** Registers the open DT projects by name; a duplicate name is undeterminable. */
+        boolean register(List<IProject> openDtProjects)
+        {
             for (IProject project : openDtProjects)
             {
                 String name = requiredProjectName(project);
                 if (registeredProjects.put(name, project) != null)
                 {
-                    return SearchDependenciesResult.undetermined();
+                    return false;
                 }
             }
+            return true;
+        }
 
+        /** Collects the extension-nature names; a duplicate name is undeterminable. */
+        boolean collectExtensionNatureNames(List<IProject> openExtensionNatureProjects)
+        {
             // Collected BEFORE the dependent walk: an EXTENSION structurally requires a parent while
             // an external-objects project may legitimately have none, and only the permanent nature
             // can tell those two apart when the parent resolves to null.
-            Set<String> extensionNatureProjectNames = new HashSet<>();
             for (IProject extensionNatureProject : openExtensionNatureProjects)
             {
                 if (!extensionNatureProjectNames.add(requiredProjectName(extensionNatureProject)))
                 {
-                    return SearchDependenciesResult.undetermined();
+                    return false;
                 }
             }
+            return true;
+        }
 
-            Map<String, IProject> resolvedDependentBases = new LinkedHashMap<>();
-            Set<String> unlinkedDependentNames = new HashSet<>();
+        /** Resolves the base of every dependent-nature project, or proves it unrelated. */
+        boolean resolveDependentBases(List<IProject> openDependentNatureProjects)
+        {
             for (IProject natureProject : openDependentNatureProjects)
             {
                 String name = requiredProjectName(natureProject);
@@ -1729,60 +1847,69 @@ public final class ProjectStateChecker
                 if (registeredProject == null || resolvedDependentBases.containsKey(name)
                     || unlinkedDependentNames.contains(name))
                 {
-                    return SearchDependenciesResult.undetermined();
+                    return false;
                 }
                 IProject resolvedBase = env.resolveBaseProject(registeredProject);
                 if (resolvedBase == null)
                 {
-                    if (extensionNatureProjectNames.contains(name)
-                        || env.isExtensionProject(registeredProject))
+                    if (!provenUnlinked(name, registeredProject))
                     {
-                        // An extension cannot exist without its base, so null here means the runtime
-                        // registration is currently unusable rather than "unrelated" - and a project
-                        // the two views disagree about is not classifiable at all.
-                        return SearchDependenciesResult.undetermined();
-                    }
-                    // An external-objects project is legitimately UNLINKED when created without
-                    // baseProjectName. Without a parent it has no base-configuration scope and can therefore hold
-                    // no reference to a base-configuration object, which makes it genuinely
-                    // unrelated. Failing closed here instead would hand every workspace that merely
-                    // has one open the workspace-wide scan this scoping exists to avoid.
-                    ProjectStateResult unlinkedState = env.getProjectState(registeredProject);
-                    if (unlinkedState == null || unlinkedState.getState() != ProjectState.READY)
-                    {
-                        // A project that has not SETTLED proves nothing about what its Xtext
-                        // contribution currently holds. While an unlink is being taken up, the
-                        // manifest can already say "no base" although the index still carries the
-                        // references the project had while it was linked - excluding it then would
-                        // drop indexed references AND report the scan complete.
-                        return SearchDependenciesResult.undetermined();
-                    }
-                    if (env.readDeclaredBaseProject(registeredProject) != DeclaredBaseProject.NONE)
-                    {
-                        // DECLARED: the manifest says this project HAS a base that the runtime could
-                        // not give us, so the registration is unusable - not an unrelated project.
-                        // UNREADABLE: nothing is proven either way. Only a manifest that provably
-                        // declares no base earns the unrelated shortcut below, because a null runtime
-                        // parent ALSO means "parent not wired yet" or "parent not accessible".
-                        return SearchDependenciesResult.undetermined();
+                        return false;
                     }
                     unlinkedDependentNames.add(name);
                     continue;
                 }
                 resolvedDependentBases.put(name, resolvedBase);
             }
+            return true;
+        }
 
+        /** Whether a dependent project with no runtime parent provably has no base, and so is unrelated. */
+        private boolean provenUnlinked(String name, IProject registeredProject)
+        {
+            if (extensionNatureProjectNames.contains(name)
+                || env.isExtensionProject(registeredProject))
+            {
+                // An extension cannot exist without its base, so null here means the runtime
+                // registration is currently unusable rather than "unrelated" - and a project
+                // the two views disagree about is not classifiable at all.
+                return false;
+            }
+            // An external-objects project is legitimately UNLINKED when created without
+            // baseProjectName. Without a parent it has no base-configuration scope and can therefore hold
+            // no reference to a base-configuration object, which makes it genuinely
+            // unrelated. Failing closed here instead would hand every workspace that merely
+            // has one open the workspace-wide scan this scoping exists to avoid.
+            ProjectStateResult unlinkedState = env.getProjectState(registeredProject);
+            if (unlinkedState == null || unlinkedState.getState() != ProjectState.READY)
+            {
+                // A project that has not SETTLED proves nothing about what its Xtext
+                // contribution currently holds. While an unlink is being taken up, the
+                // manifest can already say "no base" although the index still carries the
+                // references the project had while it was linked - excluding it then would
+                // drop indexed references AND report the scan complete.
+                return false;
+            }
+            // DECLARED: the manifest says this project HAS a base that the runtime could
+            // not give us, so the registration is unusable - not an unrelated project.
+            // UNREADABLE: nothing is proven either way. Only a manifest that provably
+            // declares no base earns the unrelated shortcut, because a null runtime
+            // parent ALSO means "parent not wired yet" or "parent not accessible".
+            return env.readDeclaredBaseProject(registeredProject) == DeclaredBaseProject.NONE;
+        }
+
+        /** Checks the extension-nature view against the dependent view and records each dependent's kind. */
+        boolean classifyExtensions()
+        {
             for (String extensionNatureProjectName : extensionNatureProjectNames)
             {
                 if (!resolvedDependentBases.containsKey(extensionNatureProjectName))
                 {
                     // The extension-nature view must be a subset of the already-validated dependent
                     // view. A mismatch means the supposedly single capture changed underneath us.
-                    return SearchDependenciesResult.undetermined();
+                    return false;
                 }
             }
-
-            Map<String, Boolean> extensionKinds = new LinkedHashMap<>();
             for (String name : resolvedDependentBases.keySet())
             {
                 IProject registeredProject = registeredProjects.get(name);
@@ -1791,14 +1918,16 @@ public final class ProjectStateChecker
                 {
                     // False means either a genuine external-object project or a disappearing EDT
                     // registration. The permanent nature distinguishes those two cases.
-                    return SearchDependenciesResult.undetermined();
+                    return false;
                 }
                 extensionKinds.put(name, Boolean.valueOf(runtimeExtension));
             }
+            return true;
+        }
 
-            List<IProject> searchProjects = new ArrayList<>();
-            List<IProject> extensionProjects = new ArrayList<>();
-            Set<String> searchProjectNames = new HashSet<>();
+        /** The base, then every registered project whose base it is. */
+        boolean collectSearchProjects()
+        {
             String baseName = requiredProjectName(base);
             searchProjects.add(base);
             searchProjectNames.add(baseName);
@@ -1808,31 +1937,46 @@ public final class ProjectStateChecker
                 {
                     continue;
                 }
-                IProject resolvedBase = resolvedDependentBases.get(entry.getKey());
-                if (resolvedBase == null)
+                if (!addSearchProject(entry))
                 {
-                    resolvedBase = env.resolveBaseProject(entry.getValue());
-                    if (resolvedBase != null)
-                    {
-                        // A runtime-dependent project missing from the permanent-nature view is not a
-                        // safe basis for either source membership or extension classification.
-                        return SearchDependenciesResult.undetermined();
-                    }
-                }
-                if (base.equals(resolvedBase))
-                {
-                    if (!searchProjectNames.add(entry.getKey()))
-                    {
-                        return SearchDependenciesResult.undetermined();
-                    }
-                    searchProjects.add(entry.getValue());
-                    if (Boolean.TRUE.equals(extensionKinds.get(entry.getKey())))
-                    {
-                        extensionProjects.add(entry.getValue());
-                    }
+                    return false;
                 }
             }
+            return true;
+        }
 
+        /** Adds a registered project when the base is its base; {@code false} when undeterminable. */
+        private boolean addSearchProject(Map.Entry<String, IProject> entry)
+        {
+            IProject resolvedBase = resolvedDependentBases.get(entry.getKey());
+            if (resolvedBase == null)
+            {
+                resolvedBase = env.resolveBaseProject(entry.getValue());
+                if (resolvedBase != null)
+                {
+                    // A runtime-dependent project missing from the permanent-nature view is not a
+                    // safe basis for either source membership or extension classification.
+                    return false;
+                }
+            }
+            if (base.equals(resolvedBase))
+            {
+                if (!searchProjectNames.add(entry.getKey()))
+                {
+                    return false;
+                }
+                searchProjects.add(entry.getValue());
+                if (Boolean.TRUE.equals(extensionKinds.get(entry.getKey())))
+                {
+                    extensionProjects.add(entry.getValue());
+                }
+            }
+            return true;
+        }
+
+        /** The state of every search project by name, or {@code null} when one is unknown or repeated. */
+        Map<String, ProjectState> readiness()
+        {
             Map<String, ProjectState> readiness = new LinkedHashMap<>();
             for (IProject searchProject : searchProjects)
             {
@@ -1841,14 +1985,10 @@ public final class ProjectStateChecker
                 if (state == null || state.getState() == null
                     || readiness.put(name, state.getState()) != null)
                 {
-                    return SearchDependenciesResult.undetermined();
+                    return null;
                 }
             }
-            return SearchDependenciesResult.determined(searchProjects, extensionProjects, readiness);
-        }
-        catch (RuntimeException e)
-        {
-            return SearchDependenciesResult.undetermined();
+            return readiness;
         }
     }
 

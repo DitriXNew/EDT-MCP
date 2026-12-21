@@ -175,19 +175,7 @@ public final class PictureValueBuilder
         {
             if (isPlatformPictureName(value))
             {
-                String prefix = value.startsWith(EXTENDED_PREFIX) ? EXTENDED_PREFIX : STANDARD_PREFIX;
-                if (value.length() == prefix.length() || pictureProvider == null)
-                {
-                    return unresolvedStandard(value);
-                }
-                // StdPicturesLoader registers provider entries by the FULL bilingual symbolic key,
-                // including StdPicture./StdExtPicture.; a plain picture name never resolves.
-                EObject platformPicture = pictureProvider.createProxy(value);
-                if (!isPicture(platformPicture))
-                {
-                    return unresolvedStandard(value);
-                }
-                return Result.ok(platformPicture);
+                return platformPicture(value, pictureProvider);
             }
 
             String normalized = MetadataTypeUtils.normalizeFqn(value);
@@ -213,6 +201,24 @@ public final class PictureValueBuilder
                     + "the exact 'StdPicture.<Name>' or 'StdExtPicture.<Name>' spelling for a " //$NON-NLS-1$
                     + "platform picture."); //$NON-NLS-1$
         }
+    }
+
+    /** The platform picture a {@code StdPicture.}/{@code StdExtPicture.} value names, through the provider. */
+    private static Result platformPicture(String value, IEObjectProvider pictureProvider)
+    {
+        String prefix = value.startsWith(EXTENDED_PREFIX) ? EXTENDED_PREFIX : STANDARD_PREFIX;
+        if (value.length() == prefix.length() || pictureProvider == null)
+        {
+            return unresolvedStandard(value);
+        }
+        // StdPicturesLoader registers provider entries by the FULL bilingual symbolic key,
+        // including StdPicture./StdExtPicture.; a plain picture name never resolves.
+        EObject platformPicture = pictureProvider.createProxy(value);
+        if (!isPicture(platformPicture))
+        {
+            return unresolvedStandard(value);
+        }
+        return Result.ok(platformPicture);
     }
 
     private static boolean isPlatformPictureName(String value)

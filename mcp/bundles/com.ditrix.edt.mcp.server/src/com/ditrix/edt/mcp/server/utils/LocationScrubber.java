@@ -509,25 +509,14 @@ public final class LocationScrubber
             char found = text.charAt(at);
             if (windows && wanted == '/')
             {
-                if (found == '/')
-                {
-                    at++;
-                }
-                else if (found == '\\' && !escaped)
-                {
-                    at++;
-                }
-                else if (found == '\\' && at + 1 < text.length() && text.charAt(at + 1) == '\\')
-                {
-                    at += 2;
-                }
-                else
+                int width = separatorWidth(text, at, found, escaped);
+                if (width < 0)
                 {
                     return -1;
                 }
+                at += width;
             }
-            else if (found == wanted || windows && Character.toLowerCase(found) == Character.toLowerCase(wanted)
-                && Character.toUpperCase(found) == Character.toUpperCase(wanted))
+            else if (sameChar(found, wanted, windows))
             {
                 at++;
             }
@@ -537,6 +526,31 @@ public final class LocationScrubber
             }
         }
         return at;
+    }
+
+    /** How many characters at {@code at} spell a {@code /} of a Windows location; -1 when they do not. */
+    private static int separatorWidth(String text, int at, char found, boolean escaped)
+    {
+        if (found == '/')
+        {
+            return 1;
+        }
+        if (found == '\\' && !escaped)
+        {
+            return 1;
+        }
+        if (found == '\\' && at + 1 < text.length() && text.charAt(at + 1) == '\\')
+        {
+            return 2;
+        }
+        return -1;
+    }
+
+    /** Whether {@code found} spells {@code wanted}; case-insensitively on Windows. */
+    private static boolean sameChar(char found, char wanted, boolean windows)
+    {
+        return found == wanted || windows && Character.toLowerCase(found) == Character.toLowerCase(wanted)
+            && Character.toUpperCase(found) == Character.toUpperCase(wanted);
     }
 
     /** A location starts a mention unless a name character runs into it ({@code xC:\ws}). */

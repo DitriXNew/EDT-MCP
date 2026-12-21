@@ -102,27 +102,33 @@ public final class ModelSnapshot
             }
             else if (!attributesOnly)
             {
-                EReference reference = (EReference)feature;
-                if (reference.isContainment())
-                {
-                    List<Child> contained = contained(root, object, reference, filter, visiting);
-                    if (!contained.isEmpty())
-                    {
-                        children.put(feature.getName(), contained);
-                    }
-                }
-                else
-                {
-                    String targets = targets(root, object, reference, filter);
-                    if (targets != null)
-                    {
-                        values.put(feature.getName(), targets);
-                    }
-                }
+                putReference(root, object, (EReference)feature, filter, visiting, values, children);
             }
         }
         visiting.remove(object);
         return new Node(object.eClass().getName(), values, children);
+    }
+
+    /** Puts a reference's contained children, or its targets, into the node's maps. */
+    private static void putReference(EObject root, EObject object, EReference reference, Filter filter,
+        Set<EObject> visiting, Map<String, String> values, Map<String, List<Child>> children)
+    {
+        if (reference.isContainment())
+        {
+            List<Child> contained = contained(root, object, reference, filter, visiting);
+            if (!contained.isEmpty())
+            {
+                children.put(reference.getName(), contained);
+            }
+        }
+        else
+        {
+            String targets = targets(root, object, reference, filter);
+            if (targets != null)
+            {
+                values.put(reference.getName(), targets);
+            }
+        }
     }
 
     private static List<Child> contained(EObject root, EObject owner, EReference reference, Filter filter,
@@ -141,15 +147,7 @@ public final class ModelSnapshot
         for (int i = 0; i < objects.size(); i++)
         {
             EObject child = objects.get(i);
-            String key;
-            if (!reference.isMany())
-            {
-                key = ""; //$NON-NLS-1$
-            }
-            else
-            {
-                key = keyed || objects.size() == 1 && nameOf(child) != null ? nameOf(child) : "#" + i; //$NON-NLS-1$
-            }
+            String key = childKey(reference, keyed, objects.size(), child, i);
             result.add(new Child(key, node(root, child, filter, visiting)));
         }
         if (!objects.isEmpty() && isMapEntry(objects.get(0)))
@@ -158,6 +156,16 @@ public final class ModelSnapshot
             result.sort((a, b) -> a.key().compareTo(b.key()));
         }
         return result;
+    }
+
+    /** The key a contained child is matched by: none for a single reference, else its name or its position. */
+    private static String childKey(EReference reference, boolean keyed, int count, EObject child, int index)
+    {
+        if (!reference.isMany())
+        {
+            return ""; //$NON-NLS-1$
+        }
+        return keyed || count == 1 && nameOf(child) != null ? nameOf(child) : "#" + index; //$NON-NLS-1$
     }
 
     private static String targets(EObject root, EObject owner, EReference reference, Filter filter)

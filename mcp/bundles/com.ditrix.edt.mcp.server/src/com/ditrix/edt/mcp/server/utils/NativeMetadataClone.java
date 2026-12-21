@@ -407,34 +407,40 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
                 super.copyResource(sourceFile, targetFile);
                 return;
             }
-            // EDT's own copy only logs a failure; a half-rewritten module must stop the clone instead.
-            try (InputStream input = sourceFile.getContents(true))
-            {
-                byte[] original = input.readAllBytes();
-                if (plan != null && !plan.resource().hash().equals(MetadataClonePlan.bytesHash(original)))
-                {
-                    throw new IllegalStateException("the source module '" + sourceFile.getProjectRelativePath()
-                        + "' changed after the preview");
-                }
-                byte[] bytes = rename.rewriteUtf8(original);
-                String hash = MetadataClonePlan.bytesHash(bytes);
-                if (plan != null && !plan.outputHash().equals(hash))
-                {
-                    throw new IllegalStateException("the rewrite of '" + sourceFile.getProjectRelativePath()
-                        + "' differs from the previewed one");
-                }
-                FileUtil.createParentFolders(targetFile);
-                targetFile.create(new ByteArrayInputStream(bytes), true, null);
-                rewrittenHashes.put(path, plan == null ? hash : plan.outputHash());
-            }
-            catch (Exception e)
-            {
-                throw new IllegalStateException("Cannot rewrite '" + path + "': " + e.getMessage()
-                    + ". Inspect the destination files before retrying.", e);
-            }
+            rewriteModule(sourceFile, targetFile, plan, path);
             return;
         }
         super.copyResource(sourceFile, targetFile);
+    }
+
+    /** Writes the renamed text of a module, checked against the preview; any failure stops the clone. */
+    private void rewriteModule(IFile sourceFile, IFile targetFile, FilePlan plan, String path)
+    {
+        // EDT's own copy only logs a failure; a half-rewritten module must stop the clone instead.
+        try (InputStream input = sourceFile.getContents(true))
+        {
+            byte[] original = input.readAllBytes();
+            if (plan != null && !plan.resource().hash().equals(MetadataClonePlan.bytesHash(original)))
+            {
+                throw new IllegalStateException("the source module '" + sourceFile.getProjectRelativePath()
+                    + "' changed after the preview");
+            }
+            byte[] bytes = rename.rewriteUtf8(original);
+            String hash = MetadataClonePlan.bytesHash(bytes);
+            if (plan != null && !plan.outputHash().equals(hash))
+            {
+                throw new IllegalStateException("the rewrite of '" + sourceFile.getProjectRelativePath()
+                    + "' differs from the previewed one");
+            }
+            FileUtil.createParentFolders(targetFile);
+            targetFile.create(new ByteArrayInputStream(bytes), true, null);
+            rewrittenHashes.put(path, plan == null ? hash : plan.outputHash());
+        }
+        catch (Exception e)
+        {
+            throw new IllegalStateException("Cannot rewrite '" + path + "': " + e.getMessage()
+                + ". Inspect the destination files before retrying.", e);
+        }
     }
 
     /** EDT copies a WSDL's {@code .xsd} siblings itself after {@link #copyResource}, so they are recorded there. */
