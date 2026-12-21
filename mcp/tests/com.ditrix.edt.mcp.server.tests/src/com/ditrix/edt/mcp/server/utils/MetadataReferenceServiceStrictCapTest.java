@@ -88,7 +88,7 @@ public class MetadataReferenceServiceStrictCapTest
         var snapshot = MetadataReferenceServiceScanGapTest.snapshot(readiness, "TestConfiguration.tests"); //$NON-NLS-1$
         collector.collectBslReferences(target,
             () -> new BslReferenceSearch(mock(IResourceServiceProvider.class), new Finder(sources)), scope -> snapshot,
-            () -> false);
+            scope -> SkippedChecks.NONE);
         assertTrue("the BSL step itself ran to completion", collector.isBslScanComplete()); //$NON-NLS-1$
         return MetadataReferenceService.strictResult(collector);
     }

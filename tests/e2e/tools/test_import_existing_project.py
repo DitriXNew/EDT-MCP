@@ -221,6 +221,35 @@ def test_a_project_folder_is_imported_in_place_and_unregistered_without_losing_f
     assert_no_diff("importing a copy changes no fixture")
 
 
+@e2e_test(tool="find_references", kind="action")
+def test_find_references_names_a_dependent_project_that_skips_massive_checks():
+    """EDT reads "Disable massive checks computation" when it starts a project, so a copy imported with the
+    setting on makes a mixed scope without touching the setting of a committed fixture."""
+    query = {"projectName": PROJECT, "objectFqn": "Catalog.Catalog"}
+    setting = "Disable massive checks computation"
+    name = _unique_name()
+    root, folder = _clone(EXT_OBJECTS_REL, name)
+    os.makedirs(os.path.join(folder, ".settings"), exist_ok=True)
+    with open(os.path.join(folder, ".settings", "com.e1c.g5.v8.dt.check.prefs"), "w", encoding="utf-8") as handle:
+        handle.write("disableMassiveChecks=true\neclipse.preferences.version=1\n")
+    try:
+        assert_ok(call(TOOL, {"path": rooted(folder)}), "import the copy with the setting on")
+        settle_or_fail("the scan of a scope that holds the imported project")
+        report = call("find_references", query)
+        assert_ok(report, "find_references with a project that skips its checks in scope")
+        assert_contains(report.text, "**Total references found:**", "the search itself still completes")
+        assert_contains(report.text, "**Scan incomplete:** the setting '%s' is on in project(s) %s, so EDT"
+                        % (setting, name), "only the imported project is named")
+    finally:
+        _cleanup(name, root)
+    settle_or_fail("the scan after the imported project is gone")
+    clean = call("find_references", query)
+    assert_ok(clean, "find_references with every project's checks on")
+    assert_contains(clean.text, "**Total references found:**", "the control scan completes")
+    assert_not_contains(clean.text, setting, "a scope with the setting off gets no warning")
+    assert_no_diff("reading the setting changes no fixture")
+
+
 @e2e_test(tool=TOOL, kind="action")
 def test_a_path_that_is_not_an_importable_project_folder_is_refused():
     name = _unique_name()

@@ -83,7 +83,7 @@ public class MetadataReferenceServiceAdoptedCopyTest
             project -> {
                 scopes.add(project.getName());
                 return snapshot;
-            }, () -> false);
+            }, scope -> SkippedChecks.NONE);
 
         assertEquals(List.of(BASE), scopes);
         assertEquals(List.of(URI.createURI("bm://" + BASE + "/CommonModule.Calc#/")), finder.targets); //$NON-NLS-1$ //$NON-NLS-2$
@@ -101,7 +101,7 @@ public class MetadataReferenceServiceAdoptedCopyTest
             module("bm://" + EXTENSION + "/CommonModule.Calc")); //$NON-NLS-1$ //$NON-NLS-2$
         collector.collectBslReferencesFromBase(project(BASE), null, () -> {
             throw new AssertionError("no base object, no search"); //$NON-NLS-1$
-        }, project -> null, () -> false);
+        }, project -> null, scope -> SkippedChecks.NONE);
 
         assertFalse(collector.isBslScanComplete());
         String report = MetadataReferenceService.formatOutput(FQN, collector);

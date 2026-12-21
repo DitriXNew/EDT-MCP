@@ -7,8 +7,10 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
+import java.util.List;
 import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
@@ -24,6 +26,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceCollector;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
+import com.e1c.g5.v8.dt.check.settings.ICheckRepository;
 
 /**
  * The scan-incomplete note follows the BSL step's actual outcome, not only the readiness snapshot:
@@ -78,6 +81,41 @@ public class MetadataReferenceServiceScanOutcomeNoteTest
         Map<String, ProjectState> readiness = MetadataReferenceServiceScanGapTest.readiness();
         readiness.put("ExternalObjects", ProjectState.READY);
         return MetadataReferenceServiceScanGapTest.snapshot(readiness, "TestConfiguration.tests");
+    }
+
+    /** Runs the production BSL step on a ready scope whose check switches are the given ones. */
+    private static String reportOf(boolean jvmFlag, ICheckRepository repository) throws Exception
+    {
+        IBmObject target = eObjectTarget();
+        ReferenceCollector collector = collector(target);
+        IResourceServiceProvider provider = mock(IResourceServiceProvider.class);
+        BslReferenceSearch search = new BslReferenceSearch(provider, new RecordingReferenceFinder());
+        SearchDependenciesResult snapshot = readyWithExtension();
+
+        collector.collectBslReferences(target, () -> search, project -> snapshot,
+            scope -> SkippedChecks.in(scope, jvmFlag, repository));
+
+        assertTrue("the strict result is unaffected", collector.isBslScanComplete());
+        return MetadataReferenceService.formatOutput(FQN, collector);
+    }
+
+    private static ICheckRepository settingOnIn(String... projects)
+    {
+        ICheckRepository repository = mock(ICheckRepository.class);
+        when(repository.isMassiveCheckProcessDisabled(any(IProject.class))).thenAnswer(
+            call -> List.of(projects).contains(call.<IProject> getArgument(0).getName()));
+        return repository;
+    }
+
+    private static String settingNote(String projects)
+    {
+        return "**Scan incomplete:** the setting 'Disable massive checks computation' is on in project(s) "
+            + projects + ", so EDT does not check modules changed outside its module editor there. "
+            + MetadataReferenceServiceScanGapTest.INDEXED_AFTER_CHECKS + ", so BSL references to "
+            + "CommonModule.Calc in these projects may be missing and the count above may be low. "
+            + "Use search_in_code for a literal search of the object name, or ask the user to turn the setting "
+            + "off in Project > Properties > V8 > Validation > Check development preferences and retry once "
+            + "list_projects reports every project ready.";
     }
 
     private static SearchDependenciesResult notReadyWithoutExtensions() throws Exception
@@ -155,37 +193,67 @@ public class MetadataReferenceServiceScanOutcomeNoteTest
     @Test
     public void disabledProjectChecksRenderTheIndexNoteOnAReadyScope() throws Exception
     {
-        IBmObject target = eObjectTarget();
-        ReferenceCollector collector = collector(target);
-        IResourceServiceProvider provider = mock(IResourceServiceProvider.class);
-        BslReferenceSearch search = new BslReferenceSearch(provider, new RecordingReferenceFinder());
-        SearchDependenciesResult snapshot = readyWithExtension();
-
-        collector.collectBslReferences(target, () -> search, project -> snapshot, () -> true);
-
-        assertTrue("the strict result is unaffected", collector.isBslScanComplete());
-        assertEquals(HEADER + MetadataReferenceService.checksDisabledScanNote(FQN) + "\n\n" + NO_REFERENCES,
-            MetadataReferenceService.formatOutput(FQN, collector));
-        assertEquals("**Scan incomplete:** EDT runs with project checks disabled (-DdisableProjectChecks). "
+        assertEquals(HEADER + "**Scan incomplete:** EDT runs with project checks disabled (-DdisableProjectChecks). "
             + MetadataReferenceServiceScanGapTest.INDEXED_AFTER_CHECKS + ", so BSL references to "
             + "CommonModule.Calc may be missing and the count above may be low. "
-            + "Use search_in_code for a literal search of the object name.",
-            MetadataReferenceService.checksDisabledScanNote(FQN));
+            + "Use search_in_code for a literal search of the object name.\n\n" + NO_REFERENCES,
+            reportOf(true, settingOnIn("TestConfiguration")));
+    }
+
+    /** The mixed scope: only the project whose setting is on is named, the base or a dependent one. */
+    @Test
+    public void theProjectSettingRendersTheIndexNoteNamingOnlyItsProject() throws Exception
+    {
+        assertEquals(HEADER + settingNote("TestConfiguration") + "\n\n" + NO_REFERENCES,
+            reportOf(false, settingOnIn("TestConfiguration")));
+        assertEquals(HEADER + settingNote("TestConfiguration.tests") + "\n\n" + NO_REFERENCES,
+            reportOf(false, settingOnIn("TestConfiguration.tests")));
+        assertEquals(HEADER + settingNote("TestConfiguration, ExternalObjects") + "\n\n" + NO_REFERENCES,
+            reportOf(false, settingOnIn("ExternalObjects", "TestConfiguration")));
+    }
+
+    /** One project's unreadable setting neither breaks the search nor hides another project's setting. */
+    @Test
+    public void anUnreadableProjectSettingDoesNotBreakTheSearch() throws Exception
+    {
+        ICheckRepository unreadable = mock(ICheckRepository.class);
+        when(unreadable.isMassiveCheckProcessDisabled(any(IProject.class)))
+            .thenThrow(new IllegalStateException("no settings"));
+        assertEquals(HEADER + NO_REFERENCES, reportOf(false, unreadable));
+
+        ICheckRepository partly = mock(ICheckRepository.class);
+        when(partly.isMassiveCheckProcessDisabled(any(IProject.class))).thenAnswer(call -> {
+            if ("TestConfiguration".equals(call.<IProject> getArgument(0).getName()))
+            {
+                throw new NullPointerException();
+            }
+            return true;
+        });
+        assertEquals(HEADER + settingNote("TestConfiguration.tests, ExternalObjects") + "\n\n" + NO_REFERENCES,
+            reportOf(false, partly));
+        assertEquals(HEADER + NO_REFERENCES, reportOf(false, null));
+    }
+
+    /** An undetermined scope still asks for the searched project. */
+    @Test
+    public void anUndeterminedScopeAsksForTheSearchedProject()
+    {
+        IBmObject target = eObjectTarget();
+        ReferenceCollector collector = collector(target);
+        BslReferenceSearch search =
+            new BslReferenceSearch(mock(IResourceServiceProvider.class), new RecordingReferenceFinder());
+
+        collector.collectBslReferences(target, () -> search, project -> SearchDependenciesResult.undetermined(),
+            scope -> SkippedChecks.in(scope, false, settingOnIn("TestConfiguration")));
+
+        String report = MetadataReferenceService.formatOutput(FQN, collector);
+        assertTrue(report, report.contains(settingNote("TestConfiguration")));
     }
 
     @Test
     public void enabledProjectChecksOnAReadyScopeRenderNoNote() throws Exception
     {
-        IBmObject target = eObjectTarget();
-        ReferenceCollector collector = collector(target);
-        IResourceServiceProvider provider = mock(IResourceServiceProvider.class);
-        BslReferenceSearch search = new BslReferenceSearch(provider, new RecordingReferenceFinder());
-        SearchDependenciesResult snapshot = readyWithExtension();
-
-        collector.collectBslReferences(target, () -> search, project -> snapshot, () -> false);
-
-        assertTrue(collector.isBslScanComplete());
-        assertEquals(HEADER + NO_REFERENCES, MetadataReferenceService.formatOutput(FQN, collector));
+        assertEquals(HEADER + NO_REFERENCES, reportOf(false, settingOnIn()));
     }
 
     @Test

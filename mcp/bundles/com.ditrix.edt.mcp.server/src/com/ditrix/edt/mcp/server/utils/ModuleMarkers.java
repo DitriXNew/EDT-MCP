@@ -1227,7 +1227,7 @@ public final class ModuleMarkers
         case UI_THREAD:
             return "was not waited for on the UI thread"; //$NON-NLS-1$
         case CHECKS_DISABLED:
-            return "ran with project checks disabled (-DdisableProjectChecks)"; //$NON-NLS-1$
+            return "ran with " + SkippedChecks.JVM_FLAG_CAUSE; //$NON-NLS-1$
         case READ_FAILED:
         default:
             return "could not be read"; //$NON-NLS-1$
@@ -1390,7 +1390,7 @@ public final class ModuleMarkers
         @Override
         public boolean checksDisabled()
         {
-            return WrittenObjectMarkers.PLATFORM.checksDisabled();
+            return SkippedChecks.disabledByJvmFlag();
         }
 
         @Override
