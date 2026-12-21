@@ -424,8 +424,9 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
                 throw new IllegalArgumentException("Ambiguous sibling Names in '" + fqn
                     + "'; use alphabetical mode for this heterogeneous reference collection.");
             }
-            List<String> requestedNames = MetadataOrdering.order(originalNames, request.mode, request.items, request.objectName,
-                request.direction, request.positions, request.before, request.after);
+            List<String> requestedNames = MetadataOrdering.order(originalNames, request.mode, request.items,
+                new MetadataOrdering.Move(request.objectName, request.direction, request.positions, request.before,
+                    request.after));
             ordered = new ArrayList<>();
             Map<String, Deque<MdObject>> byName = new HashMap<>();
             for (int i = 0; i < original.size(); i++)

@@ -157,9 +157,16 @@ public final class MetadataOrdering
         return address + "." + ref.getName();
     }
 
+    /**
+     * Where mode {@code move} puts one member: {@code direction} and {@code positions}, or next to the
+     * {@code before} or {@code after} sibling.
+     */
+    public record Move(String objectName, String direction, int positions, String before, String after)
+    {
+    }
+
     /** Pure permutation; stable for equal normalized names and for unlisted explicit members. */
-    public static List<String> order(List<String> names, String mode, List<String> items,
-        String objectName, String direction, int positions, String before, String after)
+    public static List<String> order(List<String> names, String mode, List<String> items, Move move)
     {
         List<String> result = new ArrayList<>(names);
         switch (mode)
@@ -188,23 +195,25 @@ public final class MetadataOrdering
             }
             break;
         case "move":
-            String actual = requireName(names, objectName);
+            String actual = requireName(names, move.objectName());
             int oldIndex = names.indexOf(actual);
             result.remove(actual);
             int index;
-            if (direction != null)
+            if (move.direction() != null)
             {
-                long requested = oldIndex + ("up".equals(direction) ? -(long)positions : positions);
+                long requested = oldIndex
+                    + ("up".equals(move.direction()) ? -(long)move.positions() : move.positions());
                 index = (int)Math.max(0, Math.min(result.size(), requested));
             }
             else
             {
-                String sibling = requireName(names, before != null ? before : after);
+                String sibling = requireName(names, move.before() != null ? move.before() : move.after());
                 if (sibling.equals(actual))
                 {
-                    throw new IllegalArgumentException("Cannot move '" + objectName + "' relative to itself; choose another sibling.");
+                    throw new IllegalArgumentException("Cannot move '" + move.objectName()
+                        + "' relative to itself; choose another sibling.");
                 }
-                index = result.indexOf(sibling) + (after != null ? 1 : 0);
+                index = result.indexOf(sibling) + (move.after() != null ? 1 : 0);
             }
             result.add(index, actual);
             break;

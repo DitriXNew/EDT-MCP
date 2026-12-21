@@ -389,9 +389,8 @@ public class MetadataTypeBuilderTest
             err.contains("UUID") && err.contains("UniqueIdentifier")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(td.getTypes().isEmpty());
         // A KNOWN kind the present provider could not build is the platform's failure, not the spec's.
-        assertTrue(MetadataTypeDispatch.appendType(td, item, "uuid", provider, //$NON-NLS-1$
-            MdClassFactory.eINSTANCE.createConfiguration(), null, false,
-            MetadataTypeBuilder.TypeTarget.METADATA).platformFailure);
+        assertTrue(new MetadataTypeDispatch.TypeAppender(td, provider, MdClassFactory.eINSTANCE.createConfiguration(),
+            null, false, MetadataTypeBuilder.TypeTarget.METADATA).append(item, "uuid").platformFailure); //$NON-NLS-1$
     }
 
     @Test
@@ -499,7 +498,7 @@ public class MetadataTypeBuilderTest
     {
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
         MetadataTypeBuilder.Result failure =
-            MetadataTypeDispatch.appendType(td, item, kind, provider, config, null, false, target);
+            new MetadataTypeDispatch.TypeAppender(td, provider, config, null, false, target).append(item, kind);
         assertNotNull(kind + " must fail", failure); //$NON-NLS-1$
         assertTrue(kind + " must add nothing", td.getTypes().isEmpty()); //$NON-NLS-1$
         return failure;
@@ -544,9 +543,9 @@ public class MetadataTypeBuilderTest
         seedProducedType(config, "Catalog", "Goods", "refType", refType); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
 
-        assertNull(MetadataTypeDispatch.appendType(td,
-            json("{\"kind\":\"Ref\",\"ref\":\"Catalog.Goods\"}").getAsJsonObject(), "Ref", null, config, //$NON-NLS-1$ //$NON-NLS-2$
-            null, false, MetadataTypeBuilder.TypeTarget.METADATA));
+        assertNull(new MetadataTypeDispatch.TypeAppender(td, null, config, null, false,
+            MetadataTypeBuilder.TypeTarget.METADATA).append(
+                json("{\"kind\":\"Ref\",\"ref\":\"Catalog.Goods\"}").getAsJsonObject(), "Ref")); //$NON-NLS-1$ //$NON-NLS-2$
         assertSame(refType, td.getTypes().get(0));
     }
 
@@ -1351,9 +1350,9 @@ public class MetadataTypeBuilderTest
             JsonObject item = json("{\"kind\":\"ExternalDataProcessorObject\",\"ref\":\"" //$NON-NLS-1$
                 + ref + "\"}").getAsJsonObject(); //$NON-NLS-1$
 
-            String error = MetadataTypeDispatch.addType(td, item,
-                "ExternalDataProcessorObject", null, linkedParent, scope, false, //$NON-NLS-1$
-                MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
+            String error = MetadataTypeDispatch.addType(new MetadataTypeDispatch.TypeAppender(td, null, linkedParent,
+                scope, false, MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE), item,
+                "ExternalDataProcessorObject"); //$NON-NLS-1$
 
             assertNull(ref, error);
             assertEquals(ref, 1, td.getTypes().size());
@@ -1369,9 +1368,9 @@ public class MetadataTypeBuilderTest
             "{\"kind\":\"DocumentObject\",\"ref\":\"Document.Invoice\"}").getAsJsonObject(); //$NON-NLS-1$
 
         TypeDescription scoped = McoreFactory.eINSTANCE.createTypeDescription();
-        String scopedError = MetadataTypeDispatch.addType(scoped, item, "DocumentObject", null, //$NON-NLS-1$
+        String scopedError = MetadataTypeDispatch.addType(new MetadataTypeDispatch.TypeAppender(scoped, null,
             config, MetadataScope.ofConfiguration(config), false,
-            MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
+            MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE), item, "DocumentObject"); //$NON-NLS-1$
         assertNull(scopedError);
         assertSame(configurationExpected, scoped.getTypes().get(0));
 
@@ -1389,9 +1388,9 @@ public class MetadataTypeBuilderTest
             JsonObject missing = json("{\"kind\":\"DocumentObject\",\"ref\":\"" //$NON-NLS-1$
                 + missingRef + "\"}").getAsJsonObject(); //$NON-NLS-1$
             TypeDescription scopedMissing = McoreFactory.eINSTANCE.createTypeDescription();
-            String scopedMissingError = MetadataTypeDispatch.addType(scopedMissing, missing,
-                "DocumentObject", null, config, MetadataScope.ofConfiguration(config), false, //$NON-NLS-1$
-                MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
+            String scopedMissingError = MetadataTypeDispatch.addType(new MetadataTypeDispatch.TypeAppender(
+                scopedMissing, null, config, MetadataScope.ofConfiguration(config), false,
+                MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE), missing, "DocumentObject"); //$NON-NLS-1$
             TypeDescription scopeLessMissing = McoreFactory.eINSTANCE.createTypeDescription();
             String scopeLessMissingError = MetadataTypeDispatch.addType(scopeLessMissing, missing,
                 "DocumentObject", null, config, false, //$NON-NLS-1$
@@ -1433,8 +1432,9 @@ public class MetadataTypeBuilderTest
         JsonObject item = json("{\"kind\":\"CatalogObject\",\"ref\":\"" + ref + "\"}") //$NON-NLS-1$ //$NON-NLS-2$
             .getAsJsonObject();
 
-        String error = MetadataTypeDispatch.addType(td, item, "CatalogObject", null, //$NON-NLS-1$
-            linkedConfiguration, scope, false, MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE);
+        String error = MetadataTypeDispatch.addType(new MetadataTypeDispatch.TypeAppender(td, null,
+            linkedConfiguration, scope, false, MetadataTypeBuilder.TypeTarget.FORM_ATTRIBUTE), item,
+            "CatalogObject"); //$NON-NLS-1$
 
         assertNull(ref, error);
         assertEquals(ref, 1, td.getTypes().size());

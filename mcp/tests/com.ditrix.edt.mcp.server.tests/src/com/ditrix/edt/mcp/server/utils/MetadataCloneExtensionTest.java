@@ -107,12 +107,10 @@ public class MetadataCloneExtensionTest
     {
         MetadataCloneFilesFixture fixture = new MetadataCloneFilesFixture();
         fixture.config.setNamePrefix("ext_");
-        MetadataClonePlan extension = MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config,
-            fixture.source, "Copy", List.of(), fixture.fs, false, true);
+        MetadataClonePlan extension = MetadataClonePlan.capture(fixture.origin(), "Copy", List.of(), false, true);
         assertEquals(1, extension.kindWarnings.size());
         assertTrue(extension.kindWarnings.get(0), extension.kindWarnings.get(0).contains("namePrefix 'ext_'"));
-        MetadataClonePlan configuration = MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config,
-            fixture.source, "Copy", List.of(), fixture.fs, false, false);
+        MetadataClonePlan configuration = MetadataClonePlan.capture(fixture.origin(), "Copy", List.of(), false, false);
         assertEquals("Only an extension project is checked, as in EDT", List.of(), configuration.kindWarnings);
         assertEquals(List.of(), fixture.preview().kindWarnings);
     }
@@ -122,17 +120,15 @@ public class MetadataCloneExtensionTest
     public void fingerprintBindsTheDestinationProjectKind() throws Exception
     {
         MetadataCloneFilesFixture fixture = new MetadataCloneFilesFixture();
-        MetadataClonePlan extension = MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config,
-            fixture.source, "Copy", List.of(), fixture.fs, false, true);
-        MetadataClonePlan configuration = MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config,
-            fixture.source, "Copy", List.of(), fixture.fs, false, false);
+        MetadataClonePlan extension = MetadataClonePlan.capture(fixture.origin(), "Copy", List.of(), false, true);
+        MetadataClonePlan configuration = MetadataClonePlan.capture(fixture.origin(), "Copy", List.of(), false, false);
         assertNotEquals("Identical inputs in an extension and a configuration project must not share a hash",
             configuration.fingerprint, extension.fingerprint);
         assertFalse(com.ditrix.edt.mcp.server.utils.ContentHash.matches(extension.fingerprint, configuration.hash()));
         assertEquals("The 8-argument capture is the configuration-project capture", configuration.fingerprint,
             fixture.preview().fingerprint);
-        assertEquals(extension.fingerprint, MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config,
-            fixture.source, "Copy", List.of(), fixture.fs, false, true).fingerprint);
+        assertEquals(extension.fingerprint, MetadataClonePlan.capture(fixture.origin(), "Copy", List.of(), false,
+            true).fingerprint);
     }
 
     @Test
@@ -161,8 +157,7 @@ public class MetadataCloneExtensionTest
         selection.addProperty("owner", "Subsystem.Base");
         try
         {
-            MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config, fixture.source, "Copy",
-                List.of(selection), fixture.fs, false, true);
+            MetadataClonePlan.capture(fixture.origin(), "Copy", List.of(selection), false, true);
             fail("The clone must never be written into an adopted owner's content");
         }
         catch (MetadataClonePlan.Refusal expected)

@@ -31,8 +31,9 @@ public class ConfigurationCompatibilityModeTest
         JsonObject property = new JsonObject();
         property.addProperty("name", "compatibilityMode");
         property.addProperty("value", value);
-        return MetadataPropertyApplier.validateAndPrepare(null, null, config, runtime, config,
-            List.of(property), changes, new MdNameNormalizer.Report(false), false);
+        return MetadataPropertyApplier.validateAndPrepare(
+            new MetadataPropertyApplier.BatchContext(null, null, config, runtime), config, List.of(property), changes,
+            new MdNameNormalizer.Report(false), false);
     }
 
     @Test public void detailsAndRefusalsOfferTheSameVersionedChoices()
