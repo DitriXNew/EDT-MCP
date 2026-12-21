@@ -564,7 +564,7 @@ public class ImportProjectFromFileTool implements IMcpTool
     private static ImportFailure importFailure(String name, Path location, Exception failure)
     {
         String head = "EDT could not import the converted XML files into project '" + name + "'" //$NON-NLS-1$ //$NON-NLS-2$
-            + (location == null ? "" : " at " + location) + ": " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + (location == null ? "" : " at " + ProjectLocation.shown(location)) + ": " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + PlatformFailures.describeWithRootCause(failure) + ". "; //$NON-NLS-1$
         String whose = " This import may have created it before failing, or another operation may " //$NON-NLS-1$
             + "have created it meanwhile: check what it holds before "; //$NON-NLS-1$

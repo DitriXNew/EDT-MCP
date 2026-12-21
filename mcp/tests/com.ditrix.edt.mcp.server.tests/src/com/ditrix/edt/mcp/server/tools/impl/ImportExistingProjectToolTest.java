@@ -438,7 +438,7 @@ public class ImportExistingProjectToolTest
         assertTrue(answer, answer.contains("baseProject: " + base));
         assertTrue(answer, answer.contains("state: ready"));
         assertTrue(answer, answer.contains("projectReady: true"));
-        assertTrue("the body names the folder", answer.contains(folder.toString()));
+        assertTrue("the body names the folder by its root address", answer.contains(AllowedRootsFixture.rooted(folder)));
         assertTrue("a folder outside the workspace is flagged", answer.contains("outsideWorkspace: true"));
         assertNull("the claim is released", ImportConfigurationFromXmlTool.importClaimedAt(name));
     }
@@ -644,6 +644,21 @@ public class ImportExistingProjectToolTest
     }
 
     /** The call's wait, ended once the job has registered the project and polls its start: no wall-clock race. */
+    /** A registered folder is a project folder: the answer still names it by its root address, not the project. */
+    @Test
+    public void testTheRegisteredLocationIsShownByItsRootAddress() throws Exception
+    {
+        String name = unique();
+        Path folder = project(name, ProjectImportValidation.NATURE_CONFIGURATION, null);
+        createWorkspaceProjectAt(name, folder);
+        ExistingProjectFolder found = ExistingProjectFolder.inspect(folder).folder();
+        String answer = com.ditrix.edt.mcp.server.utils.LocationScrubber.scrubAnswer(
+            ImportExistingProjectTool.renderAnswer(found, true, 0L, true, false, false));
+        String rooted = AllowedRootsFixture.rooted(folder);
+        assertEquals(answer, rooted, frontMatter(answer, "location")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("- Location: " + rooted)); //$NON-NLS-1$
+    }
+
     private static ImportExistingProjectTool.JobWait afterRegistration(FakeLifecycle lifecycle)
     {
         return (jobs, jobId, waitSeconds) -> {

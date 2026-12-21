@@ -44,10 +44,10 @@ public final class ProjectLocation
         return value == null ? null : AllowedRoots.resolve(value, "location").path(); //$NON-NLS-1$
     }
 
-    /** A destination as answers print it: by its Allowed root, never by the folder. */
+    /** A destination as answers print it: by its root address, so a project folder is not shown as the project. */
     public static String shown(Path location)
     {
-        return AllowedRoots.displayOr(location, "<a folder outside the Allowed roots>"); //$NON-NLS-1$
+        return AllowedRoots.displayOr(location, location.toString());
     }
 
     /** EDT's path-based CLI import uses the last folder as the project name. */

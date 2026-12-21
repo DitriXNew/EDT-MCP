@@ -628,7 +628,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             String message = CliReflectionErrors.toErrorMessage(e, IMPORT_2, "CLI"); //$NON-NLS-1$
             if (location != null)
             {
-                message += " Check the destination folder '" + location + "' before retrying."; //$NON-NLS-1$ //$NON-NLS-2$
+                message += " Check the destination folder '" + ProjectLocation.shown(location) + "' before retrying."; //$NON-NLS-1$ //$NON-NLS-2$
             }
             IProject created = ProjectContext.of(projectName).project();
             // Derived from the workspace after the failure: the import may have created the project.
@@ -644,7 +644,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             // report on. Staying silent here (as the old refresh helper did) told the caller
             // "success" about a project that does not exist.
             throw new MarkedFailure("The import of '" + projectName + "' from " + request.importPath //$NON-NLS-1$ //$NON-NLS-2$
-                + (location == null ? "" : " into " + location) //$NON-NLS-1$ //$NON-NLS-2$
+                + (location == null ? "" : " into " + ProjectLocation.shown(location)) //$NON-NLS-1$ //$NON-NLS-2$
                 + " returned without an error, but the workspace holds no project of that name, " //$NON-NLS-1$
                 + "so there is nothing to start and nothing to report on. Check the EDT error " //$NON-NLS-1$
                 + "log, then retry the import.", ImportJobAnswers.MARKER_COMMITTED); //$NON-NLS-1$
@@ -888,7 +888,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             }
             else
             {
-                String overlapping = location != null ? "Your folder " + location //$NON-NLS-1$
+                String overlapping = location != null ? "Your folder " + ProjectLocation.shown(location) //$NON-NLS-1$
                     : "The workspace folder of project '" + projectName + "'"; //$NON-NLS-1$ //$NON-NLS-2$
                 conflict = overlapping + " overlaps its folder. "; //$NON-NLS-1$
             }

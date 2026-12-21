@@ -261,7 +261,7 @@ public class ImportExistingProjectTool implements IMcpTool
         {
             started = ImportConfigurationFromXmlTool.startClaimedImport(name, null, jobs,
                 () -> jobs.startWithTimeoutMessages(NAME, ImportConfigurationFromXmlTool.PRE_COMMIT_BUDGET_MS,
-                    "Queued: register project " + name + " from " + request.folder.path() + ".", //$NON-NLS-1$ //$NON-NLS-2$
+                    "Queued: register project " + name + " from " + shown(request.folder) + ".", //$NON-NLS-1$ //$NON-NLS-2$
                     CancellationCapability.of(CANCEL_PREVIEW, request.wait::cancel),
                     timeoutMessages(name), progress -> runJob(request, progress)));
         }
@@ -304,7 +304,7 @@ public class ImportExistingProjectTool implements IMcpTool
             return ImportJobAnswers.renderStart(NAME, job);
         }
         boolean registered = request.wait.registered();
-        String folder = request.folder.path().toString();
+        String folder = shown(request.folder);
         String body = registered
             ? "Project `" + request.folder.name() + "` IS registered, in place at " + folder //$NON-NLS-1$ //$NON-NLS-2$
                 + ", and stays registered. EDT is still starting it. Poll `get_job_status` with this jobId for " //$NON-NLS-1$
@@ -318,6 +318,12 @@ public class ImportExistingProjectTool implements IMcpTool
             .put(BackgroundJobPolling.KEY_JOB_ID, job.getId()).put(McpKeys.PROJECT, request.folder.name())
             .put(KEY_LOCATION, folder).put(KEY_PROJECT_REGISTERED, registered)
             .wrapContent(body + BackgroundJobRenderer.render(job));
+    }
+
+    /** The folder as answers print it: its root address (headless: a plain path as passed), never collapsed to the project. */
+    static String shown(ExistingProjectFolder folder)
+    {
+        return AllowedRoots.displayOr(folder.path(), folder.path().toString());
     }
 
     private static TimeoutMessages timeoutMessages(String name)
@@ -378,7 +384,7 @@ public class ImportExistingProjectTool implements IMcpTool
         ExistingProjectFolder folder = request.folder;
         boolean reopened = isClosedProjectOf(folder);
         IProject imported;
-        progress.add("Registering project " + folder.name() + " in place at " + folder.path() + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        progress.add("Registering project " + folder.name() + " in place at " + shown(folder) + "."); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         try
         {
             imported = request.registrar.register(folder);
@@ -434,14 +440,14 @@ public class ImportExistingProjectTool implements IMcpTool
     {
         Log.error(NAME + ": importing " + folder.path() + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
         String error = ToolResult.error("EDT could not import the project '" + folder.name() + "' from " //$NON-NLS-1$ //$NON-NLS-2$
-            + folder.path() + ": " + PlatformFailures.describe(e) //$NON-NLS-1$
+            + shown(folder) + ": " + PlatformFailures.describe(e) //$NON-NLS-1$
             + ". Check list_projects for a half-created project of that name before retrying.").toJson(); //$NON-NLS-1$
         IProject created = ProjectContext.of(folder.name()).project();
         if (reopened && created != null && created.exists() && !created.isOpen())
         {
             // The project existed closed before and still is: the failed open changed nothing.
             return new MarkedFailure(ToolResult.error("EDT could not open the closed project '" + folder.name() //$NON-NLS-1$
-                + "' from " + folder.path() + ": " + PlatformFailures.describe(e) //$NON-NLS-1$ //$NON-NLS-2$
+                + "' from " + shown(folder) + ": " + PlatformFailures.describe(e) //$NON-NLS-1$ //$NON-NLS-2$
                 + ". The project is still closed; retry after fixing the cause.").toJson(), null); //$NON-NLS-1$
         }
         return created != null && created.exists()
@@ -580,18 +586,18 @@ public class ImportExistingProjectTool implements IMcpTool
                 {
                     return null; // the same project, closed: registering it again just opens it
                 }
-                return ToolResult.error(PROJECT_QUOTE + name + "' is already imported from " + folder.path() //$NON-NLS-1$
+                return ToolResult.error(PROJECT_QUOTE + name + "' is already imported from " + shown(folder) //$NON-NLS-1$
                     + " (" + stateOf(existing, lifecycle) + "). Nothing to do; do not import it again.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
             }
             String exact = PROJECT_QUOTE + name + "' already exists in the workspace in another folder" //$NON-NLS-1$
-                + ", so " + folder.path() + " cannot be imported under the same name. " + NO_RENAME_ADVICE; //$NON-NLS-1$ //$NON-NLS-2$
+                + ", so " + shown(folder) + " cannot be imported under the same name. " + NO_RENAME_ADVICE; //$NON-NLS-1$ //$NON-NLS-2$
             return ToolResult.error(ImportConfigurationFromXmlTool.existingProjectMessage(name, existing, exact,
                 NO_RENAME_ADVICE)).toJson();
         }
         IProject owner = WorkspaceProjectImport.projectAt(folder.path());
         if (owner != null)
         {
-            return ToolResult.error("The folder " + folder.path() + " is already the workspace project '" //$NON-NLS-1$ //$NON-NLS-2$
+            return ToolResult.error("The folder " + shown(folder) + " is already the workspace project '" //$NON-NLS-1$ //$NON-NLS-2$
                 + owner.getName() + "', while its .project says '" + name //$NON-NLS-1$
                 + "'. Importing it again would give EDT two projects over one folder. " + NO_RENAME_ADVICE) //$NON-NLS-1$
                 .toJson();
@@ -696,7 +702,7 @@ public class ImportExistingProjectTool implements IMcpTool
             .put("tool", NAME) //$NON-NLS-1$
             .put(KEY_STATUS, "success") //$NON-NLS-1$
             .put(McpKeys.PROJECT, folder.name())
-            .put(KEY_LOCATION, folder.path().toString())
+            .put(KEY_LOCATION, shown(folder))
             .put(KEY_KIND, folder.kind().label());
         if (folder.baseProject() != null)
         {
@@ -726,7 +732,7 @@ public class ImportExistingProjectTool implements IMcpTool
         StringBuilder body = new StringBuilder();
         body.append(reopened ? "# Existing project opened\n\n" : "# Existing project imported\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         body.append("- Project: ").append(folder.name()).append(" (").append(folder.kind().label()).append(")\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        body.append("- Location: ").append(folder.path()).append(" (in place, nothing copied)\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        body.append("- Location: ").append(shown(folder)).append(" (in place, nothing copied)\n"); //$NON-NLS-1$ //$NON-NLS-2$
         if (folder.baseProject() != null)
         {
             body.append("- Base project: ").append(folder.baseProject()).append('\n'); //$NON-NLS-1$
