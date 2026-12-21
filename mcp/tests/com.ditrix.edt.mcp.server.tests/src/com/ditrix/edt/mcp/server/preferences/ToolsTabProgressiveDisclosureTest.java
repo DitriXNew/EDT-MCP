@@ -166,7 +166,7 @@ public class ToolsTabProgressiveDisclosureTest
     {
         var settings = ConsentSettingsService.getInstance();
         settings.setLevel(ConsentSettingsService.Level.PER_TOOL);
-        var denied = List.of("Execute", "JShell", "JShellSession", "JShellManual", "Fetch");
+        var denied = List.of("Execute", "JShell", "JShellSession", "JShellManual", "JShellReflection", "Fetch");
         var gateway = new WorkmateGateway()
         {
             @Override public List<Specification> specifications()

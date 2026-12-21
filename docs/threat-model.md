@@ -53,7 +53,7 @@ exclusions apply to listing and dispatch. Progressive disclosure grants no permi
 function as a write and check destructive consent per prefixed name before invoking it. Headless
 consent always allows. History suppresses both bodies, but Workmate may record calls itself.
 
-The server never forwards `Execute` (process launch), `JShell`, `JShellSession` or `JShellManual`
+The server never forwards `Execute` (process launch), any function whose name starts with `JShell`
 (Java execution and its supporting tools inside EDT), or `Fetch` (HTTP requests from the EDT host).
 These functions would give clients access to the host's privileges or network. The group omits
 them from discovery and treats their prefixed names as unknown, regardless of settings or case.

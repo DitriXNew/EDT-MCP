@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import org.junit.After;
 import org.junit.Test;
@@ -106,13 +105,12 @@ public class WorkmateToolTest
         assertNull(received);
     }
 
-    private static final Set<String> DENIED = Set.of("Execute", "JShell", "JShellSession", "JShellManual", "Fetch");
+    private static final Set<String> DENIED = Set.of("Execute", "JShell", "JShellSession", "JShellManual",
+        "JShellReflection", "JShellOfALaterRelease", "Fetch");
 
     @Test public void deniedFunctionsAreUnknownEvenWithFullOptIn()
     {
         enabled = true;
-        assertEquals(DENIED.stream().map(name -> name.toLowerCase(Locale.ROOT))
-            .collect(Collectors.toSet()), WorkmateToolCatalogue.DENIED);
         for (String original : DENIED)
         {
             for (String spelling : List.of(original, original.toLowerCase(Locale.ROOT)))

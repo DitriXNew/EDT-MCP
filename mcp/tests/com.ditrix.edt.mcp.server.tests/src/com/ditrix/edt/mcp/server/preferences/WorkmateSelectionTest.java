@@ -28,10 +28,10 @@ public class WorkmateSelectionTest
         "workmate_Read", mock(IMcpTool.class), "workmate_Write", mock(IMcpTool.class)), "Available");
     private final WorkmateSelection selection = new WorkmateSelection(snapshot, disabled, false);
 
-    @Test public void duplicatesAreExactlySixRegisteredTools()
+    @Test public void duplicatesAreTheRegisteredMetadataWrites()
     {
-        assertEquals(Set.of("create_metadata", "modify_metadata", "delete_metadata", "rename_metadata_object",
-            "adopt_metadata_object", "clone_metadata_object"), WorkmateSelection.DUPLICATES);
+        assertEquals(Set.of("create_metadata", "modify_metadata", "delete_metadata", "apply_metadata_changes",
+            "rename_metadata_object", "adopt_metadata_object", "clone_metadata_object"), WorkmateSelection.DUPLICATES);
         McpToolRegistry registry = mock(McpToolRegistry.class);
         BuiltInToolRegistrar.registerAll(registry);
         verify(registry).replaceAll(argThat(tools -> tools.stream().map(IMcpTool::getName).toList()

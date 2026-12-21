@@ -14,8 +14,12 @@ import com.ditrix.edt.mcp.server.tools.WorkmateTools;
 /** Edits the Tools page's pending exclusions and group opt-in. The bulk checkbox has no stored state. */
 final class WorkmateSelection
 {
+    /**
+     * The metadata writes 1C_EditMetadata covers in full; two write paths over one model get in each
+     * other's way. Reads, debugging and DCS stay: other tools here refer the agent to them.
+     */
     static final Set<String> DUPLICATES = Set.of("create_metadata", "modify_metadata", "delete_metadata",
-        "rename_metadata_object", "adopt_metadata_object", "clone_metadata_object");
+        "apply_metadata_changes", "rename_metadata_object", "adopt_metadata_object", "clone_metadata_object");
 
     enum Position { ON, OFF, MIXED, UNAVAILABLE }
 

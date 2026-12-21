@@ -139,7 +139,7 @@ functions as Workmate adds them.
 The server passes arguments and answers through as Workmate defines them. Workmate controls
 paths, size limits, validation and persistence. [What differs](https://github.com/DitriXNew/EDT-MCP/discussions/1454)
 
-The server never forwards `Execute` (starting a process), `JShell`, `JShellSession` or `JShellManual`
+The server never forwards `Execute` (starting a process), any function whose name starts with `JShell`
 (running Java inside EDT and managing that environment), or `Fetch` (sending HTTP requests from
 the EDT host). These operations would use the host's privileges or network. No setting enables
 their prefixed names. The separate `ask_workmate` direct call can still request them.
@@ -154,8 +154,16 @@ their prefixed names. The separate `ask_workmate` direct call can still request 
    `enable_toolset({"toolsets":["workmate"]})` and refresh `tools/list`. Disclosure cannot grant access.
 
 **Use Workmate tools instead of this server's duplicates** checks all forwarded tools and
-unchecks `create_metadata`, `modify_metadata`, `delete_metadata`, `rename_metadata_object`,
-`adopt_metadata_object` and `clone_metadata_object`. Clearing it reverses those selections.
+unchecks `create_metadata`, `modify_metadata`, `delete_metadata`, `apply_metadata_changes`,
+`rename_metadata_object`, `adopt_metadata_object` and `clone_metadata_object`: `1C_EditMetadata`
+covers all of them, and two write paths over one model get in each other's way. Clearing it
+reverses those selections. These tools overlap too, but stay checked:
+
+- `clone_metadata_set`: Workmate cannot copy objects into another project.
+- `dcs`, `template_content`: they do more than their Workmate counterparts.
+- Reading, search and error tools: the answers of other tools here refer the agent to them.
+- Debugging tools: `run_yaxunit_tests` and `launch` continue in them.
+
 A mixed check means the current selection matches neither combination. Clicking it selects
 Workmate. You can still change any individual checkbox before **Apply** or **OK**. The bulk
 checkbox saves no separate setting.
