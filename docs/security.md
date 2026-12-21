@@ -185,8 +185,7 @@ See [embedding settings](semantic-embeddings.md).
   `create_infobase`, `git` and `ask_workmate`, and for `get_job_status` / `cancel_job` calls about
   their jobs. Both bodies are replaced by `{}` before
   in-memory recording and optional JSONL logging. Other tools can still carry sensitive free text,
-  source code or query results; that includes a `get_job_status` answer for a job of `git` or
-  `ask_workmate`. Any client with `get_mcp_history` can read those records.
+  source code or query results. Any client with `get_mcp_history` can read those records.
   Restrict the log folder to your account. Existing files with broad access are refused.
   Previous logs and backups are unchanged. Rotate credentials if they were exposed.
 - HTTP debug messages report body sizes only.

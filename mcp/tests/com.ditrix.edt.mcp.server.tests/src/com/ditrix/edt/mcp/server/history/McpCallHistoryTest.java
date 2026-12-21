@@ -56,7 +56,7 @@ public class McpCallHistoryTest
     @Test
     public void aCallAboutAJobOfASensitiveToolIsRecordedWithoutBodies()
     {
-        for (String owner : List.of("create_infobase", "create_project"))
+        for (String owner : List.of("create_infobase", "git", "ask_workmate", "set_infobase_credentials", "create_project"))
         {
             McpCallHistory history = new McpCallHistory();
             var capture = history.beginCall("tools/call", "get_job_status", "{\"jobId\":\"1\"}", System.nanoTime());
@@ -74,7 +74,7 @@ public class McpCallHistoryTest
             }
             capture.recordResponse("{\"result\":\"stored for user Admin\"}", false);
             McpCallRecord entry = history.snapshot().get(0);
-            boolean sensitive = "create_infobase".equals(owner);
+            boolean sensitive = !"create_project".equals(owner);
             assertEquals(sensitive ? "{}" : "{\"jobId\":\"1\"}", entry.getRequestJson());
             assertEquals(owner, !sensitive, entry.getResponseJson().contains("Admin"));
         }
