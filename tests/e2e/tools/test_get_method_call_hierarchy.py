@@ -78,6 +78,7 @@ from harness import (
     diff,
     _fail,
     PROJECT,
+    rewrite_module,
 )
 
 # The fixture CommonModule.Calc: its address and how answers name it.
@@ -1146,10 +1147,7 @@ EndProcedure
 
 def _replace1094(module_path, source, method):
     """Replace isolated fixture modules, creating optional ones; prove bytes before the next MCP call."""
-    written = call("write_module_source", {
-        "projectName": PROJECT, **_module_args(module_path), "mode": "replace", "source": source,
-        "overwrite": True,
-    })
+    written = rewrite_module(_module_args(module_path), source)
     assert_ok(written, "seed " + module_path)
     actual = read_disk("src/" + module_path).removeprefix("\ufeff")
     assert actual == source, "seed bytes differ for %s: %r" % (module_path, actual)

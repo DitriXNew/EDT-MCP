@@ -49,7 +49,9 @@ final class BaseProjectWrite
             try (UpdateGate gate = platform.reserveUpdates(involvedProjects(extension, base, previous),
                 NAME + " for '" + extension + "'")) //$NON-NLS-1$ //$NON-NLS-2$
             {
-                return changeUnderGate(request, state, platform, before, deadline, call, bases, restart, gate);
+                RestartWait wait = new RestartWait(restart, deadline, bases, gate,
+                    new AtomicReference<>(Custody.WITH_THE_CALL));
+                return changeUnderGate(request, state, platform, before, call, wait);
             }
         }
         catch (RuntimeException e)
@@ -59,11 +61,11 @@ final class BaseProjectWrite
     }
 
     private static String changeUnderGate(Request request, State state, Platform platform, AppsView before,
-        long deadline, SetParentCall call, Set<String> bases, Restart restart, UpdateGate gate)
+        SetParentCall call, RestartWait wait)
     {
         String extension = request.projectName();
         String base = request.baseProjectName();
-        String previous = state.previousBase();
+        UpdateGate gate = wait.gate();
         String refusal = gateRefusal(gate, extension);
         if (refusal == null)
         {
@@ -74,11 +76,9 @@ final class BaseProjectWrite
             return refuse(refusal);
         }
         byte[] manifestBefore = platform.projects().manifestBytes(extension);
-        RestartWait wait = new RestartWait(restart, deadline, bases, gate,
-            new AtomicReference<>(Custody.WITH_THE_CALL));
         try
         {
-            switch (callSetParent(platform, extension, base, bases, gate, call))
+            switch (callSetParent(platform, extension, base, wait.bases(), gate, call))
             {
             case NOT_ENTERED:
                 return ToolResult.error("EDT did not start changing the base project of '" + extension //$NON-NLS-1$
@@ -91,7 +91,7 @@ final class BaseProjectWrite
                 return compensate(call, extension, base, state, platform, wait);
             case DONE:
             default:
-                return afterChange(request, state, before, previous, wait, platform, manifestBefore);
+                return afterChange(request, state, before, wait, platform, manifestBefore);
             }
         }
         finally

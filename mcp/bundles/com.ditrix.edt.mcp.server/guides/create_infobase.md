@@ -81,7 +81,7 @@ Credentials for a registered standalone server are stored against the **applicat
 
 - **projectName** (required): the EDT configuration project to bind the infobase to. Must exist and be open (use `list_projects` to verify).
 - **mode** (optional, `create` | `register`, default `create`): create a new database, or register an existing one.
-- **infobaseFile** (required for file targets): absolute path to the infobase **directory**. For `create` it is created if absent and the `1Cv8.1CD` files are written into it; for `register` it must already contain a file infobase. Example: `C:\infobases\MyApp`. Mutually exclusive with `infobaseServer` + `infobaseRef`.
+- **infobaseFile** (required for file targets): the infobase **directory**, as `<root>/<path>`. For `create` it is created if absent and the `1Cv8.1CD` files are written into it; for `register` it must already contain a file infobase. Example: `workspace-parent/infobases/MyApp`. Mutually exclusive with `infobaseServer` + `infobaseRef`.
 - **infobaseServer**, **infobaseRef** (required together for cluster targets): plain cluster address and existing infobase name. Only `mode='register'` and `applicationKind='infobase'` are supported; no SQL database is created.
 - **infobaseName** (optional): display name for the infobase in the EDT Infobases view. If omitted, a name is auto-generated.
 - **platform** (optional, `create` only): 1C platform version mask (e.g. `8.3.25`). If omitted, EDT resolves the best available installed version automatically.

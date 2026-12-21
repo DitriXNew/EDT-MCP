@@ -232,9 +232,10 @@ public class GetProjectErrorsPagingTest
         List<Marker> markers = Arrays.asList(marker(MarkerSeverity.MINOR, "SU1"), //$NON-NLS-1$
             marker(MarkerSeverity.MINOR, "SU2"), marker(MarkerSeverity.TRIVIAL, "SU3"), //$NON-NLS-1$ //$NON-NLS-2$
             marker(MarkerSeverity.MAJOR, "XX9")); //$NON-NLS-1$
-        ProblemMarkers.CollectContext context = new ProblemMarkers.CollectContext(MarkerSeverity.NONE,
-            "SU", Collections.<String> emptySet(), null, null, 100, new int[1], new int[1], false, null, //$NON-NLS-1$
-            Collections.<String> emptySet(), 0);
+        ProblemMarkers.CollectContext context = new ProblemMarkers.CollectContext(
+            new ProblemMarkers.ProblemFilter(MarkerSeverity.NONE, "SU", Collections.<String> emptySet(), null, //$NON-NLS-1$
+                Collections.<String> emptySet(), false),
+            null, null, 100, 0, new int[1], new int[1]);
 
         assertTrue(ProblemMarkers.collectErrors(byProject(markers), null, context).isEmpty());
         assertEquals(0, context.total());
@@ -286,7 +287,7 @@ public class GetProjectErrorsPagingTest
         {
             // The page is read narrowed to MAJOR by the index; the note must count the other levels anyway.
             String md = ProjectProblems.getProjectErrors(null, "major", null, Collections.<String> emptyList(), //$NON-NLS-1$
-                100, false, false, ProblemModules.NONE, 0);
+                new ProblemPage(100, 0, false), false, ProblemModules.NONE);
             assertTrue(md, md.contains("Nothing has severity MAJOR, but 2 problem(s)")); //$NON-NLS-1$
         }
     }
@@ -371,9 +372,11 @@ public class GetProjectErrorsPagingTest
         when(flaky.getObjectPresentation()).thenReturn("CommonModule.X.Module") //$NON-NLS-1$
             .thenThrow(new IllegalStateException("model gone")); //$NON-NLS-1$
         Marker steady = marker(MarkerSeverity.MAJOR, "SU2"); //$NON-NLS-1$
-        ProblemMarkers.CollectContext context = new ProblemMarkers.CollectContext(null, null,
-            ObjectScopeFilter.variants(Collections.singletonList("CommonModule.X"), false), null, null, //$NON-NLS-1$
-            1, new int[1], new int[1], false, null, Collections.<String> emptySet(), 0);
+        ProblemMarkers.CollectContext context = new ProblemMarkers.CollectContext(
+            new ProblemMarkers.ProblemFilter(null, null,
+                ObjectScopeFilter.variants(Collections.singletonList("CommonModule.X"), false), null, //$NON-NLS-1$
+                Collections.<String> emptySet(), false),
+            null, null, 1, 0, new int[1], new int[1]);
 
         List<ErrorInfo> rows = ProblemMarkers.collectErrors(byProject(Arrays.asList(flaky, steady)), null,
             context);
@@ -394,9 +397,10 @@ public class GetProjectErrorsPagingTest
         when(repository.getUidForShortUid(eq("SU1"), any(IProject.class))).thenReturn(uid) //$NON-NLS-1$
             .thenThrow(new IllegalStateException("repository gone")); //$NON-NLS-1$
         when(repository.getUidForShortUid(eq("SU2"), any(IProject.class))).thenReturn(uid); //$NON-NLS-1$
-        ProblemMarkers.CollectContext context = new ProblemMarkers.CollectContext(null, "my-check", //$NON-NLS-1$
-            Collections.<String> emptySet(), repository, null, 1, new int[1], new int[1], false, null,
-            Collections.<String> emptySet(), 0);
+        ProblemMarkers.CollectContext context = new ProblemMarkers.CollectContext(
+            new ProblemMarkers.ProblemFilter(null, "my-check", Collections.<String> emptySet(), null, //$NON-NLS-1$
+                Collections.<String> emptySet(), false),
+            repository, null, 1, 0, new int[1], new int[1]);
 
         List<ErrorInfo> rows = ProblemMarkers.collectErrors(
             byProject(Arrays.asList(marker(MarkerSeverity.MAJOR, "SU1"), marker(MarkerSeverity.MAJOR, "SU2"))), //$NON-NLS-1$ //$NON-NLS-2$
@@ -486,8 +490,9 @@ public class GetProjectErrorsPagingTest
 
     private static ProblemMarkers.CollectContext context(MarkerSeverity severity, int limit, int offset)
     {
-        return new ProblemMarkers.CollectContext(severity, null, Collections.<String> emptySet(), null, null,
-            limit, new int[1], new int[1], false, null, Collections.<String> emptySet(), offset);
+        return new ProblemMarkers.CollectContext(new ProblemMarkers.ProblemFilter(severity, null,
+            Collections.<String> emptySet(), null, Collections.<String> emptySet(), false),
+            null, null, limit, offset, new int[1], new int[1]);
     }
 
     private static Map<IProject, List<Marker>> byProject(List<Marker> markers)

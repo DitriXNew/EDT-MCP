@@ -239,15 +239,7 @@ public final class HostShutdownClient
             err.println("edt-mcp-shutdown: timeoutMillis must be positive; no host was asked to stop.");
             return NOT_STOPPED;
         }
-        int registryState = checkDirectory(ipc, "MCP endpoint registry", err, LinkOption.NOFOLLOW_LINKS);
-        // A directly launched host can acquire the lock before creating its IPC directory.
-        // Sample occupancy after observing absence, not before the directory check can race it.
-        if (registryState == ABSENT && EndpointRegistry.workspaceLockState(workspace) != EndpointRegistry.LockState.FREE)
-        {
-            err.println("edt-mcp-shutdown: no IPC registry for " + workspace
-                + ", but its workspace lock is held or unverified; the host state is unknown");
-            return NOT_STOPPED;
-        }
+        int registryState = registryDirectoryState(ipc, workspace, err);
         if (registryState != STOPPED) { return registryState; }
         EndpointRegistry registry;
         try { registry = new EndpointRegistry(EndpointRegistry.privateDirectory(ipc), workspace); }
@@ -270,18 +262,7 @@ public final class HostShutdownClient
         }
         if (endpoint == null || !EndpointRegistry.live(endpoint))
         {
-            // A missing record is not proof that nothing is running: a host holds the workspace
-            // between locking it and publishing its listener, and an idle teardown removes the
-            // record before releasing the lock. Both states must stay unknown, or a caller would
-            // start a second EDT against a workspace that is still owned.
-            if (startupOrTeardownInFlight(registry))
-            {
-                err.println("edt-mcp-shutdown: an EDT host for " + workspace
-                    + " is starting or shutting down; the host state is unknown");
-                return NOT_STOPPED;
-            }
-            err.println("edt-mcp-shutdown: no live host is registered for " + workspace + ".");
-            return ABSENT;
+            return noLiveEndpoint(registry, workspace, err);
         }
 
         // The connect and decision have their own bound; -timeout is the exit budget the option
@@ -300,11 +281,8 @@ public final class HostShutdownClient
         try (var socket = new JsonFrames.Socket(channel))
         {
             var awaitingDecision = new java.util.concurrent.atomic.AtomicBoolean(true);
-            var decisionTimeout = closer.schedule(() -> {
-                if (awaitingDecision.getAndSet(false)) {
-                    try { channel.close(); } catch (IOException ignored) { /* best effort: the read reports the timeout */ }
-                }
-            }, Math.max(0, decisionDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            var decisionTimeout = closer.schedule(() -> closeIfAwaiting(awaitingDecision, channel),
+                Math.max(0, decisionDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             socket.connect(UnixDomainSocketAddress.of(endpoint.socket()));
             IpcHandshake.client(socket, endpoint);
             socket.write(JsonRpcResponse.request(1, McpConstants.METHOD_INITIALIZE, new JsonObject()));
@@ -334,27 +312,7 @@ public final class HostShutdownClient
             }
             if (decision.equals(McpConstants.METHOD_HOST_SHUTDOWN_ACCEPTED))
             {
-                // Accepted: the exit budget starts now, so the option means what it documents.
-                long exitDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0, timeoutMillis));
-                closer.schedule(() -> { try { channel.close(); } catch (IOException ignored) { /* best effort: the read reports the timeout */ } },
-                    Math.max(0, exitDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-                // The cleanup result is the host's own verdict and it arrives before the process
-                // goes. A process that exits after a failed save must not read as a clean stop, or
-                // a wrapper would start another host over an unsaved workspace.
-                String receipt = readCompletion(socket);
-                boolean confirmed = isShutdownReceipt(receipt);
-                if (exitedBy(endpoint, exitDeadline, confirmed))
-                {
-                    if (!confirmed)
-                    {
-                        err.println("edt-mcp-shutdown: the host exited without confirming the cleanup; the workspace may not be saved.");
-                        return NOT_STOPPED;
-                    }
-                    return STOPPED;
-                }
-                err.println("edt-mcp-shutdown: the host accepted the request but PID " + endpoint.pid()
-                    + " is still running; the host may still be saving.");
-                return NOT_STOPPED;
+                return awaitExit(socket, channel, closer, endpoint, timeoutMillis, err);
             }
             err.println("edt-mcp-shutdown: the host did not provide a shutdown decision; the host state is unknown.");
             return NOT_STOPPED;
@@ -365,6 +323,79 @@ public final class HostShutdownClient
             return NOT_STOPPED;
         }
         finally { closer.shutdownNow(); }
+    }
+
+    /** Checks the registry directory; an absent one with a held or unverified workspace lock is unknown. */
+    private static int registryDirectoryState(Path ipc, Path workspace, PrintStream err)
+    {
+        int registryState = checkDirectory(ipc, "MCP endpoint registry", err, LinkOption.NOFOLLOW_LINKS);
+        // A directly launched host can acquire the lock before creating its IPC directory.
+        // Sample occupancy after observing absence, not before the directory check can race it.
+        if (registryState == ABSENT && EndpointRegistry.workspaceLockState(workspace) != EndpointRegistry.LockState.FREE)
+        {
+            err.println("edt-mcp-shutdown: no IPC registry for " + workspace
+                + ", but its workspace lock is held or unverified; the host state is unknown");
+            return NOT_STOPPED;
+        }
+        return registryState;
+    }
+
+    /** The outcome when no live endpoint record exists: absent, or unknown while a start or teardown may run. */
+    private static int noLiveEndpoint(EndpointRegistry registry, Path workspace, PrintStream err)
+    {
+        // A missing record is not proof that nothing is running: a host holds the workspace
+        // between locking it and publishing its listener, and an idle teardown removes the
+        // record before releasing the lock. Both states must stay unknown, or a caller would
+        // start a second EDT against a workspace that is still owned.
+        if (startupOrTeardownInFlight(registry))
+        {
+            err.println("edt-mcp-shutdown: an EDT host for " + workspace
+                + " is starting or shutting down; the host state is unknown");
+            return NOT_STOPPED;
+        }
+        err.println("edt-mcp-shutdown: no live host is registered for " + workspace + ".");
+        return ABSENT;
+    }
+
+    /** Waits, within the exit budget, for the cleanup receipt and the exit of a host that accepted. */
+    private static int awaitExit(JsonFrames.Socket socket, SocketChannel channel, ScheduledExecutorService closer,
+        EndpointRegistry.Endpoint endpoint, long timeoutMillis, PrintStream err) throws IOException
+    {
+        // Accepted: the exit budget starts now, so the option means what it documents.
+        long exitDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0, timeoutMillis));
+        closer.schedule(() -> closeQuietly(channel),
+            Math.max(0, exitDeadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        // The cleanup result is the host's own verdict and it arrives before the process
+        // goes. A process that exits after a failed save must not read as a clean stop, or
+        // a wrapper would start another host over an unsaved workspace.
+        String receipt = readCompletion(socket);
+        boolean confirmed = isShutdownReceipt(receipt);
+        if (exitedBy(endpoint, exitDeadline, confirmed))
+        {
+            if (!confirmed)
+            {
+                err.println("edt-mcp-shutdown: the host exited without confirming the cleanup; the workspace may not be saved.");
+                return NOT_STOPPED;
+            }
+            return STOPPED;
+        }
+        err.println("edt-mcp-shutdown: the host accepted the request but PID " + endpoint.pid()
+            + " is still running; the host may still be saving.");
+        return NOT_STOPPED;
+    }
+
+    /** Closes the channel when the decision is still awaited, so the blocked read reports the timeout. */
+    private static void closeIfAwaiting(java.util.concurrent.atomic.AtomicBoolean awaitingDecision, SocketChannel channel)
+    {
+        if (awaitingDecision.getAndSet(false))
+        {
+            closeQuietly(channel);
+        }
+    }
+
+    private static void closeQuietly(SocketChannel channel)
+    {
+        try { channel.close(); } catch (IOException ignored) { /* best effort: the read reports the timeout */ }
     }
 
     /**

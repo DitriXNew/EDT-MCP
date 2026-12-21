@@ -59,8 +59,8 @@ public class CloneMetadataObjectToolTest
             when(fixture.sourceFile.getParent().getFile(
                 new org.eclipse.core.runtime.Path("Picture." + extension))).thenReturn(candidate);
         }
-        MetadataClonePlan preview = MetadataClonePlan.capture(fixture.project, fixture.model, fixture.config,
-            picture, "Copy", List.of(), fixture.fs, false);
+        MetadataClonePlan preview = MetadataClonePlan.capture(new MetadataClonePlan.Origin(fixture.project,
+            fixture.model, fixture.config, picture, fixture.fs), "Copy", List.of(), false);
         assertEquals(MetadataCloneContent.BINARY, preview.files.get("Picture.zip").content());
         assertEquals(MetadataClonePlan.bytesHash(bytes), preview.files.get("Picture.zip").hash());
         assertThrows(UnsupportedOperationException.class, () -> preview.files.clear());

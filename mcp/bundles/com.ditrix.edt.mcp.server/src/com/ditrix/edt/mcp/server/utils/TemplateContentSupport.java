@@ -45,6 +45,7 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 
+import com.ditrix.edt.mcp.server.host.PluginContext;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
@@ -183,7 +184,7 @@ public final class TemplateContentSupport
         return null;
     }
 
-    private static boolean isBinary(TemplateType type)
+    public static boolean isBinary(TemplateType type)
     {
         return type == TemplateType.ADD_IN || type == TemplateType.BINARY_DATA;
     }
@@ -806,6 +807,14 @@ public final class TemplateContentSupport
         return path.normalize().toString();
     }
 
+    /** The answer's words for a new binary template: where its content came from, or that it has none. */
+    static String binaryNote(Path source)
+    {
+        return source == null
+            ? ". It has no content file; to supply one, create it with templateFile ('<root>/<file>')" //$NON-NLS-1$
+            : ". Its content was copied from " + AllowedRoots.displayOr(source, "templateFile"); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     /** {@link Context#close()} could not put every changed template file back after a failed transaction. */
     public static final class RollbackFailure extends IllegalStateException
     {
@@ -856,17 +865,25 @@ public final class TemplateContentSupport
         private final Map<IFile, byte[]> originals = new LinkedHashMap<>();
         private final Set<IFile> changed = new LinkedHashSet<>();
         private boolean committed;
-        private String templateFilePath;
+        private final Path binarySource;
+        private String binaryNote;
 
-        /** Absolute copy destination for a new binary template, otherwise null. */
-        public String templateFilePath()
+        /** For a new binary template, where its content came from or that it has none; otherwise null. */
+        public String binaryNote()
         {
-            return templateFilePath;
+            return binaryNote;
         }
 
         public Context(IProject project)
         {
+            this(project, null);
+        }
+
+        /** @param binarySource the file a new AddIn or BinaryData template copies in, or null */
+        public Context(IProject project, Path binarySource)
+        {
             this.project = project;
+            this.binarySource = binarySource;
         }
 
         private void remember(IFile file)
@@ -894,7 +911,21 @@ public final class TemplateContentSupport
         {
             template.setTemplateType(type);
             IFile file = contentFile(project, template);
-            templateFilePath = isBinary(type) ? binaryDestination(project, file) : null;
+            if (isBinary(type))
+            {
+                binaryDestination(project, file);
+                if (binarySource != null)
+                {
+                    beforeWrite(file);
+                    copyIn(file, binarySource);
+                }
+                binaryNote = TemplateContentSupport.binaryNote(binarySource);
+            }
+            else if (binarySource != null)
+            {
+                throw Refusals.argument("templateFile applies only to an AddIn or BinaryData template; " //$NON-NLS-1$
+                    + "drop it or set templateType to one of them."); //$NON-NLS-1$
+            }
             if (type == TemplateType.TEXT_DOCUMENT && !file.exists())
             {
                 beforeWrite(file);
@@ -972,6 +1003,38 @@ public final class TemplateContentSupport
         public void commit()
         {
             committed = true;
+        }
+
+        private static void copyIn(IFile file, Path source)
+        {
+            try
+            {
+                underRule(file, fileRule(file), monitor -> {
+                    FileUtil.createEmptyFileIfNotExist(file);
+                    try (InputStream in = Files.newInputStream(source))
+                    {
+                        file.setContents(in, IResource.KEEP_HISTORY, monitor);
+                    }
+                    catch (IOException error)
+                    {
+                        throw new CoreException(new org.eclipse.core.runtime.Status(org.eclipse.core.runtime.IStatus.ERROR,
+                            PluginContext.PLUGIN_ID, copyFailure(source, error), error));
+                    }
+                });
+            }
+            catch (CoreException error)
+            {
+                throw new IllegalStateException(copyFailure(source, error), error);
+            }
+        }
+
+        /** A copy failure named by the file's root address; platform messages carry host paths. */
+        static String copyFailure(Path source, Throwable error)
+        {
+            Throwable cause = error instanceof CoreException && error.getCause() != null ? error.getCause() : error;
+            return "Cannot copy templateFile '" //$NON-NLS-1$
+                + AllowedRoots.displayOr(source, String.valueOf(source.getFileName())) + "' into the template (" //$NON-NLS-1$
+                + cause.getClass().getSimpleName() + "); check that it still exists and is readable, then retry."; //$NON-NLS-1$
         }
 
         @Override

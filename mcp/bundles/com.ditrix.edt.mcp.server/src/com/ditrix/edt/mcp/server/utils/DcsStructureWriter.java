@@ -62,7 +62,7 @@ final class DcsStructureWriter
         if (selectedAxisKind != null)
         {
             return DcsAxisWriter.applyAxisPath(selectedAxisKind, selected, path.subList(1, path.size()), body,
-                action, languages, version, where + "/" + selector, items); //$NON-NLS-1$
+                new DcsAuthoring(action, languages, version), where + "/" + selector, items); //$NON-NLS-1$
         }
         if (!(selected instanceof DataCompositionGroup))
         {

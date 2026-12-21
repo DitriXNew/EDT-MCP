@@ -158,6 +158,25 @@ public final class MetadataChangeBatch
                         + "as a new batch." : McpConstants.NOTHING_RAN))); //$NON-NLS-1$ //$NON-NLS-2$
             return null;
         }
+        JsonObject arguments = stepArguments(index, sent, errors);
+        IMcpTool tool = lookup.apply(toolName);
+        if (!(tool instanceof AbstractMetadataWriteTool writer) || !enabled.test(toolName))
+        {
+            errors.add(error(index, TOOL_DISABLED, OPERATION_PREFIX + index + "] needs " + toolName //$NON-NLS-1$
+                + ", which is switched off or not available in this EDT. " + McpConstants.NOTHING_RAN)); //$NON-NLS-1$
+            return null;
+        }
+        Map<String, String> params = checkArguments(index, toolName, writer, arguments, projectName, errors);
+        if (errors.size() > before)
+        {
+            return null;
+        }
+        return new Step(index, action, toolName, sent, params, targets(action, arguments));
+    }
+
+    /** The step's tool arguments: every key but {@code action}; a batch-level key is refused, not passed on. */
+    private static JsonObject stepArguments(int index, JsonObject sent, List<Map<String, Object>> errors)
+    {
         JsonObject arguments = new JsonObject();
         for (Map.Entry<String, JsonElement> entry : sent.entrySet())
         {
@@ -176,13 +195,13 @@ public final class MetadataChangeBatch
                 arguments.add(entry.getKey(), entry.getValue());
             }
         }
-        IMcpTool tool = lookup.apply(toolName);
-        if (!(tool instanceof AbstractMetadataWriteTool writer) || !enabled.test(toolName))
-        {
-            errors.add(error(index, TOOL_DISABLED, OPERATION_PREFIX + index + "] needs " + toolName //$NON-NLS-1$
-                + ", which is switched off or not available in this EDT. " + McpConstants.NOTHING_RAN)); //$NON-NLS-1$
-            return null;
-        }
+        return arguments;
+    }
+
+    /** Checks the arguments against the tool's schema and its own request check; returns them as parameters. */
+    private static Map<String, String> checkArguments(int index, String toolName, AbstractMetadataWriteTool writer,
+        JsonObject arguments, String projectName, List<Map<String, Object>> errors)
+    {
         Map<String, Object> raw = ToolCallArguments.toArgumentMap(arguments);
         String invalid = ToolArgumentValidator.validate(toolName, writer.getInputSchema(), raw);
         if (invalid != null)
@@ -206,11 +225,7 @@ public final class MetadataChangeBatch
                 errors.add(error(index, INVALID_ARGUMENT, prefix(index, toolName) + messageOf(refused)));
             }
         }
-        if (errors.size() > before)
-        {
-            return null;
-        }
-        return new Step(index, action, toolName, sent, params, targets(action, arguments));
+        return params;
     }
 
     private static String prefix(int index, String toolName)

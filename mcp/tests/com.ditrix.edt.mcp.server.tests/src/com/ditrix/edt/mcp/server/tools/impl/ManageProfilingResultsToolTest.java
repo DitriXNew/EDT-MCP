@@ -21,6 +21,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import com._1c.g5.v8.dt.profiling.core.*;
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.google.gson.JsonParser;
 import com.ditrix.edt.mcp.server.utils.ProfilingSessionRegistry;
@@ -28,6 +29,9 @@ import com.ditrix.edt.mcp.server.utils.ProfilingSessionRegistry;
 /** Drives real execute/render/file branches through typed EDT service mocks. */
 public class ManageProfilingResultsToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     @Rule public TemporaryFolder temp = new TemporaryFolder();
     private IProfilingService service;
     private IResultsStore store;
@@ -94,47 +98,47 @@ public class ManageProfilingResultsToolTest
         {
             error(tool.execute(Map.of("mode", mode)), mode, "Use one of");
         }
-        error(tool.execute(Map.of()), "exportPath", "absolute");
-        error(tool.execute(Map.of("mode", "import")), "importPath", "absolute");
+        error(tool.execute(Map.of()), "exportPath", "<root>/<relative path>");
+        error(tool.execute(Map.of("mode", "import")), "importPath", "<root>/<relative path>");
         verifyZeroInteractions(service, store);
     }
     @Test public void csvIsFullBomQuotedAndNeverOverwritten() throws Exception
     {
         Path path = temp.getRoot().toPath().resolve("result.csv");
         when(first.getProfilingResults().get(0).getLine()).thenReturn("a,\"b\"\r\nc");
-        String output = tool.execute(named("mode", "export", "exportPath", path.toString()));
+        String output = tool.execute(named("mode", "export", "exportPath", AllowedRootsFixture.rooted(path)));
         assertTrue(output, output.contains("3 line records"));
         byte[] bytes = Files.readAllBytes(path);
         assertArrayEquals(new byte[] {(byte)0xef, (byte)0xbb, (byte)0xbf}, java.util.Arrays.copyOf(bytes, 3));
         String csv = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
         assertTrue(csv, csv.contains("\"a,\"\"b\"\"\r\nc\""));
         assertTrue(csv, csv.contains("\"8.000\",\"4.000\""));
-        error(tool.execute(named("mode", "export", "exportPath", path.toString())), "already exists", "Choose");
+        error(tool.execute(named("mode", "export", "exportPath", AllowedRootsFixture.rooted(path))), "already exists", "Choose");
         assertArrayEquals(bytes, Files.readAllBytes(path));
     }
     @Test public void exportRefusalsBeforeConsent() throws Exception
     {
-        error(tool.execute(named("mode", "export", "exportPath", "relative.csv")), "relative.csv", "absolute");
+        error(tool.execute(named("mode", "export", "exportPath", "relative.csv")), "relative.csv", "configured root name");
         Path missing = temp.getRoot().toPath().resolve("missing/out.csv");
-        error(tool.execute(named("mode", "export", "exportPath", missing.toString())), "Parent", "Create");
+        error(tool.execute(named("mode", "export", "exportPath", AllowedRootsFixture.rooted(missing))), "Parent", "Create");
         Path parent = temp.newFolder().toPath();
         Files.createDirectory(parent.resolve(first.getName()));
-        error(tool.execute(named("mode", "export", "exportFormat", "edt", "exportPath", parent.toString())), "already exists", "another");
+        error(tool.execute(named("mode", "export", "exportFormat", "edt", "exportPath", AllowedRootsFixture.rooted(parent))), "already exists", "another");
         assertEquals(0, consents);
     }
     @Test public void exportPathErrorsOnlyGivePathRecoveryAdvice() throws Exception
     {
         Path occupied = temp.newFile("occupied.csv").toPath();
-        for (Path path : List.of(Path.of("relative.csv"), temp.getRoot().toPath().resolve("missing/out.csv"), occupied))
+        for (String path : List.of("relative.csv", AllowedRootsFixture.rooted(temp.getRoot().toPath().resolve("missing/out.csv")),
+            AllowedRootsFixture.rooted(occupied)))
         {
-            String output = tool.execute(named("exportPath", path.toString()));
+            String output = tool.execute(named("exportPath", path));
             String message = JsonParser.parseString(output).getAsJsonObject().get("error").getAsString();
-            error(output, path.getFileName().toString());
-            assertTrue(message, message.contains(path.toString()));
+            error(output, Path.of(path).getFileName().toString());
             assertFalse(message, message.contains("mode=list") || message.contains("verify IDs"));
         }
         String missing = tool.execute(named("measurementId", UUID.randomUUID().toString(),
-            "exportPath", temp.getRoot().toPath().resolve("new.csv").toString()));
+            "exportPath", AllowedRootsFixture.rooted(temp.getRoot().toPath().resolve("new.csv"))));
         error(missing, "not found", "mode=list");
         assertEquals(0, consents);
     }
@@ -147,17 +151,17 @@ public class ManageProfilingResultsToolTest
             Files.writeString(dir.resolve(first.getName()).resolve("modules_info.properties"), "properties");
             return null;
         }).when(store).saveResult(any(IProfilingResult.class), any());
-        String output = tool.execute(named("mode", "export", "exportFormat", "edt", "exportPath", parent.toString()));
+        String output = tool.execute(named("mode", "export", "exportFormat", "edt", "exportPath", AllowedRootsFixture.rooted(parent)));
         assertTrue(output, output.contains("Exported complete"));
         assertTrue(Files.isRegularFile(parent.resolve("Before/results_info.xml")));
     }
     @Test public void edtSilentWriteFailureIsNotSuccess() throws Exception
     {
         Path parent = temp.newFolder().toPath();
-        String output = tool.execute(named("mode", "export", "exportFormat", "edt", "exportPath", parent.toString()));
+        String output = tool.execute(named("mode", "export", "exportFormat", "edt", "exportPath", AllowedRootsFixture.rooted(parent)));
         error(output, "incomplete", "EDT log", "writable");
         assertFalse(output, output.contains("mode=list"));
-        assertTrue(JsonParser.parseString(output).getAsJsonObject().get("error").getAsString().contains(parent.toString()));
+        assertTrue(JsonParser.parseString(output).getAsJsonObject().get("error").getAsString().contains(AllowedRootsFixture.shown(parent)));
     }
     @Test public void nativeExportPinsTheReservedNameAcrossConcurrentRename() throws Exception
     {
@@ -172,7 +176,7 @@ public class ManageProfilingResultsToolTest
             Files.writeString(parent.resolve(export.getName()).resolve("modules_info.properties"), "properties");
             return null;
         }).when(store).saveResult(any(IProfilingResult.class), eq(parent));
-        String output = tool.execute(named("mode", "export", "exportFormat", "edt", "exportPath", parent.toString()));
+        String output = tool.execute(named("mode", "export", "exportFormat", "edt", "exportPath", AllowedRootsFixture.rooted(parent)));
         assertTrue(output, output.contains("Exported complete"));
         assertEquals("do not overwrite", Files.readString(occupied.resolve("results_info.xml")));
         assertEquals("xml", Files.readString(parent.resolve("Before/results_info.xml")));
@@ -180,8 +184,8 @@ public class ManageProfilingResultsToolTest
     @Test public void readOnlyRefusesBothModesBeforeServiceAccess() throws Exception
     {
         readOnly = true;
-        error(tool.execute(named("mode", "export", "exportPath", temp.getRoot().toPath().resolve("out.csv").toString())), "read-only preset");
-        error(tool.execute(Map.of("mode", "import", "importPath", temp.getRoot().toString())), "read-only preset");
+        error(tool.execute(named("mode", "export", "exportPath", AllowedRootsFixture.rooted(temp.getRoot().toPath().resolve("out.csv")))), "read-only preset");
+        error(tool.execute(Map.of("mode", "import", "importPath", AllowedRootsFixture.rooted(temp.getRoot()))), "read-only preset");
         assertEquals(0, consents);
         verifyZeroInteractions(service, store);
     }
@@ -189,11 +193,11 @@ public class ManageProfilingResultsToolTest
     {
         denied = true;
         Path output = temp.getRoot().toPath().resolve("out.csv");
-        error(tool.execute(named("mode", "export", "exportPath", output.toString())), "declined");
+        error(tool.execute(named("mode", "export", "exportPath", AllowedRootsFixture.rooted(output))), "declined");
         assertFalse(Files.exists(output));
         IProfilingResult imported = measurement("New", 3, List.of());
         when(store.loadResults(any())).thenReturn(List.of(imported));
-        error(tool.execute(Map.of("mode", "import", "importPath", temp.getRoot().toString())), "declined");
+        error(tool.execute(Map.of("mode", "import", "importPath", AllowedRootsFixture.rooted(temp.getRoot()))), "declined");
         verify(service, never()).importResults(any());
     }
     @Test public void importAddsAndSkipsDuplicatesWithReadback() throws Exception
@@ -202,24 +206,24 @@ public class ManageProfilingResultsToolTest
         when(store.loadResults(any())).thenReturn(List.of(first, added));
         doAnswer(inv -> { when(service.getResults()).thenReturn(List.of(first, second, added)); return null; })
             .when(service).importResults(List.of(added));
-        String output = tool.execute(Map.of("mode", "import", "importPath", temp.getRoot().toString()));
+        String output = tool.execute(Map.of("mode", "import", "importPath", AllowedRootsFixture.rooted(temp.getRoot())));
         assertTrue(output, output.contains("Added: 1; skipped (UUID already loaded): 1"));
         assertTrue(output, output.contains(added.getUuid().toString()) && output.contains(first.getUuid().toString()));
         assertEquals(1, consents);
-        output = tool.execute(Map.of("mode", "import", "importPath", temp.getRoot().toString()));
+        output = tool.execute(Map.of("mode", "import", "importPath", AllowedRootsFixture.rooted(temp.getRoot())));
         assertTrue(output, output.contains("Added: 0; skipped (UUID already loaded): 2"));
         assertEquals(1, consents);
         verify(service, times(1)).importResults(any());
     }
     @Test public void importRefusesBadPathsEmptyAndConflictingName() throws Exception
     {
-        error(tool.execute(Map.of("mode", "import", "importPath", "relative")), "relative", "absolute");
-        error(tool.execute(Map.of("mode", "import", "importPath", temp.getRoot().toPath().resolve("absent").toString())), "not a directory", "Supply");
-        error(tool.execute(Map.of("mode", "import", "importPath", temp.getRoot().toString())), "no readable", "Supply");
+        error(tool.execute(Map.of("mode", "import", "importPath", "relative")), "relative", "configured root name");
+        error(tool.execute(Map.of("mode", "import", "importPath", AllowedRootsFixture.rooted(temp.getRoot().toPath().resolve("absent")))), "not a directory", "Supply");
+        error(tool.execute(Map.of("mode", "import", "importPath", AllowedRootsFixture.rooted(temp.getRoot()))), "no readable", "Supply");
         IProfilingResult conflict = measurement("before", 3, List.of());
         when(conflict.getUuid()).thenReturn(UUID.randomUUID());
         when(store.loadResults(any())).thenReturn(List.of(conflict));
-        error(tool.execute(Map.of("mode", "import", "importPath", temp.getRoot().toString())), "conflicts", "Rename");
+        error(tool.execute(Map.of("mode", "import", "importPath", AllowedRootsFixture.rooted(temp.getRoot()))), "conflicts", "Rename");
         verify(service, never()).importResults(any());
     }
 
@@ -231,10 +235,10 @@ public class ManageProfilingResultsToolTest
             when(service.getResults()).thenReturn(List.of(first, second, added));
             throw new IllegalStateException("Workbench is unavailable");
         }).when(service).importResults(List.of(added));
-        String output = tool.execute(Map.of("mode", "import", "importPath", temp.getRoot().toString()));
+        String output = tool.execute(Map.of("mode", "import", "importPath", AllowedRootsFixture.rooted(temp.getRoot())));
         assertTrue(output, output.contains("Added: 1") && output.contains(added.getUuid().toString()));
         assertTrue(output, output.contains("profiling view may need a refresh"));
-        output = tool.execute(Map.of("mode", "import", "importPath", temp.getRoot().toString()));
+        output = tool.execute(Map.of("mode", "import", "importPath", AllowedRootsFixture.rooted(temp.getRoot())));
         assertTrue(output, output.contains("Added: 0; skipped (UUID already loaded): 1"));
         verify(service, times(1)).importResults(any());
     }
@@ -248,7 +252,7 @@ public class ManageProfilingResultsToolTest
             when(service.getResults()).thenReturn(List.of(first, second, added));
             throw new IllegalStateException("Import aborted");
         }).when(service).importResults(List.of(added, absent));
-        error(tool.execute(Map.of("mode", "import", "importPath", temp.getRoot().toString())), "not observed", "mode=list", "Import aborted");
+        error(tool.execute(Map.of("mode", "import", "importPath", AllowedRootsFixture.rooted(temp.getRoot()))), "not observed", "mode=list", "Import aborted");
     }
 
     @Test public void concurrentImportDuringConsentIsStillARefusal() throws Exception
@@ -263,13 +267,13 @@ public class ManageProfilingResultsToolTest
                 return null;
             }
         };
-        error(tool.execute(Map.of("mode", "import", "importPath", temp.getRoot().toString())), "appeared while awaiting consent", "Retry");
+        error(tool.execute(Map.of("mode", "import", "importPath", AllowedRootsFixture.rooted(temp.getRoot()))), "appeared while awaiting consent", "Retry");
         verify(service, never()).importResults(any());
     }
     @Test public void nativeExportRefusesTraversalName() throws Exception
     {
         when(first.getName()).thenReturn("../escape");
-        error(tool.execute(named("mode", "export", "exportFormat", "edt", "exportPath", temp.getRoot().toString())), "Invalid measurement name", "no path separators");
+        error(tool.execute(named("mode", "export", "exportFormat", "edt", "exportPath", AllowedRootsFixture.rooted(temp.getRoot()))), "Invalid measurement name", "no path separators");
         verifyZeroInteractions(store);
     }
 }

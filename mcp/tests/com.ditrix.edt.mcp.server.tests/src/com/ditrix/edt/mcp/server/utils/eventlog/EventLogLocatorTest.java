@@ -142,7 +142,7 @@ public class EventLogLocatorTest
         // The override points AT an existing 1Cv8Log directory.
         Path logDir = Files.createTempDirectory("evlog-override"); //$NON-NLS-1$
 
-        Resolution res = EventLogLocator.fromLogDirOverride(logDir.toString());
+        Resolution res = EventLogLocator.fromLogDirOverride(AllowedRootsFixture.rooted(logDir));
 
         assertNull("a valid override must resolve", res.getError()); //$NON-NLS-1$
         assertEquals(logDir.toAbsolutePath(), res.getLogDir().toAbsolutePath());
@@ -155,7 +155,7 @@ public class EventLogLocatorTest
         // With an override, projectName/applicationId are ignored and no EDT services are touched.
         Path logDir = Files.createTempDirectory("evlog-override-resolve"); //$NON-NLS-1$
 
-        Resolution res = EventLogLocator.resolve("IgnoredProject", "ignoredApp", logDir.toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        Resolution res = EventLogLocator.resolve("IgnoredProject", "ignoredApp", AllowedRootsFixture.rooted(logDir)); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertNull("the override must short-circuit to a resolved log", res.getError()); //$NON-NLS-1$
         assertEquals(logDir.toAbsolutePath(), res.getLogDir().toAbsolutePath());
@@ -168,7 +168,7 @@ public class EventLogLocatorTest
         String missing = new java.io.File(System.getProperty("java.io.tmpdir"), //$NON-NLS-1$
             "evlog-does-not-exist-" + System.nanoTime()).getAbsolutePath(); //$NON-NLS-1$
 
-        Resolution res = EventLogLocator.fromLogDirOverride(missing);
+        Resolution res = EventLogLocator.fromLogDirOverride(AllowedRootsFixture.rooted(java.nio.file.Path.of(missing)));
 
         assertError(res);
         assertContains(res, "No event log directory"); //$NON-NLS-1$

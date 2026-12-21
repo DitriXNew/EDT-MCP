@@ -36,14 +36,15 @@ public class StatsAggregatorTest
     private static McpCallRecord toolCall(long ts, String tool, String request, String response, long durationMs)
     {
         // Tests never truncate, so the original sizes equal the stored body lengths.
-        return new McpCallRecord(ts, McpConstants.METHOD_TOOLS_CALL, tool, request, response, durationMs,
-            request == null ? 0 : request.length(), response == null ? 0 : response.length());
+        return new McpCallRecord(ts, McpConstants.METHOD_TOOLS_CALL, tool,
+            new McpCallRecord.Payload(request, request == null ? 0 : request.length()),
+            new McpCallRecord.Payload(response, response == null ? 0 : response.length()), durationMs);
     }
 
     private static McpCallRecord method(long ts, String method, String response)
     {
-        return new McpCallRecord(ts, method, null, "{}", response, 1L,
-            2, response == null ? 0 : response.length());
+        return new McpCallRecord(ts, method, null, new McpCallRecord.Payload("{}", 2),
+            new McpCallRecord.Payload(response, response == null ? 0 : response.length()), 1L);
     }
 
     private static ToolStats row(StatsResult result, String key)

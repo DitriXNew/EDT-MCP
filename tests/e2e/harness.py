@@ -22,6 +22,7 @@ import os
 import re
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.request
@@ -538,6 +539,51 @@ def requires_live_infobase(reason=""):
         raise E2ESkip(
             "live-infobase round-trip skipped (set EDT_MCP_LIVE_INFOBASE=1 to run)"
             + (": " + reason if reason else ""))
+
+
+# Allowed roots: the stand declares them in EDT_MCP_ALLOWED_ROOTS (name=folder;...), the same value the
+# server reads, so a test can name its scratch folders the way a caller does.
+ALLOWED_ROOTS_ENV = "EDT_MCP_ALLOWED_ROOTS"
+
+
+def allowed_roots():
+    """The stand's Allowed roots as [(name, folder)], from EDT_MCP_ALLOWED_ROOTS; empty when unset."""
+    roots = []
+    for entry in os.environ.get(ALLOWED_ROOTS_ENV, "").split(";"):
+        name, sep, folder = entry.strip().partition("=")
+        if sep and name.strip() and folder.strip():
+            roots.append((name.strip(), os.path.realpath(folder.strip())))
+    return roots
+
+
+def rooted(path):
+    """A local folder or file as a location parameter takes it: '<root>/<relative path>'."""
+    real = os.path.realpath(str(path))
+    best = None
+    for name, folder in allowed_roots():
+        try:
+            relative = os.path.relpath(real, folder)
+        except ValueError:
+            continue  # another drive
+        if relative == os.pardir or relative.startswith(os.pardir + os.sep) or os.path.isabs(relative):
+            continue
+        if best is None or len(folder) > len(best[1]):
+            best = (name, folder, relative)
+    if best is None:
+        _fail("%s is under no Allowed root; set %s on the stand and for the suite (e.g. 'tmp=%s')"
+              % (path, ALLOWED_ROOTS_ENV, tempfile.gettempdir()))
+    name, _, relative = best
+    return name if relative == os.curdir else name + "/" + relative.replace(os.sep, "/")
+
+
+def unrooted(value):
+    """The real local location of a '<root>/<relative path>' value, or of any other path."""
+    text = str(value)
+    head, _, rest = text.replace("\\", "/").partition("/")
+    for name, folder in allowed_roots():
+        if head.lower() == name.lower():
+            return os.path.realpath(os.path.join(folder, *[p for p in rest.split("/") if p]))
+    return os.path.realpath(text)
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -1068,13 +1114,13 @@ _UNSETTLED_EXPORT_OUTPUTS = set()
 
 def export_output_settled(path):
     """Whether cleanup may touch this destination after export_call returned/raised."""
-    return os.path.abspath(path) not in _UNSETTLED_EXPORT_OUTPUTS
+    return unrooted(path) not in _UNSETTLED_EXPORT_OUTPUTS
 
 
 def export_call(arguments):
     """Follow export to its domain result before dependent tests consume its XML."""
     output = arguments.get("outputPath")
-    key = os.path.abspath(output) if isinstance(output, str) and output else None
+    key = unrooted(output) if isinstance(output, str) and output else None
     if key:
         _UNSETTLED_EXPORT_OUTPUTS.add(key)
     result = follow_pending(call("export_configuration_to_xml", arguments), "export_configuration_to_xml")
@@ -1233,6 +1279,7 @@ READ_ONLY_MODEL_ACTIONS = {
     "edt_dialog": frozenset({"list"}),
     "dcs": frozenset({"get", "options"}),
     "business_process_route_map": frozenset({"get"}),
+    "adopt_metadata_object": frozenset({"status"}),
 }
 
 
@@ -2611,6 +2658,58 @@ def module_address(module, copy_source=False):
     if module.module_type is not None:
         address[keys[1]] = module.module_type
     return address
+
+
+# A method declaration line in either dialect, with optional annotations and Async.
+_METHOD_DECLARATION = re.compile(
+    r"^[ \t]*(?:&[^\s&]+[ \t]*)*(?:(?:Async|\u0410\u0441\u0438\u043d\u0445)[ \t]+)?"
+    r"(?:Procedure|Function|\u041f\u0440\u043e\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043d\u043a\u0446\u0438\u044f)"
+    r"[ \t]+([^\s(]+)[ \t]*\(", re.IGNORECASE | re.MULTILINE)
+_QUIET_WRITE = {"awaitMarkers": False, "rejectOnNewMarkers": "none"}
+
+
+def _module_revision(base):
+    """(contentHash, totalLines, text) of a module, or None when it cannot be read (a missing file)."""
+    result = call("read_module_source", base)
+    if result.is_error:
+        return None
+    text = result.text or ""
+    digest = re.search(r'contentHash:\s*"?([0-9a-f]{16})"?', text)
+    total = re.search(r"totalLines:\s*(\d+)", text)
+    body = re.search(r"```bsl\n(.*?)\n?```", text, re.DOTALL)
+    if not digest or not total:
+        _fail("read_module_source answered without contentHash/totalLines:\n%s" % text[:300])
+    return digest.group(1), int(total.group(1)), body.group(1) if body else ""
+
+
+def empty_module(address, project=None):
+    """Empty a module that holds code through the block route the server allows by default: its methods
+    with deleteMethods, then its remaining lines with deleteLines. A module whose methods deleteMethods cannot
+    address (a terminator sharing its line) goes to deleteLines at once: the method scan cannot judge it, so
+    the boundary rule does not apply. A missing or blank module is left as is."""
+    base = {"projectName": project or PROJECT, **address}
+    revision = _module_revision(base)
+    if revision is None or not revision[2].strip():
+        return
+    names = _METHOD_DECLARATION.findall(revision[2])
+    if names:
+        deleted = call("write_module_source", {**base, **_QUIET_WRITE, "expectedHash": revision[0],
+                                               "mode": "deleteMethods", "methodNames": names})
+        if not (deleted.is_error and "which methodNames cannot address" in deleted.error_text()):
+            assert_ok(deleted, "empty_module: delete the methods of %s" % address)
+            revision = _module_revision(base)
+    if revision[1] > 0:
+        assert_ok(call("write_module_source", {**base, **_QUIET_WRITE, "expectedHash": revision[0],
+                                               "mode": "deleteLines", "startLine": 1, "endLine": revision[1]}),
+                  "empty_module: delete the remaining lines of %s" % address)
+
+
+def rewrite_module(address, source, project=None, **extra):
+    """Set a module's whole text: empty_module, then mode=create. ``extra`` goes to the create call, whose
+    result is returned."""
+    empty_module(address, project)
+    return call("write_module_source", {"projectName": project or PROJECT, **address, "mode": "create",
+                                        "source": source, **extra})
 
 
 def metadata_collection_state(project_name, fqn):

@@ -285,7 +285,7 @@ public class BuildExternalObjectsToolTest
         params.put("projectName", "MyExternalObjects"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new BuildExternalObjectsTool().execute(params);
         assertTrue("missing outputDir must produce an 'outputDir is required' error", //$NON-NLS-1$
-            result.contains("outputDir is required; ask the user for an absolute path under Allowed roots")); //$NON-NLS-1$
+            result.contains("outputDir is required. Pass '<root>/<relative path>'")); //$NON-NLS-1$
     }
 
     @Test
@@ -298,7 +298,7 @@ public class BuildExternalObjectsToolTest
         {
             Map<String, String> params = new HashMap<>();
             params.put("projectName", "MyExternalObjects"); //$NON-NLS-1$ //$NON-NLS-2$
-            params.put("outputDir", tempFile.toString()); //$NON-NLS-1$
+            params.put("outputDir", AllowedRootsFixture.rooted(tempFile)); //$NON-NLS-1$
             String result = new BuildExternalObjectsTool().execute(params);
             assertTrue("a file outputDir must be rejected as not a directory", //$NON-NLS-1$
                 result.contains("is not a directory")); //$NON-NLS-1$
@@ -322,7 +322,7 @@ public class BuildExternalObjectsToolTest
             String badProject = "NoSuchExternalObjectsProject_" + System.nanoTime(); //$NON-NLS-1$
             Map<String, String> params = new HashMap<>();
             params.put("projectName", badProject); //$NON-NLS-1$
-            params.put("outputDir", tempDir.toString()); //$NON-NLS-1$
+            params.put("outputDir", AllowedRootsFixture.rooted(tempDir)); //$NON-NLS-1$
             String result = new BuildExternalObjectsTool().execute(params);
             assertTrue("error must name the bad project value", result.contains(badProject)); //$NON-NLS-1$
             assertTrue("error payload must be JSON", result.trim().startsWith("{")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1080,7 +1080,7 @@ public class BuildExternalObjectsToolTest
         {
             Map<String, String> params = new HashMap<>();
             params.put("projectName", project); //$NON-NLS-1$
-            params.put("outputDir", dir.toString()); //$NON-NLS-1$
+            params.put("outputDir", AllowedRootsFixture.rooted(dir)); //$NON-NLS-1$
             if (wait != null)
             {
                 params.put("waitSeconds", wait); //$NON-NLS-1$

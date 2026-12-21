@@ -44,6 +44,11 @@ final class StandaloneDeletion
     /** Background-Job timeout for the standalone-server deletion (stop + remove). */
     static final long DELETE_TIMEOUT_SECONDS = 120;
 
+    /** What the caller asked to remove besides the server, and whether the preview was confirmed. */
+    record DeleteOptions(boolean deleteRegistration, boolean deleteDatabaseFiles, boolean confirm)
+    {
+    }
+
     /**
      * Deletes a standalone (WST) server application — the inverse of
      * {@code create_infobase applicationKind=standaloneServer}. Mirrors EDT's "Delete server" UI action
@@ -56,9 +61,10 @@ final class StandaloneDeletion
      * inside a bounded background Job — never on the UI thread.
      */
     static String deleteStandaloneServer(InfobaseRemoval owner, String projectName, IProject project,
-            IApplicationManager appManager, IApplication targetApp, boolean deleteRegistration,
-            boolean deleteDatabaseFiles, boolean confirm)
+            IApplicationManager appManager, IApplication targetApp, DeleteOptions options)
     {
+        final boolean deleteRegistration = options.deleteRegistration();
+        final boolean deleteDatabaseFiles = options.deleteDatabaseFiles();
         final String resolvedName = targetApp.getName();
         final String resolvedId = targetApp.getId();
         final IbIdentity id = new IbIdentity(projectName, resolvedId, resolvedName);
@@ -79,7 +85,7 @@ final class StandaloneDeletion
         final SharedDatabase dbShared = deletionCtx.dbShared;
 
         // --- Confirm-preview gate ---
-        String preview = buildStandaloneServerPreview(confirm, id,
+        String preview = buildStandaloneServerPreview(options.confirm(), id,
             deleteRegistration, deleteDatabaseFiles, dbDir, dbShared);
         if (preview != null)
         {

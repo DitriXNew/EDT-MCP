@@ -115,10 +115,7 @@ final class VectorSession {
 
     private float[] embedQuery(String text, String generationIdentity, String generationCanaries, EmbeddingProvider.Role role,
         java.util.function.BooleanSupplier superseded) throws IOException {
-        var failed = queryFailure.get();
-        if (failed != null && generationIdentity.equals(failed.identity()) && clock.getAsLong() - failed.at() < 60_000) {
-            throw new IOException(failed.reason() + "; query retry cooldown");
-        }
+        checkQueryCooldown(generationIdentity);
         try {
             var current = validatedQueryHeader(generationIdentity, generationCanaries);
             boolean leased = provider.queryLifecycleLease();
@@ -128,25 +125,10 @@ final class VectorSession {
                 // Providers without a lifecycle lease get a separate budget per phase.
                 for (int attempt = 0; attempt < 2; attempt++) {
                     String validated = generationIdentity + "#" + provider.queryGeneration();
-                    if (!validated.equals(queryValidated)) {
-                        queryValidated = null;
-                        var validation = leased ? (Runnable) () -> {} : provider.beginQuery(queryTimeout, superseded);
-                        try {
-                            provider.validateIdentity();
-                            if (!EmbeddingProvider.matches(current.canaries(), sample(true))) {
-                                throw new IOException("Embedding model mismatch on query; restart indexing");
-                            }
-                        } finally { validation.run(); }
-                        if (!(generationIdentity + "#" + provider.queryGeneration()).equals(validated)) {
-                            continue;
-                        }
-                        queryValidated = validated;
+                    if (!validateQueryGeneration(validated, generationIdentity, current, leased, superseded)) {
+                        continue;
                     }
-                    var embedding = leased ? (Runnable) () -> {} : provider.beginQuery(queryTimeout, superseded);
-                    float[] result;
-                    try {
-                        result = (role == EmbeddingProvider.Role.DOCUMENT ? provider.embedDocumentQuery(List.of(text)) : provider.embed(List.of(text), role)).get(0);
-                    } finally { embedding.run(); }
+                    float[] result = embedOnce(text, role, leased, superseded);
                     validatedQueryHeader(generationIdentity, generationCanaries);
                     if ((generationIdentity + "#" + provider.queryGeneration()).equals(validated)) {
                         queryFailure.set(null);
@@ -157,13 +139,52 @@ final class VectorSession {
                 throw new IOException("Query embedding process changed during the request; retry");
             } finally { release.run(); }
         } catch (IOException e) {
-            if (e instanceof EmbeddingProvider.DimensionMismatch) { queryValidated = null; }
-            if (!(e instanceof EmbeddingProvider.QueryNotReady) && !(e instanceof ModelStore.ModelUnavailable)
-                && !(e instanceof SidecarProtocol.RemoteError remote && "tokenize_failed".equals(remote.code()))
-                && !Thread.currentThread().isInterrupted()) {
-                queryFailure.set(new QueryFailure(generationIdentity, clock.getAsLong(), e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
-            }
+            recordQueryFailure(generationIdentity, e);
             throw e;
+        }
+    }
+
+    private void checkQueryCooldown(String generationIdentity) throws IOException {
+        var failed = queryFailure.get();
+        if (failed != null && generationIdentity.equals(failed.identity()) && clock.getAsLong() - failed.at() < 60_000) {
+            throw new IOException(failed.reason() + "; query retry cooldown");
+        }
+    }
+
+    // Checks the canaries unless this generation is already validated; false when the generation changed meanwhile.
+    private boolean validateQueryGeneration(String validated, String generationIdentity, VectorCache.Header current,
+        boolean leased, java.util.function.BooleanSupplier superseded) throws IOException {
+        if (validated.equals(queryValidated)) { return true; }
+        queryValidated = null;
+        var validation = leased ? (Runnable) () -> {} : provider.beginQuery(queryTimeout, superseded);
+        try {
+            provider.validateIdentity();
+            if (!EmbeddingProvider.matches(current.canaries(), sample(true))) {
+                throw new IOException("Embedding model mismatch on query; restart indexing");
+            }
+        } finally { validation.run(); }
+        if (!(generationIdentity + "#" + provider.queryGeneration()).equals(validated)) {
+            return false;
+        }
+        queryValidated = validated;
+        return true;
+    }
+
+    private float[] embedOnce(String text, EmbeddingProvider.Role role, boolean leased,
+        java.util.function.BooleanSupplier superseded) throws IOException {
+        var embedding = leased ? (Runnable) () -> {} : provider.beginQuery(queryTimeout, superseded);
+        try {
+            return (role == EmbeddingProvider.Role.DOCUMENT ? provider.embedDocumentQuery(List.of(text)) : provider.embed(List.of(text), role)).get(0);
+        } finally { embedding.run(); }
+    }
+
+    // Starts the retry cooldown, unless the failure is one a retry may get past at once.
+    private void recordQueryFailure(String generationIdentity, IOException e) {
+        if (e instanceof EmbeddingProvider.DimensionMismatch) { queryValidated = null; }
+        if (!(e instanceof EmbeddingProvider.QueryNotReady) && !(e instanceof ModelStore.ModelUnavailable)
+            && !(e instanceof SidecarProtocol.RemoteError remote && "tokenize_failed".equals(remote.code()))
+            && !Thread.currentThread().isInterrupted()) {
+            queryFailure.set(new QueryFailure(generationIdentity, clock.getAsLong(), e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
         }
     }
 

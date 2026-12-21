@@ -20,6 +20,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
+import com.ditrix.edt.mcp.server.utils.ProfilingModules;
 import com.ditrix.edt.mcp.server.utils.ProfilingReport;
 import com.ditrix.edt.mcp.server.utils.ProfilingSupport;
 import com.ditrix.edt.mcp.server.utils.ProfilingSessionRegistry;
@@ -52,7 +53,8 @@ public class GetProfilingResultsTool implements IMcpTool
                 CALLERS, COMPARE)
             .stringProperty("measurementId", "Measurement UUID; default: latest by session date. Use mode=list.")
             .integerProperty("top", "Summary/compare top size: 1..20, default 10.")
-            .stringProperty("moduleFilter", "Case-insensitive module substring.")
+            .stringProperty("moduleFilter", "Case-insensitive substring of the module's fqn and moduleType, e.g. "
+                + "'CommonModule.Calc' or 'Catalog.Goods ObjectModule'.")
             .stringProperty("methodFilter", "Case-insensitive method substring; for callers, the called method's name.")
             .integerProperty(MIN_FREQUENCY, "Minimum line calls: 0..2147483647, default 1.")
             .integerProperty(McpKeys.LIMIT, "Page size: 1..100, default 50 (list/lines/compare lines).")
@@ -111,9 +113,9 @@ public class GetProfilingResultsTool implements IMcpTool
                 ICompareService compare = compareService();
                 IProfilingResult base = ProfilingSupport.select(results, baseId);
                 return ProfilingReport.compare(base, result, compare.compare(base, result),
-                    new ProfilingReport.LineFilter(module, method, frequency), top, offset, limit) + state;
+                    new ProfilingReport.LineFilter(module, method, frequency, moduleResolver()), top, offset, limit) + state;
             }
-            List<ProfilingReport.Row> all = ProfilingReport.rows(result);
+            List<ProfilingReport.Row> all = ProfilingReport.rows(result, moduleResolver());
             List<ProfilingReport.Row> selected = ProfilingReport.filter(all, module, method, frequency);
             if (mode.equals(CALLERS))
             {
@@ -137,6 +139,7 @@ public class GetProfilingResultsTool implements IMcpTool
     }
 
     protected IProfilingService profilingService() { return ProfilingSupport.service(); }
+    protected ProfilingModules.Resolver moduleResolver() { return ProfilingModules.workspace(); }
     protected ICompareService compareService()
     {
         ICompareService service = ServiceAccess.get(ICompareService.class);

@@ -70,6 +70,9 @@ from harness import (
     assert_error,
     assert_error_quality,
     assert_no_diff,
+    assert_not_contains,
+    allowed_roots,
+    rooted,
     requires_live_infobase,
     e2e_test,
     PROJECT,
@@ -91,6 +94,11 @@ _NO_DB_DIR = os.path.join(tempfile.gettempdir(), "edt_standalone_register_no_db_
 # #271: temp dir / name for the live "wrap an existing infobase with a standalone server" round-trip.
 _SRV_IB_DIR = os.path.join(tempfile.gettempdir(), "edt_standalone_register_e2e")
 _SRV_IB_NAME = "StandaloneRegister_e2e"
+
+
+def _temp_location(name):
+    """A temp folder as infobaseFile takes it: '<root>/<relative path>'."""
+    return rooted(os.path.join(tempfile.gettempdir(), name))
 
 
 def _ensure_standalone_register_absent():
@@ -125,7 +133,7 @@ def _ensure_infobase_absent():
 def test_missing_projectname_errors_with_hint():
     """Required projectName omitted -> requireArgument guard -> actionable error naming
     the parameter, before any platform or workspace access."""
-    r = call("create_infobase", {"infobaseFile": "C:\\infobases\\test"})
+    r = call("create_infobase", {"infobaseFile": _temp_location("infobases_test")})
     err = assert_error(r, "missing projectName")
     assert_error_quality(err, names=["projectName"], suggests=["list_projects"],
                          ctx="missing projectName: must name param and steer to list_projects")
@@ -147,7 +155,7 @@ def test_nonexistent_project_errors_with_hint():
     """A syntactically valid but non-existent project -> 'Project not found' with a
     list_projects hint. Exercises the project-resolution chain."""
     r = call("create_infobase",
-             {"projectName": NONEXISTENT_PROJECT, "infobaseFile": _NO_DB_DIR})
+             {"projectName": NONEXISTENT_PROJECT, "infobaseFile": rooted(_NO_DB_DIR)})
     err = assert_error(r, "nonexistent project")
     assert_error_quality(err, names=[NONEXISTENT_PROJECT], suggests=["list_projects"],
                          ctx="nonexistent project is named in the not-found error")
@@ -180,7 +188,7 @@ def test_no_platform_runtime_errors_actionably():
     # On headless CI: provide a REAL, open project and a valid path so every
     # earlier guard passes and execution reaches the platform probe.
     r = call("create_infobase",
-             {"projectName": PROJECT, "infobaseFile": _NO_DB_DIR})
+             {"projectName": PROJECT, "infobaseFile": rooted(_NO_DB_DIR)})
     err = assert_error(r, "no-platform-runtime probe")
     # The actionable error must name the thing that is missing and tell the user what
     # to do about it ("Register" / "Preferences" / "platform").
@@ -200,7 +208,7 @@ def test_standalone_create_with_credentials_errors_steering_to_register():
     before any platform/service lookup (headless-safe)."""
     r = call("create_infobase",
              {"projectName": PROJECT,
-              "infobaseFile": "C:\\infobases\\ci_probe_credentials_test",
+              "infobaseFile": _temp_location("ci_probe_credentials_test"),
               "applicationKind": "standaloneServer",
               "user": "Admin"})
     err = assert_error(r, "standaloneServer+create with credentials")
@@ -223,7 +231,7 @@ def test_standalone_register_without_database_errors_naming_path():
     try:
         r = call("create_infobase",
                  {"projectName": PROJECT,
-                  "infobaseFile": _NO_DB_DIR,
+                  "infobaseFile": rooted(_NO_DB_DIR),
                   "applicationKind": "standaloneServer",
                   "mode": "register"})
         err = assert_error(r, "standalone register without 1Cv8.1CD")
@@ -253,7 +261,7 @@ def _cluster_params(**overrides):
 def test_server_registration_invalid_combinations():
     cases = [
         ({"mode": "create"}, ["register"], ["Create", "register"]),
-        ({"infobaseFile": "C:/infobases/probe"}, ["infobaseFile"], ["either", "not both"]),
+        ({"infobaseFile": _temp_location("probe")}, ["infobaseFile"], ["either", "not both"]),
         ({"infobaseRef": ""}, ["infobaseRef"], ["required together"]),
         ({"infobaseServer": ""}, ["infobaseServer"], ["required together"]),
         ({"applicationKind": "standaloneServer"}, ["applicationKind"], ["infobase"]),
@@ -284,7 +292,7 @@ def test_blank_server_fields_follow_file_registration_validation():
     os.makedirs(_NO_DB_DIR, exist_ok=True)
     try:
         result = call("create_infobase", _cluster_params(
-            infobaseServer="", infobaseRef="  ", infobaseFile=_NO_DB_DIR))
+            infobaseServer="", infobaseRef="  ", infobaseFile=rooted(_NO_DB_DIR)))
         error = assert_error(result, "file registration with blank optional server fields")
         assert_error_quality(error, names=["edt_standalone_register_no_db_e2e"], suggests=["create"])
         assert "not both" not in error and "required together" not in error, error
@@ -438,7 +446,7 @@ def test_live_create_verify_delete_roundtrip():
         # 1. Create
         r_create = call("create_infobase",
                         {"projectName": PROJECT,
-                         "infobaseFile": _LIVE_IB_DIR,
+                         "infobaseFile": rooted(_LIVE_IB_DIR),
                          "infobaseName": _LIVE_IB_NAME})
         assert_ok(r_create, "create_infobase live")
         sc = r_create.structured
@@ -447,6 +455,11 @@ def test_live_create_verify_delete_roundtrip():
         assert sc.get("project") == PROJECT, "project must be echoed: %r" % sc
         assert os.path.isdir(_LIVE_IB_DIR), \
             "infobase directory must exist after creation: %s" % _LIVE_IB_DIR
+        # The answer names the directory by its Allowed root, never by the absolute folder.
+        assert sc.get("infobaseFile") == rooted(_LIVE_IB_DIR), \
+            "infobaseFile must be the root form %r: %r" % (rooted(_LIVE_IB_DIR), sc)
+        assert_not_contains(r_create.text + str(sc), os.path.realpath(_LIVE_IB_DIR),
+                            "the create answer must not print the absolute folder")
 
         # 2. Verify via get_applications
         r_apps = call("get_applications", {"projectName": PROJECT})
@@ -528,7 +541,7 @@ def test_live_standalone_register_over_existing_infobase():
         # 1. Seed an existing FILE infobase (writes 1Cv8.1CD on disk).
         r_seed = call("create_infobase",
                       {"projectName": PROJECT,
-                       "infobaseFile": _SRV_IB_DIR,
+                       "infobaseFile": rooted(_SRV_IB_DIR),
                        "infobaseName": _SRV_IB_NAME})
         assert_ok(r_seed, "seed plain infobase for standalone-register")
         assert os.path.isfile(os.path.join(_SRV_IB_DIR, "1Cv8.1CD")), \
@@ -539,7 +552,7 @@ def test_live_standalone_register_over_existing_infobase():
         #    that accepts them.
         r_reg = call("create_infobase",
                      {"projectName": PROJECT,
-                      "infobaseFile": _SRV_IB_DIR,
+                      "infobaseFile": rooted(_SRV_IB_DIR),
                       "infobaseName": _SRV_IB_NAME,
                       "applicationKind": "standaloneServer",
                       "mode": "register",
@@ -602,7 +615,7 @@ def test_live_standalone_register_os_empty_credentials_is_not_verifiable():
         # Reuse the standalone-register fixture: seed the existing file infobase first, then wrap it.
         r_seed = call("create_infobase",
                       {"projectName": PROJECT,
-                       "infobaseFile": _SRV_IB_DIR,
+                       "infobaseFile": rooted(_SRV_IB_DIR),
                        "infobaseName": _SRV_IB_NAME})
         assert_ok(r_seed, "seed plain infobase for OS credential verification")
         assert os.path.isfile(os.path.join(_SRV_IB_DIR, "1Cv8.1CD")), \
@@ -610,7 +623,7 @@ def test_live_standalone_register_os_empty_credentials_is_not_verifiable():
 
         r_reg = call("create_infobase",
                      {"projectName": PROJECT,
-                      "infobaseFile": _SRV_IB_DIR,
+                      "infobaseFile": rooted(_SRV_IB_DIR),
                       "infobaseName": _SRV_IB_NAME,
                       "applicationKind": "standaloneServer",
                       "mode": "register",
@@ -653,9 +666,17 @@ def test_live_standalone_register_os_empty_credentials_is_not_verifiable():
 
 
 @e2e_test(tool="create_infobase", kind="action")
-def test_relative_infobase_path_is_rejected_before_registration():
-    result = call("create_infobase", {"projectName": PROJECT, "mode": "register",
-                                      "infobaseFile": "relative-database"})
-    error = assert_error(result, "relative infobaseFile")
-    assert_error_quality(error, names=["infobaseFile"], suggests=["absolute"])
-    assert_no_diff("relative paths must be refused before registration")
+def test_unrooted_infobase_path_is_rejected_before_registration():
+    before = snapshot_application_bindings(PROJECT)
+    names = [name for name, _ in allowed_roots()]
+    absolute = os.path.realpath(os.path.join(tempfile.gettempdir(), "edt_create_ib_absolute_e2e"))
+    for value, rule in (("relative-database", "does not start with a configured root name"),
+                        (absolute, "must be '<root>/<relative path>'")):
+        result = call("create_infobase", {"projectName": PROJECT, "mode": "register",
+                                          "infobaseFile": value})
+        error = assert_error(result, "unrooted infobaseFile %r" % value)
+        assert_error_quality(error, names=["infobaseFile"], suggests=[rule] + names)
+        for _, folder in allowed_roots():
+            assert_not_contains(error, folder, "the refusal names roots, never their folders")
+    assert snapshot_application_bindings(PROJECT) == before, "a refused path changed application bindings"
+    assert_no_diff("unrooted paths must be refused before registration")

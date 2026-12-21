@@ -289,6 +289,27 @@ public class MirroredSourcesTest
     }
 
     /**
+     * The versions the proxy accepts in {@code initialize} are the plugin's: a client must not be told a version
+     * through the proxy that it would not be told directly.
+     */
+    @Test
+    public void theProxysProtocolVersionsAreThePlugins() throws IOException
+    {
+        assumePluginSources(PLUGIN_CONSTANTS);
+        String text = Files.readString(PLUGIN_CONSTANTS, StandardCharsets.UTF_8);
+        Matcher declaration = Pattern.compile("SUPPORTED_VERSIONS\\s*=").matcher(text); //$NON-NLS-1$
+        assertTrue(PLUGIN_CONSTANTS + " does not declare SUPPORTED_VERSIONS", declaration.find()); //$NON-NLS-1$
+        String initialiser = text.substring(declaration.end(), text.indexOf(';', declaration.end()))
+            .replaceAll("//[^\\n]*", "").trim(); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("the plugin's SUPPORTED_VERSIONS is no longer McpVersions.LEGACY, which the proxy compiles", //$NON-NLS-1$
+            "McpVersions.LEGACY", initialiser); //$NON-NLS-1$
+        assertEquals("the proxy's SUPPORTED_PROTOCOL_VERSIONS have drifted from the plugin's SUPPORTED_VERSIONS", //$NON-NLS-1$
+            List.copyOf(com.ditrix.edt.mcp.server.protocol.McpVersions.LEGACY), Backend.SUPPORTED_PROTOCOL_VERSIONS);
+        assertEquals("the fallback version is the latest supported one", //$NON-NLS-1$
+            Backend.PROTOCOL_VERSION, Backend.SUPPORTED_PROTOCOL_VERSIONS.get(0));
+    }
+
+    /**
      * The proxy tells a cut list from an old plugin's by the marker of the plugin's notice: the notice is the
      * plugin's ({@link #MIRRORED_CONSTANTS}), so the marker must be in it.
      */

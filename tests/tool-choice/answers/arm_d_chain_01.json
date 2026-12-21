@@ -4,10 +4,10 @@
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "get_project_errors"}},
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration", "objects": ["Document.РеализацияТоваров"]}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/РеализацияТоваров/ObjectModule.bsl"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/РеализацияТоваров/ObjectModule.bsl", "methodName": "ОбработкаПроведения"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule"}},
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule", "methodName": "ОбработкаПроведения"}},
    {"tool": "get_tool_guide", "args": {"toolName": "set_breakpoint"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/РеализацияТоваров/ObjectModule.bsl", "lineNumber": "<подозрительная строка из ОбработкаПроведения>"}}
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule", "lineNumber": "<подозрительная строка из ОбработкаПроведения>"}}
   ],
   "expected_result": "Проверены замечания валидации по документу, изучен код процедуры ОбработкаПроведения и на подозрительной строке поставлена точка останова для дальнейшей отладки.",
   "confidence": 4
@@ -46,9 +46,9 @@
  {
   "id": "c004",
   "calls": [
-   {"tool": "read_method_source", "args": {"projectName": "УправлениеТорговлей", "modulePath": "CommonModules/Расчеты/Module.bsl", "methodName": "РассчитатьСкидку"}},
+   {"tool": "read_method_source", "args": {"projectName": "УправлениеТорговлей", "fqn": "CommonModule.Расчеты", "methodName": "РассчитатьСкидку"}},
    {"tool": "get_tool_guide", "args": {"toolName": "set_breakpoint"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "УправлениеТорговлей", "modulePath": "CommonModules/Расчеты/Module.bsl", "lineNumber": "<startLine функции РассчитатьСкидку>"}},
+   {"tool": "set_breakpoint", "args": {"projectName": "УправлениеТорговлей", "fqn": "CommonModule.Расчеты", "lineNumber": "<startLine функции РассчитатьСкидку>"}},
    {"tool": "get_applications", "args": {"projectName": "УправлениеТорговлей"}},
    {"tool": "get_tool_guide", "args": {"toolName": "debug_launch"}},
    {"tool": "debug_launch", "args": {"projectName": "УправлениеТорговлей", "applicationId": "<applicationId из get_applications>"}},
@@ -85,7 +85,7 @@
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "get_event_log"}},
    {"tool": "get_event_log", "args": {"projectName": "TestConfiguration", "severity": ["Error"], "from": "2026-08-14"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "<путь общего модуля из события журнала>", "methodName": "<метод, бросающий ошибку>"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "<путь общего модуля из события журнала>", "methodName": "<метод, бросающий ошибку>"}}
   ],
   "expected_result": "Из журнала регистрации выбраны сегодняшние ошибки, и по общему модулю, который их порождает, показан код метода, кидающего ошибку.",
   "confidence": 4
@@ -116,12 +116,12 @@
  {
   "id": "c010",
   "calls": [
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/SalesOrder/ObjectModule.bsl", "methodName": "РассчитатьСкидку"}},
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "moduleType": "ObjectModule", "methodName": "РассчитатьСкидку"}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_method_call_hierarchy"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/SalesOrder/ObjectModule.bsl", "methodName": "РассчитатьСкидку", "direction": "callers"}},
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "moduleType": "ObjectModule", "methodName": "РассчитатьСкидку", "direction": "callers"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ОбщегоНазначенияРасчеты"}},
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "CommonModule.ОбщегоНазначенияРасчеты", "moduleType": "Module", "mode": "replace", "source": "<текст функции РассчитатьСкидку>", "overwrite": true}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ОбщегоНазначенияРасчеты", "moduleType": "Module", "mode": "replace", "source": "<текст функции РассчитатьСкидку>", "overwrite": true}}
   ],
   "expected_result": "Показан текущий код функции РассчитатьСкидку, найдены её вызывающие, создан общий модуль ОбщегоНазначенияРасчеты и в него перенесена функция.",
   "confidence": 4
@@ -130,7 +130,7 @@
   "id": "c011",
   "calls": [
    {"tool": "search_in_code", "args": {"projectName": "TestConfiguration", "query": "Сообщить("}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "<модуль с наибольшим числом вызовов Сообщить() из search_in_code>"}}
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "<модуль с наибольшим числом вызовов Сообщить() из search_in_code>"}}
   ],
   "expected_result": "Найдены все места прямого вызова Сообщить(), показана структура модуля с наибольшим числом таких вызовов; переписывание кода не выполнено, дана только рекомендация.",
   "confidence": 4
@@ -152,7 +152,7 @@
   "id": "c013",
   "calls": [
    {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "commonModules"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "<путь общего модуля из list_modules>"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "<путь общего модуля из list_modules>"}},
    {"tool": "find_references", "args": {"projectName": "TestConfiguration", "objectFqn": "CommonModule.<имя общего модуля>"}}
   ],
   "expected_result": "Получен полный список общих модулей, для каждого просмотрена структура для подсчёта экспортируемых методов (>10), и проверены ссылки, чтобы выявить неиспользуемые модули.",
@@ -178,9 +178,9 @@
    {"tool": "get_tool_guide", "args": {"toolName": "resync_to_disk"}},
    {"tool": "resync_to_disk", "args": {"projectName": "TestConfiguration"}},
    {"tool": "resync_to_disk", "args": {"projectName": "TestConfiguration", "cleanDanglingReferences": true}},
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "D:\\release"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "data/release"}}
   ],
-  "expected_result": "Проверено и устранено расхождение модели и диска (resync_to_disk с очисткой висячих ссылок), после чего конфигурация выгружена в XML в D:\\release.",
+  "expected_result": "Проверено и устранено расхождение модели и диска (resync_to_disk с очисткой висячих ссылок), после чего конфигурация выгружена в XML в data/release.",
   "confidence": 4
  },
  {
@@ -201,9 +201,9 @@
   "calls": [
    {"tool": "get_metadata_objects", "args": {"projectName": "ВнешниеОбработки"}},
    {"tool": "get_tool_guide", "args": {"toolName": "build_external_objects"}},
-   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "D:\\dist", "recordBuildTime": true}}
+   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "data/dist", "recordBuildTime": true}}
   ],
-  "expected_result": "Получен список внешних объектов проекта ВнешниеОбработки, после чего все они собраны в epf/erf в папку D:\\dist с отметкой времени сборки.",
+  "expected_result": "Получен список внешних объектов проекта ВнешниеОбработки, после чего все они собраны в epf/erf в папку data/dist с отметкой времени сборки.",
   "confidence": 4
  },
  {
@@ -237,7 +237,7 @@
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration", "responseFormat": "detailed"}},
    {"tool": "get_check_description", "args": {"checkId": "<код проверки с Fix registered=yes>", "projectName": "TestConfiguration"}},
    {"tool": "get_tool_guide", "args": {"toolName": "apply_quick_fix"}},
-   {"tool": "apply_quick_fix", "args": {"projectName": "TestConfiguration", "checkId": "<код проверки с Fix registered=yes>", "modulePath": "<путь модуля первой такой ошибки>", "line": "<строка первой такой ошибки>"}}
+   {"tool": "apply_quick_fix", "args": {"projectName": "TestConfiguration", "checkId": "<код проверки с Fix registered=yes>", "fqn": "<путь модуля первой такой ошибки>", "line": "<строка первой такой ошибки>"}}
   ],
   "expected_result": "Найдены ошибки с зарегистрированным автоисправлением, объяснена соответствующая проверка, и фикс применён к первой такой ошибке.",
   "confidence": 4
@@ -295,7 +295,7 @@
    {"tool": "get_tool_guide", "args": {"toolName": "adopt_metadata_object"}},
    {"tool": "adopt_metadata_object", "args": {"projectName": "УправлениеТорговлей", "fqn": "Document.РеализацияТоваров", "extensionProjectName": "ДоработкиУТ"}},
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "ДоработкиУТ", "objectName": "Document.РеализацияТоваров", "moduleType": "ObjectModule", "mode": "append", "source": "&After(\"ОбработкаПроведения\")\nПроцедура ext_ОбработкаПроведенияAfter(Отказ, РежимПроведения) Экспорт\n\t// перехватчик проведения\nКонецПроцедуры\n"}}
+   {"tool": "write_module_source", "args": {"projectName": "ДоработкиУТ", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule", "mode": "append", "source": "&After(\"ОбработкаПроведения\")\nПроцедура ext_ОбработкаПроведенияAfter(Отказ, РежимПроведения) Экспорт\n\t// перехватчик проведения\nКонецПроцедуры\n"}}
   ],
   "expected_result": "Документ РеализацияТоваров захвачен в расширение ДоработкиУТ, и в его модуле создан перехватчик проведения через аннотацию &After.",
   "confidence": 4

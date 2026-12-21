@@ -49,8 +49,8 @@ record LocalClone(IProject project, String projectName, String fqn, String newNa
                 MdObject source = MetadataClonePlan.source(config, fqn);
                 Configuration base = CloneProjects.baseOf(tx, extensionProject, baseNamespace, baseName, projectName);
                 checkDestination(config, source, newName, projectName, base, baseName);
-                return MetadataClonePlan.capture(project, model, config, source, newName, transfer, fs, true,
-                    extensionProject, base, baseName);
+                return MetadataClonePlan.capture(new MetadataClonePlan.Origin(project, model, config, source, fs),
+                    newName, transfer, true, extensionProject, base, baseName);
             });
         }
         catch (RuntimeException e)
@@ -93,8 +93,9 @@ record LocalClone(IProject project, String projectName, String fqn, String newNa
         MdObject source = MetadataClonePlan.source(config, fqn);
         Configuration base = CloneProjects.baseOf(tx, extensionProject, baseNamespace, baseName, projectName);
         checkDestination(config, source, newName, projectName, base, baseName);
-        MetadataClonePlan current = MetadataClonePlan.capture(project, model, config, source,
-            newName, transfer, fs, false, extensionProject, base, baseName);
+        MetadataClonePlan current = MetadataClonePlan.capture(
+            new MetadataClonePlan.Origin(project, model, config, source, fs), newName, transfer, false,
+            extensionProject, base, baseName);
         if (!ContentHash.matches(current.fingerprint, expectedHash))
         {
             throw new IllegalArgumentException("Preview scope changed. Run clone_metadata_object without "

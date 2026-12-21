@@ -51,16 +51,16 @@ public class CloneMetadataObjectKindWarningsTest
         when(folder.getParent()).thenReturn(collection);
         when(collection.getFolder(any(org.eclipse.core.runtime.IPath.class))).thenReturn(mock(IFolder.class));
 
-        MetadataClonePlan plan = MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, job,
-            "NightlyCopy", List.of(), fs, false);
+        MetadataClonePlan plan = MetadataClonePlan.capture(new MetadataClonePlan.Origin(mock(IProject.class),
+            mock(IBmModel.class), config, job, fs), "NightlyCopy", List.of(), false);
         assertEquals(MetadataClonePlan.kindWarningsFor(job), plan.kindWarnings);
         String warning = ClonePreview.withKindWarnings("Base warning.", plan);
         assertTrue(warning, warning.startsWith("Base warning. "));
         assertTrue(warning, warning.contains("both jobs will run the same method"));
 
         job.setUse(false);
-        MetadataClonePlan quiet = MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, job,
-            "NightlyCopy", List.of(), fs, false);
+        MetadataClonePlan quiet = MetadataClonePlan.capture(new MetadataClonePlan.Origin(mock(IProject.class),
+            mock(IBmModel.class), config, job, fs), "NightlyCopy", List.of(), false);
         assertEquals("Base warning.", ClonePreview.withKindWarnings("Base warning.", quiet));
     }
 
@@ -86,8 +86,8 @@ public class CloneMetadataObjectKindWarningsTest
         when(folder.getParent()).thenReturn(collection);
         when(collection.getFolder(any(org.eclipse.core.runtime.IPath.class))).thenReturn(mock(IFolder.class));
 
-        MetadataClonePlan plan = MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option,
-            "PremiumCopy", List.of(), fs, false);
+        MetadataClonePlan plan = MetadataClonePlan.capture(new MetadataClonePlan.Origin(mock(IProject.class),
+            mock(IBmModel.class), config, option, fs), "PremiumCopy", List.of(), false);
         assertEquals(1, plan.kindWarnings.size());
         String warning = ClonePreview.withKindWarnings("Base warning.", plan);
         assertTrue(warning, warning.startsWith("Base warning. "));
@@ -123,8 +123,8 @@ public class CloneMetadataObjectKindWarningsTest
         // EDT would name the clone Premium1, a session parameter that only the base configuration has.
         try
         {
-            MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option, null, List.of(), fs,
-                false, true, base, "Main");
+            MetadataClonePlan.capture(new MetadataClonePlan.Origin(mock(IProject.class), mock(IBmModel.class), config,
+                option, fs), null, List.of(), false, true, base, "Main");
             fail("The generated name repeats an inherited session parameter");
         }
         catch (MetadataClonePlan.Refusal expected)
@@ -136,8 +136,8 @@ public class CloneMetadataObjectKindWarningsTest
         config.getSessionParameters().add(inherited);
         try
         {
-            MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option, null, List.of(), fs,
-                false);
+            MetadataClonePlan.capture(new MetadataClonePlan.Origin(mock(IProject.class), mock(IBmModel.class), config,
+                option, fs), null, List.of(), false);
             fail("The generated name repeats a session parameter of the project");
         }
         catch (MetadataClonePlan.Refusal expected)
@@ -145,8 +145,8 @@ public class CloneMetadataObjectKindWarningsTest
             assertTrue(expected.getMessage(), expected.getMessage().contains("the name EDT would pick"));
         }
         // An explicit free newName passes with the base too.
-        assertNotNull(MetadataClonePlan.capture(mock(IProject.class), mock(IBmModel.class), config, option, "Premium9",
-            List.of(), fs, false, true, base, "Main"));
+        assertNotNull(MetadataClonePlan.capture(new MetadataClonePlan.Origin(mock(IProject.class), mock(IBmModel.class),
+            config, option, fs), "Premium9", List.of(), false, true, base, "Main"));
     }
 
     /**

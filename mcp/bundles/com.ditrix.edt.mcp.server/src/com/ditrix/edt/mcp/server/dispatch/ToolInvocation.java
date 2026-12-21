@@ -20,6 +20,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolArgumentValidator;
 import com.ditrix.edt.mcp.server.protocol.ToolCallArguments;
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.UnknownArguments;
 import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
@@ -33,6 +34,10 @@ import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.ditrix.edt.mcp.server.host.Log;
 
 /** Checks availability and arguments before admitting a call and executing it under its lease. */
@@ -131,45 +136,103 @@ public final class ToolInvocation
 
         // Execute the tool (timed + logged + status-bar cleared in one place).
         String result;
-        try
+        // The caller's values span the tool AND the answer's scrub, so operands the tool parses out of one argument
+        // (LocationScrubber.keepAsCaller) are kept by the scrub too.
+        List<String> callerValues = new java.util.ArrayList<>(LocationScrubber.stringsOf(params));
+        callerValues.addAll(callerValues(request));
+        try (var caller = LocationScrubber.asCaller(callerValues))
         {
-            result = executeToolTimed(tool, params, server, call, projectNameArgument(request), execution);
-
-            // PII redaction (#242): the single wire-serialization choke point.
-            // A no-op unless redaction is enabled AND the tool is flagged returnsInfobaseData -
-            // returns the same reference otherwise, so output stays byte-identical.
-            result = PiiRedactor.redactIfEnabled(tool, params, result);
-
-            if (!unknown.isEmpty())
+            try
             {
-                result = UnknownArguments.annotate(result, tool.getResponseType(params), tool.getName(),
-                    tool.getInputSchema(), unknown);
-            }
+                result = executeToolTimed(tool, params, server, call, projectNameArgument(request), execution);
 
-            // Check if user sent a signal during execution
-            UserSignal signal = null;
-            if (server != null)
+                // PII redaction (#242): the single wire-serialization choke point.
+                // A no-op unless redaction is enabled AND the tool is flagged returnsInfobaseData -
+                // returns the same reference otherwise, so output stays byte-identical.
+                result = PiiRedactor.redactIfEnabled(tool, params, result);
+                result = withoutPrivateLocations(result, request);
+
+                if (!unknown.isEmpty())
+                {
+                    result = UnknownArguments.annotate(result, tool.getResponseType(params), tool.getName(),
+                        tool.getInputSchema(), unknown);
+                }
+
+                // Check if user sent a signal during execution
+                UserSignal signal = null;
+                if (server != null)
+                {
+                    signal = call != null ? call.consumeUserSignal() : null;
+                }
+
+                // Check if plain text mode is enabled (Cursor compatibility).
+                boolean plainTextMode = capabilities.plainTextModeOr(isPlainTextMode());
+
+                // Return response based on tool's declared response type
+                return ToolResponses.buildToolCallResponse(tool, result, signal, plainTextMode, requestId, params,
+                    capabilities);
+            }
+            catch (NotAdmittedException e)
             {
-                signal = call != null ? call.consumeUserSignal() : null;
+                // The same refusal a transport gives at its own admission, through the same delivery.
+                return shuttingDownResponse(requestId);
             }
+            catch (RuntimeException e)
+            {
+                // The operation may have begun: answered and logged as every failure after dispatch is,
+                // never as a plain error.
+                Log.quietly("Tool execution failed: " + tool.getName(), e); //$NON-NLS-1$
+                return JsonRpcErrors.executionFailed(requestId, e,
+                    text -> LocationScrubber.scrubCurrent(text, keptValues(request)));
+            }
+        }
+    }
 
-            // Check if plain text mode is enabled (Cursor compatibility).
-            boolean plainTextMode = capabilities.plainTextModeOr(isPlainTextMode());
+    /**
+     * An error answer's {@code error} message forwards exception text verbatim: private locations are removed from
+     * it, as decoded JSON, except those the caller passed in this call. The answer's other members and a successful
+     * answer are the tool's data and are left alone.
+     */
+    static String withoutPrivateLocations(String result, JsonRpcRequest request)
+    {
+        return withoutPrivateLocations(result,
+            message -> LocationScrubber.scrubCurrent(message, keptValues(request)));
+    }
 
-            // Return response based on tool's declared response type
-            return ToolResponses.buildToolCallResponse(tool, result, signal, plainTextMode, requestId, params, capabilities);
-        }
-        catch (NotAdmittedException e)
+    /** {@link #withoutPrivateLocations(String, JsonRpcRequest)} with its scrub given. */
+    static String withoutPrivateLocations(String result, java.util.function.UnaryOperator<String> scrub)
+    {
+        if (!PiiRedactor.isJsonErrorPayload(result))
         {
-            // The same refusal a transport gives at its own admission, through the same delivery.
-            return shuttingDownResponse(requestId);
+            return result;
         }
-        catch (RuntimeException e)
+        JsonObject answer = JsonParser.parseString(result).getAsJsonObject();
+        JsonElement error = answer.get(ToolResult.KEY_ERROR);
+        if (error == null || !error.isJsonPrimitive() || !error.getAsJsonPrimitive().isString())
         {
-            // The operation may have begun: answered and logged as every failure after dispatch is, never as a plain error.
-            Log.quietly("Tool execution failed: " + tool.getName(), e); //$NON-NLS-1$
-            return JsonRpcErrors.executionFailed(requestId, e);
+            return result;
         }
+        String message = error.getAsString();
+        String scrubbed = scrub.apply(message);
+        if (scrubbed.equals(message))
+        {
+            return result;
+        }
+        answer.addProperty(ToolResult.KEY_ERROR, scrubbed);
+        return GsonProvider.toJsonSerializeNulls(answer);
+    }
+
+    /** The request's own values and those the executing call added on this thread. */
+    private static List<String> keptValues(JsonRpcRequest request)
+    {
+        List<String> values = new java.util.ArrayList<>(callerValues(request));
+        values.addAll(LocationScrubber.callerValues());
+        return values;
+    }
+
+    private static List<String> callerValues(JsonRpcRequest request)
+    {
+        return LocationScrubber.stringsOf(request != null ? request.getArguments() : null);
     }
 
     /**

@@ -75,42 +75,49 @@ final class SidecarEmbeddingProvider implements EmbeddingProvider, AutoCloseable
         BreakerOpen(String reason) { super("Sidecar breaker open: " + reason); }
     }
 
-    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
-        int intraThreads, Duration idle, Consumer<String> log, LongSupplier clock) throws IOException {
-        this(command, windows, store, dim, sessions, intraThreads, idle, log, clock, System::nanoTime);
+    /**
+     * The engine's shape: output dimension, bulk sessions, intra-op threads, how long an idle sidecar stays loaded,
+     * and the bulk request timeout (120 s unless given).
+     */
+    record Engine(int dim, int sessions, int intraThreads, Duration idle, Duration bulkRequestTimeout) {
+        Engine(int dim, int sessions, int intraThreads, Duration idle) {
+            this(dim, sessions, intraThreads, idle, Duration.ofSeconds(120));
+        }
     }
 
-    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
-        int intraThreads, Duration idle, Consumer<String> log, LongSupplier clock, LongSupplier nanoClock) throws IOException {
-        this(command, windows, store, dim, sessions, intraThreads, idle, log, clock, nanoClock, null, "cpu", 1);
+    /** Where warnings go, and where launch notes go (the warning log unless given). */
+    record Logs(Consumer<String> log, Consumer<String> launchLog) {
+        Logs(Consumer<String> log) { this(log, log); }
     }
 
-    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
-        int intraThreads, Duration idle, Consumer<String> log, LongSupplier clock, LongSupplier nanoClock,
-        SidecarStore sidecarStore, String device, int gpuBatch) throws IOException {
-        this(command, windows, store, dim, sessions, intraThreads, idle, log, log, clock, nanoClock,
-            sidecarStore, device, gpuBatch);
+    /** The wall clock in ms and the monotonic clock in ns ({@link System#nanoTime} unless given). */
+    record Clocks(LongSupplier clock, LongSupplier nanoClock) {
+        Clocks(LongSupplier clock) { this(clock, System::nanoTime); }
     }
 
-    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
-        int intraThreads, Duration idle, Consumer<String> log, Consumer<String> launchLog, LongSupplier clock,
-        LongSupplier nanoClock, SidecarStore sidecarStore, String device, int gpuBatch) throws IOException {
-        this(command, windows, store, dim, sessions, intraThreads, idle, log, launchLog, clock, nanoClock,
-            sidecarStore, device, gpuBatch, Duration.ofSeconds(120));
+    /** Where inference runs: the managed sidecar runtime (null when self-provided), the device and its GPU batch. */
+    record Placement(SidecarStore sidecarStore, String device, int gpuBatch) {
+        static final Placement CPU = new Placement(null, "cpu", 1);
     }
 
-    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, int dim, int sessions,
-        int intraThreads, Duration idle, Consumer<String> log, Consumer<String> launchLog, LongSupplier clock,
-        LongSupplier nanoClock, SidecarStore sidecarStore, String device, int gpuBatch, Duration bulkRequestTimeout) throws IOException {
-        this.bulkRequestTimeout = bulkRequestTimeout;
-        this.sidecarStore = sidecarStore; this.configuredDevice = device; this.gpuBatch = gpuBatch; this.bulkBatch.set(gpuBatch);
-        this.nanoClock = nanoClock;
+    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, Engine engine, Logs logs,
+        Clocks clocks) throws IOException {
+        this(command, windows, store, engine, logs, clocks, Placement.CPU);
+    }
+
+    SidecarEmbeddingProvider(List<String> command, boolean windows, ModelStore store, Engine engine, Logs logs,
+        Clocks clocks, Placement placement) throws IOException {
+        this.bulkRequestTimeout = engine.bulkRequestTimeout();
+        this.sidecarStore = placement.sidecarStore(); this.configuredDevice = placement.device();
+        this.gpuBatch = placement.gpuBatch(); this.bulkBatch.set(placement.gpuBatch());
+        this.nanoClock = clocks.nanoClock();
         this.command = List.copyOf(command); this.windows = windows; this.store = store;
-        this.sessions = sessions; this.intraThreads = intraThreads; this.idle = idle; this.log = log; this.launchLog = launchLog; this.clock = clock;
+        this.sessions = engine.sessions(); this.intraThreads = engine.intraThreads(); this.idle = engine.idle();
+        this.log = logs.log(); this.launchLog = logs.launchLog(); this.clock = clocks.clock();
         hashes = store.supplied ? store.hashes() : store.expectedHashes();
         var base = ProviderDescriptor.USER2;
         descriptor = new ProviderDescriptor(base.model(), base.queryTemplate(), base.documentTemplate(),
-            "mean+normalize;max_length=512;micro_batch=1", dim, dim, ModelStore.REVISION,
+            "mean+normalize;max_length=512;micro_batch=1", engine.dim(), engine.dim(), ModelStore.REVISION,
             SemanticHash.text(new TreeMap<>(hashes).toString()));
         if (sidecarStore != null && !sidecarStore.present()) { state = sidecarStore.missingReason(); }
         else if (store.present()) { state = IDLE_UNLOADED; }

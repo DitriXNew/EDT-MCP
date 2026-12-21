@@ -54,9 +54,9 @@
   "id": "q307",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "УправлениеТорговлей", "infobaseFile": "C:\\bases\\ut", "setDefault": true}}
+   {"tool": "create_infobase", "args": {"projectName": "УправлениеТорговлей", "infobaseFile": "data/bases/ut", "setDefault": true}}
   ],
-  "expected_result": "Создана файловая база по пути C:\\bases\\ut для проекта УправлениеТорговлей и назначена основной.",
+  "expected_result": "Создана файловая база по пути data/bases/ut для проекта УправлениеТорговлей и назначена основной.",
   "confidence": 5
  },
  {
@@ -233,7 +233,7 @@
  {
   "id": "q329",
   "calls": [
-   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "formPath": "Document.SalesOrder.Form.DocumentForm"}}
+   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Form.DocumentForm"}}
   ],
   "expected_result": "Получен скриншот формы Document.SalesOrder.Form.DocumentForm.",
   "confidence": 5
@@ -241,7 +241,7 @@
  {
   "id": "q330",
   "calls": [
-   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "formPath": "Catalog.Partners.Form.ItemForm"}}
+   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Partners.Form.ItemForm"}}
   ],
   "expected_result": "Получены координаты и размеры элементов формы Catalog.Partners.Form.ItemForm без картинки.",
   "confidence": 5
@@ -249,7 +249,7 @@
  {
   "id": "q331",
   "calls": [
-   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "templatePath": "Document.SalesOrder.Template.СчетНаОплату"}}
+   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.СчетНаОплату"}}
   ],
   "expected_result": "Показан предпросмотр печати макета Document.SalesOrder.Template.СчетНаОплату.",
   "confidence": 5
@@ -387,9 +387,9 @@
  {
   "id": "q348",
   "calls": [
-   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "objectName": "ЗагрузкаПрайса", "outputDir": "D:\\epf"}}
+   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "objectName": "ЗагрузкаПрайса", "outputDir": "data/epf"}}
   ],
-  "expected_result": "Собран epf-файл обработки ЗагрузкаПрайса в D:\\epf.",
+  "expected_result": "Собран epf-файл обработки ЗагрузкаПрайса в data/epf.",
   "confidence": 5
  },
  {

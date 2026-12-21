@@ -30,33 +30,59 @@ final class BslHighlighter {
                 i++;
                 continue;
             }
-            if (c == '/' && i + 1 < n && text.charAt(i + 1) == '/') {
-                i = lineEnd(text, i);
-                tokens.add(new Token(start, i - start, Kind.COMMENT));
-            } else if ((c == '#' || c == '&') && lineStart) {
-                i = lineEnd(text, i);
-                tokens.add(new Token(start, i - start, Kind.PREPROCESSOR));
-            } else if (c == '"') {
-                i = stringEnd(text, i + 1);
-                tokens.add(new Token(start, i - start, Kind.STRING));
-            } else if (c == '\'') {
-                int close = text.indexOf('\'', i + 1);
-                i = close < 0 ? n : close + 1;
-                tokens.add(new Token(start, i - start, Kind.STRING));
-            } else if (Character.isLetter(c) || c == '_') {
-                while (i < n && (Character.isLetterOrDigit(text.charAt(i)) || text.charAt(i) == '_')) { i++; }
-                String word = text.substring(start, i).toLowerCase(Locale.ROOT);
-                tokens.add(new Token(start, i - start, KEYWORDS.contains(word) ? Kind.KEYWORD : Kind.IDENTIFIER));
-            } else if (Character.isDigit(c)) {
-                while (i < n && (Character.isDigit(text.charAt(i)) || text.charAt(i) == '.')) { i++; }
-                tokens.add(new Token(start, i - start, Kind.NUMBER));
-            } else {
-                i++;
-                if (OPERATORS.indexOf(c) >= 0) { tokens.add(new Token(start, 1, Kind.OPERATOR)); }
-            }
+            Kind kind = kindAt(text, i, lineStart);
+            i = tokenEnd(text, i, kind);
+            if (kind != null) { tokens.add(new Token(start, i - start, kind == Kind.IDENTIFIER ? wordKind(text, start, i) : kind)); }
             lineStart = false;
         }
         return tokens;
+    }
+
+    /** The kind of the token that starts at {@code i}; null for a character the preview does not colour. */
+    private static Kind kindAt(String text, int i, boolean lineStart) {
+        char c = text.charAt(i);
+        if (c == '/' && i + 1 < text.length() && text.charAt(i + 1) == '/') { return Kind.COMMENT; }
+        if ((c == '#' || c == '&') && lineStart) { return Kind.PREPROCESSOR; }
+        if (c == '"' || c == '\'') { return Kind.STRING; }
+        if (Character.isLetter(c) || c == '_') { return Kind.IDENTIFIER; }
+        if (Character.isDigit(c)) { return Kind.NUMBER; }
+        return OPERATORS.indexOf(c) >= 0 ? Kind.OPERATOR : null;
+    }
+
+    /** The index after the token of the given kind that starts at {@code start}. */
+    private static int tokenEnd(String text, int start, Kind kind) {
+        if (kind == null) { return start + 1; }
+        return switch (kind) {
+            case COMMENT, PREPROCESSOR -> lineEnd(text, start);
+            case STRING -> text.charAt(start) == '"' ? stringEnd(text, start + 1) : quoteEnd(text, start);
+            case IDENTIFIER -> wordEnd(text, start);
+            case NUMBER -> numberEnd(text, start);
+            default -> start + 1;
+        };
+    }
+
+    private static int wordEnd(String text, int start) {
+        int n = text.length();
+        int i = start;
+        while (i < n && (Character.isLetterOrDigit(text.charAt(i)) || text.charAt(i) == '_')) { i++; }
+        return i;
+    }
+
+    private static int numberEnd(String text, int start) {
+        int n = text.length();
+        int i = start;
+        while (i < n && (Character.isDigit(text.charAt(i)) || text.charAt(i) == '.')) { i++; }
+        return i;
+    }
+
+    private static Kind wordKind(String text, int start, int end) {
+        String word = text.substring(start, end).toLowerCase(Locale.ROOT);
+        return KEYWORDS.contains(word) ? Kind.KEYWORD : Kind.IDENTIFIER;
+    }
+
+    private static int quoteEnd(String text, int start) {
+        int close = text.indexOf('\'', start + 1);
+        return close < 0 ? text.length() : close + 1;
     }
 
     private static int stringEnd(String text, int from) {

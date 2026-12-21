@@ -43,6 +43,7 @@ import com.ditrix.edt.mcp.server.host.PluginContext;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.utils.ConsentSettingsService;
 import com.ditrix.edt.mcp.server.utils.ToolPreferences;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
@@ -262,7 +263,7 @@ public class GeneralTab
 
         createLabel(Messages.GeneralTab_AllowedRoots);
         allowedRootsText = new Text(composite, SWT.BORDER);
-        allowedRootsText.setText(store.getString(ToolPreferences.PREF_ALLOWED_ROOTS));
+        allowedRootsText.setText(namedRoots(store.getString(ToolPreferences.PREF_ALLOWED_ROOTS)));
         allowedRootsText.setMessage(Messages.GeneralTab_AllowedRoots_Hint);
         allowedRootsText.setToolTipText(Messages.GeneralTab_AllowedRoots_Hint);
         allowedRootsText.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 2, 1));
@@ -802,12 +803,40 @@ public class GeneralTab
         refreshServerState();
     }
 
+    /**
+     * Why the Allowed roots field cannot be saved: a malformed entry, a relative folder or a duplicate name.
+     *
+     * @return the problem, or {@code null} when the field is empty or valid
+     */
+    public String allowedRootsProblem()
+    {
+        String text = allowedRootsText.getText();
+        if (text.isBlank())
+        {
+            return null;
+        }
+        List<String> problems = AllowedRoots.parse(text, null).problems();
+        return problems.isEmpty() ? null
+            : NLS.bind(Messages.GeneralTab_AllowedRoots_Invalid, String.join("; ", problems)); //$NON-NLS-1$
+    }
+
+    /** The entries with their names, unnamed ones named as the runtime names them; blank or invalid text as is. */
+    private static String namedRoots(String text)
+    {
+        if (text == null || text.isBlank())
+        {
+            return ""; //$NON-NLS-1$
+        }
+        AllowedRoots.Config config = AllowedRoots.parse(text, null);
+        return config.problems().isEmpty() ? AllowedRoots.serialize(config.roots()) : text;
+    }
+
     private void savePreferences()
     {
         store.setValue(PreferenceConstants.PREF_HTTP_ENABLED, httpEnabledCheck.getSelection());
         store.setValue(PreferenceConstants.PREF_PORT, portSpinner.getSelection());
         store.setValue(PreferenceConstants.PREF_AUTO_START, autoStartCheck.getSelection());
-        store.setValue(ToolPreferences.PREF_ALLOWED_ROOTS, allowedRootsText.getText());
+        store.setValue(ToolPreferences.PREF_ALLOWED_ROOTS, namedRoots(allowedRootsText.getText()));
         store.setValue(ToolPreferences.PREF_CHECKS_FOLDER, checksFolderText.getText());
         store.setValue(PreferenceConstants.PREF_PLAIN_TEXT_MODE, plainTextCheck.getSelection());
         store.setValue(ToolPreferences.PREF_ALLOW_UI_NAVIGATION, allowUiNavigationCheck.getSelection());

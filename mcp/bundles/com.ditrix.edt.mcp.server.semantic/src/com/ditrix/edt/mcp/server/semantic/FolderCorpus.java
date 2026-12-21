@@ -88,7 +88,7 @@ final class FolderCorpus {
                 String refused = baseRefusal(base, rules);
                 if (refused != null) {
                     missing.add(base + ": " + include.line() + " (" + refused + ")");
-                } else if (expand(include, base, rules, stopping, ignored, missing, incomplete,
+                } else if (expand(include, base, rules, stopping, ignored, new Unreadable(missing, incomplete),
                     dir -> roots.putIfAbsent(dir, candidate.getValue())) == 0) {
                     missing.add(base + ": " + include.line() + " (no matching folder)");
                 }
@@ -207,10 +207,14 @@ final class FolderCorpus {
         return ignore == null ? null : "ignored by " + ignore;
     }
 
+    /** Where a scan reports what it could not read: the reasons, and the folders whose results are incomplete. */
+    private record Unreadable(List<String> missing, List<Path> incomplete) {}
     /** Adds the folders under {@code base} that a wildcard +: line selects; ignored and hidden folders are not entered.
      * An unreadable folder on the way is incomplete, so its earlier results are kept. */
     private static int expand(FolderRules.Include include, Path base, FolderRules rules, java.util.function.BooleanSupplier stopping,
-        int[] ignored, List<String> missing, List<Path> incomplete, java.util.function.Consumer<Path> add) {
+        int[] ignored, Unreadable unreadable, java.util.function.Consumer<Path> add) {
+        List<String> missing = unreadable.missing();
+        List<Path> incomplete = unreadable.incomplete();
         int[] found = {0};
         int depth = include.depth();
         try {

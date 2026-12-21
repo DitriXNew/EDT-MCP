@@ -33,7 +33,7 @@ abstract class StdioTestSupport
     {
         return new EndpointRegistry.Endpoint(registry.workspace().toString(), generation, pid,
             ProcessHandle.current().info().startInstant().orElseThrow().toString(), "1.0.0", EndpointRegistry.IPC_VERSION,
-            registry.directory().resolve("socket").toString(), "private-secret");
+            registry.directory().resolve("socket").toString(), "private-secret", null);
     }
 
     protected static void awaitOutput(ByteArrayOutputStream output, String text) throws Exception

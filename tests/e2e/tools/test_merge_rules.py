@@ -40,6 +40,7 @@ What these tests prove that a unit test cannot: the CONTRACT on the wire.
 
 The fixtures are built inside the run (no dependency on any pre-existing file or history), in a
 fresh mkdtemp directory, which is also why these tests are safe under the CI checkout depth.
+Both path parameters are '<root>/<relative path>' under an Allowed root (passed via rooted()).
 """
 
 import os
@@ -55,6 +56,8 @@ from harness import (
     assert_error_quality,
     assert_no_diff,
     e2e_test,
+    allowed_roots,
+    rooted,
 )
 
 
@@ -123,7 +126,7 @@ def _line_starting_with(text, prefix):
 def test_read_reports_the_decisions_of_a_saved_file():
     path = _seed_xml(_workdir())
 
-    r = call("merge_rules", {"mode": "read", "filePath": path})
+    r = call("merge_rules", {"mode": "read", "filePath": rooted(path)})
     assert_ok(r, "read a saved merge-rules file")
     # The contract, not the shape it used to take: the report must NAME what it read. That
     # name moved out of the heading and into a field of its own, rendered as code, because a zip
@@ -133,8 +136,11 @@ def test_read_reports_the_decisions_of_a_saved_file():
     # The WHOLE line, not a substring of it: `path + ".bak"` contains `path`, so a containment
     # check would accept a report naming a different file. The backticks are the rendering the
     # heading was traded for, and this is the only place on the wire that they are pinned.
-    assert source == "- Source: `%s`" % path, \
+    # The answer names the file by its root (native separators after the root), never the folder.
+    shown = rooted(path)
+    assert source == "- Source: `%s`" % shown, \
         "the report must name the source it read, got: " + source
+    assert_not_contains(r.text, path, "the report must not print the absolute file")
     assert_contains(r.text, "Format version: 2.0", "the format version is part of the answer")
     assert_contains(r.text, "Decisions: 4", "the fixture holds four decisions")
     # A rename: three different names on the three sides.
@@ -161,7 +167,7 @@ def test_read_of_a_zip_names_the_entry_it_read():
     with zipfile.ZipFile(zip_path, "w") as z:
         z.writestr("Main_Other_Ancestor.xml", FIXTURE)
 
-    r = call("merge_rules", {"mode": "read", "filePath": zip_path})
+    r = call("merge_rules", {"mode": "read", "filePath": rooted(zip_path)})
     assert_ok(r, "a comparison saves the zipped form; reading it must work")
     assert_contains(r.text, "!Main_Other_Ancestor.xml",
                     "a zip holds one entry per comparison - the report must say WHICH was read")
@@ -180,7 +186,7 @@ def test_read_accepts_an_upper_case_zip_extension():
     with zipfile.ZipFile(zip_path, "w") as z:
         z.writestr("Main_Other_Ancestor.xml", FIXTURE)
 
-    r = call("merge_rules", {"mode": "read", "filePath": zip_path})
+    r = call("merge_rules", {"mode": "read", "filePath": rooted(zip_path)})
     assert_ok(r, "reading is this server's own, so the platform's exact-case rule does not apply")
     assert_contains(r.text, "!Main_Other_Ancestor.xml",
                     "the entry that was read must still be named")
@@ -192,7 +198,7 @@ def test_read_accepts_an_upper_case_zip_extension():
 def test_read_of_a_missing_file_is_actionable():
     path = os.path.join(_workdir(), "not-here.xml")
 
-    r = call("merge_rules", {"mode": "read", "filePath": path})
+    r = call("merge_rules", {"mode": "read", "filePath": rooted(path)})
     err = assert_error(r, "a missing rules file")
     assert_error_quality(err, names=["not-here.xml"], suggests=["write"],
                          ctx="missing merge-rules file")
@@ -206,7 +212,7 @@ def test_a_file_that_is_not_merge_settings_is_refused():
     with open(path, "w", encoding="utf-8") as f:
         f.write('<Configuration Name="X"/>')
 
-    r = call("merge_rules", {"mode": "read", "filePath": path})
+    r = call("merge_rules", {"mode": "read", "filePath": rooted(path)})
     err = assert_error(r, "a configuration file is not a merge-rules file")
     assert_error_quality(err, names=["Configuration"], suggests=["Settings"],
                          ctx="foreign root element")
@@ -222,7 +228,7 @@ def test_write_without_a_live_comparison_says_it_was_not_validated():
 
     r = call("merge_rules", {
         "mode": "write",
-        "filePath": target,
+        "filePath": rooted(target),
         "decisions": [
             {"path": [], "rule": "DoNotMerge"},
             {"path": ["commonModules"], "rule": "GetFromOther"},
@@ -257,11 +263,11 @@ def test_write_without_a_live_comparison_says_it_was_not_validated():
 @e2e_test(tool="merge_rules", kind="action")
 def test_written_file_reads_back_as_the_same_decisions():
     target = os.path.join(_workdir(), "rules.xml")
-    call("merge_rules", {"mode": "write", "filePath": target,
+    call("merge_rules", {"mode": "write", "filePath": rooted(target),
                          "decisions": [{"path": ["catalogs", "Products:Products:Products"],
                                         "rule": "GetFromOther"}]})
 
-    r = call("merge_rules", {"mode": "read", "filePath": target})
+    r = call("merge_rules", {"mode": "read", "filePath": rooted(target)})
     assert_ok(r, "what this tool writes, it must be able to read")
     assert_contains(r.text, "| Products | Products | Products |",
                     "the round trip must preserve the three-name key")
@@ -272,7 +278,7 @@ def test_written_file_reads_back_as_the_same_decisions():
 def test_write_refuses_to_replace_an_existing_file_without_based_on():
     path = _seed_xml(_workdir())
 
-    r = call("merge_rules", {"mode": "write", "filePath": path,
+    r = call("merge_rules", {"mode": "write", "filePath": rooted(path),
                              "decisions": [{"path": [], "rule": "DoNotMerge"}]})
     err = assert_error(r, "silently discarding somebody's decisions is not an option")
     assert_error_quality(err, names=["saved.xml"], suggests=["basedOn"],
@@ -292,8 +298,8 @@ def test_write_refuses_to_replace_a_different_file_even_with_based_on():
     with open(target, "w", encoding="utf-8", newline="\n") as f:
         f.write(OTHER_FIXTURE)
 
-    r = call("merge_rules", {"mode": "write", "filePath": target,
-                             "basedOn": starting_point,
+    r = call("merge_rules", {"mode": "write", "filePath": rooted(target),
+                             "basedOn": rooted(starting_point),
                              "decisions": [{"path": [], "rule": "DoNotMerge"}]})
     err = assert_error(r, "one file's decisions must never be written over another's")
     assert_error_quality(err, names=["target.xml", "saved.xml"], suggests=["basedOn"],
@@ -308,8 +314,8 @@ def test_write_with_based_on_keeps_what_was_already_decided():
 
     r = call("merge_rules", {
         "mode": "write",
-        "filePath": path,
-        "basedOn": path,
+        "filePath": rooted(path),
+        "basedOn": rooted(path),
         "decisions": [{"path": ["catalogs", "Products:Products:Products"], "rule": "DoNotMerge"}],
     })
     assert_ok(r, "rewriting a rules file from its own decisions")
@@ -331,7 +337,7 @@ def test_write_with_based_on_keeps_what_was_already_decided():
 def test_an_illegal_rule_is_an_error_carrying_the_allowed_set():
     target = os.path.join(_workdir(), "rules.xml")
 
-    r = call("merge_rules", {"mode": "write", "filePath": target,
+    r = call("merge_rules", {"mode": "write", "filePath": rooted(target),
                              "decisions": [{"path": [], "rule": "GET_FROM_OTHER"}]})
     err = assert_error(r, "the Java constant spelling is not a rule literal")
     assert_error_quality(
@@ -346,7 +352,7 @@ def test_an_illegal_rule_is_an_error_carrying_the_allowed_set():
 def test_custom_merge_is_refused_unconditionally():
     target = os.path.join(_workdir(), "rules.xml")
 
-    r = call("merge_rules", {"mode": "write", "filePath": target,
+    r = call("merge_rules", {"mode": "write", "filePath": rooted(target),
                              "decisions": [{"path": [], "rule": "CustomMerge"}]})
     err = assert_error(r, "a custom merge carries settings this tool cannot author")
     assert_error_quality(err, names=["CustomMerge"], suggests=["GetFromOther"],
@@ -360,7 +366,7 @@ def test_a_rule_below_the_object_is_refused_because_the_key_is_a_position():
 
     r = call("merge_rules", {
         "mode": "write",
-        "filePath": target,
+        "filePath": rooted(target),
         "decisions": [{"path": ["commonModules", "A:A:A", "3"], "rule": "DoNotMerge"}],
     })
     err = assert_error(r, "below the object the platform keys nodes by position")
@@ -373,7 +379,7 @@ def test_an_object_key_without_the_three_names_is_refused_with_the_form_spelled_
 
     r = call("merge_rules", {
         "mode": "write",
-        "filePath": target,
+        "filePath": rooted(target),
         "decisions": [{"path": ["commonModules", "Alpha"], "rule": "DoNotMerge"}],
     })
     err = assert_error(r, "an object is keyed by its name on all three sides")
@@ -392,7 +398,7 @@ def test_a_key_padded_with_unicode_whitespace_is_refused_rather_than_recorded():
 
     r = call("merge_rules", {
         "mode": "write",
-        "filePath": target,
+        "filePath": rooted(target),
         "decisions": [{"path": ["commonModules\u2003"], "rule": "DoNotMerge"}],
     })
     err = assert_error(r, "a key padded with Unicode whitespace")
@@ -412,7 +418,7 @@ def test_a_zip_target_is_refused_because_edt_would_ignore_it():
     # apply. With no comparison running there is nothing to name it.
     target = os.path.join(_workdir(), "rules.zip")
 
-    r = call("merge_rules", {"mode": "write", "filePath": target,
+    r = call("merge_rules", {"mode": "write", "filePath": rooted(target),
                              "decisions": [{"path": [], "rule": "DoNotMerge"}]})
     err = assert_error(r, "EDT picks the zip entry by the comparison's project triple")
     assert_error_quality(err, names=[".zip"],
@@ -433,7 +439,7 @@ def test_a_blank_comparison_id_is_refused_rather_than_read_as_omitted():
     """
     target = os.path.join(_workdir(), "rules.xml")
 
-    r = call("merge_rules", {"mode": "write", "filePath": target,
+    r = call("merge_rules", {"mode": "write", "filePath": rooted(target),
                              "comparisonId": "",
                              "decisions": [{"path": [], "rule": "DoNotMerge"}]})
     err = assert_error(r, "a blank comparisonId")
@@ -446,7 +452,7 @@ def test_a_blank_comparison_id_is_refused_rather_than_read_as_omitted():
 def test_a_comparison_that_is_not_running_is_refused_rather_than_quietly_unvalidated():
     target = os.path.join(_workdir(), "rules.xml")
 
-    r = call("merge_rules", {"mode": "write", "filePath": target,
+    r = call("merge_rules", {"mode": "write", "filePath": rooted(target),
                              "comparisonId": "no-such-comparison",
                              "decisions": [{"path": [], "rule": "DoNotMerge"}]})
     err = assert_error(r, "the caller asked for validation against a named comparison")
@@ -459,26 +465,39 @@ def test_a_comparison_that_is_not_running_is_refused_rather_than_quietly_unvalid
 def test_unknown_mode_is_refused_naming_both_modes():
     target = os.path.join(_workdir(), "rules.xml")
 
-    r = call("merge_rules", {"mode": "merge", "filePath": target})
+    r = call("merge_rules", {"mode": "merge", "filePath": rooted(target)})
     err = assert_error(r, "there is no merge mode - merging is not what this tool does")
     assert_error_quality(err, names=["merge"], suggests=["read", "write"], ctx="unknown mode")
 
 
 @e2e_test(tool="merge_rules", kind="action")
-def test_a_relative_file_path_is_refused_instead_of_landing_in_edts_own_directory():
-    """A relative path is not a smaller absolute one: the server resolves it against the
-    working directory of the EDT PROCESS, which is wherever EDT was started from. That
-    resolution never fails, so the old behaviour was not an error - it was a file created
-    somewhere nobody named, reported as a success.
-
-    Run on the wire because that is where the promise lives: the schema says "Absolute
-    path", and only a live call can show the server keeping it.
+def test_an_unrooted_file_path_or_based_on_is_refused_before_anything_is_written():
+    """filePath and basedOn are '<root>/<relative path>'. A bare name (no root), an absolute
+    path and a '..' escape out of a root are each refused before any file is touched, naming
+    the root names and never a root's folder.
     """
-    r = call("merge_rules", {"mode": "write", "filePath": "rules.xml",
-                             "decisions": [{"path": [], "rule": "DoNotMerge"}]})
-    err = assert_error(r, "a relative filePath")
-    assert_error_quality(err, names=["rules.xml", "filePath"],
-                         suggests=["ABSOLUTE"], ctx="relative filePath")
+    directory = _workdir()
+    names = [n for n, _ in allowed_roots()]
+    target = os.path.join(directory, "rules.xml")
+    absolute = os.path.join(directory, "escape.xml")
+    escape = names[0] + "/../escape.xml"
+    # The answer is scrubbed, so an absolute value under a root is echoed in root form.
+    cases = (("rules.xml", ["rules.xml", "does not start with a configured root name"]),
+             (absolute, ["must be '<root>/<relative path>'"]),
+             (escape, [escape, "must not contain '..'"]))
+    for parameter in ("filePath", "basedOn"):
+        for value, expected in cases:
+            args = {"mode": "write", "filePath": rooted(target),
+                    "decisions": [{"path": [], "rule": "DoNotMerge"}]}
+            args[parameter] = value
+            r = call("merge_rules", args)
+            err = assert_error(r, "an unrooted %s %r" % (parameter, value))
+            assert_error_quality(err, names=[parameter] + expected + names,
+                                 suggests=["'<root>/<relative path>'"],
+                                 ctx="unrooted %s" % parameter)
+            for _, folder in allowed_roots():
+                assert_not_contains(err, folder, "the refusal must not print a root's folder")
+            assert not os.listdir(directory), "a refused write must create nothing: %s" % os.listdir(directory)
     assert_no_diff("a refused write must not touch the project")
 
 
@@ -486,7 +505,7 @@ def test_a_relative_file_path_is_refused_instead_of_landing_in_edts_own_director
 def test_write_needs_decisions():
     target = os.path.join(_workdir(), "rules.xml")
 
-    r = call("merge_rules", {"mode": "write", "filePath": target})
+    r = call("merge_rules", {"mode": "write", "filePath": rooted(target)})
     err = assert_error(r, "a write with nothing to record")
     assert_error_quality(err, names=["decisions"], suggests=["GetFromOther"],
                          ctx="write without decisions")

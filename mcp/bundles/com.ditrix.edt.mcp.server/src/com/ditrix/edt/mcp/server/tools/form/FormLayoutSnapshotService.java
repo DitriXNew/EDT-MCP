@@ -85,6 +85,29 @@ public class FormLayoutSnapshotService
         "GroupTitle", "TopCommandBar", "SearchControl", "BottomCommandBar", "CreateButton", "FABCommandBar", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         "CollapsibleGroupCollapseButton", "EditInCommandBar", "Last"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
+    /** Refreshes the viewer and renders the form now; a form that could not be re-rendered gets a warning. */
+    private static void refreshAndRender(Object wysiwygViewer, Object representation, List<String> warnings)
+    {
+        EditorScreenshotHelper.refreshViewer(wysiwygViewer);
+        // The refresh above only schedules a rebuild; this one runs now, so the fields read
+        // below are one whole layout produced during this call.
+        if (!EditorScreenshotHelper.renderFormNow(representation))
+        {
+            warnings.add("The form could not be re-rendered during this call, so the layout below may " //$NON-NLS-1$
+                + "predate it. Retry the call."); //$NON-NLS-1$
+        }
+    }
+
+    /** Warns about the EDT members that could not be read, if any. */
+    private void addReflectiveFailuresWarning(List<String> warnings)
+    {
+        if (!reflectiveFailures.isEmpty())
+        {
+            warnings.add("Some layout values are unknown because EDT members could not be read: "
+                + String.join(", ", reflectiveFailures));
+        }
+    }
+
     /**
      * Takes the snapshot. With {@code showElement} it also confirms that element has calculated bounds
      * in the snapshot. No page is switched: the Java layout lays out every page of a Pages group, so a
@@ -124,14 +147,7 @@ public class FormLayoutSnapshotService
 
             if (refresh)
             {
-                EditorScreenshotHelper.refreshViewer(wysiwygViewer);
-                // The refresh above only schedules a rebuild; this one runs now, so the fields read
-                // below are one whole layout produced during this call.
-                if (!EditorScreenshotHelper.renderFormNow(representation))
-                {
-                    warnings.add("The form could not be re-rendered during this call, so the layout below may " //$NON-NLS-1$
-                        + "predate it. Retry the call."); //$NON-NLS-1$
-                }
+                refreshAndRender(wysiwygViewer, representation, warnings);
             }
 
             Object hippoLayForm = ReflectionUtils.getFieldValue(representation, HIPPO_LAY_FORM_FIELD);
@@ -181,11 +197,7 @@ public class FormLayoutSnapshotService
             {
                 result.put("shownElement", shownElementEntry(shownElement)); //$NON-NLS-1$
             }
-            if (!reflectiveFailures.isEmpty())
-            {
-                warnings.add("Some layout values are unknown because EDT members could not be read: "
-                    + String.join(", ", reflectiveFailures));
-            }
+            addReflectiveFailuresWarning(warnings);
             result.put("warnings", warnings); //$NON-NLS-1$
             result.put("elements", elements); //$NON-NLS-1$
             return dumpYaml(result);

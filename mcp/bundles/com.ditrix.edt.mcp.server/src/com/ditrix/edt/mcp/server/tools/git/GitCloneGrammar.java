@@ -6,9 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.git;
 
-import java.nio.file.InvalidPathException;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.PathSpelling;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -73,8 +72,8 @@ final class GitCloneGrammar
      * {@code --single-branch}, {@code -b}/{@code --branch <name>}, {@code --depth <n>},
      * {@code --filter <spec>}, {@code -o}/{@code --origin <name>} - a value attached with {@code =} or as
      * the next token, the short ones also clustered ({@code -qb main}, {@code -bmain}) the way git reads
-     * them - and {@code --}. Then exactly two operands: the URL ({@link GitRemoteArgument#checkCloneUrl}) and an ABSOLUTE
-     * directory without {@code .} or {@code ..} segments, so the path judged is the path git uses.
+     * them - and {@code --}. Then exactly two operands: the URL ({@link GitRemoteArgument#checkCloneUrl}) and a
+     * {@code <root>/<path>} directory, which {@link GitClone} resolves inside its Allowed root.
      *
      * @param args the tokens after {@code clone}
      * @return the parsed operands
@@ -105,8 +104,8 @@ final class GitCloneGrammar
         if (operands.size() != 2)
         {
             throw new GitCommand.CommandRejectedException("'git clone' takes exactly two operands here, the URL and an " //$NON-NLS-1$
-                + "absolute target directory: 'clone <url> <directory>', e.g. 'clone " //$NON-NLS-1$
-                + "https://example.com/team/repo.git C:\\work\\repo'. Got " + operands.size() + "."); //$NON-NLS-1$ //$NON-NLS-2$
+                + "'<root>/<path>' target directory: 'clone <url> <directory>', e.g. 'clone " //$NON-NLS-1$
+                + "https://example.com/team/repo.git workspace-parent/repo'. Got " + operands.size() + "."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         String url = args.get(operands.get(0).intValue());
         GitRemoteArgument.checkCloneUrl(url);
@@ -183,33 +182,15 @@ final class GitCloneGrammar
         return index;
     }
 
-    /** Refuses a target directory that is not absolute or carries {@code .} / {@code ..} segments. */
+    /** Refuses a target directory that is not spelled {@code <root>/<path>}; the root is resolved later. */
     private static void checkCloneDirectory(String directory) throws GitCommand.CommandRejectedException
     {
-        Path path;
-        try
+        String problem = AllowedRoots.spellingProblem("The clone target", directory); //$NON-NLS-1$
+        if (problem != null)
         {
-            path = Paths.get(directory);
-        }
-        catch (InvalidPathException e)
-        {
-            throw new GitCommand.CommandRejectedException("The clone target '" + GitCommand.safeToken(directory) //$NON-NLS-1$
-                + "' is not a valid path on this machine (" + e.getReason() + ")."); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        if (!path.isAbsolute())
-        {
-            throw new GitCommand.CommandRejectedException("The clone target must be an ABSOLUTE directory path (e.g. " //$NON-NLS-1$
-                + "'C:\\work\\repo' or '/home/me/work/repo'), so it is clear where the repository lands; got '" //$NON-NLS-1$
-                + GitCommand.safeToken(directory) + "'."); //$NON-NLS-1$
-        }
-        for (Path segment : path)
-        {
-            String name = segment.toString();
-            if (".".equals(name) || "..".equals(name)) //$NON-NLS-1$ //$NON-NLS-2$
-            {
-                throw new GitCommand.CommandRejectedException("The clone target must not contain '.' or '..' segments: " //$NON-NLS-1$
-                    + "spell the directory out, so the path checked is the path git uses."); //$NON-NLS-1$
-            }
+            // An echoed operand is redacted like every other git token.
+            problem = problem.replace(PathSpelling.display(directory), GitCommand.safeToken(directory));
+            throw new GitCommand.CommandRejectedException(problem + ". " + AllowedRoots.advice()); //$NON-NLS-1$
         }
     }
 

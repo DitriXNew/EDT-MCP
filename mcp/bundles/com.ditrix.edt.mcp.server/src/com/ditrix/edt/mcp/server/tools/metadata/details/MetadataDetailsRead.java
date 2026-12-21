@@ -38,11 +38,26 @@ public final class MetadataDetailsRead
     static final String NAME = "get_metadata_details"; //$NON-NLS-1$
 
     /**
+     * How the details render: full or assignable view, the synonym language, the Role matrix offset and the XDTO
+     * window.
+     *
+     * @param full whether to render the full view
+     * @param assignable whether to render the assignable view
+     * @param language the requested synonym language, or {@code null}
+     * @param roleObjectOffset the 0-based object offset of a Role's rights matrix
+     * @param limit the XDTO page size
+     * @param offset the XDTO page offset
+     */
+    public record ReadOptions(boolean full, boolean assignable, String language, int roleObjectOffset, int limit,
+        int offset)
+    {
+    }
+
+    /**
      * Reads metadata under the caller's BM boundary.
      */
-    public static String getMetadataDetailsInternal(String projectName, List<String> objectFqns,
-                                               boolean full, boolean assignable, String language,
-                                               int roleObjectOffset, MismatchPage page, int limit, int offset)
+    public static String getMetadataDetailsInternal(String projectName, List<String> objectFqns, ReadOptions options,
+        MismatchPage page)
     {
         ProjectContext project = ProjectContext.of(projectName);
         if (!project.exists())
@@ -50,7 +65,7 @@ public final class MetadataDetailsRead
             return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
         }
         ReadSetup setup = ReadToolExecution.readModel(project.project(), NAME,
-            model -> prepareRead(projectName, full, assignable, language, roleObjectOffset, model, limit, offset));
+            model -> prepareRead(projectName, options, model));
         if (setup.error() != null) { return setup.error(); }
         RenderContext ctx = setup.context();
         if (page != null)
@@ -107,8 +122,7 @@ public final class MetadataDetailsRead
 
     private static record ReadSetup(RenderContext context, String error) { }
 
-    private static ReadSetup prepareRead(String projectName, boolean full, boolean assignable,
-        String language, int roleObjectOffset, IBmModel bmModel, int limit, int offset)
+    private static ReadSetup prepareRead(String projectName, ReadOptions options, IBmModel bmModel)
     {
         ProjectContext.ConfigurationResult resolved = ProjectContext.resolveMetadataRoot(projectName);
         if (!resolved.ok())
@@ -118,14 +132,15 @@ public final class MetadataDetailsRead
         IProject project = resolved.project();
 
         // Synonyms use language codes; an external-object scope supplies its own default.
-        String effectiveLanguage = resolved.scope().resolveLanguageCode(language);
+        String effectiveLanguage = resolved.scope().resolveLanguageCode(options.language());
 
         // An object's ORIGIN (core vs extension-adopted vs extension-own) is resolved
         // against the project type, computed once for the whole request.
         boolean isExtensionProject = ExtensionOriginUtils.isExtensionProject(project);
 
         return new ReadSetup(new RenderContext(project, resolved.scope(), bmModel, effectiveLanguage,
-            full, assignable, isExtensionProject, roleObjectOffset, limit, offset), null);
+            options.full(), options.assignable(), isExtensionProject, options.roleObjectOffset(), options.limit(),
+            options.offset()), null);
     }
 
     /** Render one FQN inside BM; lazy materialization completes before opening the read task. */

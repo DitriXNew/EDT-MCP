@@ -44,8 +44,7 @@ final class RenameLeafRows
             String exactProject = exactMatch.project != null ? exactMatch.project : scan.project;
             ctx.result().add(new ChangePoint(
                 leafIndex, MetadataRenameService.BSL_REF, RenameTextOccurrences.changeKind(change),
-                change.getName(), ctx.optional(), change.isEnabled(),
-                Boolean.valueOf(ctx.nativeItemChecked()),
+                change.getName(), ctx.stateOf(change),
                 new CodeLocation(exactFqn, exactProject, exactMatch.lineNumber, exactMatch.columnNumber,
                     exactMatch.codeContext, exactMatch.methodName), scan.signatureIdentity));
         }
@@ -140,8 +139,7 @@ final class RenameLeafRows
             String matchedMethodName = RenameBslSource.resolveContainingMethod(module, content, matchedLineNumber);
             ctx.result().add(new ChangePoint(
                 leafIndex, MetadataRenameService.BSL_REF, RenameTextOccurrences.changeKind(change),
-                change.getName(), ctx.optional(), change.isEnabled(),
-                Boolean.valueOf(ctx.nativeItemChecked()),
+                change.getName(), ctx.stateOf(change),
                 new CodeLocation(scan.fqn, scan.project, matchedLineNumber, matchedColumnNumber,
                     matchedCodeContext, matchedMethodName), scan.signatureIdentity));
         }

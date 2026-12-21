@@ -31,24 +31,24 @@ final class ClientLaunchSessions
      * Applies client restart policy only to runtime-client configurations. Attach configs may
      * carry the same real application ID, but that ID is only their infobase identity here.
      */
-    static String handleExistingNamedClientSession(boolean attach, String applicationId, boolean restartIfRunning,
-        RestartTermination terminated, ILaunchConfiguration config, String typeId, String projectName,
-        Function<String, ExistingClientSession> lookup)
+    static String handleExistingNamedClientSession(NamedClientLaunch.NamedTarget target, boolean restartIfRunning,
+        RestartTermination terminated, Function<String, ExistingClientSession> lookup)
     {
-        if (attach)
+        if (target.attach())
         {
             return null;
         }
+        String applicationId = target.applicationId();
         ExistingClientSession existing = lookup.apply(applicationId);
         if (existing == null)
         {
             return null;
         }
         AlreadyRunningContext ctx = new AlreadyRunningContext(ClientLaunchResult.alreadyRunningMessage(existing.launch));
-        ctx.launchConfiguration = config.getName();
-        ctx.configurationType = typeId;
+        ctx.launchConfiguration = target.config().getName();
+        ctx.configurationType = target.typeId();
         ctx.attach = Boolean.FALSE;
-        ctx.project = projectName;
+        ctx.project = target.project();
         return handleExistingClientSession(existing, applicationId, restartIfRunning, terminated, ctx);
     }
 

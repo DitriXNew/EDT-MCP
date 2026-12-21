@@ -34,7 +34,7 @@ The plugin ships both local stdio and HTTP transports; choose the setup your cli
 - Browse projects, configuration properties, metadata and BSL modules.
 - Read diagnostics, validate queries and revalidate objects.
 - Search code, inspect types, follow references and call hierarchies.
-- Edit BSL, metadata, forms, text templates and XDTO packages.
+- Edit BSL in blocks (lines, methods, several edits in one call), metadata, forms, text templates and XDTO packages.
 - Inspect form layouts and capture screenshots.
 - Launch clients normally, minimized, on another screen or isolated (Windows/Linux; hidden on macOS); update databases and manage infobase sessions.
 - Debug, profile and run YAXUnit tests.
@@ -195,6 +195,11 @@ Windowed EDT asks for human consent before gated destructive operations by defau
 below common client timeouts ([request timeouts](docs/clients.md#request-timeouts)).
 **Explicit stdio `-headless` allows everything:** per-tool disabling, read-only presets and the consent window do not apply.
 Preview/confirm steps and tool preconditions still apply. See the [security and trust model](docs/security.md).
+
+**Locations outside a project go through named Allowed roots.** No tool takes an absolute path: pass
+`<root>/<relative path>`; `get_server_status` lists the root names. Upgrading: existing unnamed entries in
+**Allowed roots** get names from their last folder on first use (shown on the General tab); a headless or CI EDT
+declares `EDT_MCP_ALLOWED_ROOTS=name=folder;name=folder`. See [Allowed roots](docs/security.md).
 
 ## Documentation
 

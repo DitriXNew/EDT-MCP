@@ -5,15 +5,15 @@ Manage an interactive user's 1C technological-log capture or export parsed data.
 ### Capture workflow
 
 1. Select a question using `get_tech_log mode=describe, profile=<id>`.
-2. Preview with a dedicated absolute `location`, inspect generated XML, target, costs and shadowing warnings.
+2. Preview with a dedicated `location` (`<root>/<path>`, required), inspect generated XML, target, costs and shadowing warnings.
 3. Start using the same parameters and location; authorize the file write through the existing consent gate.
 4. Check status. **Config written** and **log files appeared / last event time** are separate observations. The platform re-reads configuration every 60 seconds; until files appear, status says waiting for pickup (≤60 s). Persistent absence needs investigation; it does not prove activation or health.
 5. Reproduce one short scenario and stop immediately, including after a failed reproduction. `scenario` has no automatic stop timer; history is retention, not capture duration.
 6. Follow the returned `get_tech_log` summary call, inspect details/chain, fix and re-measure.
 
 ```json
-{"mode":"preview","profile":"db","location":"D:/TJ/investigation","thresholdMs":5000,"plans":false}
-{"mode":"start","profile":"db","location":"D:/TJ/investigation","thresholdMs":5000,"plans":false}
+{"mode":"preview","profile":"db","location":"workspace-parent/tj","thresholdMs":5000,"plans":false}
+{"mode":"start","profile":"db","location":"workspace-parent/tj","thresholdMs":5000,"plans":false}
 {"mode":"status"}
 {"mode":"stop"}
 {"mode":"export","path":"D:/TJ/investigation","outputPath":"D:/TJ/events-new.csv","exportKind":"events"}
@@ -34,7 +34,7 @@ Thresholds are diagnostic defaults, not platform fault standards. `thresholdMs` 
 
 `plans=true` adds the **sibling** `plansql` generating element. The official PostgreSQL methodology restricts this to test/development; older articles show plans with long-query capture. Both positions remain in the reference: never label this cheap permanent monitoring. `dbmsLocks=true` adds sibling `dbmslocks`: extra DBMS polling no more often than every two seconds on DB access, not a complete deadlock graph. MEM/LEAKS extra events also enable their required generators. Filters alone cannot generate these diagnostics.
 
-Generated log attributes: JSON, plain placement, dedicated location, size rotation. Default `historyHours=1` (range 1..24), `rotationMb=100` (range 1..1024). Rotation size limits each file, not the directory's total size. The default location is a fresh `<temp>/edt-mcp-tech-log/<uuid>`; pass the previewed location to start to retain it. Existing capture directories must be empty.
+Generated log attributes: JSON, plain placement, dedicated location, size rotation. Default `historyHours=1` (range 1..24), `rotationMb=100` (range 1..1024). Rotation size limits each file, not the directory's total size. Pass the previewed location to start. Existing capture directories must be empty.
 
 ### Configuration ownership and recovery
 
@@ -48,4 +48,4 @@ If someone edits config during capture, stop refuses to overwrite those edits. R
 
 ### CSV export
 
-`path` is an absolute log file/directory. `outputPath` must be an absolute **new** file; CREATE_NEW prevents overwrite races. CSV has UTF-8 BOM, quoted cells and doubled quotes; `exportKind=events` preserves all properties as JSON, while `groups` exports aggregate counts, durations in ms and memory peaks in bytes. Incomplete/budget-limited or corrupt input refuses export; export a large log in `from`/`to` windows (same bounds as get_tech_log) or finish capture first. Export uses the largest scan budget, 512 MB / 30 s. If a write fails, its partial new output is removed.
+`path` is a log file/directory and `outputPath` a **new** file, both as `<root>/<path>`; CREATE_NEW prevents overwrite races. CSV has UTF-8 BOM, quoted cells and doubled quotes; `exportKind=events` preserves all properties as JSON, while `groups` exports aggregate counts, durations in ms and memory peaks in bytes. Incomplete/budget-limited or corrupt input refuses export; export a large log in `from`/`to` windows (same bounds as get_tech_log) or finish capture first. Export uses the largest scan budget, 512 MB / 30 s. If a write fails, its partial new output is removed.

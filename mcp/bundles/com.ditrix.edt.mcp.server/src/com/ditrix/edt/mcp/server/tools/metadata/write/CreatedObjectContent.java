@@ -30,14 +30,24 @@ import com.ditrix.edt.mcp.server.utils.XdtoWriter;
 /** Initializes external content and tracks its export addresses in the creation transaction. */
 final class CreatedObjectContent
 {
+    private final IModelObjectFactory formFactory;
+    private final ITopObjectFqnGenerator fqnGenerator;
+    private final boolean russianAutoNames;
     private String formContentFqn;
     private String rightsFqn;
     private String xdtoContentFqn;
     private String templateContentFqn;
 
+    /** The form factory, the top-object FQN generator and the script variant the content is built with. */
+    CreatedObjectContent(IModelObjectFactory formFactory, ITopObjectFqnGenerator fqnGenerator, boolean russianAutoNames)
+    {
+        this.formFactory = formFactory;
+        this.fqnGenerator = fqnGenerator;
+        this.russianAutoNames = russianAutoNames;
+    }
+
     void initialize(IBmTransaction tx, MdObject newObject, TopLevelRequest req, BmContext bm,
-        TemplateContentSupport.Context templates, IModelObjectFactory formFactory,
-        ITopObjectFqnGenerator fqnGenerator, boolean russianAutoNames)
+        TemplateContentSupport.Context templates)
     {
         // A CommonForm is a BasicForm: without its content Form (the file Form.form) the
         // form is a descriptor only - the content object is never a BM top object, so every

@@ -23,7 +23,7 @@
    {"tool": "get_tool_guide", "args": {"toolName": "modify_metadata"}},
    {"tool": "modify_metadata", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.ПечатнаяФорма", "template": {"cells": [{"row": 0, "col": 0, "text": "Печатная форма", "bold": true}]}}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_template_screenshot"}},
-   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "templatePath": "Document.SalesOrder.Template.ПечатнаяФорма"}}
+   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.ПечатнаяФорма"}}
   ],
   "expected_result": "Будет создан макет печатной формы документа, заполнено его содержимое и получен скриншот отрисовки.",
   "confidence": 3
@@ -48,7 +48,7 @@
   "calls": [
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "Справочник.Номенклатура.Command.ПечатьЭтикетки"}},
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "Справочник.Номенклатура", "moduleType": "CommandModule", "commandName": "ПечатьЭтикетки", "mode": "replace", "source": "Процедура ОбработкаКоманды(ПараметрКоманды, ПараметрВыполненияКоманды) Экспорт\n\t// печать этикетки\nКонецПроцедуры"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Справочник.Номенклатура.Command.ПечатьЭтикетки", "moduleType": "CommandModule", "mode": "replace", "source": "Процедура ОбработкаКоманды(ПараметрКоманды, ПараметрВыполненияКоманды) Экспорт\n\t// печать этикетки\nКонецПроцедуры"}},
    {"tool": "revalidate_objects", "args": {"projectName": "TestConfiguration", "objects": ["Справочник.Номенклатура.Command.ПечатьЭтикетки"]}},
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration", "objects": ["Справочник.Номенклатура.Command.ПечатьЭтикетки"]}}
   ],
@@ -71,7 +71,7 @@
    {"tool": "create_git_branch", "args": {"projectName": "TestConfiguration", "branch": "dev/ivanov", "startPoint": "master"}},
    {"tool": "switch_git_branch", "args": {"projectName": "TestConfiguration", "branch": "dev/ivanov"}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "D:\\bases\\ivanov", "mode": "create"}},
+   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "data/bases/ivanov", "mode": "create"}},
    {"tool": "get_tool_guide", "args": {"toolName": "set_branch_infobase"}},
    {"tool": "set_branch_infobase", "args": {"projectName": "TestConfiguration", "applicationId": "<id from create_infobase>", "branch": "dev/ivanov", "action": "attach"}},
    {"tool": "update_database", "args": {"projectName": "TestConfiguration", "confirm": true}}
@@ -139,7 +139,7 @@
    {"tool": "search_in_code", "args": {"projectName": "TestConfiguration", "query": "печать"}},
    {"tool": "get_metadata_details", "args": {"projectName": "TestConfiguration", "objectFqns": ["Document.SalesOrder"], "full": true}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_template_screenshot"}},
-   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "templatePath": "<template found via get_metadata_details>"}}
+   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "<template found via get_metadata_details>"}}
   ],
   "expected_result": "Будут найдены упоминания печати в коде, показаны макеты документа, и один из макетов отрисован.",
   "confidence": 3
@@ -166,8 +166,8 @@
   "id": "c090",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "list_modules"}},
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "documents", "objectName": "РеализацияТоваров"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/РеализацияТоваров/ObjectModule.bsl"}}
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "documents", "fqn": "Document.РеализацияТоваров"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "Document.РеализацияТоваров", "moduleType": "ObjectModule"}}
   ],
   "expected_result": "Будут показаны все модули документа, открыт модуль объекта, и показана его структура процедур и функций.",
   "confidence": 4
@@ -177,7 +177,7 @@
   "calls": [
    {"tool": "search_in_code", "args": {"projectName": "TestConfiguration", "query": "Склад"}},
    {"tool": "go_to_definition", "args": {"projectName": "TestConfiguration", "symbol": "<method found via search_in_code>"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "<module found via go_to_definition>", "methodName": "<method found>", "direction": "callers"}}
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "<module found via go_to_definition>", "methodName": "<method found>", "direction": "callers"}}
   ],
   "expected_result": "Будут найдены упоминания строки Склад в коде, показано определение найденного метода, и его вызывающие.",
   "confidence": 3
@@ -259,11 +259,11 @@
   "calls": [
    {"tool": "get_problem_summary", "args": {"projectName": "TestConfiguration"}},
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "<самый проблемный модуль из get_project_errors>"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "<самый проблемный модуль из get_project_errors>"}},
    {"tool": "get_applications", "args": {"projectName": "TestConfiguration"}},
    {"tool": "get_tool_guide", "args": {"toolName": "run_yaxunit_tests"}},
    {"tool": "run_yaxunit_tests", "args": {"projectName": "TestConfiguration", "applicationId": "<id from get_applications>", "tags": ["smoke"]}},
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "D:\\daily"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "data/daily"}}
   ],
   "expected_result": "Будет показана сводка ошибок и структура самого проблемного модуля, прогнаны smoke-тесты, и при их успехе конфигурация выгружена в XML.",
   "confidence": 3
@@ -274,8 +274,8 @@
    {"tool": "get_tool_guide", "args": {"toolName": "get_event_log"}},
    {"tool": "get_event_log", "args": {"projectName": "УправлениеТорговлей", "severity": ["Error"]}},
    {"tool": "search_in_code", "args": {"projectName": "УправлениеТорговлей", "query": "<метод из текста ошибки журнала>"}},
-   {"tool": "read_method_source", "args": {"projectName": "УправлениеТорговлей", "modulePath": "<модуль, найденный в коде>", "methodName": "<метод из текста ошибки>"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "УправлениеТорговлей", "modulePath": "<тот же модуль>", "lineNumber": "<строка метода>"}}
+   {"tool": "read_method_source", "args": {"projectName": "УправлениеТорговлей", "fqn": "<модуль, найденный в коде>", "methodName": "<метод из текста ошибки>"}},
+   {"tool": "set_breakpoint", "args": {"projectName": "УправлениеТорговлей", "fqn": "<тот же модуль>", "lineNumber": "<строка метода>"}}
   ],
   "expected_result": "Будут найдены записи журнала об ошибке проведения, найден и открыт исходник упомянутого метода, и в нём поставлен брейкпоинт.",
   "confidence": 3

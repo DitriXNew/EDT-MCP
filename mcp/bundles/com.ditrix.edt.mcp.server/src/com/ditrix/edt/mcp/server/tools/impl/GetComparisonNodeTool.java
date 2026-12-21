@@ -536,7 +536,8 @@ public class GetComparisonNodeTool implements IMcpTool
             // Read in the SAME boundary as the node and its status, so the three cannot describe
             // different moments of the same comparison.
             ComparisonNodeRenderer.Request request = new ComparisonNodeRenderer.Request(comparisonId,
-                address, side, access.topNodeStatus(located.statusNodeId), depth, limit, null,
+                address, side, access.topNodeStatus(located.statusNodeId),
+                new ComparisonNodeRenderer.Bounds(depth, limit), null,
                 ComparisonNodeRenderer.ContentCoverage.ofRun(access.wholeConfigurationRun()));
             return ComparisonNodeRenderer.render(request, node, access);
         });

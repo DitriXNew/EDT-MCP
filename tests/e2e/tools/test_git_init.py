@@ -29,6 +29,7 @@ from harness import (
     assert_error,
     assert_error_quality,
     assert_no_diff,
+    assert_not_contains,
     e2e_test,
     PROJECT,
 )
@@ -71,6 +72,9 @@ def test_init_refuses_a_project_that_already_belongs_to_a_repository():
                          ctx="the refusal must name the project and say it already has a repository")
     if "nested" not in err:
         raise AssertionError("the refusal must say why: a nested repository, got %r" % err)
+    folder = os.path.abspath(default_project_dir(PROJECT))
+    for spelling in (folder, folder.replace("\\", "/"), os.path.dirname(folder)):
+        assert_not_contains(err, spelling, "the refusal names no folder of the machine")
 
     assert_no_diff("a refused init must not touch the project on disk")
 

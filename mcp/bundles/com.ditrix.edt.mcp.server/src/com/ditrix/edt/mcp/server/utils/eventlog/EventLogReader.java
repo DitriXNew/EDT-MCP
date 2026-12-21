@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils.eventlog;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import static com.ditrix.edt.mcp.server.utils.eventlog.EventLogPartitions.listAllPartitions;
 import static com.ditrix.edt.mcp.server.utils.eventlog.EventLogPartitions.newestPartition;
 import static com.ditrix.edt.mcp.server.utils.eventlog.EventLogPartitions.selectPartitions;
@@ -81,6 +82,17 @@ public final class EventLogReader
         }
     }
 
+    /**
+     * The scan totals of a read.
+     *
+     * @param matchedTotal records that matched the filter (across the scan)
+     * @param scanned records tokenised (including filtered-out/skipped ones)
+     * @param truncated whether the scan cap was hit
+     */
+    public record ScanTotals(long matchedTotal, long scanned, boolean truncated)
+    {
+    }
+
     /** The result of a read: the page plus the totals needed for a paginated response. */
     public static final class Page
     {
@@ -118,14 +130,14 @@ public final class EventLogReader
         /** Human-readable notes on a log that looks stale, cut short or partly undecodable; may be empty. */
         public final List<String> warnings;
 
-        public Page(List<EventRecord> records, long matchedTotal, long scanned, boolean truncated,
+        public Page(List<EventRecord> records, ScanTotals totals,
             String newestEventIso, String logModifiedIso, long skippedRecords, boolean incompleteTail,
             List<String> warnings)
         {
             this.records = records;
-            this.matchedTotal = matchedTotal;
-            this.scanned = scanned;
-            this.truncated = truncated;
+            this.matchedTotal = totals.matchedTotal();
+            this.scanned = totals.scanned();
+            this.truncated = totals.truncated();
             this.newestEventIso = newestEventIso;
             this.logModifiedIso = logModifiedIso;
             this.skippedRecords = skippedRecords;
@@ -196,7 +208,7 @@ public final class EventLogReader
         String newestIso = state.newestDateRaw > 0 ? LgpParser.toIso(state.newestDateRaw) : null;
         String modifiedIso = newestPartition == null ? null : modifiedIso(newestPartition);
         List<String> warnings = state.buildWarnings(q, newestIso, modifiedIso, newestPartition, !partitions.isEmpty());
-        return new Page(pageRecords, state.matched, state.scanned, state.truncated, newestIso, modifiedIso,
+        return new Page(pageRecords, new ScanTotals(state.matched, state.scanned, state.truncated), newestIso, modifiedIso,
             state.skipped, !state.incompleteParts.isEmpty(), warnings);
     }
 
@@ -230,7 +242,7 @@ public final class EventLogReader
     {
         if (logDir == null || !Files.isDirectory(logDir))
         {
-            throw new EventLogException("Event log directory not found: " + logDir
+            throw new EventLogException("Event log directory not found: " + shown(logDir)
                 + " (expected an infobase 1Cv8Log directory)");
         }
         Path lgf = logDir.resolve(LGF_NAME);
@@ -240,7 +252,7 @@ public final class EventLogReader
             {
                 throw new EventLogException("Event log is in the modern SQLite format (.lgd),"
                     + " which is not supported yet. Only the legacy text format (ver 2.0,"
-                    + " 1Cv8.lgf + *.lgp) can be read. Directory: " + logDir);
+                    + " 1Cv8.lgf + *.lgp) can be read. Directory: " + shown(logDir));
             }
             throw new EventLogException("Event log references file not found: " + lgf
                 + " (expected a legacy text-format 1Cv8.lgf in the log directory)");
@@ -423,4 +435,10 @@ public final class EventLogReader
         return selectPartitions(listAllPartitions(logDir), fromRaw, toRaw, descending);
     }
 
+    /** A log directory as answers show it: by its Allowed root, or a placeholder. */
+    public static String shown(Path logDir)
+    {
+        return logDir == null ? "<none>" //$NON-NLS-1$
+            : AllowedRoots.displayOr(logDir, "<the infobase's 1Cv8Log folder>"); //$NON-NLS-1$
+    }
 }

@@ -242,7 +242,7 @@ public class GetEventLogToolTest
             + "{20261126111513,N,{0,0},1,1,1,100,1,I,\"a\",0,{0},\"\",1,1,1,5,0,{0}}\n", //$NON-NLS-1$
             StandardCharsets.UTF_8);
         Map<String, String> params = new HashMap<>();
-        params.put("logDir", dir.toString()); //$NON-NLS-1$
+        params.put("logDir", AllowedRootsFixture.rooted(dir)); //$NON-NLS-1$
         params.put("from", "2026-11-26T15:55:00"); //$NON-NLS-1$ //$NON-NLS-2$
 
         String result = new GetEventLogTool().execute(params);

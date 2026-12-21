@@ -15,6 +15,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.SemanticJobs;
@@ -133,11 +134,6 @@ public class GetJobStatusTool implements IMcpTool
         {
             snapshot = validations.await(jobId, java.util.concurrent.TimeUnit.SECONDS.toMillis(waitSeconds));
         }
-        return renderSearchStatus(jobId, waitSeconds, snapshot);
-    }
-
-    private String renderSearchStatus(String jobId, Integer waitSeconds, JobSnapshot snapshot)
-    {
         for (BackgroundJobs dedicated : dedicatedJobs.get())
         {
             if (snapshot == null)
@@ -155,7 +151,10 @@ public class GetJobStatusTool implements IMcpTool
         {
             return unknownJobError(jobId);
         }
-        return BackgroundJobRenderer.render(snapshot);
+        // Located in whichever registry holds it: the answer keeps what the starting call passed.
+        java.util.List<String> keep = new java.util.ArrayList<>(LocationScrubber.callerValues());
+        keep.addAll(snapshot.getCallerValues());
+        return LocationScrubber.scrubCurrent(BackgroundJobRenderer.render(snapshot), keep);
     }
 
     static String unknownJobError(String jobId)

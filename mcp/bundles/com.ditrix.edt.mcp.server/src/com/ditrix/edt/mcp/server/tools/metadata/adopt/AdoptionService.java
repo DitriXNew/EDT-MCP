@@ -35,9 +35,10 @@ public final class AdoptionService
     private AdoptionService() { }
 
     public static String adopt(IProject project, MetadataScope scope, Supplier<MetadataScope> preparationScope,
-        AdoptionSource source, IExtensionProject target, IModelObjectAdopter adopter, String extName,
+        AdoptionSource source, IExtensionProject target, IModelObjectAdopter adopter,
         boolean includeReferencedPictures) throws Exception
     {
+        String extName = target.getProject().getName();
         // The mapping note says what the COPY is - whether it carries the extendedConfigurationObject link to its base
         // object - and the root's flag and the platform version only name the likely reason (#706). The flag is read
         // before the adoption, as EDT's copier reads it during the adoption.

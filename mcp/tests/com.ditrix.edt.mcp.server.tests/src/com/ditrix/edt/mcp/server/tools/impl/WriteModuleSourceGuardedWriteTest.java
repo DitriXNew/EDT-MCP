@@ -187,7 +187,8 @@ public class WriteModuleSourceGuardedWriteTest
         FileFake newUnguarded = new FileFake(new ArrayList<>());
         newUnguarded.parent = dir.folder;
         WriteModuleSourceTool.writeBytes(newUnguarded.build(), BYTES, false, false, null);
-        assertEquals(1, newUnguarded.createForce.get());
+        // #1430: a creation is never forced, so a file already on disk is not overwritten.
+        assertEquals(0, newUnguarded.createForce.get());
     }
 
     // === the refusal of a stale module ===
@@ -395,7 +396,6 @@ public class WriteModuleSourceGuardedWriteTest
     private static final String WRITE_NO_FORCE = MODULE + ".setContents:" + IResource.KEEP_HISTORY; //$NON-NLS-1$
     private static final String WRITE_FORCED = MODULE + ".setContents:" + (IResource.FORCE | IResource.KEEP_HISTORY); //$NON-NLS-1$
     private static final String CREATE_NO_FORCE = MODULE + ".create:force=false"; //$NON-NLS-1$
-    private static final String CREATE_FORCED = MODULE + ".create:force=true"; //$NON-NLS-1$
     private static final String CRLF = "\r\n"; //$NON-NLS-1$
 
     private static final List<String> NEW_LINES =
@@ -443,7 +443,8 @@ public class WriteModuleSourceGuardedWriteTest
         Callable<WritePlan> planner, Facts facts) throws Exception
     {
         return WriteModuleSourceTool.writeExisting(module.file(), guarded, planner,
-            () -> workspace.journal.add(BASELINE), OPEN, facts.entered, facts.committed, facts.hash);
+            () -> workspace.journal.add(BASELINE), OPEN,
+            new WriteModuleSourceTool.WriteProgress(facts.entered, facts.committed, facts.hash));
     }
 
     @Test
@@ -626,8 +627,8 @@ public class WriteModuleSourceGuardedWriteTest
     private static Landed writeNew(DiskFile module, boolean guarded, List<IFolder> created, Facts facts)
         throws Exception
     {
-        return WriteModuleSourceTool.writeNew(module.file(), newModulePlan(), guarded, created, OPEN, facts.entered,
-            facts.committed, facts.hash);
+        return WriteModuleSourceTool.writeNew(module.file(), newModulePlan(), guarded, created, OPEN,
+            new WriteModuleSourceTool.WriteProgress(facts.entered, facts.committed, facts.hash));
     }
 
     private static String made(DiskFolder folder)
@@ -783,10 +784,10 @@ public class WriteModuleSourceGuardedWriteTest
     }
 
     @Test
-    public void anUnguardedCreationIsAsEver() throws Exception
+    public void anUnguardedCreationChecksTheDiskAndNeverForces() throws Exception
     {
-        // Level none: no sync check, the file is created with force, nothing is collected, and a failure leaves
-        // the folders it made.
+        // Level none: nothing is collected, and a failure leaves the folders it made. Since #1430 a creation is
+        // never forced and checks the disk first, whatever the marker setting.
         DiskWorkspace workspace = new DiskWorkspace();
         DiskFolder folder = new DiskFolder(workspace, "src/A", false); //$NON-NLS-1$
         DiskFile module = new DiskFile(workspace, MODULE, null).in(folder);
@@ -796,26 +797,57 @@ public class WriteModuleSourceGuardedWriteTest
         assertNull(landed.plan.error);
         assertNull(landed.rollback);
         assertTrue(created.isEmpty());
-        assertEquals(Arrays.asList(RUN, made(folder), CREATE_FORCED, RAN), workspace.journal);
+        assertEquals(Arrays.asList(RUN, SYNC, made(folder), CREATE_NO_FORCE, RAN), workspace.journal);
         assertArrayEquals(WriteModuleSourceTool.moduleBytes(NEW_LINES, true, "\n"), module.disk); //$NON-NLS-1$
         assertTrue(facts.committed.get());
 
         DiskWorkspace failing = new DiskWorkspace();
         DiskFolder kept = new DiskFolder(failing, "src/B", false); //$NON-NLS-1$
         DiskFile broken = new DiskFile(failing, MODULE, null).in(kept);
-        // Even a refusal a guarded creation answers as a stale module is, unguarded, the failure it always was.
+        // A file that appeared meanwhile is a stale module, not an overwrite; unguarded, the folder stays.
         broken.failure = ResourceFakes.refusal(IResourceStatus.RESOURCE_EXISTS);
-        try
-        {
-            writeNew(broken, false, created, new Facts());
-            fail("the failure of an unguarded creation is not swallowed"); //$NON-NLS-1$
-        }
-        catch (CoreException expected)
-        {
-            assertEquals(IResourceStatus.RESOURCE_EXISTS, expected.getStatus().getCode());
-        }
-        assertEquals(Arrays.asList(RUN, made(kept), CREATE_FORCED, RAN), failing.journal);
+        Landed refused = writeNew(broken, false, created, new Facts());
+        assertEquals(WriteModuleSourceTool.staleModuleError(), refused.plan.error);
+        assertEquals(Arrays.asList(RUN, SYNC, made(kept), CREATE_NO_FORCE, RAN), failing.journal);
         assertTrue(kept.exists);
+    }
+
+    @Test
+    public void anUnguardedCreationOverAFileThatIsOnlyOnTheDiskIsRefused() throws Exception
+    {
+        // #1430: an external save after the plan, unknown to the workspace, is kept at rejectOnNewMarkers=none too.
+        DiskWorkspace workspace = new DiskWorkspace();
+        DiskFolder folder = new DiskFolder(workspace, "src/A", false); //$NON-NLS-1$
+        DiskFile module = new DiskFile(workspace, MODULE, null).in(folder);
+        byte[] theirs = bom("Procedure Theirs()\r\nEndProcedure\r\n"); //$NON-NLS-1$
+        module.savedOutside(theirs);
+        Facts facts = new Facts();
+        Landed landed = writeNew(module, false, new ArrayList<>(), facts);
+        assertEquals(WriteModuleSourceTool.staleModuleError(), landed.plan.error);
+        assertEquals(Arrays.asList(RUN, SYNC, REFRESH, RAN), workspace.journal);
+        assertArrayEquals(theirs, module.disk);
+        assertTrue("the next call sees the module", module.known); //$NON-NLS-1$
+        assertFalse(facts.entered.get());
+    }
+
+    @Test
+    public void aCreationOverAModuleTheWorkspaceGotMeanwhileIsRefused() throws Exception
+    {
+        // #1430: the plan saw no module, another save created it before the rule was taken.
+        DiskWorkspace workspace = new DiskWorkspace();
+        DiskFolder folder = new DiskFolder(workspace, "src/A", true); //$NON-NLS-1$
+        byte[] theirs = bom("Procedure Theirs()\r\nEndProcedure\r\n"); //$NON-NLS-1$
+        DiskFile module = new DiskFile(workspace, MODULE, theirs).in(folder);
+        for (boolean guarded : new boolean[] { false, true })
+        {
+            workspace.journal.clear();
+            Facts facts = new Facts();
+            Landed landed = writeNew(module, guarded, new ArrayList<>(), facts);
+            assertEquals(WriteModuleSourceTool.staleModuleError(), landed.plan.error);
+            assertEquals(Arrays.asList(RUN, REFRESH, RAN), workspace.journal);
+            assertArrayEquals(theirs, module.disk);
+            assertFalse(facts.entered.get());
+        }
     }
 
     @Test

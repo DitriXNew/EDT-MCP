@@ -28,7 +28,7 @@
   "id": "q104",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "set_breakpoint"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.Расчеты", "lineNumber": 42}}
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "lineNumber": 42}}
   ],
   "expected_result": "Инструмент поставит точку останова на 42-й строке модуля CommonModule.Расчеты проекта TestConfiguration.",
   "confidence": 4
@@ -37,7 +37,7 @@
   "id": "q105",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "set_breakpoint"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "Document.SalesOrder", "lineNumber": 15}}
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "lineNumber": 15}}
   ],
   "expected_result": "Инструмент поставит точку останова на 15-й строке модуля объекта Document.SalesOrder проекта TestConfiguration.",
   "confidence": 4
@@ -46,7 +46,7 @@
   "id": "q106",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "remove_breakpoint"}},
-   {"tool": "remove_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.Расчеты", "lineNumber": 42}}
+   {"tool": "remove_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "lineNumber": 42}}
   ],
   "expected_result": "Инструмент снимет точку останова с 42-й строки модуля CommonModule.Расчеты в проекте TestConfiguration.",
   "confidence": 4
@@ -270,18 +270,18 @@
   "id": "q133",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "D:\\bases\\test", "mode": "create"}}
+   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "data/bases/test", "mode": "create"}}
   ],
-  "expected_result": "Инструмент создаст новую файловую информационную базу в D:\\bases\\test и привяжет её к проекту TestConfiguration.",
+  "expected_result": "Инструмент создаст новую файловую информационную базу в data/bases/test и привяжет её к проекту TestConfiguration.",
   "confidence": 5
  },
  {
   "id": "q134",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "УправлениеТорговлей", "infobaseFile": "D:\\bases\\prod", "mode": "register", "setDefault": true}}
+   {"tool": "create_infobase", "args": {"projectName": "УправлениеТорговлей", "infobaseFile": "data/bases/prod", "mode": "register", "setDefault": true}}
   ],
-  "expected_result": "Инструмент зарегистрирует существующую файловую базу D:\\bases\\prod для проекта УправлениеТорговлей и сделает её базой по умолчанию.",
+  "expected_result": "Инструмент зарегистрирует существующую файловую базу data/bases/prod для проекта УправлениеТорговлей и сделает её базой по умолчанию.",
   "confidence": 5
  },
  {

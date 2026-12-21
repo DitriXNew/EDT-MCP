@@ -53,6 +53,7 @@ import com._1c.g5.v8.dt.compare.model.CollectionElementComparisonNode;
 import com._1c.g5.v8.dt.compare.model.ComparisonNode;
 import com._1c.g5.v8.dt.compare.model.MergeRule;
 import com._1c.g5.v8.dt.compare.model.TopComparisonNode;
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.utils.ConsentSettingsService;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.compare.MergeRulesTool.MergeRuleAuthority;
@@ -83,6 +84,9 @@ import com.google.gson.JsonParser;
  */
 public class MergeRulesToolTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     /** The exact set of input parameters {@code execute()} reads. Keep in lockstep with the schema. */
     private static final String[] EXECUTE_PARAMS =
         {"mode", "filePath", "basedOn", "decisions", "comparisonId", "limit"}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
@@ -554,47 +558,43 @@ public class MergeRulesToolTest
         assertErrorNaming(new MergeRulesTool().execute(new HashMap<>()), "mode"); //$NON-NLS-1$
     }
 
-    // ============ filePath / basedOn are ABSOLUTE, as the schema has always said ============
-    //
-    // Paths.get(value).toAbsolutePath() never fails: it resolves against the working directory of
-    // the EDT PROCESS - the install directory, or wherever a launcher started it. So a relative
-    // path produced no error at all. It produced a file somewhere nobody named, and the report
-    // named that as a success.
+    // ============ filePath / basedOn are '<root>/<relative path>' ============
 
     @Test
-    public void testAReadOfARelativeFilePathIsRefusedRatherThanResolvedAgainstEdtsOwnDirectory()
+    public void testAReadOfAPathWithoutARootIsRefused()
     {
         String result = call(params("mode", "read", "filePath", "rules.xml")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertErrorNaming(result, "filePath", "ABSOLUTE", "rules.xml"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertErrorNaming(result, "filePath", "does not start with a configured root name", "rules.xml"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test
-    public void testAWriteToARelativeFilePathIsRefusedBeforeAnythingIsWritten()
+    public void testAWriteToAPathWithoutARootIsRefusedBeforeAnythingIsWritten()
     {
         String result = call(params("mode", "write", "filePath", "rules.xml", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertErrorNaming(result, "filePath", "ABSOLUTE", "rules.xml"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertErrorNaming(result, "filePath", "does not start with a configured root name", "rules.xml"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertFalse(Files.exists(Path.of("rules.xml"))); //$NON-NLS-1$
     }
 
-    /** The same trap on the other path parameter, and the same fix. */
+    /** The same rule on the other location parameter. */
     @Test
-    public void testARelativeBasedOnIsRefused()
+    public void testABasedOnWithoutARootIsRefused()
     {
         String result = call(params("mode", "write", "filePath", file("out.xml").toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "basedOn", "starting-point.xml", //$NON-NLS-1$ //$NON-NLS-2$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertErrorNaming(result, "basedOn", "ABSOLUTE", "starting-point.xml"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertErrorNaming(result, "basedOn", "does not start with a configured root name", "starting-point.xml"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
-    /**
-     * The refusal has to say WHY a relative path is not merely inconvenient, or the caller reads
-     * it as a style rule and passes one again.
-     */
+    /** An absolute path is refused too, and the refusal lists the roots to use instead. */
     @Test
-    public void testTheRelativePathRefusalNamesWhatItWouldHaveResolvedAgainst()
+    public void testAnAbsolutePathIsRefusedNamingTheRoots()
     {
-        String result = call(params("mode", "read", "filePath", "rules.xml")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertErrorNaming(result, "working directory of the EDT process"); //$NON-NLS-1$
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("mode", "read"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("filePath", file("rules.xml").toString()); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = call(params);
+        assertErrorNaming(result, "filePath", "must be '<root>/<relative path>', not an absolute path", AllowedRootsFixture.TEMP); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -608,7 +608,7 @@ public class MergeRulesToolTest
     public void testReadRefusesWriteOnlyParametersInsteadOfIgnoringThem() throws IOException
     {
         Path file = seedFixture();
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
         assertErrorNaming(result, "decisions", "write"); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -636,7 +636,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[null]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "decisions", "write"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -648,7 +648,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[1, 2]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "decisions", "write"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -669,7 +669,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[null]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("a call carrying decisions must never come back as a read report: " + result, //$NON-NLS-1$
@@ -705,7 +705,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "decisions"); //$NON-NLS-1$
@@ -716,7 +716,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "{\"path\":[],\"rule\":\"DoNotMerge\"}")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "decisions"); //$NON-NLS-1$
@@ -727,7 +727,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "7.0")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "decisions"); //$NON-NLS-1$
@@ -749,7 +749,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "null")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "decisions"); //$NON-NLS-1$
@@ -770,7 +770,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", null)); //$NON-NLS-1$
 
         assertErrorNaming(result, "decisions"); //$NON-NLS-1$
@@ -785,7 +785,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "basedOn", "")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "basedOn"); //$NON-NLS-1$
@@ -796,7 +796,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "comparisonId", "   ")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "comparisonId"); //$NON-NLS-1$
@@ -818,7 +818,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "write-only", "mode 'read'", "mode 'write'"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -839,7 +839,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "decisions"); //$NON-NLS-1$
@@ -863,7 +863,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "basedOn", "")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "basedOn"); //$NON-NLS-1$
@@ -889,7 +889,7 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "read", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[]", "basedOn", "", "comparisonId", "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
 
         assertErrorNaming(result, "basedOn, decisions, comparisonId"); //$NON-NLS-1$
@@ -906,7 +906,7 @@ public class MergeRulesToolTest
     {
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[null]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "decisions", "#1", "is not an object"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -957,7 +957,7 @@ public class MergeRulesToolTest
             out.closeEntry();
         }
 
-        String result = call(params("mode", "read", "filePath", zipped.toString())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(zipped))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertFalse("an upper-case name is still a zip this server can open: " + result, //$NON-NLS-1$
             result.trim().startsWith("{")); //$NON-NLS-1$
@@ -993,7 +993,7 @@ public class MergeRulesToolTest
             out.closeEntry();
         }
 
-        String result = call(params("mode", "read", "filePath", zipped.toString())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(zipped))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertTrue("the archive is still read: " + result, //$NON-NLS-1$
             result.startsWith("# Merge rules\n")); //$NON-NLS-1$
@@ -1021,7 +1021,7 @@ public class MergeRulesToolTest
             out.closeEntry();
         }
 
-        String result = call(params("mode", "read", "filePath", zipped.toString())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(zipped))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         String source = lineStartingWith(result, "- Source:"); //$NON-NLS-1$
         assertTrue("the entry name must survive on that one line: " + result, //$NON-NLS-1$
@@ -1033,8 +1033,8 @@ public class MergeRulesToolTest
     public void testReadNamesTheFileThatIsMissing()
     {
         Path missing = file("nothing-here.xml"); //$NON-NLS-1$
-        assertErrorNaming(call(params("mode", "read", "filePath", missing.toString())), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            missing.toString(), "write"); //$NON-NLS-1$
+        assertErrorNaming(call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(missing))), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            AllowedRootsFixture.shown(missing), "write"); //$NON-NLS-1$
     }
 
     @Test
@@ -1042,7 +1042,7 @@ public class MergeRulesToolTest
     {
         Path file = file("other.xml"); //$NON-NLS-1$
         Files.write(file, "<Configuration Name=\"X\"/>".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$
-        assertErrorNaming(call(params("mode", "read", "filePath", file.toString())), "Settings"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertErrorNaming(call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(file))), "Settings"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
     }
 
     // ============ a rule at no address is still a rule the file carries ============
@@ -1256,8 +1256,8 @@ public class MergeRulesToolTest
     {
         Path file = seed("write-unreachable.xml", RULE_BESIDE_THE_ROOT); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the write report has to count what it carried forward: " + result, //$NON-NLS-1$
@@ -1277,8 +1277,8 @@ public class MergeRulesToolTest
     {
         Path file = seed("write-second-container.xml", RULE_IN_A_SECOND_CONTAINER); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the write report has to count what it carried forward: " + result, //$NON-NLS-1$
@@ -1296,8 +1296,8 @@ public class MergeRulesToolTest
     {
         Path file = seed("write-second-container.xml", RULE_IN_A_SECOND_CONTAINER); //$NON-NLS-1$
 
-        call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         String written = read(file);
@@ -1441,8 +1441,8 @@ public class MergeRulesToolTest
     {
         Path file = seed("write-every-hiding-place.xml", A_RULE_IN_EVERY_HIDING_PLACE); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the write report has to count what it carried forward: " + result, //$NON-NLS-1$
@@ -1454,8 +1454,8 @@ public class MergeRulesToolTest
     {
         Path file = seed("write-unreachable.xml", RULE_BESIDE_THE_ROOT); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("and that the rewrite kept it rather than dropping it: " + result, //$NON-NLS-1$
@@ -1474,8 +1474,8 @@ public class MergeRulesToolTest
     {
         Path file = seed("write-unreachable.xml", RULE_BESIDE_THE_ROOT); //$NON-NLS-1$
 
-        call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the rewrite must have carried the unaddressable node through:\n" + read(file), //$NON-NLS-1$
@@ -1493,8 +1493,8 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("nothing in this file is unaddressable, so the report must not say so:\n" //$NON-NLS-1$
@@ -1518,8 +1518,8 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // The NEGATIVE pin: the sentence that counted the replaced one as kept must be gone, not
@@ -1542,8 +1542,8 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the recorded line still says what this call did:\n" + result, //$NON-NLS-1$
@@ -1562,8 +1562,8 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        String result = call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("nothing was replaced, so all four were kept:\n" + result, //$NON-NLS-1$
@@ -1578,7 +1578,7 @@ public class MergeRulesToolTest
     public void testWriteWithoutAComparisonSaysItIsNotValidated() throws IOException
     {
         Path target = file("rules.xml"); //$NON-NLS-1$
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the report must not present an unchecked file as a checked one: " + result, //$NON-NLS-1$
@@ -1596,7 +1596,7 @@ public class MergeRulesToolTest
     {
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", //$NON-NLS-1$
             "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"},\"typo\"]")); //$NON-NLS-1$
 
@@ -1611,7 +1611,7 @@ public class MergeRulesToolTest
     {
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", //$NON-NLS-1$
             "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$
 
@@ -1624,9 +1624,9 @@ public class MergeRulesToolTest
     public void testWriteRefusesToReplaceAnExistingFileWithoutBasedOn() throws IOException
     {
         Path target = seedFixture();
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertErrorNaming(result, "basedOn", target.toString()); //$NON-NLS-1$
+        assertErrorNaming(result, "basedOn", AllowedRootsFixture.rooted(target)); //$NON-NLS-1$
         assertEquals("the existing decisions must still be there", FIXTURE, read(target)); //$NON-NLS-1$
     }
 
@@ -1640,11 +1640,11 @@ public class MergeRulesToolTest
         Path target = file("target.xml"); //$NON-NLS-1$
         Files.write(target, OTHER_FIXTURE.getBytes(StandardCharsets.UTF_8));
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", startingPoint.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(startingPoint), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertErrorNaming(result, target.toString(), startingPoint.toString(), "basedOn"); //$NON-NLS-1$
+        assertErrorNaming(result, AllowedRootsFixture.shown(target), AllowedRootsFixture.shown(startingPoint), "basedOn"); //$NON-NLS-1$
         assertEquals("the target's own decisions must survive the refusal, byte for byte", //$NON-NLS-1$
             OTHER_FIXTURE, read(target));
     }
@@ -1653,8 +1653,8 @@ public class MergeRulesToolTest
     public void testWriteWithBasedOnKeepsWhatWasAlreadyDecided() throws IOException
     {
         Path target = seedFixture();
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\",\"Products:Products:Products\"]," //$NON-NLS-1$ //$NON-NLS-2$
                 + "\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -1688,7 +1688,7 @@ public class MergeRulesToolTest
     {
         Path target = file("r.zip"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "Nothing was written", ".zip", "compare_configurations", ".xml"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -1703,7 +1703,7 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("expected a report, got a refusal:\n" + result, result.trim().startsWith("{")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1718,11 +1718,11 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Read back through the tool's own reader, which is the reader a caller would use.
-        String read = call(params("mode", "read", "filePath", target.toString())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String read = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(target))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue("the archive must carry the rule that was reported:\n" + read, //$NON-NLS-1$
             read.contains("DoNotMerge")); //$NON-NLS-1$
     }
@@ -1734,7 +1734,7 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the report must name the container and the entry:\n" + result, //$NON-NLS-1$
@@ -1763,11 +1763,11 @@ public class MergeRulesToolTest
         // path neither begins nor ends with a backtick or a space.
         Path target = file("r`x`.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", ROOT_DO_NOT_MERGE)); //$NON-NLS-1$
 
         assertEquals("the path must be ONE code span, fenced past its own backticks:\n" + result, //$NON-NLS-1$
-            "# Merge rules written: ``" + target + "``", //$NON-NLS-1$ //$NON-NLS-2$
+            "# Merge rules written: ``" + AllowedRootsFixture.shown(target) + "``", //$NON-NLS-1$ //$NON-NLS-2$
             lineStartingWith(result, "# Merge rules written:")); //$NON-NLS-1$
     }
 
@@ -1780,7 +1780,7 @@ public class MergeRulesToolTest
         char separator = (char)0x2028;
         Path target = file("r" + separator + "x.xml"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", ROOT_DO_NOT_MERGE)); //$NON-NLS-1$
 
         assertFalse("the write must have happened before its report means anything:\n" + result, //$NON-NLS-1$
@@ -1789,7 +1789,7 @@ public class MergeRulesToolTest
             -1, result.indexOf(separator));
         assertTrue("and the file must still be NAMED - a report that dropped the path would pass " //$NON-NLS-1$
             + "the assertion above and tell the caller nothing:\n" + result, //$NON-NLS-1$
-            result.contains(target.toString().replace(separator, (char)0xFFFD)));
+            result.contains(AllowedRootsFixture.shown(target).replace(separator, (char)0xFFFD)));
     }
 
     @Test
@@ -1803,7 +1803,7 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authorityNamingEntry("cmp-7", hostile))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", ROOT_DO_NOT_MERGE)); //$NON-NLS-1$
 
         assertEquals("the report has exactly ONE top-level heading:\n" + result, //$NON-NLS-1$
@@ -1825,7 +1825,7 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authorityNamingEntry("cmp-7", "Ma`in\nOther"))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", ROOT_DO_NOT_MERGE)); //$NON-NLS-1$
 
         String container = lineStartingWith(result, "- Container:"); //$NON-NLS-1$
@@ -1873,7 +1873,7 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("the write must have succeeded before an absence in its report means " //$NON-NLS-1$
@@ -1913,7 +1913,7 @@ public class MergeRulesToolTest
             id -> Optional.of(authority("cmp-7", EVERY_RULE))); //$NON-NLS-1$
 
         String result = tool.execute(params("mode", "write", //$NON-NLS-1$ //$NON-NLS-2$
-            "filePath", archive.toString(), "basedOn", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$
+            "filePath", AllowedRootsFixture.rooted(archive), "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "Nothing was written", "notes.txt", "1 other entry"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -1930,8 +1930,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", EVERY_RULE))); //$NON-NLS-1$
 
-        tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("the entry this tool never read must survive the write it refused", //$NON-NLS-1$
@@ -1951,8 +1951,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", EVERY_RULE))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("expected a report, got a refusal:\n" + result, result.trim().startsWith("{")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1972,8 +1972,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", EVERY_RULE))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("expected a report, got a refusal:\n" + result, result.trim().startsWith("{")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1993,8 +1993,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", EVERY_RULE))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // The write has to have HAPPENED for "the source is untouched" to say anything: without
@@ -2028,8 +2028,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", EVERY_RULE))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "Nothing was written", "notes/"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2055,8 +2055,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", EVERY_RULE))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "Nothing was written", "an archive comment"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2087,8 +2087,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", EVERY_RULE))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("an attribute of the entry being replaced is not grounds to refuse:\n" //$NON-NLS-1$
@@ -2105,11 +2105,11 @@ public class MergeRulesToolTest
         Path archive = file("source.zip"); //$NON-NLS-1$
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", EVERY_RULE))); //$NON-NLS-1$
-        tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("expected a report, got a refusal:\n" + result, result.trim().startsWith("{")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2131,7 +2131,7 @@ public class MergeRulesToolTest
             out.closeEntry();
         }
 
-        String result = call(params("mode", "read", "filePath", archive.toString())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "read", "filePath", AllowedRootsFixture.rooted(archive))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertErrorNaming(result, "notes/"); //$NON-NLS-1$
         assertFalse("an archive that lists an entry is not empty: " + result, //$NON-NLS-1$
@@ -2174,11 +2174,11 @@ public class MergeRulesToolTest
         Path archive = file("source.zip"); //$NON-NLS-1$
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", EVERY_RULE))); //$NON-NLS-1$
-        tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         String result = tool.execute(params("mode", "write", //$NON-NLS-1$ //$NON-NLS-2$
-            "filePath", file("fresh.zip").toString(), "basedOn", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "filePath", file("fresh.zip").toString(), "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("expected a report, got a refusal:\n" + result, result.trim().startsWith("{")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2192,11 +2192,11 @@ public class MergeRulesToolTest
         // A file is not a container: there is nothing beside the document, so the rule has
         // nothing to say and the ordinary same-path update goes on working.
         Path target = file("rules.xml"); //$NON-NLS-1$
-        call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"documents\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("expected a report, got a refusal:\n" + result, result.trim().startsWith("{")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2207,7 +2207,7 @@ public class MergeRulesToolTest
     {
         Path target = file("r.txt"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, ".zip", ".xml", "r.txt"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -2223,7 +2223,7 @@ public class MergeRulesToolTest
         Path target = file("r.zip"); //$NON-NLS-1$
         MergeRulesTool tool = tool(id -> Optional.empty());
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "comparisonId", "cmp-9", //$NON-NLS-1$ //$NON-NLS-2$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -2245,7 +2245,7 @@ public class MergeRulesToolTest
         Path target = file("r.zip"); //$NON-NLS-1$
         MergeRulesTool tool = tool(id -> Optional.of(addressOnly("cmp-7"))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("a comparison that cannot answer about rules can still name the entry:\n" //$NON-NLS-1$
@@ -2268,7 +2268,7 @@ public class MergeRulesToolTest
         Path target = file("r.zip"); //$NON-NLS-1$
         MergeRulesTool tool = tool(id -> Optional.of(addressOnly("cmp-7"))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "comparisonId", "cmp-7", //$NON-NLS-1$ //$NON-NLS-2$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -2291,7 +2291,7 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, ".ZIP", "lower case"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2304,7 +2304,7 @@ public class MergeRulesToolTest
     {
         Path target = file("r.XML"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, ".XML", "lower case"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2320,7 +2320,7 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse(result.trim().startsWith("{")); //$NON-NLS-1$
@@ -2340,7 +2340,7 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the address is the entry STRING, spelled from the project names:\n" + result, //$NON-NLS-1$
@@ -2368,7 +2368,7 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("a DIFFERENT set of projects can spell the SAME entry:\n" + result, //$NON-NLS-1$
@@ -2387,7 +2387,7 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("swapping main and other spells another entry, and the line says so:\n" //$NON-NLS-1$
@@ -2400,7 +2400,7 @@ public class MergeRulesToolTest
     public void testTheJavaConstantSpellingIsRefusedWithTheRightSpellingNamed()
     {
         Path target = file("r.xml"); //$NON-NLS-1$
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"GET_FROM_OTHER\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
         assertErrorNaming(result, "GET_FROM_OTHER", "GetFromOther"); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("nothing may be written when a decision is refused", Files.exists(target)); //$NON-NLS-1$
@@ -2458,7 +2458,7 @@ public class MergeRulesToolTest
     public void testTheRootMarkerMayBeSpelledOutInThePath() throws IOException
     {
         Path target = file("r.xml"); //$NON-NLS-1$
-        call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"$$Root$$\",\"commonModules\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("spelling the root out addresses the root, not a child called '$$Root$$'", //$NON-NLS-1$
             read(target).contains("<Node Key=\"commonModules\" MergeRule=\"DoNotMerge\"/>")); //$NON-NLS-1$
@@ -2472,7 +2472,7 @@ public class MergeRulesToolTest
         Path target = file("r.xml"); //$NON-NLS-1$
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("GetFromOther", "DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the report must name the comparison it checked against: " + result, //$NON-NLS-1$
@@ -2500,8 +2500,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"documents\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "GetFromOther", "$$Root$$ / commonModules", "cmp-7", "basedOn"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -2520,8 +2520,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(id -> Optional.of(authority("cmp-7", //$NON-NLS-1$
             List.of("GetFromOther", "DoNotMerge", "MergePrioritizingMain")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"documents\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(result, result.startsWith("# Merge rules written:")); //$NON-NLS-1$
@@ -2537,7 +2537,7 @@ public class MergeRulesToolTest
         Path target = file("r.xml"); //$NON-NLS-1$
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge", "MergePrioritizingMain")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "GetFromOther", "$$Root$$ / commonModules", "cmp-7", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -2552,7 +2552,7 @@ public class MergeRulesToolTest
         Path target = file("r.xml"); //$NON-NLS-1$
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}," //$NON-NLS-1$ //$NON-NLS-2$
                 + "{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$
 
@@ -2730,7 +2730,7 @@ public class MergeRulesToolTest
             }
         }));
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}," //$NON-NLS-1$ //$NON-NLS-2$
                 + "{\"path\":[\"commonModules\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -2923,7 +2923,7 @@ public class MergeRulesToolTest
     public void testANamedComparisonThatIsNotLiveIsRefusedRatherThanQuietlyUnvalidated()
     {
         Path target = file("r.xml"); //$NON-NLS-1$
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "comparisonId", "cmp-gone", //$NON-NLS-1$ //$NON-NLS-2$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
         assertErrorNaming(result, "cmp-gone", "compare_configurations"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -2979,7 +2979,7 @@ public class MergeRulesToolTest
             }
         }));
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "comparisonId", "cmp-9", //$NON-NLS-1$ //$NON-NLS-2$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -3104,7 +3104,7 @@ public class MergeRulesToolTest
             throw new IllegalStateException("the comparison tree could not be polled"); //$NON-NLS-1$
         }));
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "the running comparison", //$NON-NLS-1$
@@ -3122,7 +3122,7 @@ public class MergeRulesToolTest
         Path target = file("degraded.xml"); //$NON-NLS-1$
         MergeRulesTool tool = tool(new EngineRuleAuthority(id -> Optional.empty()));
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("an absent comparison must still author the file: " + result, //$NON-NLS-1$
@@ -3321,7 +3321,7 @@ public class MergeRulesToolTest
         Path target = file("degraded.xml"); //$NON-NLS-1$
         MergeRulesTool tool = tool(id -> Optional.of(addressOnly("cmp-7"))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the write still happens, unvalidated: " + result, //$NON-NLS-1$
@@ -3336,7 +3336,7 @@ public class MergeRulesToolTest
         Path target = file("degraded2.xml"); //$NON-NLS-1$
         MergeRulesTool tool = tool(id -> Optional.of(addressOnly("cmp-7"))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the container line says the document carries no address: " + result, //$NON-NLS-1$
@@ -3353,7 +3353,7 @@ public class MergeRulesToolTest
         Path target = file("addressed.zip"); //$NON-NLS-1$
         MergeRulesTool tool = tool(id -> Optional.of(addressOnly("cmp-7"))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("a zip is addressed by the comparison that answered: " + result, //$NON-NLS-1$
@@ -3368,7 +3368,7 @@ public class MergeRulesToolTest
         Path target = file("names.xml"); //$NON-NLS-1$
         MergeRulesTool tool = tool(id -> Optional.empty());
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("starting a comparison is not enough - its tree has to finish: " + result, //$NON-NLS-1$
@@ -3530,7 +3530,7 @@ public class MergeRulesToolTest
         throws IOException
     {
         Path target = file(fileName);
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"" + addressed + "\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertTrue(result, result.startsWith("# Merge rules written:")); //$NON-NLS-1$
@@ -3813,7 +3813,7 @@ public class MergeRulesToolTest
             MergeRulesTool tool = tool(
                 id -> Optional.of(authority("cmp-7", EVERY_RULE))); //$NON-NLS-1$
             String result = tool.execute(params("mode", "write", //$NON-NLS-1$ //$NON-NLS-2$
-                "filePath", file("fresh.xml").toString(), "basedOn", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "filePath", file("fresh.xml").toString(), "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse("expected a report, got a refusal:\n" + result, //$NON-NLS-1$
                 result.trim().startsWith("{")); //$NON-NLS-1$
@@ -3925,7 +3925,7 @@ public class MergeRulesToolTest
     private void assertRefusedRule(String rule)
     {
         Path target = file("r.xml"); //$NON-NLS-1$
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"" + rule + "\"}]")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertErrorNaming(result, rule, "GetFromOther"); //$NON-NLS-1$
         assertFalse(Files.exists(target));
@@ -3940,7 +3940,7 @@ public class MergeRulesToolTest
     {
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // An absent chain used to be the SAME chain an explicit [] produces, so a decision meant
@@ -3957,7 +3957,7 @@ public class MergeRulesToolTest
         // field name. Nothing about 'paths' says "the whole configuration".
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", //$NON-NLS-1$
             "[{\"paths\":[\"commonModules\"],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$
 
@@ -3970,7 +3970,7 @@ public class MergeRulesToolTest
     {
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":null,\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "#1", "path"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -3993,7 +3993,7 @@ public class MergeRulesToolTest
     {
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", //$NON-NLS-1$
             "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"},{\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4008,7 +4008,7 @@ public class MergeRulesToolTest
         // refusal above would have removed the capability instead of making it deliberate.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("an explicit [] is a decision the caller made: " + result, //$NON-NLS-1$
@@ -4033,15 +4033,15 @@ public class MergeRulesToolTest
             org.junit.Assume.assumeNoException("this filesystem has no hard links", e); //$NON-NLS-1$
         }
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", base.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(base), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // The identity check accepts them - they ARE one file - but the write replaces a directory
         // entry rather than the content behind it, so afterwards they would be two files while the
         // report called them one file rewritten.
-        assertErrorNaming(result, "hard links", target.toRealPath().toString(), //$NON-NLS-1$
-            base.toRealPath().toString());
+        assertErrorNaming(result, "hard links", AllowedRootsFixture.shown(target.toRealPath()), //$NON-NLS-1$
+            AllowedRootsFixture.shown(base.toRealPath()));
         assertEquals("nothing may be written", FIXTURE, read(base)); //$NON-NLS-1$
         assertEquals("nothing may be written", FIXTURE, read(target)); //$NON-NLS-1$
         assertTrue("the two names must still be one file", Files.isSameFile(target, base)); //$NON-NLS-1$
@@ -4061,8 +4061,8 @@ public class MergeRulesToolTest
             org.junit.Assume.assumeNoException("this filesystem has no hard links", e); //$NON-NLS-1$
         }
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", base.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(base), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "Pass the SAME path"); //$NON-NLS-1$
@@ -4075,8 +4075,8 @@ public class MergeRulesToolTest
         // the only way this tool edits an existing file at all.
         Path file = seedFixture();
 
-        String result = call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("a same-path rewrite is the point of basedOn: " + result, //$NON-NLS-1$
@@ -4095,7 +4095,7 @@ public class MergeRulesToolTest
         // reported it as recorded - while EDT matches nodes by name and has none called that.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[true],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "#1", "key #1", "not a string"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -4109,7 +4109,7 @@ public class MergeRulesToolTest
         // otherwise a caller with a long chain is told only that one of them is wrong.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\",false],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "#1", "key #2", "not a string", "false"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -4123,7 +4123,7 @@ public class MergeRulesToolTest
         // different complaint about a different thing: the caller never sent a key at all.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[7],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "key #1", "not a string"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -4137,7 +4137,7 @@ public class MergeRulesToolTest
         // whose name a caller quoted is a key like any other.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("a string key must still be written: " + result, //$NON-NLS-1$
@@ -4150,7 +4150,7 @@ public class MergeRulesToolTest
     {
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\",\"  \"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "key #2", "blank"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -4170,7 +4170,7 @@ public class MergeRulesToolTest
     {
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"com\\u0001monModules\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "#1", "key #1", "U+0001", "character 4"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -4184,7 +4184,7 @@ public class MergeRulesToolTest
         // have broken, so echoing it would carry the problem into the answer about it.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"com\\u0001monModules\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Both halves in one test on purpose: "does not contain the character" is satisfied by
@@ -4203,7 +4203,7 @@ public class MergeRulesToolTest
         // file was the EMPTY one: never sent by the caller, never matched by EDT.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"\\u0001\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "key #1", "U+0001"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -4217,7 +4217,7 @@ public class MergeRulesToolTest
         // block, and a writer handed one produces bytes no reader accepts.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"A\\ud83Db\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "key #1", "U+D83D", "character 2"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -4232,7 +4232,7 @@ public class MergeRulesToolTest
         // with one has to go through - refusing it would be a rule this tool invented.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"catalogs\",\"A\\ud83d\\ude00:A\\ud83d\\ude00:A\\ud83d\\ude00\"]," //$NON-NLS-1$ //$NON-NLS-2$
                 + "\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4251,7 +4251,7 @@ public class MergeRulesToolTest
         // format actually has.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"a\\tb\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("a tab is a legal XML character: " + result, //$NON-NLS-1$
@@ -4275,7 +4275,7 @@ public class MergeRulesToolTest
     {
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\\u2003\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "#1", "key #1", "U+2003", "character 14"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -4293,7 +4293,7 @@ public class MergeRulesToolTest
         // successful report too.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\\u2003\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "U+2003"); //$NON-NLS-1$
@@ -4309,7 +4309,7 @@ public class MergeRulesToolTest
         // never applied - the same defect, one level in.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\",\"Alpha\\u2003:Beta:Gamma\"]," //$NON-NLS-1$ //$NON-NLS-2$
                 + "\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4325,7 +4325,7 @@ public class MergeRulesToolTest
         // swapping one normaliser for the other would have shipped this key to the file.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\\u00a0\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "key #1", "U+00A0", "character 14"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -4341,7 +4341,7 @@ public class MergeRulesToolTest
         // other key this tool will not author.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\" commonModules\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "key #1", "U+0020", "character 1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -4361,7 +4361,7 @@ public class MergeRulesToolTest
         // accepted again.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\",\"\\u00a0:Beta:Gamma\"]," //$NON-NLS-1$ //$NON-NLS-2$
                 + "\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4378,7 +4378,7 @@ public class MergeRulesToolTest
         // refused every space would be a rule this tool invented.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\",\"A B:A B:A B\"]," //$NON-NLS-1$ //$NON-NLS-2$
                 + "\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4396,7 +4396,7 @@ public class MergeRulesToolTest
         // nothing is blank, whatever the whitespace was spelled with.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\",\"\\u2003\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "key #2", "blank"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -4413,7 +4413,7 @@ public class MergeRulesToolTest
         // says two were recorded. This tool's contract runs the other way round.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}," //$NON-NLS-1$ //$NON-NLS-2$
                 + "{\"path\":[\"commonModules\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4428,7 +4428,7 @@ public class MergeRulesToolTest
         // are the same node, and the refusal has to show the address that made them collide.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"Catalog\"],\"rule\":\"GetFromOther\"}," //$NON-NLS-1$ //$NON-NLS-2$
                 + "{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4442,7 +4442,7 @@ public class MergeRulesToolTest
         // The control: the refusal is about ONE node addressed twice, not about two decisions.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"GetFromOther\"}," //$NON-NLS-1$ //$NON-NLS-2$
                 + "{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4462,7 +4462,7 @@ public class MergeRulesToolTest
         // equality, so the decision would be recorded and could never be applied.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[\"commonModules\",\"A::A\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "#1", "A::A", "the other side is empty", "NONE"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -4516,7 +4516,7 @@ public class MergeRulesToolTest
         // does not exist on this side", so it is a name and an empty part is not.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", //$NON-NLS-1$
             "[{\"path\":[\"commonModules\",\"A:NONE:NONE\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4533,7 +4533,7 @@ public class MergeRulesToolTest
         // comparison to settle it with, so it is refused as unresolved rather than as empty.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", //$NON-NLS-1$
             "[{\"path\":[\"commonModules\",\"NONE:NONE:NONE\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4654,7 +4654,7 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", List.of("DoNotMerge")))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "comparisonId", "cmp-7", //$NON-NLS-1$ //$NON-NLS-2$
             "decisions", //$NON-NLS-1$
             "[{\"path\":[\"commonModules\",\"NONE:NONE:NONE\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
@@ -4709,7 +4709,7 @@ public class MergeRulesToolTest
         // side is all it takes - this is how a deletion on the other two sides is addressed.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", //$NON-NLS-1$
             "[{\"path\":[\"commonModules\",\"NONE:NONE:Gone\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4724,7 +4724,7 @@ public class MergeRulesToolTest
         // called 'none', and refusing that key would refuse a real object over its spelling.
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", //$NON-NLS-1$
             "[{\"path\":[\"commonModules\",\"none:none:none\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4737,7 +4737,7 @@ public class MergeRulesToolTest
     {
         Path target = file("rules.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", //$NON-NLS-1$
             "[{\"path\":[\"commonModules\",\"A:B:C\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$
 
@@ -4783,7 +4783,7 @@ public class MergeRulesToolTest
 
         AtomicReference<String> firstResult = new AtomicReference<>();
         Thread first = new Thread(() -> firstResult.set(parking.execute(params("mode", "write", //$NON-NLS-1$ //$NON-NLS-2$
-            "filePath", target.toString(), "basedOn", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$
+            "filePath", AllowedRootsFixture.rooted(target), "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"GetFromOther\"}]")))); //$NON-NLS-1$ //$NON-NLS-2$
         first.start();
         assertTrue("the first call never reached the critical section", //$NON-NLS-1$
@@ -4791,8 +4791,8 @@ public class MergeRulesToolTest
 
         AtomicReference<String> secondResult = new AtomicReference<>();
         Thread second = new Thread(() -> {
-            secondResult.set(call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                "basedOn", target.toString(), //$NON-NLS-1$
+            secondResult.set(call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
                 "decisions", "[{\"path\":[\"documents\"],\"rule\":\"DoNotMerge\"}]"))); //$NON-NLS-1$ //$NON-NLS-2$
             secondHasFinished.countDown();
         });
@@ -4833,8 +4833,8 @@ public class MergeRulesToolTest
     {
         Path file = seed("one-point-one.xml", ONE_POINT_ONE_RULES); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "1.1"); //$NON-NLS-1$
@@ -4851,8 +4851,8 @@ public class MergeRulesToolTest
     {
         Path file = seed("one-point-one.xml", ONE_POINT_ONE_RULES); //$NON-NLS-1$
 
-        call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("nothing may have been written over the file that was refused", //$NON-NLS-1$
@@ -4870,8 +4870,8 @@ public class MergeRulesToolTest
     {
         Path file = seedFixture();
 
-        call(params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", file.toString(), //$NON-NLS-1$
+        call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the ordinary same-path rewrite must still land:\n" + read(file), //$NON-NLS-1$
@@ -4895,7 +4895,7 @@ public class MergeRulesToolTest
             return Optional.empty();
         });
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "comparisonId", "", //$NON-NLS-1$ //$NON-NLS-2$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -4913,7 +4913,7 @@ public class MergeRulesToolTest
             return Optional.empty();
         });
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "comparisonId", "   ", //$NON-NLS-1$ //$NON-NLS-2$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -4926,7 +4926,7 @@ public class MergeRulesToolTest
     {
         Path target = file("blank-based-on.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "basedOn", "", //$NON-NLS-1$ //$NON-NLS-2$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
@@ -4946,7 +4946,7 @@ public class MergeRulesToolTest
     {
         Path target = file("omitted-based-on.xml"); //$NON-NLS-1$
 
-        String result = call(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String result = call(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(result, result.startsWith("# Merge rules written:")); //$NON-NLS-1$
@@ -4969,8 +4969,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool =
             toolWithConsent((t, p) -> DestructiveConsentGate.ConsentDecision.REJECT);
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "Operation declined by user"); //$NON-NLS-1$
@@ -4986,8 +4986,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool =
             toolWithConsent((t, p) -> DestructiveConsentGate.ConsentDecision.TIMEOUT);
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // The gate's own text, unmodified: an unattended caller has to be able to tell a timeout
@@ -5011,8 +5011,8 @@ public class MergeRulesToolTest
         Path target = seedFixture();
 
         String result = toolWithConsent(ALLOW).execute(
-            params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                "basedOn", target.toString(), //$NON-NLS-1$
+            params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
                 "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(result, result.startsWith("# Merge rules written:")); //$NON-NLS-1$
@@ -5031,7 +5031,7 @@ public class MergeRulesToolTest
         Path target = file("fresh.xml"); //$NON-NLS-1$
 
         String result = toolWithConsent(NEVER_ASKED).execute(
-            params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(result, result.startsWith("# Merge rules written:")); //$NON-NLS-1$
@@ -5051,8 +5051,8 @@ public class MergeRulesToolTest
         Path file = seed("one-point-one.xml", ONE_POINT_ONE_RULES); //$NON-NLS-1$
 
         String result = toolWithConsent(NEVER_ASKED).execute(
-            params("mode", "write", "filePath", file.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                "basedOn", file.toString(), //$NON-NLS-1$
+            params("mode", "write", "filePath", AllowedRootsFixture.rooted(file), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "basedOn", AllowedRootsFixture.rooted(file), //$NON-NLS-1$
                 "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "1.1"); //$NON-NLS-1$
@@ -5074,8 +5074,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool = new MergeRulesTool(id -> Optional.of(authority("cmp-7", //$NON-NLS-1$
             List.of("GetFromOther", "DoNotMerge", "MergePrioritizingMain"))), NEVER_ASKED); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"documents\"],\"rule\":\"MergePrioritizingOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "MergePrioritizingOther", //$NON-NLS-1$
@@ -5112,8 +5112,8 @@ public class MergeRulesToolTest
             return DestructiveConsentGate.ConsentDecision.ALLOW;
         });
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         // The way out is part of the refusal: read what is there NOW, then re-send against it.
@@ -5142,8 +5142,8 @@ public class MergeRulesToolTest
             return DestructiveConsentGate.ConsentDecision.ALLOW;
         });
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "changed while consent"); //$NON-NLS-1$
@@ -5179,8 +5179,8 @@ public class MergeRulesToolTest
             return DestructiveConsentGate.ConsentDecision.ALLOW;
         });
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("the instant has to be genuinely back when the check runs, or the " //$NON-NLS-1$
@@ -5215,8 +5215,8 @@ public class MergeRulesToolTest
             return DestructiveConsentGate.ConsentDecision.ALLOW;
         });
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "no longer there"); //$NON-NLS-1$
@@ -5248,8 +5248,8 @@ public class MergeRulesToolTest
             return DestructiveConsentGate.ConsentDecision.ALLOW;
         });
 
-        String result = tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"catalogs\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "changed while consent", "not a regular file"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -5279,8 +5279,8 @@ public class MergeRulesToolTest
                 return DestructiveConsentGate.ConsentDecision.ALLOW;
             });
 
-        String result = tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertErrorNaming(result, "changed while consent"); //$NON-NLS-1$
@@ -5365,8 +5365,8 @@ public class MergeRulesToolTest
             return DestructiveConsentGate.ConsentDecision.REJECT;
         });
 
-        tool.execute(params("mode", "write", "filePath", target.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", target.toString(), //$NON-NLS-1$
+        tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(target), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(target), //$NON-NLS-1$
             "decisions", "[{\"path\":[\"commonModules\"],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         ConsentPreview preview = shown.get();
@@ -5423,8 +5423,8 @@ public class MergeRulesToolTest
                 return DestructiveConsentGate.ConsentDecision.REJECT;
             });
 
-        tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         ConsentPreview preview = shown.get();
@@ -5449,7 +5449,7 @@ public class MergeRulesToolTest
         // Authored by this tool, so the entry is exactly the one a rewrite produces: no comment,
         // no extra field.
         tool(id -> Optional.of(authority("cmp-7", EVERY_RULE))) //$NON-NLS-1$
-            .execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            .execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
         AtomicReference<ConsentPreview> shown = new AtomicReference<>();
         MergeRulesTool tool = new MergeRulesTool(
@@ -5458,8 +5458,8 @@ public class MergeRulesToolTest
                 return DestructiveConsentGate.ConsentDecision.REJECT;
             });
 
-        tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"GetFromOther\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         ConsentPreview preview = shown.get();
@@ -5525,9 +5525,17 @@ public class MergeRulesToolTest
         Map<String, String> params = new LinkedHashMap<>();
         for (int i = 0; i < keyValues.length; i += 2)
         {
-            params.put(keyValues[i], keyValues[i + 1]);
+            params.put(keyValues[i], rootedIfAbsolute(keyValues[i], keyValues[i + 1]));
         }
         return params;
+    }
+
+    // Tests name their files by absolute path; the tool takes them under an Allowed root.
+    private static String rootedIfAbsolute(String key, String value)
+    {
+        boolean location = "filePath".equals(key) || "basedOn".equals(key); //$NON-NLS-1$ //$NON-NLS-2$
+        return location && value != null && !value.isEmpty() && Path.of(value).isAbsolute()
+            ? AllowedRootsFixture.rooted(Path.of(value)) : value;
     }
 
     private Path file(String name)
@@ -5683,8 +5691,8 @@ public class MergeRulesToolTest
                 return DestructiveConsentGate.ConsentDecision.ALLOW;
             });
 
-        String result = tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertEquals("the setup has to leave the SIZE identical, or the size clause decides this " //$NON-NLS-1$
@@ -5712,8 +5720,8 @@ public class MergeRulesToolTest
         MergeRulesTool tool = tool(
             id -> Optional.of(authority("cmp-7", EVERY_RULE))); //$NON-NLS-1$
 
-        String result = tool.execute(params("mode", "write", "filePath", archive.toString(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "basedOn", archive.toString(), //$NON-NLS-1$
+        String result = tool.execute(params("mode", "write", "filePath", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "basedOn", AllowedRootsFixture.rooted(archive), //$NON-NLS-1$
             "decisions", "[{\"path\":[],\"rule\":\"DoNotMerge\"}]")); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("expected a report, got a refusal:" + System.lineSeparator() + result, //$NON-NLS-1$

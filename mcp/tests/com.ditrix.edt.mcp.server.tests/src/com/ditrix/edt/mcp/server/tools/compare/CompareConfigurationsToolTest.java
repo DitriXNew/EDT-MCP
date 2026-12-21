@@ -72,7 +72,6 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressEntry;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonEngine;
-import com.ditrix.edt.mcp.server.utils.compare.ComparisonFailures;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonScopeBuilder;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonSessionRegistry;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonTreeReport;
@@ -441,10 +440,9 @@ public class CompareConfigurationsToolTest
     @Test
     public void testAnUnreadableMergeRulesFileIsRefusedBeforeAnythingIsStarted()
     {
-        // ABSOLUTE on purpose: a relative path is refused one check earlier, for being relative,
-        // so a relative spelling here would pin the wrong refusal and leave this branch uncovered.
-        String missing = Paths.get(System.getProperty("java.io.tmpdir"), "no-such-directory-cc-test", "rules.xml") //$NON-NLS-1$ //$NON-NLS-2$
-            .toAbsolutePath().toString();
+        // Inside a root on purpose: a location outside one is refused one check earlier.
+        String missing = AllowedRootsFixture.rooted(Paths.get(System.getProperty("java.io.tmpdir"), //$NON-NLS-1$
+            "no-such-directory-cc-test", "rules.xml")); //$NON-NLS-1$ //$NON-NLS-2$
 
         String result = tool.execute(request(Map.of("mergeRulesFile", missing))); //$NON-NLS-1$
 
@@ -456,7 +454,7 @@ public class CompareConfigurationsToolTest
         assertEquals(0, backend.starts());
     }
 
-    // ============ mergeRulesFile is ABSOLUTE, like the two path parameters of merge_rules ============
+    // ============ mergeRulesFile is root-relative, like the two path parameters of merge_rules ============
     //
     // Paths.get(value) never fails on a relative path and Files.isReadable answers for whatever it
     // happens to name under the working directory of the EDT PROCESS - the install directory, or
@@ -486,7 +484,7 @@ public class CompareConfigurationsToolTest
             String result = tool.execute(request(Map.of("mergeRulesFile", relative))); //$NON-NLS-1$
 
             assertContains(result, "mergeRulesFile"); //$NON-NLS-1$
-            assertContains(result, "ABSOLUTE"); //$NON-NLS-1$
+            assertContains(result, "does not start with a configured root name"); //$NON-NLS-1$
             assertContains(result, relative);
             assertEquals(0, backend.starts());
         }
@@ -496,31 +494,18 @@ public class CompareConfigurationsToolTest
         }
     }
 
-    /**
-     * The refusal has to say WHY a relative path is not merely inconvenient, or the caller reads
-     * it as a style rule and passes one again.
-     */
+    /** A merge-rules file outside the Allowed roots is refused before anything starts, naming the roots. */
     @Test
-    public void testTheRelativeMergeRulesRefusalNamesWhatItWouldHaveResolvedAgainst()
+    public void testAMergeRulesFileOutsideTheRootsIsRefusedByRootName()
     {
-        String result = tool.execute(request(Map.of("mergeRulesFile", "rules.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
-
-        assertContains(result, "working directory of the EDT process"); //$NON-NLS-1$
-        assertEquals(0, backend.starts());
-    }
-
-    /**
-     * The same refusal text as {@code merge_rules} gives its own path parameters, because it is
-     * the same rule: a caller taught it once must not meet a second wording for it.
-     */
-    @Test
-    public void testTheRelativeRefusalIsTheOneMergeRulesGivesForItsOwnPaths()
-    {
-        String fromCompare = tool.execute(request(Map.of("mergeRulesFile", "rules.xml"))); //$NON-NLS-1$ //$NON-NLS-2$
-
-        assertEquals(ComparisonFailures
-            .relativePath("mergeRulesFile", "rules.xml", Paths.get("rules.xml")).toJson(), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            fromCompare);
+        for (String value : new String[] { "rules.xml", "tmp/../rules.xml", //$NON-NLS-1$ //$NON-NLS-2$
+            Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().resolve("rules.xml").toString() }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String result = tool.execute(request(Map.of("mergeRulesFile", value))); //$NON-NLS-1$
+            assertContains(result, "mergeRulesFile "); //$NON-NLS-1$
+            assertContains(result, "Allowed roots: workspace, tmp."); //$NON-NLS-1$
+            assertEquals(0, backend.starts());
+        }
     }
 
     @Test
@@ -529,7 +514,7 @@ public class CompareConfigurationsToolTest
         Path rules = Files.createTempFile("compare-rules", ".xml"); //$NON-NLS-1$ //$NON-NLS-2$
         try
         {
-            tool.execute(request(Map.of("mergeRulesFile", rules.toString(), //$NON-NLS-1$
+            tool.execute(request(Map.of("mergeRulesFile", AllowedRootsFixture.rooted(rules), //$NON-NLS-1$
                 "waitSeconds", "10"))); //$NON-NLS-1$ //$NON-NLS-2$
 
             LaunchRequest seen = backend.lastRequest();
@@ -564,7 +549,7 @@ public class CompareConfigurationsToolTest
             assertTrue("the fixture must really be readable", Files.isReadable(directory)); //$NON-NLS-1$
 
             String result = tool.execute(request(Map.of("mergeRulesFile", //$NON-NLS-1$
-                directory.toString())));
+                AllowedRootsFixture.rooted(directory))));
 
             assertContains(result, "mergeRulesFile"); //$NON-NLS-1$
             assertContains(result, "is not a file"); //$NON-NLS-1$
@@ -584,7 +569,7 @@ public class CompareConfigurationsToolTest
         try
         {
             String result = tool.execute(request(Map.of("mergeRulesFile", //$NON-NLS-1$
-                notRules.toString())));
+                AllowedRootsFixture.rooted(notRules))));
 
             assertContains(result, "mergeRulesFile"); //$NON-NLS-1$
             assertContains(result, ".xml"); //$NON-NLS-1$
@@ -607,7 +592,7 @@ public class CompareConfigurationsToolTest
         Path rules = Files.createTempFile("compare-rules", ".zip"); //$NON-NLS-1$ //$NON-NLS-2$
         try
         {
-            tool.execute(request(Map.of("mergeRulesFile", rules.toString(), //$NON-NLS-1$
+            tool.execute(request(Map.of("mergeRulesFile", AllowedRootsFixture.rooted(rules), //$NON-NLS-1$
                 "waitSeconds", "10"))); //$NON-NLS-1$ //$NON-NLS-2$
 
             LaunchRequest seen = backend.lastRequest();
@@ -633,7 +618,7 @@ public class CompareConfigurationsToolTest
                 MergeRulesPaths.hasReadableExtension(notRules));
 
             String result = tool.execute(request(Map.of("mergeRulesFile", //$NON-NLS-1$
-                notRules.toString())));
+                AllowedRootsFixture.rooted(notRules))));
 
             assertContains(result, "must end in"); //$NON-NLS-1$
             assertEquals(0, backend.starts());
@@ -654,7 +639,7 @@ public class CompareConfigurationsToolTest
         try
         {
             String result = tool.execute(request(Map.of("mergeRulesFile", //$NON-NLS-1$
-                notRules.toString())));
+                AllowedRootsFixture.rooted(notRules))));
 
             assertContains(result, "EDT 2026.2 reads a zip alone"); //$NON-NLS-1$
         }
@@ -2909,7 +2894,7 @@ public class CompareConfigurationsToolTest
     // ==================== The project must live inside the work tree ====================
 
     @Test
-    public void testAProjectOutsideTheWorkTreeIsRefusedNamingBothPaths() throws Exception
+    public void testAProjectOutsideTheWorkTreeIsRefusedWithoutNamingEitherPath() throws Exception
     {
         Path workTree = Files.createTempDirectory("cmp-worktree"); //$NON-NLS-1$
         Path outside = Files.createTempDirectory("cmp-outside"); //$NON-NLS-1$
@@ -2921,9 +2906,10 @@ public class CompareConfigurationsToolTest
         catch (ComparisonException e)
         {
             String message = e.getMessage();
-            assertTrue(message, message.contains("Demo")); //$NON-NLS-1$
-            assertTrue(message, message.contains(outside.toRealPath().toString()));
-            assertTrue(message, message.contains(workTree.toRealPath().toString()));
+            assertTrue(message, message.contains("The folder of project 'Demo' is not inside the git work tree")); //$NON-NLS-1$
+            // An answer never shows where the project or the repository lives.
+            assertFalse(message, message.contains(outside.toRealPath().toString()));
+            assertFalse(message, message.contains(workTree.toRealPath().toString()));
         }
         finally
         {
@@ -3064,7 +3050,8 @@ public class CompareConfigurationsToolTest
         }
         catch (ComparisonException e)
         {
-            assertTrue(e.getMessage(), e.getMessage().contains(outside.toString()));
+            assertTrue(e.getMessage(), e.getMessage().contains("is not inside the git work tree")); //$NON-NLS-1$
+            assertFalse(e.getMessage(), e.getMessage().contains(outside.toString()));
         }
         finally
         {
@@ -3168,14 +3155,14 @@ public class CompareConfigurationsToolTest
             ComparisonGitPaths.requireProjectInsideWorkTree("Demo", project, null); //$NON-NLS-1$
 
             ComparisonGitPaths.gitSidePaths("Demo", project, null, ancestorTree); //$NON-NLS-1$
-            org.junit.Assert.fail("expected a refusal naming the ancestor work tree"); //$NON-NLS-1$
+            org.junit.Assert.fail("expected a refusal for the ancestor work tree"); //$NON-NLS-1$
         }
         catch (ComparisonException e)
         {
             String message = e.getMessage();
-            assertTrue(message, message.contains(project.toString()));
-            assertTrue("the ancestor work tree must be named: " + message, //$NON-NLS-1$
-                message.contains(ancestorTree.toString()));
+            assertTrue(message, message.contains("The folder of project 'Demo' is not inside the git work tree")); //$NON-NLS-1$
+            assertFalse(message, message.contains(project.toString()));
+            assertFalse(message, message.contains(ancestorTree.toString()));
         }
         finally
         {
@@ -3192,7 +3179,7 @@ public class CompareConfigurationsToolTest
      * "the ancestor read another repository" are fixed differently.
      */
     @Test
-    public void testTwoDifferentWorkTreesAreRefusedNamingBoth() throws Exception
+    public void testTwoDifferentWorkTreesAreRefusedAsAMismatch() throws Exception
     {
         Path otherTree = Files.createTempDirectory("cmp-other").toRealPath(); //$NON-NLS-1$
         Path ancestorTree = Files.createTempDirectory("cmp-ancestor").toRealPath(); //$NON-NLS-1$
@@ -3206,16 +3193,12 @@ public class CompareConfigurationsToolTest
         {
             String message = e.getMessage();
             // The MISMATCH must be what is reported, not the per-side check that fires behind it.
-            // Without this line the test passes on a build with no mismatch guard at all: the
-            // project lives under the other work tree, so the "not inside the work tree" refusal
-            // for the ANCESTOR happens to quote both paths as well.
             assertTrue("the refusal must name the mismatch itself: " + message, //$NON-NLS-1$
                 message.contains("resolved to DIFFERENT git work trees")); //$NON-NLS-1$
+            assertFalse(message, message.contains("is not inside the git work tree")); //$NON-NLS-1$
             assertTrue(message, message.contains("Demo")); //$NON-NLS-1$
-            assertTrue("the other side's path must be named: " + message, //$NON-NLS-1$
-                message.contains(otherTree.toString()));
-            assertTrue("and the ancestor's, or the reader cannot see WHICH two: " + message, //$NON-NLS-1$
-                message.contains(ancestorTree.toString()));
+            assertFalse(message, message.contains(otherTree.toString()));
+            assertFalse(message, message.contains(ancestorTree.toString()));
         }
         finally
         {

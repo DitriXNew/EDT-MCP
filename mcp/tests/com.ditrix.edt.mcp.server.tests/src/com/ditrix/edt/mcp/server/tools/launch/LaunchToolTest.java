@@ -363,8 +363,8 @@ public class LaunchToolTest
             var config = lockedLaunchConfig(project, "app");
             var result = ClientLaunchDispatch.startClientWindow(LaunchLifecycleUtils.tryLaunchOperation(project, "app"),
                 () -> ClientWindowLaunch.start(config, WindowRequest.parse("isolated", null),
-                    ILaunchManager.RUN_MODE, true, ExternalInfobaseChangesPolicy.DEFAULT,
-                    StandaloneServerPortConflictPolicy.DEFAULT, null,
+                    ILaunchManager.RUN_MODE, new ClientWindowLaunch.InfobasePreparation(true,
+                        ExternalInfobaseChangesPolicy.DEFAULT, StandaloneServerPortConflictPolicy.DEFAULT, null),
                     ignored -> { throw new AssertionError("Isolated launch must not dispatch the delegate"); }));
             assertTrue(result.error(), result.error().contains("launch lock"));
             assertTrue(result.error(), result.error().contains("update_database job " + jobId));
@@ -1536,8 +1536,9 @@ public class LaunchToolTest
             assertTrue(entered.await(5, TimeUnit.SECONDS));
             assertEquals(BoundedJob.Outcome.TIMED_OUT, bounded.getOutcome());
             StandalonePreparation preparation =
-                StandaloneLaunchPublication.finishIncompleteStandalonePreparation(project,
-                    "ServerApplication.Test", true, StandalonePreparationStage.START_CLAIM, //$NON-NLS-1$
+                StandaloneLaunchPublication.finishIncompleteStandalonePreparation(
+                    new StandaloneLaunchPublication.PreparationProgress(project,
+                        "ServerApplication.Test", true, StandalonePreparationStage.START_CLAIM), //$NON-NLS-1$
                     "Standalone", "TestProject", 250L, bounded); //$NON-NLS-1$ //$NON-NLS-2$
 
             StandaloneStart.startStandaloneServerGuarded("Standalone", project, //$NON-NLS-1$
@@ -1602,8 +1603,8 @@ public class LaunchToolTest
         try
         {
             StartOutcome outcome = StandaloneStart.startStandaloneServerWithPolicy(
-                new FakeStandaloneStartService(refusal), new Object(), "Standalone", //$NON-NLS-1$
-                ILaunchManager.DEBUG_MODE, null, null, StandaloneServerPortConflictPolicy.CANCEL,
+                new StandaloneStart.StartTarget(new FakeStandaloneStartService(refusal), new Object(), null, null),
+                "Standalone", ILaunchManager.DEBUG_MODE, StandaloneServerPortConflictPolicy.CANCEL, //$NON-NLS-1$
                 5_000L, 5_000L);
 
             assertNotNull(outcome.failure());
@@ -1645,8 +1646,9 @@ public class LaunchToolTest
         Thread caller = new Thread(() -> {
             try
             {
-                answer.set(StandaloneStart.startStandaloneServerWithPolicy(service, new Object(),
-                    "Standalone", ILaunchManager.DEBUG_MODE, null, null, //$NON-NLS-1$
+                answer.set(StandaloneStart.startStandaloneServerWithPolicy(
+                    new StandaloneStart.StartTarget(service, new Object(), null, null),
+                    "Standalone", ILaunchManager.DEBUG_MODE, //$NON-NLS-1$
                     StandaloneServerPortConflictPolicy.REASSIGN, 100L, 5_000L));
             }
             catch (Throwable t)
@@ -2257,9 +2259,9 @@ public class LaunchToolTest
             for (boolean restart : new boolean[] {false, true})
             {
                 AtomicBoolean lookedUp = new AtomicBoolean();
-                assertNull(ClientLaunchSessions.handleExistingNamedClientSession(true, "app-3", restart, //$NON-NLS-1$
-                    new RestartTermination(), attachConfig,
-                    "com._1c.g5.v8.dt.debug.core.RemoteRuntime", "MyProject", appId -> //$NON-NLS-1$ //$NON-NLS-2$
+                assertNull(ClientLaunchSessions.handleExistingNamedClientSession(new NamedClientLaunch.NamedTarget(
+                    attachConfig, "com._1c.g5.v8.dt.debug.core.RemoteRuntime", true, "MyProject", "app-3"), restart, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    new RestartTermination(), appId ->
                     {
                         lookedUp.set(true);
                         return session;

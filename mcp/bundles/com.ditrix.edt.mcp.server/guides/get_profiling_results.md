@@ -8,13 +8,13 @@ Use `{"mode":"list","limit":50,"offset":0}` for names, UUIDs, session dates, inf
 
 ## Summary and lines
 
-`{"measurementId":"<uuid>","top":10}` returns total and pure time, client/server/other time, module/method/line-record counts, debug targets and infobase. Tops show lines by pure time, call count and server-call signal, plus methods/modules by own time. Line rows include calls, average pure time per call and shortened source. Tops say `showing N of M`; paged lists say `Showing A-B of M.` and offer the next offset only while more rows remain.
+`{"measurementId":"<uuid>","top":10}` returns total and pure time, client/server/other time, module/method/line-record counts, debug targets and infobase. Tops show lines by pure time, call count and server-call signal, plus methods/modules by own time. Module columns are Project, `fqn` and `moduleType`: the address `read_module_source` takes. Line rows include calls, average pure time per call and shortened source. Tops say `showing N of M`; paged lists say `Showing A-B of M.` and offer the next offset only while more rows remain.
 
-`moduleFilter` and `methodFilter` are case-insensitive substrings; `minFrequency` defaults to 1 (0 includes all records). Filters narrow summary tops and line pages; header totals remain for the full measurement. `top` is 1..20, default 10.
+`moduleFilter` (of the module's `fqn moduleType`, e.g. `CommonModule.Calc`) and `methodFilter` are case-insensitive substrings; `minFrequency` defaults to 1 (0 includes all records). Filters narrow summary tops and line pages; header totals remain for the full measurement. `top` is 1..20, default 10.
 
 `{"mode":"lines","measurementId":"<uuid>","moduleFilter":"tests_SampleTests","limit":50,"offset":0,"responseFormat":"detailed"}` sorts by pure time descending. Pages have `limit` 1..100 (default 50) and nonnegative `offset`; empty pages are allowed. `concise` (default) omits method/source columns. Detailed source is shortened at 100 characters with an explicit notice; export keeps full text. Each record belongs to one debug target; there is no per-module line cap.
 
-Unresolved workspace modules use stable identities: project, module object ID and property ID. Their method/source cells show `n/a`; a header reports how many line records are affected (for example, extensions installed only in the infobase). Filters also match these module identities.
+A module without an fqn address keeps EDT's label, or its object ID and property ID when not in the workspace, with `moduleType` `n/a`. Unresolved modules show `n/a` method/source cells; a header reports how many line records are affected (for example, extensions installed only in the infobase). Filters also match these labels.
 
 ## Units and aggregation
 

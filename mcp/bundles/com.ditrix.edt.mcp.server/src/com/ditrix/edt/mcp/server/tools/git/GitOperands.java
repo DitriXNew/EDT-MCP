@@ -75,8 +75,7 @@ final class GitOperands
             String candidate = afterPathspecSeparator ? token : escapingCandidate(token, subcommand, root, probe);
             if (candidate != null && (!afterPathspecSeparator || escapesRepository(candidate, root, true, true, probe)))
             {
-                return "'" + GitRedaction.redactCredentialUrls(candidate) + "' points outside the repository '" + root //$NON-NLS-1$ //$NON-NLS-2$
-                    + "'. git would read that file - 'diff' compares it on disk, and options such as " //$NON-NLS-1$
+                return "'" + GitRedaction.redactCredentialUrls(candidate) + "' points outside the repository. git would read that file - 'diff' compares it on disk, and options such as " //$NON-NLS-1$
                     + "'blame --contents' or 'commit -F' take it as their value - and this tool governs " //$NON-NLS-1$
                     + "only the project. Pass a path inside the project." //$NON-NLS-1$
                     + attachHint(afterPathspecSeparator || token.startsWith("-") ? null : argv.get(i - 1), token, subcommand); //$NON-NLS-1$

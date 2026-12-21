@@ -11,7 +11,6 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -40,6 +39,8 @@ import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.emf.ecore.EObject;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
@@ -256,9 +257,8 @@ public class BuildExternalObjectsTool implements IMcpTool
                 "Name of a single external data processor/report to build. Omit to build ALL external " //$NON-NLS-1$
                     + "objects of the project.") //$NON-NLS-1$
             .stringProperty(KEY_OUTPUT_DIR,
-                "Filesystem directory the built .epf/.erf files are written to (required). Relative " //$NON-NLS-1$
-                    + "paths are resolved to absolute; the directory is created if missing. If the path " //$NON-NLS-1$
-                    + "exists but is a file, the call errors.", true) //$NON-NLS-1$
+                AllowedRoots.describe("Directory for the built .epf/.erf files (required); created if missing"), //$NON-NLS-1$
+                true)
             .booleanProperty(KEY_RECORD_BUILD_TIME,
                 "Optional, default true. When true, the build time is written into each built object's " //$NON-NLS-1$
                     + "Comment property (\"" + STAMP_PREFIX + "<yyyy-MM-dd HH:mm:ss>\") and the .mdo is " //$NON-NLS-1$ //$NON-NLS-2$
@@ -281,7 +281,7 @@ public class BuildExternalObjectsTool implements IMcpTool
             .stringProperty(KEY_JOB_ID, "Background build id when the build is pending; poll get_job_status.") //$NON-NLS-1$
             .stringProperty(KEY_STATUS, "Background job state when the build is pending.") //$NON-NLS-1$
             .stringProperty(McpKeys.PROJECT, "Target EDT external-object project name.") //$NON-NLS-1$
-            .stringProperty(KEY_OUTPUT_DIR, "Absolute output directory the files were written to.") //$NON-NLS-1$
+            .stringProperty(KEY_OUTPUT_DIR, "Output directory the files were written to, as '<root>/<path>'.") //$NON-NLS-1$
             .integerProperty(KEY_BUILT, "Count of objects built successfully.") //$NON-NLS-1$
             .integerProperty(KEY_FAILED, "Count of objects that failed to build.") //$NON-NLS-1$
             .objectArrayProperty(KEY_RESULTS,
@@ -331,7 +331,7 @@ public class BuildExternalObjectsTool implements IMcpTool
         String argErr = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
         if (argErr == null)
         {
-            argErr = JsonUtils.requireArgument(params, KEY_OUTPUT_DIR, WorkspacePaths.REQUIRED_PATH_HINT);
+            argErr = JsonUtils.requireArgument(params, KEY_OUTPUT_DIR, ". " + AllowedRoots.advice()); //$NON-NLS-1$
         }
         if (argErr != null)
         {
@@ -363,7 +363,7 @@ public class BuildExternalObjectsTool implements IMcpTool
                 progress -> runBuild(projectName, objectName, outputDir, recordBuildTime, progress));
             if (!submission.admitted())
             {
-                return ToolResult.error("Project '" + projectName + "' or outputDir '" + outputDir //$NON-NLS-1$ //$NON-NLS-2$
+                return ToolResult.error("Project '" + projectName + "' or outputDir '" + outputDirStr //$NON-NLS-1$ //$NON-NLS-2$
                     + "' is owned by an active project job. Poll get_job_status with this jobId; " //$NON-NLS-1$
                     + "no second build was started.") //$NON-NLS-1$
                     .put(KEY_JOB_ID, submission.job().getId()).toJson();
@@ -376,7 +376,7 @@ public class BuildExternalObjectsTool implements IMcpTool
             }
             if (latest.getStatus() == BackgroundJobs.Status.DONE)
             {
-                return String.valueOf(latest.getResult());
+                return LocationScrubber.scrubAnswer(String.valueOf(latest.getResult()));
             }
             if (latest.getStatus() == BackgroundJobs.Status.FAILED)
             {
@@ -391,7 +391,7 @@ public class BuildExternalObjectsTool implements IMcpTool
             // JSON pending branch (update_database precedent): success means accepted, never built.
             return ToolResult.success().put(KEY_JOB_ID, latest.getId())
                 .put(KEY_STATUS, latest.getStatus().value())
-                .put(McpKeys.MESSAGE, ACCEPTED + "\n\n" + BackgroundJobRenderer.render(latest)).toJson(); //$NON-NLS-1$
+                .put(McpKeys.MESSAGE, LocationScrubber.scrubAnswer(ACCEPTED + "\n\n" + BackgroundJobRenderer.render(latest))).toJson(); //$NON-NLS-1$
         }
         catch (RejectedExecutionException e)
         {
@@ -445,10 +445,10 @@ public class BuildExternalObjectsTool implements IMcpTool
         {
             return prepared.errorJson;
         }
-        String problem = WorkspacePaths.allowedRootProblem(outputDir, KEY_OUTPUT_DIR);
-        if (problem != null)
+        if (!AllowedRoots.contains(outputDir))
         {
-            return ToolResult.error(noRun(problem)).toJson();
+            return ToolResult.error(noRun(KEY_OUTPUT_DIR + " is no longer inside its Allowed root. " //$NON-NLS-1$
+                + AllowedRoots.advice())).toJson();
         }
         if (!progress.tryCommit())
         {
@@ -527,19 +527,17 @@ public class BuildExternalObjectsTool implements IMcpTool
     {
         try
         {
-            Path outputDir = WorkspacePaths.requireAllowed(Paths.get(outputDirStr).toAbsolutePath().normalize(),
-                KEY_OUTPUT_DIR);
+            Path outputDir = AllowedRoots.resolve(outputDirStr, KEY_OUTPUT_DIR).path();
             if (Files.exists(outputDir) && !Files.isDirectory(outputDir))
             {
-                return OutputDirResolution.failure(
-                    ToolResult.error("outputDir exists but is not a directory: " + outputDir).toJson()); //$NON-NLS-1$
+                return OutputDirResolution.failure(ToolResult.error("outputDir exists but is not a directory: " //$NON-NLS-1$
+                    + outputDirStr).toJson());
             }
             return OutputDirResolution.ok(outputDir);
         }
         catch (Exception e) // NOSONAR any path failure must surface as an actionable tool error
         {
-            return OutputDirResolution.failure(ToolResult.error("Could not prepare outputDir '" //$NON-NLS-1$
-                + outputDirStr + "': " + e.getMessage()).toJson()); //$NON-NLS-1$
+            return OutputDirResolution.failure(ToolResult.error(e.getMessage()).toJson());
         }
     }
 
@@ -916,7 +914,7 @@ public class BuildExternalObjectsTool implements IMcpTool
                     + "'; the object was not built."); //$NON-NLS-1$
             }
             result.put(RES_SUCCESS, true);
-            result.put(RES_PATH, targetPath.toString());
+            result.put(RES_PATH, AllowedRoots.displayOr(targetPath, target.fileName));
         }
         catch (Throwable t) // NOSONAR capture per-object failure honestly; never abort the whole build
         {
@@ -1131,7 +1129,7 @@ public class BuildExternalObjectsTool implements IMcpTool
     {
         int built = countBuilt(results);
         tr.put(McpKeys.PROJECT, bc.project.getName())
-            .put(KEY_OUTPUT_DIR, bc.outputDir.toString())
+            .put(KEY_OUTPUT_DIR, AllowedRoots.displayOr(bc.outputDir, bc.outputDir.getFileName().toString()))
             .put(KEY_BUILT, built)
             .put(KEY_FAILED, results.size() - built)
             .put(KEY_RESULTS, results);

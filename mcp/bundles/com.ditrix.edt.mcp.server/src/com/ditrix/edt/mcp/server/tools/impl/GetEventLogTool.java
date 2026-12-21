@@ -12,6 +12,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
@@ -66,7 +68,7 @@ public class GetEventLogTool implements IMcpTool
 
     // --- Input parameter names (lowerCamelCase; every one is declared in getInputSchema) ---
 
-    /** Input param: absolute path to a {@code 1Cv8Log} directory (override / SERVER / offline). */
+    /** Input param: the {@code 1Cv8Log} directory as {@code <root>/<path>} (override / SERVER / offline). */
     private static final String KEY_LOG_DIR = "logDir"; //$NON-NLS-1$
 
     /** Input param: period lower bound (ISO-8601). */
@@ -184,7 +186,7 @@ public class GetEventLogTool implements IMcpTool
             + "format only (ver 2.0: 1Cv8.lgf + *.lgp); an infobase on the modern SQLite .lgd log is " //$NON-NLS-1$
             + "rejected, so switch the log format in 1C or use another source. A SERVER (client/server) " //$NON-NLS-1$
             + "infobase is NOT resolvable from projectName/applicationId - its cluster srvinfo path is " //$NON-NLS-1$
-            + "not model-derivable, so pass an absolute logDir instead. Returns PII and live " //$NON-NLS-1$
+            + "not model-derivable, so pass logDir instead. Returns PII and live " //$NON-NLS-1$
             + "infobase data - user names, session data and business-record references. Parameters and " //$NON-NLS-1$
             + "examples: get_tool_guide('get_event_log')."; //$NON-NLS-1$
     }
@@ -202,9 +204,9 @@ public class GetEventLogTool implements IMcpTool
                 + "(wst-server) application when the project has several. Optional; ignored when logDir " //$NON-NLS-1$
                 + "is given.") //$NON-NLS-1$
             .stringProperty(KEY_LOG_DIR,
-                "Absolute path to a 1Cv8Log directory to read directly (an offline copy, or a " //$NON-NLS-1$
+                AllowedRoots.describe("1Cv8Log directory to read directly (an offline copy, or a " //$NON-NLS-1$
                 + "SERVER-mode infobase whose cluster path is not model-derivable). Overrides " //$NON-NLS-1$
-                + "projectName/applicationId resolution.") //$NON-NLS-1$
+                + "projectName/applicationId resolution.")) //$NON-NLS-1$
             .stringProperty(KEY_FROM,
                 "Period lower bound, ISO-8601 (e.g. 2026-04-01 or 2026-04-01T09:00:00). Omit for no " //$NON-NLS-1$
                 + "lower bound.") //$NON-NLS-1$
@@ -243,7 +245,7 @@ public class GetEventLogTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the read succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(KEY_RESOLVED_LOG_DIR, "The 1Cv8Log directory that was actually read.") //$NON-NLS-1$
+            .stringProperty(KEY_RESOLVED_LOG_DIR, "The 1Cv8Log directory that was read, as '<root>/<path>'; outside the Allowed roots, a placeholder.") //$NON-NLS-1$
             .stringProperty(KEY_INFOBASE_TYPE,
                 "How the log was located: FILE (resolved from the project), STANDALONE_SERVER (a wst-server " //$NON-NLS-1$
                 + "application's database), SERVER, or OVERRIDE (logDir).") //$NON-NLS-1$
@@ -287,6 +289,12 @@ public class GetEventLogTool implements IMcpTool
 
     @Override
     public String execute(Map<String, String> params)
+    {
+        // Answers name a location by its Allowed root, never by the folder.
+        return LocationScrubber.scrubAnswer(executeInRoots(params));
+    }
+
+    private String executeInRoots(Map<String, String> params)
     {
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
@@ -343,7 +351,7 @@ public class GetEventLogTool implements IMcpTool
         }
 
         ToolResult result = ToolResult.success()
-            .put(KEY_RESOLVED_LOG_DIR, resolvedDir.toString())
+            .put(KEY_RESOLVED_LOG_DIR, EventLogReader.shown(resolvedDir))
             .put(KEY_INFOBASE_TYPE, infobaseType);
         if (resolution.getInheritedFromProject() != null)
         {

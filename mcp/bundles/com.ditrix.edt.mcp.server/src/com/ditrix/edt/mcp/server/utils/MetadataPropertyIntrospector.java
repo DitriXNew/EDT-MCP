@@ -258,33 +258,26 @@ public final class MetadataPropertyIntrospector
         PropertyInfo(String name, ValueKind valueKind, String currentValue, List<String> allowedValues,
             EStructuralFeature feature, boolean onExtInfo, boolean readFailed)
         {
-            this(name, valueKind, currentValue, null, allowedValues, feature, onExtInfo, readFailed);
+            this(name, valueKind, new Rendered(currentValue, null, readFailed, null), allowedValues, feature,
+                onExtInfo);
         }
 
-        PropertyInfo(String name, ValueKind valueKind, String currentValue, String valueIdentity,
-            List<String> allowedValues, EStructuralFeature feature, boolean onExtInfo,
-            boolean readFailed)
-        {
-            this(name, valueKind, currentValue, valueIdentity, allowedValues, feature, onExtInfo,
-                readFailed, null);
-        }
-
-        PropertyInfo(String name, ValueKind valueKind, String currentValue, String valueIdentity,
-            List<String> allowedValues, EStructuralFeature feature, boolean onExtInfo,
-            boolean readFailed, List<CollectionItem> collectionItems)
+        /** {@code current} carries the rendered text, its identity, whether the read failed and the items. */
+        PropertyInfo(String name, ValueKind valueKind, Rendered current, List<String> allowedValues,
+            EStructuralFeature feature, boolean onExtInfo)
         {
             this.name = name;
             this.valueKind = valueKind;
-            this.currentValue = currentValue;
-            this.collectionItems = collectionItems == null ? null : List.copyOf(collectionItems);
+            this.currentValue = current.text;
+            this.collectionItems = current.items == null ? null : List.copyOf(current.items);
             // A kind with nothing to qualify identifies itself by what it renders. The fallback
             // lives here rather than at each call site so the two fields cannot drift apart.
-            this.valueIdentity = valueIdentity == null ? currentValue : valueIdentity;
+            this.valueIdentity = current.identity == null ? current.text : current.identity;
             this.allowedValues = allowedValues == null ? Collections.emptyList()
                 : Collections.unmodifiableList(allowedValues);
             this.feature = feature;
             this.onExtInfo = onExtInfo;
-            this.readFailed = readFailed;
+            this.readFailed = current.failed;
         }
     }
 
@@ -340,8 +333,8 @@ public final class MetadataPropertyIntrospector
                 continue;
             }
             Rendered current = MetadataPropertyRead.renderCurrent(obj, feature, kind);
-            result.add(new PropertyInfo(MetadataFeatureKinds.propertyName(feature, kind), kind, current.text, current.identity,
-                MetadataPropertyChoices.allowedValuesFor(obj, feature, kind), feature, false, current.failed, current.items));
+            result.add(new PropertyInfo(MetadataFeatureKinds.propertyName(feature, kind), kind, current,
+                MetadataPropertyChoices.allowedValuesFor(obj, feature, kind), feature, false));
         }
         return result;
     }
@@ -473,8 +466,8 @@ public final class MetadataPropertyIntrospector
         {
             return null;
         }
-        return new PropertyInfo(onExt.name, onExt.valueKind, onExt.currentValue, onExt.valueIdentity,
-            onExt.allowedValues, onExt.feature, true, onExt.readFailed, onExt.collectionItems);
+        return new PropertyInfo(onExt.name, onExt.valueKind, new Rendered(onExt.currentValue, onExt.valueIdentity,
+            onExt.readFailed, onExt.collectionItems), onExt.allowedValues, onExt.feature, true);
     }
 
     /**

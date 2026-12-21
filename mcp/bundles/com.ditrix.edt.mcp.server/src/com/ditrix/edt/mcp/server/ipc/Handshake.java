@@ -50,22 +50,22 @@ public final class Handshake
         String method = message.getMethod();
         if (!initializeReceived && !message.isNotification())
         {
-            var meta = McpRevision.metadata(message);
-            boolean legacyInit = McpConstants.METHOD_INITIALIZE.equals(method)
-                && !McpRevision.VERSION.equals(meta.get(McpRevision.PROTOCOL));
-            if (modern || !legacyInit && (meta.containsKey(McpRevision.PROTOCOL)
-                || meta.containsKey(McpRevision.CAPABILITIES)))
+            Admission perRequest = admitPerRequest(message, method);
+            if (perRequest != null)
             {
-                String refusal = McpRevision.admit(message, version -> true, null);
-                if (refusal != null) { return new Admission(false, refusal); }
-                modern = true;
-                return Admission.ADMITTED;
+                return perRequest;
             }
         }
         if (modern && message.isNotification())
         {
             return McpConstants.METHOD_CANCELLED.equals(method) ? Admission.ADMITTED : Admission.UNANSWERED;
         }
+        return admitLegacy(message, method);
+    }
+
+    /** @return the admission under the legacy initialize/initialized handshake */
+    private Admission admitLegacy(JsonRpcRequest message, String method)
+    {
         if (McpConstants.METHOD_INITIALIZE.equals(method))
         {
             if (initializeReceived)
@@ -86,6 +86,23 @@ public final class Handshake
         }
         return message.isNotification() ? Admission.UNANSWERED
             : Admission.refused(message, McpConstants.REFUSAL_NOT_INITIALIZED);
+    }
+
+    /** @return the admission under per-request metadata, or {@code null} when the message takes the legacy path */
+    private Admission admitPerRequest(JsonRpcRequest message, String method)
+    {
+        var meta = McpRevision.metadata(message);
+        boolean legacyInit = McpConstants.METHOD_INITIALIZE.equals(method)
+            && !McpRevision.VERSION.equals(meta.get(McpRevision.PROTOCOL));
+        if (modern || !legacyInit && (meta.containsKey(McpRevision.PROTOCOL)
+            || meta.containsKey(McpRevision.CAPABILITIES)))
+        {
+            String refusal = McpRevision.admit(message, version -> true, null);
+            if (refusal != null) { return new Admission(false, refusal); }
+            modern = true;
+            return Admission.ADMITTED;
+        }
+        return null;
     }
 
     /** @return whether the client completed the handshake */

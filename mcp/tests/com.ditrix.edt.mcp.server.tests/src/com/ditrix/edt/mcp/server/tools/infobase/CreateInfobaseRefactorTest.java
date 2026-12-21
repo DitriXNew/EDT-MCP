@@ -24,6 +24,7 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.utils.InfobaseTarget;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ServerInfobaseTarget;
@@ -39,6 +40,9 @@ import com.google.gson.JsonParser;
 
 public class CreateInfobaseRefactorTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     @Test
     public void sharedContextKeepsRefusalTextAndLazyServiceLookup() throws Exception
     {
@@ -70,7 +74,7 @@ public class CreateInfobaseRefactorTest
             {
                 var project = mock(IProject.class);
                 var manager = mock(IApplicationManager.class);
-                var directory = Path.of("infobases", "Refactor").toAbsolutePath();
+                var directory = Path.of(System.getProperty("java.io.tmpdir"), "infobases", "Refactor").toAbsolutePath().normalize();
                 var server = kind == 1 ? new ServerInfobaseTarget("host:1541", "base") : null;
                 var reference = new InfobaseTarget(kind == 1 ? null : directory, server).reference("Base");
                 var type = mock(IApplicationType.class);
@@ -118,7 +122,7 @@ public class CreateInfobaseRefactorTest
                     expected.addProperty("infobaseServer", "host:1541");
                     expected.addProperty("infobaseRef", "base");
                 }
-                else { expected.addProperty("infobaseFile", directory.toString()); }
+                else { expected.addProperty("infobaseFile", AllowedRootsFixture.rooted(directory)); }
                 if (kind == 2)
                 {
                     expected.addProperty("applicationKind", "standaloneServer");
@@ -126,7 +130,7 @@ public class CreateInfobaseRefactorTest
                     expected.addProperty("webUrl", "http://localhost:8314/base");
                     String subject = register ? "Registered a standalone server over the existing infobase 'Base'"
                         : "Standalone server for infobase 'Base' created";
-                    expected.addProperty("message", subject + " at '" + directory + "'"
+                    expected.addProperty("message", subject + " at '" + AllowedRootsFixture.rooted(directory) + "'"
                         + (register ? " and bound it to project 'Project'" : " and bound to project 'Project'")
                         + " (web port 8314). Web URL for HTTP testing: http://localhost:8314/base."
                         + " To load the configuration, use the coordinated launch flow (launch or"
@@ -135,7 +139,7 @@ public class CreateInfobaseRefactorTest
                 }
                 else
                 {
-                    String location = kind == 1 ? "host:1541/base" : directory.toString();
+                    String location = kind == 1 ? "host:1541/base" : AllowedRootsFixture.rooted(directory);
                     expected.addProperty("message", "Infobase 'Base' " + (register ? "registered" : "created")
                         + " at '" + location + "' and bound to project 'Project'."
                         + " Use update_database to push the configuration into the infobase.");

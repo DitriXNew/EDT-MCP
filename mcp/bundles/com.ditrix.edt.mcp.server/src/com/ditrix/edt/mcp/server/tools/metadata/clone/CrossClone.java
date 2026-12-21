@@ -42,8 +42,9 @@ record CrossClone(IProject source, IProject target, String projectName, String t
     private CrossState read(IBmTransaction tx)
     {
         Configuration sourceConfig = MetadataCloneDestination.source(tx, sourceNamespace, projectName);
-        MetadataCloneDestination destination = MetadataCloneDestination.read(tx, targetName, targetNamespace,
-            extension, baseName, baseNamespace, sourceNamespace, sourceBaseNamespace,
+        MetadataCloneDestination destination = MetadataCloneDestination.read(tx,
+            new MetadataCloneDestination.Projects(targetName, targetNamespace, extension, baseName, baseNamespace,
+                sourceNamespace, sourceBaseNamespace),
             folder -> target.getFolder(new org.eclipse.core.runtime.Path(folder)).exists());
         return new CrossState(sourceConfig, destination, MetadataClonePlan.source(sourceConfig, fqn));
     }
@@ -60,8 +61,9 @@ record CrossClone(IProject source, IProject target, String projectName, String t
                 MetadataCloneDestination destination = state.destination();
                 MdObject object = state.object();
                 vendorCheck(destination.configuration, object, MetadataCloneDestination.effectiveName(object, newName));
-                return MetadataClonePlan.captureInto(destination, source, sourceModel, state.sourceConfig(),
-                    object, newName, sourceFs, true);
+                return MetadataClonePlan.captureInto(destination,
+                    new MetadataClonePlan.Origin(source, sourceModel, state.sourceConfig(), object, sourceFs), newName,
+                    true);
             });
         }
         catch (RuntimeException e)
@@ -108,8 +110,8 @@ record CrossClone(IProject source, IProject target, String projectName, String t
         MdObject object = state.object();
         String name = MetadataCloneDestination.effectiveName(object, newName);
         vendorCheck(destination.configuration, object, name);
-        MetadataClonePlan current = MetadataClonePlan.captureInto(destination, source, sourceModel,
-            state.sourceConfig(), object, newName, sourceFs, false);
+        MetadataClonePlan current = MetadataClonePlan.captureInto(destination,
+            new MetadataClonePlan.Origin(source, sourceModel, state.sourceConfig(), object, sourceFs), newName, false);
         if (!ContentHash.matches(current.fingerprint, expectedHash))
         {
             throw new IllegalArgumentException("Preview scope changed. Run clone_metadata_object without "

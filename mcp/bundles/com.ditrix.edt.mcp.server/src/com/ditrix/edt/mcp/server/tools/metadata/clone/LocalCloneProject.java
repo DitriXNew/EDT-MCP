@@ -29,8 +29,19 @@ public final class LocalCloneProject
 {
     private LocalCloneProject() { }
 
-    public static String execute(IProject project, String projectName, String fqn, String newName, boolean confirm,
-        String expectedHash, List<JsonObject> transfer, CloneCallEvidence evidence) throws Exception
+    /**
+     * The object a local clone copies, the name of its copy and the members it transfers.
+     *
+     * @param fqn the source object's FQN
+     * @param newName the copy's name, or {@code null} for EDT's automatic name
+     * @param transfer the members to transfer with the copy
+     */
+    public record CloneSubject(String fqn, String newName, List<JsonObject> transfer)
+    {
+    }
+
+    public static String execute(IProject project, String projectName, CloneSubject subject, boolean confirm,
+        String expectedHash, CloneCallEvidence evidence) throws Exception
     {
         boolean extensionProject =
             EdtAccess.projects().getV8ProjectManager().getProject(project) instanceof IExtensionProject;
@@ -55,13 +66,12 @@ public final class LocalCloneProject
                 + "'. Refresh/reopen the configuration and preview again.").toJson();
         }
         MetadataCloneEditors.requireClean(project);
-        return prepare(project, projectName, fqn, newName, transfer, model, fs, generator, extensionProject)
+        return prepare(project, projectName, subject, model, fs, generator, extensionProject)
             .run(confirm, expectedHash, evidence);
     }
 
-    private static LocalClone prepare(IProject project, String projectName, String fqn, String newName,
-        List<JsonObject> transfer, IBmModel model, IProjectFileSystemSupport fs, ITopObjectFqnGenerator generator,
-        boolean extensionProject)
+    private static LocalClone prepare(IProject project, String projectName, CloneSubject subject, IBmModel model,
+        IProjectFileSystemSupport fs, ITopObjectFqnGenerator generator, boolean extensionProject)
     {
         // An extension's base configuration is read in the same transaction, by its namespace, like a
         // cross-project clone does: a name taken there is a clash too.
@@ -72,7 +82,7 @@ public final class LocalCloneProject
         String baseNamespace = baseResolution != null && baseResolution.isAvailable()
             ? baseResolution.getModel().getEngine().getId() : null;
         String baseName = baseHandle == null ? null : baseHandle.getName();
-        return new LocalClone(project, projectName, fqn, newName, transfer, model, fs, generator, extensionProject,
-            baseNamespace, baseName);
+        return new LocalClone(project, projectName, subject.fqn(), subject.newName(), subject.transfer(), model, fs,
+            generator, extensionProject, baseNamespace, baseName);
     }
 }

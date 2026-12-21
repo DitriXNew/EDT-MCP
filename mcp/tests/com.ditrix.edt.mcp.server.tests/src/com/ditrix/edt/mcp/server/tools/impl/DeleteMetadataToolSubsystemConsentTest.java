@@ -96,7 +96,7 @@ public class DeleteMetadataToolSubsystemConsentTest
     {
         String container = target == a ? "Configuration" : "Subsystem.A";
         String json = new MdClassDelete(tool).prepareMdClassDelete(project, fqn, target, container,
-            true, force, service, resolution);
+            new MdClassDelete.DeleteMode(true, force), service, resolution);
         JsonObject result = JsonParser.parseString(json).getAsJsonObject();
         assertFalse("rejecting human consent must prevent deletion: " + json,
             result.get("success").getAsBoolean());
@@ -148,7 +148,7 @@ public class DeleteMetadataToolSubsystemConsentTest
     {
         Subsystem b = subsystem("B", a);
         String json = new MdClassDelete(tool).prepareMdClassDelete(project, "Subsystem.A", a, "Configuration",
-            false, false, service, resolution);
+            new MdClassDelete.DeleteMode(false, false), service, resolution);
         JsonObject result = JsonParser.parseString(json).getAsJsonObject();
         assertTrue(json, result.get("success").getAsBoolean());
         assertEquals("preview", result.get("action").getAsString());

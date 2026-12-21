@@ -4,8 +4,8 @@
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "adopt_metadata_object"}},
    {"tool": "adopt_metadata_object", "args": {"projectName": "УправлениеТорговлей", "extensionProjectName": "ДоработкиУТ", "fqn": "Catalog.Номенклатура.Form.ItemForm"}},
-   {"tool": "get_form_screenshot", "args": {"projectName": "ДоработкиУТ", "formPath": "Catalog.Номенклатура.Form.ItemForm"}},
-   {"tool": "get_form_layout_snapshot", "args": {"projectName": "ДоработкиУТ", "formPath": "Catalog.Номенклатура.Form.ItemForm"}}
+   {"tool": "get_form_screenshot", "args": {"projectName": "ДоработкиУТ", "fqn": "Catalog.Номенклатура.Form.ItemForm"}},
+   {"tool": "get_form_layout_snapshot", "args": {"projectName": "ДоработкиУТ", "fqn": "Catalog.Номенклатура.Form.ItemForm"}}
   ],
   "expected_result": "Форма элемента Номенклатуры добавлена (адаптирована) в расширение ДоработкиУТ, после чего показаны её скриншот и рассчитанная раскладка элементов.",
   "confidence": 4
@@ -52,7 +52,7 @@
    {"tool": "get_tool_guide", "args": {"toolName": "go_to_definition"}},
    {"tool": "go_to_definition", "args": {"projectName": "TestConfiguration", "symbol": "ПолучитьКурс"}},
    {"tool": "get_tool_guide", "args": {"toolName": "get_method_call_hierarchy"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "<путь модуля из go_to_definition>", "methodName": "ПолучитьКурс", "direction": "callers"}}
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "<путь модуля из go_to_definition>", "methodName": "ПолучитьКурс", "direction": "callers"}}
   ],
   "expected_result": "Метод ПолучитьКурс найден через семантические (AST) инструменты, устойчивые к диалекту BSL, показано место определения и все вызывающие места.",
   "confidence": 4
@@ -89,7 +89,7 @@
    {"tool": "get_tool_guide", "args": {"toolName": "create_metadata"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ИнтеграцияAPI", "commonModuleKind": "Server", "serverCall": true, "privileged": true}},
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "CommonModule.ИнтеграцияAPI", "moduleType": "Module", "mode": "append", "source": "Функция ОтправитьЗапрос() Экспорт\n\nКонецФункции"}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ИнтеграцияAPI", "moduleType": "Module", "mode": "append", "source": "Функция ОтправитьЗапрос() Экспорт\n\nКонецФункции"}}
   ],
   "expected_result": "Создан серверный привилегированный общий модуль ИнтеграцияAPI с флагом вызова сервера, и в него добавлена экспортная функция ОтправитьЗапрос.",
   "confidence": 5
@@ -124,15 +124,15 @@
   "id": "c036",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "import_configuration_from_xml"}},
-   {"tool": "import_configuration_from_xml", "args": {"projectName": "ERP", "importPath": "D:\\unload"}},
+   {"tool": "import_configuration_from_xml", "args": {"projectName": "ERP", "importPath": "data/unload"}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "ERP", "infobaseFile": "D:\\bases\\erp", "mode": "create"}},
+   {"tool": "create_infobase", "args": {"projectName": "ERP", "infobaseFile": "data/bases/erp", "mode": "create"}},
    {"tool": "get_tool_guide", "args": {"toolName": "update_database"}},
    {"tool": "update_database", "args": {"projectName": "ERP", "confirm": true}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_launch_config"}},
    {"tool": "create_launch_config", "args": {"projectName": "ERP", "clientType": "thin"}}
   ],
-  "expected_result": "Проект ERP создан из XML-выгрузки D:\\unload, для него развёрнута файловая база D:\\bases\\erp, база обновлена конфигурацией и создана конфигурация запуска тонкого клиента.",
+  "expected_result": "Проект ERP создан из XML-выгрузки data/unload, для него развёрнута файловая база data/bases/erp, база обновлена конфигурацией и создана конфигурация запуска тонкого клиента.",
   "confidence": 5
  },
  {
@@ -186,8 +186,8 @@
  {
   "id": "c041",
   "calls": [
-   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "formPath": "Catalog.Номенклатура.Form.ItemForm"}},
-   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "formPath": "Catalog.Номенклатура.Form.ItemForm"}}
+   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура.Form.ItemForm"}},
+   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура.Form.ItemForm"}}
   ],
   "expected_result": "Показаны скриншот формы элемента Номенклатуры и рассчитанная раскладка элементов, чтобы увидеть, какие поля конфликтуют.",
   "confidence": 5
@@ -195,10 +195,10 @@
  {
   "id": "c042",
   "calls": [
-   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "formPath": "Document.SalesOrder.Form.DocumentForm", "mode": "full"}},
+   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Form.DocumentForm", "mode": "full"}},
    {"tool": "get_tool_guide", "args": {"toolName": "modify_metadata"}},
    {"tool": "modify_metadata", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Form.DocumentForm.Field.СуммаДокумента", "properties": [{"name": "readOnly", "value": true}]}},
-   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "formPath": "Document.SalesOrder.Form.DocumentForm", "refresh": true}}
+   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Form.DocumentForm", "refresh": true}}
   ],
   "expected_result": "Показан состав элементов формы DocumentForm, полю СуммаДокумента установлено свойство 'только для чтения', и показан итоговый вид формы.",
   "confidence": 4
@@ -206,7 +206,7 @@
  {
   "id": "c043",
   "calls": [
-   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "templatePath": "Document.SalesOrder.Template.СчетНаОплату"}},
+   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.СчетНаОплату"}},
    {"tool": "get_metadata_details", "args": {"projectName": "TestConfiguration", "objectFqns": ["Document.SalesOrder"]}}
   ],
   "expected_result": "Показан отрисованный макет печатной формы СчетНаОплату и свойства документа SalesOrder, от которого этот макет берётся.",
@@ -217,9 +217,9 @@
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "run_yaxunit_tests"}},
    {"tool": "run_yaxunit_tests", "args": {"projectName": "TestConfiguration"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "<модуль упавшего теста из run_yaxunit_tests>", "methodName": "<имя упавшего теста из run_yaxunit_tests>"}},
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "<модуль упавшего теста из run_yaxunit_tests>", "methodName": "<имя упавшего теста из run_yaxunit_tests>"}},
    {"tool": "get_tool_guide", "args": {"toolName": "set_breakpoint"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "<модуль упавшего теста из run_yaxunit_tests>", "lineNumber": "<строка падения из run_yaxunit_tests>"}}
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "<модуль упавшего теста из run_yaxunit_tests>", "lineNumber": "<строка падения из run_yaxunit_tests>"}}
   ],
   "expected_result": "Тесты YAXUnit прогнаны, найден упавший тест, показан его код и на месте падения поставлен брейкпоинт для дальнейшей отладки.",
   "confidence": 4
@@ -260,7 +260,7 @@
   "calls": [
    {"tool": "get_subsystem_content", "args": {"projectName": "TestConfiguration", "subsystemFqn": "Subsystem.Продажи"}},
    {"tool": "get_metadata_details", "args": {"projectName": "TestConfiguration", "objectFqns": ["<основной документ из get_subsystem_content>"]}},
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "objectName": "<основной документ из get_subsystem_content>"}}
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "fqn": "<основной документ из get_subsystem_content>"}}
   ],
   "expected_result": "Показано содержимое подсистемы Продажи, реквизиты её основного документа и список модулей этого документа.",
   "confidence": 4
@@ -269,8 +269,8 @@
   "id": "c049",
   "calls": [
    {"tool": "search_in_code", "args": {"projectName": "TestConfiguration", "query": "Скидка"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "<самый релевантный модуль из search_in_code>"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "<тот же модуль>", "methodName": "<главный метод из get_module_structure>"}}
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "<самый релевантный модуль из search_in_code>"}},
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "<тот же модуль>", "methodName": "<главный метод из get_module_structure>"}}
   ],
   "expected_result": "Найдены упоминания слова 'Скидка' в коде, открыт самый релевантный модуль, показана его структура и код главного метода расчёта скидок.",
   "confidence": 4
@@ -279,8 +279,8 @@
   "id": "c050",
   "calls": [
    {"tool": "go_to_definition", "args": {"projectName": "TestConfiguration", "symbol": "ОбщегоНазначения.ЗначениеРеквизита"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "<модуль из go_to_definition>", "methodName": "ЗначениеРеквизита"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "<модуль из go_to_definition>", "methodName": "ЗначениеРеквизита", "direction": "callers"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "<модуль из go_to_definition>", "methodName": "ЗначениеРеквизита"}},
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "<модуль из go_to_definition>", "methodName": "ЗначениеРеквизита", "direction": "callers"}}
   ],
   "expected_result": "Показано место определения метода ОбщегоНазначения.ЗначениеРеквизита с его сигнатурой и список всех мест, откуда он вызывается.",
   "confidence": 5

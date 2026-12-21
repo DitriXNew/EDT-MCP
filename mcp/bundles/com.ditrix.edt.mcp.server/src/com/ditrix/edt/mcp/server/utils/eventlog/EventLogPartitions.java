@@ -57,7 +57,7 @@ final class EventLogPartitions
         }
         catch (IOException e)
         {
-            throw new EventLogException("Failed to list log directory " + logDir + ": " + e.getMessage(), e);
+            throw new EventLogException("Failed to list log directory " + EventLogReader.shown(logDir) + ": " + e.getMessage(), e);
         }
         for (Path partition : all)
         {

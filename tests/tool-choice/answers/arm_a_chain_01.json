@@ -15,7 +15,7 @@
     "tool": "list_modules",
     "args": {
      "projectName": "TestConfiguration",
-     "objectName": "РеализацияТоваров",
+     "fqn": "Document.РеализацияТоваров",
      "metadataType": "documents"
     }
    },
@@ -23,7 +23,8 @@
     "tool": "read_method_source",
     "args": {
      "projectName": "TestConfiguration",
-     "modulePath": "Documents/РеализацияТоваров/Ext/ObjectModule.bsl",
+     "fqn": "Document.РеализацияТоваров",
+     "moduleType": "ObjectModule",
      "methodName": "ОбработкаПроведения"
     }
    },
@@ -31,7 +32,8 @@
     "tool": "set_breakpoint",
     "args": {
      "projectName": "TestConfiguration",
-     "modulePath": "Documents/РеализацияТоваров/Ext/ObjectModule.bsl",
+     "fqn": "Document.РеализацияТоваров",
+     "moduleType": "ObjectModule",
      "lineNumber": 5
     }
    }
@@ -128,14 +130,14 @@
     "tool": "get_module_structure",
     "args": {
      "projectName": "УправлениеТорговлей",
-     "modulePath": "CommonModules/Расчеты/Module.bsl"
+     "fqn": "CommonModule.Расчеты"
     }
    },
    {
     "tool": "set_breakpoint",
     "args": {
      "projectName": "УправлениеТорговлей",
-     "modulePath": "CommonModules/Расчеты/Module.bsl",
+     "fqn": "CommonModule.Расчеты",
      "lineNumber": 3
     }
    },
@@ -191,7 +193,7 @@
     "tool": "remove_breakpoint",
     "args": {
      "projectName": "TestConfiguration",
-     "modulePath": "CommonModules/Проведение/Module.bsl"
+     "fqn": "CommonModule.Проведение"
     }
    }
   ],
@@ -222,7 +224,7 @@
     "tool": "read_method_source",
     "args": {
      "projectName": "TestConfiguration",
-     "modulePath": "<путь модуля, найденный на предыдущем шаге>",
+     "fqn": "<путь модуля, найденный на предыдущем шаге>",
      "methodName": "<метод, бросающий ошибку>"
     }
    }
@@ -282,7 +284,7 @@
     "tool": "list_modules",
     "args": {
      "projectName": "TestConfiguration",
-     "objectName": "SalesOrder",
+     "fqn": "Document.SalesOrder",
      "metadataType": "documents"
     }
    },
@@ -290,7 +292,8 @@
     "tool": "read_method_source",
     "args": {
      "projectName": "TestConfiguration",
-     "modulePath": "Documents/SalesOrder/Ext/ObjectModule.bsl",
+     "fqn": "Document.SalesOrder",
+     "moduleType": "ObjectModule",
      "methodName": "РассчитатьСкидку"
     }
    },
@@ -298,7 +301,8 @@
     "tool": "get_method_call_hierarchy",
     "args": {
      "projectName": "TestConfiguration",
-     "modulePath": "Documents/SalesOrder/Ext/ObjectModule.bsl",
+     "fqn": "Document.SalesOrder",
+     "moduleType": "ObjectModule",
      "methodName": "РассчитатьСкидку",
      "direction": "callers"
     }
@@ -315,7 +319,7 @@
     "tool": "write_module_source",
     "args": {
      "projectName": "TestConfiguration",
-     "objectName": "CommonModule.ОбщегоНазначенияРасчеты",
+     "fqn": "CommonModule.ОбщегоНазначенияРасчеты",
      "moduleType": "Module",
      "mode": "append",
      "source": "<текст функции РассчитатьСкидку, перенесённый из ObjectModule>"
@@ -340,7 +344,7 @@
     "tool": "get_module_structure",
     "args": {
      "projectName": "TestConfiguration",
-     "modulePath": "<модуль с наибольшим числом совпадений из search_in_code>"
+     "fqn": "<модуль с наибольшим числом совпадений из search_in_code>"
     }
    }
   ],
@@ -402,7 +406,7 @@
     "tool": "get_module_structure",
     "args": {
      "projectName": "TestConfiguration",
-     "modulePath": "<путь одного из общих модулей из списка list_modules>"
+     "fqn": "<путь одного из общих модулей из списка list_modules>"
     }
    },
    {
@@ -469,11 +473,11 @@
     "tool": "export_configuration_to_xml",
     "args": {
      "projectName": "TestConfiguration",
-     "outputPath": "D:\\release"
+     "outputPath": "data/release"
     }
    }
   ],
-  "expected_result": "Расхождение модели и диска (в т.ч. недостающие .mdo, битые ссылки) чинится через resync_to_disk, после чего конфигурация выгружается в XML в D:\\release через export_configuration_to_xml.",
+  "expected_result": "Расхождение модели и диска (в т.ч. недостающие .mdo, битые ссылки) чинится через resync_to_disk, после чего конфигурация выгружается в XML в data/release через export_configuration_to_xml.",
   "confidence": 4
  },
  {
@@ -535,12 +539,12 @@
     "tool": "build_external_objects",
     "args": {
      "projectName": "ВнешниеОбработки",
-     "outputDir": "D:\\dist",
+     "outputDir": "data/dist",
      "recordBuildTime": true
     }
    }
   ],
-  "expected_result": "Список внешних объектов проекта ВнешниеОбработки смотрится через get_metadata_objects, затем все они собираются в .epf/.erf в папку D:\\dist через build_external_objects с отметкой времени сборки.",
+  "expected_result": "Список внешних объектов проекта ВнешниеОбработки смотрится через get_metadata_objects, затем все они собираются в .epf/.erf в папку data/dist через build_external_objects с отметкой времени сборки.",
   "confidence": 5
  },
  {
@@ -777,7 +781,7 @@
     "tool": "write_module_source",
     "args": {
      "projectName": "ДоработкиУТ",
-     "objectName": "Document.РеализацияТоваров",
+     "fqn": "Document.РеализацияТоваров",
      "moduleType": "ObjectModule",
      "source": "<код перехватчика проведения документа в расширении>"
     }

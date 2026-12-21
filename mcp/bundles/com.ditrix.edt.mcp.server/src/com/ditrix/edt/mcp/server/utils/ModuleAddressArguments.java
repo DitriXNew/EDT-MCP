@@ -503,7 +503,7 @@ public final class ModuleAddressArguments
     public static String missingFileMessage(BslModuleAddress address)
     {
         return "Module '" + address.describe() + "' has no source file yet: its object exists, the module was " //$NON-NLS-1$ //$NON-NLS-2$
-            + "never written. Create it with write_module_source mode=replace."; //$NON-NLS-1$
+            + "never written. Create it with write_module_source mode=create."; //$NON-NLS-1$
     }
 
     /** Our own refusal's text, also an ambiguous Name's; {@code null} for any other failure. */

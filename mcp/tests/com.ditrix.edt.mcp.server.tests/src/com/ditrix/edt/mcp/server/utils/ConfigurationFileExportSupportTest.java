@@ -41,6 +41,9 @@ import com.ditrix.edt.mcp.server.utils.ConfigurationFileExportSupport.SyncState;
  */
 public class ConfigurationFileExportSupportTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private static final String KEY = "outputFile"; //$NON-NLS-1$
 
     private Path dir;
@@ -65,11 +68,11 @@ public class ConfigurationFileExportSupportTest
     @Test
     public void testValidConfigurationAndExtensionNames()
     {
-        OutputFile cf = ConfigurationFileExportSupport.validateOutputFile(KEY, dir.resolve("Main.cf").toString()); //$NON-NLS-1$
+        OutputFile cf = ConfigurationFileExportSupport.validateOutputFile(KEY, AllowedRootsFixture.rooted(dir.resolve("Main.cf"))); //$NON-NLS-1$
         assertTrue(cf.ok());
         assertFalse(cf.isExtensionFile());
         OutputFile cfe = ConfigurationFileExportSupport.validateOutputFile(KEY,
-            dir.resolve("Tests.CFE").toString()); //$NON-NLS-1$
+            AllowedRootsFixture.rooted(dir.resolve("Tests.CFE"))); //$NON-NLS-1$
         assertTrue(cfe.ok());
         assertTrue("the extension check must ignore case", cfe.isExtensionFile()); //$NON-NLS-1$
     }
@@ -78,7 +81,7 @@ public class ConfigurationFileExportSupportTest
     public void testPathIsNormalized()
     {
         OutputFile out = ConfigurationFileExportSupport.validateOutputFile(KEY,
-            dir.resolve("sub").resolve("..").resolve("Main.cf").toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            AllowedRootsFixture.rooted(dir.resolve("sub").resolve("..").resolve("Main.cf"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(out.error(), out.ok());
         assertEquals(dir.resolve("Main.cf"), out.path()); //$NON-NLS-1$
     }
@@ -89,7 +92,7 @@ public class ConfigurationFileExportSupportTest
         OutputFile out = ConfigurationFileExportSupport.validateOutputFile(KEY, "Main.cf"); //$NON-NLS-1$
         assertFalse(out.ok());
         assertNull(out.path());
-        assertTrue(out.error().contains("absolute path")); //$NON-NLS-1$
+        assertTrue(out.error(), out.error().contains("does not start with a configured root name")); //$NON-NLS-1$
         assertTrue("must name the parameter", out.error().startsWith(KEY)); //$NON-NLS-1$
     }
 
@@ -98,7 +101,7 @@ public class ConfigurationFileExportSupportTest
     {
         for (String name : new String[] {"Main.dt", "Main.cf.bak", "Main", ".cf", ".cfe"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         {
-            OutputFile out = ConfigurationFileExportSupport.validateOutputFile(KEY, dir.resolve(name).toString());
+            OutputFile out = ConfigurationFileExportSupport.validateOutputFile(KEY, AllowedRootsFixture.rooted(dir.resolve(name)));
             assertFalse("must refuse " + name, out.ok()); //$NON-NLS-1$
             assertTrue(out.error().contains("ending in .cf")); //$NON-NLS-1$
         }
@@ -109,7 +112,7 @@ public class ConfigurationFileExportSupportTest
     {
         Path missing = dir.resolve("missing"); //$NON-NLS-1$
         OutputFile out = ConfigurationFileExportSupport.validateOutputFile(KEY,
-            missing.resolve("Main.cf").toString()); //$NON-NLS-1$
+            AllowedRootsFixture.rooted(missing.resolve("Main.cf"))); //$NON-NLS-1$
         assertFalse(out.ok());
         assertTrue(out.error().contains(missing.toString()));
         assertFalse(Files.exists(missing));
@@ -119,7 +122,7 @@ public class ConfigurationFileExportSupportTest
     public void testExistingFileIsRefused() throws IOException
     {
         Path existing = Files.writeString(dir.resolve("Main.cf"), "x", StandardCharsets.UTF_8); //$NON-NLS-1$ //$NON-NLS-2$
-        OutputFile out = ConfigurationFileExportSupport.validateOutputFile(KEY, existing.toString());
+        OutputFile out = ConfigurationFileExportSupport.validateOutputFile(KEY, AllowedRootsFixture.rooted(existing));
         assertFalse(out.ok());
         assertTrue(out.error().contains("already exists")); //$NON-NLS-1$
         assertTrue(out.error().contains("never overwrites")); //$NON-NLS-1$
@@ -129,7 +132,7 @@ public class ConfigurationFileExportSupportTest
     public void testExistingFolderWithACfNameIsRefused() throws IOException
     {
         Path folder = Files.createDirectory(dir.resolve("Looks.cf")); //$NON-NLS-1$
-        assertFalse(ConfigurationFileExportSupport.validateOutputFile(KEY, folder.toString()).ok());
+        assertFalse(ConfigurationFileExportSupport.validateOutputFile(KEY, AllowedRootsFixture.rooted(folder)).ok());
     }
 
     // ==================== kindMismatch ====================
@@ -137,8 +140,8 @@ public class ConfigurationFileExportSupportTest
     @Test
     public void testKindMismatch()
     {
-        OutputFile cf = ConfigurationFileExportSupport.validateOutputFile(KEY, dir.resolve("a.cf").toString()); //$NON-NLS-1$
-        OutputFile cfe = ConfigurationFileExportSupport.validateOutputFile(KEY, dir.resolve("a.cfe").toString()); //$NON-NLS-1$
+        OutputFile cf = ConfigurationFileExportSupport.validateOutputFile(KEY, AllowedRootsFixture.rooted(dir.resolve("a.cf"))); //$NON-NLS-1$
+        OutputFile cfe = ConfigurationFileExportSupport.validateOutputFile(KEY, AllowedRootsFixture.rooted(dir.resolve("a.cfe"))); //$NON-NLS-1$
         assertNull(ConfigurationFileExportSupport.kindMismatch(KEY, cf, null, "Config")); //$NON-NLS-1$
         assertNull(ConfigurationFileExportSupport.kindMismatch(KEY, cfe, "Tests", "Config")); //$NON-NLS-1$ //$NON-NLS-2$
         String cfeForConfiguration = ConfigurationFileExportSupport.kindMismatch(KEY, cfe, null, "Config"); //$NON-NLS-1$

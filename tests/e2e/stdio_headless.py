@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from stdio_client import StdioClient, discover
-from harness import Result, declared, project_ready_timeout
+from harness import ALLOWED_ROOTS_ENV, Result, declared, project_ready_timeout
 from read_host_contracts import MOVED_TOOLS, run_contracts, run_runtime_preconditions
 from headless_development_contracts import (READ_TOOLS, WRITE_TOOLS, run_metadata_writes, seed_and_read_modules,
                                            run_designer_writes, run_additional_reads,
@@ -135,6 +135,8 @@ def main():
     extension = root / "extension"
     shutil.copytree(Path(__file__).resolve().parents[1] / "tests", extension)
     log = root / "host.log"
+    # The host and this driver read the same Allowed roots; the scratch folder is one of them.
+    os.environ.setdefault(ALLOWED_ROOTS_ENV, "headless=" + str(root))
     with log.open("wb") as output:
         environment = host_environment(project)
         platform_home = root / "platform-home"
@@ -202,7 +204,7 @@ def main():
             run_additional_reads(invoke)
             run_quick_fix(invoke, read_project)
             run_adoption(invoke, read_project, extension)
-            run_auxiliary_writes(invoke, read_project, workspace)
+            run_auxiliary_writes(invoke, read_project, workspace, root)
             run_registration_writes(invoke, workspace, platform_home / ".1C/1cestart/ibases.v8i")
             def invoke_runtime(name, arguments):
                 response = client.request("tools/call", {"name": name, "arguments": arguments})

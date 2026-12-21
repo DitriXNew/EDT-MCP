@@ -39,18 +39,16 @@ final class MdClassRename
      * without requiring a live workbench.
      */
     String prepareMdClassRename(IProject project, String objectFqn, String newName,
-        MdObject targetObject, boolean confirm, DisableRequest disableRequest, String expectedHash,
-        int maxResults, RenameProgress progress, IMdRefactoringService refactoringService,
+        MdObject targetObject, RenameRun run, IMdRefactoringService refactoringService,
         BmModelResolver.Resolution modelResolution)
     {
         return ReadToolExecution.readOnHost(project, "Prepare metadata rename", () ->
-            planMdClassRename(project, objectFqn, newName, targetObject, confirm, disableRequest,
-                expectedHash, maxResults, progress, refactoringService, modelResolution)).get();
+            planMdClassRename(project, objectFqn, newName, targetObject, run, refactoringService,
+                modelResolution)).get();
     }
 
     java.util.function.Supplier<String> planMdClassRename(IProject project, String objectFqn, String newName,
-        MdObject targetObject, boolean confirm, DisableRequest disableRequest, String expectedHash,
-        int maxResults, RenameProgress progress, IMdRefactoringService refactoringService,
+        MdObject targetObject, RenameRun run, IMdRefactoringService refactoringService,
         BmModelResolver.Resolution modelResolution)
     {
         if (!modelResolution.isAvailable())
@@ -59,8 +57,7 @@ final class MdClassRename
                 "Nothing was renamed.") + " If verification still fails, check get_server_status.").toJson(); //$NON-NLS-1$
         }
 
-        return () -> createMdClassRename(project, objectFqn, newName, targetObject, confirm,
-            disableRequest, expectedHash, maxResults, progress, refactoringService);
+        return () -> createMdClassRename(project, objectFqn, newName, targetObject, run, refactoringService);
     }
 
     /**
@@ -68,9 +65,9 @@ final class MdClassRename
      * cancellation and read-boundary checks of a preview can be exercised with a mocked service.
      */
     String createMdClassRename(IProject project, String objectFqn, String newName,
-        MdObject targetObject, boolean confirm, DisableRequest disableRequest, String expectedHash,
-        int maxResults, RenameProgress progress, IMdRefactoringService refactoringService)
+        MdObject targetObject, RenameRun run, IMdRefactoringService refactoringService)
     {
+        final boolean confirm = run.confirm();
         // Native initialization builds the workspace, so it must run after the preparation read ends.
         // Create refactoring (returns collection because it may also rename in extension projects)
         Collection<IRefactoring> refactorings;
@@ -133,15 +130,15 @@ final class MdClassRename
                 // document, save or reconcile), and a BM read held meanwhile keeps a UI-thread write
                 // transaction waiting for its resource locks - each thread would wait for the other.
                 return (java.util.function.Supplier<String>)() -> service.preview.buildPreview(project, objectFqn, newName,
-                    targetObject, refactorings, maxResults);
+                    targetObject, refactorings, run.maxResults());
             }
             else
             {
                 // Execute mode - perform the rename, applying any disabled indices
                 return (java.util.function.Supplier<String>)() -> new RenameExecution(service).performRename(project, objectFqn, newName,
-                    refactorings, disableRequest, expectedHash, progress,
+                    run, new RenameExecution.ApplyPlan(refactorings,
                     "metadata object", planningEditors.projects(), () -> SpreadsheetRenameGuard.refusal(project, targetObject, objectFqn, //$NON-NLS-1$
-                        spreadsheetOwners, refactorings.size(), spreadsheetRepair));
+                        spreadsheetOwners, refactorings.size(), spreadsheetRepair)));
             }
         }).get();
     }

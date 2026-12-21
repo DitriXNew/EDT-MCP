@@ -5,9 +5,12 @@ application of the project and needs at least one installed extension. The stand
 agent puts the active flag in place of the version (#916); the list must never echo that flag as a version.
 """
 
+import os
+import tempfile
+
 from harness import (
-    call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_no_diff,
-    requires_live_infobase, e2e_test, E2ESkip, PROJECT,
+    call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_not_contains, assert_no_diff,
+    allowed_roots, rooted, requires_live_infobase, e2e_test, E2ESkip, PROJECT,
 )
 
 WST_SERVER_TYPE = "com.e1c.g5.dt.applications.type.wst-server"
@@ -32,7 +35,8 @@ def test_action_and_write_validation_precede_platform_access():
         ({"action": "update", "extensionName": "Runtime"}, "cfePath is required"),
         ({"action": "uninstall"}, "extensionName is required"),
         ({"action": "uninstall", "extensionName": "Runtime", "safeMode": False}, "remove those parameters"),
-        ({"action": "install", "extensionName": "Runtime", "cfePath": "relative.cfe"}, "absolute path"),
+        ({"action": "install", "extensionName": "Runtime", "cfePath": "relative.cfe"},
+         "does not start with a configured root name"),
         ({"action": "list", "confirm": True}, "remove write parameters"),
         ({"action": "list", "expectedHash": "stale"}, "remove write parameters"),
         ({"action": "uninstall", "extensionName": "Runtime", "confirm": True}, "expectedHash is required"),
@@ -44,6 +48,17 @@ def test_action_and_write_validation_precede_platform_access():
     for params, expected in cases:
         error = assert_error(call("infobase_extensions", _args(**params)), "invalid lifecycle request")
         assert_contains(error, expected, "specific actionable validation")
+    # cfePath is '<root>/<path>': an absolute file is refused by its spelling, a missing rooted one by content.
+    missing = os.path.join(tempfile.gettempdir(), "no_such_extension_e2e.cfe")
+    error = assert_error(call("infobase_extensions", _args(action="install", extensionName="Runtime",
+                                                           cfePath=os.path.realpath(missing))), "absolute cfePath")
+    assert_error_quality(error, names=["cfePath"],
+                         suggests=["must be '<root>/<relative path>'"] + [name for name, _ in allowed_roots()])
+    error = assert_error(call("infobase_extensions", _args(action="install", extensionName="Runtime",
+                                                           cfePath=rooted(missing))), "missing rooted cfePath")
+    assert_error_quality(error, names=["Invalid cfePath", "no_such_extension_e2e.cfe"], suggests=["'<root>/<path>'"])
+    for _, folder in allowed_roots():
+        assert_not_contains(error, folder, "the refusal names the file by its root, not its folder")
     guide = call("get_tool_guide", {"toolName": "infobase_extensions"})
     assert_ok(guide, "infobase extensions guide")
     assert_contains(guide.text, "10..386", "publish the transport-safe operation range")

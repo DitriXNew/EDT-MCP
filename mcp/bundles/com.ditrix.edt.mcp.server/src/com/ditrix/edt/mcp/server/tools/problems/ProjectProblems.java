@@ -28,6 +28,7 @@ import com.ditrix.edt.mcp.server.utils.ProjectContext;
 
 import com.ditrix.edt.mcp.server.tools.problems.ProblemMarkers.CollectContext;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemMarkers.ErrorInfo;
+import com.ditrix.edt.mcp.server.tools.problems.ProblemMarkers.ProblemFilter;
 
 /** Reads project markers using the loose object filter or an existing resolved scope. */
 public final class ProjectProblems
@@ -87,20 +88,23 @@ public final class ProjectProblems
     public static String getProjectErrors(String projectName, String severity, String checkId,
         List<String> objects, int limit, boolean detailed, boolean exactScope)
     {
-        return getProjectErrors(projectName, severity, checkId, objects, limit, detailed, exactScope,
-            ProblemModules.NONE, 0);
+        return getProjectErrors(projectName, severity, checkId, objects, new ProblemPage(limit, 0, detailed),
+            exactScope, ProblemModules.NONE);
     }
 
     /**
-     * As {@link #getProjectErrors(String, String, String, List, int, boolean, boolean)} for one PAGE of the
-     * named {@code modules} (none = every module): the module filter is applied to each marker BEFORE the
-     * page, the first {@code offset} matching problems are skipped and at most {@code limit} rows follow. Every
-     * matching problem is still counted, so the report states the total and the offset of the next page.
+     * As {@link #getProjectErrors(String, String, String, List, int, boolean, boolean)} for one {@code page} of
+     * the named {@code modules} (none = every module): the module filter is applied to each marker BEFORE the
+     * page, the first {@code page.offset()} matching problems are skipped and at most {@code page.limit()} rows
+     * follow. Every matching problem is still counted, so the report states the total and the offset of the
+     * next page.
      */
     public static String getProjectErrors(String projectName, String severity, String checkId,
-        List<String> objects, int limit, boolean detailed, boolean exactScope, ProblemModules modules,
-        int offset)
+        List<String> objects, ProblemPage page, boolean exactScope, ProblemModules modules)
     {
+        final int limit = page.limit();
+        final boolean detailed = page.detailed();
+        final int offset = page.offset();
         try
         {
             IMarkerManager markerManager = EdtAccess.validation().getMarkerManager();
@@ -144,9 +148,9 @@ public final class ProjectProblems
             final int[] unresolvedShown = {0};
             final int[] unresolvedFilteredOut = {0};
 
-            final CollectContext collectContext = new CollectContext(finalSeverityFilter,
-                finalCheckId, finalObjects, checkRepository, fixRepository, limit, unresolvedShown,
-                unresolvedFilteredOut, exactScope, null, MarkerRows.modulePathKeys(modules.paths()), offset);
+            final CollectContext collectContext = new CollectContext(new ProblemFilter(finalSeverityFilter,
+                finalCheckId, finalObjects, null, MarkerRows.modulePathKeys(modules.paths()), exactScope),
+                checkRepository, fixRepository, limit, offset, unresolvedShown, unresolvedFilteredOut);
             final List<ErrorInfo> errors = ProblemMarkers.collectErrors(markersByProject, bmModelManager,
                 collectContext);
 

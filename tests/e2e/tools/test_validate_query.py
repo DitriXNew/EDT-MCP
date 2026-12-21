@@ -20,6 +20,7 @@ rubber-stamping.
 
 from harness import (
     module_address,
+    rewrite_module,
     module_file,
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_no_diff, assert_no_diff_rel, FIXTURE_REL_BY_PROJECT,
@@ -351,7 +352,7 @@ def test_stored_module_queries_map_diagnostics_and_skip_dynamic_in_both_language
         assert_ok(listed, "dedicated module model read-back")
         assert_contains(listed.text, "| " + module + " |", "the created module must exist in the model")
         assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
-                  "mode": "replace", "source": source, "overwrite": True}), "write stored query fixture")
+                  "mode": "create", "source": source}), "write stored query fixture")
         saved = read_disk("src/" + path)
         # EDT stores BSL with a BOM and CRLF; the text itself must match exactly.
         assert saved.lstrip("﻿").replace("\r\n", "\n") == source, \
@@ -416,7 +417,7 @@ def test_stored_module_with_regions_is_scanned_where_edt_accepts_a_missing_semic
                   "seed dedicated region module")
         assert_diff_contains("<name>%s</name>" % module, "the dedicated module must be exported")
         assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
-                  "mode": "replace", "source": source, "overwrite": True}), "write the region fixture")
+                  "mode": "create", "source": source}), "write the region fixture")
         saved = read_disk("src/" + path)
         assert saved.lstrip("﻿").replace("\r\n", "\n") == source, "the exact region fixture must reach disk"
         for scope in [{}, {"method": method.upper()}]:
@@ -440,9 +441,7 @@ def test_stored_module_with_regions_is_scanned_where_edt_accepts_a_missing_semic
               '\t#КонецОбласти\n'
               '\tСообщить(Текст);\n'
               'КонецПроцедуры\n')
-    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
-              "mode": "replace", "source": broken, "overwrite": True, "skipSyntaxCheck": True}),
-              "write the broken control")
+    assert_ok(rewrite_module(module_address(path), broken, skipSyntaxCheck=True), "write the broken control")
     err = assert_error(call("validate_query", {"projectName": PROJECT, "fqn": "CommonModule.E2EОбласти921"}),
                        "a syntax error EDT reports must still refuse the module")
     assert_error_quality(err, names=["syntax error at line 4", "not a query"], suggests=["queryText"])

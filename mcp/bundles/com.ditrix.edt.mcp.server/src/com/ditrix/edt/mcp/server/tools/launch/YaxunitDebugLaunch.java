@@ -46,6 +46,9 @@ final class YaxunitDebugLaunch
     /** Per-launch counter for the unique debug-mode report directory name. */
     private static final AtomicLong DEBUG_LAUNCH_COUNTER = new AtomicLong(0);
 
+    /** The YAXUnit parameters file inside a debug run's report directory. */
+    private static final String PARAMS_FILE_NAME = "xUnitParams.json"; //$NON-NLS-1$
+
     /**
      * With {@code debug=true}, spawns the test run in DEBUG mode so
      * breakpoints fire, then returns a Markdown launch handle immediately. Unlike
@@ -69,7 +72,7 @@ final class YaxunitDebugLaunch
             "edt-mcp-yaxunit-debug", projectName + "-" + System.currentTimeMillis() //$NON-NLS-1$ //$NON-NLS-2$
                 + "-" + DEBUG_LAUNCH_COUNTER.getAndIncrement()); //$NON-NLS-1$
         Files.createDirectories(reportDir);
-        Path paramsFile = reportDir.resolve("xUnitParams.json"); //$NON-NLS-1$
+        Path paramsFile = reportDir.resolve(PARAMS_FILE_NAME);
         Path junitFile = reportDir.resolve(RunYaxunitTestsTool.VAL_JUNIT_XML);
         Files.write(paramsFile,
             YaxunitParameters.buildParamsJson(junitFile.toString(), req).getBytes(StandardCharsets.UTF_8));
@@ -120,8 +123,8 @@ final class YaxunitDebugLaunch
         }
         try
         {
-            String error = dispatchDebug(matchingConfig, project, applicationId, appManager,
-                paramsFile, req, execution, reportDir);
+            String error = dispatchDebug(matchingConfig, project, applicationId, appManager, req, execution,
+                reportDir);
             if (error != null)
             {
                 return error;
@@ -136,9 +139,10 @@ final class YaxunitDebugLaunch
     }
 
     private static String dispatchDebug(ILaunchConfiguration matchingConfig, IProject project, String applicationId,
-        IApplicationManager appManager, Path paramsFile, RunRequest req, JobExecution execution, Path reportDir)
+        IApplicationManager appManager, RunRequest req, JobExecution execution, Path reportDir)
         throws CoreException
     {
+        Path paramsFile = reportDir.resolve(PARAMS_FILE_NAME);
         // Fresh-run guarantee — PART OF THE updateBeforeLaunch AUTO-CHAIN: with
         // updateBeforeLaunch=true a YAXUnit debug run is ALWAYS a new session —
         // detect and non-interactively terminate any existing live CLIENT session

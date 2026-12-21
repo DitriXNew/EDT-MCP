@@ -86,31 +86,8 @@ public final class StartupCoordinator
             if (acquired == null) { return STARTING; }
             try (FileLock lock = acquired)
             {
-                var endpoint = registry.read();
-                if (endpoint != null && EndpointRegistry.live(endpoint))
-                { return CONNECTING; }
-                EndpointRegistry.StartupClaim claim;
-                try { claim = registry.readStartupClaim(); }
-                catch (java.io.IOException e) { return unknownStartup(e.getMessage()); }
-                if (claim != null)
-                {
-                    boolean live = claim.namesALiveProcess();
-                    if (claim.isRecent(Instant.now()) && (claim.pid() == null || live)) { return STARTING; }
-                    if (live) { return starter.notReadyMessage() + " " + McpConstants.NOTHING_RAN; }
-                }
-                // A missing listener must never cause a second EDT against an already-open workspace.
-                EndpointRegistry.LockState workspaceLock = registry.workspaceLockState();
-                if (workspaceLock == EndpointRegistry.LockState.UNKNOWN)
-                { return unknownStartup("Cannot probe the EDT workspace lock."); } //$NON-NLS-1$
-                if (workspaceLock == EndpointRegistry.LockState.HELD) { return OCCUPIED; }
-                // An EDT started outside the bootstrap takes the workspace lock seconds after launch.
-                Running running = runningFor();
-                if (running.state() == RunningState.UNKNOWN)
-                {
-                    return unknownStartup("Cannot determine whether EDT is already running: " //$NON-NLS-1$
-                        + running.reason());
-                }
-                if (running.state() == RunningState.PRESENT) { return startingElsewhere(running.pid()); }
+                String answer = answerWithoutLaunch();
+                if (answer != null) { return answer; }
                 EndpointRegistry.atomicWrite(registry.claimPath(), JSON.toJson(new Claim(Instant.now().toString(), null)));
                 // Keep the claim if the provider outcome is uncertain. Never blindly retry a launch.
                 launching.run();
@@ -119,6 +96,43 @@ public final class StartupCoordinator
                 return STARTING;
             }
         }
+    }
+
+    /** @return the answer when EDT must not be launched now (connecting, starting, occupied, uncertain), or null to launch */
+    private String answerWithoutLaunch() throws java.io.IOException
+    {
+        var endpoint = registry.read();
+        if (endpoint != null && EndpointRegistry.live(endpoint))
+        { return CONNECTING; }
+        EndpointRegistry.StartupClaim claim;
+        try { claim = registry.readStartupClaim(); }
+        catch (java.io.IOException e) { return unknownStartup(e.getMessage()); }
+        if (claim != null)
+        {
+            boolean live = claim.namesALiveProcess();
+            if (claim.isRecent(Instant.now()) && (claim.pid() == null || live)) { return STARTING; }
+            if (live) { return starter.notReadyMessage() + " " + McpConstants.NOTHING_RAN; }
+        }
+        // A missing listener must never cause a second EDT against an already-open workspace.
+        EndpointRegistry.LockState workspaceLock = registry.workspaceLockState();
+        if (workspaceLock == EndpointRegistry.LockState.UNKNOWN)
+        { return unknownStartup("Cannot probe the EDT workspace lock."); } //$NON-NLS-1$
+        if (workspaceLock == EndpointRegistry.LockState.HELD) { return OCCUPIED; }
+        // An EDT started outside the bootstrap takes the workspace lock seconds after launch.
+        return answerForRunningEdt();
+    }
+
+    /** @return the answer when an EDT is already running for this workspace or that is unknown, or null */
+    private String answerForRunningEdt()
+    {
+        Running running = runningFor();
+        if (running.state() == RunningState.UNKNOWN)
+        {
+            return unknownStartup("Cannot determine whether EDT is already running: " //$NON-NLS-1$
+                + running.reason());
+        }
+        if (running.state() == RunningState.PRESENT) { return startingElsewhere(running.pid()); }
+        return null;
     }
 
     private static String unknownStartup(String reason)

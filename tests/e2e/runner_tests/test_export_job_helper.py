@@ -1,6 +1,7 @@
 """Owner-job FrontMatter and export consumers wait for the complete domain result."""
 import importlib.util
 import os
+import tempfile
 import unittest
 from unittest import mock
 
@@ -48,6 +49,17 @@ class ExportJobHelperTest(unittest.TestCase):
             with self.assertRaises(H.E2ECallTimeout):
                 H.export_call({"outputPath": "unresolved"})
         self.assertFalse(H.export_output_settled("unresolved"))
+
+    def test_a_rooted_output_is_preserved_under_its_local_folder(self):
+        with tempfile.TemporaryDirectory() as scratch, \
+                mock.patch.dict(os.environ, {H.ALLOWED_ROOTS_ENV: "scratch=" + scratch}), \
+                mock.patch.object(H, "call", side_effect=[PENDING, status("running")]), \
+                mock.patch.object(H, "CALL_TIMEOUT", 0):
+            local = os.path.join(scratch, "dump")
+            with self.assertRaises(H.E2ECallTimeout):
+                H.export_call({"outputPath": H.rooted(local)})
+            self.assertFalse(H.export_output_settled(local), "cleanup must keep the unsettled folder")
+            self.assertFalse(H.export_output_settled("scratch/dump"))
 
     def test_wrong_poll_identity_aborts(self):
         with mock.patch.object(H, "call", return_value=status("done", "\n## Result\n\n" + SUCCESS, "wrong")):

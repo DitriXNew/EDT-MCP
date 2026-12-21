@@ -44,6 +44,7 @@ import org.eclipse.swt.widgets.Text;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
 
 import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.settings.WholeModuleOverwrite;
 import com.ditrix.edt.mcp.server.host.PluginContext;
 import com.ditrix.edt.mcp.server.utils.ConsentSettingsService;
 import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
@@ -781,6 +782,7 @@ public class ToolsTab
         ToolSettingsService.getInstance().setDisabledTools(disabledTools, selectedPreset);
         ConsentSettingsService.getInstance().setAllowedTools(destructiveAllowedTools);
         ToolSettingsService.getInstance().setProgressiveDisclosure(progressiveDisclosure);
+        boolean overwriteBefore = WholeModuleOverwrite.enabled();
         for (Map.Entry<String, Integer> entry : pendingValues.entrySet())
         {
             String key = entry.getKey();
@@ -789,6 +791,11 @@ public class ToolsTab
             {
                 paramSettings.setParameterValue(parts[1], parts[2], entry.getValue());
             }
+        }
+        // The preference changes write_module_source's schema (#1430): clients re-read tools/list.
+        if (overwriteBefore != WholeModuleOverwrite.enabled())
+        {
+            ToolSettingsService.notifyToolsListChangedBounded(ToolSettingsService.NOTIFY_WAIT_MS);
         }
     }
 

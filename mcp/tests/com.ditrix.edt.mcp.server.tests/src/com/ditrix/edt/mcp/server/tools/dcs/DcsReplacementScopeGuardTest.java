@@ -99,7 +99,7 @@ public class DcsReplacementScopeGuardTest
             ((org.eclipse.emf.ecore.EReference)dynamic.eClass().getEStructuralFeature("listSettings")).isContainment());
         var snapshot = EcoreUtil.copy(dynamic.getListSettings());
         var result = DcsDynamicListWriter.plan(dynamic, "replace", "dynamicList", address(ROOT),
-            json("{listSettings:{}}"), null, null, VERSION);
+            json("{listSettings:{}}"), null, VERSION);
         assertFalse("the alleged destructive route is not a supported operation", result.isSuccess());
         assertTrue(result.error(), result.error().contains("supports action='upsert' or 'update'"));
         assertTrue(EcoreUtil.equals(snapshot, dynamic.getListSettings()));

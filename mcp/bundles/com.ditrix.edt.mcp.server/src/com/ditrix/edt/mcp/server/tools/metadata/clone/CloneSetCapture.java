@@ -50,8 +50,9 @@ public final class CloneSetCapture
         IProject destinationHandle = s.target();
         Captured captured = new Captured();
         captured.sourceConfig = MetadataCloneDestination.source(tx, s.sourceNamespace(), projectName);
-        captured.destination = MetadataCloneDestination.read(tx, targetName, s.targetNamespace(), s.extension(),
-            s.baseName(), s.baseNamespace(), s.sourceNamespace(), s.sourceBaseNamespace(),
+        captured.destination = MetadataCloneDestination.read(tx,
+            new MetadataCloneDestination.Projects(targetName, s.targetNamespace(), s.extension(), s.baseName(),
+                s.baseNamespace(), s.sourceNamespace(), s.sourceBaseNamespace()),
             folder -> destinationHandle.getFolder(new org.eclipse.core.runtime.Path(folder)).exists());
         collect(captured, request, rename);
         Set<String> setTops = uniqueTops(captured);
@@ -120,8 +121,9 @@ public final class CloneSetCapture
             try
             {
                 vendorCheck(captured.destination.configuration, item.source, item.newName);
-                item.plan = MetadataClonePlan.captureInto(captured.destination, s.source(), s.sourceModel(),
-                    captured.sourceConfig, item.source, item.newName, s.sourceFs(), false, setTops, rename);
+                item.plan = MetadataClonePlan.captureInto(captured.destination, new MetadataClonePlan.Origin(
+                    s.source(), s.sourceModel(), captured.sourceConfig, item.source, s.sourceFs()), item.newName, false,
+                    setTops, rename);
             }
             catch (MetadataCloneDestination.MissingReferences e)
             {

@@ -593,7 +593,7 @@ public class WindowsEdtStarterTest
         registry.publish(new EndpointRegistry.Endpoint(registry.workspace().toString(), "ready", //$NON-NLS-1$
             ProcessHandle.current().pid(), ProcessHandle.current().info().startInstant().orElseThrow().toString(),
             "1.0.0", EndpointRegistry.IPC_VERSION, //$NON-NLS-1$
-            registry.directory().resolve("socket").toString(), "secret")); //$NON-NLS-1$ //$NON-NLS-2$
+            registry.directory().resolve("socket").toString(), "secret", null)); //$NON-NLS-1$ //$NON-NLS-2$
         var coordinator = new StartupCoordinator(registry, starter(script -> {
             throw new AssertionError("Attaching to a live endpoint must not require WMI"); //$NON-NLS-1$
         }, 1000));

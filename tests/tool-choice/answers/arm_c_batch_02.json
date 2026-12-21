@@ -28,7 +28,7 @@
  {
   "id": "q054",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "objectName": "ЗаказКлиента", "metadataType": "documents"}}
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "fqn": "Document.ЗаказКлиента", "metadataType": "documents"}}
   ],
   "expected_result": "Возвращается список модулей документа ЗаказКлиента (объектный, менеджера, форм и т.д.) в проекте TestConfiguration.",
   "confidence": 4
@@ -37,7 +37,7 @@
   "id": "q055",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "read_module_source"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/ОбщегоНазначения/Module.bsl"}}
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ОбщегоНазначения"}}
   ],
   "expected_result": "Возвращается полный исходный текст общего модуля CommonModule.ОбщегоНазначения проекта TestConfiguration.",
   "confidence": 5
@@ -45,7 +45,7 @@
  {
   "id": "q056",
   "calls": [
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Номенклатура/ObjectModule.bsl", "startLine": 100, "endLine": 150}}
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "moduleType": "ObjectModule", "startLine": 100, "endLine": 150}}
   ],
   "expected_result": "Возвращаются строки 100-150 модуля объекта справочника Номенклатура проекта TestConfiguration.",
   "confidence": 5
@@ -53,7 +53,7 @@
  {
   "id": "q057",
   "calls": [
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Products/Forms/ItemForm/Module.bsl"}}
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Products.Form.ItemForm"}}
   ],
   "expected_result": "Возвращается полный исходный текст модуля формы Catalog.Products.Form.ItemForm проекта TestConfiguration.",
   "confidence": 4
@@ -62,7 +62,7 @@
   "id": "q058",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "read_method_source"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/SalesOrder/ObjectModule.bsl", "methodName": "ПриЗаписи"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "moduleType": "ObjectModule", "methodName": "ПриЗаписи"}}
   ],
   "expected_result": "Возвращается только текст процедуры ПриЗаписи из модуля объекта Document.SalesOrder проекта TestConfiguration.",
   "confidence": 5
@@ -70,7 +70,7 @@
  {
   "id": "q059",
   "calls": [
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Расчеты/Module.bsl", "methodName": "РассчитатьСкидку"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "methodName": "РассчитатьСкидку"}}
   ],
   "expected_result": "Возвращается тело функции РассчитатьСкидку из общего модуля CommonModule.Расчеты проекта TestConfiguration.",
   "confidence": 5
@@ -78,7 +78,7 @@
  {
   "id": "q060",
   "calls": [
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/ПриходнаяНакладная/ObjectModule.bsl", "methodName": "ОбработкаПроведения"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.ПриходнаяНакладная", "moduleType": "ObjectModule", "methodName": "ОбработкаПроведения"}}
   ],
   "expected_result": "Возвращается код процедуры ОбработкаПроведения документа Документ.ПриходнаяНакладная проекта TestConfiguration.",
   "confidence": 5
@@ -87,7 +87,7 @@
   "id": "q061",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "get_module_structure"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/ОбщегоНазначения/Module.bsl"}}
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ОбщегоНазначения"}}
   ],
   "expected_result": "Возвращается таблица процедур и функций модуля CommonModule.ОбщегоНазначения без исходного кода.",
   "confidence": 5
@@ -95,7 +95,7 @@
  {
   "id": "q062",
   "calls": [
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Номенклатура/ManagerModule.bsl"}}
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "moduleType": "ManagerModule"}}
   ],
   "expected_result": "Возвращается структура областей и экспортных методов модуля менеджера справочника Номенклатура проекта TestConfiguration.",
   "confidence": 4
@@ -104,7 +104,7 @@
   "id": "q063",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "get_outgoing_structures"}},
-   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Расчеты/Module.bsl", "method": "ЗаполнитьДанные"}}
+   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "method": "ЗаполнитьДанные"}}
   ],
   "expected_result": "Возвращаются литеральные ключи структуры, которую метод ЗаполнитьДанные модуля CommonModule.Расчеты передаёт в вызываемые методы.",
   "confidence": 4
@@ -112,7 +112,7 @@
  {
   "id": "q064",
   "calls": [
-   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Обмен/Module.bsl"}}
+   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен"}}
   ],
   "expected_result": "Возвращаются ключи структур, формируемых при исходящих вызовах из модуля CommonModule.Обмен целиком.",
   "confidence": 4
@@ -121,7 +121,7 @@
   "id": "q065",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "get_method_call_hierarchy"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Расчеты/Module.bsl", "methodName": "РассчитатьСкидку", "direction": "callers"}}
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "methodName": "РассчитатьСкидку", "direction": "callers"}}
   ],
   "expected_result": "Возвращается список мест, которые вызывают функцию РассчитатьСкидку из CommonModule.Расчеты.",
   "confidence": 5
@@ -129,7 +129,7 @@
  {
   "id": "q066",
   "calls": [
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Проведение/Module.bsl", "methodName": "ПровестиДокумент", "direction": "callees"}}
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Проведение", "methodName": "ПровестиДокумент", "direction": "callees"}}
   ],
   "expected_result": "Возвращается дерево методов, которые вызывает процедура ПровестиДокумент модуля CommonModule.Проведение.",
   "confidence": 4
@@ -138,7 +138,7 @@
   "id": "q067",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "get_symbol_info"}},
-   {"tool": "get_symbol_info", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Расчеты/Module.bsl", "line": 42, "column": 15}}
+   {"tool": "get_symbol_info", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "line": 42, "column": 15}}
   ],
   "expected_result": "Возвращается выведенный тип переменной в строке 42 колонке 15 модуля CommonModule.Расчеты.",
   "confidence": 5
@@ -146,7 +146,7 @@
  {
   "id": "q068",
   "calls": [
-   {"tool": "get_symbol_info", "args": {"projectName": "TestConfiguration", "modulePath": "Catalogs/Products/ObjectModule.bsl", "line": 10, "column": 5}}
+   {"tool": "get_symbol_info", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Products", "moduleType": "ObjectModule", "line": 10, "column": 5}}
   ],
   "expected_result": "Возвращаются сигнатура и документация символа в строке 10 колонке 5 модуля объекта Catalog.Products.",
   "confidence": 4
@@ -155,7 +155,7 @@
   "id": "q069",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "CommonModule.Расчеты", "moduleType": "Module", "mode": "replace"}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "moduleType": "Module", "mode": "replace"}}
   ],
   "expected_result": "Модуль общего модуля CommonModule.Расчеты полностью перезаписывается новым текстом (mode=replace).",
   "confidence": 3
@@ -163,7 +163,7 @@
  {
   "id": "q070",
   "calls": [
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "Catalog.Номенклатура", "mode": "append"}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Номенклатура", "mode": "append"}}
   ],
   "expected_result": "Процедура ПриЗаписи добавляется в конец модуля объекта справочника Номенклатура проекта TestConfiguration.",
   "confidence": 3
@@ -171,7 +171,7 @@
  {
   "id": "q071",
   "calls": [
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "Catalog.Products", "moduleType": "FormModule", "formName": "ItemForm", "mode": "searchReplace"}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Products.Form.ItemForm", "mode": "searchReplace"}}
   ],
   "expected_result": "Код обработчика события формы Catalog.Products.Form.ItemForm правится точечной заменой фрагмента (searchReplace).",
   "confidence": 3
@@ -179,7 +179,7 @@
  {
   "id": "q072",
   "calls": [
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "CommonModule.Обмен", "moduleType": "Module", "mode": "searchReplace"}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Обмен", "moduleType": "Module", "mode": "searchReplace"}}
   ],
   "expected_result": "Старый фрагмент кода в модуле CommonModule.Обмен заменяется на новый указанным точным старым текстом (searchReplace).",
   "confidence": 4
@@ -189,7 +189,7 @@
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "create_metadata"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Command.ПечатьДокумента"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "objectName": "Document.SalesOrder", "moduleType": "CommandModule", "commandName": "ПечатьДокумента", "mode": "replace"}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Command.ПечатьДокумента", "moduleType": "CommandModule", "mode": "replace"}}
   ],
   "expected_result": "Создаётся команда ПечатьДокумента у документа Document.SalesOrder и в её новый командный модуль записывается код.",
   "confidence": 3
@@ -273,7 +273,7 @@
   "id": "q083",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "get_content_assist"}},
-   {"tool": "get_content_assist", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Расчеты/Module.bsl", "line": 30, "column": 20}}
+   {"tool": "get_content_assist", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "line": 30, "column": 20}}
   ],
   "expected_result": "Возвращается список вариантов автодополнения в позиции строка 30 колонка 20 модуля CommonModule.Расчеты.",
   "confidence": 4
@@ -349,7 +349,7 @@
   "id": "q092",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "apply_quick_fix"}},
-   {"tool": "apply_quick_fix", "args": {"projectName": "TestConfiguration", "checkId": "bsl-doc-comment", "modulePath": "CommonModules/Расчеты/Module.bsl", "line": 12}}
+   {"tool": "apply_quick_fix", "args": {"projectName": "TestConfiguration", "checkId": "bsl-doc-comment", "fqn": "CommonModule.Расчеты", "line": 12}}
   ],
   "expected_result": "К проблеме проверки bsl-doc-comment в модуле CommonModule.Расчеты на строке 12 применяется официальное автоисправление EDT.",
   "confidence": 5

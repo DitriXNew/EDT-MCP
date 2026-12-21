@@ -46,9 +46,7 @@ final class PredefinedRename
      * outside it, exactly as the other branches.
      */
     String renamePredefinedItem(IProject project, Configuration config, String normFqn,
-        String newName, boolean confirm, DisableRequest disableRequest, String expectedHash,
-        int maxResults, RenameProgress progress, PredefinedWriter.PredefinedRef ref,
-        IMdRefactoringService refactoringService)
+        String newName, RenameRun run, PredefinedWriter.PredefinedRef ref, IMdRefactoringService refactoringService)
     {
         String ownerTypeErr = PredefinedWriter.unsupportedOwnerTypeError(ref.ownerType);
         if (ownerTypeErr != null)
@@ -99,13 +97,13 @@ final class PredefinedRename
         {
             return ToolResult.error(lockedReferrers).toJson();
         }
-        if (!confirm)
+        if (!run.confirm())
         {
-            return service.preview.renderPreview(normFqn, newName, refactorings, maxResults,
+            return service.preview.renderPreview(normFqn, newName, refactorings, run.maxResults(),
                 Collections.emptyMap(), Collections.emptyList());
         }
-        return new RenameExecution(service).performRename(project, normFqn, newName, refactorings, disableRequest, expectedHash, progress,
-            "predefined item", planningEditors.projects()); //$NON-NLS-1$
+        return new RenameExecution(service).performRename(project, normFqn, newName, run,
+            new RenameExecution.ApplyPlan(refactorings, "predefined item", planningEditors.projects())); //$NON-NLS-1$
     }
 
     private record PredefinedRenameTarget(PredefinedItem item, String refusal) {}

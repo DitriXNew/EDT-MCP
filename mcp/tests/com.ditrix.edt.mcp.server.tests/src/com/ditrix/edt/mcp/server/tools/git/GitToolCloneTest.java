@@ -163,9 +163,11 @@ public class GitToolCloneTest
         assertTrue(rejection("clone " + URL).contains("exactly two operands")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(rejection("clone").contains("exactly two operands")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(rejection("clone " + URL + " " + quoted(dir) + " extra").contains("exactly two operands")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        assertTrue(rejection("clone " + URL + " repo").contains("ABSOLUTE")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        String dotted = quoted(dir + java.io.File.separator + ".." + java.io.File.separator + "other"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(rejection("clone " + URL + " " + dotted).contains("'..' segments")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String absolute = quoted(java.nio.file.Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath() //$NON-NLS-1$
+            .resolve("repo").toString()); //$NON-NLS-1$
+        assertTrue(rejection("clone " + URL + " " + absolute).contains("must be '<root>/<relative path>'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String dotted = quoted(dir + "/../other"); //$NON-NLS-1$
+        assertTrue(rejection("clone " + URL + " " + dotted).contains("'..'")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test
@@ -209,7 +211,7 @@ public class GitToolCloneTest
     {
         Path parent = freeFolder();
         ProcessBuilder clone = GitEnvironment.processFor(
-            GitCommand.parseCommand("clone " + URL + " " + quoted(parent.resolve("repo").toString())), parent.toFile()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            GitCommand.parseCommand("clone " + URL + " " + quoted(AllowedRootsFixture.rooted(parent.resolve("repo")))), parent.toFile()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(clone.command().toString(), clone.command().contains("init.defaultObjectFormat=sha1")); //$NON-NLS-1$
         assertTrue(clone.command().toString(), clone.command().contains("core.sharedRepository=false")); //$NON-NLS-1$
         assertEquals("sha1", clone.environment().get("GIT_DEFAULT_HASH")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -226,7 +228,7 @@ public class GitToolCloneTest
         assertTrue(DestructiveConsentGate.GATED_TOOLS.contains(GitTool.NAME));
         Path parent = freeFolder();
         Path target = parent.resolve("repo"); //$NON-NLS-1$
-        List<String> argv = GitCommand.parseCommand("clone " + URL + " " + quoted(target.toString())); //$NON-NLS-1$ //$NON-NLS-2$
+        List<String> argv = GitCommand.parseCommand("clone " + URL + " " + quoted(AllowedRootsFixture.rooted(target))); //$NON-NLS-1$ //$NON-NLS-2$
         GitCloneTarget.Checked checked = GitCloneTarget.check(target, List.of());
         assertTrue(String.valueOf(checked.refusal()), checked.ok());
         ConsentPreview preview = GitClone.cloneConsentPreview(argv,
@@ -562,7 +564,7 @@ public class GitToolCloneTest
         Path parent = freeFolder();
         Path occupied = Files.createDirectory(parent.resolve("occupied")); //$NON-NLS-1$
         Files.write(occupied.resolve("a.txt"), "x".getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$ //$NON-NLS-2$
-        JsonObject result = execute(Map.of("command", "clone " + URL + " " + quoted(occupied.toString()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        JsonObject result = execute(Map.of("command", "clone " + URL + " " + quoted(AllowedRootsFixture.rooted(occupied)))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertTrue("the target refusal, not the consent one: " + result, //$NON-NLS-1$
             result.get("error").getAsString().contains("already exists")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -574,7 +576,7 @@ public class GitToolCloneTest
     {
         Path parent = freeFolder();
         Path empty = Files.createDirectory(parent.resolve("empty")); //$NON-NLS-1$
-        JsonObject result = execute(Map.of("command", "clone " + URL + " " + quoted(empty.toString()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        JsonObject result = execute(Map.of("command", "clone " + URL + " " + quoted(AllowedRootsFixture.rooted(empty)))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         String error = result.get("error").getAsString(); //$NON-NLS-1$
         assertTrue("the target refusal, not the consent one: " + error, //$NON-NLS-1$
@@ -591,7 +593,7 @@ public class GitToolCloneTest
     {
         Path parent = freeFolder();
         Path target = parent.resolve("repo"); //$NON-NLS-1$
-        JsonObject result = execute(Map.of("command", "clone " + URL + " " + quoted(target.toString()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        JsonObject result = execute(Map.of("command", "clone " + URL + " " + quoted(AllowedRootsFixture.rooted(target)))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("clone is gated like every write-capable subcommand", //$NON-NLS-1$
             DestructiveConsentGate.consentDeniedMessage(DestructiveConsentGate.ConsentDecision.UNATTENDED,
@@ -621,11 +623,10 @@ public class GitToolCloneTest
         return JsonParser.parseString(new GitTool().execute(params)).getAsJsonObject();
     }
 
-    /** An absolute path in the temporary directory (not created). */
+    /** A target in the temporary directory's Allowed root (not created). */
     private static String absolute(String name)
     {
-        return java.nio.file.Paths.get(System.getProperty("java.io.tmpdir")).toAbsolutePath().normalize() //$NON-NLS-1$
-            .resolve("edt-mcp-clone-" + name).toString(); //$NON-NLS-1$
+        return AllowedRootsFixture.TEMP + "/edt-mcp-clone-" + name; //$NON-NLS-1$
     }
 
     /** {@code text} quoted for the tool's tokenizer, which keeps backslashes inside single quotes. */

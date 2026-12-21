@@ -22,7 +22,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
@@ -39,7 +38,6 @@ import com._1c.g5.v8.dt.mcore.SourceType;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicDbObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogAttribute;
-import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.HierarchyType;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
@@ -151,12 +149,12 @@ public class ModifyMetadataToolFieldListTest
     private static String validateAndPrepare(MdObject target, List<Object> changesOut,
         JsonObject... properties) throws Exception
     {
-        Method validate = MetadataPropertyApplier.class.getDeclaredMethod("validateAndPrepare", IProject.class, //$NON-NLS-1$
-            MetadataScope.class, Configuration.class, Version.class, MdObject.class, List.class, List.class,
+        Method validate = MetadataPropertyApplier.class.getDeclaredMethod("validateAndPrepare", //$NON-NLS-1$
+            MetadataPropertyApplier.BatchContext.class, MdObject.class, List.class, List.class,
             MdNameNormalizer.Report.class, boolean.class);
         validate.setAccessible(true);
-        return (String)validate.invoke(new ModifyMetadataTool(), null, null, null, null, target,
-            Arrays.asList(properties), changesOut, new MdNameNormalizer.Report(true), false);
+        return (String)validate.invoke(new ModifyMetadataTool(), new MetadataPropertyApplier.BatchContext(null, null,
+            null, null), target, Arrays.asList(properties), changesOut, new MdNameNormalizer.Report(true), false);
     }
 
     private static Object fieldOf(Object owner, String name) throws Exception

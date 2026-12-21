@@ -86,7 +86,46 @@ public final class SemanticToolSupport
             .replace("confirm with semantic_index action=start", INDICATOR);
     }
 
+    /**
+     * Removes private locations from semantic text: those of this host first, so a folder inside a project is named
+     * through its project, then the configured documentation and test folders outside them, each by its name.
+     *
+     * @param provider the service whose settings name the folders
+     * @return the scrub
+     */
+    public static java.util.function.UnaryOperator<String> scrub(SemanticSearchService provider)
+    {
+        var host = com.ditrix.edt.mcp.server.utils.LocationScrubber.current();
+        java.util.List<String> configured;
+        try {
+            configured = provider.configuredFolders();
+        } catch (RuntimeException e) { // NOSONAR settings unreadable: the host roots still apply
+            configured = java.util.List.of();
+        }
+        var folders = new com.ditrix.edt.mcp.server.utils.LocationScrubber(configured.stream()
+            .map(com.ditrix.edt.mcp.server.utils.LocationScrubber.Root::folder).toList());
+        return text -> folders.scrub(host.scrub(text));
+    }
+
     public static String coverage(SemanticSearchService.Coverage coverage)
+    {
+        return coverage(coverage, com.ditrix.edt.mcp.server.utils.LocationScrubber.current()::scrub);
+    }
+
+    /**
+     * The coverage section. Its folder lists, missing entries and problems come from the stored index: the private
+     * locations in them (a project folder, the workspace, the home) are replaced by name when rendered, so an index
+     * built before needs no new pass.
+     */
+    public static String coverage(SemanticSearchService.Coverage coverage,
+        java.util.function.UnaryOperator<String> scrubber)
+    {
+        // Raw values first, before Markdown escaping alters their spelling; then the rendered rest.
+        return scrubber.apply(coverageText(coverage, scrubber));
+    }
+
+    private static String coverageText(SemanticSearchService.Coverage coverage,
+        java.util.function.UnaryOperator<String> scrub)
     {
         var result = new StringBuilder("## Coverage\n\n");
         boolean enabled = indexingToolsEnabled();
@@ -105,7 +144,7 @@ public final class SemanticToolSupport
             result.append("For documentation and tests, write queries in the document's own language.\n\n");
         }
         if (coverage.message() != null) {
-            result.append(prose(guidance(coverage.message(), enabled))).append("\n\n");
+            result.append(prose(guidance(scrub.apply(coverage.message()), enabled))).append("\n\n");
         }
         if (coverage.readiness() == SemanticSearchService.Readiness.notIndexed) {
             result.append(enabled ? "Start indexing with `semantic_index action=start` or the indicator.\n\n"
@@ -119,8 +158,8 @@ public final class SemanticToolSupport
         }
         result.append(MarkdownUtils.tableHeader("Source", "Scope", "Indexed", "Pending", "Skipped", "Detail"));
         for (var source : coverage.sources()) {
-            result.append(MarkdownUtils.tableRow(source.source().name(), source.scope(), Long.toString(source.indexed()),
-                Long.toString(source.pending()), Long.toString(source.skipped()), guidance(source.detail(), enabled)));
+            result.append(MarkdownUtils.tableRow(source.source().name(), scrub.apply(source.scope()), Long.toString(source.indexed()),
+                Long.toString(source.pending()), Long.toString(source.skipped()), guidance(scrub.apply(source.detail()), enabled)));
         }
         return result.toString();
     }
@@ -148,15 +187,22 @@ public final class SemanticToolSupport
             case disabled -> "Index: semantic search is disabled (EDT_MCP_SEMANTIC_ENABLED).";
             case needsIndexing -> "Index: needs indexing (" + prose(guidance(String.join("; ", freshness.reasons()), indexingToolsEnabled)) + ")"
                 + (last == null ? "" : "; last completed " + last) + ". Results may be stale; " + start;
-            case indexing -> "Index: indexing now, job " + MarkdownUtils.inlineCode(freshness.jobId()) + " ("
-                + (freshness.automaticJob() ? "an automatic refresh after a change" : "an explicit start: the user, or a semantic_index call")
-                + ")" + (freshness.queuedJobId() == null ? ""
-                    : "; an explicit pass " + MarkdownUtils.inlineCode(freshness.queuedJobId()) + " is queued after it")
-                + "; " + finish(coverage, nowMs, zone) + ". Results come from the last published index"
-                + (last == null ? "" : " (completed " + last + ")")
-                + " until it ends. Do not start another pass; " + (indexingToolsEnabled
-                    ? "poll get_job_status with this jobId to know when it ends." : "watch the Semantic status-bar indicator.");
+            case indexing -> indexingLine(coverage, freshness, nowMs, zone, last, indexingToolsEnabled);
         };
+    }
+
+    /** The verdict while a pass runs: its job, a queued explicit pass, the estimated finish and what to do meanwhile. */
+    private static String indexingLine(SemanticSearchService.Coverage coverage, SemanticSearchService.Freshness freshness,
+        long nowMs, java.time.ZoneId zone, String last, boolean indexingToolsEnabled)
+    {
+        return "Index: indexing now, job " + MarkdownUtils.inlineCode(freshness.jobId()) + " ("
+            + (freshness.automaticJob() ? "an automatic refresh after a change" : "an explicit start: the user, or a semantic_index call")
+            + ")" + (freshness.queuedJobId() == null ? ""
+                : "; an explicit pass " + MarkdownUtils.inlineCode(freshness.queuedJobId()) + " is queued after it")
+            + "; " + finish(coverage, nowMs, zone) + ". Results come from the last published index"
+            + (last == null ? "" : " (completed " + last + ")")
+            + " until it ends. Do not start another pass; " + (indexingToolsEnabled
+                ? "poll get_job_status with this jobId to know when it ends." : "watch the Semantic status-bar indicator.");
     }
 
     // The later of the keyword and vector estimates: both phases must end.

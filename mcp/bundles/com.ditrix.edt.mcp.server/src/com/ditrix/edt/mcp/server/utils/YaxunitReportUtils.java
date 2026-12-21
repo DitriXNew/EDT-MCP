@@ -11,7 +11,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
@@ -95,8 +97,13 @@ public final class YaxunitReportUtils
     private static String render(File junitXml, boolean completed) throws Exception
     {
         JUnitTestResults results = JUnitXmlParser.parse(junitXml);
+        if (!completed)
+        {
+            return JUnitMarkdownFormatter.format(results);
+        }
+        Map<String, List<String>> filters = new LinkedHashMap<>();
         Path paramsFile = junitXml.toPath().resolveSibling("xUnitParams.json"); //$NON-NLS-1$
-        if (completed && results.getTotal() == 0 && Files.exists(paramsFile))
+        if (results.getTotal() == 0 && Files.exists(paramsFile))
         {
             // Read the selections actually written for this report, including reused launches.
             JsonObject params = GsonProvider.fromJson(Files.readString(paramsFile, StandardCharsets.UTF_8),
@@ -104,12 +111,18 @@ public final class YaxunitReportUtils
             JsonObject filter = params.getAsJsonObject("filter"); //$NON-NLS-1$
             if (filter != null)
             {
-                return JUnitMarkdownFormatter.format(results,
-                    filterValues(filter, "modules"), filterValues(filter, "tests")); //$NON-NLS-1$ //$NON-NLS-2$
+                for (String family : FILTER_FAMILIES)
+                {
+                    filters.put(family, filterValues(filter, family));
+                }
             }
         }
-        return JUnitMarkdownFormatter.format(results);
+        return JUnitMarkdownFormatter.formatFinished(results, filters);
     }
+
+    /** The filter families of xUnitParams.json, in the order the zero-match warning lists them. */
+    private static final List<String> FILTER_FAMILIES = List.of("modules", "tests", //$NON-NLS-1$ //$NON-NLS-2$
+        "extensions", "tags"); //$NON-NLS-1$ //$NON-NLS-2$
 
     private static List<String> filterValues(JsonObject filter, String family)
     {

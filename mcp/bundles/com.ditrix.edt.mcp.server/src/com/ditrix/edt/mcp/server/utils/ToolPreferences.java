@@ -14,7 +14,7 @@ import java.util.stream.Collectors;
 /** Preference keys, bounds and storage format shared by tool runtime and settings UI. */
 public final class ToolPreferences
 {
-    /** Semicolon-separated absolute directories. Empty selects the workspace and its parent. */
+    /** {@code name=folder;...}, read through {@link AllowedRoots}. Empty selects the workspace and its parent. */
     public static final String PREF_ALLOWED_ROOTS = "mcpAllowedRoots"; //$NON-NLS-1$
     public static final String DEFAULT_ALLOWED_ROOTS = ""; //$NON-NLS-1$
 

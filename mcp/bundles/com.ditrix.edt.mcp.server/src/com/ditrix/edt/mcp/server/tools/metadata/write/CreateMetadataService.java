@@ -198,6 +198,8 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
         public final CreationSynonyms synonyms = new CreationSynonyms();
         public String comment;
         public TemplateType templateType;
+        /** The resolved {@code templateFile} a new AddIn or BinaryData template copies in, or null. */
+        public java.nio.file.Path templateFile;
         public Integer insertPosition;
         /** A new Report / ExternalReport template becomes the report's main data composition schema. */
         public boolean setAsDefault;
@@ -494,9 +496,9 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
             return created(info, null);
         }
 
-        String created(SuccessInfo info, String templateFilePath)
+        String created(SuccessInfo info, String binaryNote)
         {
-            return success(info, templateFilePath);
+            return success(info, binaryNote);
         }
 
         static String prepare(IProject project, Supplier<Supplier<String>> work)
@@ -519,9 +521,9 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
             return unwrapCauseMessage(exception);
         }
 
-        private static String success(SuccessInfo info, String templateFilePath)
+        private static String success(SuccessInfo info, String binaryNote)
         {
-            return CreationResult.success(info, templateFilePath);
+            return CreationResult.success(info, binaryNote);
         }
     }
 

@@ -53,8 +53,8 @@ final class ComparisonGitPaths
         {
             return;
         }
-        throw new ComparisonException("Project '" + projectName + "' resolves to " + realProject //$NON-NLS-1$ //$NON-NLS-2$
-            + ", which is not inside the git work tree " + realWorkTree //$NON-NLS-1$
+        throw new ComparisonException("The folder of project '" + projectName //$NON-NLS-1$
+            + "' is not inside the git work tree its revisions resolved to (compared by real path)" //$NON-NLS-1$
             + ". Both git sides would read nothing there, and the comparison would report " //$NON-NLS-1$
             + "differences that are an artefact of the path rather than of the revisions. Open the " //$NON-NLS-1$
             + "project from inside its clone, or check the repository with " //$NON-NLS-1$
@@ -109,7 +109,7 @@ final class ComparisonGitPaths
      * project's repository binding changed between them, or one revision resolved through a linked
      * worktree - and checking only the other side let the ancestor's data source be built over a
      * repository nothing had established the project lives in. The mismatch is refused first and
-     * names both paths, because "the ancestor read nothing" and "the ancestor read a different
+     * says so, because "the ancestor read nothing" and "the ancestor read a different
      * repository" call for different fixes and neither is visible in a comparison that quietly
      * succeeds.
      *
@@ -164,9 +164,8 @@ final class ComparisonGitPaths
             return;
         }
         throw new ComparisonException("The two revisions of '" + projectName //$NON-NLS-1$
-            + "' resolved to DIFFERENT git work trees: the other side to " + otherWorkTree //$NON-NLS-1$
-            + " and the common ancestor to " + ancestorWorkTree //$NON-NLS-1$
-            + ". A three-way comparison is three views of ONE repository, so the two sides would " //$NON-NLS-1$
+            + "' resolved to DIFFERENT git work trees: the other side to one and the common ancestor " //$NON-NLS-1$
+            + "to another. A three-way comparison is three views of ONE repository, so the two sides would " //$NON-NLS-1$
             + "be read out of two, and every difference in the report would be an artefact of " //$NON-NLS-1$
             + "that pairing rather than of the revisions. Name two revisions of the same " //$NON-NLS-1$
             + "repository, and check the project's binding with 'git rev-parse " //$NON-NLS-1$

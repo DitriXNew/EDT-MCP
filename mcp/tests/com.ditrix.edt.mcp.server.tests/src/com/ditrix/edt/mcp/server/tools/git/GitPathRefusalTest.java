@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.git;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
@@ -21,6 +23,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.utils.NetworkPathRefusalTest.RecordingProbe;
 import com.ditrix.edt.mcp.server.utils.PathSpelling;
@@ -107,17 +110,28 @@ public class GitPathRefusalTest
     }
 
     @Test
-    public void aCloneTargetMustBeAnAbsolutePathUnderTheAllowedRoots() throws IOException
+    public void aCloneTargetMustBeRootRelative() throws Exception
     {
-        RecordingProbe probe = new RecordingProbe();
-        String share = GitClone.targetRootProblem(SHARE + "\\repo", probe); //$NON-NLS-1$
-        assertNotNull(share);
-        assertTrue(share, share.contains(SHARE + "\\repo")); //$NON-NLS-1$
-        // On Windows the share is absolute and under no root; elsewhere the spelling is not absolute at all.
-        assertTrue(share, share.contains("Allowed roots")); //$NON-NLS-1$
-        assertTrue("asked about " + probe.asked, probe.asked.isEmpty()); //$NON-NLS-1$
-        assertNotNull(GitClone.targetRootProblem("relative-repo")); //$NON-NLS-1$
-        assertNull(GitClone.targetRootProblem(workTree.resolve("repo").toString())); //$NON-NLS-1$
+        String url = "https://example.com/team/repo.git"; //$NON-NLS-1$
+        for (String target : new String[] { SHARE + "\\repo", workTree.resolve("repo").toString(), //$NON-NLS-1$ //$NON-NLS-2$
+            AllowedRootsFixture.TEMP + "/../repo", "~/repo" }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            GitCommand.CommandRejectedException refused = assertThrows(target, GitCommand.CommandRejectedException.class,
+                () -> GitCloneGrammar.checkCloneGrammar(List.of(url, target)));
+            assertTrue(refused.getMessage(), refused.getMessage().contains("Pass '<root>/<relative path>' with one of the Allowed roots: ") //$NON-NLS-1$
+                && refused.getMessage().contains(AllowedRootsFixture.TEMP));
+        }
+        String absolute = assertThrows(GitCommand.CommandRejectedException.class, () -> GitCloneGrammar
+            .checkCloneGrammar(List.of(url, workTree.resolve("repo").toString()))).getMessage(); //$NON-NLS-1$
+        // An absolute target under a root is named in its root form, never echoed.
+        assertTrue(absolute, absolute.startsWith("The clone target must be '<root>/<relative path>', not an absolute path, a home-relative path,"
+            + " a network share, a device path or a URI; here that is '" //$NON-NLS-1$
+            + AllowedRootsFixture.rooted(workTree.resolve("repo")) + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(absolute, absolute.contains(workTree.toString()));
+        String rooted = AllowedRootsFixture.rooted(workTree.resolve("repo")); //$NON-NLS-1$
+        assertTrue(rooted, rooted.startsWith(AllowedRootsFixture.TEMP + "/")); //$NON-NLS-1$
+        assertEquals(rooted, GitCloneGrammar.checkCloneGrammar(List.of(url, rooted)).directory());
+        assertEquals(workTree.resolve("repo"), AllowedRoots.resolve(rooted, "The clone target").path()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** The attached spellings survive the command parser as one argument each, so git reads them as values. */

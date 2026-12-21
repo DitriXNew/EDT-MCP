@@ -83,6 +83,11 @@ public final class CreationRequest
         String normFqn = CreationNames.normalizeLeafName(MetadataTypeUtils.normalizeFqn(fqn), normReport);
         String destinationError = validateDestination(params, projectName, fqn, normFqn, insertPosition);
         if (destinationError != null) return destinationError;
+        if (params.get(CreationTarget.KEY_TEMPLATE_FILE) != null && !CreationProperties.isTemplateFqn(normFqn))
+        {
+            return ToolResult.error("templateFile applies only to a new AddIn or BinaryData template, not to '" //$NON-NLS-1$
+                + fqn + "'. Drop templateFile.").toJson(); //$NON-NLS-1$
+        }
         String formResult = dispatchFormCreation(params, projectName, fqn, normFqn, callType, properties, normReport);
         if (formResult != null)
         {
@@ -114,8 +119,8 @@ public final class CreationRequest
                 expectedNotExists, normReport);
         }
 
-        return new CreationTarget(session).createMetadataNode(params, projectName, fqn, normFqn, insertPosition, properties,
-            expectedNotExists, normReport);
+        return new CreationTarget(session).createMetadataNode(new CreationTarget.NodeRequest(params, projectName, fqn,
+            normFqn, expectedNotExists, normReport), insertPosition, properties);
     }
 
     private String dispatchFormCreation(Map<String, String> params, String projectName, String fqn,

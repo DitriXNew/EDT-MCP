@@ -31,6 +31,7 @@ import com.ditrix.edt.mcp.server.tools.impl.CreateInfobaseTool;
 import com.ditrix.edt.mcp.server.tools.impl.CreateMetadataTool;
 import com.ditrix.edt.mcp.server.tools.dcs.DcsTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteInfobaseTool;
+import com.ditrix.edt.mcp.server.tools.impl.ModifyMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.ExportConfigurationToFileTool;
 import com.ditrix.edt.mcp.server.tools.impl.ExportConfigurationToXmlTool;
@@ -39,7 +40,6 @@ import com.ditrix.edt.mcp.server.tools.impl.GetMethodCallHierarchyTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetProblemSummaryTool;
 import com.ditrix.edt.mcp.server.tools.impl.GetProjectErrorsTool;
 import com.ditrix.edt.mcp.server.tools.launch.LaunchTool;
-import com.ditrix.edt.mcp.server.tools.impl.ModifyMetadataTool;
 import com.ditrix.edt.mcp.server.tools.impl.RenameMetadataObjectTool;
 import com.ditrix.edt.mcp.server.tools.impl.ResyncToDiskTool;
 import com.ditrix.edt.mcp.server.tools.impl.SearchInCodeTool;
@@ -164,13 +164,10 @@ public class SchemaExecuteParamParityTest
             String source = readSource(implDir, cls);
             Set<String> declared = declaredProperties(tool);
             Set<String> read = readKeys(source, parseStringConstants(sharedKeys + "\n" + source)); //$NON-NLS-1$
-            // This retired key is inspected only by the pre-execution refusal, never accepted.
-            // ModifyMetadataToolTest.testRemovedTemplatePayloadRefusedBeforeAnyOtherMutation
-            // verifies the refusal and that tools/list does not advertise the key.
-            if (cls == ModifyMetadataTool.class)
-            {
-                read.remove("template"); //$NON-NLS-1$
-            }
+            // A retired key is read only to refuse it with the tool's own advice, or while a setting withdraws it
+            // from the schema (UnknownArguments.RETIRED). ModifyMetadataToolTest.
+            // testRemovedTemplatePayloadRefusedBeforeAnyOtherMutation verifies the template refusal.
+            read.removeIf(key -> UnknownArguments.RETIRED.contains(tool.getName() + "." + key)); //$NON-NLS-1$
             for (String key : read)
             {
                 if (!declared.contains(key))

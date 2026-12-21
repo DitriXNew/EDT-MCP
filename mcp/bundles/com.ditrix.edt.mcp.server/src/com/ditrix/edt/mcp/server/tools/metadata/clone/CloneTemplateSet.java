@@ -169,8 +169,9 @@ public final class CloneTemplateSet
     {
         Captured captured = new Captured();
         Configuration source = MetadataCloneDestination.source(tx, s.sourceNamespace(), projectName);
-        MetadataCloneDestination destination = MetadataCloneDestination.read(tx, targetName, s.targetNamespace(),
-            s.extension(), s.baseName(), s.baseNamespace(), s.sourceNamespace(), s.sourceBaseNamespace(),
+        MetadataCloneDestination destination = MetadataCloneDestination.read(tx,
+            new MetadataCloneDestination.Projects(targetName, s.targetNamespace(), s.extension(), s.baseName(),
+                s.baseNamespace(), s.sourceNamespace(), s.sourceBaseNamespace()),
             folder -> s.target().getFolder(new org.eclipse.core.runtime.Path(folder)).exists());
         captured.destination = destination.configuration;
         captured.fingerprint.append("target=").append(targetName).append(":extension=").append(s.extension())

@@ -24,6 +24,7 @@ import com.ditrix.edt.mcp.server.host.PluginState;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.tags.model.Tag;
 import com.ditrix.edt.mcp.server.tags.model.TagStorage;
+import com.ditrix.edt.mcp.server.utils.yaml.AbstractProjectYamlStore;
 
 /**
  * Service for managing metadata object tags.
@@ -118,6 +119,40 @@ public class TagService implements IResourceChangeListener {
     }
 
     /**
+     * The tag storage as the file is on disk now, together with whether that same read could not parse
+     * it; for the MCP read tools, which report both.
+     *
+     * @param project the project
+     * @return the detached storage and its parse status, never null
+     */
+    public AbstractProjectYamlStore.Current<TagStorage> getCurrentTags(IProject project) {
+        return store.currentRead(project);
+    }
+
+    /** The note the read tools put before their answer while the tag file cannot be parsed. */
+    public static final String UNPARSEABLE_NOTE = "**Warning:** `.settings/" + TagConstants.TAGS_FILE //$NON-NLS-1$
+        + "` could not be parsed (for example an unresolved merge conflict), so its tags are shown " //$NON-NLS-1$
+        + "as empty and tag edits are refused until the file is fixed.\n\n"; //$NON-NLS-1$
+
+    /** The note the read tools put before their answer when the tag file could not be read at all. */
+    public static final String UNREADABLE_NOTE = "**Warning:** `.settings/" + TagConstants.TAGS_FILE //$NON-NLS-1$
+        + "` could not be read (for example another process is writing it), so its tags are shown " //$NON-NLS-1$
+        + "as empty; try again.\n\n"; //$NON-NLS-1$
+
+    /**
+     * The note for a read the tools answer, or an empty string when the file was read and parsed.
+     *
+     * @param current the read the answer is built from
+     * @return the note to put before the answer
+     */
+    public static String noteFor(AbstractProjectYamlStore.Current<TagStorage> current) {
+        if (current.unreadable()) {
+            return UNREADABLE_NOTE;
+        }
+        return current.unparseable() ? UNPARSEABLE_NOTE : ""; //$NON-NLS-1$
+    }
+
+    /**
      * Gets all defined tags in the project.
      *
      * @param project the project
@@ -162,40 +197,45 @@ public class TagService implements IResourceChangeListener {
      */
     public boolean updateTag(IProject project, String oldName, String newName,
             String color, String description) {
-        boolean result = store.update(project, storage -> {
-            Tag tag = storage.getTagByName(oldName);
-            if (tag == null) {
-                return false;
-            }
-
-            // Check if renaming would conflict
-            if (newName != null && !newName.equals(oldName)
-                    && storage.getTagByName(newName) != null) {
-                return false;
-            }
-
-            // Update assignments if renaming
-            if (newName != null && !newName.equals(oldName)) {
-                Set<String> objects = storage.getObjectsByTag(oldName);
-                tag.setName(newName);
-                for (String fqn : objects) {
-                    storage.unassignTag(fqn, oldName);
-                    storage.assignTag(fqn, newName);
-                }
-            }
-
-            if (color != null) {
-                tag.setColor(color);
-            }
-            if (description != null) {
-                tag.setDescription(description);
-            }
-            return true;
-        }, Boolean.TRUE::equals);
+        boolean result = store.update(project,
+                storage -> applyUpdate(storage, oldName, newName, color, description), Boolean.TRUE::equals);
         if (result) {
             fireTagsChanged(project);
         }
         return result;
+    }
+
+    /** Applies {@link #updateTag} to the storage; false when the tag is missing or the new name is taken. */
+    private static boolean applyUpdate(TagStorage storage, String oldName, String newName,
+            String color, String description) {
+        Tag tag = storage.getTagByName(oldName);
+        if (tag == null) {
+            return false;
+        }
+
+        // Check if renaming would conflict
+        if (newName != null && !newName.equals(oldName)
+                && storage.getTagByName(newName) != null) {
+            return false;
+        }
+
+        // Update assignments if renaming
+        if (newName != null && !newName.equals(oldName)) {
+            Set<String> objects = storage.getObjectsByTag(oldName);
+            tag.setName(newName);
+            for (String fqn : objects) {
+                storage.unassignTag(fqn, oldName);
+                storage.assignTag(fqn, newName);
+            }
+        }
+
+        if (color != null) {
+            tag.setColor(color);
+        }
+        if (description != null) {
+            tag.setDescription(description);
+        }
+        return true;
     }
 
     /**

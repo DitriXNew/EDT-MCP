@@ -118,7 +118,7 @@ public class DeleteInfobaseToolTest
         };
         var result = parse(tool.deleteInfobase(
             InfobaseDeletionTarget.DeleteContext.of(target.project, target.manager, associations, infobases),
-            "project", "prior", null, null, true, false, true, () -> context));
+            new InfobaseRemoval.DeleteRequest("project", "prior", null, null, true, false, true), () -> context));
         assertTrue(result.toString(), result.get("success").getAsBoolean());
         assertEquals(ref.getUuid().toString(), result.get("registrationId").getAsString());
         assertNull(result.toString(), target.defaultId.get());
@@ -239,7 +239,8 @@ public class DeleteInfobaseToolTest
             };
             var result = JsonParser.parseString(tool.deleteInfobase(
                 InfobaseDeletionTarget.DeleteContext.of(state.project, state.manager, associations, null),
-                "project", "non-default", null, null, false, false, true, () -> context)).getAsJsonObject();
+                new InfobaseRemoval.DeleteRequest("project", "non-default", null, null, false, false, true),
+                () -> context)).getAsJsonObject();
             assertEquals(result.toString(), !failRestore, result.get("success").getAsBoolean());
             assertEquals(failRestore ? null : "prior", state.defaultId.get());
             assertEquals("prior", state.launchId.get());
@@ -286,8 +287,9 @@ public class DeleteInfobaseToolTest
                     }
                 };
                 var context = InfobaseDeletionTarget.DeleteContext.of(project, manager, associations, infobases);
-                var response = JsonParser.parseString(tool.deleteInfobase(context, "project", "target", //$NON-NLS-1$ //$NON-NLS-2$
-                    null, null, true, false, confirm, () -> {
+                var response = JsonParser.parseString(tool.deleteInfobase(context,
+                    new InfobaseRemoval.DeleteRequest("project", "target", null, null, true, false, confirm), //$NON-NLS-1$ //$NON-NLS-2$
+                    () -> {
                         captureAttempts.incrementAndGet();
                         throw new IllegalStateException("provider temporarily unavailable"); //$NON-NLS-1$
                     })).getAsJsonObject();
@@ -311,7 +313,8 @@ public class DeleteInfobaseToolTest
         var infobases = mock(com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseManager.class);
         var result = JsonParser.parseString(new InfobaseRemoval().deleteInfobase(
             InfobaseDeletionTarget.DeleteContext.of(project, manager, associations, infobases),
-            "project", null, "exact-name", java.util.UUID.randomUUID().toString(), true, false, true, //$NON-NLS-1$ //$NON-NLS-2$
+            new InfobaseRemoval.DeleteRequest("project", null, "exact-name", java.util.UUID.randomUUID().toString(), //$NON-NLS-1$ //$NON-NLS-2$
+                true, false, true),
             () -> null)).getAsJsonObject();
         assertFalse(result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertTrue(result.get("error").getAsString().contains("current infobase context")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1024,6 +1027,46 @@ public class DeleteInfobaseToolTest
     private static InfobaseDeletionReport.IbIdentity ibId()
     {
         return new InfobaseDeletionReport.IbIdentity("Proj", "app-1", "Demo"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void testADatabaseDirectoryOutsideEveryRootIsNotPrinted()
+    {
+        Path outside = Paths.get(java.io.File.listRoots()[0].getPath(), "edt-mcp-no-root-" //$NON-NLS-1$
+            + java.util.UUID.randomUUID(), "Demo"); //$NON-NLS-1$
+        org.junit.Assume.assumeTrue(com.ditrix.edt.mcp.server.utils.AllowedRoots.display(outside) == null);
+        List<String> notes = List.of(
+            DatabaseFileOutcome.databasePreviewNote(true, outside, SharedDatabaseCheck.SharedDatabase.NOT_SHARED),
+            DatabaseFileOutcome.databaseResultNote(new DbFileOutcome(true, outside, true,
+                SharedDatabaseCheck.SharedDatabase.NOT_SHARED)),
+            DatabaseFileOutcome.databaseResultNote(new DbFileOutcome(true, outside, false,
+                SharedDatabaseCheck.SharedDatabase.NOT_SHARED)),
+            DatabaseFileOutcome.databaseResultNote(new DbFileOutcome(true, outside, false,
+                SharedDatabaseCheck.SharedDatabase.UNKNOWN)));
+        for (String note : notes)
+        {
+            assertFalse(note, note.contains("edt-mcp-no-root-")); //$NON-NLS-1$
+        }
+        assertTrue(notes.get(0), notes.get(0).contains("AND DELETE its database files from disk (IRREVERSIBLE)")); //$NON-NLS-1$
+        assertTrue(notes.get(1), notes.get(1).contains("The database files were deleted from disk.")); //$NON-NLS-1$
+        assertTrue(notes.get(2), notes.get(2).contains("The database files were NOT deleted")); //$NON-NLS-1$
+        assertTrue(notes.get(3), notes.get(3).contains("The database files were KEPT because")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testADatabaseDirectoryInsideARootIsPrintedByItsRootAddress()
+    {
+        List<com.ditrix.edt.mcp.server.utils.AllowedRoots.Root> roots =
+            com.ditrix.edt.mcp.server.utils.AllowedRoots.current().roots();
+        org.junit.Assume.assumeFalse(roots.isEmpty());
+        com.ditrix.edt.mcp.server.utils.AllowedRoots.Root root = roots.get(0);
+        Path inside = root.location().resolve("bases").resolve("Demo"); //$NON-NLS-1$ //$NON-NLS-2$
+        String shown = com.ditrix.edt.mcp.server.utils.AllowedRoots.display(inside);
+        org.junit.Assume.assumeTrue(shown != null);
+        String note = DatabaseFileOutcome.databaseResultNote(new DbFileOutcome(true, inside, true,
+            SharedDatabaseCheck.SharedDatabase.NOT_SHARED));
+        assertTrue(note, note.contains("The database files at '" + shown + "' were deleted from disk.")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(note, note.contains(inside.toString()));
     }
 
     private static final Path DB_DIR = Paths.get("C:", "bases", "Demo"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

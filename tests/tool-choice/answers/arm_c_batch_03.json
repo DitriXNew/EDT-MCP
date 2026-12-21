@@ -30,7 +30,7 @@
   "id": "q104",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "set_breakpoint"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.Расчеты", "lineNumber": 42}}
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "lineNumber": 42}}
   ],
   "expected_result": "Точка останова будет установлена на 42 строке модуля общего модуля Расчеты проекта TestConfiguration.",
   "confidence": 4
@@ -39,7 +39,7 @@
   "id": "q105",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "set_breakpoint"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "Document.SalesOrder", "lineNumber": 15}}
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "lineNumber": 15}}
   ],
   "expected_result": "Точка останова будет установлена на 15 строке модуля объекта Document.SalesOrder проекта TestConfiguration.",
   "confidence": 4
@@ -48,7 +48,7 @@
   "id": "q106",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "remove_breakpoint"}},
-   {"tool": "remove_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModule.Расчеты", "lineNumber": 42}}
+   {"tool": "remove_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "lineNumber": 42}}
   ],
   "expected_result": "Точка останова на 42 строке модуля общего модуля Расчеты проекта TestConfiguration будет снята.",
   "confidence": 4
@@ -268,18 +268,18 @@
   "id": "q133",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "D:\\bases\\test", "mode": "create"}}
+   {"tool": "create_infobase", "args": {"projectName": "TestConfiguration", "infobaseFile": "data/bases/test", "mode": "create"}}
   ],
-  "expected_result": "Для проекта TestConfiguration будет создана новая файловая информационная база в папке D:\\bases\\test.",
+  "expected_result": "Для проекта TestConfiguration будет создана новая файловая информационная база в папке data/bases/test.",
   "confidence": 5
  },
  {
   "id": "q134",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "create_infobase"}},
-   {"tool": "create_infobase", "args": {"projectName": "УправлениеТорговлей", "infobaseFile": "D:\\bases\\prod", "mode": "register", "setDefault": true}}
+   {"tool": "create_infobase", "args": {"projectName": "УправлениеТорговлей", "infobaseFile": "data/bases/prod", "mode": "register", "setDefault": true}}
   ],
-  "expected_result": "Существующая файловая база D:\\bases\\prod будет зарегистрирована для проекта УправлениеТорговлей и установлена основной.",
+  "expected_result": "Существующая файловая база data/bases/prod будет зарегистрирована для проекта УправлениеТорговлей и установлена основной.",
   "confidence": 5
  },
  {

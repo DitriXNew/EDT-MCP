@@ -11,9 +11,10 @@
   "description": "Apply an EDT quick fix to a validation problem. Parameters and examples: get_tool_guide('apply_quick_fix').",
   "params": {
    "checkId": null,
+   "fqn": null,
    "index": null,
    "line": null,
-   "modulePath": null,
+   "moduleType": null,
    "projectName": null,
    "variant": null
   }
@@ -50,7 +51,7 @@
   "params": {
    "access": null,
    "applicationKind": null,
-   "infobaseFile": "Absolute path to the infobase directory. FILE infobases only - server/web are rejected.",
+   "infobaseFile": "File-infobase directory as '<root>/<path>'. FILE infobases only - server/web are rejected.",
    "infobaseName": null,
    "mode": null,
    "password": null,
@@ -249,10 +250,10 @@
    "column": null,
    "contains": null,
    "extendedDocumentation": null,
-   "filePath": null,
+   "fqn": null,
    "limit": null,
    "line": null,
-   "modulePath": null,
+   "moduleType": null,
    "offset": null,
    "projectName": null
   }
@@ -284,7 +285,7 @@
  "get_form_layout_snapshot": {
   "description": "Inspect the calculated visual layout of an EDT form. Parameters and examples: get_tool_guide('get_form_layout_snapshot').",
   "params": {
-   "formPath": null,
+   "fqn": null,
    "mode": null,
    "projectName": null,
    "refresh": null
@@ -293,7 +294,7 @@
  "get_form_screenshot": {
   "description": "Visually inspect an EDT form as rendered by the designer. Parameters and examples: get_tool_guide('get_form_screenshot').",
   "params": {
-   "formPath": null,
+   "fqn": null,
    "projectName": null,
    "refresh": null
   }
@@ -301,9 +302,10 @@
  "get_markers": {
   "description": "Find bookmarks and TODO-style task markers in the workspace. Parameters and examples: get_tool_guide('get_markers').",
   "params": {
-   "filePath": null,
    "limit": null,
    "markerKind": "'bookmark' = manual navigation bookmarks; 'task' = TODO/FIXME/XXX/HACK code markers. Omit for both.",
+   "objectFqns": null,
+   "objects": null,
    "priority": null,
    "projectName": null
   }
@@ -347,18 +349,20 @@
   "params": {
    "direction": "'callers' = who calls this method, 'callees' = what it calls.",
    "extApiPrefix": null,
+   "fqn": null,
    "limit": null,
    "methodName": null,
-   "modulePath": null,
+   "moduleType": null,
    "projectName": null
   }
  },
  "get_module_structure": {
   "description": "Discover procedures, functions, regions, and execution contexts in a BSL module. Parameters and examples: get_tool_guide('get_module_structure').",
   "params": {
+   "fqn": null,
    "includeComments": null,
    "includeVariables": null,
-   "modulePath": null,
+   "moduleType": null,
    "projectName": null,
    "responseFormat": null
   }
@@ -374,9 +378,10 @@
  "get_outgoing_structures": {
   "description": "Discover the fields passed to outgoing or qualified BSL method calls. Parameters and examples: get_tool_guide('get_outgoing_structures').",
   "params": {
+   "fqn": null,
    "limit": null,
    "method": null,
-   "modulePath": null,
+   "moduleType": null,
    "projectName": null,
    "qualifier": null
   }
@@ -438,9 +443,9 @@
   "description": "Inspect the type and documentation of a BSL symbol at its source location. Parameters and examples: get_tool_guide('get_symbol_info').",
   "params": {
    "column": null,
-   "filePath": null,
+   "fqn": null,
    "line": null,
-   "modulePath": null,
+   "moduleType": null,
    "projectName": null
   }
  },
@@ -453,8 +458,8 @@
  "get_template_screenshot": {
   "description": "Visually inspect how a spreadsheet print template renders. Parameters and examples: get_tool_guide('get_template_screenshot').",
   "params": {
-   "projectName": null,
-   "templatePath": null
+   "fqn": null,
+   "projectName": null
   }
  },
  "get_tool_guide": {
@@ -481,8 +486,9 @@
  "go_to_definition": {
   "description": "Locate the source definition of a BSL symbol or metadata object. Parameters and examples: get_tool_guide('go_to_definition').",
   "params": {
+   "fqn": null,
    "includeSource": null,
-   "modulePath": null,
+   "moduleType": null,
    "projectName": null,
    "symbol": null
   }
@@ -526,10 +532,10 @@
  "list_modules": {
   "description": "Discover BSL modules available in an EDT project. Parameters and examples: get_tool_guide('list_modules').",
   "params": {
+   "fqn": null,
    "limit": null,
    "metadataType": null,
    "nameFilter": null,
-   "objectName": null,
    "projectName": null
   }
  },
@@ -571,8 +577,9 @@
  "read_method_source": {
   "description": "Inspect the source of one BSL procedure or function. Parameters and examples: get_tool_guide('read_method_source').",
   "params": {
+   "fqn": null,
    "methodName": null,
-   "modulePath": null,
+   "moduleType": null,
    "projectName": null
   }
  },
@@ -580,7 +587,8 @@
   "description": "Inspect the source of a complete BSL module. Parameters and examples: get_tool_guide('read_module_source').",
   "params": {
    "endLine": null,
-   "modulePath": null,
+   "fqn": null,
+   "moduleType": null,
    "projectName": null,
    "startLine": null
   }
@@ -589,9 +597,9 @@
   "description": "Stop pausing execution at a BSL source breakpoint. Parameters and examples: get_tool_guide('remove_breakpoint').",
   "params": {
    "breakpointId": null,
+   "fqn": null,
    "lineNumber": null,
-   "module": null,
-   "modulePath": null,
+   "moduleType": null,
    "projectName": null
   }
  },
@@ -653,11 +661,12 @@
   "params": {
    "caseSensitive": null,
    "contextLines": null,
-   "fileMask": null,
    "isRegex": null,
    "limit": null,
    "maxResults": null,
    "metadataType": null,
+   "objectFqns": null,
+   "objects": null,
    "outputMode": null,
    "projectName": null,
    "query": null
@@ -676,9 +685,9 @@
  "set_breakpoint": {
   "description": "Pause BSL execution at a selected source line during debugging. Parameters and examples: get_tool_guide('set_breakpoint').",
   "params": {
+   "fqn": null,
    "lineNumber": null,
-   "module": null,
-   "modulePath": null,
+   "moduleType": null,
    "projectName": null
   }
  },
@@ -789,15 +798,12 @@
  "write_module_source": {
   "description": "Create or edit BSL source in a metadata module. Parameters and examples: get_tool_guide('write_module_source').",
   "params": {
-   "commandName": null,
    "expectedHash": "Lost-update guard: the hash from the read that produced your edit. The write is rejected if the module changed since; required for every method-targeted mode.",
    "expectedSource": null,
-   "formName": null,
+   "fqn": null,
    "methodName": "Existing anchor method; required for replaceMethod, insertBefore, and insertAfter.",
    "mode": null,
-   "modulePath": null,
    "moduleType": null,
-   "objectName": null,
    "oldSource": null,
    "overwrite": null,
    "projectName": null,

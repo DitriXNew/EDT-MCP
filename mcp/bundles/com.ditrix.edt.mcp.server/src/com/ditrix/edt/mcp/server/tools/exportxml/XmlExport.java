@@ -17,7 +17,8 @@ import java.util.function.LongPredicate;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 
-import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -60,15 +61,21 @@ public final class XmlExport
     /** Resolution, both staged native attempts and atomic publication belong to this owner. */
     public String runExport(String projectName, Path outputPath, ProgressReporter progress)
     {
+        // The job keeps this answer for get_job_status, so it names roots, never their folders.
+        return LocationScrubber.scrubAnswer(export(projectName, outputPath, progress));
+    }
+
+    private String export(String projectName, Path outputPath, ProgressReporter progress)
+    {
         ExportState state = new ExportState();
         try
         {
             // Refuse incompatible destinations before invoking EDT or preparing staging files.
             progress.add("Resolving export project and destination."); //$NON-NLS-1$
-            String problem = WorkspacePaths.allowedRootProblem(outputPath, KEY_OUTPUT_PATH);
-            if (problem != null)
+            if (!AllowedRoots.contains(outputPath))
             {
-                return ToolResult.error(noRun(problem)).toJson();
+                return ToolResult.error(noRun(KEY_OUTPUT_PATH + " is no longer inside its Allowed root. " //$NON-NLS-1$
+                    + AllowedRoots.advice())).toJson();
             }
             BasicFileAttributes destination = ExportPublication.readDestination(outputPath);
             Validation validation = validate(projectName, outputPath, destination);
@@ -95,8 +102,8 @@ public final class XmlExport
             {
                 return state.finish(null);
             }
-            return runBounded(projectName, outputPath, destination, validation.kind(), outsideWorkspace, method, api,
-                progress, state);
+            return runBounded(projectName, outputPath,
+                new ExportAttempt.Plan(destination, validation.kind(), outsideWorkspace, method, api), progress, state);
         }
         catch (Exception e)
         {
@@ -190,8 +197,8 @@ public final class XmlExport
             + "then retry."; //$NON-NLS-1$
     }
 
-    private String runBounded(String projectName, Path outputPath, BasicFileAttributes destination, ExportKind kind,
-        boolean outsideWorkspace, Method method, Object api, ProgressReporter progress, ExportState state)
+    private String runBounded(String projectName, Path outputPath, ExportAttempt.Plan plan, ProgressReporter progress,
+        ExportState state)
     {
         IProgressMonitor monitor = BackgroundJobAdmission.deadlineMonitor(progress);
         try
@@ -202,8 +209,8 @@ public final class XmlExport
                 progress.remainingMillis(), ignored -> {
                     try
                     {
-                        new ExportAttempt(support, pause, settle, projectName, outputPath, progress, monitor, state)
-                            .run(destination, kind, outsideWorkspace, method, api);
+                        new ExportAttempt(support, new ExportAttempt.RetryPacing(pause, settle), projectName,
+                            outputPath, progress, monitor, state).run(plan);
                     }
                     finally
                     {

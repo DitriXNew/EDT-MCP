@@ -25,7 +25,7 @@ Creating an extension only in the infobase, without an EDT project or a `.cfe`, 
 - `projectName` and `applicationId` are required, including for reads. The application is never inferred.
 - `action` is `list` (default), `install`, `update` or `uninstall`.
 - Writes require `extensionName`: the exact programmatic name, not a synonym or a guessed file stem.
-- Install/update require `cfePath`: an existing, non-empty `.cfe` on the EDT host, addressed by absolute path.
+- Install/update require `cfePath`: an existing, non-empty `.cfe` on the EDT host, addressed as `<root>/<path>`.
 - Install defaults `safeMode` and `protectionFromDangerousActions` to true. Update preserves each omitted
   flag and the installed active state. Explicit false is supported only through the same consent gate.
 - `expectedVersion` optionally requires an exact version in the post-operation read-back. Supply it

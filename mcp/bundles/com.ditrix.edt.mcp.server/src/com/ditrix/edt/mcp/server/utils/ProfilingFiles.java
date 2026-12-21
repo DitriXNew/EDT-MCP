@@ -30,18 +30,10 @@ public final class ProfilingFiles
 {
     private ProfilingFiles() { }
 
-    public static Path absolute(String value, String parameter)
+    /** The caller's {@code <root>/<path>} resolved inside its Allowed root; a refusal names the root names. */
+    public static Path location(String value, String parameter)
     {
-        String network = value == null ? null : WorkspacePaths.networkPathProblem(value, parameter);
-        if (network != null)
-        {
-            throw new IllegalArgumentException(network);
-        }
-        if (value == null || value.isBlank() || !Path.of(value).isAbsolute())
-        {
-            throw new IllegalArgumentException(parameter + " '" + value + "' must be an absolute path. Supply a full path on the EDT host.");
-        }
-        return Path.of(value).normalize();
+        return AllowedRoots.resolve(value, parameter).path();
     }
 
     /** EDT uses the name as a directory and deletes the old name when renaming. */
@@ -63,7 +55,7 @@ public final class ProfilingFiles
 
     public static Path validateExport(String path, String format, IProfilingResult result)
     {
-        Path target = absolute(path, "exportPath");
+        Path target = location(path, "exportPath");
         if (format.equals("csv"))
         {
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS))
@@ -93,7 +85,7 @@ public final class ProfilingFiles
 
     public static Path validateImport(String path)
     {
-        Path source = absolute(path, "importPath");
+        Path source = location(path, "importPath");
         if (!Files.isDirectory(source))
         {
             throw new IllegalArgumentException("importPath '" + path + "' is not a directory. Supply the parent directory holding EDT measurement folders.");
@@ -151,7 +143,8 @@ public final class ProfilingFiles
         {
             if (!Files.isRegularFile(child.resolve(file)) || Files.size(child.resolve(file)) == 0)
             {
-                throw new IOException("EDT export is incomplete at '" + child + "'. Inspect the EDT log and retry in a new directory.");
+                throw new IOException("EDT export is incomplete at '" + AllowedRoots.displayOr(child, name)
+                    + "'. Inspect the EDT log and retry in a new directory.");
             }
         }
         return child;

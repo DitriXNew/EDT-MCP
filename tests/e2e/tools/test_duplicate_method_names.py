@@ -46,7 +46,8 @@ def _seed_duplicate():
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_search_replace_that_adds_a_second_function_of_one_name_is_refused():
-    """The reported case: searchReplace inserts a function whose name the module already declares."""
+    """The reported case: searchReplace inserts a function whose name the module already declares. A text edit
+    may not add a method, and the refusal names the existing declaration and the method mode to use."""
     before = tree_snapshot()
     r = call("write_module_source", {
         "projectName": PROJECT, **module_address(CALC),
@@ -58,7 +59,8 @@ def test_search_replace_that_adds_a_second_function_of_one_name_is_refused():
     err = assert_error(r, "searchReplace adding a second Add")
     assert_error_quality(err, names=["Add"], suggests=["replaceMethod"], ctx="the duplicate is named with the fix")
     assert_contains(err, "Nothing was written", "the refusal says nothing was written")
-    assert_contains(err, "the current module declares it at line 1", "the existing declaration's line is named")
+    assert_contains(err, "'Add' is already declared at line 1 of the module as read, so change it with "
+                    "replaceMethod instead.", "the existing declaration's line is named")
     assert_tree_unchanged(before, "a refused write must not touch the project")
 
 

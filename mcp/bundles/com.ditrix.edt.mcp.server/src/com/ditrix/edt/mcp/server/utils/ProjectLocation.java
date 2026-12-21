@@ -9,7 +9,6 @@ package com.ditrix.edt.mcp.server.utils;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
@@ -31,35 +30,24 @@ public final class ProjectLocation
     public static final String PLACEMENT_EXTERNAL = "external"; //$NON-NLS-1$
 
     public static final String PARAM_DESCRIPTION =
-        "Absolute project folder. Default: <workspace>/<projectName>."; //$NON-NLS-1$
-    public static final String IMPORT_PARAM_DESCRIPTION =
-        PARAM_DESCRIPTION + " Its last folder is the project name."; //$NON-NLS-1$
+        AllowedRoots.describe("Project folder. Default: <projectName> in the workspace folder"); //$NON-NLS-1$
+    public static final String IMPORT_PARAM_DESCRIPTION = AllowedRoots.describe(
+        "Project folder; its last folder is the project name. Default: <projectName> in the workspace folder"); //$NON-NLS-1$
 
     private ProjectLocation()
     {
     }
 
-    /** Parses a supplied absolute folder. Null selects the default. */
+    /** Resolves a supplied {@code <root>/<path>} folder. Null selects the default. */
     public static Path parse(String value)
     {
-        if (value == null)
-        {
-            return null;
-        }
-        Path folder;
-        try
-        {
-            folder = Path.of(value);
-        }
-        catch (InvalidPathException e)
-        {
-            throw new IllegalArgumentException("Invalid location '" + value + "'. Pass an absolute folder path.", e); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        if (!folder.isAbsolute())
-        {
-            throw new IllegalArgumentException(LOCATION + value + "' must be an absolute folder path."); //$NON-NLS-1$
-        }
-        return WorkspacePaths.requireAllowed(folder.normalize(), "location"); //$NON-NLS-1$
+        return value == null ? null : AllowedRoots.resolve(value, "location").path(); //$NON-NLS-1$
+    }
+
+    /** A destination as answers print it: by its root address, so a project folder is not shown as the project. */
+    public static String shown(Path location)
+    {
+        return AllowedRoots.displayOr(location, location.toString());
     }
 
     /** EDT's path-based CLI import uses the last folder as the project name. */
@@ -72,14 +60,14 @@ public final class ProjectLocation
         Path last = location.getFileName();
         if (last == null)
         {
-            throw new IllegalArgumentException(LOCATION + location
+            throw new IllegalArgumentException(LOCATION + shown(location)
                 + "' needs a last folder matching projectName. Pass a folder below the filesystem root."); //$NON-NLS-1$
         }
         String name = last.toString();
         if (requestedName != null && !requestedName.equals(name))
         {
             throw new IllegalArgumentException("projectName '" + requestedName + "' differs from the last folder '" //$NON-NLS-1$ //$NON-NLS-2$
-                + name + "' of location '" + location + "'. Make projectName and the last folder equal."); //$NON-NLS-1$ //$NON-NLS-2$
+                + name + "' of location '" + shown(location) + "'. Make projectName and the last folder equal."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return name;
     }
@@ -99,15 +87,15 @@ public final class ProjectLocation
             org.eclipse.core.runtime.Path.fromOSString(location.toString()));
         if (!status.isOK())
         {
-            return "Invalid location '" + location + "'. " //$NON-NLS-1$ //$NON-NLS-2$
-                + WorkspacePaths.withoutWorkspaceLocation(status.getMessage(), workspace.getRoot().getLocation())
+            return "Invalid location '" + shown(location) + "'. " //$NON-NLS-1$ //$NON-NLS-2$
+                + status.getMessage()
                 + " Choose another location."; //$NON-NLS-1$
         }
         Path root = WorkspacePaths.localPath(workspace.getRoot().getLocation());
         // Eclipse can accept deeply nested locations. Keep project folders disjoint.
         if (root != null && WorkspacePaths.contains(root, location) && !root.resolve(projectName).equals(location))
         {
-            return LOCATION + location + "' is nested in the workspace. Use the default project folder " //$NON-NLS-1$
+            return LOCATION + shown(location) + "' is nested in the workspace. Use the default project folder " //$NON-NLS-1$
                 + "or choose a folder outside the workspace."; //$NON-NLS-1$
         }
         for (IProject existing : workspace.getRoot().getProjects(IContainer.INCLUDE_HIDDEN))
@@ -115,7 +103,7 @@ public final class ProjectLocation
             Path folder = WorkspacePaths.localPath(existing.getLocation());
             if (folder != null && WorkspacePaths.realOverlap(folder, location))
             {
-                return LOCATION + location + "' overlaps the folder of project '" + existing.getName() //$NON-NLS-1$
+                return LOCATION + shown(location) + "' overlaps the folder of project '" + existing.getName() //$NON-NLS-1$
                     + "'. Choose another location."; //$NON-NLS-1$
             }
         }
@@ -134,17 +122,17 @@ public final class ProjectLocation
             }
             if (!Files.isDirectory(location, LinkOption.NOFOLLOW_LINKS))
             {
-                return LOCATION + location + "' exists or cannot be verified as a directory." + alternative; //$NON-NLS-1$
+                return LOCATION + shown(location) + "' exists or cannot be verified as a directory." + alternative; //$NON-NLS-1$
             }
             try (var entries = Files.newDirectoryStream(location))
             {
                 return entries.iterator().hasNext()
-                    ? LOCATION + location + "' is a non-empty directory." + alternative : null; //$NON-NLS-1$
+                    ? LOCATION + shown(location) + "' is a non-empty directory." + alternative : null; //$NON-NLS-1$
             }
         }
         catch (IOException | RuntimeException e)
         {
-            return "Could not check location '" + location + "'. Check that it is accessible." + alternative; //$NON-NLS-1$ //$NON-NLS-2$
+            return "Could not check location '" + shown(location) + "'. Check that it is accessible." + alternative; //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 

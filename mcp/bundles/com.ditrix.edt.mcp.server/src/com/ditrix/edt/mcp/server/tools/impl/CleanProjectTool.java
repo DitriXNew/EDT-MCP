@@ -100,7 +100,7 @@ public class CleanProjectTool implements IMcpTool
      * The real time a platform step may take for a live budget: the budget itself. Only a test whose budget runs on a
      * synthetic clock ({@link RestartSupport#nanoTime}) widens it, so a busy machine cannot spend that budget.
      */
-    private static volatile LongUnaryOperator realTimeAllowance = LongUnaryOperator.identity();
+    private static volatile LongUnaryOperator realTimeAllowance = LongUnaryOperator.identity(); // NOSONAR a stateless function, only ever replaced whole, never mutated
 
     /** Shared by all calls; held by the recovery worker until its platform work actually ends. */
     private static final ReentrantLock RECOVERY_LOCK = new ReentrantLock();

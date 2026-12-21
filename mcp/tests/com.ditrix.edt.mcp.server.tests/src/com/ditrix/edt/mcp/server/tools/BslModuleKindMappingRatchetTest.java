@@ -214,7 +214,6 @@ public class BslModuleKindMappingRatchetTest
         // The trailing segment of a marker presentation, a nested-kind token of the FQN filter.
         expected.put(core + "utils/MetadataTypeUtils.java", List.of("Module")); //$NON-NLS-1$ //$NON-NLS-2$
         expected.put(core + "utils/MethodReferenceValidator.java", List.of("/Module.bsl", "/Module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        expected.put(core + "utils/ProfilingReport.java", List.of("Module")); //$NON-NLS-1$ //$NON-NLS-2$
         return expected;
     }
 }

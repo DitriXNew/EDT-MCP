@@ -11,10 +11,11 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
-import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -47,6 +48,7 @@ public class InfobaseExtensionsTool implements IMcpTool
     private static final String PROTECTION_FROM_DANGEROUS_ACTIONS = "protectionFromDangerousActions"; //$NON-NLS-1$
     private static final String CONFIRM = "confirm"; //$NON-NLS-1$
     private static final String VERIFICATION = "verification"; //$NON-NLS-1$
+    private static final String CFE_PATH = "cfePath"; //$NON-NLS-1$
 
     /** Two application lookup windows precede the operation, whose job also reserves consent. */
     static final int MAX_TIMEOUT_SECONDS = MetadataCascadeBudget.MAX_EXTENSION_TIMEOUT_SECONDS;
@@ -94,7 +96,7 @@ public class InfobaseExtensionsTool implements IMcpTool
             .stringProperty(McpKeys.APPLICATION_ID, "Exact target ID from get_applications; never inferred.", true)
             .enumProperty(McpKeys.ACTION, "Default list.", "list", "install", "update", "uninstall")
             .stringProperty(EXTENSION_NAME, "Required for writes: exact programmatic extension name.")
-            .stringProperty("cfePath", "Required for install/update: absolute path on the EDT host.")
+            .stringProperty(CFE_PATH, AllowedRoots.describe("The .cfe file; required for install/update"))
             .booleanProperty(SAFE_MODE, "Install defaults true; update preserves the installed value.")
             .booleanProperty(PROTECTION_FROM_DANGEROUS_ACTIONS, "Install defaults true; update preserves the installed value.")
             .stringProperty("expectedVersion", "Optional exact read-back version; update verification requires a value different from the installed version unless only a runtime flag changed and no new version is claimed.")
@@ -153,6 +155,12 @@ public class InfobaseExtensionsTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        // Answers name a location by its Allowed root, never by the folder.
+        return LocationScrubber.scrubAnswer(executeInRoots(params));
+    }
+
+    private String executeInRoots(Map<String, String> params)
+    {
         String required = JsonUtils.requireArguments(params, McpKeys.PROJECT_NAME, McpKeys.APPLICATION_ID);
         if (required != null)
         {
@@ -171,14 +179,20 @@ public class InfobaseExtensionsTool implements IMcpTool
             }
             String action = JsonUtils.extractStringArgument(params, McpKeys.ACTION);
             action = action == null ? "list" : action;
-            String file = JsonUtils.extractStringArgument(params, "cfePath");
-            String network = file == null ? null : WorkspacePaths.networkPathProblem(file, "cfePath");
-            if (network != null)
+            String file = JsonUtils.extractStringArgument(params, CFE_PATH);
+            Path cfe;
+            try
             {
-                return ToolResult.error(network).toJson();
+                // Only install and update read the file; other actions refuse it as a parameter.
+                boolean reads = "install".equals(action) || "update".equals(action); //$NON-NLS-1$ //$NON-NLS-2$
+                cfe = file == null ? null : reads ? AllowedRoots.resolve(file, "cfePath").path() : Path.of(""); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            catch (IllegalArgumentException refused)
+            {
+                return ToolResult.error(refused.getMessage()).toJson();
             }
             Request request = new Request(action, JsonUtils.extractStringArgument(params, EXTENSION_NAME),
-                file == null ? null : Path.of(file),
+                cfe,
                 params.containsKey(SAFE_MODE) ? JsonUtils.extractBooleanArgument(params, SAFE_MODE, true) : null,
                 params.containsKey(PROTECTION_FROM_DANGEROUS_ACTIONS)
                     ? JsonUtils.extractBooleanArgument(params, PROTECTION_FROM_DANGEROUS_ACTIONS, true) : null,

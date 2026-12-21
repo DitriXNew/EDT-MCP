@@ -117,7 +117,7 @@ public class GitTool implements IMcpTool
                 + "in EDT (connect the repository / import the cloned projects)") //$NON-NLS-1$
             .stringProperty(GitCommand.KEY_JOB_ID, "'clone' only: the background job it runs in (poll get_job_status)") //$NON-NLS-1$
             .stringProperty(GitCommand.KEY_STATUS, "'clone' only: the job's state - running, done, failed or cancelled") //$NON-NLS-1$
-            .stringProperty(GitCommand.KEY_DIRECTORY, "'clone' only: the real path of the directory cloned into") //$NON-NLS-1$
+            .stringProperty(GitCommand.KEY_DIRECTORY, "'clone' only: the directory cloned into, as '<root>/<path>'") //$NON-NLS-1$
             .stringArrayProperty(GitCommand.KEY_WARNINGS, "'clone' only: what the git integration bundled with EDT cannot " //$NON-NLS-1$
                 + "use in the new repository (a SHA-256 or partial clone), or a staging directory left behind") //$NON-NLS-1$
             .booleanProperty(GitCommand.KEY_CLEANED_UP, "'clone' only, on failure: whether what the clone wrote was " //$NON-NLS-1$

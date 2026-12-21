@@ -113,6 +113,45 @@ class DeclaredTest(unittest.TestCase):
         self.assertEqual([], copies)
 
 
+class AllowedRootsTest(unittest.TestCase):
+    """rooted() spells a local location the way the server takes it; unrooted() reads it back."""
+
+    def setUp(self):
+        self.scratch = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.scratch, ignore_errors=True))
+        self.outer = os.path.join(self.scratch, "outer")
+        self.inner = os.path.join(self.outer, "inner")
+        os.makedirs(self.inner)
+        value = " outer = %s ; inner=%s;;broken;=nofolder" % (self.outer, self.inner)
+        patcher = mock.patch.dict(os.environ, {HARNESS.ALLOWED_ROOTS_ENV: value})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_named_entries_are_parsed_and_malformed_ones_skipped(self):
+        self.assertEqual([("outer", self.outer), ("inner", self.inner)], HARNESS.allowed_roots())
+
+    def test_unset_means_no_roots(self):
+        with mock.patch.dict(os.environ, {HARNESS.ALLOWED_ROOTS_ENV: ""}):
+            self.assertEqual([], HARNESS.allowed_roots())
+
+    def test_the_deepest_root_names_a_location_with_forward_slashes(self):
+        self.assertEqual("inner/a/b.xml", HARNESS.rooted(os.path.join(self.inner, "a", "b.xml")))
+        self.assertEqual("outer/x", HARNESS.rooted(os.path.join(self.outer, "x")))
+        self.assertEqual("inner", HARNESS.rooted(self.inner))
+
+    def test_a_location_outside_every_root_fails_the_test(self):
+        with self.assertRaises(HARNESS.E2EAssertion) as raised:
+            HARNESS.rooted(os.path.join(self.scratch, "elsewhere"))
+        self.assertIn(HARNESS.ALLOWED_ROOTS_ENV, str(raised.exception))
+
+    def test_unrooted_reads_the_root_form_back_case_insensitively(self):
+        local = os.path.join(self.inner, "a", "b.xml")
+        self.assertEqual(os.path.realpath(local), HARNESS.unrooted(HARNESS.rooted(local)))
+        self.assertEqual(os.path.realpath(local), HARNESS.unrooted("INNER\\a\\b.xml"))
+        self.assertEqual(os.path.realpath(self.outer), HARNESS.unrooted("outer"))
+        self.assertEqual(os.path.realpath(local), HARNESS.unrooted(local))
+
+
 class ClusterProbeCleanupTest(unittest.TestCase):
     probe = "McpRegistrationProbe_0123456789abcdef"
     name = "McpServerRegistration_" + probe

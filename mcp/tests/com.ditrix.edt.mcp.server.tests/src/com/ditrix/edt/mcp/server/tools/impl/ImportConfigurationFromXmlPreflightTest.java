@@ -41,6 +41,7 @@ import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.platform.version.Version;
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportLifecycle;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportRunner;
@@ -52,6 +53,9 @@ import com.google.gson.JsonParser;
 /** Issue #669 round-three regressions, executable against the unchanged round-two sources. */
 public class ImportConfigurationFromXmlPreflightTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private final List<IProject> projects = new ArrayList<>();
     private final RecordingRunner runner = new RecordingRunner();
     private final Map<String, String> params = new HashMap<>();
@@ -68,7 +72,7 @@ public class ImportConfigurationFromXmlPreflightTest
         dump = Files.createTempDirectory("import-xml-669-r3-");
         writeDump(true);
         projectName = uniqueName();
-        params.put("importPath", dump.toString());
+        params.put("importPath", AllowedRootsFixture.rooted(dump));
         params.put("projectName", projectName);
         manager = mock(IV8ProjectManager.class);
         activator = mock(Activator.class);
@@ -247,7 +251,7 @@ public class ImportConfigurationFromXmlPreflightTest
     @Test
     public void testMissingPathStillPrecedesDirectoryAndDumpValidation()
     {
-        params.put("importPath", dump.resolve("missing").toString());
+        params.put("importPath", AllowedRootsFixture.rooted(dump.resolve("missing")));
         params.put("projectNature", "unknown.nature");
         assertRefused(execute(), "importPath does not exist");
     }
@@ -256,7 +260,7 @@ public class ImportConfigurationFromXmlPreflightTest
     public void testDirectoryGuardStillPrecedesProjectAndDumpValidation() throws Exception
     {
         createProject(projectName);
-        params.put("importPath", dump.resolve("Configuration.xml").toString());
+        params.put("importPath", AllowedRootsFixture.rooted(dump.resolve("Configuration.xml")));
         params.put("projectNature", "unknown.nature");
         assertRefused(execute(), "importPath is not a directory");
     }

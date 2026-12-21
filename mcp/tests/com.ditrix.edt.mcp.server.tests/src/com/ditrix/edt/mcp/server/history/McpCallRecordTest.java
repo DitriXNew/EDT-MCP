@@ -28,7 +28,8 @@ public class McpCallRecordTest
         // Distinct original sizes (100/200) to prove they round-trip independently of the
         // stored bodies — the recorder passes the PRE-truncation lengths here.
         McpCallRecord record =
-            new McpCallRecord(1234L, "tools/call", "list_projects", "{\"req\":1}", "{\"res\":2}", 42L, 100, 200);
+            new McpCallRecord(1234L, "tools/call", "list_projects", new McpCallRecord.Payload("{\"req\":1}", 100),
+                new McpCallRecord.Payload("{\"res\":2}", 200), 42L);
 
         assertEquals("timestampMs must round-trip", 1234L, record.getTimestampMs());
         assertEquals("method must round-trip", "tools/call", record.getMethod());
@@ -45,7 +46,8 @@ public class McpCallRecordTest
     {
         // method/toolName/requestJson/responseJson are all nullable; the record
         // stores them verbatim without throwing.
-        McpCallRecord record = new McpCallRecord(0L, null, null, null, null, 0L, 0, 0);
+        McpCallRecord record =
+            new McpCallRecord(0L, null, null, new McpCallRecord.Payload(null, 0), new McpCallRecord.Payload(null, 0), 0L);
 
         assertNull("method may be null", record.getMethod());
         assertNull("toolName may be null", record.getToolName());

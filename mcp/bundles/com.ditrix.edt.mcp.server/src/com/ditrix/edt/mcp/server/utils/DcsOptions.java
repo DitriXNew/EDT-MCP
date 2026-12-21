@@ -27,12 +27,20 @@ public final class DcsOptions
         // Utility class
     }
 
-    public static Result render(String rootFqn, TargetKind targetKind, EObject root,
-        DcsAddress address, String type, String configurationLanguage, Version version,
-        Integer requestedLimit, int offset)
+    /**
+     * The DCS root an options request reads: its normalized FQN, its kind, and the transaction-local
+     * root object, which may be {@code null} when the root has no content yet.
+     */
+    public record OptionsRoot(String rootFqn, TargetKind targetKind, EObject root)
     {
+    }
+
+    public static Result render(OptionsRoot target, DcsAddress address, String type, String configurationLanguage,
+        Version version, Integer requestedLimit, int offset)
+    {
+        TargetKind targetKind = target.targetKind();
         DcsReadPointers.OptionsNode node =
-            DcsReadPointers.resolveOptionsNode(rootFqn, root, address);
+            DcsReadPointers.resolveOptionsNode(target.rootFqn(), target.root(), address);
         if (!node.isSuccess())
         {
             return Result.failure(node.error);

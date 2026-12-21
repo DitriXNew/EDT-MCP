@@ -119,7 +119,7 @@
  {
   "id": "q165",
   "calls": [
-   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "formPath": "Catalog.Products.Form.ItemForm"}}
+   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Products.Form.ItemForm"}}
   ],
   "expected_result": "Будет сделан и возвращён скриншот формы Catalog.Products.Form.ItemForm проекта TestConfiguration.",
   "confidence": 5
@@ -127,7 +127,7 @@
  {
   "id": "q166",
   "calls": [
-   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "formPath": "Document.SalesOrder.Form.ListForm", "refresh": true}}
+   {"tool": "get_form_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Form.ListForm", "refresh": true}}
   ],
   "expected_result": "Будет сделан свежий (с обновлённым кешем) скриншот формы списка документа Document.SalesOrder в проекте TestConfiguration.",
   "confidence": 3
@@ -135,7 +135,7 @@
  {
   "id": "q167",
   "calls": [
-   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "formPath": "Catalog.Products.Form.ItemForm"}}
+   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "fqn": "Catalog.Products.Form.ItemForm"}}
   ],
   "expected_result": "Будет возвращено текстовое дерево элементов формы Catalog.Products.Form.ItemForm с их координатами и размерами.",
   "confidence": 5
@@ -143,7 +143,7 @@
  {
   "id": "q168",
   "calls": [
-   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "formPath": "Document.SalesOrder.Form.DocumentForm"}}
+   {"tool": "get_form_layout_snapshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Form.DocumentForm"}}
   ],
   "expected_result": "Будут возвращены рассчитанные размеры и позиции элементов формы Document.SalesOrder.Form.DocumentForm (без изображения).",
   "confidence": 5
@@ -151,7 +151,7 @@
  {
   "id": "q169",
   "calls": [
-   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "templatePath": "Document.SalesOrder.Template.ПечатнаяФорма"}}
+   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder.Template.ПечатнаяФорма"}}
   ],
   "expected_result": "Будет показан рендер макета печатной формы Document.SalesOrder.Template.ПечатнаяФорма проекта TestConfiguration.",
   "confidence": 5
@@ -159,7 +159,7 @@
  {
   "id": "q170",
   "calls": [
-   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "templatePath": "CommonTemplate.ОбщийМакет"}}
+   {"tool": "get_template_screenshot", "args": {"projectName": "TestConfiguration", "fqn": "CommonTemplate.ОбщийМакет"}}
   ],
   "expected_result": "Будет возвращена картинка рендера общего табличного макета CommonTemplate.ОбщийМакет проекта TestConfiguration.",
   "confidence": 5
@@ -311,17 +311,17 @@
  {
   "id": "q189",
   "calls": [
-   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "D:\\build"}}
+   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "data/build"}}
   ],
-  "expected_result": "Все внешние обработки проекта ВнешниеОбработки будут собраны в .epf-файлы и записаны в каталог D:\\build.",
+  "expected_result": "Все внешние обработки проекта ВнешниеОбработки будут собраны в .epf-файлы и записаны в каталог data/build.",
   "confidence": 5
  },
  {
   "id": "q190",
   "calls": [
-   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "objectName": "АнализПродаж", "outputDir": "C:\\out"}}
+   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "objectName": "АнализПродаж", "outputDir": "data/out"}}
   ],
-  "expected_result": "Внешний отчёт АнализПродаж проекта ВнешниеОбработки будет скомпилирован в файл .erf в каталоге C:\\out.",
+  "expected_result": "Внешний отчёт АнализПродаж проекта ВнешниеОбработки будет скомпилирован в файл .erf в каталоге data/out.",
   "confidence": 5
  },
  {
@@ -335,8 +335,8 @@
  {
   "id": "q192",
   "calls": [
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/SalesOrder/ObjectModule.bsl", "methodName": "ПриЗаписи"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/SalesOrder/ObjectModule.bsl", "methodName": "ПриЗаписи", "direction": "callers"}}
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "moduleType": "ObjectModule", "methodName": "ПриЗаписи"}},
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "Document.SalesOrder", "moduleType": "ObjectModule", "methodName": "ПриЗаписи", "direction": "callers"}}
   ],
   "expected_result": "Будет показан исходный код процедуры ПриЗаписи модуля объекта Document.SalesOrder и список мест, откуда она вызывается.",
   "confidence": 3

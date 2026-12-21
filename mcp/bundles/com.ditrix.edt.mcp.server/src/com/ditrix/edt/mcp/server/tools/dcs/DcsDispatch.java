@@ -61,8 +61,7 @@ final class DcsDispatch
             }
             if (DcsXmlChunkUpload.isChunkBody(body))
             {
-                return tool.executeChunk(params, projectName, parsed.address(), action, type, body,
-                    expectedHash, language);
+                return tool.executeChunk(params, this, parsed.address());
             }
             String shapeError = validateActionShape(params, action, type, body, expectedHash, parsed.address());
             if (shapeError != null)
@@ -109,8 +108,8 @@ final class DcsDispatch
                 WriteScope writeScope = new WriteScope();
                 scope = writeScope;
                 handoff = () -> display.accept(() -> WriteScope.runWithScope(writeScope,
-                    () -> result.set(executeWrite(projectName, address, action, type,
-                        parsedBody, expectedHash, language, validation))));
+                    () -> result.set(executeWrite(projectName, new DcsWriteServices.Mutation(address, action,
+                        type, parsedBody, expectedHash, language, validation)))));
             }
             else
             {

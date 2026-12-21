@@ -66,34 +66,34 @@
   "id": "q008",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "import_configuration_from_xml"}},
-   {"tool": "import_configuration_from_xml", "args": {"importPath": "D:\\unload"}}
+   {"tool": "import_configuration_from_xml", "args": {"importPath": "data/unload"}}
   ],
-  "expected_result": "Создаёт новый проект EDT из XML-выгрузки в D:\\unload; имя нового проекта в запросе не названо, потребуется уточнение.",
+  "expected_result": "Создаёт новый проект EDT из XML-выгрузки в data/unload; имя нового проекта в запросе не названо, потребуется уточнение.",
   "confidence": 3
  },
  {
   "id": "q009",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "import_configuration_from_xml"}},
-   {"tool": "import_configuration_from_xml", "args": {"importPath": "C:\\src\\cfg", "projectName": "ERP_Copy"}}
+   {"tool": "import_configuration_from_xml", "args": {"importPath": "data/src/cfg", "projectName": "ERP_Copy"}}
   ],
-  "expected_result": "Создаёт новый проект ERP_Copy из XML-выгрузки конфигурации, лежащей в C:\\src\\cfg.",
+  "expected_result": "Создаёт новый проект ERP_Copy из XML-выгрузки конфигурации, лежащей в data/src/cfg.",
   "confidence": 5
  },
  {
   "id": "q010",
   "calls": [
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "УправлениеТорговлей", "outputPath": "D:\\export"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "УправлениеТорговлей", "outputPath": "data/export"}}
   ],
-  "expected_result": "Выгружает конфигурацию проекта УправлениеТорговлей в XML-файлы в папку D:\\export.",
+  "expected_result": "Выгружает конфигурацию проекта УправлениеТорговлей в XML-файлы в папку data/export.",
   "confidence": 5
  },
  {
   "id": "q011",
   "calls": [
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "C:\\out"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "TestConfiguration", "outputPath": "data/out"}}
   ],
-  "expected_result": "Выгружает конфигурацию проекта TestConfiguration в формат файлов 1С XML в папку C:\\out.",
+  "expected_result": "Выгружает конфигурацию проекта TestConfiguration в формат файлов 1С XML в папку data/out.",
   "confidence": 5
  },
  {

@@ -30,10 +30,20 @@ final class MergeRulesReport
     {
     }
 
-    static String renderWrite(Path file, String basedOn, int existingDecisions, List<RequestedDecision> requested,
-        int replaced, Optional<MergeRuleAuthority> comparison, boolean validated,
-        MergeRulesDocument document, int limit, String zipEntryId)
+    /** What a write did to the decisions: how many the starting document held, those requested, how many replaced. */
+    record DecisionCounts(int existingDecisions, List<RequestedDecision> requested, int replaced)
     {
+    }
+
+    static String renderWrite(Path file, String basedOn, DecisionCounts counts, MergeRulesCheck check,
+        MergeRulesDocument document, int limit)
+    {
+        int existingDecisions = counts.existingDecisions();
+        List<RequestedDecision> requested = counts.requested();
+        int replaced = counts.replaced();
+        Optional<MergeRuleAuthority> comparison = check.comparison();
+        boolean validated = check.validated();
+        String zipEntryId = check.zipEntryId();
         // The target path through the SAME helper as the read report's source label, and for the
         // same reason: the path is the caller's text, not this server's. A file name may hold a
         // line break on the filesystems this server runs on, and concatenated into a heading that

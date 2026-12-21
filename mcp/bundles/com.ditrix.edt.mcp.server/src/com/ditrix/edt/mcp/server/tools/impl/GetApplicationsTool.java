@@ -22,6 +22,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.e1c.g5.dt.applications.ApplicationException;
@@ -473,7 +474,7 @@ public class GetApplicationsTool implements IMcpTool
             return new UpdateStates(cells, null);
         }
         Log.error("get_applications: " + unknownReason, read.failure()); //$NON-NLS-1$
-        return new UpdateStates(cells, unknownReason);
+        return new UpdateStates(cells, LocationScrubber.scrubAnswer(unknownReason));
     }
 
     /**
@@ -609,7 +610,8 @@ public class GetApplicationsTool implements IMcpTool
         {
             Log.error("Error getting update state for application: " + app.getId(), e); //$NON-NLS-1$
             stateObj.addProperty(UPDATE_STATE, "ERROR"); //$NON-NLS-1$
-            stateObj.addProperty(UPDATE_STATE_ERROR, e.getMessage());
+            // EDT's text can name the infobase folder; the answer names no host folder.
+            stateObj.addProperty(UPDATE_STATE_ERROR, LocationScrubber.scrubAnswer(e.getMessage()));
         }
         return stateObj;
     }

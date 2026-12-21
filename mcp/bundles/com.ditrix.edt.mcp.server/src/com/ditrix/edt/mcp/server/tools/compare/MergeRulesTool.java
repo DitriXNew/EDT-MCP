@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -282,8 +284,8 @@ public class MergeRulesTool implements IMcpTool
                 "'read' parses a rules file and reports its decisions; 'write' records decisions " //$NON-NLS-1$
                     + "into one (required).", //$NON-NLS-1$
                 true, MODE_READ, MODE_WRITE)
-            .stringProperty(KEY_FILE_PATH,
-                "Absolute path of the merge-rules file (required). read: the file to parse, " //$NON-NLS-1$
+            .stringProperty(KEY_FILE_PATH, AllowedRoots.describe(
+                "Merge-rules file (required). read: the file to parse, " //$NON-NLS-1$
                     + "'.xml' or the '.zip' a comparison saves - the extension's CASE does not " //$NON-NLS-1$
                     + "matter, '.ZIP' is read. write: this is what picks the container, and here " //$NON-NLS-1$
                     + "the extension must be spelled in LOWER CASE, because EDT's own reader " //$NON-NLS-1$
@@ -294,12 +296,12 @@ public class MergeRulesTool implements IMcpTool
                     + "existing file is OVERWRITTEN only when 'basedOn' names that SAME file, " //$NON-NLS-1$
                     + "whose decisions are carried into the file that REPLACES it; any other " //$NON-NLS-1$
                     + "write over an existing file is refused so decisions are never silently " //$NON-NLS-1$
-                    + "discarded.", //$NON-NLS-1$
+                    + "discarded."), //$NON-NLS-1$
                 true)
-            .stringProperty(KEY_BASED_ON,
+            .stringProperty(KEY_BASED_ON, AllowedRoots.describe(
                 "write: an existing rules file to start from, so its decisions and payload are " //$NON-NLS-1$
                     + "kept and yours are merged in (optional; '.xml' or '.zip', case-" //$NON-NLS-1$
-                    + "insensitive - it is only read, never handed to EDT).") //$NON-NLS-1$
+                    + "insensitive - it is only read, never handed to EDT)")) //$NON-NLS-1$
             .property(KEY_DECISIONS,
                 "write: the decisions to record, as [{path, rule}]. 'path' is the key chain below " //$NON-NLS-1$
                     + "the root - [] = the whole configuration, ['commonModules'] = a whole " //$NON-NLS-1$
@@ -374,7 +376,7 @@ public class MergeRulesTool implements IMcpTool
                     + MODE_WRITE + "' - carrying the payload you meant to record - or drop them " //$NON-NLS-1$
                     + "to read the file.").toJson(); //$NON-NLS-1$
             }
-            return read(filePath, limit);
+            return LocationScrubber.scrubAnswer(read(filePath, limit));
         }
         if (MODE_WRITE.equals(mode))
         {
@@ -397,8 +399,8 @@ public class MergeRulesTool implements IMcpTool
             {
                 return blank;
             }
-            return MergeRulesRequest.write(filePath, basedOn, comparisonId, decisions, limit,
-                authoritySupplier, consentRequester);
+            return LocationScrubber.scrubAnswer(MergeRulesRequest.write(filePath, basedOn, comparisonId, decisions, limit,
+                authoritySupplier, consentRequester));
         }
         return ToolResult.error("Unknown " + KEY_MODE + " '" + mode + "'. Use '" + MODE_READ //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "' to parse a merge-rules file, or '" + MODE_WRITE + "' to record decisions into one.") //$NON-NLS-1$ //$NON-NLS-2$

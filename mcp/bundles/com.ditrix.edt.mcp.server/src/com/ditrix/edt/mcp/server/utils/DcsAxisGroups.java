@@ -82,8 +82,8 @@ final class DcsAxisGroups
         }
         if (DcsAxisHolders.isAxisHolder(member))
         {
-            return DcsAxisHolders.applyAxisHolderPath(group, member, tail, body, action, languages, version, at,
-                kind.groupCatalogue);
+            return DcsAxisHolders.applyAxisHolderPath(group, member, tail, body,
+                new DcsAuthoring(action, languages, version), at, kind.groupCatalogue);
         }
         if (!KEY_ITEMS.equals(member))
         {

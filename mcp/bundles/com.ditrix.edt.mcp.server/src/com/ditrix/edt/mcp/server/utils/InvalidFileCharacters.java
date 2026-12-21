@@ -364,6 +364,22 @@ public final class InvalidFileCharacters
             return new Result(text, counts, kept, shifted, enabled);
         }
 
+        /**
+         * This report followed by a later one of the same write: counts and retained lines together, the later
+         * text.
+         */
+        public Result and(Result later)
+        {
+            Map<Character, Long> allCounts = new LinkedHashMap<>(counts);
+            later.counts.forEach((c, n) -> allCounts.merge(c, n, Long::sum));
+            Map<Character, Long> allKept = new LinkedHashMap<>(kept);
+            later.kept.forEach((c, n) -> allKept.merge(c, n, Long::sum));
+            java.util.TreeSet<Integer> lines = new java.util.TreeSet<>(keptLines);
+            lines.addAll(later.keptLines);
+            List<Integer> first = new ArrayList<>(lines).subList(0, Math.min(20, lines.size()));
+            return new Result(later.text, allCounts, allKept, first, enabled && later.enabled, later.length);
+        }
+
         /** @return one warning about retained data, or null when every forbidden character was replaced */
         public String warning()
         {

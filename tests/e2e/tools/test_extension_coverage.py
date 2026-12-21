@@ -272,7 +272,7 @@ def test_base_module_footers_include_an_extension_created_after_first_read():
         assert_ok(adopted, "adopt the same base common module into the new extension")
         assert adopted.structured.get("action") == "adopted", adopted.text
         written = call("write_module_source", {
-            "projectName": extension, **module_address(path), "mode": "replace", "overwrite": True,
+            "projectName": extension, **module_address(path), "mode": "create",
             "source": '&После("Test")\nПроцедура e2e_AfterTest()\nКонецПроцедуры\n',
         })
         assert_ok(written, "write the interceptor into the new extension")

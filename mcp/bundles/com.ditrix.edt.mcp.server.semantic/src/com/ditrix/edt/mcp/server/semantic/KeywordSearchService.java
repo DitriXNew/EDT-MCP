@@ -1389,6 +1389,18 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return false;
     }
 
+    @Override public List<String> configuredFolders() {
+        var folders = new ArrayList<String>();
+        for (var source : List.of(Source.documentation, Source.tests)) {
+            for (var include : FolderRules.parse(configuredFolders(source)).includes) {
+                try {
+                    var base = java.nio.file.Path.of(include.base());
+                    if (base.isAbsolute()) { folders.add(base.normalize().toString()); }
+                } catch (java.nio.file.InvalidPathException invalid) { /* Never indexed: nothing to name. */ }
+            }
+        }
+        return folders;
+    }
     private List<String> configuredFolders(Source source) {
         return source == Source.documentation ? effectiveSettings().documentationFolders() : effectiveSettings().testFolders();
     }
@@ -1943,7 +1955,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         Job last = latestJob(WORKSPACE);
         String vectorFailure = last == null ? null : last.vectorFailure;
         String problem = coverageProblem(jobState, job, vectorFailure, running, data);
-        var freshness = freshness(manifest, data, job, running, readiness, changedSettings, membershipChanged, loading, complete);
+        var freshness = freshness(manifest, data, job, running, readiness, new Drift(changedSettings, membershipChanged, loading, complete));
         return new Coverage(readiness, List.of(
             new SourceCoverage(Source.methods, scope, manifest == null ? 0 : Math.max(0, manifest.count() - sourceCount(data, Source.documentation, INDEXED) - sourceCount(data, Source.tests, INDEXED)),
                 Math.max(0, total - processed), skipped, detail),
@@ -2031,8 +2043,11 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             Long.parseLong(data.getOrDefault(CACHE_HITS, "0")));
     }
 
+    /** How the published generation may lag what is configured: changed settings or projects, loading, an unfinished pass. */
+    private record Drift(List<String> changedSettings, boolean membershipChanged, boolean loading, boolean complete) { }
+
     private Freshness freshness(KeywordIndex.Manifest manifest, Map<String, String> data, Job job, boolean running,
-        Readiness readiness, List<String> changedSettings, boolean membershipChanged, boolean loading, boolean complete)
+        Readiness readiness, Drift drift)
     {
         Long indexedAt = null;
         try { if (data.containsKey(INDEXED_AT)) { indexedAt = Long.valueOf(data.get(INDEXED_AT)); } }
@@ -2045,9 +2060,9 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
         if (manifest == null) { return new Freshness(FreshnessState.notIndexed, null, null, false, null, List.of()); }
         var reasons = new ArrayList<String>();
-        if (!changedSettings.isEmpty()) { reasons.add("settings changed since the last pass: " + String.join(", ", changedSettings)); }
-        if (membershipChanged) { reasons.add("the workspace project set changed"); }
-        if (!complete) { reasons.add("the last pass stopped before it finished"); }
+        if (!drift.changedSettings().isEmpty()) { reasons.add("settings changed since the last pass: " + String.join(", ", drift.changedSettings())); }
+        if (drift.membershipChanged()) { reasons.add("the workspace project set changed"); }
+        if (!drift.complete()) { reasons.add("the last pass stopped before it finished"); }
         // An older complete generation stays published when the latest pass fails or is cancelled.
         else if (job != null && job.state != State.DONE) {
             reasons.add("the latest pass, job " + job.id + ", did not finish"
@@ -2076,7 +2091,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                 reasons.add("vectors are incomplete: " + withVectors + " of " + manifest.count() + " documents have one");
             }
         }
-        if (reasons.isEmpty() && readiness != Readiness.ready && !loading) { reasons.add("the index is " + readiness); }
+        if (reasons.isEmpty() && readiness != Readiness.ready && !drift.loading()) { reasons.add("the index is " + readiness); }
         return new Freshness(reasons.isEmpty() ? FreshnessState.upToDate : FreshnessState.needsIndexing, indexedAt, null, false, null, reasons);
     }
 

@@ -70,8 +70,7 @@ final class FormAdoption
         }
         catch (Exception e)
         {
-            return FormAdoptionFailure.failedFormAdoption(plan.source, plan.target, plan.adopter, plan.extensionModel, plan.alreadyAdopted,
-                plan.found, plan.alreadyPresent, plan.missing, dirty, persisted, adoptedId != null, e);
+            return FormAdoptionFailure.failedFormAdoption(plan, dirty, persisted, adoptedId != null, e);
         }
     }
 

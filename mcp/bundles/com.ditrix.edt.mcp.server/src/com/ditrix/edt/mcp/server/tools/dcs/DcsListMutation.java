@@ -30,6 +30,7 @@ import com.ditrix.edt.mcp.server.utils.QueryWriteValidation;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DcsDynamicListWriter;
 import com.ditrix.edt.mcp.server.utils.DcsHash;
+import com.ditrix.edt.mcp.server.utils.DcsWriter;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.utils.FormMemberLookup;
@@ -110,8 +111,9 @@ final class DcsListMutation
     static DcsDynamicListWriter.Result planList(WriteOperation request, DynamicListExtInfo extInfo, IBmTransaction tx)
     {
         return DcsDynamicListWriter.plan(extInfo, request.action(), request.type(), request.address(), request.body(),
-            typesForTransaction(request.context(), request.version(), tx, request.typeResolver()), request.languages(), request.version(),
-            colorsForTransaction(request.context(), request.version(), tx, request.namedColors()));
+            new DcsWriter.Vocabulary(typesForTransaction(request.context(), request.version(), tx, request.typeResolver()),
+                request.languages(), request.version(),
+                colorsForTransaction(request.context(), request.version(), tx, request.namedColors())));
     }
 
     private static String requestConversion(WriteOperation request)

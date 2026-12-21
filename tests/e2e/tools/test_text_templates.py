@@ -1,13 +1,15 @@
-"""Template persistence, concurrency and binary resource paths for #730 / #707.1 / #1209."""
+"""Template persistence, concurrency and binary template content (templateFile) for #730 / #707.1 / #1209."""
 
 import hashlib
 import re
+import shutil
+import tempfile
 from pathlib import Path
 from xml.etree import ElementTree
 
 from harness import (
     PROJECT, PROJECT_DIR, call, e2e_test, assert_ok, assert_error,
-    assert_error_quality, assert_contains, poll_disk_path_gone,
+    assert_error_quality, assert_contains, assert_not_contains, poll_disk_path_gone, allowed_roots, rooted,
     read_disk, assert_no_diff, tree_snapshot, assert_tree_unchanged, split_markdown_row,
 )
 
@@ -239,28 +241,61 @@ def test_spreadsheet_template_empty_retype_to_text_then_cell_retype_refused():
         _cleanup(owner, root)
 
 
-def _create_binary(fqn, kind, expected_path):
-    result = call("create_metadata", {
-        "projectName": PROJECT, "fqn": fqn,
-        "properties": [{"name": "templateType", "value": kind}],
-    })
+def _scratch_file(payload):
+    """A binary file under an Allowed root, as (local path, '<root>/<file>')."""
+    folder = tempfile.mkdtemp(prefix="e2e_template_file_")
+    path = Path(folder, "payload.bin")
+    path.write_bytes(payload)
+    return path, rooted(path)
+
+
+def _create_binary(fqn, kind, expected_path, template_file=None, payload=None):
+    arguments = {"projectName": PROJECT, "fqn": fqn,
+                 "properties": [{"name": "templateType", "value": kind}]}
+    if template_file is not None:
+        arguments["templateFile"] = template_file
+    result = call("create_metadata", arguments)
     assert_ok(result, "create " + fqn)
+    # DISK FIRST: the call exports its own content before answering.
+    if payload is None:
+        assert not expected_path.exists(), "no templateFile: no content file is created"
+        assert not list(expected_path.parent.glob("Template.*")), "no placeholder or default spreadsheet"
+    else:
+        assert expected_path.is_file(), "templateFile content must land at %s" % expected_path
+        assert expected_path.read_bytes() == payload, "the copied content must be byte-identical"
+        assert [p.name for p in expected_path.parent.glob("Template.*")] == [expected_path.name]
     assert result.structured["persisted"] is True, result.structured
-    path = Path(result.structured["templateFilePath"])
-    assert path.is_absolute(), result.structured
-    assert path.resolve() == expected_path.resolve(), result.structured
-    assert not expected_path.exists(), "the caller supplies the file after creation"
-    assert not list(expected_path.parent.glob("Template.*")), "no placeholder or default spreadsheet"
+    assert "templateFilePath" not in result.structured, result.structured
+    message = result.structured["message"]
+    if payload is None:
+        assert_contains(message, "It has no content file; to supply one, create it with templateFile",
+                        "the answer says the template has no content")
+        assert_not_contains(message, "copied from", "no copy happened")
+    else:
+        assert_contains(message, "Its content was copied from " + template_file, "the answer names the source root form")
+        assert_not_contains(message, "no content file", "a copied template has content")
+        for _, folder in allowed_roots():
+            assert_not_contains(message, folder, "the answer never prints a root folder")
+
+
+def _remove_scratch(path):
+    shutil.rmtree(str(path.parent), ignore_errors=True)
 
 
 @e2e_test(tool="create_metadata", kind="write-metadata")
-def test_common_binary_templates_report_the_future_file_without_creating_it():
-    for kind, filename in (("AddIn", "Template.addin"), ("BinaryData", "Template.bin")):
+def test_common_binary_templates_copy_template_file_or_create_no_content():
+    for kind, filename, payload in (("AddIn", "Template.addin", b"PK\x03\x04e2e-addin\x00\xff"),
+                                    ("BinaryData", "Template.bin", None)):
         name = "E2ECommon1209" + kind
         fqn = "CommonTemplate." + name
         folder = Path(PROJECT_DIR, "src", "CommonTemplates", name)
-        _create_binary(fqn, kind, folder / filename)
+        source = None
         try:
+            if payload is not None:
+                source, template_file = _scratch_file(payload)
+                _create_binary(fqn, kind, folder / filename, template_file, payload)
+            else:
+                _create_binary(fqn, kind, folder / filename)
             descriptor = ElementTree.parse(folder / (name + ".mdo")).getroot()
             assert descriptor.findtext("name") == name
             assert descriptor.findtext("templateType") == kind
@@ -274,21 +309,70 @@ def test_common_binary_templates_report_the_future_file_without_creating_it():
             poll_disk_path_gone("src/CommonTemplates/" + name, ctx="common template removed")
             _absent(fqn)
             assert_no_diff("common template and configuration reference cleaned")
+            if source is not None:
+                _remove_scratch(source)
 
 
 @e2e_test(tool="create_metadata", kind="write-metadata")
-def test_nested_binary_templates_report_the_future_file_without_creating_it():
+def test_nested_binary_templates_copy_template_file_in_both_spellings():
     owner, root = _owner("Binary1209")
+    sources = []
     try:
         for kind, spelling, filename in (("AddIn", "Внешняя компонента", "Template.addin"),
                                          ("BinaryData", "ДвоичныеДанные", "Template.bin")):
             name = "Payload" + kind
             fqn = owner + ".Template." + name
-            _create_binary(fqn, spelling, Path(PROJECT_DIR, root, "Templates", name, filename))
+            payload = ("e2e-" + kind).encode("ascii") + bytes(range(256))
+            source, template_file = _scratch_file(payload)
+            sources.append(source)
+            _create_binary(fqn, spelling, Path(PROJECT_DIR, root, "Templates", name, filename),
+                           template_file, payload)
             _descriptor(root, name, kind)
             _template_model(fqn, kind)
     finally:
         _cleanup(owner, root)
+        for source in sources:
+            _remove_scratch(source)
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_template_file_misuse_is_refused_before_any_write():
+    owner, root = _owner("TemplateFile")
+    source, template_file = _scratch_file(b"e2e-refused")
+    try:
+        owner_file = Path(PROJECT_DIR, root, root.rsplit("/", 1)[-1] + ".mdo")
+        names = [name for name, _ in allowed_roots()]
+        cases = (
+            ("text template", owner + ".Template.RefusedText",
+             {"properties": [{"name": "templateType", "value": "TextDocument"}], "templateFile": template_file},
+             ["templateFile", "AddIn", "BinaryData"]),
+            ("non-template fqn", "Catalog.E2ETemplateFileRefused",
+             {"templateFile": template_file}, ["templateFile", "Catalog.E2ETemplateFileRefused"]),
+            ("absolute templateFile", owner + ".Template.RefusedAbsolute",
+             {"properties": [{"name": "templateType", "value": "BinaryData"}], "templateFile": str(source)},
+             ["templateFile", "must be '<root>/<relative path>'"] + names),
+            ("missing templateFile", owner + ".Template.RefusedMissing",
+             {"properties": [{"name": "templateType", "value": "AddIn"}],
+              "templateFile": template_file + ".missing"},
+             ["templateFile", template_file + ".missing", "is not an existing file"]),
+        )
+        for ctx, fqn, extra, needles in cases:
+            before = owner_file.read_bytes()
+            before_tree = tree_snapshot()
+            refused = call("create_metadata", dict({"projectName": PROJECT, "fqn": fqn}, **extra))
+            assert_tree_unchanged(before_tree, ctx + " must create nothing")
+            assert owner_file.read_bytes() == before
+            error = assert_error(refused, ctx)
+            for needle in needles:
+                assert_contains(error, needle, ctx + " refusal")
+            # Only the caller's own value may carry a folder.
+            for _, folder in allowed_roots():
+                assert_not_contains(error.replace(str(source), ""), folder,
+                                    ctx + " refusal must not print a root folder")
+            _absent(fqn)
+    finally:
+        _cleanup(owner, root)
+        _remove_scratch(source)
 
 
 @e2e_test(tool="create_metadata", kind="write-metadata")

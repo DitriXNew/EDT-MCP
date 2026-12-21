@@ -72,7 +72,7 @@ def _seed_big_module():
         settle_or_fail("write the disposable large module")
         for index in range(_PARTS):
             write = {"projectName": PROJECT, **module_address(_BIG_PATH), "source": _part(index)}
-            write.update({"mode": "replace", "overwrite": True} if index == 0 else {"mode": "append"})
+            write.update({"mode": "create"} if index == 0 else {"mode": "append"})
             assert_ok(call("write_module_source", write), "seed part %d of the large module" % index)
         last = "P%04d" % (_PARTS * _PROCEDURES_PER_PART - 1)
         poll_disk_contains("src/" + _BIG_PATH, last, timeout=120,

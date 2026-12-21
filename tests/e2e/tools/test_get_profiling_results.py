@@ -1,7 +1,7 @@
 """Real persisted EDT measurements; no infobase is needed for these scenarios."""
 import re
 from pathlib import Path
-from harness import call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_no_diff, e2e_test, REPO_ROOT
+from harness import call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_no_diff, e2e_test, rooted, REPO_ROOT
 
 _FIXTURE = Path(REPO_ROOT) / 'tests' / 'fixtures' / 'profiling'
 _BASE = '60f80e45-8156-4b11-bad5-9207611a9033'
@@ -9,7 +9,7 @@ _COMPARED = '71da0ce9-2993-4969-9b55-5cfa35d770f4'
 
 
 def _seed():
-    result = call('manage_profiling_results', {'mode': 'import', 'importPath': str(_FIXTURE)})
+    result = call('manage_profiling_results', {'mode': 'import', 'importPath': rooted(_FIXTURE)})
     assert_ok(result, 'import real EDT measurement fixture')
     for measurement in (_BASE, _COMPARED):
         assert_contains(result.text, measurement, 'import reports both fixture UUIDs')
@@ -42,8 +42,10 @@ def test_profiling_fixture_summary_paging_and_compare():
     assert_contains(first, 'offset=1', 'lines offers next page')
     assert_contains(second, 'Showing 2-2 of 2.', 'second page reaches the end')
     assert 'next page' not in second, second
-    rows1 = [line for line in first.splitlines() if line.startswith('| TestConfiguration')]
-    rows2 = [line for line in second.splitlines() if line.startswith('| TestConfiguration')]
+    assert_contains(first, '| Project | fqn | moduleType |', 'modules are named by fqn + moduleType')
+    module_cells = '| CommonModule.tests_SampleTests | Module |'
+    rows1 = [line for line in first.splitlines() if module_cells in line]
+    rows2 = [line for line in second.splitlines() if module_cells in line]
     assert len(rows1) == len(rows2) == 1 and rows1 != rows2, (rows1, rows2)
     callers = _read(mode='callers', methodFilter='ОжидаетЧто', moduleFilter='tests_SampleTests')
     for fragment in ('Callers of `ОжидаетЧто`', 'by inclusive time', 'Inclusive ms', 'ЮТест.ОжидаетЧто(2 + 2)'):

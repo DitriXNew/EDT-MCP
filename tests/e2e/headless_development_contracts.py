@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
-from harness import assert_ok, assert_contains, poll_disk_contains_all, wait_for_named_projects_ready
+from harness import assert_ok, assert_contains, poll_disk_contains_all, rooted, wait_for_named_projects_ready
 
 
 READ_TOOLS = ("go_to_definition", "find_references", "get_method_call_hierarchy", "validate_query",
@@ -186,9 +186,10 @@ def run_auxiliary_writes(invoke, project, workspace, temp_directory=None):
     with tempfile.TemporaryDirectory(dir=temp_directory) as directory:
         file = Path(directory) / "headless-rules.xml"
         decisions = [{"path": ["catalogs", "Catalog:Catalog:Catalog"], "rule": "GetFromOther"}]
-        _ok(invoke, "merge_rules", {"mode": "write", "filePath": str(file), "decisions": decisions})
+        _ok(invoke, "merge_rules", {"mode": "write", "filePath": rooted(file), "decisions": decisions})
         assert "GetFromOther" in file.read_text(encoding="utf-8")
-        _ok(invoke, "merge_rules", {"mode": "write", "filePath": str(file), "basedOn": str(file), "decisions": decisions})
+        _ok(invoke, "merge_rules", {"mode": "write", "filePath": rooted(file), "basedOn": rooted(file),
+            "decisions": decisions})
         assert "GetFromOther" in file.read_text(encoding="utf-8"), "gated same-path write must persist"
     for args in (("init",), ("add", "."), ("-c", "user.name=HeadlessFixture", "-c",
             "user.email=headless@example.invalid", "commit", "-m", "Disposable fixture")):
@@ -248,11 +249,10 @@ def seed_and_read_modules(invoke, project):
         _ok(invoke, "create_metadata", {"projectName": p, "fqn": token + "." + name})
         module = "CommonModules/" + name + "/Module.bsl"
         file = project / "src" / module
-        previous = file.read_text(encoding="utf-8-sig") if file.exists() else ""
         source = ("Procedure Send(Data) Export\nEndProcedure\n\nProcedure Build() Export\n"
                   "    Data = New Structure;\n    Data.Insert(\"ProofKey\", 1);\n    " + name + ".Send(Data);\nEndProcedure\n")
         _ok(invoke, "write_module_source", {"projectName": p, "fqn": token + "." + name,
-            "source": source, "mode": "replace", "expectedSource": previous, "overwrite": True})
+            "source": source, "mode": "create"})
         assert "ProofKey" in file.read_text(encoding="utf-8")
         for tool, args, expected in (
             ("read_method_source", {"fqn": token + "." + name, "methodName": "Build"}, "ProofKey"),

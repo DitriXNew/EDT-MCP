@@ -147,32 +147,50 @@ public final class WindowsEdtStarter implements StartupCoordinator.Starter
     /** CommandLineToArgvW splitting: quotes group, 2n backslashes before a quote become n. */
     static List<String> arguments(String commandLine)
     {
-        List<String> args = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
-        boolean quoted = false, any = false;
-        int slashes = 0;
-        for (char c : commandLine.toCharArray())
+        ArgvSplitter splitter = new ArgvSplitter();
+        for (char c : commandLine.toCharArray()) { splitter.accept(c); }
+        return splitter.finish();
+    }
+
+    /** The state of {@link #arguments}: the arguments so far, the one being built, its quoting and pending backslashes. */
+    private static final class ArgvSplitter
+    {
+        private final List<String> args = new ArrayList<>();
+        private final StringBuilder current = new StringBuilder();
+        private boolean quoted;
+        private boolean any;
+        private int slashes;
+
+        void accept(char c)
         {
             if (c == '\\') { slashes++; any = true; }
-            else if (c == '"')
-            {
-                current.append("\\".repeat(slashes / 2)); any = true;
-                if (slashes % 2 == 1) { current.append('"'); } else { quoted = !quoted; }
-                slashes = 0;
-            }
-            else
-            {
-                current.append("\\".repeat(slashes)); slashes = 0; //$NON-NLS-1$
-                if (!quoted && (c == ' ' || c == '\t'))
-                {
-                    if (any) { args.add(current.toString()); current.setLength(0); any = false; }
-                }
-                else { current.append(c); any = true; }
-            }
+            else if (c == '"') { quote(); }
+            else { ordinary(c); }
         }
-        current.append("\\".repeat(slashes));
-        if (any) { args.add(current.toString()); }
-        return args;
+
+        private void quote()
+        {
+            current.append("\\".repeat(slashes / 2)); any = true;
+            if (slashes % 2 == 1) { current.append('"'); } else { quoted = !quoted; }
+            slashes = 0;
+        }
+
+        private void ordinary(char c)
+        {
+            current.append("\\".repeat(slashes)); slashes = 0; //$NON-NLS-1$
+            if (!quoted && (c == ' ' || c == '\t'))
+            {
+                if (any) { args.add(current.toString()); current.setLength(0); any = false; }
+            }
+            else { current.append(c); any = true; }
+        }
+
+        List<String> finish()
+        {
+            current.append("\\".repeat(slashes));
+            if (any) { args.add(current.toString()); }
+            return args;
+        }
     }
 
     private static Process powershell(String script) throws IOException

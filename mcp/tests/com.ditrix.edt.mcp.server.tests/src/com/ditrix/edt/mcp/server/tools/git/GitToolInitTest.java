@@ -241,9 +241,9 @@ public class GitToolInitTest
         String refusal = GitRepositoryBoundary.existingRepositoryRefusal(nested.toFile(), "Sales"); //$NON-NLS-1$
 
         assertNotNull("a project inside a work tree must not get a nested repository", refusal); //$NON-NLS-1$
-        assertTrue(refusal, refusal.contains("already belongs to the git repository at '" //$NON-NLS-1$
-            + outer.toFile().getCanonicalFile())
-            || refusal.contains("already belongs to the git repository at '" + outer.toFile())); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("already belongs to the git repository whose root is 2 folders above " //$NON-NLS-1$
+            + "the project folder")); //$NON-NLS-1$
+        assertNoLocation(refusal, outer);
         assertTrue(refusal, refusal.contains("lies inside that repository")); //$NON-NLS-1$
     }
 
@@ -281,7 +281,8 @@ public class GitToolInitTest
         String refusal = GitRepositoryBoundary.existingRepositoryRefusal(nested.toFile(), "Sales"); //$NON-NLS-1$
 
         assertNotNull("a '.git' above the folder must refuse, even one JGit cannot follow", refusal); //$NON-NLS-1$
-        assertTrue(refusal, refusal.contains("repository at '" + outer.toRealPath() + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(refusal, refusal.contains("repository whose root is 2 folders above the project folder")); //$NON-NLS-1$
+        assertNoLocation(refusal, outer);
         assertTrue(refusal, refusal.contains("lies inside that repository")); //$NON-NLS-1$
     }
 
@@ -309,7 +310,8 @@ public class GitToolInitTest
             String refusal = GitRepositoryBoundary.existingRepositoryRefusal(link.toFile(), "Sales"); //$NON-NLS-1$
 
             assertNotNull("a folder reached through a " + how + " into a work tree must be refused", refusal); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(refusal, refusal.contains("repository at '" + outer.toRealPath() + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(refusal, refusal.contains("repository whose root is 1 folder above the project folder")); //$NON-NLS-1$
+            assertNoLocation(refusal, outer);
             assertTrue(refusal, refusal.contains("lies inside that repository")); //$NON-NLS-1$
         }
         finally
@@ -334,7 +336,8 @@ public class GitToolInitTest
                 findDotGitAbove(link.toFile().getAbsoluteFile()) == null);
             String refusal = GitRepositoryBoundary.existingRepositoryRefusal(link.toFile(), "Sales"); //$NON-NLS-1$
             assertNotNull("a folder reached through a " + how + " into a work tree must be refused", refusal); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(refusal, refusal.contains("repository at '" + outer.toRealPath() + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(refusal, refusal.contains("repository whose root is 1 folder above the project folder")); //$NON-NLS-1$
+            assertNoLocation(refusal, outer);
         }
         finally
         {
@@ -537,6 +540,16 @@ public class GitToolInitTest
         try (Stream<Path> paths = Files.walk(root))
         {
             paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+        }
+    }
+
+    /** The refusal places the repository by where it lies from the project, never by its location. */
+    private static void assertNoLocation(String refusal, Path outer) throws java.io.IOException
+    {
+        for (String spelling : java.util.List.of(outer.toString(), outer.toRealPath().toString(),
+            outer.getFileName().toString()))
+        {
+            assertFalse(refusal, refusal.contains(spelling));
         }
     }
 }

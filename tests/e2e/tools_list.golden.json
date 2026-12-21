@@ -5,9 +5,17 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Add a base-configuration object or member to an extension for customization. Parameters and examples: get_tool_guide('adopt_metadata_object').",
+    "description": "Add a base-configuration object or member to an extension for customization (action='adopt'), or bring an adopted copy up to date with its changed source: call action='status' first to see what differs, then action='update' to apply it. Parameters and examples: get_tool_guide('adopt_metadata_object').",
     "inputSchema": {
       "properties": {
+        "action": {
+          "enum": [
+            "adopt",
+            "status",
+            "update"
+          ],
+          "type": "string"
+        },
         "extensionProjectName": {
           "description": "Target extension EDT project name; REQUIRED only when more than one extension extends the configuration (otherwise the single extension is used automatically)",
           "type": "string"
@@ -35,6 +43,15 @@
       "properties": {
         "action": {
           "type": "string"
+        },
+        "appliedDifferenceCount": {
+          "type": "integer"
+        },
+        "appliedDifferences": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
         },
         "cascadeAttribution": {
           "enum": [
@@ -94,6 +111,15 @@
           ],
           "type": "object"
         },
+        "differenceCount": {
+          "type": "integer"
+        },
+        "differences": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
         "extensionProject": {
           "type": "string"
         },
@@ -101,6 +127,9 @@
           "type": "boolean"
         },
         "fqn": {
+          "type": "string"
+        },
+        "kind": {
           "type": "string"
         },
         "message": {
@@ -112,7 +141,18 @@
         "persisted": {
           "type": "boolean"
         },
+        "staleness": {
+          "enum": [
+            "upToDate",
+            "behind",
+            "notTracked"
+          ],
+          "type": "string"
+        },
         "success": {
+          "type": "boolean"
+        },
+        "updatable": {
           "type": "boolean"
         },
         "warning": {
@@ -382,6 +422,7 @@
           "type": "string"
         },
         "outputDir": {
+          "description": "Directory for the built .epf/.erf files (required); created if missing. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "projectName": {
@@ -1067,6 +1108,7 @@
           "type": "integer"
         },
         "mergeRulesFile": {
+          "description": "Merge-rules file to apply to the comparison before it starts. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "otherRevision": {
@@ -1200,7 +1242,7 @@
           "type": "string"
         },
         "infobaseFile": {
-          "description": "Absolute file-infobase directory. Required unless infobaseServer + infobaseRef are given.",
+          "description": "File-infobase directory. Required unless infobaseServer + infobaseRef are given. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "infobaseName": {
@@ -1505,6 +1547,10 @@
         },
         "targetNamespace": {
           "type": "string"
+        },
+        "templateFile": {
+          "description": "AddIn or BinaryData template create: the file copied in as its content. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
+          "type": "string"
         }
       },
       "required": [
@@ -1607,9 +1653,6 @@
         "targetNamespace": {
           "type": "string"
         },
-        "templateFilePath": {
-          "type": "string"
-        },
         "writtenProjects": {
           "items": {
             "type": "string"
@@ -1654,7 +1697,7 @@
           "type": "boolean"
         },
         "location": {
-          "description": "Absolute project folder. Default: <workspace>/<projectName>.",
+          "description": "Project folder. Default: <projectName> in the workspace folder. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "name": {
@@ -2735,6 +2778,7 @@
           "type": "string"
         },
         "outputFile": {
+          "description": "File to create: .cf for a configuration, .cfe for an extension; its folder must exist. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "projectName": {
@@ -2765,7 +2809,7 @@
     "inputSchema": {
       "properties": {
         "outputPath": {
-          "description": "XML directory: new, empty or a previous XML export; success replaces its entire contents (required)",
+          "description": "XML directory (required): new, empty or a previous XML export; success replaces its entire contents. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "projectName": {
@@ -3229,7 +3273,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Investigate infobase activity and errors through its event log. Reads the LEGACY text format only (ver 2.0: 1Cv8.lgf + *.lgp); an infobase on the modern SQLite .lgd log is rejected, so switch the log format in 1C or use another source. A SERVER (client/server) infobase is NOT resolvable from projectName/applicationId - its cluster srvinfo path is not model-derivable, so pass an absolute logDir instead. Returns PII and live infobase data - user names, session data and business-record references. Parameters and examples: get_tool_guide('get_event_log').",
+    "description": "Investigate infobase activity and errors through its event log. Reads the LEGACY text format only (ver 2.0: 1Cv8.lgf + *.lgp); an infobase on the modern SQLite .lgd log is rejected, so switch the log format in 1C or use another source. A SERVER (client/server) infobase is NOT resolvable from projectName/applicationId - its cluster srvinfo path is not model-derivable, so pass logDir instead. Returns PII and live infobase data - user names, session data and business-record references. Parameters and examples: get_tool_guide('get_event_log').",
     "inputSchema": {
       "properties": {
         "applicationId": {
@@ -3251,6 +3295,7 @@
           "type": "integer"
         },
         "logDir": {
+          "description": "1Cv8Log directory to read directly (an offline copy, or a SERVER-mode infobase whose cluster path is not model-derivable). Overrides projectName/applicationId resolution. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "metadataContains": {
@@ -4177,6 +4222,12 @@
         "activeCallsUntracked": {
           "type": "integer"
         },
+        "allowedRoots": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "authEnabled": {
           "type": "boolean"
         },
@@ -4378,6 +4429,7 @@
           "type": "integer"
         },
         "path": {
+          "description": "JSON .log/.log.zip file or directory; required except describe. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "problem": {
@@ -4591,10 +4643,11 @@
           "type": "string"
         },
         "importPath": {
+          "description": "Source directory of XML files. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "location": {
-          "description": "Absolute project folder. Default: <workspace>/<projectName>. Its last folder is the project name.",
+          "description": "Project folder; its last folder is the project name. Default: <projectName> in the workspace folder. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "platformVersion": {
@@ -4634,6 +4687,7 @@
     "inputSchema": {
       "properties": {
         "path": {
+          "description": "Project folder that directly contains .project. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "waitSeconds": {
@@ -4664,10 +4718,11 @@
           "type": "string"
         },
         "filePath": {
+          "description": "The .cf, .cfe, .epf or .erf file. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "location": {
-          "description": "Absolute project folder. Default: <workspace>/<projectName>. Its last folder is the project name.",
+          "description": "Project folder; its last folder is the project name. Default: <projectName> in the workspace folder. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "platformVersion": {
@@ -4713,6 +4768,7 @@
           "type": "string"
         },
         "cfePath": {
+          "description": "The .cfe file; required for install/update. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "confirm": {
@@ -5422,7 +5478,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Export BSL performance measurements or import native EDT measurements. Requires consent and a writable preset; use absolute paths on the EDT host. Never overwrites. Parameters and examples: get_tool_guide('manage_profiling_results').",
+    "description": "Export BSL performance measurements or import native EDT measurements. Requires consent and a writable preset; name files as '<root>/<path>'. Never overwrites. Parameters and examples: get_tool_guide('manage_profiling_results').",
     "inputSchema": {
       "properties": {
         "exportFormat": {
@@ -5434,11 +5490,11 @@
           "type": "string"
         },
         "exportPath": {
-          "description": "Export only, required: absolute new CSV file (parent must exist) or EDT directory.",
+          "description": "Export only, required: new CSV file (parent must exist) or EDT directory. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "importPath": {
-          "description": "Import only, required: absolute directory holding EDT measurement folders.",
+          "description": "Import only, required: directory holding EDT measurement folders. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "measurementId": {
@@ -5492,7 +5548,7 @@
           "type": "string"
         },
         "location": {
-          "description": "Absolute dedicated empty capture directory; default a new temp/edt-mcp-tech-log/<uuid>.",
+          "description": "Dedicated empty capture directory; required for preview and start. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "mode": {
@@ -5507,10 +5563,11 @@
           "type": "string"
         },
         "outputPath": {
-          "description": "New absolute CSV file; required for export, never overwritten.",
+          "description": "New CSV file; required for export, never overwritten. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "path": {
+          "description": "Input log file or directory; required for export. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "plans": {
@@ -5553,6 +5610,7 @@
     "inputSchema": {
       "properties": {
         "basedOn": {
+          "description": "write: an existing rules file to start from, so its decisions and payload are kept and yours are merged in (optional; '.xml' or '.zip', case-insensitive - it is only read, never handed to EDT). As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "comparisonId": {
@@ -5566,7 +5624,7 @@
           "type": "array"
         },
         "filePath": {
-          "description": "Absolute path of the merge-rules file (required). read: the file to parse, '.xml' or the '.zip' a comparison saves - the extension's CASE does not matter, '.ZIP' is read. write: this is what picks the container, and here the extension must be spelled in LOWER CASE, because EDT's own reader compares it exactly and would refuse the file inside the launch. '.zip' is read by every supported EDT and holds an entry named after the comparison's three PROJECT names, so it needs a live comparison and is refused without one; '.xml' needs none and is read by EDT 2026.1 only. An existing file is OVERWRITTEN only when 'basedOn' names that SAME file, whose decisions are carried into the file that REPLACES it; any other write over an existing file is refused so decisions are never silently discarded.",
+          "description": "Merge-rules file (required). read: the file to parse, '.xml' or the '.zip' a comparison saves - the extension's CASE does not matter, '.ZIP' is read. write: this is what picks the container, and here the extension must be spelled in LOWER CASE, because EDT's own reader compares it exactly and would refuse the file inside the launch. '.zip' is read by every supported EDT and holds an entry named after the comparison's three PROJECT names, so it needs a live comparison and is refused without one; '.xml' needs none and is read by EDT 2026.1 only. An existing file is OVERWRITTEN only when 'basedOn' names that SAME file, whose decisions are carried into the file that REPLACES it; any other write over an existing file is refused so decisions are never silently discarded. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "limit": {
@@ -7542,14 +7600,14 @@
         "confirmationRequired": {
           "type": "boolean"
         },
-        "databaseDirectory": {
-          "type": "string"
-        },
         "debugTargets": {
           "type": "integer"
         },
         "error": {
           "type": "string"
+        },
+        "fileInfobase": {
+          "type": "boolean"
         },
         "heldSince": {
           "type": "string"
@@ -8468,17 +8526,83 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. Look for an existing method first: semantic_search when its index is ready, else search_in_code. Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('write_module_source').",
+    "description": "Create or edit BSL source, or remove a blank object/manager module. Edit in blocks, not the whole module: searchReplace, line or method modes, several in one call with edits; create writes only a missing or blank module. Returns the module's EDT markers and newMarkers. Look for an existing method first: semantic_search when its index is ready, else search_in_code. Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('write_module_source').",
     "inputSchema": {
       "properties": {
+        "afterLine": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
         "awaitMarkers": {
           "type": "boolean"
         },
-        "expectedHash": {
-          "description": "Lost-update guard: the hash from the read that produced your edit; a module changed since is refused. Required for replaceMethod, insertBefore, insertAfter, deleteMethods, deleteModule.",
-          "type": "string"
+        "edits": {
+          "description": "Several block edits of this module in one call, 1..50: each {mode, ...its own arguments}; every position refers to the module as read, all or nothing, with expectedHash. Without a top-level mode or edit arguments.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "afterLine": {
+                "maximum": 2147483647,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "endLine": {
+                "maximum": 2147483647,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "methodName": {
+                "type": "string"
+              },
+              "methodNames": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "mode": {
+                "enum": [
+                  "searchReplace",
+                  "replaceLines",
+                  "insertLines",
+                  "deleteLines",
+                  "replaceMethod",
+                  "insertBefore",
+                  "insertAfter",
+                  "deleteMethods",
+                  "append"
+                ],
+                "type": "string"
+              },
+              "oldSource": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "startLine": {
+                "maximum": 2147483647,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "type": "object"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
         },
-        "expectedSource": {
+        "endLine": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "expectedHash": {
+          "description": "Lost-update guard: the hash from the read that produced your edit; a module changed since is refused. Required for edits, the line modes, replaceMethod, insertBefore, insertAfter, deleteMethods, deleteModule.",
           "type": "string"
         },
         "fqn": {
@@ -8501,22 +8625,25 @@
           "type": "string"
         },
         "methodNames": {
-          "description": "Methods to copy (with fromFqn: modes append (default), insertBefore, insertAfter, replace of a new module) or delete (mode=deleteMethods), up to 100.",
+          "description": "Methods to copy (with fromFqn: modes append (default), insertBefore, insertAfter, create of a missing or blank module) or delete (mode=deleteMethods), up to 100.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "mode": {
-          "description": "Write mode (default searchReplace).",
+          "description": "Write mode (default searchReplace). replaceLines/deleteLines take startLine..endLine, insertLines takes afterLine (0 = top): 1-based lines of the module as read. A text or line edit stays inside one method or outside all; add, remove or replace whole methods with the method modes. create writes a missing or blank module.",
           "enum": [
             "searchReplace",
-            "replace",
-            "append",
+            "replaceLines",
+            "insertLines",
+            "deleteLines",
             "replaceMethod",
             "insertBefore",
             "insertAfter",
             "deleteMethods",
+            "append",
+            "create",
             "replaceAll",
             "deleteModule"
           ],
@@ -8530,11 +8657,8 @@
           "type": "boolean"
         },
         "oldSource": {
-          "description": "Fragment to find and replace; required for searchReplace (must match exactly once) and replaceAll (every whole-word occurrence).",
+          "description": "Fragment to find and replace; required for searchReplace (must match exactly once, at most 500 characters: change a larger block with replaceLines) and replaceAll (every whole-word occurrence).",
           "type": "string"
-        },
-        "overwrite": {
-          "type": "boolean"
         },
         "projectName": {
           "type": "string"
@@ -8553,6 +8677,11 @@
         },
         "source": {
           "type": "string"
+        },
+        "startLine": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
         },
         "syntaxErrors": {
           "enum": [

@@ -38,6 +38,13 @@ final class CreatePredefinedItem
 {
     private final Session session;
 
+    /** Filled inside the write transaction: the owner's canonical FQN and the created item's kind. */
+    private static final class InsertedItem
+    {
+        private String canonicalOwnerFqn;
+        private String createdKind;
+    }
+
     CreatePredefinedItem(Session session)
     {
         this.session = session;
@@ -149,11 +156,10 @@ final class CreatePredefinedItem
 
         final long ownerBmId = ((IBmObject)owner).bmGetId();
         final String createItemName = itemName;
-        final String[] createdKindHolder = new String[1];
         // The force-export must target the owner's CANONICAL FQN (its own bmGetFqn()), never the
         // caller's spelling (ownerResolved.fqn echoes the input) - a case/spelling variant that
         // still resolves would otherwise export a non-existent FQN and leave the change in memory.
-        final String[] canonicalOwnerFqnHolder = new String[1];
+        final InsertedItem inserted = new InsertedItem();
 
         return () -> {
             try
@@ -161,7 +167,7 @@ final class CreatePredefinedItem
                 BmTransactions.<Void>write(bm.bmModel, "CreatePredefinedItem", (tx, pm) -> //$NON-NLS-1$
                 {
                     return insertPredefinedItem(tx, ownerBmId, config, props, createItemName, expectedNotExists,
-                        canonicalOwnerFqnHolder, createdKindHolder);
+                        inserted);
                 });
             }
             catch (Exception e)
@@ -170,11 +176,11 @@ final class CreatePredefinedItem
                 return ToolResult.error(Session.failure(e)).toJson();
             }
 
-            boolean persisted = BmTransactions.forceExportToDisk(project, canonicalOwnerFqnHolder[0]);
+            boolean persisted = BmTransactions.forceExportToDisk(project, inserted.canonicalOwnerFqn);
             ToolResult result = ToolResult.success()
                 .put(McpKeys.ACTION, VAL_CREATED)
                 .put("fqn", MetadataTypeUtils.toCanonicalEnglishFqn(normFqn)) //$NON-NLS-1$
-                .put("kind", createdKindHolder[0]) //$NON-NLS-1$
+                .put("kind", inserted.createdKind) //$NON-NLS-1$
                 .put("name", itemName) //$NON-NLS-1$
                 .put(KEY_PERSISTED, persisted);
             normReport.addTo(result);
@@ -183,15 +189,14 @@ final class CreatePredefinedItem
     }
 
     private static Void insertPredefinedItem(IBmTransaction tx, long ownerBmId, Configuration config,
-        PredefinedWriter.ItemProps props, String createItemName, boolean expectedNotExists,
-        String[] canonicalOwnerFqnHolder, String[] createdKindHolder)
+        PredefinedWriter.ItemProps props, String createItemName, boolean expectedNotExists, InsertedItem inserted)
     {
         EObject txOwner = (EObject)tx.getObjectById(ownerBmId);
         if (txOwner == null)
         {
             throw new IllegalStateException("Owner object not found in transaction"); //$NON-NLS-1$
         }
-        canonicalOwnerFqnHolder[0] = ((IBmObject)txOwner).bmGetFqn();
+        inserted.canonicalOwnerFqn = ((IBmObject)txOwner).bmGetFqn();
         props.config = HostKind.current() == HostKind.HEADLESS
             ? (Configuration)tx.getTopObjectByFqn("Configuration") : config; //$NON-NLS-1$
         PredefinedWriter.WriteResult result =
@@ -201,7 +206,7 @@ final class CreatePredefinedItem
             // A refusal: the message is OUR validation's, so mark it and keep the log quiet.
             throw Refusals.state(result.error);
         }
-        createdKindHolder[0] = result.item.eClass().getName();
+        inserted.createdKind = result.item.eClass().getName();
         return null;
     }
 }

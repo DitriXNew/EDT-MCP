@@ -231,7 +231,7 @@ public class MetadataRenameMemberKindsTest
         rename.control.useMonitor(new NullProgressMonitor());
 
         String result = new MdClassRename(rename).createMdClassRename(null, "DataProcessor.Proc.Command.Open", "OpenRenamed", //$NON-NLS-1$ //$NON-NLS-2$
-            target, false, DisableRequest.parse(null), null, 20, new RenameProgress(), service);
+            target, new RenameRun(false, DisableRequest.parse(null), null, 20, new RenameProgress()), service);
 
         verify(service).createMdObjectRenameRefactoring(same(open), eq("OpenRenamed")); //$NON-NLS-1$
         assertTrue(result, result.contains("Failed to create rename refactoring")); //$NON-NLS-1$
@@ -425,9 +425,9 @@ public class MetadataRenameMemberKindsTest
         // refusal must come before the form branch - and before the project is even resolved.
         MetadataRenameService rename = new MetadataRenameService();
         String padded = rename.rename("NoSuchProject994", "Catalog.Cat.Form.ItemForm. Attribute.Name", "New", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            false, DisableRequest.parse(null), null, 20, new RenameProgress());
+            new RenameRun(false, DisableRequest.parse(null), null, 20, new RenameProgress()), new NullProgressMonitor());
         String trailing = rename.rename("NoSuchProject994", "Catalog.Cat.Form.ItemForm.Attribute.Name.", "New", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            false, DisableRequest.parse(null), null, 20, new RenameProgress());
+            new RenameRun(false, DisableRequest.parse(null), null, 20, new RenameProgress()), new NullProgressMonitor());
 
         assertTrue(padded, padded.contains("padded segment")); //$NON-NLS-1$
         assertTrue(trailing, trailing.contains("empty segment")); //$NON-NLS-1$

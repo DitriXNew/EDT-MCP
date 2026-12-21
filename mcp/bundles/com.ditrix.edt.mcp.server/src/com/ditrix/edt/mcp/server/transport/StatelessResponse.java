@@ -39,38 +39,52 @@ final class StatelessResponse implements ToolCallResponder
     {
         CountDownLatch selected = new CountDownLatch(1);
         call.whenSelected(selected::countDown);
-        DaemonThreads.named("MCP-Response-Heartbeat").newThread(() -> {
-            try
+        DaemonThreads.named("MCP-Response-Heartbeat").newThread(() -> heartbeat(selected, call, server)).start();
+    }
+
+    /** Runs on the heartbeat thread: beats until the call is selected, answered or finished. */
+    private void heartbeat(CountDownLatch selected, ActiveToolCall call, ServerRuntime server)
+    {
+        try
+        {
+            while (!selected.await(500, TimeUnit.MILLISECONDS))
             {
-                while (!selected.await(500, TimeUnit.MILLISECONDS))
+                if (!beat(call))
                 {
-                    synchronized (this)
-                    {
-                        if (finished || call.hasResponded())
-                        {
-                            return;
-                        }
-                        if (!streaming)
-                        {
-                            Http.openStream(exchange, true);
-                            streaming = true;
-                        }
-                        write(Http.HEARTBEAT);
-                    }
+                    return;
                 }
             }
-            catch (InterruptedException e)
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+        catch (IOException e)
+        {
+            if (server.endCancelled(call))
             {
-                Thread.currentThread().interrupt();
+                Log.debug(McpConstants.POST_DISCONNECTED);
             }
-            catch (IOException e)
+        }
+    }
+
+    /** Writes one heartbeat, opening the stream first; false once the call is finished or answered. */
+    private boolean beat(ActiveToolCall call) throws IOException
+    {
+        synchronized (this)
+        {
+            if (finished || call.hasResponded())
             {
-                if (server.endCancelled(call))
-                {
-                    Log.debug(McpConstants.POST_DISCONNECTED);
-                }
+                return false;
             }
-        }).start();
+            if (!streaming)
+            {
+                Http.openStream(exchange, true);
+                streaming = true;
+            }
+            write(Http.HEARTBEAT);
+            return true;
+        }
     }
 
     private void write(String frame) throws IOException

@@ -112,6 +112,12 @@ public class McpServerPreferencePage extends PreferencePage implements IWorkbenc
     @Override
     public boolean performOk()
     {
+        String rootsProblem = generalTab.allowedRootsProblem();
+        setErrorMessage(rootsProblem);
+        if (rootsProblem != null)
+        {
+            return false;
+        }
         boolean toolsChanged = toolsTab.hasChanges();
 
         generalTab.performOk();

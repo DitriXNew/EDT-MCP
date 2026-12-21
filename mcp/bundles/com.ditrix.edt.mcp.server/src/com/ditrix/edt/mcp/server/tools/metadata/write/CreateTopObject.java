@@ -140,11 +140,11 @@ public final class CreateTopObject
             return () -> ToolResult.error(ERR_NO_FQN_GENERATOR).toJson();
         }
 
-        final CreatedObjectContent content = new CreatedObjectContent();
+        final CreatedObjectContent content = new CreatedObjectContent(formFactory, fqnGenerator, russianAutoNames);
         return () -> {
             final EClass createdKind;
-            final String templateFilePath;
-            try (TemplateContentSupport.Context templates = new TemplateContentSupport.Context(req.project))
+            final String binaryNote;
+            try (TemplateContentSupport.Context templates = new TemplateContentSupport.Context(req.project, req.props.templateFile))
             {
                 createdKind = BmTransactions.<EClass>write(bm.bmModel, "CreateMetadataObject", (tx, pm) -> //$NON-NLS-1$
                 {
@@ -165,11 +165,11 @@ public final class CreateTopObject
                     tx.attachTopObject((IBmObject)newObject, req.normFqn);
                     CreationFeatures.addToCollection(cfg, configFeatureName, newObject);
                     MetadataOrdering.positionCreated(cfg, destination, newObject, req.props.insertPosition);
-                    content.initialize(tx, newObject, req, bm, templates, formFactory, fqnGenerator, russianAutoNames);
+                    content.initialize(tx, newObject, req, bm, templates);
                     return newObject.eClass();
                 });
                 templates.commit();
-                templateFilePath = templates.templateFilePath();
+                binaryNote = templates.binaryNote();
             }
             catch (RoleRightsWriter.RoleWriteException e)
             {
@@ -189,7 +189,7 @@ public final class CreateTopObject
             boolean persisted = BmTransactions.forceExportToDisk(req.project, exportFqns);
             return session.created(new SuccessInfo(req.normFqn, createdKind, name, persisted, req.props,
                 req.synonyms, req.localesMissing, req.localeUnused, req.typeSpecific,
-                req.normReport), templateFilePath);
+                req.normReport), binaryNote);
         };
     }
 

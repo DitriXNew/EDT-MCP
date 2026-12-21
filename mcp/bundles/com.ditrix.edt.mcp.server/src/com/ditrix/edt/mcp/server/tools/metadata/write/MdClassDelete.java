@@ -41,6 +41,19 @@ public final class MdClassDelete
     private final DeleteMetadataService service;
     private final BslDeleteReferences.Scanner bslReferences;
 
+    /**
+     * The node a delete removes: the address every response text names, the address the post-export
+     * registration check compares, the object itself and the container to re-export.
+     */
+    public record DeleteNode(String normFqn, String registrationFqn, MdObject object, String containerFqn)
+    {
+    }
+
+    /** The delete's two switches: {@code confirm} runs it instead of the preview, {@code force} overrides a block. */
+    public record DeleteMode(boolean confirm, boolean force)
+    {
+    }
+
     public MdClassDelete(DeleteMetadataService service)
     {
         this(service, BslDeleteReferences::scan);
@@ -72,8 +85,9 @@ public final class MdClassDelete
             {
                 return () -> ToolResult.error(target.error).toJson();
             }
-            return planMdClassDelete(ctx.project, target.fqn, target.fqn, target.object, target.containerFqn,
-                confirm, force, refactoringService, modelResolution);
+            DeleteNode chainNode = new DeleteNode(target.fqn, target.fqn, target.object, target.containerFqn);
+            return planMdClassDelete(ctx.project, chainNode, new DeleteMode(confirm, force), refactoringService,
+                modelResolution);
         }
 
         // Exact-first resolve with the yo-addressing fallback: create_metadata normalizes
@@ -100,8 +114,10 @@ public final class MdClassDelete
         // Read WHILE THE NODE IS STILL THERE: after the refactoring the node is detached, and the
         // container is what has to be re-exported (see performDeleteRefactoring).
         String containerFqn = DeleteTarget.containerExportFqn(node.owner);
-        return planMdClassDelete(ctx.project, normFqn, DeleteTarget.deleteTargetFqn(node, normFqn), node.object,
-            containerFqn, confirm, force, refactoringService, modelResolution);
+        DeleteNode deleteNode = new DeleteNode(normFqn, DeleteTarget.deleteTargetFqn(node, normFqn), node.object,
+            containerFqn);
+        return planMdClassDelete(ctx.project, deleteNode, new DeleteMode(confirm, force), refactoringService,
+            modelResolution);
     }
 
     /**
@@ -111,11 +127,12 @@ public final class MdClassDelete
      * Package-visible for tests.
      */
     public String prepareResolvedDelete(IProject project, MetadataNodeResolver.MetadataNode node, String normFqn,
-        String containerFqn, boolean confirm, boolean force, IMdRefactoringService refactoringService,
+        String containerFqn, DeleteMode mode, IMdRefactoringService refactoringService,
         BmModelResolver.Resolution modelResolution)
     {
-        return prepareMdClassDelete(project, normFqn, DeleteProject.readPreparation(project, () -> DeleteTarget.deleteTargetFqn(node, normFqn)), node.object,
-            containerFqn, confirm, force, refactoringService, modelResolution);
+        String registrationFqn = DeleteProject.readPreparation(project, () -> DeleteTarget.deleteTargetFqn(node, normFqn));
+        return prepareMdClassDelete(project, new DeleteNode(normFqn, registrationFqn, node.object, containerFqn), mode,
+            refactoringService, modelResolution);
     }
 
     /**
@@ -124,30 +141,31 @@ public final class MdClassDelete
      * without requiring a live workbench.
      */
     public String prepareMdClassDelete(IProject project, String normFqn, MdObject object,
-        String containerFqn, boolean confirm, boolean force,
+        String containerFqn, DeleteMode mode,
         IMdRefactoringService refactoringService, BmModelResolver.Resolution modelResolution)
     {
-        return prepareMdClassDelete(project, normFqn, normFqn, object, containerFqn, confirm, force,
+        return prepareMdClassDelete(project, new DeleteNode(normFqn, normFqn, object, containerFqn), mode,
             refactoringService, modelResolution);
     }
 
     /**
-     * As {@link #prepareMdClassDelete(IProject, String, MdObject, String, boolean, boolean,
+     * As {@link #prepareMdClassDelete(IProject, String, MdObject, String, DeleteMode,
      * IMdRefactoringService, BmModelResolver.Resolution)}, with the address the post-export registration
-     * check compares; {@code normFqn} stays the address every response text names.
+     * check compares ({@code target.registrationFqn()}); {@code target.normFqn()} stays the address every
+     * response text names.
      */
-    public String prepareMdClassDelete(IProject project, String normFqn, String registrationFqn, MdObject object,
-        String containerFqn, boolean confirm, boolean force,
+    public String prepareMdClassDelete(IProject project, DeleteNode target, DeleteMode mode,
         IMdRefactoringService refactoringService, BmModelResolver.Resolution modelResolution)
     {
-        return DeleteProject.prepareWrite(project, () -> planMdClassDelete(project, normFqn, registrationFqn,
-            object, containerFqn, confirm, force, refactoringService, modelResolution));
+        return DeleteProject.prepareWrite(project, () -> planMdClassDelete(project, target, mode,
+            refactoringService, modelResolution));
     }
 
-    private java.util.function.Supplier<String> planMdClassDelete(IProject project, String normFqn, String registrationFqn, MdObject object,
-        String containerFqn, boolean confirm, boolean force,
+    private java.util.function.Supplier<String> planMdClassDelete(IProject project, DeleteNode target, DeleteMode mode,
         IMdRefactoringService refactoringService, BmModelResolver.Resolution modelResolution)
     {
+        String normFqn = target.normFqn();
+        MdObject object = target.object();
         if (!modelResolution.isAvailable())
         {
             return () -> unavailableModelError(modelResolution, "Nothing was deleted."); //$NON-NLS-1$
@@ -167,14 +185,14 @@ public final class MdClassDelete
         }
 
         IBmModel model = modelResolution.getModel();
-        return () -> createMdClassDelete(project, model, normFqn, registrationFqn, object, containerFqn,
-            confirm, force, refactoringService, descendants);
+        return () -> createMdClassDelete(project, model, target, mode, refactoringService, descendants);
     }
 
-    private String createMdClassDelete(IProject project, IBmModel model, String normFqn, String registrationFqn,
-        MdObject object, String containerFqn, boolean confirm, boolean force,
+    private String createMdClassDelete(IProject project, IBmModel model, DeleteNode target, DeleteMode mode,
         IMdRefactoringService refactoringService, List<String> descendants)
     {
+        String normFqn = target.normFqn();
+        MdObject object = target.object();
         // Native initialization builds the workspace, so it must run after the preparation read ends.
         IRefactoring refactoring;
         try
@@ -199,13 +217,12 @@ public final class MdClassDelete
             // EDT's refactoring neither rewrites nor reports a BSL caller, so it is added as a reference.
             RefactoringProblems problems = DeleteRefactoringReport.collect(refactoring);
             bslReferences.scan(project, model, object, normFqn).addTo(problems);
-            if (!confirm)
+            if (!mode.confirm())
             {
                 String preview = buildPreview(normFqn, refactoring, descendants, problems);
                 return () -> preview;
             }
-            return () -> performDelete(project, normFqn, registrationFqn, containerFqn, refactoring, force,
-                descendants, problems);
+            return () -> performDelete(project, target, refactoring, mode.force(), descendants, problems);
         }).get();
     }
 
@@ -252,9 +269,10 @@ public final class MdClassDelete
             .toJson();
     }
 
-    private String performDelete(IProject project, String fqn, String registrationFqn, String containerFqn,
-        IRefactoring refactoring, boolean force, List<String> descendants, RefactoringProblems problems)
+    private String performDelete(IProject project, DeleteNode target, IRefactoring refactoring, boolean force,
+        List<String> descendants, RefactoringProblems problems)
     {
+        String fqn = target.normFqn();
         // EDT's own problem check: genuine incoming references and platform prohibitions are both
         // blocking conditions, but they remain distinct in the response. 'confirm' is the preview
         // gate; 'force' overrides either block - except a vendor-support lock, which it never does.
@@ -295,7 +313,7 @@ public final class MdClassDelete
             "Delete metadata node", //$NON-NLS-1$
             subtitle, 1 + descendants.size(), deletionTargets);
         return service.deleteWithConsent(preview,
-            () -> new DeleteRefactoring(service).performDeleteRefactoring(project, fqn, registrationFqn, containerFqn, refactoring, force,
-                problems));
+            () -> new DeleteRefactoring(service).performDeleteRefactoring(project, fqn, target.registrationFqn(),
+                target.containerFqn(), refactoring, force, problems));
     }
 }

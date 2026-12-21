@@ -16,7 +16,6 @@ import static com.ditrix.edt.mcp.server.utils.ProjectImportValidation.validateBa
 import java.io.File;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -33,6 +32,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IPath;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
@@ -175,7 +176,7 @@ public class ImportProjectFromFileTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .stringProperty(KEY_FILE_PATH,
-                "Absolute path of the .cf, .cfe, .epf or .erf file.", true) //$NON-NLS-1$
+                AllowedRoots.describe("The .cf, .cfe, .epf or .erf file"), true) //$NON-NLS-1$
             .stringProperty(McpKeys.PROJECT_NAME,
                 "Name of the NEW EDT project to create (must not already exist).", true) //$NON-NLS-1$
             .stringProperty(McpKeys.LOCATION, ProjectLocation.IMPORT_PARAM_DESCRIPTION)
@@ -200,8 +201,14 @@ public class ImportProjectFromFileTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        // Answers name a location by its Allowed root, never by the folder.
+        return LocationScrubber.scrubAnswer(executeInRoots(params));
+    }
+
+    private String executeInRoots(Map<String, String> params)
+    {
         String err = JsonUtils.requireArgument(params, KEY_FILE_PATH,
-            ": the absolute path of the .cf, .cfe, .epf or .erf file to import."); //$NON-NLS-1$
+            ": the '<root>/<path>' of the .cf, .cfe, .epf or .erf file to import. " + AllowedRoots.advice()); //$NON-NLS-1$
         if (err == null)
         {
             err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME,
@@ -224,20 +231,14 @@ public class ImportProjectFromFileTool implements IMcpTool
                 DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
         }
 
-        String network = WorkspacePaths.networkPathProblem(filePathText, KEY_FILE_PATH);
-        if (network != null)
-        {
-            return ToolResult.error(network).toJson();
-        }
         Path file;
         try
         {
-            file = Paths.get(filePathText).toAbsolutePath().normalize();
+            file = AllowedRoots.resolve(filePathText, KEY_FILE_PATH).path();
         }
-        catch (InvalidPathException e)
+        catch (IllegalArgumentException e)
         {
-            return ToolResult.error("filePath is not a valid path: '" + filePathText + "' (" //$NON-NLS-1$ //$NON-NLS-2$
-                + e.getReason() + "). Pass the absolute path of a .cf, .cfe, .epf or .erf file.").toJson(); //$NON-NLS-1$
+            return ToolResult.error(e.getMessage()).toJson();
         }
         String fileError = validateFile(file);
         if (fileError != null)
@@ -294,7 +295,8 @@ public class ImportProjectFromFileTool implements IMcpTool
         if (rootError != null)
         {
             return ToolResult.error("The temporary infobase of a ." + kind.extension() //$NON-NLS-1$
-                + " conversion is created under " + root + ", and " + rootError //$NON-NLS-1$ //$NON-NLS-2$
+                + " conversion is created under the EDT temp folder (java.io.tmpdir), and " //$NON-NLS-1$
+                + rootError
                 + ". Start EDT with -Djava.io.tmpdir=<a directory whose path has no spaces> " //$NON-NLS-1$
                 + "(after -vmargs in 1cedt.ini) and retry. No project was created.").toJson(); //$NON-NLS-1$
         }
@@ -351,7 +353,7 @@ public class ImportProjectFromFileTool implements IMcpTool
         if (!Files.exists(file))
         {
             return "filePath does not exist: " + file //$NON-NLS-1$
-                + ". Pass the absolute path of a .cf, .cfe, .epf or .erf file."; //$NON-NLS-1$
+                + ". Pass the '<root>/<path>' of a .cf, .cfe, .epf or .erf file."; //$NON-NLS-1$
         }
         if (!Files.isRegularFile(file))
         {
@@ -562,7 +564,7 @@ public class ImportProjectFromFileTool implements IMcpTool
     private static ImportFailure importFailure(String name, Path location, Exception failure)
     {
         String head = "EDT could not import the converted XML files into project '" + name + "'" //$NON-NLS-1$ //$NON-NLS-2$
-            + (location == null ? "" : " at " + location) + ": " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + (location == null ? "" : " at " + ProjectLocation.shown(location)) + ": " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + PlatformFailures.describeWithRootCause(failure) + ". "; //$NON-NLS-1$
         String whose = " This import may have created it before failing, or another operation may " //$NON-NLS-1$
             + "have created it meanwhile: check what it holds before "; //$NON-NLS-1$

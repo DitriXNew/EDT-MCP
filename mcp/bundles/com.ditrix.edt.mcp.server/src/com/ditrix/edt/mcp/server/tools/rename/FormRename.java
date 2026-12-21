@@ -62,17 +62,13 @@ final class FormRename
      * @param scope the project's metadata root (an external-objects project's forms live in its own roots)
      * @param normFqn the normalized form FQN
      * @param newName the new element name
-     * @param confirm {@code false} previews, {@code true} applies
-     * @param disableRequest what the caller asked to skip (see {@link RenameRequest#rename})
-     * @param expectedHash the preview's optimistic-lock token
-     * @param maxResults cap on the change points listed
-     * @param progress the phase sink
+     * @param run preview or apply, what an apply skips, the preview's lock token, the cap on the change points
+     *     listed and the phase sink
      * @param ref the parsed form-member reference
      * @return the Markdown report, or a {@link ToolResult#error} JSON payload
      */
     String renameFormMember(IProject project, MetadataScope scope, String normFqn,
-        String newName, boolean confirm, DisableRequest disableRequest, String expectedHash,
-        int maxResults, RenameProgress progress, FormElementWriter.FormMemberRef ref)
+        String newName, RenameRun run, FormElementWriter.FormMemberRef ref)
     {
         String ineligible = RenameFormRules.formRenameIneligibility(ref);
         if (ineligible != null)
@@ -112,13 +108,13 @@ final class FormRename
             {
                 return ToolResult.error(lockedReferrers).toJson();
             }
-            if (!confirm)
+            if (!run.confirm())
             {
-                return service.preview.renderPreview(normFqn, newName, refactorings, maxResults,
+                return service.preview.renderPreview(normFqn, newName, refactorings, run.maxResults(),
                     Collections.emptyMap(), Collections.emptyList());
             }
-            return new RenameExecution(service).performRename(project, normFqn, newName, refactorings, disableRequest, expectedHash, progress,
-                "form element", plan.editors.projects()); //$NON-NLS-1$
+            return new RenameExecution(service).performRename(project, normFqn, newName, run,
+                new RenameExecution.ApplyPlan(refactorings, "form element", plan.editors.projects())); //$NON-NLS-1$
         }
         catch (OperationCanceledException e)
         {

@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.tools.fileexport.FileExport;
 import com.ditrix.edt.mcp.server.tools.fileexport.FileExportApplications;
 
@@ -80,8 +82,8 @@ public class ExportConfigurationToFileTool implements IMcpTool
             .stringProperty(McpKeys.PROJECT_NAME,
                 "Configuration project, or an extension project to export that extension.", true) //$NON-NLS-1$
             .stringProperty(KEY_OUTPUT_FILE,
-                "Absolute path of the file to create: .cf for a configuration, .cfe for an " //$NON-NLS-1$
-                    + "extension; its folder must exist.", true) //$NON-NLS-1$
+                AllowedRoots.describe("File to create: .cf for a configuration, .cfe for an " //$NON-NLS-1$
+                    + "extension; its folder must exist"), true) //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
                 "Application from get_applications (default: the project's default application).") //$NON-NLS-1$
             .stringProperty(KEY_EXTENSION_NAME,
@@ -135,7 +137,7 @@ public class ExportConfigurationToFileTool implements IMcpTool
             return ToolResult.error(output.error()).toJson();
         }
 
-        return FileExport.start(jobs, projectName, extensionName, applicationId, allowOutOfDate, output,
-            waitSeconds);
+        return LocationScrubber.scrubAnswer(FileExport.start(jobs, projectName, extensionName, applicationId, allowOutOfDate,
+            output, waitSeconds));
     }
 }

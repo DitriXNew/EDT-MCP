@@ -16,6 +16,8 @@ python tests/e2e/run_all.py --project TestConfiguration --junit-xml tests/e2e/e2
 ```
 Needs a LIVE server on `:8765` + `TestConfiguration` loaded (the dev EDT copy — see the project memory / edt-redeploy loop). Execution is **serial** (one fixture, one git tree); authoring can be parallel (one agent per tool file). `--filter <substr>` runs a subset; `--tool NAME` (repeatable) selects exact tools; `--shard I/N` runs every Nth test. CI runs the core suite in shards and the semantic tools on a dedicated runner via `--tool`.
 
+Allowed roots: export `EDT_MCP_ALLOWED_ROOTS` (`name=folder;...`) with the same value for EDT and the suite; tests pass every location as `rooted(path)` (`<root>/<relative path>`), never an absolute path.
+
 Offline runner suite: `tests/e2e/runner_tests/` runs in the Build workflow without a server (`python3 -m unittest discover -s tests/e2e/runner_tests -p "test_*.py"`). Harness/runner changes keep it green. It includes `test_fixture_hygiene` (committed fixtures carry no `E2E`-prefixed leftovers; regenerate `fixture_declarations.txt` with `EDT_MCP_UPDATE_FIXTURE_DECLARATIONS=1`), `test_clean_project_calls` and `test_output_schema`.
 
 In-suite ratchets (run live with the suite):

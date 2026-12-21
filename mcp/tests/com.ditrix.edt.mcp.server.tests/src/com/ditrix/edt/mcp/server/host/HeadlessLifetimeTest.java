@@ -169,7 +169,8 @@ public class HeadlessLifetimeTest
             }
         };
         var lifetime = new HeadlessLifetime(Duration.ZERO, clock, () -> { }, true,
-            Duration.ofMillis(30), HeadlessLifetime.STOP_GRACE, message -> { }, factory);
+            new HeadlessLifetime.Budgets(Duration.ofMillis(30), HeadlessLifetime.STOP_GRACE), message -> { },
+            new HeadlessLifetime.Threads(factory));
         lifetimeRef.set(lifetime);
         try (lifetime) {
             var lease = lifetime.boundedLease(Duration.ofHours(6), () -> { });
@@ -187,7 +188,8 @@ public class HeadlessLifetimeTest
             @Override public void start() { throw new OutOfMemoryError("cannot create native thread"); }
         };
         try (var lifetime = new HeadlessLifetime(Duration.ZERO, new Clock(), () -> { }, true,
-            HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE, message -> { }, broken)) {
+            new HeadlessLifetime.Budgets(HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE), message -> { },
+            new HeadlessLifetime.Threads(broken))) {
             var ran = new AtomicInteger();
             lifetime.registerPreDrain(ran::incrementAndGet);
             lifetime.requestShutdown(drained::countDown);
@@ -203,10 +205,10 @@ public class HeadlessLifetimeTest
         var warnings = new CopyOnWriteArrayList<String>();
         var drained = new CountDownLatch(1);
         try (var lifetime = new HeadlessLifetime(Duration.ZERO, clock, () -> { }, true,
-            HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE, warnings::add,
-            com.ditrix.edt.mcp.server.host.DaemonThreads.named("callback"),
-            com.ditrix.edt.mcp.server.host.DaemonThreads.named("coordinator"),
-            task -> { throw new OutOfMemoryError("cannot create lease stop thread"); })) {
+            new HeadlessLifetime.Budgets(HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE), warnings::add,
+            new HeadlessLifetime.Threads(com.ditrix.edt.mcp.server.host.DaemonThreads.named("callback"),
+                com.ditrix.edt.mcp.server.host.DaemonThreads.named("coordinator"),
+                task -> { throw new OutOfMemoryError("cannot create lease stop thread"); }))) {
             lifetime.boundedLease(Duration.ofHours(6), () -> { });
             clock.tasks.get(0).run();
             assertEquals("the grace is armed without the waiting thread", 0, clock.graceArmed.getCount());
@@ -243,9 +245,9 @@ public class HeadlessLifetimeTest
         var callbacks = new AtomicInteger();
         var drained = new CountDownLatch(1);
         try (var lifetime = new HeadlessLifetime(Duration.ZERO, new Clock(), () -> { }, true,
-            HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE, message -> { },
-            com.ditrix.edt.mcp.server.host.DaemonThreads.named("callback"),
-            task -> { throw new OutOfMemoryError("cannot create coordinator"); })) {
+            new HeadlessLifetime.Budgets(HeadlessLifetime.CALLBACK_BUDGET, HeadlessLifetime.STOP_GRACE), message -> { },
+            new HeadlessLifetime.Threads(com.ditrix.edt.mcp.server.host.DaemonThreads.named("callback"),
+                task -> { throw new OutOfMemoryError("cannot create coordinator"); }))) {
             lifetime.registerPreDrain(callbacks::incrementAndGet);
             lifetime.requestShutdown(drained::countDown);
             await(drained);

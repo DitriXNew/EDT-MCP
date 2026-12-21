@@ -16,6 +16,7 @@ from harness import (
     assert_not_contains,
     call,
     e2e_test,
+    rooted,
 )
 
 
@@ -44,7 +45,7 @@ def _assert_case_refusal(result, requested):
 def test_a_name_differing_only_by_case_from_an_existing_project_is_refused_on_a_case_insensitive_fs():
     requested = PROJECT.lower() if PROJECT.lower() != PROJECT else PROJECT.upper()
     result = import_xml_call({
-        "importPath": REPO_ROOT,
+        "importPath": rooted(REPO_ROOT),
         "projectName": requested,
         # REPO_ROOT has no Configuration.xml. This assertion forces a harmless dump-kind refusal
         # on a case-sensitive host, even when the EDT CLI API is installed.
@@ -63,7 +64,7 @@ def test_a_name_differing_only_by_case_from_an_existing_project_is_refused_on_a_
 def test_a_taken_name_differing_only_by_case_is_refused_at_once():
     requested = PROJECT.lower() if PROJECT.lower() != PROJECT else PROJECT.upper()
     result = call("import_project_from_file", {
-        "filePath": os.path.join(REPO_ROOT, "tests", "ImportFiles", "TestConfiguration.cf"),
+        "filePath": rooted(os.path.join(REPO_ROOT, "tests", "ImportFiles", "TestConfiguration.cf")),
         "projectName": requested,
         # Keep the case-sensitive positive control non-mutating on stands with a platform too.
         "platformVersion": "0.0.1",

@@ -36,6 +36,7 @@ import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.platform.IRuntime;
 import com._1c.g5.v8.dt.platform.IRuntimeRegistry;
 import com._1c.g5.v8.dt.platform.version.Version;
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportLifecycle;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportRunner;
@@ -46,6 +47,9 @@ import com.google.gson.JsonParser;
 /** Issue #669 gate regressions; also compiles against the unchanged round-one production code. */
 public class ImportConfigurationFromXmlValidationTest
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     private static final String CONFIGURATION = "com._1c.g5.v8.dt.core.V8ConfigurationNature";
     private static final String EXTENSION = "com._1c.g5.v8.dt.core.V8ExtensionNature";
     private static final String EXTERNAL = "com._1c.g5.v8.dt.core.V8ExternalObjectsNature";
@@ -65,7 +69,7 @@ public class ImportConfigurationFromXmlValidationTest
         dump = Files.createTempDirectory("import-xml-669-r2-");
         writeConfiguration(false);
         params = new HashMap<>();
-        params.put("importPath", dump.toString());
+        params.put("importPath", AllowedRootsFixture.rooted(dump));
         params.put("projectName", uniqueName());
         manager = mock(IV8ProjectManager.class);
         // Resolve the new getter by name so the same tests compile on round one for red evidence.

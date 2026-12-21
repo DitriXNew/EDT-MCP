@@ -22,28 +22,38 @@ public final class SemanticQuickAccess implements IQuickAccessComputerExtension 
             }
             var service = SemanticUi.service();
             if (service == null || monitor.isCanceled()) { return computeElements(); }
-            var status = service.status();
-            if (status.jobId() == null && status.coverage().sources().stream().filter(s -> s.source() == Source.methods)
-                .allMatch(s -> s.indexed() == 0)) {
+            if (notStarted(service.status())) {
                 return new QuickAccessElement[] { new Element(filter, 0, null) };
             }
             var abandoned = new java.util.concurrent.atomic.AtomicBoolean();
             var task = SemanticUi.WORK.submit(() -> service.search(SemanticUi.request(filter, 10), abandoned::get));
-            SearchResult result;
-            try {
-                while (true) {
-                    if (monitor.isCanceled()) { return computeElements(); }
-                    try { result = task.get(50, java.util.concurrent.TimeUnit.MILLISECONDS); break; }
-                    catch (java.util.concurrent.TimeoutException e) { /* Check cancellation. */ }
-                }
-            } catch (java.util.concurrent.ExecutionException e) { return computeElements(); }
-            finally { if (!task.isDone()) { abandoned.set(true); SemanticUi.cancelSearch(task); } }
-            if (monitor.isCanceled()) { return computeElements(); }
-            var elements = new QuickAccessElement[result.hits().size()];
-            for (int i = 0; i < elements.length; i++) { elements[i] = new Element(filter, i, result.hits().get(i)); }
-            return elements;
+            SearchResult result = awaitResult(task, abandoned, monitor);
+            if (result == null || monitor.isCanceled()) { return computeElements(); }
+            return elements(filter, result);
         } catch (InterruptedException ex) { Thread.currentThread().interrupt(); return computeElements(); }
         catch (RuntimeException e) { return computeElements(); }
+    }
+    /** No indexing job runs and no method is indexed yet. */
+    private static boolean notStarted(IndexStatus status) {
+        return status.jobId() == null && status.coverage().sources().stream().filter(s -> s.source() == Source.methods)
+            .allMatch(s -> s.indexed() == 0);
+    }
+    private static QuickAccessElement[] elements(String filter, SearchResult result) {
+        var elements = new QuickAccessElement[result.hits().size()];
+        for (int i = 0; i < elements.length; i++) { elements[i] = new Element(filter, i, result.hits().get(i)); }
+        return elements;
+    }
+    /** The search's result; null when the monitor cancels first or the search fails. Abandons an unfinished search. */
+    private static SearchResult awaitResult(java.util.concurrent.Future<SearchResult> task,
+        java.util.concurrent.atomic.AtomicBoolean abandoned, IProgressMonitor monitor) throws InterruptedException {
+        try {
+            while (true) {
+                if (monitor.isCanceled()) { return null; }
+                try { return task.get(50, java.util.concurrent.TimeUnit.MILLISECONDS); }
+                catch (java.util.concurrent.TimeoutException e) { /* Check cancellation. */ }
+            }
+        } catch (java.util.concurrent.ExecutionException e) { return null; }
+        finally { if (!task.isDone()) { abandoned.set(true); SemanticUi.cancelSearch(task); } }
     }
     static final class Element extends QuickAccessElement {
         private final String query;

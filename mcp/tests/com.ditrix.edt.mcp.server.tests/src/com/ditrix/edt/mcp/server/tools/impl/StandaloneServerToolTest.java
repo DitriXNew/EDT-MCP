@@ -119,13 +119,63 @@ public class StandaloneServerToolTest
         JsonObject properties = JsonParser.parseString(tool.getOutputSchema()).getAsJsonObject()
             .getAsJsonObject("properties"); //$NON-NLS-1$
         for (String key : List.of("success", "action", "state", "liveLaunch", "processAlive", "pid", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-            "heldStopped", "databaseDirectory", "infobaseUrl", "sessions", "clientLaunches", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "heldStopped", "fileInfobase", "infobaseUrl", "sessions", "clientLaunches", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             "debugTargets", "confirmationRequired", "alreadyStopped", "alreadyRunning", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             "portsReassigned", "mutationCommitted", "mutationOutcomeUnknown")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             assertTrue(key, properties.has(key));
         }
         assertFalse("an unprovable lock claim must not be advertised", properties.has("infobaseLocked")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("the infobase directory is a host folder", properties.has("databaseDirectory")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    // ==================== no host folder in answers ====================
+
+    @Test
+    public void testAnswersSayFileInfobaseWithoutItsDirectory()
+    {
+        StandaloneServerTool.processExitTimeoutMs = 300L;
+        Fixture status = new Fixture("StandaloneServerNoDirStatusProject", 2, true); //$NON-NLS-1$
+        String read = StandaloneServerTool.run(request("status", false), status.manager, //$NON-NLS-1$
+            status.project, status.application, status.env);
+        Fixture stop = new Fixture("StandaloneServerNoDirStopProject", 2, true); //$NON-NLS-1$
+        String stopped = StandaloneServerTool.run(request("stop", true), stop.manager, //$NON-NLS-1$
+            stop.project, stop.application, stop.env);
+        Fixture lingering = new Fixture("StandaloneServerNoDirLingeringProject", 2, true); //$NON-NLS-1$
+        lingering.env.alive = true;
+        String failed = StandaloneServerTool.run(request("stop", true), lingering.manager, //$NON-NLS-1$
+            lingering.project, lingering.application, lingering.env);
+
+        for (String answer : List.of(read, stopped, failed))
+        {
+            JsonObject json = JsonParser.parseString(answer).getAsJsonObject();
+            assertFalse(answer, answer.contains("bases")); //$NON-NLS-1$
+            assertFalse(answer, json.has("databaseDirectory")); //$NON-NLS-1$
+            assertTrue(answer, json.get("fileInfobase").getAsBoolean()); //$NON-NLS-1$
+        }
+        assertTrue(stopped, JsonParser.parseString(stopped).getAsJsonObject().get("message").getAsString() //$NON-NLS-1$
+            .contains("EDT's hold on the file infobase is released")); //$NON-NLS-1$
+        assertTrue(failed, JsonParser.parseString(failed).getAsJsonObject().get("error").getAsString() //$NON-NLS-1$
+            .contains("the file infobase may still be locked")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testADbmsOrUnreadableDatabaseIsNotCalledAFileInfobase()
+    {
+        Fixture dbms = new Fixture("StandaloneServerDbmsProject", 2, true); //$NON-NLS-1$
+        dbms.env.fileInfobase = Boolean.FALSE;
+        String stopped = StandaloneServerTool.run(request("stop", true), dbms.manager, //$NON-NLS-1$
+            dbms.project, dbms.application, dbms.env);
+        JsonObject json = JsonParser.parseString(stopped).getAsJsonObject();
+        assertFalse(stopped, json.get("fileInfobase").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(stopped, json.get("message").getAsString().contains("file infobase")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        Fixture unread = new Fixture("StandaloneServerUnreadDatabaseProject", 2, true); //$NON-NLS-1$
+        unread.env.fileInfobase = null;
+        String status = StandaloneServerTool.run(request("status", false), unread.manager, //$NON-NLS-1$
+            unread.project, unread.application, unread.env);
+        assertFalse("an unreadable kind is not reported", //$NON-NLS-1$
+            JsonParser.parseString(status).getAsJsonObject().has("fileInfobase")); //$NON-NLS-1$
     }
 
     // ==================== validation (before any platform access) ====================
@@ -717,6 +767,7 @@ public class StandaloneServerToolTest
         volatile boolean noProcess;
         volatile Runnable onConsent;
         volatile BooleanSupplier captureProbe;
+        volatile Boolean fileInfobase = Boolean.TRUE;
         final List<Boolean> captures = new java.util.concurrent.CopyOnWriteArrayList<>();
 
         FakeEnvironment(ToolFakeServer server)
@@ -777,9 +828,9 @@ public class StandaloneServerToolTest
         }
 
         @Override
-        public String databaseDirectory(IApplication application)
+        public Boolean fileInfobase(IApplication application)
         {
-            return "C:\\bases\\Test"; //$NON-NLS-1$
+            return fileInfobase;
         }
 
         @Override

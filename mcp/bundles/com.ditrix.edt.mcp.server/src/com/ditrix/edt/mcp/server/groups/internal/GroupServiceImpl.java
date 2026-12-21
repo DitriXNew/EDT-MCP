@@ -39,7 +39,6 @@ import com.ditrix.edt.mcp.server.groups.IGroupService;
 import com.ditrix.edt.mcp.server.groups.model.Group;
 import com.ditrix.edt.mcp.server.groups.model.GroupStorage;
 import com.ditrix.edt.mcp.server.groups.repository.YamlGroupRepository;
-import com.ditrix.edt.mcp.server.utils.ProjectContext;
 
 /**
  * OSGi DS implementation of the group service.
@@ -83,9 +82,9 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
     private final AtomicReference<Thread> watchThread = new AtomicReference<>();
 
     /**
-     * Map from watch key to project path for file watcher.
+     * The project each watch key was registered for: the folder name on disk need not be the project's.
      */
-    private final Map<WatchKey, java.nio.file.Path> watchKeyToPath = new HashMap<>();
+    private final Map<WatchKey, IProject> watchKeyToProject = new HashMap<>();
 
     /**
      * Set of projects being watched.
@@ -137,7 +136,7 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
         // Clear watcher data
         synchronized (watcherLock) {
             watchedProjects.clear();
-            watchKeyToPath.clear();
+            watchKeyToProject.clear();
         }
 
         Log.info("GroupService deactivated");
@@ -179,14 +178,14 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
             }
 
             // Cancel all watch keys (use copy to avoid concurrent modification)
-            for (WatchKey key : new ArrayList<>(watchKeyToPath.keySet())) {
+            for (WatchKey key : new ArrayList<>(watchKeyToProject.keySet())) {
                 try {
                     key.cancel();
                 } catch (Exception e) {
                     // Ignore
                 }
             }
-            watchKeyToPath.clear();
+            watchKeyToProject.clear();
 
             // Close watch service
             WatchService service = watchService.get();
@@ -232,22 +231,22 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
      * exception of its own.
      */
     private void processWatchKey(WatchKey key) {
-        java.nio.file.Path settingsPath;
+        IProject project;
 
         synchronized (watcherLock) {
-            settingsPath = watchKeyToPath.get(key);
+            project = watchKeyToProject.get(key);
         }
 
-        if (settingsPath != null) {
+        if (project != null) {
             for (WatchEvent<?> event : key.pollEvents()) {
-                processWatchEvent(event, settingsPath);
+                processWatchEvent(event, project);
             }
         }
 
         boolean valid = key.reset();
         if (!valid) {
             synchronized (watcherLock) {
-                watchKeyToPath.remove(key);
+                watchKeyToProject.remove(key);
             }
         }
     }
@@ -258,9 +257,9 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
      * to keep its nesting shallow.
      *
      * @param event the watch event to handle
-     * @param settingsPath the watched {@code .settings} directory the event originated from
+     * @param project the project whose {@code .settings} directory the event originated from
      */
-    private void processWatchEvent(WatchEvent<?> event, java.nio.file.Path settingsPath) {
+    private void processWatchEvent(WatchEvent<?> event, IProject project) {
         if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
             return;
         }
@@ -270,29 +269,24 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
         java.nio.file.Path fileName = pathEvent.context();
 
         if (GroupConstants.GROUPS_FILE.equals(fileName.toString())) {
-            java.nio.file.Path projectPath = settingsPath.getParent();
-            if (projectPath != null) {
-                refreshProjectGroups(projectPath.getFileName().toString());
-            }
+            refreshProjectGroups(project);
         }
     }
 
     /**
-     * Refreshes group file from disk and updates Navigator.
+     * Refreshes the groups file from disk and updates Navigator. The {@code .settings} folder is refreshed
+     * rather than the file, so a file that appears for the first time or disappears reaches the workspace
+     * tree, and its resource delta invalidates the cached groups.
      */
-    private void refreshProjectGroups(String projectName) {
+    private void refreshProjectGroups(IProject project) {
         if (shutdown.get()) {
             return;
         }
 
-        IProject project = ProjectContext.of(projectName).project();
         if (project != null && project.isOpen()) {
+            repository.invalidate(project);
             try {
-                IFile groupsFile = project.getFile(
-                    GroupConstants.SETTINGS_FOLDER + "/" + GroupConstants.GROUPS_FILE);
-                if (groupsFile.exists()) {
-                    groupsFile.refreshLocal(1, new NullProgressMonitor());
-                }
+                project.getFolder(GroupConstants.SETTINGS_FOLDER).refreshLocal(1, new NullProgressMonitor());
             } catch (CoreException e) {
                 if (!shutdown.get()) {
                     Log.error("Error refreshing groups file", e);
@@ -339,8 +333,9 @@ public class GroupServiceImpl implements IGroupService, IResourceChangeListener 
             try {
                 WatchKey key = settingsPath.register(service,
                     StandardWatchEventKinds.ENTRY_MODIFY,
-                    StandardWatchEventKinds.ENTRY_CREATE);
-                watchKeyToPath.put(key, settingsPath);
+                    StandardWatchEventKinds.ENTRY_CREATE,
+                    StandardWatchEventKinds.ENTRY_DELETE);
+                watchKeyToProject.put(key, project);
                 watchedProjects.add(projectName);
             } catch (IOException e) {
                 Log.error("Failed to watch project: " + projectName, e);

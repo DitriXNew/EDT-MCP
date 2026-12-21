@@ -17,6 +17,8 @@ import com._1c.g5.v8.dt.profiling.core.IProfilingResult;
 import com._1c.g5.v8.dt.profiling.core.IProfilingService;
 import com._1c.g5.v8.dt.profiling.core.IResultsStore;
 import com._1c.g5.wiring.ServiceAccess;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.preferences.ToolPreset;
 import com.ditrix.edt.mcp.server.preferences.ToolSettingsService;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -47,7 +49,7 @@ public class ManageProfilingResultsTool implements IMcpTool
     @Override public String getDescription()
     {
         return "Export BSL performance measurements or import native EDT measurements. "
-            + "Requires consent and a writable preset; use absolute paths on the EDT host. Never overwrites. "
+            + "Requires consent and a writable preset; name files as '<root>/<path>'. Never overwrites. "
             + "Parameters and examples: get_tool_guide('manage_profiling_results').";
     }
 
@@ -61,13 +63,19 @@ public class ManageProfilingResultsTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .enumProperty("mode", "Default: export.", EXPORT, IMPORT)
             .stringProperty("measurementId", "Export UUID; default: latest by session date. Use get_profiling_results mode=list.")
-            .stringProperty(EXPORT_PATH, "Export only, required: absolute new CSV file (parent must exist) or EDT directory.")
+            .stringProperty(EXPORT_PATH, AllowedRoots.describe("Export only, required: new CSV file (parent must exist) or EDT directory"))
             .enumProperty(EXPORT_FORMAT, "Default: csv. Never overwrites.", "csv", "edt")
-            .stringProperty("importPath", "Import only, required: absolute directory holding EDT measurement folders.")
+            .stringProperty("importPath", AllowedRoots.describe("Import only, required: directory holding EDT measurement folders"))
             .build();
     }
 
     @Override public String execute(Map<String, String> params)
+    {
+        // Answers name a location by its Allowed root, never by the folder.
+        return LocationScrubber.scrubAnswer(executeInRoots(params));
+    }
+
+    private String executeInRoots(Map<String, String> params)
     {
         try
         {
@@ -78,7 +86,7 @@ public class ManageProfilingResultsTool implements IMcpTool
             String importPath = JsonUtils.extractStringArgument(params, "importPath");
             // Validate parameters before EDT access or a consent dialog.
             Path importing = mode.equals(IMPORT) ? ProfilingFiles.validateImport(importPath) : null;
-            if (mode.equals(EXPORT)) { ProfilingFiles.absolute(exportPath, EXPORT_PATH); }
+            if (mode.equals(EXPORT)) { ProfilingFiles.location(exportPath, EXPORT_PATH); }
             if (isReadOnlyPreset())
             {
                 return ToolResult.error(NAME + " writes and is unavailable in a read-only preset. "

@@ -411,8 +411,8 @@ final class MergeRulesWrite
             return ToolResult.error("Could not write the merge-rules file " + file + ": " //$NON-NLS-1$ //$NON-NLS-2$
                 + MergeRulesFiles.describe(e)).toJson();
         }
-        return renderWrite(file, basedOn, existingDecisions, requested, replaced, check.comparison(), check.validated(),
-            document, limit, check.zipEntryId());
+        return renderWrite(file, basedOn, new MergeRulesReport.DecisionCounts(existingDecisions, requested, replaced),
+            check, document, limit);
     }
 
 }

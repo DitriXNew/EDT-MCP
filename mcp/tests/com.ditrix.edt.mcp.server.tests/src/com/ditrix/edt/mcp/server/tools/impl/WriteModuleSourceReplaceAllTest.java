@@ -283,7 +283,7 @@ public class WriteModuleSourceReplaceAllTest
         String error = refused(write(Map.of("mode", "replaceAll", "oldSource", "OldName", "source", "NewName"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         // The object folder exists: the caller's path is right, only the module was never written.
         assertEquals("Module 'CommonModule.Calc Module' has no source file yet: its object exists, the module was never " //$NON-NLS-1$
-            + "written. Create it with write_module_source mode=replace.", error); //$NON-NLS-1$
+            + "written. Create it with write_module_source mode=create.", error); //$NON-NLS-1$
         assertFalse("nothing was created", tree.handle("src/" + MODULE).exists()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -646,8 +646,8 @@ public class WriteModuleSourceReplaceAllTest
             .getAsJsonObject("properties"); //$NON-NLS-1$
         assertTrue(properties.getAsJsonObject("mode").getAsJsonArray("enum").toString(), //$NON-NLS-1$ //$NON-NLS-2$
             properties.getAsJsonObject("mode").getAsJsonArray("enum").contains(new JsonPrimitive("replaceAll"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        assertEquals("Fragment to find and replace; required for searchReplace (must match exactly once) and " //$NON-NLS-1$
-            + "replaceAll (every whole-word occurrence).", //$NON-NLS-1$
+        assertEquals("Fragment to find and replace; required for searchReplace (must match exactly once, at most " //$NON-NLS-1$
+            + "500 characters: change a larger block with replaceLines) and replaceAll (every whole-word occurrence).", //$NON-NLS-1$
             properties.getAsJsonObject("oldSource").get("description").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -770,6 +770,7 @@ public class WriteModuleSourceReplaceAllTest
             when(file.getProjectRelativePath()).thenReturn(relative);
             when(file.getParent()).thenAnswer(call -> folders.get(relative.removeLastSegments(1).toString()));
             when(file.exists()).thenAnswer(call -> bytes.get() != null);
+            when(file.isSynchronized(org.mockito.ArgumentMatchers.anyInt())).thenReturn(true);
             when(file.getContents()).thenAnswer(call -> new ByteArrayInputStream(bytes.get()));
             doAnswer(call -> {
                 bytes.set(((InputStream) call.getArgument(0)).readAllBytes());

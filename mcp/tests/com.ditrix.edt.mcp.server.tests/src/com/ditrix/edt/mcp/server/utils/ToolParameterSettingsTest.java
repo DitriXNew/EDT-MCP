@@ -144,8 +144,21 @@ public class ToolParameterSettingsTest
     private ParameterDef rejectOnNewMarkers()
     {
         List<ParameterDef> params = settings.getParametersForTool("write_module_source");
-        assertEquals(1, params.size());
+        assertEquals(2, params.size());
         return params.get(0);
+    }
+
+    /** #1430: the deprecated whole-module overwrite is a choice, off by default. */
+    @Test
+    public void testWriteModuleSourceHasTheWholeModuleOverwriteChoiceOffByDefault()
+    {
+        ParameterDef def = settings.getParametersForTool("write_module_source").get(1);
+        assertEquals("wholeModuleOverwrite", def.getName());
+        assertTrue(def.isChoice());
+        assertEquals(java.util.Arrays.asList("off", "on"), def.getChoices());
+        assertEquals(0, def.getDefaultValue());
+        assertTrue(def.getDisplayName().contains("deprecated"));
+        assertEquals("off", settings.getChoiceValue("write_module_source", "wholeModuleOverwrite"));
     }
 
     @Test

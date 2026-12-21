@@ -145,15 +145,15 @@ public class DcsTool implements IMcpTool
      * part that completes the document, committed by re-entering {@link #execute(Map)} as the
      * whole-document {@code body.xml} call - the one replace path with its hash, loss and export checks.
      */
-    String executeChunk(Map<String, String> params, String projectName, DcsAddress address,
-        String action, String type, String body, String expectedHash, String language)
+    String executeChunk(Map<String, String> params, DcsDispatch.Call call, DcsAddress address)
     {
+        String projectName = call.projectName();
         var step = DcsXmlChunkUpload.SHARED.accept(
             new DcsXmlChunkUpload.Request(projectName, address.toString(),
-                action, type, address.hasPointer(), expectedHash,
+                call.action(), call.type(), address.hasPointer(), call.expectedHash(),
                 params.containsKey(McpKeys.LIMIT) || params.containsKey(KEY_OFFSET),
-                JsonParser.parseString(body).getAsJsonObject()),
-            () -> probeCurrentHash(projectName, address, language));
+                JsonParser.parseString(call.body()).getAsJsonObject()),
+            () -> probeCurrentHash(projectName, address, call.language()));
         return step.isComplete() ? commitAssembled(step.wholeDocumentParams(params)) : step.response();
     }
 

@@ -84,75 +84,81 @@ final class LaunchJobs
     static String run(LaunchOperation held, Lease lease, boolean updates, RestartTermination.State restarted,
         String configName, int waitSeconds, Function<LaunchOperation, String> dispatch)
     {
-        return run(BackgroundJobs.shared(), ApplicationUpdateJobs.shared(), held, lease, updates, restarted,
-            configName, waitSeconds, dispatch);
+        return new Registries(BackgroundJobs.shared(), ApplicationUpdateJobs.shared()).run(held, lease, updates,
+            restarted, configName, waitSeconds, dispatch);
     }
 
     /**
-     * Starts the dispatch as a job, releases the caller's lease and waits up to {@code waitSeconds}.
+     * The registries a launch job starts in.
      *
      * @param jobs the registry {@code updateJobs} starts its jobs in
      * @param updateJobs the update-job admission
-     * @param held the caller's lease, released here once the job is admitted or refused (may be {@code null})
-     * @param lease what the job takes before dispatching
-     * @param updates whether the launch loads the configuration into the infobase first
-     * @param restarted what restartIfRunning's stop of the target's running session left, for this call
-     * @param configName the launch configuration, as the answer names it
-     * @param waitSeconds the validated per-call wait
-     * @param dispatch the dispatch under the job's lease; answers as the inline launch did
-     * @return the launch answer, or the running answer with the {@code jobId}
      */
-    static String run(BackgroundJobs jobs, ApplicationUpdateJobs updateJobs, LaunchOperation held, Lease lease,
-        boolean updates, RestartTermination.State restarted, String configName, int waitSeconds,
-        Function<LaunchOperation, String> dispatch)
+    record Registries(BackgroundJobs jobs, ApplicationUpdateJobs updateJobs)
     {
-        boolean updating = updates && lease.keyed();
-        CountDownLatch released = new CountDownLatch(1);
-        Supplier<String> work = () -> dispatchAfterRelease(released, lease, restarted, configName, dispatch);
-        JobSnapshot job;
-        try
+        /**
+         * Starts the dispatch as a job, releases the caller's lease and waits up to {@code waitSeconds}.
+         *
+         * @param held the caller's lease, released here once the job is admitted or refused (may be {@code null})
+         * @param lease what the job takes before dispatching
+         * @param updates whether the launch loads the configuration into the infobase first
+         * @param restarted what restartIfRunning's stop of the target's running session left, for this call
+         * @param configName the launch configuration, as the answer names it
+         * @param waitSeconds the validated per-call wait
+         * @param dispatch the dispatch under the job's lease; answers as the inline launch did
+         * @return the launch answer, or the running answer with the {@code jobId}
+         */
+        String run(LaunchOperation held, Lease lease, boolean updates, RestartTermination.State restarted,
+            String configName, int waitSeconds, Function<LaunchOperation, String> dispatch)
         {
-            if (updating)
+            boolean updating = updates && lease.keyed();
+            CountDownLatch released = new CountDownLatch(1);
+            Supplier<String> work = () -> dispatchAfterRelease(released, lease, restarted, configName, dispatch);
+            JobSnapshot job;
+            try
             {
-                ApplicationUpdateJobs.Submission submission = updateJobs.start(LaunchTool.NAME, ACCEPTED,
-                    lease.project(), lease.applicationId(), work, List.of(lease.project()));
-                if (submission.reservedBy() != null)
+                if (updating)
                 {
-                    return RestartTermination.notLaunched(PublicationAdmission.refusal(submission.reservedBy(), lease.project()),
-                        "Nothing was launched.", restarted, configName).toJson(); //$NON-NLS-1$
+                    ApplicationUpdateJobs.Submission submission = updateJobs.start(LaunchTool.NAME, ACCEPTED,
+                        lease.project(), lease.applicationId(), work, List.of(lease.project()));
+                    if (submission.reservedBy() != null)
+                    {
+                        return RestartTermination.notLaunched(PublicationAdmission.refusal(submission.reservedBy(), lease.project()),
+                            "Nothing was launched.", restarted, configName).toJson(); //$NON-NLS-1$
+                    }
+                    if (!submission.admitted())
+                    {
+                        return RestartTermination.notLaunched("Application '" + lease.applicationId() //$NON-NLS-1$
+                            + "' already has a running update job '" + submission.job().getId() + "'.", //$NON-NLS-1$ //$NON-NLS-2$
+                            "Nothing was launched; poll get_job_status with that jobId and launch after it finishes.", //$NON-NLS-1$
+                            restarted, configName).put(LaunchTool.KEY_JOB_ID, submission.job().getId()).toJson();
+                    }
+                    job = submission.job();
                 }
-                if (!submission.admitted())
+                else
                 {
-                    return RestartTermination.notLaunched("Application '" + lease.applicationId() //$NON-NLS-1$
-                        + "' already has a running update job '" + submission.job().getId() + "'.", //$NON-NLS-1$ //$NON-NLS-2$
-                        "Nothing was launched; poll get_job_status with that jobId and launch after it finishes.", //$NON-NLS-1$
-                        restarted, configName).put(LaunchTool.KEY_JOB_ID, submission.job().getId()).toJson();
+                    job = jobs.start(LaunchTool.NAME, Long.MAX_VALUE, ACCEPTED,
+                        progress -> progress.tryCommit() ? work.get() : null);
                 }
-                job = submission.job();
             }
-            else
+            catch (RejectedExecutionException e)
             {
-                job = jobs.start(LaunchTool.NAME, Long.MAX_VALUE, ACCEPTED,
-                    progress -> progress.tryCommit() ? work.get() : null);
+                return RestartTermination.notLaunched(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, LaunchTool.NAME,
+                    PlatformFailures.describe(e)), McpConstants.NOTHING_RAN_RETRY_IS_SAFE, restarted, configName).toJson();
             }
-        }
-        catch (RejectedExecutionException e)
-        {
-            return RestartTermination.notLaunched(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, LaunchTool.NAME,
-                PlatformFailures.describe(e)), McpConstants.NOTHING_RAN_RETRY_IS_SAFE, restarted, configName).toJson();
-        }
-        finally
-        {
-            // The job takes the lease on its own thread; until it is released here the job waits.
-            if (held != null)
+            finally
             {
-                held.close();
+                // The job takes the lease on its own thread; until it is released here the job waits.
+                if (held != null)
+                {
+                    held.close();
+                }
+                released.countDown();
             }
-            released.countDown();
+            // A cancellation before the commit answers with the restart's outcome in the job record too (#1080).
+            jobs.uncommittedCancellationAnswer(job.getId(), cancelled(job.getId(), configName, restarted));
+            return render(BackgroundJobPolling.await(jobs, job.getId(), waitSeconds), configName, updating, restarted);
         }
-        // A cancellation before the commit answers with the restart's outcome in the job record too (#1080).
-        jobs.uncommittedCancellationAnswer(job.getId(), cancelled(job.getId(), configName, restarted));
-        return render(BackgroundJobPolling.await(jobs, job.getId(), waitSeconds), configName, updating, restarted);
     }
 
     private static String cancelled(String jobId, String configName, RestartTermination.State restarted)

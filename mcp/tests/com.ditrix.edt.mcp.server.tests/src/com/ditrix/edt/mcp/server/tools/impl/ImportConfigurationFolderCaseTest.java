@@ -28,12 +28,16 @@ import org.junit.Test;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.platform.version.Version;
+import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
 
 /** Whole XML-tool refusals, including a workspace change during validation. */
 public class ImportConfigurationFolderCaseTest extends ImportFolderCaseTestSupport
 {
+    @org.junit.ClassRule
+    public static final AllowedRootsFixture ALLOWED_ROOTS = new AllowedRootsFixture();
+
     @Test
     public void testASecondImportWhoseNameDiffersOnlyByCaseIsRefusedWhileTheFirstRuns() throws Exception
     {
@@ -132,7 +136,7 @@ public class ImportConfigurationFolderCaseTest extends ImportFolderCaseTestSuppo
         String name = name();
         createProject(name);
         RecordingRunner runner = new RecordingRunner();
-        String result = ImportXmlTestJobs.run(Map.of("importPath", dump.toString(),
+        String result = ImportXmlTestJobs.run(Map.of("importPath", AllowedRootsFixture.rooted(dump),
             "projectName", variant(name), "projectNature", "unknown.nature"), runner,
             new ReadyLifecycle(), 5_000);
         if (caseSensitive())
@@ -180,7 +184,7 @@ public class ImportConfigurationFolderCaseTest extends ImportFolderCaseTestSuppo
         try
         {
             plugin.set(null, activator);
-            String result = ImportXmlTestJobs.run(Map.of("importPath", dump.toString(),
+            String result = ImportXmlTestJobs.run(Map.of("importPath", AllowedRootsFixture.rooted(dump),
                 "projectName", variant(name), "baseProjectName", base.getName()), runner,
                 new ReadyLifecycle(), 5_000);
             verify(manager, atLeastOnce()).getProject(base);

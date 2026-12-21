@@ -8,15 +8,12 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import org.eclipse.core.filesystem.EFS;
 import org.eclipse.core.resources.IContainer;
@@ -26,10 +23,7 @@ import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.preferences.InstanceScope;
 
-import com.ditrix.edt.mcp.server.host.PluginContext;
-import com.ditrix.edt.mcp.server.protocol.WorkspaceId;
 
 /**
  * Helpers for relating filesystem paths to the Eclipse workspace, shared by the
@@ -393,125 +387,6 @@ public final class WorkspacePaths
     }
 
     /**
-     * Replaces the workspace folder in a platform message with a word, keeping longer paths that merely start with
-     * it (a caller's own folder below the workspace stays as the caller spelled it).
-     *
-     * @param message a platform message, may be {@code null}
-     * @return the message without the bare workspace location
-     */
-    public static String withoutWorkspaceLocation(String message)
-    {
-        return withoutWorkspaceLocation(message,
-            message == null ? null : ResourcesPlugin.getWorkspace().getRoot().getLocation());
-    }
-
-    /** {@link #withoutWorkspaceLocation(String)} for the given workspace folder, may be {@code null}. */
-    public static String withoutWorkspaceLocation(String message, IPath workspaceLocation)
-    {
-        return workspaceLocation == null ? message
-            : withoutLocation(message, workspaceLocation.toOSString(), "the workspace folder"); //$NON-NLS-1$
-    }
-
-    /**
-     * Replaces each complete mention of {@code location} - as written, with flipped separators or JSON-escaped
-     * backslashes, and on Windows in any case. Unlike an id, a scrub may over-match: it only replaces text, so
-     * treating two spellings as one folder hides at most a path that was not the workspace. A mention is complete when it starts the text or follows a space or
-     * an opening mark, and ends the text, or is followed by closing punctuation, a sentence-ending dot, or a space and
-     * a word that does not continue a path ({@code ws copy\Trade} does). A longer path - a child, a sibling such as
-     * {@code ws.bak} or {@code ws\u0442} - is the caller's own and is kept. A bare sibling {@code ws copy} cannot be
-     * told from the workspace followed by a word and is replaced. Package-visible for tests.
-     */
-    static String withoutLocation(String message, String location, String replacement)
-    {
-        if (message == null || location == null || location.isEmpty())
-        {
-            return message;
-        }
-        boolean windows = WorkspaceId.isWindowsLocation(location);
-        int flags = windows ? Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE : 0;
-        String result = message;
-        for (String spelling : spellings(location, windows))
-        {
-            Matcher matcher = Pattern.compile(Pattern.quote(spelling), flags).matcher(result);
-            StringBuilder out = new StringBuilder();
-            int last = 0;
-            while (matcher.find())
-            {
-                if (completeMention(result, matcher.start(), matcher.end()))
-                {
-                    out.append(result, last, matcher.start()).append(replacement);
-                    last = matcher.end();
-                }
-            }
-            result = out.append(result, last, result.length()).toString();
-        }
-        return result;
-    }
-
-    private static final String MENTION_OPENERS = "\"'`([{<=,;:"; //$NON-NLS-1$
-    private static final String MENTION_CLOSERS = "\"'`)]}>,;:!?"; //$NON-NLS-1$
-
-    /** The location JSON-escaped and as written, and on Windows with each separator flipped; longest first. */
-    private static List<String> spellings(String location, boolean windows)
-    {
-        List<String> spellings = new ArrayList<>();
-        for (String spelling : windows
-            ? List.of(location.replace("\\", "\\\\"), location.replace('/', '\\').replace("\\", "\\\\"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                location, location.replace('/', '\\'), location.replace('\\', '/'))
-            : List.of(location.replace("\\", "\\\\"), location)) //$NON-NLS-1$ //$NON-NLS-2$
-        {
-            if (!spellings.contains(spelling))
-            {
-                spellings.add(spelling);
-            }
-        }
-        return spellings;
-    }
-
-    private static boolean completeMention(String text, int start, int end)
-    {
-        if (start > 0 && !Character.isWhitespace(text.charAt(start - 1))
-            && MENTION_OPENERS.indexOf(text.charAt(start - 1)) < 0)
-        {
-            return false;
-        }
-        if (end == text.length())
-        {
-            return true;
-        }
-        char next = text.charAt(end);
-        if (MENTION_CLOSERS.indexOf(next) >= 0)
-        {
-            return true;
-        }
-        if (next == '.')
-        {
-            return end + 1 == text.length() || Character.isWhitespace(text.charAt(end + 1))
-                || MENTION_CLOSERS.indexOf(text.charAt(end + 1)) >= 0;
-        }
-        return Character.isWhitespace(next) && !continuesAPath(text, end);
-    }
-
-    /** Whether the word after the space at {@code from} is the rest of a relative path, as in {@code ws copy\Trade}. */
-    private static boolean continuesAPath(String text, int from)
-    {
-        int start = from;
-        while (start < text.length() && Character.isWhitespace(text.charAt(start)))
-        {
-            start++;
-        }
-        int end = start;
-        while (end < text.length() && !Character.isWhitespace(text.charAt(end)))
-        {
-            end++;
-        }
-        String word = text.substring(start, end);
-        boolean separated = word.indexOf('/') >= 0 || word.indexOf('\\') >= 0;
-        boolean absolute = word.startsWith("/") || WorkspaceId.isWindowsLocation(word); //$NON-NLS-1$
-        return separated && !absolute;
-    }
-
-    /**
      * The workspace metadata folder ({@code .metadata}) and every project location (open, closed or hidden):
      * folders a destructive whole-directory write must never equal or contain ({@code .metadata}: nor lie in).
      * A destination equal to or containing the workspace root also contains {@code .metadata}, so it is guarded
@@ -618,170 +493,5 @@ public final class WorkspacePaths
             }
         }
         return null;
-    }
-
-    /** The Allowed roots by name: the configured list, else the workspace and its parent; empty when unusable. */
-    private static List<Path> allowedRoots(Path workspace, String configured)
-    {
-        List<Path> roots = new ArrayList<>();
-        if (configured.isBlank())
-        {
-            if (workspace != null)
-            {
-                roots.add(workspace);
-                if (workspace.getParent() != null)
-                {
-                    roots.add(workspace.getParent());
-                }
-            }
-            return roots;
-        }
-        for (String item : configured.split(";", -1)) //$NON-NLS-1$
-        {
-            Path root = Path.of(item.strip());
-            if (!root.isAbsolute() || !root.equals(root.normalize()))
-            {
-                return List.of();
-            }
-            roots.add(root);
-        }
-        return roots;
-    }
-
-    /**
-     * Refuses a network share or device path ({@link PathSpelling#isNetworkOrDevice}) by its spelling, before
-     * anything opens it, unless it lies by name inside an Allowed root. For tools that accept a local absolute
-     * path outside the Allowed roots; nothing is probed.
-     *
-     * @param raw the caller's path exactly as given
-     * @param parameter the parameter name, for the message
-     * @return the refusal, or {@code null} when the path is not such a path or is under an Allowed root
-     */
-    public static String networkPathProblem(String raw, String parameter)
-    {
-        if (!PathSpelling.isNetworkOrDevice(raw))
-        {
-            return null;
-        }
-        try
-        {
-            String configured = InstanceScope.INSTANCE.getNode(PluginContext.PLUGIN_ID)
-                .get(ToolPreferences.PREF_ALLOWED_ROOTS, ToolPreferences.DEFAULT_ALLOWED_ROOTS);
-            Path workspace = configured.isBlank()
-                ? localPath(ResourcesPlugin.getWorkspace().getRoot().getLocation()) : null;
-            if (isUnderAllowedRootByName(raw, workspace, configured))
-            {
-                return null;
-            }
-        }
-        catch (RuntimeException unavailable)
-        {
-            // Refuse: the roots cannot be read, and the path must not be opened to find out more.
-        }
-        return parameter + " '" + raw + "' is a network share or device path, which this tool does not open. " //$NON-NLS-1$ //$NON-NLS-2$
-            + "Pass a local path, or ask the user to add the share to Allowed roots in EDT Preferences > MCP Server."; //$NON-NLS-1$
-    }
-
-    static boolean isUnderAllowedRootByName(String raw, Path workspace, String configured)
-    {
-        Path path;
-        try
-        {
-            path = Path.of(raw);
-        }
-        catch (InvalidPathException e)
-        {
-            return false;
-        }
-        if (!path.isAbsolute() || !path.equals(path.normalize()))
-        {
-            return false;
-        }
-        for (Path root : allowedRoots(workspace, configured))
-        {
-            if (path.startsWith(root))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** The caller's next step for a path it must get from the user; names no root, so reveals no location. */
-    public static final String ASK_USER_FOR_PATH = "Ask the user for an absolute path under Allowed roots " //$NON-NLS-1$
-        + "(by default the EDT workspace folder and its parent), or ask the user to add that folder " //$NON-NLS-1$
-        + "to Allowed roots in EDT Preferences > MCP Server."; //$NON-NLS-1$
-
-    /** Suffix for {@code "<name> is required"} of a caller-chosen path with no default. */
-    public static final String REQUIRED_PATH_HINT = "; ask the user for an absolute path under Allowed roots " //$NON-NLS-1$
-        + "(by default the EDT workspace folder and its parent)."; //$NON-NLS-1$
-
-    /** Authorize caller paths before even existence checks. Uncertainty is a uniform refusal. */
-    public static String allowedRootProblem(Path path, String parameter)
-    {
-        return allowedRootProblem(path, parameter, FileProbe.SYSTEM);
-    }
-
-    /** Seam of {@link #allowedRootProblem(Path, String)}: {@code probe} answers every filesystem question. */
-    public static String allowedRootProblem(Path path, String parameter, FileProbe probe)
-    {
-        if (!path.isAbsolute())
-        {
-            return parameter + " must be an absolute path; a relative path is not accepted. " //$NON-NLS-1$
-                + ASK_USER_FOR_PATH;
-        }
-        try
-        {
-            String configured = InstanceScope.INSTANCE.getNode(PluginContext.PLUGIN_ID)
-                .get(ToolPreferences.PREF_ALLOWED_ROOTS, ToolPreferences.DEFAULT_ALLOWED_ROOTS);
-            Path workspace = configured.isBlank()
-                ? localPath(ResourcesPlugin.getWorkspace().getRoot().getLocation()) : null;
-            if (isAllowed(path, workspace, configured, probe))
-            {
-                return null;
-            }
-        }
-        catch (IOException | RuntimeException unavailable)
-        {
-            // Do not distinguish a missing path from an unreadable or inaccessible one.
-        }
-        return parameter + " is outside Allowed roots or cannot be verified. " + ASK_USER_FOR_PATH; //$NON-NLS-1$
-    }
-
-    /** For entry points which already translate argument refusals into tool errors. */
-    public static Path requireAllowed(Path path, String parameter)
-    {
-        String problem = allowedRootProblem(path, parameter);
-        if (problem != null)
-        {
-            throw Refusals.argument(problem);
-        }
-        return path;
-    }
-
-    static boolean isAllowed(Path path, Path workspace, String configured) throws IOException
-    {
-        return isAllowed(path, workspace, configured, FileProbe.SYSTEM);
-    }
-
-    /** Seam: {@code probe} answers every filesystem question; a path under no root by name is never asked about. */
-    static boolean isAllowed(Path path, Path workspace, String configured, FileProbe probe) throws IOException
-    {
-        List<Path> roots = allowedRoots(workspace, configured);
-        if (roots.isEmpty() || !path.isAbsolute() || !path.equals(path.normalize()))
-        {
-            return false;
-        }
-        for (Path root : roots)
-        {
-            // Reject unrelated paths without probing them. For missing children, resolve the
-            // nearest existing ancestor, including any symlinks/junctions in the supplied path.
-            if (path.startsWith(root) && probe.isDirectory(root)
-                && realLocation(path, probe).startsWith(probe.realPath(root)))
-            {
-                return true;
-            }
-        }
-        return false;
     }
 }

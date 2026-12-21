@@ -30,7 +30,7 @@ public class YaxunitAttachCancellationTest
 {
     private static final long BUDGET_MS = 30_000L;
     private final ThreadLocal<ActiveToolCall> executing = new ThreadLocal<>();
-    private Supplier<? extends ServerRuntime> previous;
+    private Supplier<ServerRuntime> previous;
 
     /** Puts the host's provider back: the plugin's live server is what every later test reads. */
     @After

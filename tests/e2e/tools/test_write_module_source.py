@@ -4,14 +4,16 @@ e2e tests for write_module_source (kind: write).
 EXEMPLAR — write tool. Covers all six write modes with the effect proven the
 strongest way per mode, plus the negative matrix:
   * append       -> on-disk git diff + read_module_source read-back.
-  * replace      -> on-disk git diff + read-back (needs overwrite over the
-                    empty-but-existing OK module; the lost-update guard otherwise
-                    rejects a blind full replace — see the reject test).
+  * create       -> on-disk git diff + read-back over the blank OK module; a
+                    whole-module write over code is refused (#1430), and the
+                    deprecated replace still creates a blank module.
   * searchReplace-> seed content, swap a unique fragment, prove the swap by disk
                     diff + read-back (old value gone, surrounding code intact).
   * negatives    -> rejected write must not touch disk; missing required param;
-                    stale searchReplace (oldSource absent); blind replace without
-                    a precondition — each with an error-quality assertion.
+                    stale searchReplace (oldSource absent); a whole-module
+                    write over code — each with an error-quality assertion.
+  Block edits (line modes, edits batches, the method-boundary rule, the oldSource cap) are
+  in test_write_module_source_block_edits.py.
 
 Fixture target: CommonModule.OK (its file CommonModules/OK/Module.bsl is empty in the
 committed baseline). Modules are addressed by fqn + moduleType (moduleType omitted for a
@@ -42,6 +44,8 @@ from harness import (
     E2EAssertion, E2ECallTimeout, E2ESkip, PROJECT, REPO_ROOT, TESTS_PROJECT, TESTS_PROJECT_REL,
     module_address,
     module_file,
+    rewrite_module,
+    rooted,
 )
 
 # The target module: its file for the disk checks, its address for the calls.
@@ -65,14 +69,26 @@ def _syntax_errors_rows(result):
 
 
 def _syntax_errors_replace(source, selection=None, **extra):
-    args = {"projectName": PROJECT, "fqn": FQN, "mode": "replace", "overwrite": True,
-            "source": source, "awaitMarkers": False, "rejectOnNewMarkers": "none"}
+    """Set the whole module (emptied through the block route first when it holds code)."""
+    args = {"awaitMarkers": False, "rejectOnNewMarkers": "none"}
     if selection is not None:
         args["syntaxErrors"] = selection
     args.update(extra)
-    result = call("write_module_source", args)
+    result = rewrite_module({"fqn": FQN}, source, **args)
     assert_ok(result, "write module for synchronous parser report")
     _assert_module_disk_text(source, "synchronous syntax diagnostics keep the actual write")
+    return result
+
+
+def _syntax_errors_edit(expected, selection=None, **edit):
+    """A block edit of the seeded module, so the parser report compares against its old errors."""
+    args = {"projectName": PROJECT, "fqn": FQN, "expectedHash": _read_content_hash(),
+            "awaitMarkers": False, "rejectOnNewMarkers": "none", **edit}
+    if selection is not None:
+        args["syntaxErrors"] = selection
+    result = call("write_module_source", args)
+    assert_ok(result, "edit module for synchronous parser report")
+    _assert_module_disk_text(expected, "synchronous syntax diagnostics keep the actual edit")
     return result
 
 
@@ -85,11 +101,11 @@ def test_syntax_errors_searchreplace_reports_expression_error_both_dialects():
          "\u041a\u043e\u043d\u0435\u0446\u0424\u0443\u043d\u043a\u0446\u0438\u0438"),
     ):
         valid = start + "\n    " + statement + "\n" + end + "\n"
-        seeded = _syntax_errors_replace(valid, "none")
+        _syntax_errors_replace(valid, "none")
         bad_statement = statement.replace("* 2;", "* ;")
         result = call("write_module_source", {"projectName": PROJECT, "fqn": FQN,
                       "mode": "searchReplace", "oldSource": statement, "source": bad_statement,
-                      "expectedHash": _HASH_RE.search(seeded.text).group(1),
+                      "expectedHash": _read_content_hash(),
                       "awaitMarkers": False, "rejectOnNewMarkers": "none"})
         assert_ok(result, "an expression syntax error is reported without blocking the write")
         _assert_module_disk_text(valid.replace(statement, bad_statement), "bad expression persisted")
@@ -108,11 +124,11 @@ def test_syntax_errors_old_shifted_error_is_empty_in_new_and_present_in_all():
     broken = "Function Double(Amount)\n    Return Amount * ;\nEndFunction\n"
     _syntax_errors_replace(broken, "none")
     shifted = "// shift one\n// shift two\n" + broken
-    result = _syntax_errors_replace(shifted)
+    result = _syntax_errors_edit(shifted, mode="insertLines", afterLine=0, source="// shift one\n// shift two\n")
     if _syntax_errors_rows(result) != []:
         raise E2EAssertion("a shifted old error was incorrectly counted as new")
     assert_not_contains(result.text, "new syntax errors", "no false warning for a line shift")
-    result = _syntax_errors_replace(shifted + "// unrelated edit\n", "all")
+    result = _syntax_errors_edit(shifted + "// unrelated edit\n", "all", mode="append", source="// unrelated edit\n")
     rows = _syntax_errors_rows(result)
     if len(rows) != 1 or rows[0]["line"] != 4:
         raise E2EAssertion("all must return the shifted old error on line 4: %r" % rows)
@@ -125,7 +141,8 @@ def test_syntax_errors_old_shifted_error_is_empty_in_new_and_present_in_all():
 def test_syntax_errors_second_identical_occurrence_is_new():
     line = "    Return Amount * ;\n"
     _syntax_errors_replace("Function Double(Amount)\n" + line + "EndFunction\n", "none")
-    result = _syntax_errors_replace("Function Double(Amount)\n" + line + line + "EndFunction\n")
+    result = _syntax_errors_edit("Function Double(Amount)\n" + line + line + "EndFunction\n",
+                                 mode="replaceLines", startLine=2, endLine=2, source=line + line)
     rows = _syntax_errors_rows(result)
     if len(rows) != 1 or rows[0]["line"] != 3:
         raise E2EAssertion("only the second identical occurrence is new: %r" % rows)
@@ -138,7 +155,8 @@ def test_syntax_errors_second_identical_occurrence_is_new():
 def test_syntax_errors_fixed_error_disappears_from_new():
     broken = "Function Double(Amount)\n    Return Amount * ;\nEndFunction\n"
     _syntax_errors_replace(broken, "none")
-    result = _syntax_errors_replace(broken.replace("* ;", "* 2;"))
+    result = _syntax_errors_edit(broken.replace("* ;", "* 2;"), mode="replaceLines", startLine=2, endLine=2,
+                                 source="    Return Amount * 2;\n")
     if _syntax_errors_rows(result) != []:
         raise E2EAssertion("a fixed syntax error must not be returned")
     assert_diff_contains("Return Amount * 2;", "the fix was persisted")
@@ -251,11 +269,8 @@ _TARGETED_SEED = (
 
 
 def _seed_targeted(source=_TARGETED_SEED):
-    seeded = call("write_module_source", {
-        "projectName": PROJECT, "fqn": FQN,
-        "mode": "replace", "source": source, "overwrite": True,
-    })
-    assert_ok(seeded, "seed method-targeted module")
+    # Callers seed again inside one test, so a module that already holds code is emptied first.
+    assert_ok(rewrite_module({"fqn": FQN}, source), "seed method-targeted module")
     return _read_content_hash()
 
 
@@ -280,14 +295,13 @@ def test_overlapping_region_and_if_is_written_with_a_warning():
     head = "#Область А\n#Если Сервер Тогда\nПроцедура П1() Экспорт\nКонецПроцедуры\n"
     overlap = head + "#КонецОбласти\nПроцедура П2() Экспорт\nКонецПроцедуры\n#КонецЕсли\n"
     r = call("write_module_source", {"projectName": PROJECT, "fqn": FQN,
-                                     "mode": "replace", "source": overlap, "overwrite": True})
+                                     "mode": "create", "source": overlap})
     assert_ok(r, "an overlap the platform accepts is written")
     assert_contains(r.text, "#КонецОбласти at line 5", "the warning names the closing directive and its line")
     assert_contains(r.text, "opened at line 2", "and the still-open block")
     assert_contains(r.text, "EDT cannot parse", "and what EDT does with it")
     nested = head + "#КонецЕсли\n#КонецОбласти\nПроцедура П2() Экспорт\nКонецПроцедуры\n"
-    r = call("write_module_source", {"projectName": PROJECT, "fqn": FQN,
-                                     "mode": "replace", "source": nested, "overwrite": True})
+    r = rewrite_module({"fqn": FQN}, nested)
     assert_ok(r, "nested directives are written")
     assert_not_contains(r.text, "EDT cannot parse", "nested blocks carry no warning")
 
@@ -458,30 +472,29 @@ _SEED = "Процедура Demo() Экспорт\n\tЗначение = 1;\nКо
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
-def test_replace_overwrites_whole_file_and_readback_matches():
-    # OK is empty-but-existing in the baseline, so a full replace needs the explicit
-    # lost-update override (overwrite=true); the blind case is rejected (test below).
+def test_create_writes_a_blank_module_and_readback_matches():
+    # OK is blank in the baseline, so create writes the whole module; one that holds code is refused (below).
     r = call("write_module_source", {
         "projectName": PROJECT, "fqn": FQN,
-        "mode": "replace", "source": _SEED, "overwrite": True,
+        "mode": "create", "source": _SEED,
     })
-    assert_ok(r, "replace happy path (overwrite=true)")
+    assert_ok(r, "create a blank module")
     # On-disk truth: the whole body now lives in the .bsl on disk.
-    assert_diff_contains("Значение = 1;", "replace must persist the new body to disk")
-    # Read-back: the model serves exactly the replaced content. A no-op replace would
+    assert_diff_contains("Значение = 1;", "create must persist the new body to disk")
+    # Read-back: the model serves exactly the written content. A no-op write would
     # leave the module empty and fail both checks below.
     src = call("read_module_source", {"projectName": PROJECT, "fqn": FQN})
-    assert_ok(src, "read-back after replace")
-    assert_contains(src.text, "Процедура Demo() Экспорт", "read-back shows the replaced procedure header")
-    assert_contains(src.text, "Значение = 1;", "read-back shows the replaced body line")
+    assert_ok(src, "read-back after create")
+    assert_contains(src.text, "Процедура Demo() Экспорт", "read-back shows the written procedure header")
+    assert_contains(src.text, "Значение = 1;", "read-back shows the written body line")
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_searchreplace_swaps_found_fragment_and_readback_matches():
-    # Seed known content first (replace needs overwrite over the empty-existing OK).
+    # Seed known content first (create writes the blank OK module).
     seed = call("write_module_source", {
         "projectName": PROJECT, "fqn": FQN,
-        "mode": "replace", "source": _SEED, "overwrite": True,
+        "mode": "create", "source": _SEED,
     })
     assert_ok(seed, "seed content for searchReplace")
 
@@ -502,31 +515,30 @@ def test_searchreplace_swaps_found_fragment_and_readback_matches():
     assert_contains(src.text, "Процедура Demo() Экспорт", "searchReplace preserves the rest of the module")
 
 
-@e2e_test(tool="write_module_source", kind="write")
-def test_replace_over_existing_without_precondition_is_rejected_and_no_write():
-    # OK exists (empty) in the baseline. A blind full replace — no overwrite, no
-    # expectedSource — must be rejected by the lost-update guard and leave disk intact.
-    # (The guard itself is owned by write-replace-mode-precondition; here we prove the
-    # tool actually enforces it and steers the caller to the right next step.)
-    #
-    # The guard only applies to an EXISTING module (creating a new one is unconditional), so
-    # "the module is there" is this test's premise, not an assumption. Prove it first: when
-    # EDT's view of the file is stale — the fixture is restored by git, behind the workbench's
-    # back — the tool legitimately treats the write as a CREATE and succeeds, and the bare
-    # assertion below would report that as "the guard is broken", which is the wrong bug.
-    existing = call("read_module_source", {"projectName": PROJECT, "fqn": FQN})
-    assert_ok(existing, "the blind-replace guard needs the module to exist first (%s)" % MODULE)
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_whole_module_write_over_code_is_refused_and_keeps_content():
+    # Whole-module overwrite is off by default (#1430): create, and the deprecated replace with or
+    # without its old preconditions, refuse a module that holds code and steer to the block modes.
+    assert_ok(call("write_module_source", {"projectName": PROJECT, "fqn": FQN, "mode": "create",
+                                           "source": _SEED}), "seed content")
+    before = _read_module_text()
+    for extra in ({"mode": "create"}, {"mode": "replace"}, {"mode": "replace", "overwrite": True},
+                  {"mode": "replace", "expectedSource": _SEED},
+                  {"mode": "replace", "expectedHash": _read_content_hash()}):
+        r = call("write_module_source", {"projectName": PROJECT, "fqn": FQN, **extra,
+                                         "source": "// CLOBBERED_e2e\n"})
+        err = assert_error(r, "a whole-module write over code: %r" % extra)
+        assert_error_quality(err, names=["already holds code"], suggests=["searchReplace", "replaceLines", "edits"],
+                             ctx="the refusal names the block modes")
+        _assert_readback_unchanged(before, "a whole-module write over code %r" % extra)
 
-    r = call("write_module_source", {
-        "projectName": PROJECT, "fqn": FQN,
-        "mode": "replace", "source": "// blind overwrite attempt\n",
-    })
-    err = assert_error(r, "blind replace over an existing module")
-    # Message names the safe alternatives. NB the JSON error channel HTML-escapes '=',
-    # so assert on the bare tokens 'expectedSource' / 'overwrite', never 'overwrite=true'.
-    assert_error_quality(err, suggests=["expectedSource", "overwrite"],
-                         ctx="blind replace steers to expectedSource / overwrite / searchReplace")
-    assert_no_diff("a rejected replace must not touch the project on disk")
+
+@e2e_test(tool="write_module_source", kind="write-metadata")
+def test_replace_alias_still_creates_a_blank_module():
+    # The deprecated replace is accepted while off where create would be: a blank module.
+    r = call("write_module_source", {"projectName": PROJECT, "fqn": FQN, "mode": "replace", "source": _SEED})
+    assert_ok(r, "replace over a blank module acts as create")
+    _assert_module_disk_text(_SEED, "the alias wrote the whole blank module")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -536,48 +548,17 @@ def test_replace_over_existing_without_precondition_is_rejected_and_no_write():
 # ──────────────────────────────────────────────────────────────────────────────
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
-def test_replace_with_matching_expectedsource_succeeds():
-    # Optimistic-lock HAPPY path: a guarded replace whose expectedSource equals the
-    # current content proceeds without overwrite=true. Proves the guard ACCEPTS a
-    # correct precondition (complements the reject test above).
-    seed = call("write_module_source", {
-        "projectName": PROJECT, "fqn": FQN,
-        "mode": "replace", "source": _SEED, "overwrite": True,
-    })
-    assert_ok(seed, "seed content")
-    r = call("write_module_source", {
-        "projectName": PROJECT, "fqn": FQN, "mode": "replace",
-        "source": "Процедура Renewed() Экспорт\nКонецПроцедуры\n", "expectedSource": _SEED,
-    })
-    assert_ok(r, "replace with a matching expectedSource must be accepted")
-    assert_diff_contains("Процедура Renewed()", "the guarded replace must persist to disk")
-    src = call("read_module_source", {"projectName": PROJECT, "fqn": FQN})
-    assert_contains(src.text, "Процедура Renewed()", "read-back shows the guarded replacement")
-    assert_not_contains(src.text, "Demo", "the previous Demo procedure was replaced")
-
-
-@e2e_test(tool="write_module_source", kind="write-metadata")
-def test_replace_with_stale_expectedsource_rejected_and_keeps_content():
-    # Lost-update REJECT: expectedSource no longer matches current content (a concurrent
-    # edit happened) -> the replace is refused and the seeded content must survive intact.
-    seed = call("write_module_source", {
-        "projectName": PROJECT, "fqn": FQN,
-        "mode": "replace", "source": _SEED, "overwrite": True,
-    })
-    assert_ok(seed, "seed content")
-    r = call("write_module_source", {
-        "projectName": PROJECT, "fqn": FQN, "mode": "replace",
-        "source": "// CLOBBERED_e2e\n", "expectedSource": "STALE CONTENT THAT DOES NOT MATCH",
-    })
-    err = assert_error(r, "replace with a stale expectedSource")
-    assert_error_quality(err, suggests=["expectedSource", "match"],
-                         ctx="stale expectedSource names the param + explains the concurrent edit")
-    # The rejected write must NOT have clobbered the seeded content.
-    src = call("read_module_source", {"projectName": PROJECT, "fqn": FQN})
-    assert_contains(src.text, "Значение = 1;",
-                    "the seeded content must survive a rejected stale-precondition replace")
-    assert_not_contains(src.text, "CLOBBERED_e2e",
-                        "the rejected replace must not have written its payload")
+def test_replace_method_with_matching_expectedhash_rewrites_the_only_method():
+    # The block route for rewriting a whole one-method module: replaceMethod under expectedHash.
+    assert_ok(call("write_module_source", {"projectName": PROJECT, "fqn": FQN, "mode": "create",
+                                           "source": _SEED}), "seed content")
+    renewed = "Процедура Demo() Экспорт\n\tRenewed = 2;\nКонецПроцедуры\n"
+    r = call("write_module_source", {"projectName": PROJECT, "fqn": FQN, "mode": "replaceMethod",
+                                     "methodName": "Demo", "source": renewed,
+                                     "expectedHash": _read_content_hash()})
+    assert_ok(r, "replaceMethod with a matching expectedHash")
+    _assert_module_disk_text(renewed, "the method was replaced as a whole")
+    assert_not_contains(_read_module_text(), "Значение = 1;", "the previous Demo body was replaced")
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
@@ -587,7 +568,7 @@ def test_searchreplace_ambiguous_oldsource_rejected_and_keeps_content():
     dup = "Процедура Demo() Экспорт\n\tЗначение = 1;\n\tЗначение = 1;\nКонецПроцедуры\n"
     seed = call("write_module_source", {
         "projectName": PROJECT, "fqn": FQN,
-        "mode": "replace", "source": dup, "overwrite": True,
+        "mode": "create", "source": dup,
     })
     assert_ok(seed, "seed content with a duplicated fragment")
     r = call("write_module_source", {
@@ -609,41 +590,37 @@ def test_searchreplace_ambiguous_oldsource_rejected_and_keeps_content():
 # ──────────────────────────────────────────────────────────────────────────────
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
-def test_replace_with_matching_expectedhash_succeeds():
-    # Round-trip: seed -> read the contentHash -> guarded replace with that exact token.
-    # The token still matches the unchanged file, so the write proceeds WITHOUT
-    # overwrite=true (the hash is the proof the agent saw the current state).
+def test_replace_lines_with_matching_expectedhash_succeeds():
+    # Round-trip: seed -> read the contentHash -> a line edit with that exact token.
     seed = call("write_module_source", {
         "projectName": PROJECT, "fqn": FQN,
-        "mode": "replace", "source": _SEED, "overwrite": True,
+        "mode": "create", "source": _SEED,
     })
     assert_ok(seed, "seed content")
     token = _read_content_hash()
     r = call("write_module_source", {
-        "projectName": PROJECT, "fqn": FQN, "mode": "replace",
-        "source": "Процедура Rehashed() Экспорт\nКонецПроцедуры\n", "expectedHash": token,
+        "projectName": PROJECT, "fqn": FQN, "mode": "replaceLines", "startLine": 2, "endLine": 2,
+        "source": "\tЗначение = 5;\n", "expectedHash": token,
     })
-    assert_ok(r, "replace with a matching expectedHash must be accepted")
-    assert_diff_contains("Процедура Rehashed()", "the hash-guarded replace must persist to disk")
-    src = call("read_module_source", {"projectName": PROJECT, "fqn": FQN})
-    assert_contains(src.text, "Процедура Rehashed()", "read-back shows the guarded replacement")
-    assert_not_contains(src.text, "Demo", "the previous Demo procedure was replaced")
+    assert_ok(r, "replaceLines with a matching expectedHash must be accepted")
+    _assert_module_disk_text(_SEED.replace("Значение = 1;", "Значение = 5;"), "only line 2 changed")
+    assert_contains(_read_module_text(), "Значение = 5;", "read-back shows the replaced line")
 
 
 @e2e_test(tool="write_module_source", kind="write-metadata")
-def test_replace_with_stale_expectedhash_rejected_and_keeps_content():
+def test_replace_lines_with_stale_expectedhash_rejected_and_keeps_content():
     # A wrong/stale token means the file changed since the agent read it: the write is
     # refused with a re-read steer and the seeded content must survive untouched.
     seed = call("write_module_source", {
         "projectName": PROJECT, "fqn": FQN,
-        "mode": "replace", "source": _SEED, "overwrite": True,
+        "mode": "create", "source": _SEED,
     })
     assert_ok(seed, "seed content")
     r = call("write_module_source", {
-        "projectName": PROJECT, "fqn": FQN, "mode": "replace",
+        "projectName": PROJECT, "fqn": FQN, "mode": "replaceLines", "startLine": 2, "endLine": 2,
         "source": "// CLOBBERED_via_hash_e2e\n", "expectedHash": "0123456789abcdef",
     })
-    err = assert_error(r, "replace with a stale expectedHash")
+    err = assert_error(r, "replaceLines with a stale expectedHash")
     assert_error_quality(err, names=["expectedHash"], suggests=["read_module_source"],
                          ctx="stale expectedHash names the param + steers to re-read")
     src = call("read_module_source", {"projectName": PROJECT, "fqn": FQN})
@@ -660,7 +637,7 @@ def test_searchreplace_with_matching_expectedhash_succeeds():
     # normal surgical edit.
     seed = call("write_module_source", {
         "projectName": PROJECT, "fqn": FQN,
-        "mode": "replace", "source": _SEED, "overwrite": True,
+        "mode": "create", "source": _SEED,
     })
     assert_ok(seed, "seed content")
     token = _read_content_hash()
@@ -1033,7 +1010,7 @@ def test_single_line_if_is_not_blocked_by_the_syntax_check():
     # counted as unclosed, which then mismatched КонецПроцедуры and blocked the write.
     r = call("write_module_source", {
         "projectName": PROJECT, "fqn": FQN,
-        "mode": "replace", "source": _SINGLE_LINE_IF, "overwrite": True,
+        "mode": "create", "source": _SINGLE_LINE_IF,
     })
     assert_ok(r, "a single-line Если must pass the built-in syntax check")
     assert_diff_contains("Если Отказ Тогда Возврат; КонецЕсли;",
@@ -1053,7 +1030,7 @@ def test_genuinely_unbalanced_module_is_still_blocked():
     )
     r = call("write_module_source", {
         "projectName": PROJECT, "fqn": FQN,
-        "mode": "replace", "source": broken, "overwrite": True,
+        "mode": "create", "source": broken,
     })
     err = assert_error(r, "an unclosed Если must still block the write")
     # Actionable means it points at the offending block AND at the way out, not merely
@@ -1109,7 +1086,7 @@ def test_soft_hyphen_removal_forms_a_comment_before_classifying_quoted_text():
 def test_append_repairs_an_open_literal_using_its_incoming_state_and_emitted_pipe():
     seed = 'Procedure E2eRepair() Export\n    T = "a\n'
     r = call("write_module_source", {"projectName": PROJECT, "fqn": FQN,
-                                   "mode": "replace", "overwrite": True, "source": seed,
+                                   "mode": "create", "source": seed,
                                    "skipSyntaxCheck": True, "awaitMarkers": False, "rejectOnNewMarkers": "none"})
     assert_ok(r, "seed an intentionally incomplete multiline literal")
     _assert_module_disk_text(seed, "open literal reached disk before its repair")
@@ -1129,7 +1106,7 @@ def test_append_repairs_an_open_literal_using_its_incoming_state_and_emitted_pip
 def test_replace_method_keeps_nbsp_string_data_and_normalizes_its_comment():
     seed = "Function E2eClean(T) Export\n    Return T;\nEndFunction\n"
     r = call("write_module_source", {"projectName": PROJECT, "fqn": FQN,
-                                   "mode": "replace", "overwrite": True, "source": seed})
+                                   "mode": "create", "source": seed})
     assert_ok(r, "seed a method without forbidden characters")
     _assert_module_disk_text(seed, "seeded method")
     token = _read_content_hash()
@@ -1165,7 +1142,7 @@ def test_search_replace_inside_a_query_continuation_keeps_the_supplied_character
     seed = ('Function E2eQuery() Export\n    Text = "SELECT\n'
             '    |before AS Value";\n    Return Text;\nEndFunction\n')
     r = call("write_module_source", {"projectName": PROJECT, "fqn": FQN,
-                                   "mode": "replace", "overwrite": True, "source": seed})
+                                   "mode": "create", "source": seed})
     assert_ok(r, "seed a multiline query literal")
     _assert_module_disk_text(seed, "the query seed reached disk")
     token = _read_content_hash()
@@ -1193,7 +1170,7 @@ def test_normalization_opt_out_reports_the_comment_character_it_keeps():
 def test_replace_all_normalizes_per_occurrence_and_refuses_only_a_total_no_op():
     seed = 'Procedure E2eNormalize() Export\n    A = 1 - 2;\n    T = "-";\nEndProcedure\n'
     r = call("write_module_source", {"projectName": PROJECT, "fqn": FQN,
-                                   "mode": "replace", "overwrite": True, "source": seed})
+                                   "mode": "create", "source": seed})
     assert_ok(r, "seed mixed code and literal occurrences")
     _assert_module_disk_text(seed, "mixed-context seed")
     token = _read_content_hash()
@@ -1389,7 +1366,7 @@ def _dump_extension(ctx):
     Returns the directory, or None when the CLI export API is not installed in this EDT (the tool's
     documented sentinel - asserted here, so any OTHER error fails). The caller removes the directory."""
     out_dir = tempfile.mkdtemp(prefix="edt_e2e_711_")
-    args = {"projectName": TESTS_PROJECT, "outputPath": out_dir}
+    args = {"projectName": TESTS_PROJECT, "outputPath": rooted(out_dir)}
     r = export_call(args)
     for _ in range(8):
         if not r.is_error or not _is_transient_teardown_race(r.error_text()):
@@ -1445,7 +1422,7 @@ def test_adopted_common_module_gets_extended_module_state():
 
         r = call("write_module_source", {
             "projectName": TESTS_PROJECT, **module_address(_DRY_SIGNAL_MODULE),
-            "mode": "replace", "source": _INTERCEPTOR,
+            "mode": "create", "source": _INTERCEPTOR,
         })
         assert_ok(r, "write an interceptor into the adopted module")
         poll_disk_contains_all(_DRY_SIGNAL_MDO, [_ADOPTED, "<module>Extended</module>"],
@@ -1514,7 +1491,7 @@ def test_adopted_module_addressed_in_russian_gets_extended_module_state():
                                "this test proves the WRITE does:\n%s" % adopted[:600])
         r = call("write_module_source", {
             "projectName": TESTS_PROJECT, "fqn": "ОбщийМодуль.Вычисление", "moduleType": "Module",
-            "mode": "replace", "source": "Процедура tests_Расчет() Экспорт\nКонецПроцедуры\n",
+            "mode": "create", "source": "Процедура tests_Расчет() Экспорт\nКонецПроцедуры\n",
         })
         assert_ok(r, "write into the adopted module addressed in Russian")
         poll_disk_contains_all(mdo, [_ADOPTED, "<module>Extended</module>"], timeout=_STATE_POLL_S,
@@ -1544,7 +1521,7 @@ def test_adopted_catalog_object_module_gets_extended_state():
                                "state yet - this test proves the WRITE adds it:\n%s" % before[:600])
         r = call("write_module_source", {
             "projectName": TESTS_PROJECT, "fqn": "Catalog.Catalog", "moduleType": "ObjectModule",
-            "mode": "replace", "source": "Procedure tests_ObjectModuleProbe() Export\nEndProcedure\n",
+            "mode": "create", "source": "Procedure tests_ObjectModuleProbe() Export\nEndProcedure\n",
         })
         assert_ok(r, "write the adopted catalog's object module")
         poll_disk_contains_all(mdo, [_ADOPTED, "<objectModule>Extended</objectModule>", "<form>Extended</form>"],
@@ -1575,7 +1552,7 @@ def test_extension_root_session_module_gets_extended_state():
             raise E2EAssertion("precondition: the fixture root must not carry a sessionModule state yet")
         r = call("write_module_source", {
             "projectName": TESTS_PROJECT, "fqn": "Configuration", "moduleType": "SessionModule",
-            "mode": "replace", "source": "Procedure tests_SessionProbe()\nEndProcedure\n",
+            "mode": "create", "source": "Procedure tests_SessionProbe()\nEndProcedure\n",
         })
         assert_ok(r, "write the extension's session module")
         poll_disk_contains_all(mdo, ["<sessionModule>Extended</sessionModule>", "<defaultRoles>Extended</defaultRoles>"],
@@ -1649,7 +1626,7 @@ def test_adopted_root_without_its_extension_block_answers_a_success_with_a_note(
 
         r = call("write_module_source", {
             "projectName": TESTS_PROJECT, **module_address(module),
-            "mode": "replace", "source": "Procedure tests_SessionProbe()\nEndProcedure\n",
+            "mode": "create", "source": "Procedure tests_SessionProbe()\nEndProcedure\n",
         })
         if r.is_error:
             raise E2EAssertion("a root without its extension block must answer a success - the text is "
@@ -1741,7 +1718,7 @@ def test_adopted_module_in_state_checked_is_kept_and_named():
 
         r = call("write_module_source", {
             "projectName": TESTS_PROJECT, **module_address(_DRY_SIGNAL_MODULE),
-            "mode": "replace", "source": _INTERCEPTOR,
+            "mode": "create", "source": _INTERCEPTOR,
         })
         assert_ok(r, "a module state left as it is is no failure: the text is written")
         text = r.text or ""
@@ -1814,10 +1791,8 @@ def test_reject_on_new_markers_in_an_adopted_module_leaves_its_state_and_keeps_a
         existed = os.path.exists(module_path)
         before = _read_extension_bytes("src/" + _DRY_SIGNAL_MODULE) if existed else None
 
-        r = call("write_module_source", {
-            "projectName": TESTS_PROJECT, **module_address(_DRY_SIGNAL_MODULE), "mode": "replace",
-            "overwrite": True, "skipSyntaxCheck": True, "source": broken, "rejectOnNewMarkers": "errors",
-        })
+        r = rewrite_module(module_address(_DRY_SIGNAL_MODULE), broken, project=TESTS_PROJECT,
+                           skipSyntaxCheck=True, rejectOnNewMarkers="errors")
         if not r.is_error and "newMarkerCheck: undecided" in (r.text or ""):
             raise E2ESkip("EDT did not finish validating the adopted module within the budget")
         data = _reject_payload(r, "a parser error in the adopted module at rejectOnNewMarkers=errors")
@@ -1833,10 +1808,8 @@ def test_reject_on_new_markers_in_an_adopted_module_leaves_its_state_and_keeps_a
         if "<module>Extended</module>" in mdo or mdo != adopted:
             raise E2EAssertion("a rejected write changed the adopted .mdo:\n%s" % mdo[:600])
 
-        kept = call("write_module_source", {
-            "projectName": TESTS_PROJECT, **module_address(_DRY_SIGNAL_MODULE), "mode": "replace",
-            "overwrite": True, "source": _INTERCEPTOR, "rejectOnNewMarkers": "all",
-        })
+        kept = rewrite_module(module_address(_DRY_SIGNAL_MODULE), _INTERCEPTOR, project=TESTS_PROJECT,
+                              rejectOnNewMarkers="all")
         if not kept.is_error and "newMarkerCheck: undecided" in (kept.text or ""):
             raise E2ESkip("EDT did not finish validating the adopted module within the budget")
         assert_ok(kept, "a clean interceptor at rejectOnNewMarkers=all")
@@ -1928,23 +1901,24 @@ def _assert_case_variants_write_existing_module(canonical_name, variants):
     markers = []
     for index, variant in enumerate(variants):
         marker = "// e2e_550_existing_file_%d" % index
-        mode = "append" if index == 0 else "replace"
+        mode = "append" if index == 0 else "searchReplace"
         previous = list(markers)
         markers = markers + [marker] if mode == "append" else [marker]
         address = ({"fqn": "commonmodule.%s" % variant, "moduleType": "MODULE"} if index == 0
                    else {"fqn": "CommonModule.%s" % variant})
+        swap = {"oldSource": previous[-1]} if mode == "searchReplace" else {}
         result = call("write_module_source", {
             "projectName": PROJECT, **address,
-            "mode": mode, "source": marker + "\n", "overwrite": mode == "replace",
+            "mode": mode, "source": marker + ("\n" if mode == "append" else ""), **swap,
         })
         assert_ok(result, "write using an object Name and kind in another case")
         # No intervening MCP call or polling may hide an early return or a write to a sibling.
         contents = read_disk(relative)
         for expected in markers:
             assert_contains(contents, expected, "the canonical existing file must contain the written source")
-        if mode == "replace":
+        if mode == "searchReplace":
             for replaced in previous:
-                assert_not_contains(contents, replaced, "replace must overwrite the canonical existing file")
+                assert_not_contains(contents, replaced, "searchReplace must edit the canonical existing file")
         assert set(os.listdir(modules)) == object_names, "no differently-cased object folder may be created"
         assert set(os.listdir(folder)) == file_names, "no differently-cased module file may be created"
         assert_diff_contains(marker, "the write must persist on disk before the tool returns")
@@ -2015,7 +1989,7 @@ def test_delete_module_rechecks_hash_and_removes_only_the_blank_owned_module():
 
     for module, text in ((obj, ""), (mgr, "// This comment must stay.\n")):
         assert_ok(call("write_module_source", {
-            "projectName": PROJECT, **module_address(module), "mode": "replace", "source": text,
+            "projectName": PROJECT, **module_address(module), "mode": "create", "source": text,
         }), "seed optional catalog module")
     with open(mgr_path, "rb") as saved:
         manager_before = saved.read()

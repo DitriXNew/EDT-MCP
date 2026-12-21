@@ -51,7 +51,7 @@ public class SemanticIndexTool implements IMcpTool
             if (provider == null) { return SemanticToolSupport.notInstalled(); }
             if (STATUS.equals(action)) {
                 var status = provider.status();
-                return "# Semantic index\n\n" + job(status.jobId()) + SemanticToolSupport.coverage(status.coverage());
+                return "# Semantic index\n\n" + job(status.jobId()) + SemanticToolSupport.coverage(status.coverage(), SemanticToolSupport.scrub(provider));
             }
             // The service decides start, join or queue where it enqueues, so the answer cannot race the job.
             SemanticSearchService.Submission submission = null;

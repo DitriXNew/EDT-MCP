@@ -185,11 +185,17 @@ public final class ToolParameterSettings // NOSONAR intentional singleton (Eclip
                     + "while EDT still applies it", //$NON-NLS-1$
                 MetadataCascadeBudget.DEFAULT_RENAME_TIMEOUT_SECONDS, 60, MetadataCascadeBudget.MAX_TIMEOUT_SECONDS)));
 
-        map.put("write_module_source", Collections.singletonList( //$NON-NLS-1$
+        map.put("write_module_source", Arrays.asList( //$NON-NLS-1$
             new ParameterDef("rejectOnNewMarkers", "Reject on new markers", //$NON-NLS-1$ //$NON-NLS-2$
                 "Default for rejectOnNewMarkers: undo a module write that adds EDT markers of this severity " //$NON-NLS-1$
                     + "or higher (errors, major, all). none keeps every write. A call's own parameter overrides it", //$NON-NLS-1$
-                RejectLevel.wires(), RejectLevel.NONE.preferenceIndex())));
+                RejectLevel.wires(), RejectLevel.NONE.preferenceIndex()),
+            // Not a call parameter: it decides whether mode=replace is offered at all (#1430).
+            new ParameterDef("wholeModuleOverwrite", "Whole-module overwrite (deprecated)", //$NON-NLS-1$ //$NON-NLS-2$
+                "Deprecated. on offers mode=replace, which rewrites a whole module that holds code; off (default) " //$NON-NLS-1$
+                    + "leaves only block edits and mode=create for a missing or blank module. " //$NON-NLS-1$
+                    + "EDT_MCP_WHOLE_MODULE_OVERWRITE=on|off wins over it", //$NON-NLS-1$
+                Arrays.asList("off", "on"), 0))); //$NON-NLS-1$ //$NON-NLS-2$
 
         TOOL_PARAMETERS = Collections.unmodifiableMap(map);
     }

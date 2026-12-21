@@ -1443,8 +1443,9 @@ public class KeywordSearchServiceTest
         host.family = List.of("base");
         host.methodModules = 1;
         var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
-        var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store, 2, 1, 1,
-            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis);
+        var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, 1, Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis));
         try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
             System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
             for (int i = 0; i < 3; i++) {
@@ -1488,8 +1489,9 @@ public class KeywordSearchServiceTest
         host.family = List.of("base");
         host.methodModules = 1;
         var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
-        var provider = new SidecarEmbeddingProvider(List.of(folder.resolve("not-installed-sidecar").toString()), false,
-            store, 2, 1, 1, Duration.ofMinutes(10), s -> {}, System::currentTimeMillis);
+        var provider = new SidecarEmbeddingProvider(List.of(folder.resolve("not-installed-sidecar").toString()), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, 1, Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis));
         try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
             System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
             java.nio.file.Files.writeString(modelFile, "corrupt");
@@ -1523,8 +1525,9 @@ public class KeywordSearchServiceTest
         host.family = List.of("base");
         host.methodModules = 1;
         var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
-        var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store, 2, 1, 1,
-            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis);
+        var provider = new SidecarEmbeddingProvider(List.of("unused"), false, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, 1, Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis));
         var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
         try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
             System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
@@ -2689,9 +2692,10 @@ public class KeywordSearchServiceTest
         // The real platform: windows=true would bind a Windows Job Object on Linux CI.
         boolean windows = System.getProperty("os.name").startsWith("Windows");
         // The fake answers DirectML to a non-CPU request, which a non-Windows provider rightly refuses.
-        var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), windows, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(5),
-            s -> {}, System::currentTimeMillis, System::nanoTime, null, windows ? "auto" : "cpu", 4);
+        var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), windows, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(5)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis, System::nanoTime),
+            new SidecarEmbeddingProvider.Placement(null, windows ? "auto" : "cpu", 4));
         var host = new Host(false);
         host.family = List.of("base");
         host.methodModules = 3;
@@ -2731,9 +2735,10 @@ public class KeywordSearchServiceTest
         var store = fake.fixture();
         var marker = temp.getRoot().toPath().resolve("gpu");
         java.nio.file.Files.createFile(java.nio.file.Path.of(marker + ".fail-canary"));
-        var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), true, store, 2, 1,
-            Math.min(2, Runtime.getRuntime().availableProcessors()), java.time.Duration.ofMinutes(5),
-            s -> {}, System::currentTimeMillis, System::nanoTime, null, "auto", 4);
+        var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), true, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), java.time.Duration.ofMinutes(5)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis, System::nanoTime),
+            new SidecarEmbeddingProvider.Placement(null, "auto", 4));
         var host = new Host(false);
         host.family = List.of("base");
         host.methodModules = 1;
@@ -2875,8 +2880,9 @@ public class KeywordSearchServiceTest
             var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString(),
                 "EDT_MCP_SEMANTIC_QUERY_TIMEOUT_SECONDS", "3"));
             var providerClock = new java.util.concurrent.atomic.AtomicLong();
-            var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), false, store, 2, 1,
-                Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), s -> {}, providerClock::get);
+            var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), false, store,
+                new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10)),
+                new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(providerClock::get));
             try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
                 System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
                 var job = service.await(service.start(), 30000);
@@ -3836,8 +3842,9 @@ public class KeywordSearchServiceTest
             var store = fake.fixture();
             var marker = fake.temp.getRoot().toPath().resolve("warm");
             var logs = new java.util.concurrent.CopyOnWriteArrayList<String>();
-            var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), false, store, 2, 1,
-                Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10), logs::add, System::currentTimeMillis);
+            var provider = new SidecarEmbeddingProvider(fake.fake(store, marker), false, store,
+                new SidecarEmbeddingProvider.Engine(2, 1, Math.min(2, Runtime.getRuntime().availableProcessors()), Duration.ofMinutes(10)),
+                new SidecarEmbeddingProvider.Logs(logs::add), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis));
             var host = new Host(false);
             host.family = List.of("base");
             host.methodModules = 1;
@@ -3929,8 +3936,10 @@ public class KeywordSearchServiceTest
         var http = java.net.http.HttpClient.newHttpClient();
         var sidecar = new SidecarStore(temp.newFolder().toPath().resolve("sidecar"), false, true, "test", sidecarAsset, mirror, http);
         var store = new ModelStore(temp.newFolder().toPath(), false, mirror, http, ModelStore.ASSETS);
-        var provider = new SidecarEmbeddingProvider(List.of("unused"), true, store, 2, 1, 1,
-            Duration.ofMinutes(10), s -> {}, System::currentTimeMillis, System::nanoTime, sidecar, "cpu", 1);
+        var provider = new SidecarEmbeddingProvider(List.of("unused"), true, store,
+            new SidecarEmbeddingProvider.Engine(2, 1, 1, Duration.ofMinutes(10)),
+            new SidecarEmbeddingProvider.Logs(s -> {}), new SidecarEmbeddingProvider.Clocks(System::currentTimeMillis, System::nanoTime),
+            new SidecarEmbeddingProvider.Placement(sidecar, "cpu", 1));
         var host = new Host(false);
         host.family = List.of("base");
         host.methodModules = 1;

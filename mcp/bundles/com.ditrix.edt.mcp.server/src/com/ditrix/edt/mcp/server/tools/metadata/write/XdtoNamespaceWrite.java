@@ -98,8 +98,7 @@ record XdtoNamespaceWrite(ITopObjectFqnGenerator generator, long configBmId,
             {
                 XdtoWriter.rewriteStaleSelfReferences(resolved.content, preContentNs, newNamespace);
             }
-            cascadeNamespaceChange(tx, configBmId, changedPkg, oldNamespace, newNamespace,
-                fqnGenerator, outcome.cascadedPackageNames, outcome.cascadedExportFqns);
+            cascadeNamespaceChange(tx, configBmId, changedPkg, oldNamespace, newNamespace, fqnGenerator, outcome);
         }
         return resolved.contentFqn;
     }
@@ -115,8 +114,8 @@ record XdtoNamespaceWrite(ITopObjectFqnGenerator generator, long configBmId,
      * {@link XdtoWriter#resolvePackageContent}) is SKIPPED, not treated as a failure of this modify: a
      * sibling package's own unrelated problem is not this call's business. Appends the FQN of every
      * REWRITTEN package (its own top-object FQN and its content's own resource FQN) to
-     * {@code exportFqnsOut}, and the package's Name to {@code cascadedNamesOut}, for the caller's
-     * force-export list and confirmation message.
+     * {@code outcome.cascadedExportFqns}, and the package's Name to {@code outcome.cascadedPackageNames},
+     * for the caller's force-export list and confirmation message.
      *
      * @param configBmId the Configuration's BM id, captured OUTSIDE this tx (-1 when unavailable, in
      *            which case this is a no-op - the top-level guard above already required it whenever
@@ -124,8 +123,7 @@ record XdtoNamespaceWrite(ITopObjectFqnGenerator generator, long configBmId,
      *            BM object at all)
      */
     private static void cascadeNamespaceChange(IBmTransaction tx, long configBmId, XDTOPackage changedPkg,
-        String oldNamespace, String newNamespace, ITopObjectFqnGenerator fqnGenerator,
-        List<String> cascadedNamesOut, List<String> exportFqnsOut)
+        String oldNamespace, String newNamespace, ITopObjectFqnGenerator fqnGenerator, PropertyWriteOutcome outcome)
     {
         if (configBmId < 0)
         {
@@ -159,7 +157,8 @@ record XdtoNamespaceWrite(ITopObjectFqnGenerator generator, long configBmId,
         }
         for (XDTOPackage other : siblings)
         {
-            rewriteSibling(tx, other, oldNamespace, newNamespace, fqnGenerator, cascadedNamesOut, exportFqnsOut);
+            rewriteSibling(tx, other, oldNamespace, newNamespace, fqnGenerator, outcome.cascadedPackageNames,
+                outcome.cascadedExportFqns);
         }
     }
 

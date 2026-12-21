@@ -2,13 +2,12 @@
 // Copyright (C) 2025-2026 DitriX
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -41,7 +40,7 @@ public class GetTechLogTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .enumProperty("mode", "Default summary; describe needs no path.", "describe", SUMMARY, DETAILS, CHAIN, EVENTS)
-            .stringProperty("path", "Absolute JSON .log/.log.zip file or directory; required except describe.")
+            .stringProperty("path", AllowedRoots.describe("JSON .log/.log.zip file or directory; required except describe."))
             .stringProperty("event", "Event reference in describe, exact event filter in events.")
             .stringProperty("property", "Property reference in describe; property name for contains in events.")
             .stringProperty("profile", "Capture profile reference in describe.")
@@ -62,6 +61,12 @@ public class GetTechLogTool implements IMcpTool
     @Override public boolean returnsInfobaseData() { return true; }
 
     @Override public String execute(Map<String, String> params)
+    {
+        // Answers name a location by its Allowed root; the 1C and temp folders stay unnamed.
+        return TechLogCapture.user().hidden(read(params));
+    }
+
+    private static String read(Map<String, String> params)
     {
         String warning = TechLogCapture.user().warning();
         try
@@ -95,8 +100,8 @@ public class GetTechLogTool implements IMcpTool
             }
             if (!List.of(SUMMARY, DETAILS, CHAIN, EVENTS).contains(mode))
                 throw new IllegalArgumentException("Unknown mode '" + mode + "'; use describe, summary, details, chain or events.");
-            if (!present(path)) throw new IllegalArgumentException("path is required for " + mode + "; pass an absolute JSON log file/directory or use mode=describe.");
-            var index = TechLogReader.read(WorkspacePaths.requireAllowed(Path.of(path), "path"), mb, seconds, from, to);
+            if (!present(path)) throw new IllegalArgumentException("path is required for " + mode + "; pass the '<root>/<path>' of a JSON log file/directory or use mode=describe. " + AllowedRoots.advice());
+            var index = TechLogReader.read(AllowedRoots.resolve(path, "path").path(), mb, seconds, from, to);
             if (mode.equals(SUMMARY)) return warning + TechLogAnalysis.summary(index, limit, offset);
             String header = warning + TechLogAnalysis.header(index) + "\n";
             try (var reads = new TechLogReader.ReadSession(mb, seconds))

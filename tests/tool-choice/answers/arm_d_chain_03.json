@@ -3,9 +3,9 @@
   "id": "c051",
   "calls": [
    {"tool": "get_tool_guide", "args": {"toolName": "list_modules"}},
-   {"tool": "list_modules", "args": {"projectName": "УправлениеТорговлей", "metadataType": "catalogs", "objectName": "Контрагенты"}},
-   {"tool": "read_module_source", "args": {"projectName": "УправлениеТорговлей", "modulePath": "Catalogs/Контрагенты/ObjectModule.bsl"}},
-   {"tool": "get_symbol_info", "args": {"projectName": "УправлениеТорговлей", "modulePath": "Catalogs/Контрагенты/ObjectModule.bsl", "line": 87, "column": 5}}
+   {"tool": "list_modules", "args": {"projectName": "УправлениеТорговлей", "metadataType": "catalogs", "fqn": "Catalog.Контрагенты"}},
+   {"tool": "read_module_source", "args": {"projectName": "УправлениеТорговлей", "fqn": "Catalog.Контрагенты", "moduleType": "ObjectModule"}},
+   {"tool": "get_symbol_info", "args": {"projectName": "УправлениеТорговлей", "fqn": "Catalog.Контрагенты", "moduleType": "ObjectModule", "line": 87, "column": 5}}
   ],
   "expected_result": "План находит в модуле объекта справочника Контрагенты подозрительное присваивание, через get_symbol_info определяет фактический тип значения в этой точке и объясняет несовпадение типов, вызывающее ошибку записи.",
   "confidence": 3
@@ -36,7 +36,7 @@
   "calls": [
    {"tool": "stop_profiling", "args": {"applicationId": "app-1"}},
    {"tool": "get_profiling_results", "args": {"applicationId": "app-1"}},
-   {"tool": "read_method_source", "args": {"projectName": "<проект app-1>", "modulePath": "<модуль самого тяжёлого метода из результата>", "methodName": "<имя самого тяжёлого метода>"}}
+   {"tool": "read_method_source", "args": {"projectName": "<проект app-1>", "fqn": "<модуль самого тяжёлого метода из результата>", "methodName": "<имя самого тяжёлого метода>"}}
   ],
   "expected_result": "Профилирование в app-1 останавливается, показываются горячие точки, и открывается исходный код метода с наибольшим временем выполнения.",
   "confidence": 3
@@ -67,7 +67,7 @@
   "calls": [
    {"tool": "list_breakpoints", "args": {"projectName": "TestConfiguration"}},
    {"tool": "remove_breakpoint", "args": {"projectName": "TestConfiguration", "breakpointId": "<каждая из найденных точек останова>"}},
-   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Проведение/Module.bsl", "lineNumber": 200}},
+   {"tool": "set_breakpoint", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Проведение", "lineNumber": 200}},
    {"tool": "debug_launch", "args": {"projectName": "TestConfiguration"}}
   ],
   "expected_result": "Все текущие точки останова в проекте снимаются, ставится новая точка на строке 200 модуля CommonModule.Проведение, и запускается отладка.",
@@ -76,14 +76,14 @@
  {
   "id": "c058",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "documents", "objectName": "ЗаказПоставщику"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/ЗаказПоставщику/ObjectModule.bsl"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/ЗаказПоставщику/ObjectModule.bsl", "methodName": "ЗаполнитьПоОстаткам"}},
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "documents", "fqn": "Document.ЗаказПоставщику"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "Document.ЗаказПоставщику", "moduleType": "ObjectModule"}},
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.ЗаказПоставщику", "moduleType": "ObjectModule", "methodName": "ЗаполнитьПоОстаткам"}},
    {"tool": "get_tool_guide", "args": {"toolName": "create_metadata"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ЗакупкиСервер", "commonModuleKind": "Server"}},
    {"tool": "get_tool_guide", "args": {"toolName": "write_module_source"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/ЗакупкиСервер/Module.bsl", "mode": "append", "source": "<код процедуры ЗаполнитьПоОстаткам из шага 3>"}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "Documents/ЗаказПоставщику/ObjectModule.bsl", "mode": "searchReplace", "oldSource": "<исходный текст процедуры ЗаполнитьПоОстаткам>", "source": ""}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ЗакупкиСервер", "mode": "append", "source": "<код процедуры ЗаполнитьПоОстаткам из шага 3>"}},
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "Document.ЗаказПоставщику", "moduleType": "ObjectModule", "mode": "searchReplace", "oldSource": "<исходный текст процедуры ЗаполнитьПоОстаткам>", "source": ""}}
   ],
   "expected_result": "Показывается структура модуля объекта Документ.ЗаказПоставщику, извлекается код процедуры ЗаполнитьПоОстаткам, создаётся общий модуль ЗакупкиСервер, и процедура переносится в него из модуля документа.",
   "confidence": 3
@@ -125,10 +125,10 @@
  {
   "id": "c062",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "commonModules", "objectName": "РаботаСВалютами"}},
-   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/РаботаСВалютами/Module.bsl", "methodName": "ПолучитьКурс"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/РаботаСВалютами/Module.bsl", "methodName": "ПолучитьКурс", "direction": "callees"}},
-   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/РаботаСВалютами/Module.bsl", "method": "ПолучитьКурс"}}
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "commonModules", "fqn": "CommonModule.РаботаСВалютами"}},
+   {"tool": "read_method_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.РаботаСВалютами", "methodName": "ПолучитьКурс"}},
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.РаботаСВалютами", "methodName": "ПолучитьКурс", "direction": "callees"}},
+   {"tool": "get_outgoing_structures", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.РаботаСВалютами", "method": "ПолучитьКурс"}}
   ],
   "expected_result": "Показывается код функции ПолучитьКурс, дерево вызываемых ею методов и структуры полей, которые она собирает для своих вызовов.",
   "confidence": 4
@@ -136,10 +136,10 @@
  {
   "id": "c063",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "commonModules", "objectName": "Печать"}},
-   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Печать/Module.bsl"}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Печать/Module.bsl"}},
-   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Печать/Module.bsl", "direction": "callers"}}
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "commonModules", "fqn": "CommonModule.Печать"}},
+   {"tool": "get_module_structure", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Печать"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Печать"}},
+   {"tool": "get_method_call_hierarchy", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Печать", "direction": "callers"}}
   ],
   "expected_result": "Фиксируется текущее состояние модуля CommonModule.Печать перед рефакторингом: его структура, полный исходный код и список вызывающих его методов.",
   "confidence": 4
@@ -170,9 +170,9 @@
   "calls": [
    {"tool": "revalidate_objects", "args": {"projectName": "УправлениеТорговлей"}},
    {"tool": "get_problem_summary", "args": {"projectName": "УправлениеТорговлей"}},
-   {"tool": "export_configuration_to_xml", "args": {"projectName": "УправлениеТорговлей", "outputPath": "D:\\\\ship"}}
+   {"tool": "export_configuration_to_xml", "args": {"projectName": "УправлениеТорговлей", "outputPath": "data/ship"}}
   ],
-  "expected_result": "Проект перевалидируется, показывается сводка проблем, и при отсутствии блокеров конфигурация выгружается в XML по пути D:\\ship.",
+  "expected_result": "Проект перевалидируется, показывается сводка проблем, и при отсутствии блокеров конфигурация выгружается в XML по пути data/ship.",
   "confidence": 4
  },
  {
@@ -180,9 +180,9 @@
   "calls": [
    {"tool": "switch_git_branch", "args": {"projectName": "ВнешниеОбработки", "branch": "release"}},
    {"tool": "get_metadata_objects", "args": {"projectName": "ВнешниеОбработки"}},
-   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "D:\\\\dist"}}
+   {"tool": "build_external_objects", "args": {"projectName": "ВнешниеОбработки", "outputDir": "data/dist"}}
   ],
-  "expected_result": "Проект ВнешниеОбработки переключается на ветку release, показывается список содержащихся в нём объектов, и все они собираются в развёртываемые файлы в каталог D:\\dist.",
+  "expected_result": "Проект ВнешниеОбработки переключается на ветку release, показывается список содержащихся в нём объектов, и все они собираются в развёртываемые файлы в каталог data/dist.",
   "confidence": 4
  },
  {
@@ -222,9 +222,9 @@
  {
   "id": "c071",
   "calls": [
-   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "commonModules", "objectName": "Расчеты"}},
+   {"tool": "list_modules", "args": {"projectName": "TestConfiguration", "metadataType": "commonModules", "fqn": "CommonModule.Расчеты"}},
    {"tool": "get_project_errors", "args": {"projectName": "TestConfiguration", "objects": ["CommonModule.Расчеты"]}},
-   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/Расчеты/Module.bsl", "startLine": "<строка замечания из шага 2>", "endLine": "<строка замечания из шага 2>"}},
+   {"tool": "read_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.Расчеты", "startLine": "<строка замечания из шага 2>", "endLine": "<строка замечания из шага 2>"}},
    {"tool": "get_check_description", "args": {"checkId": "<checkId из шага 2>", "projectName": "TestConfiguration"}}
   ],
   "expected_result": "Показываются замечания валидации по модулю CommonModule.Расчеты, открывается код в проблемных строках, и объясняется суть сработавшей проверки.",
@@ -267,7 +267,7 @@
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "XDTOPackage.ОбменСБанком"}},
    {"tool": "validate_xdto_package", "args": {"projectName": "TestConfiguration", "fqn": "XDTOPackage.ОбменСБанком"}},
    {"tool": "create_metadata", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ОбменСБанкомСервер", "commonModuleKind": "Server", "serverCall": true}},
-   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "modulePath": "CommonModules/ОбменСБанкомСервер/Module.bsl", "mode": "append", "source": "Функция ПолучитьДанныеИзБанка() Экспорт\n\t\nКонецФункции"}}
+   {"tool": "write_module_source", "args": {"projectName": "TestConfiguration", "fqn": "CommonModule.ОбменСБанкомСервер", "mode": "append", "source": "Функция ПолучитьДанныеИзБанка() Экспорт\n\t\nКонецФункции"}}
   ],
   "expected_result": "Создаётся XDTO-пакет ОбменСБанком, проверяется валидатором, создаётся серверный общий модуль ОбменСБанкомСервер, и в него добавляется заготовка экспортной функции.",
   "confidence": 4

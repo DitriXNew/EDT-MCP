@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -232,7 +234,7 @@ public class CompareConfigurationsTool implements IMcpTool
             .stringArrayProperty(KEY_SCOPE,
                 "Qualified names to compare, e.g. Catalog.Products. Omit for everything.") //$NON-NLS-1$
             .stringProperty(KEY_MERGE_RULES_FILE,
-                "Path to a merge-rules file to apply to the comparison before it starts.") //$NON-NLS-1$
+                AllowedRoots.describe("Merge-rules file to apply to the comparison before it starts")) //$NON-NLS-1$
             .integerProperty(KEY_WAIT_SECONDS,
                 "Seconds this start call may wait before returning its job snapshot; " //$NON-NLS-1$
                     + "defaults to " + DEFAULT_WAIT_SECONDS + ", accepts 0 to " //$NON-NLS-1$ //$NON-NLS-2$
@@ -251,6 +253,12 @@ public class CompareConfigurationsTool implements IMcpTool
 
     @Override
     public String execute(Map<String, String> params)
+    {
+        // Answers name a location by its Allowed root, never by the folder.
+        return LocationScrubber.scrubAnswer(executeInRoots(params));
+    }
+
+    private String executeInRoots(Map<String, String> params)
     {
         // Answered FIRST, before any launch argument is demanded: this form starts nothing,
         // and a caller whose only business is giving EDT's comparison slot back should not
@@ -367,7 +375,7 @@ public class CompareConfigurationsTool implements IMcpTool
         if (rulesSupplied && mergeRulesFile == null)
         {
             return ToolResult.error("Nothing was started: '" + KEY_MERGE_RULES_FILE //$NON-NLS-1$
-                + "' was sent blank, and a blank path names no file. Pass the absolute path of a " //$NON-NLS-1$
+                + "' was sent blank, and a blank path names no file. Pass the '<root>/<path>' of a " //$NON-NLS-1$
                 + "merge-rules file to apply its decisions before the comparison starts, or omit " //$NON-NLS-1$
                 + "the parameter entirely to compare without pre-set rules.").toJson(); //$NON-NLS-1$
         }
@@ -380,8 +388,9 @@ public class CompareConfigurationsTool implements IMcpTool
             ComparisonTreeReport.DEFAULT_LIMIT);
         boolean changedOnly = JsonUtils.extractBooleanArgument(params, KEY_CHANGED_ONLY, true);
 
+        String rulesLocation = ComparisonArguments.mergeRulesLocation(mergeRulesFile);
         LaunchRequest request = new LaunchRequest(projectName, otherRevision, ancestorRevision,
-            scope, mergeRulesFile, limit, changedOnly);
+            scope, rulesLocation, limit, changedOnly);
         // Answered here rather than inside the job: a caller who mistyped a project name gets
         // the same structured "project not found" every other tool gives, instead of a job
         // that took EDT's single comparison slot only to fail on it.

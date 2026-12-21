@@ -31,7 +31,7 @@ final class NamedClientLaunch
     private NamedClientLaunch() { }
 
     /** Identity from the saved configuration, before applying transient launch overrides. */
-    private record NamedTarget(ILaunchConfiguration config, String typeId, boolean attach,
+    record NamedTarget(ILaunchConfiguration config, String typeId, boolean attach,
         String project, String applicationId)
     {
         static NamedTarget read(ILaunchConfiguration config)
@@ -160,9 +160,8 @@ final class NamedClientLaunch
 
     private static String existingNamedSession(NamedTarget target, LaunchOptions options)
     {
-        String existing = ClientLaunchSessions.handleExistingNamedClientSession(target.attach(), target.applicationId(),
-            options.restartIfRunning(), options.terminated(), target.config(), target.typeId(), target.project(),
-            LaunchSessionLookup::resolveExistingClientSession);
+        String existing = ClientLaunchSessions.handleExistingNamedClientSession(target, options.restartIfRunning(),
+            options.terminated(), LaunchSessionLookup::resolveExistingClientSession);
         if (existing != null || target.attach() || target.project() == null || target.project().isEmpty())
         {
             return existing;
@@ -208,7 +207,8 @@ final class NamedClientLaunch
         AtomicBoolean handedOver = new AtomicBoolean();
         ClientWindowLaunch.Execution execution = ClientLaunchDispatch.startClientWindow(operation, () ->
             ClientWindowLaunch.start(config, options.windowRequest(), LaunchRequest.eclipseLaunchMode(options.mode()),
-                options.updateBeforeLaunch(), options.policy(), options.portPolicy(), options.prepared(),
+                new ClientWindowLaunch.InfobasePreparation(options.updateBeforeLaunch(), options.policy(),
+                    options.portPolicy(), options.prepared()),
                 windowConfig -> ClientLaunchDispatch.performLaunch(windowConfig, options.updateBeforeLaunch(),
                     attach ? null : options.policy(), attach ? null : options.portPolicy(),
                     LaunchRequest.eclipseLaunchMode(options.mode()), () -> handedOver.set(true))));

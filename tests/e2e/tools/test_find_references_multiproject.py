@@ -9,6 +9,7 @@ import re
 
 from harness import (
     module_address,
+    rewrite_module,
     module_file,
     call, assert_ok, assert_contains, assert_not_contains, assert_no_diff, assert_no_diff_rel,
     read_disk, read_fixture_file, tree_snapshot, assert_tree_unchanged,
@@ -65,9 +66,7 @@ def _create(project, fqn, folder, **options):
 
 
 def _write(project, path, source):
-    result = call("write_module_source", {
-        "projectName": project, **module_address(path), "mode": "replace", "overwrite": True, "source": source,
-    })
+    result = rewrite_module(module_address(path), source, project=project)
     assert_ok(result, "seed source " + project + "/" + path)
     disk = read_disk("src/" + path) if project == PROJECT else read_fixture_file(TESTS_PROJECT_REL, "src/" + path)
     assert disk.removeprefix("\ufeff") == source, "seeded bytes differ at %s/%s: %r" % (project, path, disk)

@@ -393,7 +393,7 @@ public class TechLogTest
         }
         catch (IOException e)
         {
-            assertTrue(e.getMessage(), e.getMessage().contains("must be an existing absolute file or directory"));
+            assertTrue(e.getMessage(), e.getMessage().contains("must be an existing file or directory"));
         }
     }
 

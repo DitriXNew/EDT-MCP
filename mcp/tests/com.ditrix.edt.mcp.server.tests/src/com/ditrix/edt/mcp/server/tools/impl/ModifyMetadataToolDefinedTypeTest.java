@@ -19,7 +19,6 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EClassifier;
 import org.eclipse.emf.ecore.EStructuralFeature;
@@ -158,13 +157,14 @@ public class ModifyMetadataToolDefinedTypeTest
         property.addProperty("name", "type"); //$NON-NLS-1$ //$NON-NLS-2$
         property.add("value", spec); //$NON-NLS-1$
 
-        Method prepare = MetadataPropertyApplier.class.getDeclaredMethod("validateAndPrepare", IProject.class, //$NON-NLS-1$
-            MetadataScope.class, Configuration.class, Version.class, MdObject.class, List.class, List.class,
+        Method prepare = MetadataPropertyApplier.class.getDeclaredMethod("validateAndPrepare", //$NON-NLS-1$
+            MetadataPropertyApplier.BatchContext.class, MdObject.class, List.class, List.class,
             MdNameNormalizer.Report.class, boolean.class);
         prepare.setAccessible(true);
-        String json = (String)prepare.invoke(new ModifyMetadataTool(), null, MetadataScope.ofConfiguration(config),
-            config, Version.V8_3_24, target, List.of(property), new ArrayList<>(), new MdNameNormalizer.Report(true),
-            false);
+        String json = (String)prepare.invoke(new ModifyMetadataTool(),
+            new MetadataPropertyApplier.BatchContext(null, MetadataScope.ofConfiguration(config), config,
+                Version.V8_3_24),
+            target, List.of(property), new ArrayList<>(), new MdNameNormalizer.Report(true), false);
         assertNotNull("an empty type list must be refused", json); //$NON-NLS-1$
         return JsonParser.parseString(json).getAsJsonObject().get("error").getAsString(); //$NON-NLS-1$
     }

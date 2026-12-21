@@ -85,21 +85,23 @@ public final class BslDeleteReferences
         Set<String> seen = new HashSet<>();
         for (MetadataReferenceService.ReferenceInfo info : refs)
         {
-            if (!info.isBslReference || info.sourcePath == null)
-            {
-                continue;
-            }
-            // A row of another project carries its project prefix, so it never matches the own folder.
-            if (ownPrefix != null && info.sourcePath.toLowerCase(Locale.ROOT).startsWith(ownPrefix))
-            {
-                continue;
-            }
-            if (seen.add(info.identityPath + ':' + info.line))
+            if (isIncomingBsl(info, ownPrefix) && seen.add(info.identityPath + ':' + info.line))
             {
                 rows.add(describe(target, info));
             }
         }
         return new Scan(rows, complete);
+    }
+
+    /** Whether {@code info} is a BSL row outside the deleted object's own folder {@code ownPrefix}. */
+    private static boolean isIncomingBsl(MetadataReferenceService.ReferenceInfo info, String ownPrefix)
+    {
+        if (!info.isBslReference || info.sourcePath == null)
+        {
+            return false;
+        }
+        // A row of another project carries its project prefix, so it never matches the own folder.
+        return ownPrefix == null || !info.sourcePath.toLowerCase(Locale.ROOT).startsWith(ownPrefix);
     }
 
     /**

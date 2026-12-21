@@ -235,6 +235,7 @@ public final class BackgroundJobs implements AutoCloseable
         private final boolean slotHeld;
         private final boolean cancellationHandlerInFlight;
         private final boolean committed;
+        private final List<String> callerValues;
 
         JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
             long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
@@ -259,6 +260,15 @@ public final class BackgroundJobs implements AutoCloseable
             String errorMarker, String cancellationPreview, boolean claimed,
             boolean cancellationHandlerInFlight, boolean slotHeld, boolean committed)
         {
+            this(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs, progress, result, errorMessage,
+                errorMarker, cancellationPreview, claimed, cancellationHandlerInFlight, slotHeld, committed, List.of());
+        }
+
+        JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
+            long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
+            String errorMarker, String cancellationPreview, boolean claimed,
+            boolean cancellationHandlerInFlight, boolean slotHeld, boolean committed, List<String> callerValues)
+        {
             this.id = id;
             this.owningTool = owningTool;
             this.status = status;
@@ -274,6 +284,13 @@ public final class BackgroundJobs implements AutoCloseable
             this.slotHeld = slotHeld;
             this.cancellationHandlerInFlight = cancellationHandlerInFlight;
             this.committed = committed;
+            this.callerValues = List.copyOf(callerValues);
+        }
+
+        /** @return the values the call that started the job passed: a poll's answer keeps them */
+        public List<String> getCallerValues()
+        {
+            return callerValues;
         }
 
         public String getId()
@@ -1181,7 +1198,7 @@ public final class BackgroundJobs implements AutoCloseable
             return record.publishCommittedCancellation(invocation.outcome.get(), null);
         }
 
-        String detail = committedCancellationFailureDetail(invocation.failure.get());
+        String detail = committedCancellationFailureDetail(invocation.failure.get(), record.callerValues);
         CancellationAttempt attempt = record.publishCommittedCancellation(null, detail);
         if (invocation.failure.get() instanceof Error)
         {
@@ -1285,6 +1302,15 @@ public final class BackgroundJobs implements AutoCloseable
         {
             return;
         }
+        // The worker scrubs as the call that started the job: that call's own values stay whole.
+        try (var caller = LocationScrubber.asCaller(record.callerValues))
+        {
+            runWorkAsCaller(record, timeoutMs, work);
+        }
+    }
+
+    private static void runWorkAsCaller(JobRecord record, long timeoutMs, JobWork work)
+    {
         try
         {
             Object result = work.run(new ProgressReporter()
@@ -1340,15 +1366,15 @@ public final class BackgroundJobs implements AutoCloseable
         }
         catch (MarkedFailure e)
         {
-            record.failFromWork(failureMessage(e), e.getMarker());
+            record.failFromWork(failureMessage(e, record.callerValues), e.getMarker());
         }
         catch (Exception e) // NOSONAR job failures are retained for polling
         {
-            record.failFromWork(failureMessage(e), null);
+            record.failFromWork(failureMessage(e, record.callerValues), null);
         }
         catch (Error e) // NOSONAR fail the record before logging and rethrowing the Error
         {
-            record.failFromWork(failureMessage(e), null);
+            record.failFromWork(failureMessage(e, record.callerValues), null);
             Log.error("Background job " + record.id + " failed with an Error", e); //$NON-NLS-1$ //$NON-NLS-2$
             throw e;
         }
@@ -1381,17 +1407,18 @@ public final class BackgroundJobs implements AutoCloseable
         return timeoutMs + " ms"; //$NON-NLS-1$
     }
 
-    private static String failureMessage(Throwable failure)
+    /** Polled by later calls too: private locations go, except those the call that started the job passed. */
+    private static String failureMessage(Throwable failure, List<String> callerValues)
     {
         String message = failure.getMessage();
         return message == null || message.isBlank()
-            ? failure.getClass().getSimpleName() : message;
+            ? failure.getClass().getSimpleName() : LocationScrubber.current().scrub(message, callerValues);
     }
 
-    private static String committedCancellationFailureDetail(Throwable failure)
+    private static String committedCancellationFailureDetail(Throwable failure, List<String> callerValues)
     {
         return "The owning tool's cancellation handler failed, so the committed " //$NON-NLS-1$
-            + "work was NOT reported as stopped: " + failureMessage(failure); //$NON-NLS-1$
+            + "work was NOT reported as stopped: " + failureMessage(failure, callerValues); //$NON-NLS-1$
     }
 
     private static void awaitTermination(ExecutorService executor)
@@ -1469,6 +1496,9 @@ public final class BackgroundJobs implements AutoCloseable
          */
         private final AtomicReference<WorkState> workState =
             new AtomicReference<>(WorkState.NOT_STARTED);
+
+        /** The values the call that started the job passed: its failure text keeps them. */
+        final List<String> callerValues = LocationScrubber.callerValues();
 
         JobRecord(String id, String owningTool, String initialProgress,
             CancellationCapability cancellation)
@@ -1831,7 +1861,7 @@ public final class BackgroundJobs implements AutoCloseable
             {
                 progress.add(new ProgressEntry(System.currentTimeMillis(),
                     "The owning tool's cancellation handler failed after its guard expired; " //$NON-NLS-1$
-                        + "no late stop was reconciled: " + failureMessage(failure))); //$NON-NLS-1$
+                        + "no late stop was reconciled: " + failureMessage(failure, callerValues))); //$NON-NLS-1$
                 return false;
             }
             return reconcileLateCancellation(outcome);
@@ -1852,7 +1882,7 @@ public final class BackgroundJobs implements AutoCloseable
             {
                 // A real failure that won the same narrow race is more precise than saying only
                 // that the handler missed its budget.
-                failureDetail = committedCancellationFailureDetail(lateCancellationFailure);
+                failureDetail = committedCancellationFailureDetail(lateCancellationFailure, callerValues);
             }
             lateCancellationOutcome = null;
             lateCancellationFailure = null;
@@ -2155,7 +2185,7 @@ public final class BackgroundJobs implements AutoCloseable
             return new JobSnapshot(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs,
                 new ArrayList<>(progress), result, errorMessage, errorMarker,
                 cancellation != null ? cancellation.previewWarning : null, isClaimed(),
-                cancellationHandlerInFlight, !slotReleased, committed);
+                cancellationHandlerInFlight, !slotReleased, committed, callerValues);
         }
 
         private boolean isClaimed()

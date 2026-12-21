@@ -7,15 +7,14 @@
 package com.ditrix.edt.mcp.server.tools.git;
 
 import java.io.IOException;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.ditrix.edt.mcp.server.utils.AllowedRoots;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -23,8 +22,6 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
-import com.ditrix.edt.mcp.server.utils.FileProbe;
-import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.utils.git.GitCloneStaging;
 import com.ditrix.edt.mcp.server.utils.git.GitCloneTarget;
 import com.ditrix.edt.mcp.server.utils.git.GitFailureLog;
@@ -94,12 +91,15 @@ final class GitClone
         try
         {
             GitCloneGrammar.CloneCommand clone = GitCloneGrammar.checkCloneGrammar(argv.subList(2, argv.size()));
-            String rootProblem = targetRootProblem(clone.directory());
-            if (rootProblem != null)
+            Path directory;
+            try
             {
-                return ToolResult.error(rootProblem).toJson();
+                directory = AllowedRoots.resolve(clone.directory(), "The clone target").path(); //$NON-NLS-1$
             }
-            Path directory = Paths.get(clone.directory());
+            catch (IllegalArgumentException e)
+            {
+                return ToolResult.error(e.getMessage()).toJson();
+            }
             GitCloneTarget.Checked target =
                 GitCloneTarget.check(directory, GitCloneTarget.workspaceProjectFolders());
             if (!target.ok())
@@ -111,10 +111,10 @@ final class GitClone
             {
                 return consentError;
             }
-            String rootProblemAgain = targetRootProblem(clone.directory());
-            if (rootProblemAgain != null)
+            if (!AllowedRoots.contains(directory))
             {
-                return ToolResult.error(rootProblemAgain).toJson();
+                return ToolResult.error("The clone target '" + clone.directory() //$NON-NLS-1$
+                    + "' is no longer inside its Allowed root. " + AllowedRoots.advice()).toJson(); //$NON-NLS-1$
             }
             GitCloneTarget.Checked again =
                 GitCloneTarget.check(directory, GitCloneTarget.workspaceProjectFolders());
@@ -130,31 +130,6 @@ final class GitClone
             Log.error(GitFailureLog.typesOnly("git clone: operation failed", e), null); //$NON-NLS-1$
             return ToolResult.error("Failed to run git clone. Check the repository and access permissions.").toJson(); //$NON-NLS-1$
         }
-    }
-
-    /**
-     * The clone target must lie under the Allowed roots, judged by name before anything probes it (a network share
-     * outside them is refused without a connection) and then on its real location.
-     */
-    static String targetRootProblem(String directory)
-    {
-        return targetRootProblem(directory, FileProbe.SYSTEM);
-    }
-
-    /** Seam: {@code probe} answers every filesystem question the check asks. */
-    static String targetRootProblem(String directory, FileProbe probe)
-    {
-        Path path;
-        try
-        {
-            path = Paths.get(directory);
-        }
-        catch (InvalidPathException e)
-        {
-            return "The clone target '" + directory + "' is not a usable path. " //$NON-NLS-1$ //$NON-NLS-2$
-                + WorkspacePaths.ASK_USER_FOR_PATH;
-        }
-        return WorkspacePaths.allowedRootProblem(path, "The clone target '" + directory + "'", probe); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** How long a cancel waits for the clone's own rollback before answering - below the registry's 30 s handler guard. */

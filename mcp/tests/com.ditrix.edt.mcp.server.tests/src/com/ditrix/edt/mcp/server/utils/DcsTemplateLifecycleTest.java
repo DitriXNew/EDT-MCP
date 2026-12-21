@@ -203,8 +203,8 @@ public class DcsTemplateLifecycleTest
 
     @Test public void fieldOptionsExposeModelEnumsAndRestrictionFlags()
     {
-        var result = DcsOptions.render("Report.Probe", DcsTargetResolver.TargetKind.REPORT_MAIN_DCS,
-            null, address("Report.Probe"), "field", "en", Version.V8_3_27, 100, 0);
+        var result = DcsOptions.render(new DcsOptions.OptionsRoot("Report.Probe", DcsTargetResolver.TargetKind.REPORT_MAIN_DCS,
+            null), address("Report.Probe"), "field", "en", Version.V8_3_27, 100, 0);
         assertTrue(result.error(), result.isSuccess());
         var role = com._1c.g5.v8.dt.dcs.model.common.DcsPackage.Literals.DATA_COMPOSITION_DATA_SET_FIELD_ROLE;
         var period = (EEnum)role.getEStructuralFeature("periodType").getEType();

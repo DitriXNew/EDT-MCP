@@ -513,9 +513,10 @@ public class CreateProjectToolTest
         {
             Files.writeString(keep, "keep");
             String result = new CreateProjectTool().execute(Map.of("projectKind", "externalObjects",
-                "name", name, "location", location.toString()));
+                "name", name, "location", AllowedRootsFixture.rooted(location)));
             String error = errorOf(result);
-            assertTrue(error, error.contains(location.toString()) && error.contains("non-empty"));
+            assertTrue(error, error.contains(AllowedRootsFixture.rooted(location)) && error.contains("non-empty"));
+            assertFalse("the folder is named by its root, never by where it lives", error.contains(location.toString()));
             assertFalse(error, error.contains(WorkspacePaths.defaultProjectFolder(name).toString()));
             assertEquals("keep", Files.readString(keep));
         }
