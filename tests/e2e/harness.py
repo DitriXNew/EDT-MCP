@@ -21,6 +21,7 @@ import math
 import os
 import re
 import socket
+import struct
 import subprocess
 import tempfile
 import threading
@@ -28,6 +29,7 @@ import time
 import urllib.request
 import urllib.error
 import uuid
+import zlib
 
 # The plugin's sources: the e2e reads the server's numbers and texts from them (declared) instead of keeping copies.
 SERVER_SOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "mcp",
@@ -3746,8 +3748,59 @@ def is_edt_2027_1_or_later(edt_version):
 
 
 def buffered_form_render_at_startup():
-    """EDT 2026.2 returns on/off. EDT 2027.1 has no buffered image source."""
+    """EDT 2026.2 returns on/off. EDT 2027.1 has no such mode and returns None."""
     return form_render_flags().get("nativeFormBufferedLayoutRender", {}).get("atStartup")
+
+
+def png_colours(blob):
+    """Decodes a base64 PNG (8-bit, not interlaced) and counts its pixels by colour: Counter of bytes."""
+    data = base64.b64decode(blob, validate=True)
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG: %r" % data[:8]
+    header, packed, at, ended = None, [], 8, False
+    while at < len(data) and not ended:
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        body = data[at + 8:at + 8 + size]
+        assert struct.unpack(">I", data[at + 8 + size:at + 12 + size])[0] == zlib.crc32(kind + body), kind
+        if kind == b"IHDR":
+            header = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            packed.append(body)
+        ended = kind == b"IEND"
+        at += 12 + size
+    assert header and ended, "the PNG is cut"
+    width, height, depth, colour, _, _, interlace = header
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[colour]
+    assert depth == 8 and not interlace, "unexpected PNG layout: %r" % (header,)
+    raw, stride = zlib.decompress(b"".join(packed)), width * channels
+    assert len(raw) == height * (stride + 1), "the PNG holds %d bytes of pixels" % len(raw)
+    colours, above = collections.Counter(), bytes(stride)
+    for row in range(height):
+        start = row * (stride + 1)
+        above = _png_row(raw[start], bytearray(raw[start + 1:start + 1 + stride]), above, channels)
+        colours.update(bytes(above[x:x + channels]) for x in range(0, stride, channels))
+    return colours
+
+
+def _png_row(kind, line, above, channels):
+    """Undoes the filter of one PNG row."""
+    assert kind <= 4, "unknown PNG filter %d" % kind
+    if kind == 0:
+        return line
+    for x in range(len(line)):
+        left = line[x - channels] if x >= channels else 0
+        up = above[x]
+        if kind == 1:
+            guess = left
+        elif kind == 2:
+            guess = up
+        elif kind == 3:
+            guess = (left + up) // 2
+        else:
+            corner = above[x - channels] if x >= channels else 0
+            # Ties go to left, then up, as the PNG format demands.
+            guess = min((left, up, corner), key=lambda value: abs(left + up - corner - value))
+        line[x] = (line[x] + guess) & 255
+    return line
 
 
 # ──────────────────────────────────────────────────────────────────────────────

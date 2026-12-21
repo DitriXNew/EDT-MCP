@@ -127,7 +127,7 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 | Tool | Description |
 |------|-------------|
 | [`get_form_layout_snapshot`](get_form_layout_snapshot.md) | Inspect the calculated visual layout of an EDT form. Parameters and examples: get_tool_guide('get_form_layout_snapshot'). |
-| [`get_form_screenshot`](get_form_screenshot.md) | Visually inspect an EDT form. ATTENTION: disabled by default. EDT 2027.1 exposes no form image. On EDT 2026.2 on Windows it needs EDT started with -DnativeFo… |
+| [`get_form_screenshot`](get_form_screenshot.md) | Visually inspect an EDT form. ATTENTION: disabled by default. EDT 2027.1 needs no flag but works on Windows only. EDT 2026.2 on Windows needs EDT started wit… |
 | [`get_template_screenshot`](get_template_screenshot.md) | Visually inspect how a spreadsheet print template renders. Parameters and examples: get_tool_guide('get_template_screenshot'). |
 | [`validate_form_model`](validate_form_model.md) | Check ONE managed form for structural defects: duplicate names or ids, a data path that names no attribute, a button with no command, a handler with no proce… |
 

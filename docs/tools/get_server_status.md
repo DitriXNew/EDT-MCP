@@ -25,7 +25,7 @@ None.
 `transports.http` and `transports.ipc` report whether the HTTP and local IPC listeners are up. `running` is true when either listener is up. `port` retains the configured or last bound HTTP port; it indicates an active listener only when `transports.http` is true. An EDT started by stdio normally reports HTTP false and IPC true. No socket path or handshake secret is returned.
 JSON with: `port`, `running`, `protocolVersion`, `pluginVersion`, `edtVersion`, `enabledTools` / `totalTools`, `plainTextMode`, `checksFolderConfigured`, `authEnabled`, and `formRenderFlags`. Each render setting has `atStartup` (on/off/unknown at plugin activation) and optional `requested` (raw JVM property).
 - EDT 2026.2 reports `nativeFormLayoutRender` and `nativeFormBufferedLayoutRender`. Launch changes require a restart.
-- EDT 2027.1 reports `nativeFormLayoutRender`, `nativeFormLayoutCalculation` and `nativeFormStandaloneWindow`. Each includes `current` (on/off/unknown) and `overridden` (a JVM property overrides preferences). Standalone is a preference. Form screenshots are unavailable.
+- EDT 2027.1 reports `nativeFormLayoutRender`, `nativeFormLayoutCalculation` and `nativeFormStandaloneWindow`. Each includes `current` (on/off/unknown) and `overridden` (a JVM property overrides preferences). Standalone is a preference. Form screenshots need no flag and work on Windows only.
 
 `enabledTools` counts preference-enabled registrations; headless capability filtering and progressive disclosure can further narrow `tools/list`.
 

@@ -70,7 +70,7 @@ engine runs locally (DirectML GPU on Windows, CPU on Linux x86_64); an OpenAI-co
 can be used instead. With no usable embedding provider the search falls back to keywords and says so. See [how semantic search works](docs/semantic-search.md),
 [built-in embeddings setup](docs/semantic-embeddings.md) and [all settings](docs/semantic-embeddings.md#all-settings).
 
-**Form screenshots** are unavailable on EDT 2027.1. On EDT 2026.2, before enabling `get_form_screenshot`, read the [JVM flag requirements and form-designer effects](docs/installation.md#required-jvm-flag-for-form-screenshots).
+**Form screenshots** on EDT 2027.1 work on Windows only and need no JVM flag. On EDT 2026.2, before enabling `get_form_screenshot`, read the [JVM flag requirements and form-designer effects](docs/installation.md#required-jvm-flag-for-form-screenshots).
 
 See [installation and preferences](docs/installation.md) for screenshots, updates and preferences, and [status-bar controls](docs/status-bar.md).
 

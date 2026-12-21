@@ -40,6 +40,17 @@ final class WindowsScreenshot
         int width = bounds.right - bounds.left;
         int height = bounds.bottom - bounds.top;
         checkSize(width, height);
+        int[] pixels = print(window, pid, width, height, PW_RENDERFULLCONTENT);
+        if (pixels == null)
+        {
+            throw new IllegalStateException("Window closed or PrintWindow failed. Refresh windowDiagnostics=text.");
+        }
+        return encode(width, height, pixels);
+    }
+
+    /** Pixels as 0x??RRGGBB, or {@code null} when the process no longer shows the window or it did not print. */
+    static int[] print(HWND window, long pid, int width, int height, int flags)
+    {
         GDI32 gdi = GDI32.INSTANCE;
         HDC dc = gdi.CreateCompatibleDC(null);
         if (dc == null) { throw WindowsNative.failure("CreateCompatibleDC"); }
@@ -61,15 +72,15 @@ final class WindowsScreenshot
                 try
                 {
                     if (!WindowsDiagnostics.owned(window, pid)
-                        || !User32.INSTANCE.PrintWindow(window, dc, PW_RENDERFULLCONTENT))
+                        || !User32.INSTANCE.PrintWindow(window, dc, flags))
                     {
-                        throw new IllegalStateException("Window closed or PrintWindow failed. Refresh windowDiagnostics=text.");
+                        return null;
                     }
                 }
                 finally { gdi.SelectObject(dc, previous); }
                 // Synchronize GDI drawing before directly reading the DIB section.
                 if (!Drawing.INSTANCE.GdiFlush()) { throw WindowsNative.failure("GdiFlush"); }
-                return encode(width, height, bits.getValue().getIntArray(0, width * height));
+                return bits.getValue().getIntArray(0, width * height);
             }
             finally { gdi.DeleteObject(bitmap); }
         }

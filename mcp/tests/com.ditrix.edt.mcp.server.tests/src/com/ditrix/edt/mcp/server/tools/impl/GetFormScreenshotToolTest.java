@@ -28,8 +28,6 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper.CaptureResult;
 import com.ditrix.edt.mcp.server.utils.FormPageSwitchTest;
-import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
-import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe.NativeRenderMode;
 
 /**
  * Tests for {@link GetFormScreenshotTool}.
@@ -222,17 +220,5 @@ public class GetFormScreenshotToolTest
         assertTrue("the caller must learn the editor was left switched: " + result.getError(), //$NON-NLS-1$
             result.getError().contains("could not be returned to the page it showed before")); //$NON-NLS-1$
         assertEquals(3, editor.renders);
-    }
-
-    @Test
-    public void noImageSourceRefusesBeforeDisplayAccess()
-    {
-        var absent = NativeRenderMode.ABSENT;
-        String advice = GetFormScreenshotTool.renderFailureAdvice(absent, absent, true);
-        assertTrue(advice.contains("EDT 2027.1 exposes no form image"));
-        assertTrue(advice.contains("get_form_layout_snapshot"));
-        assertTrue(!advice.contains("Buffered"));
-        if (NativeRenderModeProbe.hasRenderingPreferences())
-            assertTrue(new GetFormScreenshotTool().execute(Map.of("refresh", "true")).contains(advice));
     }
 }
