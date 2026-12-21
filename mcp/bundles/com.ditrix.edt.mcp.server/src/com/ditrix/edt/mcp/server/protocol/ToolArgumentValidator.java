@@ -76,6 +76,8 @@ public final class ToolArgumentValidator
     /** Aliases a tool accepts besides its declared enum, lower-cased, by {@code tool.parameter}. */
     static final Map<String, Set<String>> EXTRA_ENUM_VALUES = Map.of(
         "create_metadata.callType", Set.of("override"), //$NON-NLS-1$ //$NON-NLS-2$
+        // The deprecated whole-module overwrite (#1430): off, it leaves the enum, and the tool answers it itself.
+        "write_module_source.mode", Set.of("replace"), //$NON-NLS-1$ //$NON-NLS-2$
         "step.kind", Set.of("return"), //$NON-NLS-1$ //$NON-NLS-2$
         "list_configurations.type", Set.of("runtime", "runtimeclient")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 

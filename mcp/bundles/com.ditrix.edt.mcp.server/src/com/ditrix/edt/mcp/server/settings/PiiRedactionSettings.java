@@ -6,9 +6,6 @@
 
 package com.ditrix.edt.mcp.server.settings;
 
-import java.util.Locale;
-import java.util.Set;
-
 import org.eclipse.jface.preference.IPreferenceStore;
 
 import com.ditrix.edt.mcp.server.host.PluginState;
@@ -84,14 +81,6 @@ public final class PiiRedactionSettings
          */
         static final String ENV_PII_REDACTION = "EDT_MCP_PII_REDACTION"; //$NON-NLS-1$
 
-        /** Env values (case-insensitive, trimmed) that force redaction ON. */
-        private static final Set<String> ON_VALUES =
-            Set.of("on", "true", "1", "yes", "enabled"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-
-        /** Env values (case-insensitive, trimmed) that force redaction OFF. */
-        private static final Set<String> OFF_VALUES =
-            Set.of("off", "false", "0", "no", "disabled"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-
         private PiiRedactionGate()
         {
             // Utility holder
@@ -119,15 +108,7 @@ public final class PiiRedactionSettings
          */
         static boolean resolve(String rawEnvValue, boolean prefEnabled)
         {
-            if (envForcesOn(rawEnvValue))
-            {
-                return true;
-            }
-            if (envForcesOff(rawEnvValue))
-            {
-                return false;
-            }
-            return prefEnabled;
+            return EnvSwitch.resolve(rawEnvValue, prefEnabled);
         }
 
         /**
@@ -138,7 +119,7 @@ public final class PiiRedactionSettings
          */
         static boolean envForcesOn(String rawEnvValue)
         {
-            return rawEnvValue != null && ON_VALUES.contains(rawEnvValue.trim().toLowerCase(Locale.ROOT));
+            return EnvSwitch.forcesOn(rawEnvValue);
         }
 
         /**
@@ -149,7 +130,7 @@ public final class PiiRedactionSettings
          */
         static boolean envForcesOff(String rawEnvValue)
         {
-            return rawEnvValue != null && OFF_VALUES.contains(rawEnvValue.trim().toLowerCase(Locale.ROOT));
+            return EnvSwitch.forcesOff(rawEnvValue);
         }
     }
 }

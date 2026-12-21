@@ -1071,7 +1071,7 @@ def test_form_rename_immediately_after_module_write_updates_reference():
               + group + ".Видимость = Ложь;\nКонецПроцедуры\n")
     written = call("write_module_source", {
         "projectName": PROJECT, **module_address(_FORM_MODULE_SRC_REL),
-        "mode": "replace", "overwrite": True, "source": source,
+        "mode": "create", "source": source,
     })
     assert_ok(written, "write the reference immediately before rename")
     result = rename_call({
@@ -1119,7 +1119,7 @@ def test_confirm_renames_a_form_group_and_the_module_reference_follows():
     )
     w = call("write_module_source", {
         "projectName": PROJECT, **module_address(_FORM_MODULE_SRC_REL),
-        "mode": "replace", "overwrite": True, "source": probe,
+        "mode": "create", "source": probe,
     })
     assert_ok(w, "plant a module reference to the group")
     settle_or_fail("the cascade rename this setup precedes")
@@ -1499,7 +1499,7 @@ def test_confirm_form_field_rename_lists_handlers_named_after_the_old_name():
                                        "properties": [{"name": "procedure", "value": proc}]}),
               "bind the OnChange handler")
     assert_ok(call("write_module_source", {
-        "projectName": PROJECT, **module_address(_FORM_MODULE_SRC_REL), "mode": "replace", "overwrite": True,
+        "projectName": PROJECT, **module_address(_FORM_MODULE_SRC_REL), "mode": "create",
         "source": "&НаКлиенте\nПроцедура " + proc + "(Элемент)\nКонецПроцедуры\n"}),
         "write the handler procedure")
     _settle_before_rename()

@@ -2660,6 +2660,58 @@ def module_address(module, copy_source=False):
     return address
 
 
+# A method declaration line in either dialect, with optional annotations and Async.
+_METHOD_DECLARATION = re.compile(
+    r"^[ \t]*(?:&[^\s&]+[ \t]*)*(?:(?:Async|\u0410\u0441\u0438\u043d\u0445)[ \t]+)?"
+    r"(?:Procedure|Function|\u041f\u0440\u043e\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043d\u043a\u0446\u0438\u044f)"
+    r"[ \t]+([^\s(]+)[ \t]*\(", re.IGNORECASE | re.MULTILINE)
+_QUIET_WRITE = {"awaitMarkers": False, "rejectOnNewMarkers": "none"}
+
+
+def _module_revision(base):
+    """(contentHash, totalLines, text) of a module, or None when it cannot be read (a missing file)."""
+    result = call("read_module_source", base)
+    if result.is_error:
+        return None
+    text = result.text or ""
+    digest = re.search(r'contentHash:\s*"?([0-9a-f]{16})"?', text)
+    total = re.search(r"totalLines:\s*(\d+)", text)
+    body = re.search(r"```bsl\n(.*?)\n?```", text, re.DOTALL)
+    if not digest or not total:
+        _fail("read_module_source answered without contentHash/totalLines:\n%s" % text[:300])
+    return digest.group(1), int(total.group(1)), body.group(1) if body else ""
+
+
+def empty_module(address, project=None):
+    """Empty a module that holds code through the block route the server allows by default: its methods
+    with deleteMethods, then its remaining lines with deleteLines. A module whose methods deleteMethods cannot
+    address (a terminator sharing its line) goes to deleteLines at once: the method scan cannot judge it, so
+    the boundary rule does not apply. A missing or blank module is left as is."""
+    base = {"projectName": project or PROJECT, **address}
+    revision = _module_revision(base)
+    if revision is None or not revision[2].strip():
+        return
+    names = _METHOD_DECLARATION.findall(revision[2])
+    if names:
+        deleted = call("write_module_source", {**base, **_QUIET_WRITE, "expectedHash": revision[0],
+                                               "mode": "deleteMethods", "methodNames": names})
+        if not (deleted.is_error and "which methodNames cannot address" in deleted.error_text()):
+            assert_ok(deleted, "empty_module: delete the methods of %s" % address)
+            revision = _module_revision(base)
+    if revision[1] > 0:
+        assert_ok(call("write_module_source", {**base, **_QUIET_WRITE, "expectedHash": revision[0],
+                                               "mode": "deleteLines", "startLine": 1, "endLine": revision[1]}),
+                  "empty_module: delete the remaining lines of %s" % address)
+
+
+def rewrite_module(address, source, project=None, **extra):
+    """Set a module's whole text: empty_module, then mode=create. ``extra`` goes to the create call, whose
+    result is returned."""
+    empty_module(address, project)
+    return call("write_module_source", {"projectName": project or PROJECT, **address, "mode": "create",
+                                        "source": source, **extra})
+
+
 def metadata_collection_state(project_name, fqn):
     """Read one actual model EList and its optional V8 code style autosort policy."""
     result = call("sort_metadata", {"projectName": project_name, "fqn": fqn, "mode": "list"})

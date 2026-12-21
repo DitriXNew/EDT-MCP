@@ -382,15 +382,32 @@ public final class BslMethodTransfer
         {
             return Result.refused(lookup.error);
         }
-        boolean[] deleted = new boolean[moduleLines.size()];
         List<String> declared = new ArrayList<>();
         for (BslModuleUtils.MethodSpan span : lookup.found)
+        {
+            declared.add(span.name);
+        }
+        List<String> result = removeSpans(moduleLines, lookup.found);
+        return new Result(null, result, declared, remainingCalls(result, declared));
+    }
+
+    /**
+     * {@code moduleLines} without the given method spans, each with its preamble; the blank lines at each seam
+     * collapse to one (none at a module edge).
+     *
+     * @param moduleLines the module's lines
+     * @param spans spans of {@code moduleLines}
+     * @return the new lines
+     */
+    public static List<String> removeSpans(List<String> moduleLines, List<BslModuleUtils.MethodSpan> spans)
+    {
+        boolean[] deleted = new boolean[moduleLines.size()];
+        for (BslModuleUtils.MethodSpan span : spans)
         {
             for (int line = span.startLine; line <= span.endLine; line++)
             {
                 deleted[line] = true;
             }
-            declared.add(span.name);
         }
         List<String> result = new ArrayList<>();
         int i = 0;
@@ -417,7 +434,7 @@ public final class BslMethodTransfer
                 result.add(""); //$NON-NLS-1$
             }
         }
-        return new Result(null, result, declared, remainingCalls(result, declared));
+        return result;
     }
 
     /**

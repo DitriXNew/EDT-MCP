@@ -23,7 +23,7 @@ Negative matrix targets the tool's REAL errors:
   - several kinds, none named   -> "'<fqn>' has several modules: ... Pass moduleType."
   - a kind the owner lacks      -> "'<fqn>' has no <kind>; its modules: ..."
   - kind appended to the fqn    -> "... ends with a module kind ... pass fqn '<owner>' and moduleType ..."
-  - existing object, no module  -> "Module '<fqn> <kind>' has no source file yet ... write_module_source mode=replace"
+  - existing object, no module  -> "Module '<fqn> <kind>' has no source file yet ... write_module_source mode=create"
   - a template                  -> refused: read it with get_metadata_details, edit it with template_content
   - the retired modulePath      -> refused as an unknown argument, naming fqn + moduleType
 """
@@ -260,7 +260,7 @@ def test_unwritten_module_of_an_existing_object_points_at_write_module_source():
                                     "moduleType": "ManagerModule"})
     err = assert_error(r, "an existing object's unwritten module")
     assert_error_quality(err, names=["Catalog.Catalog ManagerModule", "has no source file yet"],
-                         suggests=["write_module_source mode=replace"],
+                         suggests=["write_module_source mode=create"],
                          ctx="an unwritten module names the create route")
     _no_path(err, "an unwritten module")
     assert_no_diff("an invalid call must not touch the project on disk")

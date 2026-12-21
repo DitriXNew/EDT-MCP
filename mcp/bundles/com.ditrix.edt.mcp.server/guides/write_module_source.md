@@ -1,14 +1,16 @@
-Edit one BSL module of a metadata object using nine modes, syntax validation and lost-update guards.
+Edit one BSL module of a metadata object in blocks, with syntax validation and lost-update guards.
 
 ## When to use
 
-- `searchReplace` (default): edit existing BSL.
+Edit in blocks, never by rewriting the whole module; several block edits of one module go in ONE call with `edits`.
+- `searchReplace` (default): replace a fragment of up to 500 characters.
+- `replaceLines` / `insertLines` / `deleteLines`: change, add or remove lines by number (from `read_module_source`).
 - `replaceAll`: replace every whole-word occurrence of a name or fragment in the module, e.g. a renamed variable or a called procedure.
 - `replaceMethod`: replace one complete procedure/function.
 - `insertBefore` / `insertAfter`: add a complete procedure/function next to an anchor.
-- `replace`: rewrite/create a whole module; only this mode can create a file.
 - `append`: add code at the end.
 - `deleteMethods`: delete named procedures/functions.
+- `create`: write a module that does not exist yet or is blank; the only mode that creates a file.
 - `deleteModule`: remove a blank object/manager module file, without removing its metadata owner.
 - `fromFqn` + `methodNames`: copy named methods from another module without sending their text (see Moving methods between modules).
 
@@ -23,19 +25,21 @@ Edit one BSL module of a metadata object using nine modes, syntax validation and
 | `projectName` | always | EDT project name. |
 | `fqn` | always | the module's owner; see Bilingual. |
 | `moduleType` | multi-module owner | the module kind. |
-| `source` | unless fromFqn, deleteMethods or deleteModule | the BSL to write (max 500000 chars); exactly one complete method for a method-targeted mode. |
+| `source` | unless fromFqn, deleteMethods, deleteLines, deleteModule or edits | the BSL to write (max 500000 chars); exactly one complete method for a method-targeted mode. |
 | `fromFqn`, `fromModuleType` | to copy methods | the source module, addressed like `fqn` + `moduleType`, of the same project or of `fromProjectName`; replaces `source`. |
 | `fromProjectName` | optional, with fromFqn | another open project (an extension, the base configuration) the source module is read from; never written. |
 | `methodNames` | with fromFqn or deleteMethods | array of up to 100 method names, each once. |
-| `oldSource` | mode=searchReplace or replaceAll | searchReplace: must match exactly once; replaceAll: every whole-word occurrence is replaced. |
-| `mode` | optional | `searchReplace` (default; `append` with fromFqn), `replace`, `append`, `replaceMethod`, `insertBefore`, `insertAfter`, `deleteMethods`, `replaceAll`, `deleteModule`. |
+| `oldSource` | mode=searchReplace or replaceAll | searchReplace: must match exactly once, at most 500 characters; replaceAll: every whole-word occurrence is replaced. |
+| `mode` | optional | `searchReplace` (default; `append` with fromFqn), `replaceLines`, `insertLines`, `deleteLines`, `replaceMethod`, `insertBefore`, `insertAfter`, `deleteMethods`, `append`, `create`, `replaceAll`, `deleteModule`. |
 | `methodName` | method-targeted modes | existing unambiguous method anchor; REQUIRED. |
+| `startLine`, `endLine` | replaceLines, deleteLines | 1-based, inclusive, lines of the module as read. |
+| `afterLine` | insertLines | the line the source goes after; 0 = the top. |
+| `edits` | several edits of one module | array of 1..50 `{mode, ...}` items, each with only its mode's arguments; see Block edits. |
 | `skipSyntaxCheck` | optional | default false; skips blocking block-balance and duplicate-name guards only. |
 | `syntaxErrors` | optional | `new` (default), `all`, `none`: synchronous EDT parser report; independent of skipSyntaxCheck/awaitMarkers. |
 | `normalizeInvalidCharacters` | optional | Code/comments only; default true. See Forbidden characters. |
-| `expectedSource` | mode=replace | lost-update guard. |
-| `overwrite` | mode=replace | force without expectedSource. |
-| `expectedHash` | any mode | cheap lost-update guard; REQUIRED for replaceMethod, insertBefore, insertAfter, deleteMethods and deleteModule. |
+| `expectedSource`, `overwrite` | deprecated `replace` | offered only while the whole-module overwrite is on (see Lost-update guards). |
+| `expectedHash` | any mode | cheap lost-update guard; REQUIRED for edits, the line modes, replaceMethod, insertBefore, insertAfter, deleteMethods and deleteModule. |
 | `awaitMarkers` | optional | default true: wait for EDT's validation and return the module's markers (see EDT markers of the written module); false returns at once without reading them. |
 | `rejectOnNewMarkers` | optional | `none`, `errors`, `major`, `all`: undo the write when it adds markers of that severity or higher (see Rejecting writes that add markers). Default `none`, or the Preferences setting. Needs `awaitMarkers`. |
 | `waitSeconds` | optional | default 20, 0..45: how long the call waits before it answers with a `jobId` (see Long writes). |
@@ -75,7 +79,8 @@ A form module is the `Module` of the form: `fqn=Document.MyDoc.Form.ItemForm` or
 
 ## Modes
 
-- `searchReplace` (default): finds `oldSource` and replaces it with `source`. `oldSource` is REQUIRED and must match EXACTLY ONE location — zero matches or multiple matches are rejected with a steer to read again / give a larger fragment. The match runs on the raw file content (trailing newline preserved), so a fragment ending at EOF including its final newline is found. The file must already exist.
+- `searchReplace` (default): finds `oldSource` and replaces it with `source`. `oldSource` is REQUIRED, at most 500 characters (`source` has no such cap), and must match EXACTLY ONE location — zero matches or multiple matches are rejected with a steer to read again / give a larger fragment. A larger block goes through `replaceLines`. The match runs on the raw file content (trailing newline preserved), so a fragment ending at EOF including its final newline is found. The file must already exist.
+- `replaceLines` (`startLine`..`endLine` become `source`; an empty `source` removes them), `insertLines` (`source` goes after `afterLine`, 0 = top) and `deleteLines` (`startLine`..`endLine`, no `source`): 1-based lines of the module as `read_module_source` numbers them, so `expectedHash` is REQUIRED.
 - `replaceAll`: replaces EVERY whole-word occurrence of `oldSource` with `source` (empty `source` deletes them).
   Matching is literal and case-sensitive on the same text as `searchReplace` and `search_in_code`;
   left to right, non-overlapping, and replacement text is never scanned again. At each identifier edge,
@@ -91,7 +96,8 @@ A form module is the `Module` of the form: `fqn=Document.MyDoc.Form.ItemForm` or
   `methodName`, `methodNames`, `fromFqn`, `expectedSource` and `overwrite` are refused.
   `expectedHash`, syntax and repeated-method-name checks apply as in every mode; creating a duplicate is refused.
   The file must exist; the normalized result, including written line delimiters, is bounded at 10,000,000 characters.
-- `replace`: replaces the entire file. The ONLY mode that can CREATE a new module (creates parent folders). Over an EXISTING module it is guarded (see Lost-update guards).
+- `create`: writes `source` as a module that does not exist yet (parent folders created) or is blank. A module that holds code is refused: edit it in blocks.
+- `replace` (deprecated): rewrites a whole module. Offered only while the whole-module overwrite is on (Preferences, Tools, write_module_source, or `EDT_MCP_WHOLE_MODULE_OVERWRITE=on`); off, it is not in the schema, still creates a missing or blank module like `create`, and is refused over code.
 - `append`: adds `source` to the end. The file must already exist.
 - `replaceMethod`: replaces the complete `methodName` definition. Its span includes the contiguous `//` documentation and `&...` annotations/directives immediately above the declaration. `source` must declare exactly one complete procedure/function with the same name AND the same kind; a rename is rejected, and so is turning a Function into a Procedure or back - callers of a Function consume its return value, and the block-balance check cannot see the difference.
 - `insertBefore`: inserts the one complete method in `source` before the anchor's documentation/annotations, never between an annotation and its declaration - a blank line between them does not detach the directive.
@@ -104,12 +110,20 @@ Both insert modes ensure exactly one blank line between the inserted method and 
 
 For all three method-targeted modes, `methodName` and `expectedHash` are REQUIRED. The anchor must resolve to exactly one declaration; duplicate declarations in preprocessor branches are rejected as ambiguous. For insert modes, the incoming method name must not already exist anywhere in the module, so repeating an insert is refused instead of creating a duplicate.
 
-The method parser recognizes `Procedure`/`Function` and `Процедура`/`Функция`, with matching `EndProcedure`/`EndFunction` and `КонецПроцедуры`/`КонецФункции` terminators. A terminator must end on a keyword boundary: identifiers such as `EndProcedureResult` and `КонецПроцедурыРезультат` do not close a method, and a terminator must own its line - `EndProcedure; ModuleValue = Call();` is module-level code after the method, not a method end. An unterminated method is reported incomplete rather than borrowing the next method terminator. Some shapes cannot be addressed by a whole-line scanner at all. The module is REFUSED, naming the line and what to change, rather than edited around the shape: a declaration split across lines, or holding only the keyword with its name on the next line; a parameter list that does not close before the method ends (one WRAPPED onto continuation lines is ordinary formatting and is addressed normally); a method named after a block keyword; a terminator sharing its line with other code; a declaration written after something else on its line; a pragma sharing the declaration line; and a pragma whose arguments do not close on its own line. A whole method written on ONE line (declaration and terminator together) is refused for the same reason. The shapes this cost was measured for do not occur in real configurations: zero next-line parentheses and zero one-line methods in 1C:ERP 2.5.16.41, and zero multi-line pragmas across its 22,786 modules.
+The method parser recognizes `Procedure`/`Function` and `Процедура`/`Функция`, with matching `EndProcedure`/`EndFunction` and `КонецПроцедуры`/`КонецФункции` terminators. A terminator must end on a keyword boundary: identifiers such as `EndProcedureResult` and `КонецПроцедурыРезультат` do not close a method, and a terminator must own its line - `EndProcedure; ModuleValue = Call();` is module-level code after the method, not a method end. An unterminated method is reported incomplete rather than borrowing the next method terminator. Some shapes cannot be addressed by a whole-line scanner at all. The module is REFUSED, naming the line and what to change, rather than edited around the shape: a declaration split across lines, or holding only the keyword with its name on the next line; a parameter list that does not close before the method ends (one WRAPPED onto continuation lines is ordinary formatting and is addressed normally); a method named after a block keyword; a terminator sharing its line with other code; a declaration written after something else on its line; a pragma sharing the declaration line; and a pragma whose arguments do not close on its own line. A whole method written on ONE line (declaration and terminator together) is refused for the same reason.
+
+## Block edits
+
+A text or line edit (`searchReplace`, `replaceLines`, `insertLines`, `deleteLines`) stays inside ONE method - with its documentation and annotations - or outside every method, and every method keeps its declaration and terminator where they were (a replaced terminator line stays the method's last line); otherwise it is refused, nothing written. Adding, removing or moving a method goes through `insertBefore`/`insertAfter`/`append`/`deleteMethods`, a whole method through `replaceMethod`. The rule uses the line scanner of the method modes over text whose string literals (multi-line `|` query texts included) and comments are masked, in both languages. In a module that scanner cannot judge (an unterminated method, a declaration it cannot address) the rule is skipped and the `warning` says why; with `skipSyntaxCheck=true` such a module can be repaired. `skipSyntaxCheck` never skips the rule itself.
+
+`edits` carries several block edits of one module in one call: `searchReplace`, the line modes, `replaceMethod`, `insertBefore`, `insertAfter`, `deleteMethods`, `append`. Every position and anchor refers to the module as read, pinned by one `expectedHash`; the server applies them in module order itself, so their order does not matter. Two edits of one line are refused naming both indexes; insertions at one point go in call order. All or nothing: a failing edit is refused as `edits[i] (mode): ...` and nothing is written. One syntax check, one write, one marker wait; the frontmatter `edits` lists per edit the lines it changed and where they landed. Top-level `mode`, `source`, `oldSource`, `methodName`, `methodNames`, the line numbers and `fromFqn` are refused beside it. One module per call.
+
+Routes for what used to be a rewrite: reorder methods - `deleteMethods` + `insertBefore`/`insertAfter` in one `edits`; the module header or module-level variables - `searchReplace` or the line modes outside methods; a `#Region`/`#EndRegion` around methods - two `insertLines`; an unparseable module - block edits with `skipSyntaxCheck=true`; empty a module - `deleteMethods` (all) + `deleteLines` (the module-level lines) in one `edits`, then `create`, or `deleteModule` for a blank object/manager module.
 
 ## Moving methods between modules
 
 A move takes two calls; the method text never passes through you.
-1. Copy into the target: `fqn` + `moduleType` = target, `fromFqn` + `fromModuleType` = source (same project, or the open project `fromProjectName`), `methodNames` = the methods, e.g. `{projectName:'ExtB', fqn:'Document.D', moduleType:'ManagerModule', fromProjectName:'ExtA', fromFqn:'Document.D', fromModuleType:'ManagerModule', methodNames:['Print']}`. The default mode is `append`; `insertBefore`/`insertAfter` take an anchor `methodName` and the target's `expectedHash`; `replace` only creates a module that does not exist yet. The methods arrive in request order, one blank line apart, line for line as in the source (in the target's line delimiter, never character-normalized). The response carries `copiedMethods`, `fromFqn`, `fromModuleType` (+ `fromProjectName` when given), `fromContentHash` (the source's token for the text copied), the target's `contentHash`, and the call that finishes the move.
+1. Copy into the target: `fqn` + `moduleType` = target, `fromFqn` + `fromModuleType` = source (same project, or the open project `fromProjectName`), `methodNames` = the methods, e.g. `{projectName:'ExtB', fqn:'Document.D', moduleType:'ManagerModule', fromProjectName:'ExtA', fromFqn:'Document.D', fromModuleType:'ManagerModule', methodNames:['Print']}`. The default mode is `append`; `insertBefore`/`insertAfter` take an anchor `methodName` and the target's `expectedHash`; `create` only writes a module that is missing or blank. The methods arrive in request order, one blank line apart, line for line as in the source (in the target's line delimiter, never character-normalized). The response carries `copiedMethods`, `fromFqn`, `fromModuleType` (+ `fromProjectName` when given), `fromContentHash` (the source's token for the text copied), the target's `contentHash`, and the call that finishes the move.
 2. Delete from the source: `projectName` = its project, `fqn` + `moduleType` = source, `mode=deleteMethods`, the same `methodNames`, `expectedHash=<fromContentHash>`. If the source changed after the copy, the deletion is refused, so it removes exactly what was copied. The response carries `deletedMethods` and a `warning` when a deleted method is still called in the source (a text check of unqualified `Name(` calls outside comments and strings).
 
 Both calls are all-or-nothing and refuse, before writing: a name not found, declared more than once (preprocessor branches) or without its terminator; a name given twice; `source` together with `fromFqn`; and, for a copy, the source module itself as the target, a name the target already declares (so a repeated copy is refused), a method inside or crossing an `#If` block (the copy would drop the condition) and a method with an interception annotation (`&Before`, `&After`, `&Around`, `&ChangeAndValidate`; it names a method of the extended module), except into the same module of another extension of the same configuration via `fromProjectName` - there a second interception of one base method that EDT reports as an error (the same kind twice, `&Around` with `&After`/`&Before`) is refused. Calls to the moved methods elsewhere are not rewritten: find them with `find_references`, qualify them (`NewModule.Method(`), then check `get_project_errors`.
@@ -117,10 +131,9 @@ Both calls are all-or-nothing and refuse, before writing: a name not found, decl
 ## Lost-update guards
 
 Concurrent edits between your read and write are caught by:
-- `expectedHash` (ANY mode; REQUIRED for method-targeted modes, deleteMethods and deleteModule): pass the opaque `contentHash` from your last `read_module_source` / `read_method_source` / `write_module_source`. If the module changed, the write is rejected. Cheapest (a fixed-size token, not the whole file). Omit it when creating a new module, because there is no existing content to match.
-- `expectedSource` (mode=replace): pass the exact content you last read. Mismatch is rejected.
-- `overwrite=true` (mode=replace): force the overwrite with no content check.
-A bare `replace` over an existing module with none of these is rejected and steers you toward expectedSource / overwrite / searchReplace. A matching `expectedHash` already satisfies the replace precondition. All comparisons are `\n`-normalized, so a CRLF/LF-only difference is not a spurious mismatch.
+- `expectedHash` (ANY mode; REQUIRED for edits, the line modes, method-targeted modes, deleteMethods and deleteModule): pass the opaque `contentHash` from your last `read_module_source` / `read_method_source` / `write_module_source`. If the module changed, the write is rejected. Cheapest (a fixed-size token, not the whole file). Omit it when creating a new module, because there is no existing content to match.
+- `expectedSource` / `overwrite=true` (deprecated `replace` only): the content you last read, or a forced overwrite. A bare `replace` over code with none of these, or `expectedHash`, is rejected.
+All comparisons are `\n`-normalized, so a CRLF/LF-only difference is not a spurious mismatch.
 
 Every successful write of module text answers `contentHash` in its frontmatter: the token of the text it just wrote, equal to what `read_module_source` reports for the module right after. Chain the next guarded edit on it (`expectedHash`) without reading the module again; it goes stale as soon as anything else changes the module. An error with `mutationCommitted:true` carries it too, since that text is written.
 
@@ -165,7 +178,7 @@ Annotation over the extending procedure, naming the BASE method in quotes:
 The keywords serialize in ENGLISH on disk (`&Before`/`&After`/`&Around`/`&ChangeAndValidate`); the Russian `&Перед`/`&После`/`&Вместо`/`&ИзменениеИКонтроль` are editor display aliases for the same annotations. Note: the METHOD "Вместо" annotation is `&Around` (a method wrapper), which is distinct from the form-EVENT "Instead" call type (`create_metadata` `callType=Instead`, serialized as the `Override` call type) - methods and events use different mechanisms.
 
 Preconditions for a clean `get_project_errors`:
-1. The host extension module must EXIST - adopt the base object/form into the extension first (`adopt_metadata_object`), or create the extension common module via `create_metadata`. `write_module_source` does not adopt the object; writing the module of an adopted object also records that module's state `Extended` when it is `None` (see Modules of adopted objects). `mode=replace` can create a missing file, `searchReplace`/`append` need it to exist.
+1. The host extension module must EXIST - adopt the base object/form into the extension first (`adopt_metadata_object`), or create the extension common module via `create_metadata`. `write_module_source` does not adopt the object; writing the module of an adopted object also records that module's state `Extended` when it is `None` (see Modules of adopted objects). `mode=create` can create a missing file, `searchReplace`/`append` need it to exist.
 2. The BASE method must exist in the parent configuration with a matching signature.
 3. Run `get_project_errors` after writing to confirm the extension method resolved.
 
@@ -200,10 +213,20 @@ Replace every whole-word occurrence of a name (comments and strings included):
   "expectedHash": "<contentHash from read_module_source>" }
 ```
 
-Form module:
+New form module:
 ```
 { "projectName": "MyProj", "fqn": "Document.MyDoc.Form.ItemForm",
-  "mode": "replace", "source": "...", "overwrite": true }
+  "mode": "create", "source": "..." }
+```
+
+Several edits of one module in one call (positions refer to the module as read):
+```
+{ "projectName": "MyProj", "fqn": "CommonModule.MyModule",
+  "expectedHash": "<contentHash from read_module_source>",
+  "edits": [
+    { "mode": "replaceLines", "startLine": 12, "endLine": 14, "source": "\tTotal = Sum(Rows);" },
+    { "mode": "insertLines", "afterLine": 2, "source": "Var Cache;" },
+    { "mode": "deleteMethods", "methodNames": ["Obsolete"] } ] }
 ```
 
 Extension method interception (append an annotated procedure to an adopted extension common module):
@@ -231,7 +254,7 @@ Insert a new method before an existing anchor:
 
 ## Gotchas
 
-- `searchReplace`/`append`/`replaceAll`, `deleteMethods` and all method-targeted modes need an EXISTING file; only `replace` creates one.
+- Every mode but `create` (and the deprecated `replace`) needs an EXISTING file.
 - To rename an identifier across several modules: find the modules with `search_in_code`, then one `replaceAll` per module; each answer names its count and lines.
 - New BSL files are written with a UTF-8 BOM; existing files keep their BOM state.
 - `source` is `\r\n`->`\n` normalized and a module with code always ends with a newline; a module left with no lines (every method deleted) is written empty.

@@ -161,7 +161,7 @@ def _seed(*steps):
 
 
 def _write_module(path, source, ctx):
-    return ("write_module_source", {**module_address(path), "mode": "replace", "source": source, "overwrite": True}, ctx)
+    return ("write_module_source", {**module_address(path), "mode": "create", "source": source}, ctx)
 
 
 def _registered(fqn):
@@ -434,7 +434,7 @@ def test_clone_preserves_named_forms_modules_templates_types_and_predefined():
                                "Catalog.Catalog.Command.CloneCommand", "CommandModule"))
     for module in modules:
         assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(module),
-                  "mode": "replace", "source": code, "overwrite": True}), "seed owned module")
+                  "mode": "create", "source": code}), "seed owned module")
     for name, kind, target in (("SelfRef", "CatalogRef", "Catalog"), ("ExternalRef", "CatalogRef", "E2ECloneExternal")):
         if target != "Catalog":
             assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Catalog." + target}), "seed external target")
@@ -604,11 +604,11 @@ def test_clone_source_module_drift_refuses_before_copy():
     path = module_file("Catalogs/Catalog/ObjectModule.bsl", "Catalog.Catalog", "ObjectModule")
     source = "Procedure Probe() Export\nEndProcedure\n"
     assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
-              "mode": "replace", "source": source, "overwrite": True}), "seed source module")
+              "mode": "create", "source": source}), "seed source module")
     wait_for_project_ready()
     preview = _preview(fqn="Catalog.Catalog", newName="E2EFileDriftClone")
     assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(path),
-              "mode": "replace", "source": source + "// source changed\n", "overwrite": True}), "change source bytes")
+              "mode": "append", "source": "// source changed\n"}), "change source bytes")
     before = tree_snapshot()
     message = assert_error(_clone(fqn="Catalog.Catalog", newName="E2EFileDriftClone", confirm=True,
                                  expectedHash=preview["contentHash"]), "stale source resource")

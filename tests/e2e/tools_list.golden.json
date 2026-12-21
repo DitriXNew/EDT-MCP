@@ -8526,17 +8526,83 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Create or edit BSL source, or remove a blank object/manager module. Returns the module's EDT markers and newMarkers. Look for an existing method first: semantic_search when its index is ready, else search_in_code. Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('write_module_source').",
+    "description": "Create or edit BSL source, or remove a blank object/manager module. Edit in blocks, not the whole module: searchReplace, line or method modes, several in one call with edits; create writes only a missing or blank module. Returns the module's EDT markers and newMarkers. Look for an existing method first: semantic_search when its index is ready, else search_in_code. Returns a jobId when not finished within waitSeconds; poll get_job_status, do not repeat the call. Parameters and examples: get_tool_guide('write_module_source').",
     "inputSchema": {
       "properties": {
+        "afterLine": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
         "awaitMarkers": {
           "type": "boolean"
         },
-        "expectedHash": {
-          "description": "Lost-update guard: the hash from the read that produced your edit; a module changed since is refused. Required for replaceMethod, insertBefore, insertAfter, deleteMethods, deleteModule.",
-          "type": "string"
+        "edits": {
+          "description": "Several block edits of this module in one call, 1..50: each {mode, ...its own arguments}; every position refers to the module as read, all or nothing, with expectedHash. Without a top-level mode or edit arguments.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "afterLine": {
+                "maximum": 2147483647,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "endLine": {
+                "maximum": 2147483647,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "methodName": {
+                "type": "string"
+              },
+              "methodNames": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "mode": {
+                "enum": [
+                  "searchReplace",
+                  "replaceLines",
+                  "insertLines",
+                  "deleteLines",
+                  "replaceMethod",
+                  "insertBefore",
+                  "insertAfter",
+                  "deleteMethods",
+                  "append"
+                ],
+                "type": "string"
+              },
+              "oldSource": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "startLine": {
+                "maximum": 2147483647,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "type": "object"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array"
         },
-        "expectedSource": {
+        "endLine": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "expectedHash": {
+          "description": "Lost-update guard: the hash from the read that produced your edit; a module changed since is refused. Required for edits, the line modes, replaceMethod, insertBefore, insertAfter, deleteMethods, deleteModule.",
           "type": "string"
         },
         "fqn": {
@@ -8559,22 +8625,25 @@
           "type": "string"
         },
         "methodNames": {
-          "description": "Methods to copy (with fromFqn: modes append (default), insertBefore, insertAfter, replace of a new module) or delete (mode=deleteMethods), up to 100.",
+          "description": "Methods to copy (with fromFqn: modes append (default), insertBefore, insertAfter, create of a missing or blank module) or delete (mode=deleteMethods), up to 100.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "mode": {
-          "description": "Write mode (default searchReplace).",
+          "description": "Write mode (default searchReplace). replaceLines/deleteLines take startLine..endLine, insertLines takes afterLine (0 = top): 1-based lines of the module as read. A text or line edit stays inside one method or outside all; add, remove or replace whole methods with the method modes. create writes a missing or blank module.",
           "enum": [
             "searchReplace",
-            "replace",
-            "append",
+            "replaceLines",
+            "insertLines",
+            "deleteLines",
             "replaceMethod",
             "insertBefore",
             "insertAfter",
             "deleteMethods",
+            "append",
+            "create",
             "replaceAll",
             "deleteModule"
           ],
@@ -8588,11 +8657,8 @@
           "type": "boolean"
         },
         "oldSource": {
-          "description": "Fragment to find and replace; required for searchReplace (must match exactly once) and replaceAll (every whole-word occurrence).",
+          "description": "Fragment to find and replace; required for searchReplace (must match exactly once, at most 500 characters: change a larger block with replaceLines) and replaceAll (every whole-word occurrence).",
           "type": "string"
-        },
-        "overwrite": {
-          "type": "boolean"
         },
         "projectName": {
           "type": "string"
@@ -8611,6 +8677,11 @@
         },
         "source": {
           "type": "string"
+        },
+        "startLine": {
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
         },
         "syntaxErrors": {
           "enum": [

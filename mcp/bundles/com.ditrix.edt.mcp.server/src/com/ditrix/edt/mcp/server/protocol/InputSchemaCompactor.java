@@ -219,8 +219,10 @@ public final class InputSchemaCompactor
         // mandatory for the same modes instead of merely being an optional any-mode guard.
         // methodNames (#978): source is not 'required' any more, and only it says what replaces it, which modes a
         // copy (fromFqn) runs in, and that deleteMethods takes the names too.
+        // mode carries the line modes' arguments and the method-boundary rule, oldSource its cap, edits that every
+        // position refers to the module as read (#1430).
         keep.put("write_module_source", asSet(EXPECTED_HASH, "mode", "oldSource", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "methodName", "methodNames")); //$NON-NLS-1$ //$NON-NLS-2$
+            "methodName", "methodNames", "edits")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // The enum cannot express either fact: md is the default, and xml is legal only for
         // action=get + type=schema + a bare root. Without this one clause a schema-valid
         // format=xml call can select a fragment, dynamic-list type, or mutation and be refused.

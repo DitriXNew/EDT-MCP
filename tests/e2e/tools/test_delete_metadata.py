@@ -1595,12 +1595,12 @@ def test_a_bsl_caller_is_previewed_blocks_the_delete_and_is_left_dangling_by_for
     for name in (callee, user):
         assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + name}),
                   "create CommonModule." + name)
-    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(callee_path), "mode": "replace",
+    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(callee_path), "mode": "create",
                                            "source": "Procedure Ping() Export\nEndProcedure\n\n"
                                                      "Procedure Again() Export\n\t" + callee + ".Ping();\n"
                                                      "EndProcedure\n"}),
               "write the callee, which also calls itself")
-    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(caller), "mode": "replace",
+    assert_ok(call("write_module_source", {"projectName": PROJECT, **module_address(caller), "mode": "create",
                                            "source": "Procedure Use() Export\n\t" + callee + ".Ping();\n"
                                                      "EndProcedure\n"}),
               "write the caller")

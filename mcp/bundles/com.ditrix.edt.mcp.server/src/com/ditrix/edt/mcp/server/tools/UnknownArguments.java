@@ -46,8 +46,13 @@ public final class UnknownArguments
     /** Keys the protocol or a client may add to any call. */
     static final Set<String> RESERVED = Set.of("_meta"); //$NON-NLS-1$
 
-    /** {@code tool.parameter}s a tool reads only to refuse with its own advice; the parity test names the same. */
-    static final Set<String> RETIRED = Set.of("modify_metadata.template"); //$NON-NLS-1$
+    /**
+     * {@code tool.parameter}s a tool reads only to refuse with its own advice, or that a setting withdraws from the
+     * schema while the tool still answers them (#1430: the whole-module overwrite's guards); the parity test names
+     * the same.
+     */
+    static final Set<String> RETIRED = Set.of("modify_metadata.template", //$NON-NLS-1$
+        "write_module_source.overwrite", "write_module_source.expectedSource"); //$NON-NLS-1$ //$NON-NLS-2$
 
     /** JSON member of an answer that lists the ignored keys. */
     public static final String MEMBER = "ignoredArguments"; //$NON-NLS-1$

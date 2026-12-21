@@ -249,11 +249,10 @@ def seed_and_read_modules(invoke, project):
         _ok(invoke, "create_metadata", {"projectName": p, "fqn": token + "." + name})
         module = "CommonModules/" + name + "/Module.bsl"
         file = project / "src" / module
-        previous = file.read_text(encoding="utf-8-sig") if file.exists() else ""
         source = ("Procedure Send(Data) Export\nEndProcedure\n\nProcedure Build() Export\n"
                   "    Data = New Structure;\n    Data.Insert(\"ProofKey\", 1);\n    " + name + ".Send(Data);\nEndProcedure\n")
         _ok(invoke, "write_module_source", {"projectName": p, "fqn": token + "." + name,
-            "source": source, "mode": "replace", "expectedSource": previous, "overwrite": True})
+            "source": source, "mode": "create"})
         assert "ProofKey" in file.read_text(encoding="utf-8")
         for tool, args, expected in (
             ("read_method_source", {"fqn": token + "." + name, "methodName": "Build"}, "ProofKey"),

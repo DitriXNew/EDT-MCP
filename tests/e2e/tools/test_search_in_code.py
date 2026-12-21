@@ -812,7 +812,7 @@ def test_a_client_cancellation_during_the_inline_wait_cancels_the_search_job():
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + module}),
               "create the module the slow regex scans")
     assert_ok(call("write_module_source", {"projectName": PROJECT, "fqn": "CommonModule." + module, "moduleType": "Module",
-                                           "mode": "replace", "source": "// " + "a" * 28 + "\nProcedure P() Export\nEndProcedure\n"}),
+                                           "mode": "create", "source": "// " + "a" * 28 + "\nProcedure P() Export\nEndProcedure\n"}),
               "write the line the regex backtracks on until its 5 s budget")
     wait_for_project_ready()
     assert not _running_search_jobs(), "the test needs no other search job running"

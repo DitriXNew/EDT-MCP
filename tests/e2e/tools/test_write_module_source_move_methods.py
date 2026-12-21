@@ -58,9 +58,9 @@ def test_move_copies_into_a_new_module_and_deletes_with_the_source_token():
     wait_for_project_ready()
     calc_before = read_disk("src/" + CALC)
     calc_hash = _read_hash(CALC, "read the source")
-    # A common module created by create_metadata may or may not have its Module.bsl yet: replace creates it,
+    # A common module created by create_metadata may or may not have its Module.bsl yet: create writes it,
     # append adds to an existing one - the copy supports both.
-    mode = "append" if os.path.exists(os.path.join(PROJECT_DIR, "src", *target.split("/"))) else "replace"
+    mode = "append" if os.path.exists(os.path.join(PROJECT_DIR, "src", *target.split("/"))) else "create"
     copied = call("write_module_source", {
         "projectName": PROJECT, **module_address(target), "mode": mode,
         **module_address(CALC, copy_source=True), "methodNames": ["Add"],
@@ -139,7 +139,7 @@ def test_a_copy_with_a_missing_name_writes_nothing():
 def test_a_method_inside_an_if_block_is_not_copied():
     seed = "Procedure Outside() Export\nEndProcedure\n\n#If Server Then\nProcedure E2E978Inside() Export\nEndProcedure\n#EndIf\n"
     assert_ok(call("write_module_source", {
-        "projectName": PROJECT, **module_address(OK), "mode": "replace", "overwrite": True, "source": seed,
+        "projectName": PROJECT, **module_address(OK), "mode": "create", "source": seed,
     }), "seed a module with a method inside #If")
     before = tree_snapshot()
     r = call("write_module_source", {
@@ -171,7 +171,7 @@ def test_the_deletion_is_refused_once_the_source_changed_after_the_copy():
 @e2e_test(tool="write_module_source", kind="write-metadata")
 def test_deleting_every_method_leaves_an_empty_module():
     seeded = call("write_module_source", {
-        "projectName": PROJECT, **module_address(OK), "mode": "replace", "overwrite": True,
+        "projectName": PROJECT, **module_address(OK), "mode": "create",
         "source": "Procedure E2E978Only() Export\nEndProcedure\n",
     })
     token = _field(seeded, "contentHash", "seed one method")

@@ -78,8 +78,14 @@ Some tools have configurable default values for parameters like result limits. T
 | `search_in_code` | `contextLines` | 2 | 0–5 |
 | `read_module_source` | `maxLines` (preferences only) | 500 | 100–50000 |
 | `terminate_launch` | `timeout` (seconds) | 10 | 1–120 |
+| `write_module_source` | Whole-module overwrite (deprecated, preferences only) | off | off, on |
 
 Configure these in the Tools tab by selecting a tool that has configurable parameters — the parameter editors appear in the details panel below the tool tree.
+
+`write_module_source` edits an existing module in blocks. Its deprecated whole-module overwrite
+(`mode=replace` over code, with `overwrite` and `expectedSource`) is off by default; turning it on
+also puts them back into the tool's schema. The environment variable
+`EDT_MCP_WHOLE_MODULE_OVERWRITE=on|off` on the EDT process wins over the preference.
 
 ## Progressive Tool Disclosure (dynamic toolsets)
 

@@ -167,16 +167,26 @@ public class WriteModuleSourceDuplicateMethodsTest
         + "Процедура Другая()\n\tЗначение = 1;\nКонецПроцедуры\n"; //$NON-NLS-1$
 
     /**
-     * The reported case: searchReplace inserts a second function of an existing name (another case of it, Russian
-     * keywords). The block-balance check passes; the write is refused, nothing written, naming the name, both
-     * lines and the fix.
+     * The reported case: a second function of an existing name (another case of it, Russian keywords). A
+     * searchReplace may not add a method at all since #1430; insertAfter refuses the taken name, and append gets the
+     * duplicate check naming the name, both lines and the fix. Nothing is written.
      */
     @Test
-    public void searchReplaceThatAddsASecondFunctionOfOneNameIsRefused() throws Exception
+    public void aSecondFunctionOfOneNameIsRefused() throws Exception
     {
         IFile module = tree.module("src/" + MODULE, BASE); //$NON-NLS-1$
-        String error = refused(write(Map.of("oldSource", "\tЗначение = 1;\nКонецПроцедуры\n", //$NON-NLS-1$ //$NON-NLS-2$
-            "source", "\tЗначение = 1;\nКонецПроцедуры\n\nфункция выборкаданных(Параметр)\n\tВозврат 2;\nКонецФункции\n"))); //$NON-NLS-1$ //$NON-NLS-2$
+        String added = "функция выборкаданных(Параметр)\n\tВозврат 2;\nКонецФункции\n"; //$NON-NLS-1$
+        String boundary = refused(write(Map.of("oldSource", "\tЗначение = 1;\nКонецПроцедуры\n", //$NON-NLS-1$ //$NON-NLS-2$
+            "source", "\tЗначение = 1;\nКонецПроцедуры\n\n" + added))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(boundary, boundary.contains("adds Function выборкаданных); 'ВыборкаДанных' is already declared at " //$NON-NLS-1$
+            + "line 1 of the module as read, so change it with replaceMethod instead. Nothing was written.")); //$NON-NLS-1$
+        assertEquals(BASE, tree.text(module));
+        String insert = refused(write(Map.of("mode", "insertAfter", "methodName", "Другая", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "expectedHash", readHash(), "source", added))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(insert, insert.contains("cannot insert method 'выборкаданных': a declaration with that name " //$NON-NLS-1$
+            + "already exists in the module.")); //$NON-NLS-1$
+        assertEquals(BASE, tree.text(module));
+        String error = refused(write(Map.of("mode", "append", "source", "\n" + added))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(error, error.startsWith("BSL duplicate method check failed. Write blocked: ")); //$NON-NLS-1$
         assertTrue(error, error.contains("'ВыборкаДанных' is declared 2 times (lines 1, 9 of the resulting text; " //$NON-NLS-1$
             + "the current module declares it at line 1).")); //$NON-NLS-1$
@@ -199,8 +209,9 @@ public class WriteModuleSourceDuplicateMethodsTest
     public void replaceOfAnExistingModuleWithADuplicateIsRefused() throws Exception
     {
         IFile module = tree.module("src/" + MODULE, BASE); //$NON-NLS-1$
+        // The deprecated whole-module overwrite, turned on.
         String error = refused(write(Map.of("mode", "replace", "overwrite", "true", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "source", "Procedure A()\nEndProcedure\n\nProcedure A()\nEndProcedure\n"))); //$NON-NLS-1$ //$NON-NLS-2$
+            "source", "Procedure A()\nEndProcedure\n\nProcedure A()\nEndProcedure\n"), true)); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(error, error.contains("'A' is declared 2 times (lines 1, 4 of the resulting text).")); //$NON-NLS-1$
         assertEquals(BASE, tree.text(module));
     }
@@ -283,17 +294,17 @@ public class WriteModuleSourceDuplicateMethodsTest
 
     /**
      * A function of the same name saved by another writer after the first read and before the locked write: the
-     * searchReplace plan is computed again from the text under the rule, so the duplicate it would now create is
-     * refused and the other writer's text survives - not overwritten with the stale plan.
+     * append plan is computed again from the text under the rule, so the duplicate it would now create is refused
+     * and the other writer's text survives - not overwritten with the stale plan.
      */
     @Test
-    public void searchReplaceIsJudgedAgainstTheTextSavedBeforeTheLockedWrite() throws Exception
+    public void aWriteIsJudgedAgainstTheTextSavedBeforeTheLockedWrite() throws Exception
     {
         IFile module = tree.module("src/" + MODULE, BASE); //$NON-NLS-1$
         String theirs = BASE + "\nФункция Новая()\nКонецФункции\n"; //$NON-NLS-1$
         beforeLockedWrite = () -> tree.contents.get(module).set(theirs.getBytes(StandardCharsets.UTF_8));
-        String error = refused(write(Map.of("oldSource", "\tЗначение = 1;\nКонецПроцедуры\n", //$NON-NLS-1$ //$NON-NLS-2$
-            "source", "\tЗначение = 1;\nКонецПроцедуры\n\nФункция Новая()\nКонецФункции\n"))); //$NON-NLS-1$ //$NON-NLS-2$
+        String error = refused(write(Map.of("mode", "append", //$NON-NLS-1$ //$NON-NLS-2$
+            "source", "\nФункция Новая()\nКонецФункции\n"))); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(error, error.contains("'Новая' is declared 2 times")); //$NON-NLS-1$
         assertEquals(theirs, tree.text(module));
     }
@@ -321,10 +332,15 @@ public class WriteModuleSourceDuplicateMethodsTest
 
     private String write(Map<String, String> extra)
     {
+        return write(extra, false);
+    }
+
+    private String write(Map<String, String> extra, boolean wholeModuleOverwrite)
+    {
         Map<String, String> params = new HashMap<>(extra);
         params.put("projectName", PROJECT); //$NON-NLS-1$
         params.putIfAbsent("fqn", OWNER); //$NON-NLS-1$
-        return new WriteModuleSourceTool().execute(params);
+        return new WriteModuleSourceTool(wholeModuleOverwrite).execute(params);
     }
 
     private String readHash()
@@ -419,6 +435,7 @@ public class WriteModuleSourceDuplicateMethodsTest
             when(file.getProjectRelativePath()).thenReturn(relative);
             when(file.getParent()).thenAnswer(call -> folders.get(relative.removeLastSegments(1).toString()));
             when(file.exists()).thenAnswer(call -> bytes.get() != null);
+            when(file.isSynchronized(org.mockito.ArgumentMatchers.anyInt())).thenReturn(true);
             when(file.getContents()).thenAnswer(call -> new ByteArrayInputStream(bytes.get()));
             doAnswer(call -> {
                 bytes.set(((InputStream) call.getArgument(0)).readAllBytes());

@@ -1115,7 +1115,7 @@ def test_create_http_route_in_two_calls_with_its_properties():
     # and 'handler', by modify_metadata's rules; a refused value creates nothing.
     w = call("write_module_source", {
         "projectName": PROJECT, "fqn": "HTTPService.ProbeService",
-        "mode": "replace", "overwrite": True,
+        "mode": "create",
         "source": "Function ItemsPost(Request)\n\tReturn New HTTPServiceResponse(200);\nEndFunction\n",
     })
     assert_ok(w, "write the service module with the handler function first")
@@ -2797,7 +2797,7 @@ def _write_item_form_module():
               "did not remove a module an earlier test wrote")
     w = call("write_module_source", {
         "projectName": PROJECT, **module_address(_ITEM_FORM_MODULE_SRC_REL),
-        "mode": "replace", "overwrite": True, "source": _ITEM_FORM_MODULE_SOURCE,
+        "mode": "create", "source": _ITEM_FORM_MODULE_SOURCE,
     })
     assert_ok(w, "write ItemForm's module with a procedure and a function")
     poll_disk_contains(_ITEM_FORM_MODULE, "FnAct", timeout=30,
@@ -3176,7 +3176,7 @@ def test_create_common_module_server_call_preset_sets_flags():
     module = module_file("CommonModules/%s/Module.bsl" % name, "CommonModule." + name, "Module")
     assert_contains(r.structured.get("message") or "",
                     "Its module has no source file yet: create it with write_module_source fqn=CommonModule.%s "
-                    "mode=replace" % name,
+                    "mode=create" % name,
                     "the create must say how the new module gets its source")
     unread = call("read_module_source", {"projectName": PROJECT, **module_address(module)})
     assert_contains(assert_error(unread, "the new common module has no source yet"),

@@ -294,6 +294,18 @@ public class WriteModuleSourceMoveMethodsTest
         assertTrue(tree.text(target), tree.text(target).contains("\"a–b c\"")); //$NON-NLS-1$
     }
 
+    /** A method written on one line cannot be copied: the source refuses it, so the target stays readable. */
+    @Test
+    public void aCopyOfAMethodWrittenOnOneLineIsRefused() throws Exception
+    {
+        tree.module(SOURCE_FILE, "Procedure P() EndProcedure\n"); //$NON-NLS-1$
+        String before = "Procedure Existing()\nEndProcedure\n"; //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, before);
+        String error = refused(write(TARGET, Map.of("fromFqn", SOURCE, "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertTrue(error, error.contains("keep the terminator on a line of its own")); //$NON-NLS-1$
+        assertEquals(before, tree.text(target));
+    }
+
     /** replace creates a module that does not exist yet from the copied methods alone, in request order. */
     @Test
     public void aCopyWithReplaceCreatesANewModule() throws Exception
@@ -320,6 +332,24 @@ public class WriteModuleSourceMoveMethodsTest
             "fromFqn", SOURCE, "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(error, error.contains("'" + TARGET + " Module' already exists")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("Procedure Existing()\nEndProcedure\n", tree.text(target)); //$NON-NLS-1$
+    }
+
+    /** A blank target that got code before the locked write is not overwritten by a create/replace copy. */
+    @Test
+    public void aCopyIntoATargetThatGotCodeBeforeItsLockedWriteIsRefused() throws Exception
+    {
+        tree.module(SOURCE_FILE, "Procedure P()\nEndProcedure\n"); //$NON-NLS-1$
+        String theirs = "Procedure Theirs()\nEndProcedure\n"; //$NON-NLS-1$
+        IFile target = tree.module(TARGET_FILE, ""); //$NON-NLS-1$
+        for (String mode : List.of("create", "replace")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            tree.contents.get(target).set(new byte[0]);
+            beforeLockedWrite = () -> tree.contents.get(target).set(theirs.getBytes(StandardCharsets.UTF_8));
+            String error = refused(write(TARGET, Map.of("mode", mode, "fromFqn", SOURCE, //$NON-NLS-1$ //$NON-NLS-2$
+                "methodNames", "[\"P\"]"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(error, error.contains("'" + TARGET + " Module' already exists")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(theirs, tree.text(target));
+        }
     }
 
     /** insertAfter takes the target's anchor and its expectedHash, like any method-targeted insert. */
@@ -869,6 +899,7 @@ public class WriteModuleSourceMoveMethodsTest
             when(file.getProjectRelativePath()).thenReturn(relative);
             when(file.getParent()).thenAnswer(call -> folders.get(relative.removeLastSegments(1).toString()));
             when(file.exists()).thenAnswer(call -> bytes.get() != null);
+            when(file.isSynchronized(org.mockito.ArgumentMatchers.anyInt())).thenReturn(true);
             when(file.getContents()).thenAnswer(call -> new ByteArrayInputStream(bytes.get()));
             doAnswer(call -> {
                 bytes.set(((InputStream) call.getArgument(0)).readAllBytes());

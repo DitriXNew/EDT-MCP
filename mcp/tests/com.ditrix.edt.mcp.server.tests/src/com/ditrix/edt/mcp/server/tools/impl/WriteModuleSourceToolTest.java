@@ -114,7 +114,8 @@ public class WriteModuleSourceToolTest
             WriteModuleSourceTool.NAME, JsonParser.parseString(new WriteModuleSourceTool().getInputSchema()))
             .getAsJsonObject().getAsJsonObject("properties"); //$NON-NLS-1$
         assertEquals("Lost-update guard: the hash from the read that produced your edit; a module changed since is " //$NON-NLS-1$
-            + "refused. Required for replaceMethod, insertBefore, insertAfter, deleteMethods, deleteModule.", //$NON-NLS-1$
+            + "refused. Required for edits, the line modes, replaceMethod, insertBefore, insertAfter, deleteMethods, " //$NON-NLS-1$
+            + "deleteModule.", //$NON-NLS-1$
             properties.getAsJsonObject("expectedHash").get("description").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         for (String mode : new String[] {"replaceMethod", "insertBefore", "insertAfter", "deleteMethods", "deleteModule"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         {
@@ -220,9 +221,17 @@ public class WriteModuleSourceToolTest
         assertNotNull(schema);
         for (String name : new String[] { "projectName", "fqn", "moduleType", "fromFqn", "fromModuleType", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             "fromProjectName", "methodNames", "source", "oldSource", "mode", "methodName", "skipSyntaxCheck", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
-            "expectedSource", "overwrite", "expectedHash", "replaceMethod", "insertBefore", "insertAfter" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            "expectedHash", "replaceMethod", "insertBefore", "insertAfter", "create", "replaceLines", "insertLines", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
+            "deleteLines", "startLine", "endLine", "afterLine", "edits" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         {
             assertTrue(name, schema.contains('"' + name + '"'));
+        }
+        // #1430: the deprecated whole-module overwrite and its guards are offered only while it is turned on.
+        for (String deprecated : new String[] { "expectedSource", "overwrite", "\"replace\"" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            String quoted = deprecated.startsWith("\"") ? deprecated : '"' + deprecated + '"'; //$NON-NLS-1$
+            assertFalse(quoted, schema.contains(quoted));
+            assertTrue(quoted, new WriteModuleSourceTool(true).getInputSchema().contains(quoted));
         }
         // The module is addressed by fqn + moduleType only: no path, no objectName.
         for (String retired : new String[] { "modulePath", "objectName", "formName", "commandName", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
@@ -390,7 +399,8 @@ public class WriteModuleSourceToolTest
     public void testExecuteOldLineModes()
     {
         WriteModuleSourceTool tool = new WriteModuleSourceTool();
-        String[] removedModes = { "replaceLines" }; //$NON-NLS-1$
+        // replaceLines is a line mode again since #1430; the line-number modes before it stay unknown.
+        String[] removedModes = { "replaceLine", "insertLine", "deleteLine" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         for (String mode : removedModes)
         {

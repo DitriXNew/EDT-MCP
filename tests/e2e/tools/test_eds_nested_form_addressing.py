@@ -33,6 +33,7 @@ from harness import (
     poll_disk_lacks,
     poll_disk_path_gone,
     read_disk,
+    rewrite_module,
     tree_snapshot,
     wait_for_project_ready,
 )
@@ -271,7 +272,7 @@ def test_eds_nested_form_handler_writes_module():
         poll_disk_contains_all("%s/Forms/%s/Form.form" % (form_dir, name), ["E2EOnOpen"],
                                ctx="the handler binding is in Form.form")
         module = "%s/Forms/%s/Module.bsl" % (form_dir, name)
-        w = call("write_module_source", {"projectName": PROJECT, "fqn": form, "mode": "replace",
+        w = call("write_module_source", {"projectName": PROJECT, "fqn": form, "mode": "create",
                                          "source": "&AtClient\nProcedure E2EOnOpen(Cancel)\nEndProcedure\n",
                                          "awaitMarkers": False, "rejectOnNewMarkers": "none"})
         assert_ok(w, "write the handler procedure into the form module of " + owner)
@@ -296,7 +297,7 @@ def test_eds_nested_form_module_write():
         module = "%s/Forms/%s/Module.bsl" % (form_dir, name)
         source = "Procedure E2EWrite_%s()\nEndProcedure\n" % name
         r = call("write_module_source", {"projectName": PROJECT, "fqn": form,
-                                         "mode": "replace", "source": source,
+                                         "mode": "create", "source": source,
                                          "awaitMarkers": False, "rejectOnNewMarkers": "none"})
         assert_ok(r, "write the form module by the form's fqn " + form)
         assert_contains(r.text, "fqn: " + form + "\nmoduleType: Module\n", "the answer names the form module")
@@ -304,11 +305,9 @@ def test_eds_nested_form_module_write():
         poll_disk_contains_all(module, ["E2EWrite_" + name], ctx="the module is written at " + module)
         # the same module with the kind named, as a Russian token
         source2 = "Procedure E2EPath_%s()\nEndProcedure\n" % name
-        # The module exists now, so a full replace follows the lost-update protocol: expectedSource is
-        # the content last written.
-        r = call("write_module_source", {"projectName": PROJECT, "fqn": form, "moduleType": "\u041c\u043e\u0434\u0443\u043b\u044c",
-                                         "mode": "replace", "source": source2, "expectedSource": source,
-                                         "awaitMarkers": False, "rejectOnNewMarkers": "none"})
+        # The module holds code now, so it is emptied through the block route and written again.
+        r = rewrite_module({"fqn": form, "moduleType": "\u041c\u043e\u0434\u0443\u043b\u044c"}, source2,
+                           awaitMarkers=False, rejectOnNewMarkers="none")
         assert_ok(r, "write the form module with moduleType Модуль")
         poll_disk_contains_all(module, ["E2EPath_" + name], ctx="the second write reached the same file")
 
@@ -381,9 +380,9 @@ def test_eds_nested_form_refusals_leave_tree_unchanged():
         ("delete_metadata", {"fqn": TABLE + ".Form.Nope", "confirm": True}, ["Nope"]),
         ("create_metadata", {"fqn": TF + ".Fielld.X"}, ["Fielld"]),
         ("write_module_source", {"fqn": TABLE + ".Form.Nope",
-                                 "mode": "replace", "source": "Procedure P()\nEndProcedure\n"}, ["Nope"]),
+                                 "mode": "create", "source": "Procedure P()\nEndProcedure\n"}, ["Nope"]),
         ("write_module_source", {"fqn": TABLE, "moduleType": "CommandModule",
-                                 "mode": "replace", "source": "Procedure P()\nEndProcedure\n"},
+                                 "mode": "create", "source": "Procedure P()\nEndProcedure\n"},
          ["CommandModule"]),
     )
     for tool, args, names in cases:

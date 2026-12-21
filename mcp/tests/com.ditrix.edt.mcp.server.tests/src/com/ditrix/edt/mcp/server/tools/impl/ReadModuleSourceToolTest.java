@@ -536,7 +536,7 @@ public class ReadModuleSourceToolTest
             fixture.config.getCommonModules().add(fresh);
             String result = fixture.call(new ReadModuleSourceTool(), Map.of("fqn", "CommonModule.Fresh")); //$NON-NLS-1$ //$NON-NLS-2$
             assertTrue(result, result.contains("Module 'CommonModule.Fresh Module' has no source file yet")); //$NON-NLS-1$
-            assertTrue(result, result.contains("write_module_source mode=replace")); //$NON-NLS-1$
+            assertTrue(result, result.contains("write_module_source mode=create")); //$NON-NLS-1$
         }
     }
 

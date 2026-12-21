@@ -27,9 +27,9 @@ code.
 2. Validate a changed 1C query with `validate_query` before writing when
    applicable.
 3. Consult `get_tool_guide` for the current write contract, then apply the
-   smallest guarded `write_module_source` edit. Mode `replace` overwrites the
-   whole module; use it only for an intentional full-module replacement, not a
-   method-sized edit.
+   smallest guarded `write_module_source` block edit: `searchReplace`, a line
+   mode or a method mode, several at once in `edits`. Whole-module overwrite is
+   off by default; `create` writes only a missing or blank module.
 4. Re-read the method, revalidate any final query, and run targeted
    `revalidate_objects` plus `get_project_errors` after every code write.
 5. Inspect the minimal repository diff and add only the focused test or runtime
