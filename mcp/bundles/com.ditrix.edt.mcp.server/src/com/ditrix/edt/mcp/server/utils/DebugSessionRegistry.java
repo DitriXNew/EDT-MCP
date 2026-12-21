@@ -627,13 +627,24 @@ public final class DebugSessionRegistry // NOSONAR intentional singleton (Eclips
                 {
                     continue;
                 }
-                for (IDebugTarget target : launch.getDebugTargets())
+                IDebugTarget target = firstLiveTarget(launch);
+                if (target != null)
                 {
-                    if (target != null && !target.isTerminated())
-                    {
-                        return target;
-                    }
+                    return target;
                 }
+            }
+        }
+        return null;
+    }
+
+    /** The launch's first debug target that is not terminated, or {@code null}. */
+    private static IDebugTarget firstLiveTarget(ILaunch launch)
+    {
+        for (IDebugTarget target : launch.getDebugTargets())
+        {
+            if (target != null && !target.isTerminated())
+            {
+                return target;
             }
         }
         return null;

@@ -123,6 +123,13 @@ public final class DebugPause
         }
         // I2: the wait after the request is clamped to the live phase remainder, measured after the request itself.
         long deadline = System.currentTimeMillis() + ToolWaitBudget.innerWaitMs(timeoutMs);
+        return awaitSuspension(target, applicationId, registry, deadline, pollIntervalMs);
+    }
+
+    /** Polls until a thread of {@code target} is suspended, the target ends or {@code deadline} passes. */
+    private static Outcome awaitSuspension(IDebugTarget target, String applicationId, DebugSessionRegistry registry,
+        long deadline, long pollIntervalMs) throws InterruptedException
+    {
         while (true)
         {
             DebugSessionRegistry.SuspendSnapshot observed = currentSuspension(target, applicationId, registry);

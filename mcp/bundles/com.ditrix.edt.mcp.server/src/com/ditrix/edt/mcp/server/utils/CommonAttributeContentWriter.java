@@ -211,43 +211,8 @@ public final class CommonAttributeContentWriter
                     return readPlan;
                 });
 
-            return BmTransactions.write(services.model, "ModifyCommonAttributeContent", (tx, pm) -> //$NON-NLS-1$
-            {
-                CommonAttribute inTx = (CommonAttribute)tx.getObjectById(attributeBmId);
-                if (inTx == null)
-                {
-                    throw new ContentWriteException(ToolResult.error("The common attribute could not " //$NON-NLS-1$
-                        + "be resolved inside the transaction.").toJson());
-                }
-
-                // Resolve every task input first. The target may have changed since the read-plan
-                // boundary, so make the owner-class decision again from its in-transaction value at
-                // the last safe point before any content row is mutated. A failure therefore rolls
-                // back an untouched list, and removals remain available to clean up now-illegal rows.
-                List<ResolvedEntry> resolvedPlan = resolveOwnersInTx(tx, plan);
-                CommonAttributeDataSeparation liveDataSeparation = inTx.getDataSeparation();
-                for (ResolvedEntry resolved : resolvedPlan)
-                {
-                    String validationError = ownerClassValidationError(resolved.planned.remove,
-                        resolved.planned.fqn, resolved.owner.eClass(), liveDataSeparation);
-                    if (validationError != null)
-                    {
-                        throw new ContentWriteException(ToolResult.error(validationError).toJson());
-                    }
-                }
-
-                int added = 0;
-                int updated = 0;
-                int removed = 0;
-                for (ResolvedEntry resolved : resolvedPlan)
-                {
-                    int[] delta = applyResolvedEntry(inTx, resolved, services);
-                    added += delta[0];
-                    updated += delta[1];
-                    removed += delta[2];
-                }
-                return Result.ok(added, updated, removed);
-            });
+            return BmTransactions.write(services.model, "ModifyCommonAttributeContent", //$NON-NLS-1$
+                (tx, pm) -> applyPlanInTx(tx, attributeBmId, plan, services));
         }
         catch (ContentWriteException e)
         {
@@ -263,6 +228,49 @@ public final class CommonAttributeContentWriter
     }
 
     // ---- mutation (inside the write boundary) -------------------------------------------------
+
+    /**
+     * The write-boundary body: re-validates every planned entry against the live target, then applies them.
+     * MUST run inside the write boundary.
+     */
+    private static Result applyPlanInTx(IBmTransaction tx, long attributeBmId, List<PlannedEntry> plan,
+        MetadataWriteServices services)
+    {
+        CommonAttribute inTx = (CommonAttribute)tx.getObjectById(attributeBmId);
+        if (inTx == null)
+        {
+            throw new ContentWriteException(ToolResult.error("The common attribute could not " //$NON-NLS-1$
+                + "be resolved inside the transaction.").toJson()); //$NON-NLS-1$
+        }
+
+        // Resolve every task input first. The target may have changed since the read-plan
+        // boundary, so make the owner-class decision again from its in-transaction value at
+        // the last safe point before any content row is mutated. A failure therefore rolls
+        // back an untouched list, and removals remain available to clean up now-illegal rows.
+        List<ResolvedEntry> resolvedPlan = resolveOwnersInTx(tx, plan);
+        CommonAttributeDataSeparation liveDataSeparation = inTx.getDataSeparation();
+        for (ResolvedEntry resolved : resolvedPlan)
+        {
+            String validationError = ownerClassValidationError(resolved.planned.remove,
+                resolved.planned.fqn, resolved.owner.eClass(), liveDataSeparation);
+            if (validationError != null)
+            {
+                throw new ContentWriteException(ToolResult.error(validationError).toJson());
+            }
+        }
+
+        int added = 0;
+        int updated = 0;
+        int removed = 0;
+        for (ResolvedEntry resolved : resolvedPlan)
+        {
+            int[] delta = applyResolvedEntry(inTx, resolved, services);
+            added += delta[0];
+            updated += delta[1];
+            removed += delta[2];
+        }
+        return Result.ok(added, updated, removed);
+    }
 
     /**
      * Applies one fully resolved entry to the in-transaction common attribute: either removes it from

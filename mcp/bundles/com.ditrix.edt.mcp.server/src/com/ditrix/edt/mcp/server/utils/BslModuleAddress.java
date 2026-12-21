@@ -497,6 +497,13 @@ public final class BslModuleAddress
         List<String> segments = new ArrayList<>(parts.length);
         segments.add(type);
         segments.add(parts[1]);
+        addNestedSegments(parts, trimmed, segments);
+        return segments;
+    }
+
+    /** Appends the canonical Kind.Name pairs after Type.Name, or refuses an unknown kind. */
+    private static void addNestedSegments(String[] parts, String trimmed, List<String> segments)
+    {
         for (int i = 2; i + 1 < parts.length; i += 2)
         {
             MetadataTypeUtils.NestedKindInfo nested = MetadataTypeUtils.resolveNestedKind(parts[i]);
@@ -508,7 +515,6 @@ public final class BslModuleAddress
             segments.add(nested.getEnglish());
             segments.add(parts[i + 1]);
         }
-        return segments;
     }
 
     /** A Name as an address carries it: no separator, no dot, no surrounding blanks. */

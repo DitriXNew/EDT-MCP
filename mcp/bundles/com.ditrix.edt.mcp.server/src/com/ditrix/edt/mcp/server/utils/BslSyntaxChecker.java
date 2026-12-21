@@ -344,17 +344,29 @@ public final class BslSyntaxChecker
             }
             else
             {
-                String[] top = open.peek();
-                if (top != null && !top[0].equals(block))
+                String overlap = closeOrSwitch(open, kind, block, "#" + word, line); //$NON-NLS-1$
+                if (overlap != null)
                 {
-                    return "#" + word + AT_LINE + line + " is not in the innermost block: " //$NON-NLS-1$ //$NON-NLS-2$
-                        + top[1] + " opened at line " + top[2] + " is still open"; //$NON-NLS-1$ //$NON-NLS-2$
-                }
-                if (top != null && kind.startsWith("close:")) //$NON-NLS-1$
-                {
-                    open.pop();
+                    return overlap;
                 }
             }
+        }
+        return null;
+    }
+
+    /** Applies a mid/close directive to the open blocks, or describes the overlap when it is not innermost. */
+    private static String closeOrSwitch(Deque<String[]> open, String kind, String block, String directive,
+        String line)
+    {
+        String[] top = open.peek();
+        if (top != null && !top[0].equals(block))
+        {
+            return directive + AT_LINE + line + " is not in the innermost block: " //$NON-NLS-1$
+                + top[1] + " opened at line " + top[2] + " is still open"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (top != null && kind.startsWith("close:")) //$NON-NLS-1$
+        {
+            open.pop();
         }
         return null;
     }
@@ -420,17 +432,7 @@ public final class BslSyntaxChecker
             }
             else if (MID_I.equals(kind) && !conditionals.isEmpty())
             {
-                int[] block = conditionals.peek();
-                // An #ElsIf or a second #Else after the block's #Else is malformed: no new arm is granted, so what
-                // follows reads as the same context as the #Else arm and is never taken for mutually exclusive.
-                if (block[2] == 0)
-                {
-                    block[1]++;
-                    if (isElseWord(directiveWord(code)))
-                    {
-                        block[2] = 1;
-                    }
-                }
+                nextArm(conditionals.peek(), code);
                 current = flatten(conditionals);
             }
             paths[i] = current;
@@ -441,6 +443,21 @@ public final class BslSyntaxChecker
             }
         }
         return paths;
+    }
+
+    /** Moves an open block ({@code [line, arm, sawElse]}) to its next arm on an {@code #ElsIf}/{@code #Else} line. */
+    private static void nextArm(int[] block, String code)
+    {
+        // An #ElsIf or a second #Else after the block's #Else is malformed: no new arm is granted, so what
+        // follows reads as the same context as the #Else arm and is never taken for mutually exclusive.
+        if (block[2] == 0)
+        {
+            block[1]++;
+            if (isElseWord(directiveWord(code)))
+            {
+                block[2] = 1;
+            }
+        }
     }
 
     /** Whether a directive word is {@code #Else}/{@code #Иначе} (not {@code #ElsIf}), either case. */

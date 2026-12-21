@@ -60,32 +60,37 @@ public final class EmptyModuleRemoval
                 + "of a configuration or extension. Nothing was deleted.");
         }
 
-        return ReadToolExecution.readModel(file.getProject(), "Resolve optional BSL module", () -> {
-            var owner = MetadataNodeResolver.resolveAddress(scope, fqn, false);
-            if (!(owner instanceof IBmObject) || owner.getObjectBelonging() != ObjectBelonging.NATIVE)
-            {
-                throw Refusals.argument("No owned metadata object was resolved for " + ModuleAddressAnswer.ofFile(file).label()
-                    + ". Adopted objects and external objects are not supported. Nothing was deleted.");
-            }
-            var ref = owner.eClass().getEStructuralFeature(feature);
-            if (!(ref instanceof EReference) || ((EReference)ref).isContainment() || ref.isMany()
-                || ((EReference)ref).getEReferenceType() != BslPackage.Literals.MODULE)
-            {
-                throw Refusals.argument("The resolved object does not own this kind of module. Nothing was deleted.");
-            }
-            var provider = ServiceAccess.get(IProjectFileSystemSupportProvider.class);
-            var fs = provider == null ? null : provider.getProjectFileSystemSupport(file.getProject());
-            if (fs == null || !file.equals(fs.getFile(owner, (EReference)ref)))
-            {
-                throw Refusals.state("EDT could not verify this module's workspace path. Nothing was deleted.");
-            }
-            IFile ownerFile = fs.getFile(owner);
-            if (ownerFile == null || !ownerFile.exists())
-            {
-                throw Refusals.state("EDT could not verify this module's owner file. Nothing was deleted.");
-            }
-            return new Owner(ownerFile, ((IBmObject)owner).bmGetId(), ownerFile.getModificationStamp());
-        });
+        return ReadToolExecution.readModel(file.getProject(), "Resolve optional BSL module",
+            () -> ownerInRead(file, scope, fqn, feature));
+    }
+
+    /** The owner of the module {@code file}, resolved and verified inside the model read. */
+    private static Owner ownerInRead(IFile file, MetadataScope scope, String fqn, String feature)
+    {
+        var owner = MetadataNodeResolver.resolveAddress(scope, fqn, false);
+        if (!(owner instanceof IBmObject) || owner.getObjectBelonging() != ObjectBelonging.NATIVE)
+        {
+            throw Refusals.argument("No owned metadata object was resolved for " + ModuleAddressAnswer.ofFile(file).label()
+                + ". Adopted objects and external objects are not supported. Nothing was deleted.");
+        }
+        var ref = owner.eClass().getEStructuralFeature(feature);
+        if (!(ref instanceof EReference) || ((EReference)ref).isContainment() || ref.isMany()
+            || ((EReference)ref).getEReferenceType() != BslPackage.Literals.MODULE)
+        {
+            throw Refusals.argument("The resolved object does not own this kind of module. Nothing was deleted.");
+        }
+        var provider = ServiceAccess.get(IProjectFileSystemSupportProvider.class);
+        var fs = provider == null ? null : provider.getProjectFileSystemSupport(file.getProject());
+        if (fs == null || !file.equals(fs.getFile(owner, (EReference)ref)))
+        {
+            throw Refusals.state("EDT could not verify this module's workspace path. Nothing was deleted.");
+        }
+        IFile ownerFile = fs.getFile(owner);
+        if (ownerFile == null || !ownerFile.exists())
+        {
+            throw Refusals.state("EDT could not verify this module's owner file. Nothing was deleted.");
+        }
+        return new Owner(ownerFile, ((IBmObject)owner).bmGetId(), ownerFile.getModificationStamp());
     }
 
     static String sourceOwnerFqn(IFile file)
@@ -157,11 +162,7 @@ public final class EmptyModuleRemoval
                 {
                     Windowed.requireClosed(file, owner.file());
                 }
-                if (!owner.file().exists() || !owner.file().isSynchronized(IResource.DEPTH_ZERO)
-                    || owner.file().getModificationStamp() != owner.modificationStamp())
-                {
-                    throw Refusals.state("The module's owner changed or is not in sync. Nothing was deleted.");
-                }
+                requireOwnerUnchanged(owner);
                 validateSource(file, expectedHash);
                 if (monitor.isCanceled() || !gate.enter())
                 {
@@ -194,16 +195,7 @@ public final class EmptyModuleRemoval
         }
         if (!deleted.get())
         {
-            if (status != null && !status.isOK() && status.getSeverity() != IStatus.CANCEL)
-            {
-                throw new CoreException(status);
-            }
-            if (gate.expiredBeforeEntry())
-            {
-                throw Refusals.state(gate.refusalMessage("write_module_source", //$NON-NLS-1$
-                    file.getFullPath().toString(), rule) + " Nothing was deleted."); //$NON-NLS-1$
-            }
-            throw cancelled();
+            refuseNotDeleted(file, rule, gate, status);
         }
         // Verify both the workspace and physical file; UNKNOWN storage state must not report success.
         var path = file.getLocation();
@@ -212,6 +204,32 @@ public final class EmptyModuleRemoval
             throw new IllegalStateException("The module's removal could not be verified on disk and in EDT. "
                 + "Read back its state before retrying.");
         }
+    }
+
+    /** Refuses when the owner's file is gone, out of sync or changed since it was resolved. */
+    private static void requireOwnerUnchanged(Owner owner)
+    {
+        if (!owner.file().exists() || !owner.file().isSynchronized(IResource.DEPTH_ZERO)
+            || owner.file().getModificationStamp() != owner.modificationStamp())
+        {
+            throw Refusals.state("The module's owner changed or is not in sync. Nothing was deleted.");
+        }
+    }
+
+    /** Always throws: why the deletion did not happen - a failed run, a bounded wait given up, or a cancel. */
+    private static void refuseNotDeleted(IFile file, ISchedulingRule rule, WriteStartGate gate, IStatus status)
+        throws CoreException
+    {
+        if (status != null && !status.isOK() && status.getSeverity() != IStatus.CANCEL)
+        {
+            throw new CoreException(status);
+        }
+        if (gate.expiredBeforeEntry())
+        {
+            throw Refusals.state(gate.refusalMessage("write_module_source", //$NON-NLS-1$
+                file.getFullPath().toString(), rule) + " Nothing was deleted."); //$NON-NLS-1$
+        }
+        throw cancelled();
     }
 
     private static IllegalStateException cancelled()

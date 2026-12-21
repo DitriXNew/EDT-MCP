@@ -409,6 +409,12 @@ public final class BslMethodTransfer
                 deleted[line] = true;
             }
         }
+        return withoutDeleted(moduleLines, deleted);
+    }
+
+    /** {@code moduleLines} without the {@code deleted} lines, the blank lines at each seam collapsed to one. */
+    private static List<String> withoutDeleted(List<String> moduleLines, boolean[] deleted)
+    {
         List<String> result = new ArrayList<>();
         int i = 0;
         while (i < moduleLines.size())
