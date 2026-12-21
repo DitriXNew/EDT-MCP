@@ -347,6 +347,25 @@ public class AllowedRootsTest
     }
 
     @Test
+    public void aRootLinkedToAHostFolderKeepsItsNameOverThatFolder() throws IOException
+    {
+        Path host = temporary.newFolder("host-folder").toPath();
+        Path link = temporary.getRoot().toPath().resolve("root-link");
+        try
+        {
+            Files.createSymbolicLink(link, host);
+        }
+        catch (IOException | UnsupportedOperationException | SecurityException e)
+        {
+            org.junit.Assume.assumeNoException("symbolic links are not available here", e);
+        }
+        List<LocationScrubber.Root> roots = new java.util.ArrayList<>(LocationScrubber.rootsOf(config("r", link)));
+        roots.add(LocationScrubber.Root.of(host.toRealPath().toString(), LocationScrubber.WORKSPACE));
+        LocationScrubber scrubber = new LocationScrubber(LocationScrubber.withRealPaths(roots));
+        assertEquals("at r/file.cf", scrubber.scrub("at " + host.toRealPath().resolve("file.cf")));
+    }
+
+    @Test
     public void theMostSpecificFolderWinsAndARootIsNamedOverTheHostFolders() throws IOException
     {
         Path host = temporary.newFolder("host").toPath();

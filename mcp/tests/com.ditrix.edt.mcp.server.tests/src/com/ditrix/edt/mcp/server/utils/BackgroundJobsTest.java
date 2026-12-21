@@ -83,6 +83,24 @@ public class BackgroundJobsTest
         }
     }
 
+    /** The worker scrubs as the starting call: a location that call supplied stays whole in the result. */
+    @Test public void aWorkerScrubKeepsTheValuesOfTheCallThatStartedTheJob() throws Exception
+    {
+        try (var jobs = new BackgroundJobs(20, 1))
+        {
+            String passed = Path.of(System.getProperty("java.io.tmpdir"), "caller-export").toString(); //$NON-NLS-1$ //$NON-NLS-2$
+            JobSnapshot started;
+            try (var caller = LocationScrubber.asCaller(java.util.List.of(passed)))
+            {
+                started = jobs.start(60_000L, "export", //$NON-NLS-1$
+                    progress -> LocationScrubber.scrubAnswer("exported to " + passed)); //$NON-NLS-1$
+            }
+            JobSnapshot done = jobs.await(started.getId(), AWAIT_BUDGET_MS);
+            assertEquals(Status.DONE, done.getStatus());
+            assertEquals("exported to " + passed, done.getResult()); //$NON-NLS-1$
+        }
+    }
+
     /** A poll's answer keeps what the starting call passed: the job's snapshots carry its values. */
     @Test public void aJobsSnapshotsCarryTheValuesOfTheCallThatStartedIt() throws Exception
     {

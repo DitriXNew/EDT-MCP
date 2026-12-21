@@ -279,8 +279,8 @@ public final class LocationScrubber
         });
 
     /**
-     * {@code roots} plus, after them, each root's real path where it differs (a link, a junction, a short name),
-     * with the same replacement and project.
+     * {@code roots}, each followed by its real path where it differs (a link, a junction, a short name), with the
+     * same replacement and project: an alias keeps its root's priority when two roots share a spelling.
      *
      * @param roots the roots as written
      * @return the roots with their real-path aliases
@@ -293,9 +293,10 @@ public final class LocationScrubber
     /** {@link #withRealPaths(List)} at {@code nowNanos} on the {@link System#nanoTime()} scale. */
     static List<Root> withRealPaths(List<Root> roots, long nowNanos)
     {
-        List<Root> result = new ArrayList<>(roots);
+        List<Root> result = new ArrayList<>();
         for (Root root : roots)
         {
+            result.add(root);
             String written = trimSeparators(root.location());
             if (written == null)
             {

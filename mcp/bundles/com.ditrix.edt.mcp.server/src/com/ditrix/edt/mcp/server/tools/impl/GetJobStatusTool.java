@@ -134,17 +134,6 @@ public class GetJobStatusTool implements IMcpTool
         {
             snapshot = validations.await(jobId, java.util.concurrent.TimeUnit.SECONDS.toMillis(waitSeconds));
         }
-        // A job's progress, result and error may name a location; answers name its root, never the folder.
-        java.util.List<String> keep = new java.util.ArrayList<>(LocationScrubber.callerValues());
-        if (snapshot != null)
-        {
-            keep.addAll(snapshot.getCallerValues());
-        }
-        return LocationScrubber.scrubCurrent(renderSearchStatus(jobId, waitSeconds, snapshot), keep);
-    }
-
-    private String renderSearchStatus(String jobId, Integer waitSeconds, JobSnapshot snapshot)
-    {
         for (BackgroundJobs dedicated : dedicatedJobs.get())
         {
             if (snapshot == null)
@@ -162,7 +151,10 @@ public class GetJobStatusTool implements IMcpTool
         {
             return unknownJobError(jobId);
         }
-        return BackgroundJobRenderer.render(snapshot);
+        // Located in whichever registry holds it: the answer keeps what the starting call passed.
+        java.util.List<String> keep = new java.util.ArrayList<>(LocationScrubber.callerValues());
+        keep.addAll(snapshot.getCallerValues());
+        return LocationScrubber.scrubCurrent(BackgroundJobRenderer.render(snapshot), keep);
     }
 
     static String unknownJobError(String jobId)

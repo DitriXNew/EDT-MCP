@@ -1302,6 +1302,15 @@ public final class BackgroundJobs implements AutoCloseable
         {
             return;
         }
+        // The worker scrubs as the call that started the job: that call's own values stay whole.
+        try (var caller = LocationScrubber.asCaller(record.callerValues))
+        {
+            runWorkAsCaller(record, timeoutMs, work);
+        }
+    }
+
+    private static void runWorkAsCaller(JobRecord record, long timeoutMs, JobWork work)
+    {
         try
         {
             Object result = work.run(new ProgressReporter()
