@@ -133,7 +133,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
     public static final int ALLOW_FOR_SESSION_ID = 1024;
 
     /**
-     * Tools with at least one operation that asks for consent. Each tool selects its own
+     * Built-in tools with at least one operation that asks for consent. Each tool selects its own
      * confirm point. This differs from the client-facing destructive hint, which describes
      * the tool as a whole. DestructiveConsentGateTest pins both inventories.
      */
@@ -171,6 +171,12 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         // Direct tool calls only. Workmate chat follows its own interaction model.
         "ask_workmate" //$NON-NLS-1$
     );
+
+    /** Use the filtered Workmate catalogue visible in Preferences, including tools pending opt-in. */
+    public static boolean isGated(String toolName, Set<String> forwardedNames)
+    {
+        return GATED_TOOLS.contains(toolName) || forwardedNames.contains(toolName);
+    }
 
     /**
      * How long the headless probe waits for the UI thread before giving up on it.
@@ -271,7 +277,7 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
     /**
      * Asks for consent to run the given destructive tool, following the decision
      * order documented on this class. Safe to call for any tool: an ungated tool name
-     * is not expected here (callers gate only {@link #GATED_TOOLS}), but the method
+     * is not expected here (see {@link #isGated}), but the method
      * itself never inspects membership — it applies the same policy to whatever name
      * it is given.
      *
@@ -338,16 +344,20 @@ public final class DestructiveConsentGate // NOSONAR intentional singleton (Ecli
         }
 
         // Steps 3-5 — pure decision from the resolved sources.
-        ConsentSettingsService settings = ConsentSettingsService.getInstance();
-        Outcome outcome = decide(sessionAllow.contains(toolName), settings.getLevel(),
-            settings.isToolAllowed(preferenceName(toolName)));
-        if (outcome == Outcome.ALLOW)
+        if (policyOutcome(toolName) == Outcome.ALLOW)
         {
             return ConsentDecision.ALLOW;
         }
 
         // Step 6 — prompt on a live UI session (the SWT seam).
         return promptForConsent(toolName, preview, display, shell);
+    }
+
+    private Outcome policyOutcome(String toolName)
+    {
+        ConsentSettingsService settings = ConsentSettingsService.getInstance();
+        return decide(sessionAllow.contains(toolName), settings.getLevel(),
+            settings.isToolAllowed(preferenceName(toolName)));
     }
 
     /** Persistent preferences apply to the entire tool. Session grants use the exact operation key. */

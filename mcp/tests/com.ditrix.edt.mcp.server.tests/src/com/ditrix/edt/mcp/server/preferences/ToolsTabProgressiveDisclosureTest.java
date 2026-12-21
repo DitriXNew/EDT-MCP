@@ -15,15 +15,21 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
-
-import org.eclipse.jface.viewers.CheckboxTreeViewer;
+import java.util.Set;
+import java.util.stream.Stream;
 
 import org.eclipse.jface.preference.PreferenceStore;
+import org.eclipse.jface.viewers.CheckboxTreeViewer;
+import org.eclipse.jface.viewers.StructuredSelection;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.widgets.Button;
+import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Link;
 import org.eclipse.swt.widgets.Shell;
 import org.junit.After;
 import org.junit.Before;
@@ -32,6 +38,10 @@ import org.junit.Test;
 import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.WorkmateTools;
+import com.ditrix.edt.mcp.server.tools.registry.WorkmateToolCatalogue;
+import com.ditrix.edt.mcp.server.utils.ConsentSettingsService;
+import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
+import com.ditrix.edt.mcp.server.utils.WorkmateGateway;
 import com.ditrix.edt.mcp.server.Activator;
 
 /** The Progressive disclosure checkbox on the real Tools tab: shown, pending until OK, reset by defaults. */
@@ -99,6 +109,10 @@ public class ToolsTabProgressiveDisclosureTest
         Button group = (Button) field("unavailableGroup");
         var viewer = (CheckboxTreeViewer) field("treeViewer");
         tab.showWorkmateTools(WorkmateTools.empty("Workmate bundles are missing"));
+        Link comparison = Arrays.stream(bulk.getParent().getChildren())
+            .filter(Link.class::isInstance).map(Link.class::cast)
+            .filter(link -> link.getText().contains("<a>What differs</a>")).findFirst().orElseThrow();
+        assertTrue(comparison.getVisible() && comparison.getEnabled());
         assertFalse(bulk.getEnabled());
         assertTrue(group.getVisible());
         assertFalse(group.getEnabled());
@@ -109,6 +123,7 @@ public class ToolsTabProgressiveDisclosureTest
         }
 
         tab.showWorkmateTools(new WorkmateTools(Map.of("workmate_Read", mock(IMcpTool.class)), "Available"));
+        assertTrue(comparison.getVisible() && comparison.getEnabled());
         assertTrue(bulk.getEnabled());
         assertFalse(group.getVisible());
         viewer.setExpandedState(ToolGroup.WORKMATE, true);
@@ -144,6 +159,69 @@ public class ToolsTabProgressiveDisclosureTest
         assertFalse(service.storedWorkmateEnabled());
         assertTrue(service.getStoredDisabledTools().contains("workmate_Read"));
         assertTrue(java.util.Collections.disjoint(service.getStoredDisabledTools(), WorkmateSelection.DUPLICATES));
+    }
+
+    @Test
+    public void workmateApprovalAppliesOnlyToTheSelectedForwardedName() throws Exception
+    {
+        var settings = ConsentSettingsService.getInstance();
+        settings.setLevel(ConsentSettingsService.Level.PER_TOOL);
+        var denied = List.of("Execute", "JShell", "JShellSession", "JShellManual", "Fetch");
+        var gateway = new WorkmateGateway()
+        {
+            @Override public List<Specification> specifications()
+            {
+                return Stream.concat(denied.stream(), Stream.of("Read", "Write"))
+                    .map(name -> new Specification(name, name, "{}")).toList();
+            }
+        };
+        var snapshot = WorkmateToolCatalogue.discover(gateway, Set.of());
+        for (String name : denied)
+        {
+            assertFalse(name, DestructiveConsentGate.isGated("workmate_" + name, snapshot.tools().keySet()));
+        }
+        tab.showWorkmateTools(snapshot);
+        var viewer = (CheckboxTreeViewer) field("treeViewer");
+        viewer.setExpandedState(ToolGroup.WORKMATE, true);
+        var group = Arrays.stream(viewer.getTree().getItems())
+            .filter(item -> item.getData() == ToolGroup.WORKMATE).findFirst().orElseThrow();
+        assertEquals(List.of("workmate_Read", "workmate_Write"),
+            Arrays.stream(group.getItems()).map(item -> item.getData()).toList());
+
+        Button check = selectForConsent(viewer, "workmate_Read");
+        assertTrue(check.getEnabled());
+        assertFalse(check.getSelection());
+        check.setSelection(true);
+        check.notifyListeners(SWT.Selection, new Event());
+        assertTrue(settings.getAllowedTools().isEmpty());
+        tab.performOk();
+        assertEquals(Set.of("workmate_Read"), settings.getAllowedTools());
+        // Exercise the windowed policy after the shell probe, without an Eclipse workbench.
+        var policy = DestructiveConsentGate.class.getDeclaredMethod("policyOutcome", String.class);
+        policy.setAccessible(true);
+        var gate = DestructiveConsentGate.getInstance();
+        assertEquals("ALLOW", policy.invoke(gate, "workmate_Read").toString());
+        assertEquals("PROMPT", policy.invoke(gate, "workmate_Write").toString());
+        assertEquals("PROMPT", policy.invoke(gate, "ask_workmate").toString());
+
+        tab.dispose();
+        shell.dispose();
+        shell = new Shell(display);
+        tab = new ToolsTab(shell);
+        tab.showWorkmateTools(snapshot);
+        viewer = (CheckboxTreeViewer) field("treeViewer");
+        viewer.setExpandedState(ToolGroup.WORKMATE, true);
+        assertFalse(selectForConsent(viewer, "workmate_Write").getSelection());
+        assertTrue(selectForConsent(viewer, "workmate_Read").getSelection());
+    }
+
+    private Button selectForConsent(CheckboxTreeViewer viewer, String name) throws Exception
+    {
+        viewer.setSelection(new StructuredSelection(name));
+        var details = (Composite) field("detailPanel");
+        return Arrays.stream(details.getChildren()).filter(Button.class::isInstance).map(Button.class::cast)
+            .filter(button -> Messages.ToolsTab_AllowDestructive.equals(button.getText()))
+            .findFirst().orElseThrow(() -> new AssertionError("Missing approval for " + name));
     }
 
     private Object field(String name) throws Exception

@@ -136,6 +136,9 @@ on EDT 2027.1 (AI bundle 1.1.0 or later). It is off by default, including on hea
 It is independent of `ask_workmate`. Enabling it grants every admitted client access to future
 functions as Workmate adds them.
 
+The server passes arguments and answers through as Workmate defines them. Workmate controls
+paths, size limits, validation and persistence. [What differs](https://github.com/DitriXNew/EDT-MCP/discussions/1454)
+
 The server never forwards `Execute` (starting a process), `JShell`, `JShellSession` or `JShellManual`
 (running Java inside EDT and managing that environment), or `Fetch` (sending HTTP requests from
 the EDT host). These operations would use the host's privileges or network. No setting enables
@@ -172,7 +175,10 @@ The group invokes local tools without starting chat. Individual functions can co
 File tools can read and write project sources directly outside this server's Allowed roots checks.
 Answers may contain host folders, source and secrets. They bypass location and PII scrubbing.
 Git, archive and other tools follow Workmate's own rules.
-All calls use destructive consent under their individual names. A headless host always grants consent.
+All calls use destructive consent under their individual names. In windowed EDT, choose
+**Ask, except allowed tools** on **General**, select a forwarded tool on **Tools**, check
+**Allow this destructive operation without consent** and click **Apply** to approve just that name.
+A headless host always grants consent.
 The adapter forwards Workmate content as text, including large answers outside the built-in
 text cap. It supplies no chat history or original user instruction. Specify project names explicitly.
 Disabling one name cannot block equivalent operations through another tool or through `ask_workmate`.

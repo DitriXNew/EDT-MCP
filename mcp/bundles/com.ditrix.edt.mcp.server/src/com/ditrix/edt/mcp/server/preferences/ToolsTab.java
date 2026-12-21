@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.resource.ImageDescriptor;
 import org.eclipse.jface.resource.JFaceResources;
 import org.eclipse.jface.viewers.CheckStateChangedEvent;
@@ -34,12 +35,14 @@ import org.eclipse.swt.events.SelectionEvent;
 import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
+import org.eclipse.swt.program.Program;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Group;
 import org.eclipse.swt.widgets.Label;
+import org.eclipse.swt.widgets.Link;
 import org.eclipse.swt.widgets.Spinner;
 import org.eclipse.swt.widgets.Text;
 import org.eclipse.ui.plugin.AbstractUIPlugin;
@@ -64,6 +67,8 @@ import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
  */
 public class ToolsTab
 {
+    private static final String WORKMATE_COMPARISON_URL = "https://github.com/DitriXNew/EDT-MCP/discussions/1454";
+
     private Composite composite;
     private CheckboxTreeViewer treeViewer;
     private Combo presetCombo;
@@ -208,6 +213,18 @@ public class ToolsTab
             refreshCheckStates();
             selectSelectedPreset();
             updateCountLabel();
+        });
+
+        Link comparison = new Link(composite, SWT.WRAP);
+        comparison.setText("Forwarded tools run as Workmate defines them, outside this server's guarantees. "
+            + "<a>What differs</a>");
+        comparison.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        comparison.addListener(SWT.Selection, event -> {
+            if (!Program.launch(WORKMATE_COMPARISON_URL))
+            {
+                MessageDialog.openError(composite.getShell(), "Workmate tools",
+                    "Could not open the system browser. Open " + WORKMATE_COMPARISON_URL);
+            }
         });
 
         // SWT tree items cannot be disabled individually. Show a disabled group in place
@@ -660,8 +677,8 @@ public class ToolsTab
     }
 
     /**
-     * Renders the per-tool "allow destructive without consent" checkbox, but only for a
-     * {@link DestructiveConsentGate#GATED_TOOLS} tool. The checkbox is enabled only at the
+     * Renders the per-tool "allow destructive without consent" checkbox for gated built-in
+     * and forwarded tools. The checkbox is enabled only at the
      * {@code PER_TOOL} consent level (it is the per-tool allow-set for that level); at any
      * other level it is shown disabled with an explanatory tooltip. The selection is held
      * in {@link #destructiveAllowedTools} and committed on {@link #performOk()}.
@@ -670,7 +687,7 @@ public class ToolsTab
      */
     private void createDestructiveConsentControl(String toolName)
     {
-        if (!DestructiveConsentGate.GATED_TOOLS.contains(toolName))
+        if (!DestructiveConsentGate.isGated(toolName, snapshot.tools().keySet()))
         {
             return;
         }
