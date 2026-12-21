@@ -230,7 +230,7 @@ def test_clone_from_a_local_daemon_lands_in_a_new_directory_and_refuses_it_again
             if data.get("status") != "done" or data.get("exitCode") != 0:
                 raise AssertionError("the clone must end done with exit 0, got %r" % data)
             # Named by its Allowed root; the rest keeps the OS separators. Never the absolute folder.
-            shown = rooted(target).replace("/", os.sep)
+            shown = rooted(target)
             if data.get("directory") != shown:
                 raise AssertionError("the result must name the target as %r, got %r"
                                      % (shown, data.get("directory")))

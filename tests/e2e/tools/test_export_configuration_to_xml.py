@@ -659,7 +659,7 @@ def test_foreign_destination_content_refuses_publication_and_stays_intact():
         assert_contains(error, "README.txt", "names the foreign file")
         assert "mutationOutcomeUnknown" not in r.text, "a refusal with known state must be settled: " + r.text
         # The refusal names the destination by its root, never the absolute folder.
-        assert_error_quality(error, names=[rooted(out_dir).replace("/", os.sep)],
+        assert_error_quality(error, names=[rooted(out_dir)],
                              suggests=["empty or new directory"],
                              ctx="foreign-content refusal names the path and the fix")
         assert_not_contains(error, out_dir, "the refusal must not print the absolute folder")
@@ -697,7 +697,7 @@ def test_export_named_folders_without_root_refuse_publication_and_stay_intact():
         assert_contains(error, "no regular top-level Configuration.xml", "not-a-previous-export refusal")
         assert "mutationOutcomeUnknown" not in r.text, "a refusal with known state must be settled: " + r.text
         # The refusal names the destination by its root, never the absolute folder.
-        assert_error_quality(error, names=[rooted(out_dir).replace("/", os.sep)],
+        assert_error_quality(error, names=[rooted(out_dir)],
                              suggests=["empty or new directory"],
                              ctx="not-a-previous-export refusal names the path and the fix")
         assert_not_contains(error, out_dir, "the refusal must not print the absolute folder")

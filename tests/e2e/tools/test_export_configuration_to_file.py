@@ -121,7 +121,7 @@ def _assert_published(report, path, source, project_dir):
     assert size > 0, "success reported but the file is empty: " + path
     assert_contains(report, "sizeBytes: %d" % size, "the reported size must match the file")
     # The report names the file by its root (native separators after it), never the folder.
-    assert_contains(report, "- File: `%s`" % rooted(path).replace("/", os.sep),
+    assert_contains(report, "- File: `%s`" % rooted(path),
                     "the report names the file in root form")
     assert_not_contains(report, path, "the report must not print the absolute file")
     # The 1C container names its root entry by the configuration's UUID (UTF-16LE).

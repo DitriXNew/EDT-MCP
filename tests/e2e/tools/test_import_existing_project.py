@@ -168,7 +168,7 @@ def test_a_project_folder_is_imported_in_place_and_unregistered_without_losing_f
         assert_ok(result, "import the copied project folder")
         assert_contains(result.text, "project: " + name, "front matter names the project")
         # The answer names the folder by its root; the rest keeps the OS separators.
-        assert_contains(result.text, rooted(folder).replace("/", os.sep),
+        assert_contains(result.text, rooted(folder),
                         "the answer names the folder it registered by its Allowed root")
         assert_names_no_location(result.text, folder, "the answer never prints the absolute folder")
         assert_contains(result.text, "kind: external objects", "the kind comes from the natures")

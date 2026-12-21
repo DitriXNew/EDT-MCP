@@ -137,7 +137,7 @@ def test_read_reports_the_decisions_of_a_saved_file():
     # check would accept a report naming a different file. The backticks are the rendering the
     # heading was traded for, and this is the only place on the wire that they are pinned.
     # The answer names the file by its root (native separators after the root), never the folder.
-    shown = rooted(path).replace("/", os.sep)
+    shown = rooted(path)
     assert source == "- Source: `%s`" % shown, \
         "the report must name the source it read, got: " + source
     assert_not_contains(r.text, path, "the report must not print the absolute file")
