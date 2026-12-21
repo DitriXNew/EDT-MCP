@@ -230,8 +230,8 @@ public final class MetadataBatchRunner
     /** Test seam: the job's work for an already checked batch, with the given reporter (a write, no readiness wait). */
     static Object runForTest(Env env, MetadataChangeBatch batch, BackgroundJobs.ProgressReporter progress)
     {
-        return MetadataBatchExecution.work(env, batch, false, batch.contentHash(), batch.contentHash(), 0L, progress, new AtomicBoolean(),
-            new AtomicBoolean());
+        return MetadataBatchExecution.work(env, batch, false, batch.contentHash(), batch.contentHash(),
+            new MetadataBatchSteps.JobRun(0L, progress, new AtomicBoolean(), new AtomicBoolean()));
     }
 
     /** The final answer naming its job, so an inline answer and the polled result are the same text. */

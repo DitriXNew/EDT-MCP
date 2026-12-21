@@ -255,8 +255,8 @@ public class SetBranchInfobaseTool implements IMcpTool
         }
         try
         {
-            return applyLocked(assocManager, provider, dependents, project, branch, applicationId, ref, attach,
-                setDefault, resolution.target());
+            return applyLocked(new ProjectBindings(assocManager, provider, dependents, project), branch, applicationId,
+                ref, attach, setDefault, resolution.target());
         }
         finally
         {

@@ -34,11 +34,16 @@ final class DcsWriteServices
 {
     private DcsWriteServices() { }
 
-    static String resolveWriteServices(DcsAddress address, String action, String type,
-        JsonObject body, String expectedHash, String language, AtomicReference<ValidationScope> validation,
-        IBmModel model, ProjectContext.ConfigurationResult context, DcsTargetResolver.Target target,
-        String effectiveLanguage)
+    /** One requested DCS mutation: where, what and with which body, the observed hash, language and validation. */
+    record Mutation(DcsAddress address, String action, String type, JsonObject body, String expectedHash,
+        String language, AtomicReference<ValidationScope> validation)
     {
+    }
+
+    static String resolveWriteServices(Mutation mutation, IBmModel model, ProjectContext.ConfigurationResult context,
+        DcsTargetResolver.Target target, String effectiveLanguage)
+    {
+        String language = mutation.language();
         DcsPresentationParser.LanguageContext languages =
             ReadToolExecution.readOnHost(context.project(), "Read DCS languages", () ->
                 new DcsPresentationParser.LanguageContext(currentRoot(context).scope().declaredLanguageCodes(),
@@ -58,8 +63,9 @@ final class DcsWriteServices
         StyleValueBuilder.NamedColorResolver namedColors = com.ditrix.edt.mcp.server.host.HostKind.current()
             == com.ditrix.edt.mcp.server.host.HostKind.HEADLESS ? null
                 : StyleValueBuilder.forConfiguration(context.configuration(), AppearanceValueBuilder.colorCatalogue(version));
-        return new WriteOperation(context, model, target, address, action, type, body, expectedHash,
-            languages, version, typeResolver, namedColors, validation).execute();
+        return new WriteOperation(context, model, target, mutation.address(), mutation.action(), mutation.type(),
+            mutation.body(), mutation.expectedHash(), languages, version, typeResolver, namedColors,
+            mutation.validation()).execute();
     }
 
     /** Per-call state only. Transaction-bound objects are passed to the methods that use them. */

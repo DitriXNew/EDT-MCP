@@ -95,8 +95,8 @@ public final class XmlExport
             {
                 return state.finish(null);
             }
-            return runBounded(projectName, outputPath, destination, validation.kind(), outsideWorkspace, method, api,
-                progress, state);
+            return runBounded(projectName, outputPath,
+                new ExportAttempt.Plan(destination, validation.kind(), outsideWorkspace, method, api), progress, state);
         }
         catch (Exception e)
         {
@@ -190,8 +190,8 @@ public final class XmlExport
             + "then retry."; //$NON-NLS-1$
     }
 
-    private String runBounded(String projectName, Path outputPath, BasicFileAttributes destination, ExportKind kind,
-        boolean outsideWorkspace, Method method, Object api, ProgressReporter progress, ExportState state)
+    private String runBounded(String projectName, Path outputPath, ExportAttempt.Plan plan, ProgressReporter progress,
+        ExportState state)
     {
         IProgressMonitor monitor = BackgroundJobAdmission.deadlineMonitor(progress);
         try
@@ -202,8 +202,8 @@ public final class XmlExport
                 progress.remainingMillis(), ignored -> {
                     try
                     {
-                        new ExportAttempt(support, pause, settle, projectName, outputPath, progress, monitor, state)
-                            .run(destination, kind, outsideWorkspace, method, api);
+                        new ExportAttempt(support, new ExportAttempt.RetryPacing(pause, settle), projectName,
+                            outputPath, progress, monitor, state).run(plan);
                     }
                     finally
                     {
