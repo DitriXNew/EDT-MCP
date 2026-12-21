@@ -436,59 +436,80 @@ public final class AdoptedMappingModel implements AdoptedMappingWriter.Environme
         }
         if (ExtensionServices.isAdopted(object))
         {
-            String fqn = adoptedAddress(object);
-            if (fqn == null)
-            {
-                throw new IllegalStateException("An adopted object has no metadata address; inspect it " //$NON-NLS-1$
-                    + "in EDT."); //$NON-NLS-1$
-            }
-            EStructuralFeature feature = object.eClass().getEStructuralFeature(PROPERTY);
-            EStructuralFeature state = AdoptedStateFeatures.stateFeatures(object).get(PROPERTY);
-            Object value = state == null ? MdPropertyState.NONE : object.getExtension().eGet(state);
-            MdPropertyState current = value instanceof MdPropertyState held ? held : MdPropertyState.NONE;
-            Collection<com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyType> offered =
-                types.getPropertyTypes(object, feature, version);
-            boolean checkedOffered = offered != null
-                && AdoptedStateFeatures.offered(offered).contains(MdPropertyState.CHECKED);
-            Ref previous = refs.putIfAbsent(fqn, new Ref(fqn, fileOwner.apply(object), current.getLiteral(),
-                object.getExtendedConfigurationObject(), state != null, checkedOffered));
-            if (previous != null)
-            {
-                throw new IllegalStateException("Duplicate adopted FQN '" + fqn //$NON-NLS-1$
-                    + "'; resolve duplicate programmatic Names in EDT, then preview again."); //$NON-NLS-1$
-            }
+            addRef(object, refs, types, version, fileOwner);
         }
         if (object instanceof Configuration root)
         {
-            for (String type : MetadataTypeUtils.getAllEnglishSingularNames())
-            {
-                List<? extends MdObject> objects = MetadataTypeUtils.getObjects(root, type);
-                if (objects != null)
-                {
-                    objects.forEach(child -> walk(child, refs, seen, types, version, fileOwner));
-                }
-            }
+            walkConfiguration(root, refs, seen, types, version, fileOwner);
         }
         else
         {
-            for (EReference feature : object.eClass().getEAllReferences())
+            walkReferences(object, refs, seen, types, version, fileOwner);
+        }
+    }
+
+    /** Records the mapping of one adopted object under its address. */
+    private static void addRef(MdObject object, Map<String, Ref> refs, IMdPropertyTypeProvider types,
+        Version version, Function<MdObject, String> fileOwner)
+    {
+        String fqn = adoptedAddress(object);
+        if (fqn == null)
+        {
+            throw new IllegalStateException("An adopted object has no metadata address; inspect it " //$NON-NLS-1$
+                + "in EDT."); //$NON-NLS-1$
+        }
+        EStructuralFeature feature = object.eClass().getEStructuralFeature(PROPERTY);
+        EStructuralFeature state = AdoptedStateFeatures.stateFeatures(object).get(PROPERTY);
+        Object value = state == null ? MdPropertyState.NONE : object.getExtension().eGet(state);
+        MdPropertyState current = value instanceof MdPropertyState held ? held : MdPropertyState.NONE;
+        Collection<com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyType> offered =
+            types.getPropertyTypes(object, feature, version);
+        boolean checkedOffered = offered != null
+            && AdoptedStateFeatures.offered(offered).contains(MdPropertyState.CHECKED);
+        Ref previous = refs.putIfAbsent(fqn, new Ref(fqn, fileOwner.apply(object), current.getLiteral(),
+            object.getExtendedConfigurationObject(), state != null, checkedOffered));
+        if (previous != null)
+        {
+            throw new IllegalStateException("Duplicate adopted FQN '" + fqn //$NON-NLS-1$
+                + "'; resolve duplicate programmatic Names in EDT, then preview again."); //$NON-NLS-1$
+        }
+    }
+
+    /** Walks the top objects of every metadata type of the configuration. */
+    private static void walkConfiguration(Configuration root, Map<String, Ref> refs, Set<MdObject> seen,
+        IMdPropertyTypeProvider types, Version version, Function<MdObject, String> fileOwner)
+    {
+        for (String type : MetadataTypeUtils.getAllEnglishSingularNames())
+        {
+            List<? extends MdObject> objects = MetadataTypeUtils.getObjects(root, type);
+            if (objects != null)
             {
-                boolean nestedSubsystem = object instanceof Subsystem
-                    && "subsystems".equals(feature.getName()); //$NON-NLS-1$
-                boolean childCollection = feature.isContainment() || nestedSubsystem
-                    || ReferencedTopObjects.isReferencedTopCollection(feature);
-                if (!feature.isTransient() && childCollection
-                    && MdClassPackage.Literals.MD_OBJECT.isSuperTypeOf(feature.getEReferenceType()))
+                objects.forEach(child -> walk(child, refs, seen, types, version, fileOwner));
+            }
+        }
+    }
+
+    /** Walks the metadata objects an object contains, nests as subsystems or references as top collections. */
+    private static void walkReferences(MdObject object, Map<String, Ref> refs, Set<MdObject> seen,
+        IMdPropertyTypeProvider types, Version version, Function<MdObject, String> fileOwner)
+    {
+        for (EReference feature : object.eClass().getEAllReferences())
+        {
+            boolean nestedSubsystem = object instanceof Subsystem
+                && "subsystems".equals(feature.getName()); //$NON-NLS-1$
+            boolean childCollection = feature.isContainment() || nestedSubsystem
+                || ReferencedTopObjects.isReferencedTopCollection(feature);
+            if (!feature.isTransient() && childCollection
+                && MdClassPackage.Literals.MD_OBJECT.isSuperTypeOf(feature.getEReferenceType()))
+            {
+                Object children = object.eGet(feature);
+                if (children instanceof Collection<?> collection)
                 {
-                    Object children = object.eGet(feature);
-                    if (children instanceof Collection<?> collection)
-                    {
-                        collection.forEach(child -> walk((MdObject)child, refs, seen, types, version, fileOwner));
-                    }
-                    else if (children instanceof MdObject child)
-                    {
-                        walk(child, refs, seen, types, version, fileOwner);
-                    }
+                    collection.forEach(child -> walk((MdObject)child, refs, seen, types, version, fileOwner));
+                }
+                else if (children instanceof MdObject child)
+                {
+                    walk(child, refs, seen, types, version, fileOwner);
                 }
             }
         }

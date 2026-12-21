@@ -10,7 +10,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
 
+import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
 
@@ -172,28 +174,8 @@ public final class ApplicationDefaultChange
                 timeoutMs, monitor -> {
                     try (var coordination = InfobaseMutationCoordinator.acquire())
                     {
-                        if (!ownedId.equals(rawId.get()))
-                        {
-                            restored.set(Restoration.PRESERVED_OTHER);
-                            return;
-                        }
-                        IApplication livePrevious = null;
-                        if (previousId != null)
-                        {
-                            var found = manager.getApplication(project, previousId);
-                            if (found.isEmpty() || !previousId.equals(found.get().getId()))
-                            {
-                                return;
-                            }
-                            livePrevious = found.get();
-                        }
-                        // The lookup can block while a GUI choice or an implicit SDK clear occurs.
-                        if (!ownedId.equals(rawId.get()))
-                        {
-                            restored.set(Restoration.PRESERVED_OTHER);
-                            return;
-                        }
-                        if (monitor.isCanceled())
+                        PreviousDefault previous = previousToRestore(monitor, restored);
+                        if (previous == null)
                         {
                             return;
                         }
@@ -204,21 +186,9 @@ public final class ApplicationDefaultChange
                                 return;
                             }
                             // No public CAS against GUI edits/implicit SDK clears is available.
-                            manager.setDefaultApplication(project, livePrevious);
+                            manager.setDefaultApplication(project, previous.application());
                         }
-                        // A raw preference alone does not prove that its application still exists.
-                        if (previousId != null)
-                        {
-                            var found = manager.getApplication(project, previousId);
-                            if (found.isEmpty() || !previousId.equals(found.get().getId()))
-                            {
-                                return;
-                            }
-                        }
-                        if (Objects.equals(previousId, rawId.get()))
-                        {
-                            restored.set(Restoration.RESTORED);
-                        }
+                        confirmRestored(restored);
                     }
                 }, admission::close);
         }
@@ -233,5 +203,66 @@ public final class ApplicationDefaultChange
             return Restoration.PENDING;
         }
         return result.isSuccess() ? restored.get() : Restoration.UNVERIFIED;
+    }
+
+    /** The previous default to put back; the application is {@code null} when there was none. */
+    private record PreviousDefault(IApplication application)
+    {
+    }
+
+    /**
+     * Runs on the restore worker under the coordinator, before the write.
+     *
+     * @return the previous default to restore, or {@code null} when nothing may be written
+     */
+    private PreviousDefault previousToRestore(IProgressMonitor monitor, AtomicReference<Restoration> restored)
+        throws ApplicationException
+    {
+        if (!ownedId.equals(rawId.get()))
+        {
+            restored.set(Restoration.PRESERVED_OTHER);
+            return null;
+        }
+        IApplication livePrevious = null;
+        if (previousId != null)
+        {
+            livePrevious = liveApplication(previousId);
+            if (livePrevious == null)
+            {
+                return null;
+            }
+        }
+        // The lookup can block while a GUI choice or an implicit SDK clear occurs.
+        if (!ownedId.equals(rawId.get()))
+        {
+            restored.set(Restoration.PRESERVED_OTHER);
+            return null;
+        }
+        if (monitor.isCanceled())
+        {
+            return null;
+        }
+        return new PreviousDefault(livePrevious);
+    }
+
+    /** Runs on the restore worker under the coordinator, after the write. */
+    private void confirmRestored(AtomicReference<Restoration> restored) throws ApplicationException
+    {
+        // A raw preference alone does not prove that its application still exists.
+        if (previousId != null && liveApplication(previousId) == null)
+        {
+            return;
+        }
+        if (Objects.equals(previousId, rawId.get()))
+        {
+            restored.set(Restoration.RESTORED);
+        }
+    }
+
+    /** The application the id resolves to, or {@code null} when it no longer resolves to that id. */
+    private IApplication liveApplication(String id) throws ApplicationException
+    {
+        var found = manager.getApplication(project, id);
+        return found.isEmpty() || !id.equals(found.get().getId()) ? null : found.get();
     }
 }

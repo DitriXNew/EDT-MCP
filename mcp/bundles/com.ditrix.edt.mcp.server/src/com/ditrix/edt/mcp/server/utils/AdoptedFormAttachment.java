@@ -47,44 +47,10 @@ public final class AdoptedFormAttachment
         MdObject owner = AdoptedFormLookup.findOwner(tx, source);
         EObject baseOwner = source.eContainer();
         EStructuralFeature feature = source.eContainingFeature();
-        if (owner == null)
+        String refusal = attachmentRefusal(tx, source, allocation, owner, baseOwner, feature);
+        if (refusal != null)
         {
-            return decline(declined, "ownerUnavailable"); //$NON-NLS-1$
-        }
-        if (!(baseOwner instanceof IBmObject))
-        {
-            return decline(declined, "sourceOwnerNotBm"); //$NON-NLS-1$
-        }
-        if (!(allocation instanceof BasicForm) || !(allocation instanceof IBmObject))
-        {
-            return decline(declined, "allocationNotForm"); //$NON-NLS-1$
-        }
-        if (allocation.eContainer() != null || ((IBmObject)allocation).bmGetId() != IBmObject.BM_NULL_ID)
-        {
-            return decline(declined, "allocationAlreadyAttached"); //$NON-NLS-1$
-        }
-        if (allocation.eIsProxy() || allocation.eClass() != source.eClass())
-        {
-            return decline(declined, "allocationTypeOrProxy"); //$NON-NLS-1$
-        }
-        if (!ExtensionServices.isAdopted(allocation))
-        {
-            return decline(declined, "allocationNotAdopted"); //$NON-NLS-1$
-        }
-        if (!originMatches(source, (MdObject)allocation))
-        {
-            return decline(declined, "allocationOriginMismatch"); //$NON-NLS-1$
-        }
-        if (!(feature instanceof EReference) || !((EReference)feature).isContainment() || !feature.isMany())
-        {
-            return decline(declined, "sourceFeatureNotContainment"); //$NON-NLS-1$
-        }
-        IBmObject originalOwner = (IBmObject)baseOwner;
-        if (originalOwner.bmGetId() == IBmObject.BM_NULL_ID
-            || originalOwner.bmGetNamespace() == null || originalOwner.bmGetNamespace() == tx.getNamespace()
-            || originalOwner.bmGetId() != ((IBmObject)owner).bmGetId())
-        {
-            return decline(declined, "ownerIdsOrNamespacesDoNotCollide"); //$NON-NLS-1$
+            return decline(declined, refusal);
         }
         Object contents = owner.eGet(feature);
         if (!(contents instanceof EList<?>))
@@ -93,9 +59,77 @@ public final class AdoptedFormAttachment
         }
         @SuppressWarnings("unchecked")
         EList<EObject> forms = (EList<EObject>)contents;
+        refusal = formsRefusal(source, allocation, forms);
+        if (refusal != null)
+        {
+            return decline(declined, refusal);
+        }
+        return completeWithContent(tx, source, allocation, generator, declined, forms);
+    }
+
+    /** Why the owner, source and allocation do not prove a skipped insertion, or {@code null} when they do. */
+    private static String attachmentRefusal(IBmTransaction tx, BasicForm source, EObject allocation, MdObject owner,
+        EObject baseOwner, EStructuralFeature feature)
+    {
+        if (owner == null)
+        {
+            return "ownerUnavailable"; //$NON-NLS-1$
+        }
+        if (!(baseOwner instanceof IBmObject))
+        {
+            return "sourceOwnerNotBm"; //$NON-NLS-1$
+        }
+        String refusal = allocationRefusal(source, allocation);
+        if (refusal != null)
+        {
+            return refusal;
+        }
+        if (!(feature instanceof EReference) || !((EReference)feature).isContainment() || !feature.isMany())
+        {
+            return "sourceFeatureNotContainment"; //$NON-NLS-1$
+        }
+        IBmObject originalOwner = (IBmObject)baseOwner;
+        if (originalOwner.bmGetId() == IBmObject.BM_NULL_ID
+            || originalOwner.bmGetNamespace() == null || originalOwner.bmGetNamespace() == tx.getNamespace()
+            || originalOwner.bmGetId() != ((IBmObject)owner).bmGetId())
+        {
+            return "ownerIdsOrNamespacesDoNotCollide"; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /** Why the allocation is not the detached adopted copy of the source, or {@code null} when it is. */
+    private static String allocationRefusal(BasicForm source, EObject allocation)
+    {
+        if (!(allocation instanceof BasicForm) || !(allocation instanceof IBmObject))
+        {
+            return "allocationNotForm"; //$NON-NLS-1$
+        }
+        if (allocation.eContainer() != null || ((IBmObject)allocation).bmGetId() != IBmObject.BM_NULL_ID)
+        {
+            return "allocationAlreadyAttached"; //$NON-NLS-1$
+        }
+        if (allocation.eIsProxy() || allocation.eClass() != source.eClass())
+        {
+            return "allocationTypeOrProxy"; //$NON-NLS-1$
+        }
+        if (!ExtensionServices.isAdopted(allocation))
+        {
+            return "allocationNotAdopted"; //$NON-NLS-1$
+        }
+        if (!originMatches(source, (MdObject)allocation))
+        {
+            return "allocationOriginMismatch"; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /** Why the stored forms do not show a false containment, or {@code null} when they do. */
+    private static String formsRefusal(BasicForm source, EObject allocation, EList<EObject> forms)
+    {
         if (forms.isEmpty() || !forms.contains(source))
         {
-            return decline(declined, "notFalseContainment"); //$NON-NLS-1$
+            return "notFalseContainment"; //$NON-NLS-1$
         }
         for (EObject candidate : forms)
         {
@@ -105,43 +139,30 @@ public final class AdoptedFormAttachment
                     || source.getUuid() != null
                         && source.getUuid().equals(((MdObject)candidate).getExtendedConfigurationObject())))
             {
-                return decline(declined, "duplicateForm(" + label(candidate) + ")"); //$NON-NLS-1$ //$NON-NLS-2$
+                return "duplicateForm(" + label(candidate) + ")"; //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
-        BasicForm copy = (BasicForm)allocation;
-        EObject content = copy.getForm();
-        boolean expectsContent = content != null || source.getForm() != null;
-        String expectedFqn = generator == null || !expectsContent ? null
-            : generator.generateExternalPropertyFqn(allocation, MdClassPackage.Literals.BASIC_FORM__FORM);
-        // BasicForm.form is transient; the native copier registers its external top object synchronously.
-        IBmObject registered = expectedFqn == null ? null : tx.getTopObjectByFqn(expectedFqn);
-        if (registered instanceof AbstractForm && !registered.eIsProxy() && BmObjectOwnership.isPrimary(tx, registered))
+        return null;
+    }
+
+    /** The allocation's form content as found inside the write. */
+    private record ContentLookup(EObject content, String expectedFqn, IBmObject registered, boolean linked)
+    {
+    }
+
+    /** Finds the content, then attaches the allocation and moves that content under it. */
+    private static EObject completeWithContent(IBmTransaction tx, BasicForm source, EObject allocation,
+        ITopObjectFqnGenerator generator, Consumer<String> declined, EList<EObject> forms)
+    {
+        ContentLookup lookup = lookupContent(tx, source, allocation, generator);
+        if (lookup == null)
         {
-            content = registered;
+            return decline(declined, "ambiguousLinkedContent"); //$NON-NLS-1$
         }
-        boolean linkedContent = false;
-        if (!(content instanceof IBmObject) || !BmObjectOwnership.isPrimary(tx, (IBmObject)content))
-        {
-            // FormExtender sets mdForm to its allocation, even when that allocation was not inserted.
-            Iterator<IBmObject> objects = tx.getTopObjectIterator();
-            while (objects.hasNext())
-            {
-                IBmObject candidate = objects.next();
-                if (candidate instanceof AbstractForm && !candidate.eIsProxy() && BmObjectOwnership.isPrimary(tx, candidate)
-                    && ((AbstractForm)candidate).getMdForm() == allocation
-                    && (!(candidate instanceof Form) || ((Form)candidate).getExtensionForm() == null))
-                {
-                    if (linkedContent)
-                    {
-                        return decline(declined, "ambiguousLinkedContent"); //$NON-NLS-1$
-                    }
-                    content = candidate;
-                    linkedContent = true;
-                }
-            }
-        }
+        EObject content = lookup.content();
+        String expectedFqn = lookup.expectedFqn();
         String contentState = contentState(tx, content == null ? "missingContent" : "contentNotPrimary", //$NON-NLS-1$ //$NON-NLS-2$
-            expectedFqn, registered, content);
+            expectedFqn, lookup.registered(), content);
         if (content == null && source.getForm() != null)
         {
             return decline(declined, contentState);
@@ -150,29 +171,18 @@ public final class AdoptedFormAttachment
         String oldFqn = null;
         if (content != null)
         {
-            if (!(content instanceof AbstractForm) || !(content instanceof IBmObject) || content.eIsProxy())
+            String refusal = contentRefusal(tx, content, contentState);
+            if (refusal != null)
             {
-                return decline(declined, "contentTypeOrProxy(" + label(content) + ")"); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            if (!BmObjectOwnership.isPrimary(tx, (IBmObject)content))
-            {
-                return decline(declined, contentState);
+                return decline(declined, refusal);
             }
             oldFqn = BmObjectAddress.topFqnOrNull((IBmObject)content);
-            if (oldFqn == null || expectedFqn == null || !linkedContent && !oldFqn.equals(expectedFqn))
+            refusal = contentFqnRefusal(oldFqn, expectedFqn, lookup.linked());
+            if (refusal != null)
             {
-                return decline(declined, "contentFqnMismatch(old=" + oldFqn + ", expected=" + expectedFqn + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                return decline(declined, refusal);
             }
-            Iterator<IBmObject> objects = tx.getTopObjectIterator();
-            while (objects.hasNext())
-            {
-                IBmObject object = objects.next();
-                String fqn = object.bmGetFqn();
-                if (BmObjectOwnership.isPrimary(tx, object) && fqn != null && (fqn.equals(oldFqn) || fqn.startsWith(oldFqn + "."))) //$NON-NLS-1$
-                {
-                    external.add(object);
-                }
-            }
+            external = primaryObjectsUnder(tx, oldFqn);
             if (!external.contains(content))
             {
                 return decline(declined, "contentMissingFromTopObjects(" + oldFqn + ")"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -183,23 +193,128 @@ public final class AdoptedFormAttachment
         if (oldFqn != null)
         {
             String newFqn = generator.generateExternalPropertyFqn(attached, MdClassPackage.Literals.BASIC_FORM__FORM);
-            for (IBmObject object : external)
-            {
-                String fqn = newFqn + object.bmGetFqn().substring(oldFqn.length());
-                IBmObject collision = tx.getTopObjectByFqn(fqn);
-                if (collision != null && collision.bmGetId() != object.bmGetId())
-                {
-                    throw new IllegalStateException("Adopted form content already exists at " + fqn); //$NON-NLS-1$
-                }
-                tx.updateTopObjectFqn(object, fqn);
-                if (object instanceof AbstractForm)
-                {
-                    ((AbstractForm)object).setMdForm((BasicForm)attached);
-                }
-            }
+            moveExternal(tx, external, oldFqn, newFqn, attached);
             ((BasicForm)attached).setForm((AbstractForm)content);
         }
         return attached;
+    }
+
+    /** The allocation's content: registered at its expected FQN, else the one form linked to it; null if ambiguous. */
+    private static ContentLookup lookupContent(IBmTransaction tx, BasicForm source, EObject allocation,
+        ITopObjectFqnGenerator generator)
+    {
+        BasicForm copy = (BasicForm)allocation;
+        EObject content = copy.getForm();
+        boolean expectsContent = content != null || source.getForm() != null;
+        String expectedFqn = generator == null || !expectsContent ? null
+            : generator.generateExternalPropertyFqn(allocation, MdClassPackage.Literals.BASIC_FORM__FORM);
+        // BasicForm.form is transient; the native copier registers its external top object synchronously.
+        IBmObject registered = expectedFqn == null ? null : tx.getTopObjectByFqn(expectedFqn);
+        if (isPrimaryForm(tx, registered))
+        {
+            content = registered;
+        }
+        boolean linkedContent = false;
+        if (!(content instanceof IBmObject) || !BmObjectOwnership.isPrimary(tx, (IBmObject)content))
+        {
+            // FormExtender sets mdForm to its allocation, even when that allocation was not inserted.
+            List<IBmObject> linked = formsLinkedTo(tx, allocation);
+            if (linked.size() > 1)
+            {
+                return null;
+            }
+            if (!linked.isEmpty())
+            {
+                content = linked.get(0);
+                linkedContent = true;
+            }
+        }
+        return new ContentLookup(content, expectedFqn, registered, linkedContent);
+    }
+
+    /** Whether the object is a live form content owned by this transaction's namespace. */
+    private static boolean isPrimaryForm(IBmTransaction tx, IBmObject object)
+    {
+        return object instanceof AbstractForm && !object.eIsProxy() && BmObjectOwnership.isPrimary(tx, object);
+    }
+
+    /** The primary forms whose mdForm is the allocation, in top-object order; stops at the second one. */
+    private static List<IBmObject> formsLinkedTo(IBmTransaction tx, EObject allocation)
+    {
+        List<IBmObject> linked = new ArrayList<>();
+        Iterator<IBmObject> objects = tx.getTopObjectIterator();
+        while (linked.size() < 2 && objects.hasNext())
+        {
+            IBmObject candidate = objects.next();
+            if (isPrimaryForm(tx, candidate)
+                && ((AbstractForm)candidate).getMdForm() == allocation
+                && (!(candidate instanceof Form) || ((Form)candidate).getExtensionForm() == null))
+            {
+                linked.add(candidate);
+            }
+        }
+        return linked;
+    }
+
+    /** Why the found content cannot be moved, or {@code null} when it is a primary live form. */
+    private static String contentRefusal(IBmTransaction tx, EObject content, String contentState)
+    {
+        if (!(content instanceof AbstractForm) || !(content instanceof IBmObject) || content.eIsProxy())
+        {
+            return "contentTypeOrProxy(" + label(content) + ")"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (!BmObjectOwnership.isPrimary(tx, (IBmObject)content))
+        {
+            return contentState;
+        }
+        return null;
+    }
+
+    /** Why the content's FQN does not prove it belongs to the allocation, or {@code null} when it does. */
+    private static String contentFqnRefusal(String oldFqn, String expectedFqn, boolean linkedContent)
+    {
+        if (oldFqn == null || expectedFqn == null || !linkedContent && !oldFqn.equals(expectedFqn))
+        {
+            return "contentFqnMismatch(old=" + oldFqn + ", expected=" + expectedFqn + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        return null;
+    }
+
+    /** The primary top objects at the FQN or under it, in top-object order. */
+    private static List<IBmObject> primaryObjectsUnder(IBmTransaction tx, String oldFqn)
+    {
+        List<IBmObject> external = new ArrayList<>();
+        Iterator<IBmObject> objects = tx.getTopObjectIterator();
+        while (objects.hasNext())
+        {
+            IBmObject object = objects.next();
+            String fqn = object.bmGetFqn();
+            if (BmObjectOwnership.isPrimary(tx, object) && fqn != null && (fqn.equals(oldFqn) || fqn.startsWith(oldFqn + "."))) //$NON-NLS-1$
+            {
+                external.add(object);
+            }
+        }
+        return external;
+    }
+
+    /** Moves the content's top objects from the old FQN to the attached form's one and links them to it. */
+    private static void moveExternal(IBmTransaction tx, List<IBmObject> external, String oldFqn, String newFqn,
+        BasicForm attached)
+    {
+        for (IBmObject object : external)
+        {
+            String fqn = newFqn + object.bmGetFqn().substring(oldFqn.length());
+            IBmObject collision = tx.getTopObjectByFqn(fqn);
+            if (collision != null && collision.bmGetId() != object.bmGetId())
+            {
+                throw new IllegalStateException("Adopted form content already exists at " + fqn); //$NON-NLS-1$
+            }
+            tx.updateTopObjectFqn(object, fqn);
+            if (object instanceof AbstractForm)
+            {
+                ((AbstractForm)object).setMdForm((BasicForm)attached);
+            }
+        }
     }
 
     private static BasicForm attach(IBmTransaction tx, BasicForm source, EObject allocation, EList<EObject> forms)
@@ -233,11 +348,7 @@ public final class AdoptedFormAttachment
     public static String describe(IBmTransaction tx, EObject source, EObject allocation)
     {
         StringBuilder text = new StringBuilder();
-        text.append("source=").append(observed(() -> label(source))) //$NON-NLS-1$
-            .append(", copy=").append(observed(() -> label(allocation))) //$NON-NLS-1$
-            .append(", container=").append(observed(() -> label(allocation == null ? null : allocation.eContainer()))) //$NON-NLS-1$
-            .append(", feature=").append(observed(() -> allocation == null || allocation.eContainingFeature() == null //$NON-NLS-1$
-                ? null : allocation.eContainingFeature().getName()));
+        appendCopy(text, source, allocation);
         BasicForm form = source instanceof BasicForm ? (BasicForm)source : null;
         text.append(", baseOwner=").append(observed(() -> label(form == null ? null : form.eContainer()))); //$NON-NLS-1$
         try
@@ -252,24 +363,7 @@ public final class AdoptedFormAttachment
             text.append(", candidates=["); //$NON-NLS-1$
             if (contents instanceof List<?>)
             {
-                List<?> forms = (List<?>)contents;
-                for (int i = 0; i < Math.min(8, forms.size()); i++)
-                {
-                    EObject candidate = forms.get(i) instanceof EObject ? (EObject)forms.get(i) : null;
-                    if (i > 0)
-                    {
-                        text.append("; "); //$NON-NLS-1$
-                    }
-                    text.append(observed(() -> label(candidate))).append("{adopted=") //$NON-NLS-1$
-                        .append(observed(() -> ExtensionServices.isAdopted(candidate))).append(",primary=") //$NON-NLS-1$
-                        .append(observed(() -> candidate instanceof IBmObject && BmObjectOwnership.isPrimary(tx, (IBmObject)candidate)))
-                        .append(",originUuidMatch=").append(observed(() -> candidate instanceof MdObject && form.getUuid() != null //$NON-NLS-1$
-                            && form.getUuid().equals(((MdObject)candidate).getExtendedConfigurationObject()))).append('}');
-                }
-                if (forms.size() > 8)
-                {
-                    text.append("; ..."); //$NON-NLS-1$
-                }
+                appendCandidates(text, tx, form, (List<?>)contents);
             }
             text.append(']');
         }
@@ -278,6 +372,38 @@ public final class AdoptedFormAttachment
             text.append(", ownerState=unreadable(").append(e.getClass().getSimpleName()).append(')'); //$NON-NLS-1$
         }
         return text.toString();
+    }
+
+    /** Appends the source, the copy and where the copy is contained. */
+    private static void appendCopy(StringBuilder text, EObject source, EObject allocation)
+    {
+        text.append("source=").append(observed(() -> label(source))) //$NON-NLS-1$
+            .append(", copy=").append(observed(() -> label(allocation))) //$NON-NLS-1$
+            .append(", container=").append(observed(() -> label(allocation == null ? null : allocation.eContainer()))) //$NON-NLS-1$
+            .append(", feature=").append(observed(() -> allocation == null || allocation.eContainingFeature() == null //$NON-NLS-1$
+                ? null : allocation.eContainingFeature().getName()));
+    }
+
+    /** Appends the first eight stored forms with what decides whether each is a duplicate. */
+    private static void appendCandidates(StringBuilder text, IBmTransaction tx, BasicForm form, List<?> forms)
+    {
+        for (int i = 0; i < Math.min(8, forms.size()); i++)
+        {
+            EObject candidate = forms.get(i) instanceof EObject ? (EObject)forms.get(i) : null;
+            if (i > 0)
+            {
+                text.append("; "); //$NON-NLS-1$
+            }
+            text.append(observed(() -> label(candidate))).append("{adopted=") //$NON-NLS-1$
+                .append(observed(() -> ExtensionServices.isAdopted(candidate))).append(",primary=") //$NON-NLS-1$
+                .append(observed(() -> candidate instanceof IBmObject && BmObjectOwnership.isPrimary(tx, (IBmObject)candidate)))
+                .append(",originUuidMatch=").append(observed(() -> candidate instanceof MdObject && form.getUuid() != null //$NON-NLS-1$
+                    && form.getUuid().equals(((MdObject)candidate).getExtendedConfigurationObject()))).append('}');
+        }
+        if (forms.size() > 8)
+        {
+            text.append("; ..."); //$NON-NLS-1$
+        }
     }
 
     private static String observed(Supplier<?> read)

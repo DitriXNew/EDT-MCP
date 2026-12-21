@@ -274,7 +274,12 @@ public final class BslMethodRecovery
                 }
                 raw.append(source, 0, Math.min(to, source.length()));
             }
-            String text = raw.toString();
+            return collapse(raw.toString());
+        }
+
+        /** The text with comments dropped and whitespace outside literals collapsed to one space. */
+        private static String collapse(String text)
+        {
             BitSet literal = BslLiteralScanner.protectedCharacters(text);
             StringBuilder signature = new StringBuilder();
             boolean gap = false;

@@ -97,41 +97,56 @@ public final class BslCallPreparation
             pending.remove(snapshot);
             attempted.add(snapshot);
             // Actual cancellation/restarts propagate; unsupported preparation stays unresolved.
-            try
+            if (!prepareOne(snapshot, expired, prepare))
             {
-                Map<Site, SemanticTargets> result = prepare.apply(snapshot);
-                if (!stopped(expired))
-                {
-                    prepared.put(snapshot, Map.copyOf(result));
-                }
-            }
-            catch (OperationCanceledError | OperationCanceledException failure)
-            {
-                // Xtext uses an Error for cancellation as well as Eclipse's RuntimeException.
-                // A deadline leaves the snapshot unresolved; actual cancellation must escape.
-                if (stopped(expired))
-                {
-                    return;
-                }
-                if (failure instanceof OperationCanceledException canceled)
-                {
-                    throw canceled;
-                }
-                throw (OperationCanceledException)new OperationCanceledException().initCause(failure);
-            }
-            catch (RuntimeException failure)
-            {
-                if (Thread.currentThread().isInterrupted() || PlatformFailures.restartReason(failure, null) != null)
-                {
-                    throw failure;
-                }
-                Log.warning("BSL caller preparation unavailable: " + failure); //$NON-NLS-1$
-            }
-            catch (LinkageError failure)
-            {
-                Log.warning("BSL caller preparation unsupported: " + failure); //$NON-NLS-1$
+                return;
             }
         }
+    }
+
+    /**
+     * Prepares one snapshot; a failure that is not a cancellation or a restart leaves it unresolved.
+     *
+     * @return {@code false} when the deadline passed during a cancelled preparation, which ends the pass
+     */
+    private boolean prepareOne(Snapshot snapshot, BooleanSupplier expired,
+        Function<Snapshot, Map<Site, SemanticTargets>> prepare)
+    {
+        try
+        {
+            Map<Site, SemanticTargets> result = prepare.apply(snapshot);
+            if (!stopped(expired))
+            {
+                prepared.put(snapshot, Map.copyOf(result));
+            }
+        }
+        catch (OperationCanceledError | OperationCanceledException failure)
+        {
+            // Xtext uses an Error for cancellation as well as Eclipse's RuntimeException.
+            // A deadline leaves the snapshot unresolved; actual cancellation must escape.
+            if (stopped(expired))
+            {
+                return false;
+            }
+            if (failure instanceof OperationCanceledException canceled)
+            {
+                throw canceled;
+            }
+            throw (OperationCanceledException)new OperationCanceledException().initCause(failure);
+        }
+        catch (RuntimeException failure)
+        {
+            if (Thread.currentThread().isInterrupted() || PlatformFailures.restartReason(failure, null) != null)
+            {
+                throw failure;
+            }
+            Log.warning("BSL caller preparation unavailable: " + failure); //$NON-NLS-1$
+        }
+        catch (LinkageError failure)
+        {
+            Log.warning("BSL caller preparation unsupported: " + failure); //$NON-NLS-1$
+        }
+        return true;
     }
 
     /** Called once per candidate scan, so hashing remains linear in module size, not call count. */

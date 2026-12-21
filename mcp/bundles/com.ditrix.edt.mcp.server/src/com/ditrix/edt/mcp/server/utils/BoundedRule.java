@@ -203,20 +203,10 @@ public final class BoundedRule
             {
                 try
                 {
-                    if (job.join(POLL_MS, new NullProgressMonitor()))
+                    IStatus result = job.join(POLL_MS, new NullProgressMonitor()) ? joinedResult(job, gate) : null;
+                    if (result != null)
                     {
-                        var result = job.getResult();
-                        if (result != null)
-                        {
-                            return result;
-                        }
-                        // A suspended job manager can let join return while still holding the job.
-                        // Do not report a refusal unless we also prevent a later start.
-                        if (gate.giveUp())
-                        {
-                            job.cancel();
-                            return Status.CANCEL_STATUS;
-                        }
+                        return result;
                     }
                 }
                 catch (InterruptedException e)
@@ -243,6 +233,24 @@ public final class BoundedRule
                 Thread.currentThread().interrupt();
             }
         }
+    }
+
+    /** The result of a job whose join returned, a refusal once the gate closed, or {@code null} to keep waiting. */
+    private static IStatus joinedResult(Job job, WriteStartGate gate)
+    {
+        var result = job.getResult();
+        if (result != null)
+        {
+            return result;
+        }
+        // A suspended job manager can let join return while still holding the job.
+        // Do not report a refusal unless we also prevent a later start.
+        if (gate.giveUp())
+        {
+            job.cancel();
+            return Status.CANCEL_STATUS;
+        }
+        return null;
     }
 
     /** @return the resources a rule covers, for an answer */

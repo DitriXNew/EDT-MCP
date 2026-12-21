@@ -158,22 +158,7 @@ public final class BslCallTargetResolver
         FeatureAccess access = invocation.getMethodAccess();
         try
         {
-            List<FeatureEntry> entries = Collections.emptyList();
-            if (access instanceof StaticFeatureAccess local)
-            {
-                entries = local.getFeatureEntries();
-            }
-            else if (access instanceof DynamicFeatureAccess dynamic)
-            {
-                if (dynamic.isSetFeatureEntries())
-                {
-                    entries = dynamic.getFeatureEntries();
-                }
-                if (entries.isEmpty())
-                {
-                    entries = dynamicResolver.resolve(dynamic, expired);
-                }
-            }
+            List<FeatureEntry> entries = featureEntries(access, expired);
             checkInterrupted();
             return new ResolvedCall(invocation, entries == null ? Collections.emptyList() : entries);
         }
@@ -197,6 +182,28 @@ public final class BslCallTargetResolver
             }
             return new ResolvedCall(invocation, Collections.emptyList());
         }
+    }
+
+    /** The access's own feature entries; a dynamic access without any is resolved by its receiver. */
+    private List<FeatureEntry> featureEntries(FeatureAccess access, BooleanSupplier expired)
+    {
+        List<FeatureEntry> entries = Collections.emptyList();
+        if (access instanceof StaticFeatureAccess local)
+        {
+            entries = local.getFeatureEntries();
+        }
+        else if (access instanceof DynamicFeatureAccess dynamic)
+        {
+            if (dynamic.isSetFeatureEntries())
+            {
+                entries = dynamic.getFeatureEntries();
+            }
+            if (entries.isEmpty())
+            {
+                entries = dynamicResolver.resolve(dynamic, expired);
+            }
+        }
+        return entries;
     }
 
     private static void checkInterrupted()

@@ -747,21 +747,7 @@ public final class BoundedJob
                 return Status.OK_STATUS;
             }
         };
-        CompletionListener completionListener = null;
-        if (completion != null || deadline != null)
-        {
-            completionListener = new CompletionListener(jobName, () -> {
-                if (deadline != null)
-                {
-                    deadline.complete();
-                }
-                if (completion != null)
-                {
-                    completion.run();
-                }
-            });
-            completionListener.attach(job);
-        }
+        CompletionListener completionListener = attachCompletion(jobName, job, completion, deadline);
         job.setUser(false);
         try
         {
@@ -785,42 +771,13 @@ public final class BoundedJob
         }
         catch (InterruptedException e)
         {
-            try
-            {
-                if (deadline != null)
-                {
-                    deadline.cancel();
-                }
-                cancelAdmission.run();
-                job.cancel();
-            }
-            finally
-            {
-                // Eclipse cancellation may consume the flag while acquiring its internal locks.
-                Thread.currentThread().interrupt();
-            }
+            cancelInterrupted(job, deadline, cancelAdmission);
             return new Result(Outcome.INTERRUPTED, System.currentTimeMillis() - startMs, e);
         }
 
         if (!finished)
         {
-            if (deadline != null)
-            {
-                deadline.cancel();
-            }
-            // Ask the platform call to unwind at its next monitor poll. It may never poll —
-            // hence the caller already stopped waiting, and the job may outlive this call.
-            cancelAdmission.run();
-            job.cancel();
-            if (!enteredWork.get() && leftTheSchedulerWithoutStarting(job, enteredWork))
-            {
-                // Our own cancel() is what kept it from starting, so the work did not happen and
-                // will not. Saying "it may still be running" here would be a lie in the one
-                // sentence the caller uses to decide whether its state is damaged.
-                return new Result(Outcome.TIMED_OUT_BEFORE_START,
-                    System.currentTimeMillis() - startMs, null);
-            }
-            return new Result(Outcome.TIMED_OUT, System.currentTimeMillis() - startMs, null);
+            return timedOut(job, deadline, cancelAdmission, enteredWork, startMs);
         }
 
         long elapsedMs = System.currentTimeMillis() - startMs;
@@ -837,6 +794,70 @@ public final class BoundedJob
             throw (Error)failureHolder[0];
         }
         return new Result(Outcome.COMPLETED, elapsedMs, failureHolder[0]);
+    }
+
+    /** Attaches the terminal completion (the deadline's, then the caller's) when there is any. */
+    private static CompletionListener attachCompletion(String jobName, Job job, Runnable completion,
+        Deadline deadline)
+    {
+        CompletionListener completionListener = null;
+        if (completion != null || deadline != null)
+        {
+            completionListener = new CompletionListener(jobName, () -> {
+                if (deadline != null)
+                {
+                    deadline.complete();
+                }
+                if (completion != null)
+                {
+                    completion.run();
+                }
+            });
+            completionListener.attach(job);
+        }
+        return completionListener;
+    }
+
+    /** Cancels the job of an interrupted wait and restores the interrupt flag. */
+    private static void cancelInterrupted(Job job, Deadline deadline, Runnable cancelAdmission)
+    {
+        try
+        {
+            if (deadline != null)
+            {
+                deadline.cancel();
+            }
+            cancelAdmission.run();
+            job.cancel();
+        }
+        finally
+        {
+            // Eclipse cancellation may consume the flag while acquiring its internal locks.
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Cancels the job whose wait ran out, and tells whether its work can still be running. */
+    private static Result timedOut(Job job, Deadline deadline, Runnable cancelAdmission, AtomicBoolean enteredWork,
+        long startMs)
+    {
+        if (deadline != null)
+        {
+            deadline.cancel();
+        }
+        // Ask the platform call to unwind at its next monitor poll. It may never poll —
+        // hence the caller already stopped waiting, and the job may outlive this call.
+        cancelAdmission.run();
+        job.cancel();
+        if (!enteredWork.get() && leftTheSchedulerWithoutStarting(job, enteredWork))
+        {
+            // Our own cancel() is what kept it from starting, so the work did not happen and
+            // will not. Saying "it may still be running" here would be a lie in the one
+            // sentence the caller uses to decide whether its state is damaged.
+            return new Result(Outcome.TIMED_OUT_BEFORE_START,
+                System.currentTimeMillis() - startMs, null);
+        }
+        return new Result(Outcome.TIMED_OUT, System.currentTimeMillis() - startMs, null);
     }
 
     /**

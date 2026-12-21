@@ -446,56 +446,7 @@ public final class BinaryToXmlConverter
     {
         if (kind.isExternalObject())
         {
-            // EDT's CLI import takes any directory holding Configuration.xml for a configuration.
-            if (Files.exists(xmlDir.resolve(CONFIGURATION_XML)))
-            {
-                return "The file's name makes the root file of its dump " + CONFIGURATION_XML //$NON-NLS-1$
-                    + ", and EDT imports a dump holding that file as a configuration, not as an " //$NON-NLS-1$
-                    + kind.label() + ". Copy the file under another name and import the copy."; //$NON-NLS-1$
-            }
-            List<Path> roots;
-            try (Stream<Path> entries = Files.list(xmlDir))
-            {
-                roots = entries.filter(p -> Files.isRegularFile(p)
-                    && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml")) //$NON-NLS-1$
-                    .collect(Collectors.toList());
-            }
-            catch (IOException e)
-            {
-                return "The platform dump could not be read: " + PlatformFailures.describe(e); //$NON-NLS-1$
-            }
-            if (roots.size() != 1)
-            {
-                return "The platform dump of the " + kind.label() + " holds " + roots.size() //$NON-NLS-1$ //$NON-NLS-2$
-                    + " root XML files instead of one."; //$NON-NLS-1$
-            }
-            // The platform converts .epf and .erf alike, so the root object says which one it is.
-            String expected = kind == SourceKind.EXTERNAL_REPORT ? "ExternalReport" : "ExternalDataProcessor"; //$NON-NLS-1$ //$NON-NLS-2$
-            String actual = rootObjectName(roots.get(0));
-            if (actual == null)
-            {
-                return "The platform dump could not be read: its root file " + roots.get(0).getFileName() //$NON-NLS-1$
-                    + " is not a metadata object dump."; //$NON-NLS-1$
-            }
-            if (expected.equals(actual))
-            {
-                return null;
-            }
-            String held;
-            if ("ExternalReport".equals(actual)) //$NON-NLS-1$
-            {
-                held = SourceKind.EXTERNAL_REPORT.label();
-            }
-            else if ("ExternalDataProcessor".equals(actual)) //$NON-NLS-1$
-            {
-                held = SourceKind.EXTERNAL_DATA_PROCESSOR.label();
-            }
-            else
-            {
-                held = "object of type " + actual; //$NON-NLS-1$
-            }
-            return "The file's extension promises an " + kind.label() + ", but it holds an " + held //$NON-NLS-1$ //$NON-NLS-2$
-                + ". Rename the file to the matching extension (.epf or .erf) and import it again."; //$NON-NLS-1$
+            return verifyExternalObjectDump(kind, xmlDir);
         }
         Path configurationXml = xmlDir.resolve(CONFIGURATION_XML);
         if (!Files.isRegularFile(configurationXml))
@@ -519,6 +470,63 @@ public final class BinaryToXmlConverter
                 + "omit baseProjectName."; //$NON-NLS-1$
         }
         return null;
+    }
+
+    /** {@link #verifyDump} of an external report or data processor dump. */
+    private static String verifyExternalObjectDump(SourceKind kind, Path xmlDir)
+    {
+        // EDT's CLI import takes any directory holding Configuration.xml for a configuration.
+        if (Files.exists(xmlDir.resolve(CONFIGURATION_XML)))
+        {
+            return "The file's name makes the root file of its dump " + CONFIGURATION_XML //$NON-NLS-1$
+                + ", and EDT imports a dump holding that file as a configuration, not as an " //$NON-NLS-1$
+                + kind.label() + ". Copy the file under another name and import the copy."; //$NON-NLS-1$
+        }
+        List<Path> roots;
+        try (Stream<Path> entries = Files.list(xmlDir))
+        {
+            roots = entries.filter(p -> Files.isRegularFile(p)
+                && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml")) //$NON-NLS-1$
+                .collect(Collectors.toList());
+        }
+        catch (IOException e)
+        {
+            return "The platform dump could not be read: " + PlatformFailures.describe(e); //$NON-NLS-1$
+        }
+        if (roots.size() != 1)
+        {
+            return "The platform dump of the " + kind.label() + " holds " + roots.size() //$NON-NLS-1$ //$NON-NLS-2$
+                + " root XML files instead of one."; //$NON-NLS-1$
+        }
+        // The platform converts .epf and .erf alike, so the root object says which one it is.
+        String expected = kind == SourceKind.EXTERNAL_REPORT ? "ExternalReport" : "ExternalDataProcessor"; //$NON-NLS-1$ //$NON-NLS-2$
+        String actual = rootObjectName(roots.get(0));
+        if (actual == null)
+        {
+            return "The platform dump could not be read: its root file " + roots.get(0).getFileName() //$NON-NLS-1$
+                + " is not a metadata object dump."; //$NON-NLS-1$
+        }
+        if (expected.equals(actual))
+        {
+            return null;
+        }
+        String held = heldObjectLabel(actual);
+        return "The file's extension promises an " + kind.label() + ", but it holds an " + held //$NON-NLS-1$ //$NON-NLS-2$
+            + ". Rename the file to the matching extension (.epf or .erf) and import it again."; //$NON-NLS-1$
+    }
+
+    /** What an external object dump's root object name says the file holds. */
+    private static String heldObjectLabel(String actual)
+    {
+        if ("ExternalReport".equals(actual)) //$NON-NLS-1$
+        {
+            return SourceKind.EXTERNAL_REPORT.label();
+        }
+        if ("ExternalDataProcessor".equals(actual)) //$NON-NLS-1$
+        {
+            return SourceKind.EXTERNAL_DATA_PROCESSOR.label();
+        }
+        return "object of type " + actual; //$NON-NLS-1$
     }
 
     /**
