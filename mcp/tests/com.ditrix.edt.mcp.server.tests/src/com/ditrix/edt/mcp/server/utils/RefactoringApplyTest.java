@@ -8,6 +8,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -24,6 +25,7 @@ import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Path;
+import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.swt.widgets.Display;
@@ -72,6 +74,8 @@ public class RefactoringApplyTest
     @Test
     public void theUiThreadWaitsOnlyItsShortBound() throws InterruptedException
     {
+        assumeTrue("SWT UI tests require Windows or an available display", //$NON-NLS-1$
+            Platform.OS_WIN32.equals(Platform.getOS()) || System.getenv("DISPLAY") != null); //$NON-NLS-1$
         Display current = Display.getCurrent();
         Display own = current == null ? new Display() : null;
         try
