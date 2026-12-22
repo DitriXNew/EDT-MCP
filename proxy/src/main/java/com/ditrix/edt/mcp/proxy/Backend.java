@@ -982,6 +982,9 @@ public final class Backend
      */
     static final long DELETE_ATTEMPT_MILLIS = TimeUnit.SECONDS.toMillis(HANDSHAKE_TIMEOUT_SECONDS);
 
+    /** How long the body of a notification's answer may stay silent; package-visible so a test can lower it. */
+    long notificationBodyMillis = TimeUnit.SECONDS.toMillis(HANDSHAKE_TIMEOUT_SECONDS);
+
     /** {@link #DELETE_ATTEMPT_MILLIS} in effect; package-visible so a test can lower it. */
     long deleteAttemptMillis = DELETE_ATTEMPT_MILLIS;
 
@@ -1173,7 +1176,7 @@ public final class Backend
 
             String initialized = Json.compact(McpRequests.initializedNotification());
             sendMcpRequest(newPostRequest(mode, initialized, issued, HANDSHAKE_TIMEOUT_SECONDS),
-                () -> DiscardedBody.within(HANDSHAKE_TIMEOUT_SECONDS * 1000L));
+                () -> DiscardedBody.within(notificationBodyMillis));
             completed = true;
             return issued;
         }
@@ -1454,7 +1457,7 @@ public final class Backend
     void sendNotification(String rawBody, String session, DeliveryMode mode) throws IOException, InterruptedException
     {
         sendMcpRequest(newPostRequest(mode, rawBody, session, HANDSHAKE_TIMEOUT_SECONDS),
-            () -> DiscardedBody.within(HANDSHAKE_TIMEOUT_SECONDS * 1000L));
+            () -> DiscardedBody.within(notificationBodyMillis));
     }
 
     private HttpResponse<InputStream> sendWithStaleSessionRetry(String rawBody, String acceptHeader,

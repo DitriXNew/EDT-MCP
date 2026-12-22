@@ -1116,17 +1116,26 @@ public final class FakeBackend
     private volatile boolean deepInitializeRefusal;
     private volatile RequestGate bookkeepingBodyGate;
 
-    /** Answers every notification and every {@code DELETE} with a body that stalls until the gate is closed. */
-    RequestGate holdBookkeepingBodies()
+    private volatile boolean bookkeepingBodiesSilent;
+
+    /**
+     * Answers every notification and every {@code DELETE} with a body that stalls until the gate is closed.
+     *
+     * @param silent whether not one byte of the body is sent until then
+     */
+    RequestGate holdBookkeepingBodies(boolean silent)
     {
         RequestGate gate = new RequestGate();
+        bookkeepingBodiesSilent = silent;
         bookkeepingBodyGate = gate;
         return gate;
     }
 
+    private static final int STALLED_BODY_BYTES = 1_000_000;
+
     private final AtomicInteger bodiesGivenUp = new AtomicInteger();
 
-    /** @return how many of the {@link #holdBookkeepingBodies stalled} answers lost their connection to the client */
+    /** @return how many of the {@link #holdBookkeepingBodies(boolean) stalled} answers lost their connection to the client */
     int bodiesGivenUp()
     {
         return bodiesGivenUp.get();
@@ -1135,10 +1144,23 @@ public final class FakeBackend
     private void stallInBody(HttpExchange exchange, RequestGate gate) throws IOException
     {
         gate.held.incrementAndGet();
-        exchange.sendResponseHeaders(200, 1_000_000);
+        exchange.sendResponseHeaders(200, STALLED_BODY_BYTES);
         try
         {
-            // A byte now and then: only a write tells that the client is gone.
+            // The server keeps the headers of an announced body until the first flush.
+            exchange.getResponseBody().flush();
+            if (bookkeepingBodiesSilent)
+            {
+                Poller.quietly(gate.release, RequestGate.MAX_HOLD_SECONDS * 1000);
+                // Only a write tells that the client is gone, and the first ones may still be buffered.
+                byte[] part = new byte[1000];
+                for (int sent = 0; sent < STALLED_BODY_BYTES; sent += part.length)
+                {
+                    exchange.getResponseBody().write(part);
+                    exchange.getResponseBody().flush();
+                }
+                return;
+            }
             while (!Poller.quietly(gate.release, 50))
             {
                 exchange.getResponseBody().write('x');

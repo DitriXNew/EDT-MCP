@@ -153,7 +153,7 @@ public class BackendSessionUpgradeIT
     @Test
     public void anAnswerThatStallsInItsBodyHoldsNeitherAHandshakeNorTheDeleteOfARefusedOne() throws Exception
     {
-        try (FakeBackend.RequestGate stalled = backend.holdBookkeepingBodies())
+        try (FakeBackend.RequestGate stalled = backend.holdBookkeepingBodies(false))
         {
             assertAnswered("notifications/initialized stalls", forwardPing()); //$NON-NLS-1$
             assertEquals("the notification was answered", 1, stalled.held()); //$NON-NLS-1$
@@ -175,6 +175,35 @@ public class BackendSessionUpgradeIT
             Poller.waitUntil("each DELETE is sent, and its connection dropped with the notification's", //$NON-NLS-1$
                 () -> stalled.held() == 4 && another.notificationsUnderWay() == 0 && backend.bodiesGivenUp() == 4);
         }
+    }
+
+    /** Not one byte of the body comes: only the bound on its silence ends these answers. */
+    @Test
+    public void anAnswerWithoutTheBodyItAnnouncedHoldsNeitherANotificationNorADelete() throws Exception
+    {
+        Backend another = FakeBackend.handleAt(backend.getPort());
+        client.notificationBodyMillis = 200;
+        another.deleteAttemptMillis = 200;
+        try (FakeBackend.RequestGate silent = backend.holdBookkeepingBodies(true))
+        {
+            assertAnswered("notifications/initialized is answered without its body", forwardPing()); //$NON-NLS-1$
+            assertAnswered("a later call goes out", forwardPing()); //$NON-NLS-1$
+
+            backend.refuseInitializeTooDeepToRead();
+            try
+            {
+                another.listProjects(5, null);
+                throw new AssertionError("a refused handshake forwards nothing"); //$NON-NLS-1$
+            }
+            catch (Backend.HandshakeRefusedException expected)
+            {
+                // Its session is deleted in the background.
+            }
+            Poller.waitUntil("the DELETE is sent and over", //$NON-NLS-1$
+                () -> silent.held() == 2 && another.notificationsUnderWay() == 0);
+            assertEquals("no body was sent yet", 0, backend.bodiesGivenUp()); //$NON-NLS-1$
+        }
+        Poller.waitUntil("each connection was dropped", () -> backend.bodiesGivenUp() == 2); //$NON-NLS-1$
     }
 
     @Test
