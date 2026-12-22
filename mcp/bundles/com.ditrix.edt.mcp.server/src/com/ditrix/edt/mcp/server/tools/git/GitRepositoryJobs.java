@@ -39,10 +39,10 @@ import com.google.gson.JsonParser;
  * that ends within {@code waitSeconds} answers exactly as an inline command does; otherwise the answer is the
  * running job ({@link GitJobAnswer}) and {@code get_job_status} delivers that same answer.
  * <p>
- * A job holds its repository, and a {@code pull} or {@code merge} also every project of the work tree, until its
- * work has ended: another write command there is refused. The start of the process is the point of no return: a
- * cancel before it changes nothing; after it {@code fetch} and {@code push} can be killed, {@code pull} and
- * {@code merge} cannot, because a kill would leave a half-updated work tree.
+ * A job holds its repository and every project of the work tree until its work has ended: another write command
+ * there is refused, and a {@code fetch} or {@code push} keeps only a deletion off the projects. The start of the process is the
+ * point of no return: a cancel before it changes nothing; after it {@code fetch} and {@code push} can be killed,
+ * {@code pull} and {@code merge} cannot, because a kill would leave a half-updated work tree.
  */
 final class GitRepositoryJobs
 {
@@ -146,10 +146,13 @@ final class GitRepositoryJobs
     private static OperationJob.Call call(List<String> argv, File workTree, String projectName)
     {
         String subcommand = argv.get(1);
+        boolean rewrites = GitRefresh.changesWorkTree(argv);
         // The job budget bounds only the queue and the lock wait; a started git has its own limit.
         return new OperationJob.Call(GitCommand.NAME, "git " + subcommand, whatIsLeft(subcommand), //$NON-NLS-1$
             OperationJob.DEFAULT_BUDGET_MS, new OperationJob.Hold("this repository or a project of its work tree", //$NON-NLS-1$
-                repositoryKey(workTree), ProjectUse.REWRITE, heldProjects(argv, workTree, projectName)),
+                repositoryKey(workTree), rewrites ? ProjectUse.REWRITE : ProjectUse.REPOSITORY,
+                rewrites ? WorkTreeProjects.rewrittenWith(workTree, projectName)
+                    : WorkTreeProjects.insideWith(workTree, projectName)),
             Map.of(GitCommand.KEY_COMMAND, GitRedaction.safeCommand(argv)));
     }
 
@@ -164,11 +167,6 @@ final class GitRepositoryJobs
         {
             return workTree.toPath().toAbsolutePath().normalize();
         }
-    }
-
-    private static Set<String> heldProjects(List<String> argv, File workTree, String projectName)
-    {
-        return GitRefresh.changesWorkTree(argv) ? WorkTreeProjects.rewrittenWith(workTree, projectName) : Set.of();
     }
 
     // ==================== the job ====================

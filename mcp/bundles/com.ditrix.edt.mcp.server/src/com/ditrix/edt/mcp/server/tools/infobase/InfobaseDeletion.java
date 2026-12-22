@@ -18,9 +18,11 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteInfobaseTool;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseDeletionTarget.DeleteContext;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.InfobaseRegistration;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.PublicationScope;
 
 /** Validates a deletion request before attempting to resolve any removable target. */
 public final class InfobaseDeletion
@@ -191,7 +193,8 @@ public final class InfobaseDeletion
         return new OperationJob.Call(DeleteInfobaseTool.NAME, (confirm ? "the deletion of " //$NON-NLS-1$
             : "the deletion preview of ") + targetName(request) + " from project '" + project + "'", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             confirm ? "Check get_applications for project '" + project + "' before deleting again." : null, //$NON-NLS-1$ //$NON-NLS-2$
-            OperationJob.DEFAULT_BUDGET_MS, confirm ? OperationJob.Hold.project(project) : OperationJob.Hold.NOTHING,
+            OperationJob.DEFAULT_BUDGET_MS, confirm ? new OperationJob.Hold("project '" + project + "' or its base", null, //$NON-NLS-1$ //$NON-NLS-2$
+                ProjectUse.DELETE_INFOBASE, PublicationScope.ofName(project)) : OperationJob.Hold.NOTHING,
             Map.of(McpKeys.PROJECT, project));
     }
 

@@ -24,6 +24,7 @@ import org.mockito.Mockito;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.OperationJob;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -206,6 +207,8 @@ public class InfobaseExtensionsJobTest
         String writing = json(tool.execute(confirm)).get("jobId").getAsString(); //$NON-NLS-1$
         String refusal = OperationJob.busyRefusal(jobs, DeleteProjectTool.call("P", false)); //$NON-NLS-1$
         assertEquals(writing, json(refusal).get("blockingJobId").getAsString()); //$NON-NLS-1$
+        assertEquals("a deletion of its infobase too", writing, BackgroundJobAdmission.activeProjectJob(jobs, //$NON-NLS-1$
+            BackgroundJobAdmission.ProjectUse.DELETE_INFOBASE, List.of("P")).getId()); //$NON-NLS-1$
         platform.delete.countDown();
         awaitDeletable();
     }

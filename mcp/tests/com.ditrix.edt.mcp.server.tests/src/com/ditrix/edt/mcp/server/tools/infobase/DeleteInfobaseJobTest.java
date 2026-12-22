@@ -14,6 +14,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -27,7 +29,9 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationMan
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationContext;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
@@ -108,8 +112,13 @@ public class DeleteInfobaseJobTest
     /** The project stays held until the cancelled worker has unwound. */
     private void awaitProjectFree() throws InterruptedException
     {
+        awaitFree(ProjectUse.EXCLUSIVE);
+    }
+
+    private void awaitFree(ProjectUse use) throws InterruptedException
+    {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-        while (BackgroundJobAdmission.activeProjectJob(jobs, "project") != null) //$NON-NLS-1$
+        while (BackgroundJobAdmission.activeProjectJob(jobs, use, List.of("project")) != null) //$NON-NLS-1$
         {
             assertTrue("the project was never released", System.nanoTime() < end); //$NON-NLS-1$
             Thread.sleep(10);
@@ -218,6 +227,47 @@ public class DeleteInfobaseJobTest
         assertEquals(Status.DONE, done.getStatus());
         assertEquals("deleted", JsonParser.parseString((String)done.getResult()).getAsJsonObject() //$NON-NLS-1$
             .get("action").getAsString()); //$NON-NLS-1$
+    }
+
+    /** infobase_extensions and standalone_server hold APPLICATION, update_database and an updating launch PUBLISH. */
+    @Test
+    public void aDeletionAndAJobOnAnApplicationOfTheProjectRefuseEachOther() throws Exception
+    {
+        CountDownLatch finish = new CountDownLatch(1);
+        CountDownLatch removing = new CountDownLatch(1);
+        doAnswer(call -> {
+            removing.countDown();
+            await(finish);
+            return null;
+        }).when(associations).dissociate(state.project, reference, branch);
+        for (ProjectUse use : List.of(ProjectUse.APPLICATION, ProjectUse.PUBLISH))
+        {
+            CountDownLatch working = new CountDownLatch(1);
+            String id = OperationJob.start(jobs, using(use), steps -> {
+                await(working);
+                return "{}"; //$NON-NLS-1$
+            }).getId();
+            assertEquals(use.name(), id, delete(true, 0).get("blockingJobId").getAsString()); //$NON-NLS-1$
+            assertEquals("a refused deletion asks nobody", 0, prompts.get()); //$NON-NLS-1$
+            working.countDown();
+            awaitFree(ProjectUse.DELETE);
+        }
+
+        String deleting = delete(true, 0).get("jobId").getAsString(); //$NON-NLS-1$
+        await(removing);
+        for (ProjectUse use : List.of(ProjectUse.APPLICATION, ProjectUse.PUBLISH))
+        {
+            assertEquals(use.name(), deleting, JsonParser.parseString(OperationJob.busyRefusal(jobs, using(use)))
+                .getAsJsonObject().get("blockingJobId").getAsString()); //$NON-NLS-1$
+        }
+        finish.countDown();
+        assertEquals(Status.DONE, BackgroundJobPolling.poll(jobs, deleting, 30).getStatus());
+    }
+
+    private static OperationJob.Call using(ProjectUse use)
+    {
+        return new OperationJob.Call("other_tool", "other work", "Check it.", 60_000L, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            OperationJob.Hold.project(use, "project"), Map.of()); //$NON-NLS-1$
     }
 
     @Test

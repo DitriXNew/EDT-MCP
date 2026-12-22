@@ -39,6 +39,7 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.base.OperationJob;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -746,6 +747,8 @@ public class StandaloneServerToolTest
             assertTrue(entered.await(30, TimeUnit.SECONDS));
             String refusal = OperationJob.busyRefusal(jobs, DeleteProjectTool.call("P", false)); //$NON-NLS-1$
             assertEquals(stopping, json(refusal).get("blockingJobId").getAsString()); //$NON-NLS-1$
+            assertEquals("a deletion of its infobase too", stopping, BackgroundJobAdmission.activeProjectJob(jobs, //$NON-NLS-1$
+                BackgroundJobAdmission.ProjectUse.DELETE_INFOBASE, List.of("P")).getId()); //$NON-NLS-1$
             release.countDown();
             jobs.await(stopping, 30_000L);
         }

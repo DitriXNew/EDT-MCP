@@ -133,6 +133,14 @@ public final class WorkTreeProjects
         return projects;
     }
 
+    /** The names of the projects {@link #inside} {@code workTree} and the addressed one. */
+    public static Set<String> insideWith(File workTree, String projectName)
+    {
+        Set<String> projects = new LinkedHashSet<>(names(inside(workTree)));
+        projects.add(projectName);
+        return projects;
+    }
+
     /** @return the names of {@code projects} */
     public static List<String> names(Collection<IProject> projects)
     {

@@ -42,6 +42,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.ApplicationUpdateJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
@@ -296,11 +297,64 @@ public class GitRepositoryJobsTest
     {
         String id = id(start("fetch " + hangingRemote(), 0, ALLOWED)); //$NON-NLS-1$
 
-        assertNotNull(git.activeJobRefusal(argv("commit -m x"), workTree(), PROJECT)); //$NON-NLS-1$
+        String refusal = git.activeJobRefusal(argv("commit -m x"), workTree(), PROJECT); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("(job " + id + ", git fetch)")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNull(BackgroundJobAdmission.activeProjectJob(jobs, PROJECT));
 
         remote.close();
         jobs.await(id, 60_000);
+    }
+
+    @Test
+    public void aFetchOrPushAndADeletionOfAProjectOfTheWorkTreeRefuseEachOther() throws Exception
+    {
+        String sibling = "GitJobsSibling1080"; //$NON-NLS-1$
+        IWorkspace workspace = ResourcesPlugin.getWorkspace();
+        IProject project = workspace.getRoot().getProject(sibling);
+        IProjectDescription description = workspace.newProjectDescription(sibling);
+        description.setLocation(org.eclipse.core.runtime.Path.fromOSString(repository.resolve(sibling).toString()));
+        project.create(description, null);
+        try
+        {
+            project.open(null);
+            for (String command : List.of("fetch no-such-remote", "push no-such-remote side")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                CountDownLatch running = new CountDownLatch(1);
+                String id = id(start(command, 0, held(null, running)));
+                for (String held : List.of(PROJECT, sibling))
+                {
+                    assertEquals(command, id, json(OperationJob.busyRefusal(jobs, deletion(held))).get("blockingJobId") //$NON-NLS-1$
+                        .getAsString());
+                    for (ProjectUse free : List.of(ProjectUse.PUBLISH, ProjectUse.EXCLUSIVE, ProjectUse.APPLICATION))
+                    {
+                        assertNull(command + ' ' + free, BackgroundJobAdmission.activeProjectJob(jobs, free, List.of(held)));
+                    }
+                }
+                running.countDown();
+                jobs.await(id, 60_000);
+                awaitRepositoryFree();
+
+                CountDownLatch deleting = new CountDownLatch(1);
+                String deletion = OperationJob.start(jobs, deletion(sibling), steps -> held(null, deleting).get()).getId();
+                String refused = start(command, 0, () -> {
+                    throw new AssertionError("git must not start beside the deletion"); //$NON-NLS-1$
+                });
+                assertEquals(command, deletion, json(refused).get("blockingJobId").getAsString()); //$NON-NLS-1$
+                deleting.countDown();
+                jobs.await(deletion, 60_000);
+                awaitRepositoryFree();
+            }
+        }
+        finally
+        {
+            project.delete(false, true, null);
+        }
+    }
+
+    private static OperationJob.Call deletion(String project)
+    {
+        return new OperationJob.Call("delete_project", "the deletion of '" + project + "'", "Check it.", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            60_000L, OperationJob.Hold.project(ProjectUse.DELETE, project), java.util.Map.of());
     }
 
     @Test
@@ -511,8 +565,14 @@ public class GitRepositoryJobsTest
     public void aTextForTheServerStaysOutOfEveryAnswerAndOfTheJobsRecord() throws Exception
     {
         String token = "TOKEN-do-not-echo"; //$NON-NLS-1$
+        assertServerTextIsNowhere("push --push-option=" + token + " -o " + token + "-2 no-such-remote side", token); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        // Git takes the "--" as the value of --repo, so the option after it is still one.
+        assertServerTextIsNowhere("push --repo -- --push-option=" + token + " no-such-remote side", token); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    private void assertServerTextIsNowhere(String command, String token) throws Exception
+    {
         CountDownLatch release = new CountDownLatch(1);
-        String command = "push --push-option=" + token + " -o " + token + "-2 no-such-remote side"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String pending;
         String refused;
         try (var caller = LocationScrubber.asCaller(List.of(command)))
@@ -531,6 +591,15 @@ public class GitRepositoryJobsTest
             BackgroundJobRenderer.render(failed)))
         {
             assertFalse(text, text.contains(token));
+        }
+        awaitRepositoryFree();
+    }
+
+    private void awaitRepositoryFree() throws Exception
+    {
+        while (git.activeJobRefusal(argv("commit -m x"), workTree(), PROJECT) != null) //$NON-NLS-1$
+        {
+            Thread.sleep(10);
         }
     }
 

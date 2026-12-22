@@ -26,11 +26,13 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
+import com.ditrix.edt.mcp.server.utils.CleanProjectJobs;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -229,6 +231,29 @@ public class OperationJobTest
         assertEquals(ANSWER, OperationJob.await(jobs, ON_PROJECT, first.getId(), 30));
         assertNull(OperationJob.busyRefusal(jobs, ON_PROJECT));
         assertEquals(ANSWER, OperationJob.run(jobs, ON_PROJECT, 30, steps -> ANSWER));
+    }
+
+    @Test
+    public void aRefusalNamesTheHoldersOperationAndClaimsNothingAboutItsState()
+    {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        JobSnapshot holder = OperationJob.start(jobs, ON_PROJECT, steps -> {
+            assertTrue(steps.commit("Creating.")); //$NON-NLS-1$
+            started.countDown();
+            await(finish);
+            return ANSWER;
+        });
+        await(started);
+        String busy = json(OperationJob.busyRefusal(jobs, ON_PROJECT)).get("error").getAsString(); //$NON-NLS-1$
+        String clean = json(CleanProjectJobs.refusal(new BackgroundJobAdmission.Submission(jobs.get(holder.getId()), false),
+            "P")).get("error").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+        finish.countDown();
+        for (String refusal : List.of(busy, clean))
+        {
+            assertTrue(refusal, refusal.contains("(job " + holder.getId() + ", " + ON_PROJECT.operation() + ")")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertFalse(refusal, refusal.contains("Accepted") || refusal.contains("changed yet")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 
     @Test

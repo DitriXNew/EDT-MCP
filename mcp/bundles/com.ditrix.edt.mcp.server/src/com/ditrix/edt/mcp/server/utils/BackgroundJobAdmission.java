@@ -8,10 +8,12 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -29,6 +31,7 @@ public final class BackgroundJobAdmission
     private static final Map<BackgroundJobs, List<Held>> RESOURCES = new WeakHashMap<>();
     private final BackgroundJobs jobs;
     private final String owningTool;
+    private final String operation;
     private final String acceptedMessage;
     private final long timeoutMs;
     private final TimeoutMessages messages;
@@ -46,20 +49,31 @@ public final class BackgroundJobAdmission
         /** Loads the project into an infobase: a database update, a launch that updates first. */
         PUBLISH,
         /** Works on an application of the project: its installed extensions, its server. */
-        APPLICATION;
+        APPLICATION,
+        /** Deletes an infobase of the project, with its registration, server or files. */
+        DELETE_INFOBASE,
+        /** Runs git in the repository the project lies in without changing the project's files: a fetch, a push. */
+        REPOSITORY;
 
         /** Whether jobs of these two uses must not run on one project at the same time. */
         public boolean excludes(ProjectUse other)
         {
-            if (this == DELETE || other == DELETE)
+            return excluded().contains(other);
+        }
+
+        /** The one table of exclusions; it is symmetric. */
+        private Set<ProjectUse> excluded()
+        {
+            return switch (this)
             {
-                return true;
-            }
-            if (this == PUBLISH || other == PUBLISH)
-            {
-                return this == REWRITE || other == REWRITE;
-            }
-            return this != APPLICATION && other != APPLICATION;
+                case EXCLUSIVE -> EnumSet.of(EXCLUSIVE, REWRITE, DELETE, DELETE_INFOBASE);
+                case REWRITE -> EnumSet.of(EXCLUSIVE, REWRITE, DELETE, DELETE_INFOBASE, PUBLISH);
+                case DELETE -> EnumSet.allOf(ProjectUse.class);
+                case PUBLISH -> EnumSet.of(REWRITE, DELETE, DELETE_INFOBASE);
+                case APPLICATION -> EnumSet.of(DELETE, DELETE_INFOBASE);
+                case DELETE_INFOBASE -> EnumSet.of(EXCLUSIVE, REWRITE, DELETE, DELETE_INFOBASE, PUBLISH, APPLICATION);
+                case REPOSITORY -> EnumSet.of(DELETE);
+            };
         }
     }
 
@@ -72,12 +86,20 @@ public final class BackgroundJobAdmission
     public BackgroundJobAdmission(BackgroundJobs jobs, String owningTool, String acceptedMessage,
         long timeoutMs, TimeoutMessages messages)
     {
+        this(jobs, owningTool, owningTool, acceptedMessage, timeoutMs, messages);
+    }
+
+    /** @param operation what a job does, without its state: a call this job keeps from running quotes it */
+    public BackgroundJobAdmission(BackgroundJobs jobs, String owningTool, String operation, String acceptedMessage,
+        long timeoutMs, TimeoutMessages messages)
+    {
         this.jobs = jobs;
         synchronized (RESOURCES)
         {
             running = RESOURCES.computeIfAbsent(jobs, key -> new ArrayList<>());
         }
         this.owningTool = owningTool;
+        this.operation = operation;
         this.acceptedMessage = acceptedMessage;
         this.timeoutMs = timeoutMs;
         this.messages = messages;
@@ -293,6 +315,7 @@ public final class BackgroundJobAdmission
             }
             JobSnapshot started = jobs.startWithTimeoutMessages(owningTool, timeoutMs, acceptedMessage, cancellation,
                 messages, work);
+            jobs.describe(started.getId(), operation);
             for (Object target : targets)
             {
                 running.add(new Held(target, started.getId()));

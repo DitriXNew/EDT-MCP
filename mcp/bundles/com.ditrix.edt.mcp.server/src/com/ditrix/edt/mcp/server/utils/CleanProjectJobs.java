@@ -52,7 +52,12 @@ public final class CleanProjectJobs
      */
     public static String accepted(String projectName)
     {
-        return NAME + " accepted for " + (isAll(projectName) ? "all EDT projects" : "project '" + projectName + "'"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        return NAME + " accepted for " + scope(projectName); //$NON-NLS-1$
+    }
+
+    private static String scope(String projectName)
+    {
+        return isAll(projectName) ? "all EDT projects" : "project '" + projectName + "'"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /** @return whether the name means a clean of all projects */
@@ -92,7 +97,8 @@ public final class CleanProjectJobs
      */
     public static BackgroundJobAdmission admission(BackgroundJobs registry, String projectName, long budgetMs)
     {
-        return new BackgroundJobAdmission(registry, NAME, accepted(projectName), budgetMs, timeoutMessages(budgetMs));
+        return new BackgroundJobAdmission(registry, NAME, "the clean of " + scope(projectName), //$NON-NLS-1$
+            accepted(projectName), budgetMs, timeoutMessages(budgetMs));
     }
 
     /**
@@ -130,8 +136,8 @@ public final class CleanProjectJobs
         }
         if (sameScope)
         {
-            return ToolResult.error("A " + NAME + " job for " + (isAll(projectName) ? "all EDT projects" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                : "project '" + projectName + "'") + " is already running (job " + id + "). " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            return ToolResult.error("A " + NAME + " job for " + scope(projectName) //$NON-NLS-1$ //$NON-NLS-2$
+                + " is already running (job " + id + "). " //$NON-NLS-1$ //$NON-NLS-2$
                 + McpConstants.NOTHING_RAN + " This call started no second clean. Poll get_job_status with this " //$NON-NLS-1$
                 + "jobId for its answer.").put(KEY_JOB_ID, id).toJson(); //$NON-NLS-1$
         }
@@ -141,8 +147,8 @@ public final class CleanProjectJobs
             ? "Repeat this call after that job ends (get_job_status " + id + " shows when)." //$NON-NLS-1$ //$NON-NLS-2$
             : "That job has ended its wait, but its EDT work (a clean build or recovery start that outlived its " //$NON-NLS-1$
                 + "bound) is still running and keeps the project; repeat later, or restart EDT if it stays stuck."; //$NON-NLS-1$
-        return ToolResult.error(NAME + " was refused: held by " + heldBy + " (job " + id + (first.isEmpty() ? "" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            : ", " + first) + "). " + McpConstants.NOTHING_RAN //$NON-NLS-1$ //$NON-NLS-2$
+        return ToolResult.error(NAME + " was refused: held by " + heldBy + " (job " + id //$NON-NLS-1$ //$NON-NLS-2$
+            + ", " + holder.getOperation() + "). " + McpConstants.NOTHING_RAN //$NON-NLS-1$ //$NON-NLS-2$
             + " This request started no job; that job's result is not the answer to this request. " + repeat) //$NON-NLS-1$
             .put(KEY_BLOCKING_JOB_ID, id).toJson();
     }

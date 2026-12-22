@@ -89,11 +89,12 @@ final class MetadataWriteJobs
         BackgroundJobs jobs = tool.backgroundJobs();
         String target = tool.jobTarget(params);
         String what = mutating ? "the write" : "the preview"; //$NON-NLS-1$ //$NON-NLS-2$
-        String accepted = name + " accepted" + (target == null ? "" : " (" + target + ")") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String onTarget = target == null ? "" : " (" + target + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String accepted = name + " accepted" + onTarget //$NON-NLS-1$
             + (readyWaitMs > 0L ? ": waiting for project '" + projectName + "' to become ready, then " + what + "." //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 : ": " + what + " runs in this job."); //$NON-NLS-1$ //$NON-NLS-2$
         AtomicReference<WriteJobStage> stage = new AtomicReference<>(WriteJobStage.NOT_HANDED_OFF);
-        BackgroundJobAdmission admission = new BackgroundJobAdmission(jobs, name, accepted, budgetMs,
+        BackgroundJobAdmission admission = new BackgroundJobAdmission(jobs, name, name + onTarget, accepted, budgetMs,
             timeoutMessages(tool, params, budgetMs));
         try
         {
@@ -200,8 +201,6 @@ final class MetadataWriteJobs
     /** {@link #busy} for a caller that adds its own fields. */
     static ToolResult busyResult(String name, String why, JobSnapshot holder)
     {
-        String holderTarget = holder.getProgress().isEmpty() ? holder.getOwningTool()
-            : holder.getProgress().get(0).getMessage();
         // A job that has ended but keeps its slot still waits for work it started: get_job_status already shows it
         // as ended, so it cannot be the signal to repeat.
         String repeat = holder.getStatus() == BackgroundJobs.Status.RUNNING
@@ -209,7 +208,7 @@ final class MetadataWriteJobs
             : "That job has ended its wait, but EDT work it started (UI work, a background job, a process) still " //$NON-NLS-1$
                 + "runs and keeps what the job held until it ends; repeat this call later."; //$NON-NLS-1$
         return ToolResult.error(name + " was refused: " + why + " (job " + holder.getId() + ", " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            + holderTarget + "). " + McpConstants.NOTHING_RAN + " This request started no job; that job's result " //$NON-NLS-1$ //$NON-NLS-2$
+            + holder.getOperation() + "). " + McpConstants.NOTHING_RAN + " This request started no job; that job's result " //$NON-NLS-1$ //$NON-NLS-2$
             + "is not the answer to this request. " + repeat) //$NON-NLS-1$
             .put("reason", WriteReadinessWait.REASON_BUSY) //$NON-NLS-1$
             .put(KEY_BLOCKING_JOB_ID, holder.getId());

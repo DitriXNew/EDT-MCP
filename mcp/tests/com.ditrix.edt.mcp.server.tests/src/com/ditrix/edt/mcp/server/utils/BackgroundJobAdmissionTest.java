@@ -289,16 +289,22 @@ public class BackgroundJobAdmissionTest
     public void theUseOfAProjectDecidesWhichJobsExcludeEachOther()
     {
         Map<ProjectUse, java.util.Set<ProjectUse>> allowed = Map.of(
-            ProjectUse.EXCLUSIVE, java.util.Set.of(ProjectUse.PUBLISH, ProjectUse.APPLICATION),
-            ProjectUse.REWRITE, java.util.Set.of(ProjectUse.APPLICATION),
+            ProjectUse.EXCLUSIVE, java.util.Set.of(ProjectUse.PUBLISH, ProjectUse.APPLICATION, ProjectUse.REPOSITORY),
+            ProjectUse.REWRITE, java.util.Set.of(ProjectUse.APPLICATION, ProjectUse.REPOSITORY),
             ProjectUse.DELETE, java.util.Set.of(),
-            ProjectUse.PUBLISH, java.util.Set.of(ProjectUse.EXCLUSIVE, ProjectUse.PUBLISH, ProjectUse.APPLICATION),
+            ProjectUse.PUBLISH, java.util.Set.of(ProjectUse.EXCLUSIVE, ProjectUse.PUBLISH, ProjectUse.APPLICATION,
+                ProjectUse.REPOSITORY),
             ProjectUse.APPLICATION, java.util.Set.of(ProjectUse.EXCLUSIVE, ProjectUse.REWRITE, ProjectUse.PUBLISH,
-                ProjectUse.APPLICATION));
+                ProjectUse.APPLICATION, ProjectUse.REPOSITORY),
+            ProjectUse.DELETE_INFOBASE, java.util.Set.of(ProjectUse.REPOSITORY),
+            ProjectUse.REPOSITORY, java.util.Set.of(ProjectUse.EXCLUSIVE, ProjectUse.REWRITE, ProjectUse.PUBLISH,
+                ProjectUse.APPLICATION, ProjectUse.DELETE_INFOBASE, ProjectUse.REPOSITORY));
+        assertEquals("every use has its row", ProjectUse.values().length, allowed.size()); //$NON-NLS-1$
         for (ProjectUse held : ProjectUse.values())
         {
             for (ProjectUse asked : ProjectUse.values())
             {
+                assertEquals(held + " / " + asked, held.excludes(asked), asked.excludes(held)); //$NON-NLS-1$
                 CountDownLatch release = new CountDownLatch(1);
                 try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
                 {
