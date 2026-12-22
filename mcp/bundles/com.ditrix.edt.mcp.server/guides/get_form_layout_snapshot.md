@@ -3,7 +3,7 @@ Returns a YAML snapshot of a form's **calculated WYSIWYG layout**: per-element b
 ## When to use
 - Inspect or compare what a form actually lays out (positions, sizes, visibility) rather than its declarative `.form` definition.
 - Verify a layout change took effect, or diff two states of the same form.
-- On EDT 2026.2, for a rendered PNG instead of layout data, use `get_form_screenshot`.
+- For a rendered PNG instead of layout data, use `get_form_screenshot`.
 
 ## Render mode
 Native rendering gives no per-element bounds. Refresh cannot change that. Use `get_metadata_details` for the element tree or switch to Java rendering for bounds.

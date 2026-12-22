@@ -39,7 +39,7 @@ cannot represent the change, and the user explicitly authorizes the risk.
    `get_form_screenshot` only when rendered appearance is acceptance evidence.
    `get_form_screenshot` is disabled by default; if it is not in `tools/list`,
    report visual evidence as unavailable. When taking a post-change screenshot, use `refresh=true`.
-   EDT 2027.1 exposes no form image. EDT 2026.2 on Windows needs
+   Screenshots on EDT 2027.1 work on Windows only. EDT 2026.2 on Windows needs
    `-DnativeFormBufferedLayoutRender=true` for screenshots. Report missing visual evidence.
 6. Run targeted validation and an authorized runtime UI scenario only when
    interaction behavior must be proven.

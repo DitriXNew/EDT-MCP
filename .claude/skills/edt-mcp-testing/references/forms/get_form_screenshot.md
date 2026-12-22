@@ -1,6 +1,13 @@
 # get_form_screenshot — how to test
 
-EDT 2027.1 exposes no form image. Enable the tool and assert an immediate refusal with no PNG, no buffered flag advice and a pointer to Java layout bounds. A typo in `showElement` must still fail by name.
+## EDT 2027.1
+
+The tool reads the editor's preview, on Windows only and without a JVM flag. Enable the tool, then look at each PNG and compare it with the form:
+- `CommonForm.Form` by `fqn`, then without `fqn` on the active editor: the whole form, no selection outline.
+- `showElement` of a page, of an element on that page and of an element outside Pages; the next capture without it shows the page from before.
+- `refresh: true` after an edit: the edit is in the image.
+- The same calls with another editor on top, with EDT minimized, and with native rendering switched off in the form preferences.
+- A typo in `showElement` fails by name. On Linux/macOS every other capture is refused without a PNG and points to Java layout bounds.
 
 ## EDT 2026.2 only
 

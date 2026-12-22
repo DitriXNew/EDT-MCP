@@ -113,6 +113,27 @@ public class FormLayoutSnapshotServiceTest
         assertEquals(java.util.Set.of(TypedMember.class.getName() + ".getOriginalFormEntity"), failures.get(service));
     }
 
+    @Test public void layoutHelpersHaveNoFormEntityButLayoutElementsAreLookedUp() throws Exception
+    {
+        var service = new FormLayoutSnapshotService();
+        var lookup = FormLayoutSnapshotService.class.getDeclaredMethod("getOriginalFormEntity", Object.class, EObject.class);
+        lookup.setAccessible(true);
+        var layout = EcoreFactory.eINSTANCE.createEPackage();
+        var base = EcoreFactory.eINSTANCE.createEClass();
+        base.setName("HippoLayElementBase");
+        var element = EcoreFactory.eINSTANCE.createEClass();
+        element.setName("HippoLayGroup");
+        element.getESuperTypes().add(base);
+        var helper = EcoreFactory.eINSTANCE.createEClass();
+        helper.setName("VirtualGridElementDescription");
+        layout.getEClassifiers().addAll(java.util.List.of(base, element, helper));
+        var session = new LayoutSession();
+
+        assertNull(lookup.invoke(service, session, layout.getEFactoryInstance().create(helper)));
+        var group = layout.getEFactoryInstance().create(element);
+        assertSame(group, lookup.invoke(service, session, group));
+    }
+
     @Test public void oneArgumentMemberIsFoundByItsDeclaredParameterType() throws Exception
     {
         var service = new FormLayoutSnapshotService();

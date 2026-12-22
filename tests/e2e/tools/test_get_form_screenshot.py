@@ -25,8 +25,9 @@ WIRE SHAPE (why this file reads r.raw, not r.text/r.structured)
                   assert_error / assert_error_quality.
 
 RENDER DEPENDENCY
-  EDT 2027.1 must refuse without an image. EDT 2026.2 native buffered captures must return PNG,
-  except on a Linux/macOS host whose virtual display gives EDT nothing to buffer.
+  EDT 2027.1 on Windows must return a PNG in both render modes; on Linux/macOS it must refuse.
+  EDT 2026.2 native buffered captures must return PNG, except on a Linux/macOS host whose virtual
+  display gives EDT nothing to buffer.
 
   Read-only w.r.t. model + disk (it only opens/activates an editor and reads
   pixels), so every test ends with assert_no_diff().
@@ -55,6 +56,7 @@ import os
 from harness import (
     buffered_form_render_at_startup,
     native_form_layout_render_mode,
+    png_colours,
     E2ESkip,
     call,
     assert_ok,
@@ -137,18 +139,24 @@ def test_screenshot_is_explicitly_enabled_and_advertises_the_session_warning():
         "Enable get_form_screenshot in Window > Preferences > MCP Server > Tools before "
         "running screenshot e2e; CI seeds this explicit opt-in before EDT boots")
     description = entry.get("description", "")
-    for clause in ("EDT 2027.1 exposes no form image", "EDT 2026.2", "ATTENTION", "disabled by default", "-DnativeFormBufferedLayoutRender=true",
+    for clause in ("EDT 2027.1 needs no flag", "Windows only", "EDT 2026.2", "ATTENTION", "disabled by default", "-DnativeFormBufferedLayoutRender=true",
                    "1cedt.ini", "grey rectangle", "EDT behaviour", "whole session", "restart",
                    "get_tool_guide('get_form_screenshot')"):
         assert clause in description, "screenshot description lost %r: %s" % (clause, description)
     assert_no_diff("listing the explicitly enabled screenshot tool is read-only")
 
 
-def _assert_no_image_source(result):
-    error = assert_error(result, "EDT without a form image source")
-    assert "EDT 2027.1 exposes no form image" in error and "get_form_layout_snapshot" in error, error
-    assert "nativeFormBufferedLayoutRender" not in error and "wait budget" not in error, error
-    assert not _blob(result), "the host control is not the form"
+def _reads_preview():
+    """EDT 2027.1: the image comes from the editor's preview, which the tool reads on Windows only.
+    The suite shares the fixture folder with the server, so this process runs on the server's system."""
+    return buffered_form_render_at_startup() is None
+
+
+def _assert_windows_only(result):
+    error = assert_error(result, "EDT 2027.1 outside Windows")
+    assert "on Windows only" in error and "get_form_layout_snapshot" in error, error
+    assert "nativeFormBufferedLayoutRender" not in error, error
+    assert not _blob(result), "a refusal must carry no image"
 
 
 def _virtual_display_refusal(result):
@@ -161,8 +169,10 @@ def _virtual_display_refusal(result):
 
 def _assert_capture(result):
     buffered = buffered_form_render_at_startup()
-    if buffered is None:
-        _assert_no_image_source(result)
+    if buffered is None and os.name == "nt":
+        _form_image(result, "form preview capture")
+    elif buffered is None:
+        _assert_windows_only(result)
     elif _virtual_display_refusal(result):
         return
     elif buffered == "on" and native_form_layout_render_mode() == "on":
@@ -272,12 +282,26 @@ def _png(result, ctx):
     return blob
 
 
+def _form_image(result, ctx):
+    """The PNG blob of a capture that shows a painted form: text and controls, not one flat colour."""
+    blob = _png(result, ctx)
+    colours = png_colours(blob)
+    total = sum(colours.values())
+    painted = total - colours.most_common(1)[0][1]
+    assert len(colours) >= 16 and painted * 200 >= total, (
+        "[%s] the image is blank: %d colours, %d of %d pixels differ from the background"
+        % (ctx, len(colours), painted, total))
+    return blob
+
+
 @e2e_test(tool="get_form_screenshot", kind="read")
 def test_show_element_switches_the_page_and_puts_the_editor_back():
     """showElement must really switch the page, and the editor must not stay on it.
 
     The prerequisites come from get_server_status, never from the tool's own failure:
-      * EDT 2027.1: a known name gets the image-source refusal in either mode.
+      * EDT 2027.1 on Linux/macOS: a known name gets the Windows-only refusal.
+      * EDT 2027.1 on Windows: every capture below MUST succeed in either render mode, and the
+        capture afterwards must equal the baseline.
       * EDT 2026.2 Java render (-DnativeFormLayoutRender=false): a KNOWN name is refused with the
         restart advice - never a not-found, never the default page as success.
       * Native render with -DnativeFormBufferedLayoutRender reported OFF at startup: no
@@ -299,14 +323,14 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
     from a plain default-page render. The restore is best effort by EDT's design (it
     re-selects the editor's last selection; other Pages groups return to their default
     pages); FormPageSwitchTest pins its render sequence, not native pixels."""
-    if buffered_form_render_at_startup() is None:
-        _assert_no_image_source(call("get_form_screenshot", {
+    preview = _reads_preview()
+    if preview and os.name != "nt":
+        _assert_windows_only(call("get_form_screenshot", {
             "projectName": PROJECT, "fqn": "CommonForm.Form", "showElement": "ExtraPageLabel", "refresh": True,
         }))
         assert_no_diff("a refused screenshot must not change the form")
         return
-    mode = native_form_layout_render_mode()
-    if mode == "off":
+    if not preview and native_form_layout_render_mode() == "off":
         r = call("get_form_screenshot", {
             "projectName": PROJECT,
             "fqn": "CommonForm.Form",
@@ -318,22 +342,23 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
         assert_no_diff("a screenshot read must not touch the project on disk")
         return
 
-    if buffered_form_render_at_startup() == "off":
+    if not preview and buffered_form_render_at_startup() == "off":
         raise E2ESkip("EDT started without -DnativeFormBufferedLayoutRender=true, so this "
                       "install produces no form image")
 
     opening = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
-    if _virtual_display_refusal(opening):
+    if not preview and _virtual_display_refusal(opening):
         # The base capture, not showElement, is what is missing. Every capture after this one must succeed.
         raise E2ESkip("this install renders no form image even without showElement: %s"
                       % opening.error_text()[:160])
-    _png(opening, "opening capture")
-    baseline = _png(call("get_form_screenshot", {}), "baseline capture of the active editor")
-    outside = _png(call("get_form_screenshot", {"showElement": "OK"}), "showElement=OK")
-    page = _png(call("get_form_screenshot", {"showElement": "PageExtra"}), "showElement=PageExtra")
-    element = _png(call("get_form_screenshot", {"showElement": "extrapagelabel"}),
-                   "showElement=extrapagelabel")
-    after = _png(call("get_form_screenshot", {}), "active-editor capture after showElement")
+    image = _form_image if preview else _png
+    image(opening, "opening capture")
+    baseline = image(call("get_form_screenshot", {}), "baseline capture of the active editor")
+    outside = image(call("get_form_screenshot", {"showElement": "OK"}), "showElement=OK")
+    page = image(call("get_form_screenshot", {"showElement": "PageExtra"}), "showElement=PageExtra")
+    element = image(call("get_form_screenshot", {"showElement": "extrapagelabel"}),
+                    "showElement=extrapagelabel")
+    after = image(call("get_form_screenshot", {}), "active-editor capture after showElement")
 
     assert outside == baseline, (
         "an element outside every Pages group is already visible: nothing may be re-rendered")
@@ -342,7 +367,25 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
         "an element on PageExtra must give the same image as the page itself (same page, "
         "no selection frame); they differ")
     assert after != page, "after showElement the editor still shows PageExtra: it was not put back"
+    assert not preview or after == baseline, "after showElement the editor does not show what it showed before"
     assert_no_diff("a screenshot read must not touch the project on disk")
+
+
+@e2e_test(tool="get_form_screenshot", kind="write-metadata")
+def test_refresh_shows_an_edit_made_after_the_last_capture():
+    """refresh=true must return the form as it is after the edit, not the picture rendered before it."""
+    before = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
+    _assert_capture(before)
+    if before.is_error:
+        raise E2ESkip("this install renders no form image: %s" % before.error_text()[:160])
+    assert_ok(call("modify_metadata", {
+        "projectName": PROJECT, "fqn": "CommonForm.Form.Decoration.MainPageLabel",
+        "properties": [{"name": "title", "value": "Edited after the first capture", "language": "en"}],
+    }), "edit the label on the first page")
+    after = call("get_form_screenshot", {"refresh": True})
+    _assert_capture(after)
+    assert _png(after, "capture after the edit") != _png(before, "capture before the edit"), (
+        "refresh=true returned the picture from before the edit")
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")

@@ -27,6 +27,7 @@ public final class WindowsNative implements WindowsWindowController.Api
         boolean EnumDesktopWindows(HANDLE desktop, WinUser.WNDENUMPROC callback, Pointer data);
         boolean EnumWindows(WinUser.WNDENUMPROC callback, Pointer data);
         boolean IsIconic(HWND window);
+        boolean IsHungAppWindow(HWND window);
     }
 
     private static final class DesktopLibrary

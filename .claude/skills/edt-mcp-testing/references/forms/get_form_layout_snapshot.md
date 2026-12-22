@@ -8,7 +8,7 @@ It can **open and activate a form automatically** when `fqn` is given, otherwise
 the currently active form editor. Implemented by `GetFormLayoutSnapshotTool`
 (`ResponseType.TEXT`, output serialized with SnakeYAML block style — NOT JSON).
 
-This is the structured/numeric sibling of `get_form_screenshot` (PNG on EDT 2026.2). Use it
+This is the structured/numeric sibling of `get_form_screenshot` (PNG). Use it
 when you want element positions and properties as data instead of an image. It does **not**
 mutate the model (it only opens an editor and reads layout projections via reflection), so no
 git revert is needed.

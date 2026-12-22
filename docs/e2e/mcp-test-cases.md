@@ -320,9 +320,9 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 - **Validated 2026‑06‑01:** PARTIAL — formSize 978×731, elementCount 0 (native render; warning present). Needs render config for element bounds.
 
 ### get_form_screenshot
-- **Type:** read (opens form WYSIWYG) · **Runnable on IRP:** PNG on EDT 2026.2 only
+- **Type:** read (opens form WYSIWYG) · **Runnable on IRP:** PNG (EDT 2027.1: Windows only)
 - **Cases:** `{projectName:"IRP", fqn:"Catalog.Agreements.Form.ItemForm", refresh:true}` → PNG.
-- **Assert:** EDT 2027.1 refuses without an image and suggests Java layout bounds. EDT 2026.2 with native buffered rendering must return a real PNG (Windows requires `-DnativeFormBufferedLayoutRender=true`).
+- **Assert:** EDT 2027.1 returns a real PNG on Windows and refuses on Linux/macOS. EDT 2026.2 with native buffered rendering must return a real PNG (Windows requires `-DnativeFormBufferedLayoutRender=true`).
 - **Validated 2026‑06‑01:** blank PNG (flag was absent). Flag added to test EDT; re‑validate after next restart.
 
 ---
@@ -515,7 +515,7 @@ whole suite by calling the `mcp__EDT-MCP-Server__*` tools and recording PASS/FAI
 |---|---------|------|--------|
 | 1 | `get_method_call_hierarchy direction:"callers"` returned 0 for clearly‑called methods | **bug → FIXED** | card `b1` closed; text‑prefilter + AST confirm (callers 37 / 8 validated live) |
 | 2 | `validate_query` issues list sometimes duplicated (same error with/without `offset`) | polish | note here; card if confirmed systematic |
-| 3 | Per-element bounds require Java rendering. Only EDT 2026.2 supports form screenshots | env/config | check `get_server_status` |
+| 3 | Per-element bounds require Java rendering. Form screenshots on EDT 2027.1 require Windows | env/config | check `get_server_status` |
 | 4 | `update_database` blocked by safety classifier even on error path | expected | document as approval‑gated |
 | 5 | `rename`/`delete` preview on real objects classifier‑gated | expected | document as approval‑gated |
 | 6 | `create_metadata` + `terminate_launch` absent from session tool registry (stale cached tools/list; server was down at start) | harness | re‑validate with a fresh MCP connection |

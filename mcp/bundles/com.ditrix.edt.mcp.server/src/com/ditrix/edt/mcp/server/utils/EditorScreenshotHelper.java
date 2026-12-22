@@ -840,13 +840,15 @@ public final class EditorScreenshotHelper
     public static final class ShowElementTarget
     {
         private final String name;
+        private final FormItem item;
         private final int itemId;
         private final boolean onPage;
         private final String error;
 
-        private ShowElementTarget(String name, int itemId, boolean onPage, String error)
+        private ShowElementTarget(String name, FormItem item, int itemId, boolean onPage, String error)
         {
             this.name = name;
+            this.item = item;
             this.itemId = itemId;
             this.onPage = onPage;
             this.error = error;
@@ -854,12 +856,12 @@ public final class EditorScreenshotHelper
 
         static ShowElementTarget resolved(String name, int itemId, boolean onPage)
         {
-            return new ShowElementTarget(name, itemId, onPage, null);
+            return new ShowElementTarget(name, null, itemId, onPage, null);
         }
 
         static ShowElementTarget failed(String name, String error)
         {
-            return new ShowElementTarget(name, 0, false, error);
+            return new ShowElementTarget(name, null, 0, false, error);
         }
 
         /** @return whether a Pages group encloses the element, i.e. showing it may switch a page */
@@ -872,6 +874,12 @@ public final class EditorScreenshotHelper
         public String getName()
         {
             return name;
+        }
+
+        /** @return the element itself, set when {@link EditorScreenshotHelper#resolveShowElement} found it */
+        public FormItem getItem()
+        {
+            return item;
         }
 
         /** @return the form item id to select, valid when {@link #getError()} is {@code null} */
@@ -918,7 +926,7 @@ public final class EditorScreenshotHelper
         {
             return ShowElementTarget.failed(elementName, elementNotFoundMessage(form, elementName));
         }
-        return ShowElementTarget.resolved(elementName, formItem.getId(), isInPagesGroup(formItem));
+        return new ShowElementTarget(elementName, formItem, formItem.getId(), isInPagesGroup(formItem), null);
     }
 
     /** Whether a Pages group encloses the item (a page itself included). */

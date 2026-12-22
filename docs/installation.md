@@ -64,7 +64,7 @@ the published files. EDT does not run these commands during automatic updates.
 
 ## Required JVM flag for form screenshots
 
-EDT 2027.1 exposes no form image to `get_form_screenshot`. The buffered flag has no effect. For element bounds disable native rendering in form preferences, or restart with `-DnativeFormLayoutRender=false` if overridden.
+On EDT 2027.1 `get_form_screenshot` needs no JVM flag and works on Windows only. The buffered flag has no effect. The tool is **disabled by default**: enable it in **Window > Preferences > MCP Server > Tools**. For element bounds disable native rendering in form preferences, or restart with `-DnativeFormLayoutRender=false` if overridden.
 
 ### EDT 2026.2 only
 
