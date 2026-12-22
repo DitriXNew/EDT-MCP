@@ -383,19 +383,18 @@ public class CleanProjectTool implements IMcpTool
     static String revalidationClean(BackgroundJobs registry, CleanRunner runner, String projectName,
         long cleanTimeoutMs, long waitMs)
     {
-        return submit(registry, (name, timeoutMs, hooks) -> cleanOnceBuildEnded(runner, name, timeoutMs, hooks),
-            projectName, cleanTimeoutMs, waitMs);
+        return submit(registry, (name, timeoutMs, hooks) -> cleanOnceBuildEnded(runner, name, timeoutMs, hooks,
+            new BoundedJob.Deadline(EXPORT_BUILD_WAIT_MS)), projectName, cleanTimeoutMs, waitMs);
     }
 
     /** How long a revalidation waits for a build that is under way: the export before it usually starts one. */
-    private static final long EXPORT_BUILD_WAIT_SECONDS = 60;
+    private static final long EXPORT_BUILD_WAIT_MS = 60_000;
     private static final long EXPORT_BUILD_POLL_MS = 500;
 
     /** Runs the clean, and runs it again while it is refused, with nothing done, because a project is building. */
-    private static String cleanOnceBuildEnded(CleanRunner runner, String projectName, long cleanTimeoutMs,
-        CleanJobHooks hooks) throws Exception // NOSONAR as the runner's
+    static String cleanOnceBuildEnded(CleanRunner runner, String projectName, long cleanTimeoutMs,
+        CleanJobHooks hooks, BoundedJob.Deadline buildWait) throws Exception // NOSONAR as the runner's
     {
-        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(EXPORT_BUILD_WAIT_SECONDS);
         AtomicBoolean committed = new AtomicBoolean();
         Set<String> reported = new HashSet<>();
         CleanJobHooks repeated = new CleanJobHooks(() -> {
@@ -410,8 +409,8 @@ public class CleanProjectTool implements IMcpTool
         while (true)
         {
             String answer = runner.run(projectName, cleanTimeoutMs, repeated);
-            long now = System.nanoTime();
-            if (committed.get() || !refusedAsBuilding(answer) || until - now <= 0 || hooks.deadlineNanos() - now <= 0)
+            if (committed.get() || !refusedAsBuilding(answer) || buildWait.remainingMs() == 0
+                || hooks.deadlineNanos() - System.nanoTime() <= 0)
             {
                 return answer;
             }

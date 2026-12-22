@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.After;
@@ -23,6 +24,7 @@ import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanJobHooks;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanRunner;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
@@ -314,6 +316,29 @@ public class CleanProjectToolJobTest
             return calls.incrementAndGet() < 3 ? BUILDING_JSON : DONE_JSON;
         }, "X", 60_000, 10_000));
         assertEquals(3, calls.get());
+    }
+
+    /** A build that does not end: the refusal is the answer once the wait or the job's own budget has run out. */
+    @Test
+    public void revalidationCleanGivesUpOnABuildThatDoesNotEnd() throws Exception
+    {
+        AtomicLong clock = new AtomicLong();
+        AtomicInteger calls = new AtomicInteger();
+        CleanRunner building = (name, timeoutMs, hooks) -> {
+            clock.addAndGet(TimeUnit.SECONDS.toNanos(30));
+            calls.incrementAndGet();
+            return BUILDING_JSON;
+        };
+        assertEquals(BUILDING_JSON, CleanProjectTool.cleanOnceBuildEnded(building, "X", 60_000,
+            CleanProjectTool.CleanJobHooks.sync(60_000), new BoundedJob.Deadline(60_000, clock::get)));
+        assertEquals("at 30 s of 60 it is repeated, at 60 s it is not", 2, calls.get());
+
+        calls.set(0);
+        CleanProjectTool.CleanJobHooks spent = new CleanProjectTool.CleanJobHooks(() -> true, () -> () -> { },
+            line -> { }, System.nanoTime() - 1);
+        assertEquals(BUILDING_JSON, CleanProjectTool.cleanOnceBuildEnded(building, "X", 60_000, spent,
+            new BoundedJob.Deadline(3_600_000)));
+        assertEquals("the job's own budget ends it too", 1, calls.get());
     }
 
     @Test
