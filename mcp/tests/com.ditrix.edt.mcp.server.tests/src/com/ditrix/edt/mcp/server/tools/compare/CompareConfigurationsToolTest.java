@@ -3359,6 +3359,10 @@ public class CompareConfigurationsToolTest
         /** The comparison finishes, and its job reports, while a withheld hand-back is being answered. */
         private volatile boolean finishDuringWithheldHandBack;
         private final CountDownLatch reported = new CountDownLatch(1);
+        /** Hold the job while it reads the report, or while it gives up the claim of a launch that failed. */
+        private volatile CountDownLatch reportGate = new CountDownLatch(0);
+        private volatile CountDownLatch withdrawalGate = new CountDownLatch(0);
+        private final CountDownLatch withdrawalEntered = new CountDownLatch(1);
         /** The production backend that owns {@link #enginesComparisonId}; {@code null} keeps every answer scripted. */
         private Backend engine;
         private String enginesComparisonId;
@@ -3401,6 +3405,8 @@ public class CompareConfigurationsToolTest
         {
             withdrawnClaims.add(claim.comparisonId());
             standingClaims.remove(claim.comparisonId());
+            withdrawalEntered.countDown();
+            pass(withdrawalGate);
         }
 
         @Override
@@ -3493,6 +3499,7 @@ public class CompareConfigurationsToolTest
         {
             reports.add(comparisonId);
             reported.countDown();
+            pass(reportGate);
             return report;
         }
 
@@ -3530,6 +3537,18 @@ public class CompareConfigurationsToolTest
         public boolean isStarting(String comparisonId)
         {
             return engine != null ? engine.isStarting(comparisonId) : startingProjects;
+        }
+
+        private static void pass(CountDownLatch gate)
+        {
+            try
+            {
+                gate.await(30, TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
         }
 
         private void awaitReported()
@@ -4339,6 +4358,59 @@ public class CompareConfigurationsToolTest
         assertEquals(CancellationOutcome.TERMINATED, jobs.cancel(jobId).getOutcome());
 
         assertEquals(3, backend.handBacks());
+    }
+
+    /** The job has concluded and still reads its report when the handler's late hand-back fails. */
+    @Test
+    public void testACancelAfterAFailedLateHandBackIsPerformed() throws Exception
+    {
+        backend.reportGate = new CountDownLatch(1);
+        try
+        {
+            backend.keepRunning();
+            backend.startingProjects = true;
+            backend.finishDuringWithheldHandBack = true;
+            backend.answerHandBackWith(SlotHandback.Verdict.NOT_FREED);
+            String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(backend.awaitStarted());
+            CancellationResult failed = jobs.cancel(jobId);
+            assertEquals(failed.getDetail(), CancellationOutcome.ALREADY_COMMITTED, failed.getOutcome());
+            assertEquals("the withheld hand-back and the late one", 2, backend.handBacks()); //$NON-NLS-1$
+            backend.answerHandBackWith(SlotHandback.Verdict.FREED);
+
+            CancellationResult repeated = jobs.cancel(jobId);
+
+            assertEquals(repeated.getDetail(), CancellationOutcome.TERMINATED, repeated.getOutcome());
+            assertEquals(3, backend.handBacks());
+        }
+        finally
+        {
+            backend.reportGate.countDown();
+        }
+    }
+
+    /** Nothing was started, so no cancellation of it may ever claim a verified stop, a repeated one included. */
+    @Test
+    public void testARepeatedCancelOfAFailedLaunchClaimsNoStopEither() throws Exception
+    {
+        backend.withdrawalGate = new CountDownLatch(1);
+        try
+        {
+            backend.failStartWith("EDT refused the launch"); //$NON-NLS-1$
+            String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(backend.withdrawalEntered.await(10, TimeUnit.SECONDS));
+
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                CancellationResult result = jobs.cancel(jobId);
+                assertEquals(result.getDetail(), CancellationOutcome.ALREADY_COMMITTED, result.getOutcome());
+                assertContains(result.getDetail(), "could not be started at all"); //$NON-NLS-1$
+            }
+        }
+        finally
+        {
+            backend.withdrawalGate.countDown();
+        }
     }
 
     @Test

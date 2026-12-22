@@ -478,7 +478,7 @@ final class ComparisonJob
             {
                 if (!launch.launchOwesStop())
                 {
-                    return stopAfterTheJob(launch.comparisonId.get());
+                    return stopAfterTheJob(launch, launch.comparisonId.get());
                 }
                 // Out of time, and the launch is the only thing left that can reach the
                 // comparison it is starting. The promise is deliberately weak: the launch takes
@@ -501,7 +501,7 @@ final class ComparisonJob
                     + "EDT yet and the launch saw this cancellation in time, so nothing was " //$NON-NLS-1$
                     + "started at all.", null); //$NON-NLS-1$
             }
-            return CommittedCancellation.notStopped(
+            return notStopped(launch,
                 "The comparison could not be started at all, so there was nothing to stop; " //$NON-NLS-1$
                     + "the job ends by itself with its own error."); //$NON-NLS-1$
         }
@@ -516,7 +516,7 @@ final class ComparisonJob
         {
             if (!launch.passStopToLaunch())
             {
-                return stopAfterTheJob(id);
+                return stopAfterTheJob(launch, id);
             }
             return CommittedCancellation.stopInitiated("The stop of comparison '" + id //$NON-NLS-1$
                 + "' is recorded and not delivered yet: EDT is still starting the comparison, and one " //$NON-NLS-1$
@@ -525,23 +525,18 @@ final class ComparisonJob
                 + "large configuration can take minutes. Poll get_job_status until the job is cancelled " //$NON-NLS-1$
                 + "before starting another comparison.", null); //$NON-NLS-1$
         }
-        if (!handback.slotIsFree())
-        {
-            // The answer leaves the stop to the caller, so the next cancellation must find a duty to take.
-            launch.returnStop();
-        }
-        return cancellationOf(handback);
+        return cancellationOf(launch, handback);
     }
 
     /** Delivers a stop whose job has already concluded without it; nobody comes after this handler. */
-    private CommittedCancellation stopAfterTheJob(String id)
+    private CommittedCancellation stopAfterTheJob(Launch launch, String id)
     {
         SlotHandback handback = backend.handBackWhenPossible(id, Ending.CANCELLED);
         return handback.stopCanFollow() ? CommittedCancellation.stopInitiated(handback.sentence(), null)
-            : cancellationOf(handback);
+            : cancellationOf(launch, handback);
     }
 
-    private static CommittedCancellation cancellationOf(SlotHandback handback)
+    private static CommittedCancellation cancellationOf(Launch launch, SlotHandback handback)
     {
         if (handback.slotIsFree())
         {
@@ -551,7 +546,17 @@ final class ComparisonJob
         // TERMINATED, and a caller reading TERMINATED stops looking. The hand-back's own sentence
         // is used verbatim - this site used to word the outcome itself, and worded a stop that
         // had not happened.
-        return CommittedCancellation.notStopped(handback.sentence());
+        return notStopped(launch, handback.sentence());
+    }
+
+    /**
+     * The only way to answer that nothing was stopped: it leaves the stop to the caller, so it also gives up the duty
+     * and the next cancellation finds one to take.
+     */
+    private static CommittedCancellation notStopped(Launch launch, String sentence)
+    {
+        launch.returnStop();
+        return CommittedCancellation.notStopped(sentence);
     }
 
     /**
