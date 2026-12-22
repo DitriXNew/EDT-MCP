@@ -413,6 +413,11 @@ public class CreateProjectTool implements IMcpTool
         String argErr = JsonUtils.requireArguments(params, KEY_PROJECT_KIND, "name"); //$NON-NLS-1$
         if (argErr != null)
         {
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
+        if (waitSeconds == null)
+        {
+            return OperationJob.waitSecondsError(params);
+        }
             return argErr;
         }
 
@@ -499,12 +504,6 @@ public class CreateProjectTool implements IMcpTool
         catch (IllegalArgumentException e)
         {
             return ToolResult.error(e.getMessage()).toJson();
-        }
-
-        Integer waitSeconds = OperationJob.readWaitSeconds(params);
-        if (waitSeconds == null)
-        {
-            return OperationJob.waitSecondsError(params);
         }
 
         // Dispatch to kind-specific handler

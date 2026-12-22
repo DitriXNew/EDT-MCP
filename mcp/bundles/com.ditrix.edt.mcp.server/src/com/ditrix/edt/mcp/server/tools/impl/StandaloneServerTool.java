@@ -18,6 +18,8 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.NullProgressMonitor;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -383,7 +385,7 @@ public class StandaloneServerTool implements IMcpTool
         AtomicReference<Approval> approval = new AtomicReference<>();
         if (!ACTION_START.equals(request.action))
         {
-            String answer = underLock(request, application, () -> {
+            String answer = underLock(request, application, null, () -> {
                 approval.set(approve(request, project, application, env));
                 return approval.get().answer();
             });
@@ -396,7 +398,16 @@ public class StandaloneServerTool implements IMcpTool
             try
             {
                 steps.reached("Waiting for the infobase lock."); //$NON-NLS-1$
-                return underLock(request, application, () -> {
+                // Asked during the wait: an interrupt that came before the wait would not end it.
+                IProgressMonitor cancelled = new NullProgressMonitor()
+                {
+                    @Override
+                    public boolean isCanceled()
+                    {
+                        return steps.cancelled();
+                    }
+                };
+                return underLock(request, application, cancelled, () -> {
                     if (!steps.commit("EDT is asked to " + request.action //$NON-NLS-1$
                         + " the server; it can no longer be cancelled.")) //$NON-NLS-1$
                     {
@@ -415,13 +426,14 @@ public class StandaloneServerTool implements IMcpTool
     }
 
     /** Runs the work under the per-infobase lock, or answers why it was not acquired. */
-    private static String underLock(Request request, IApplication application, Supplier<String> work)
+    private static String underLock(Request request, IApplication application, IProgressMonitor cancelled,
+        Supplier<String> work)
     {
         String applicationId = application.getId();
         LaunchLifecycleUtils.LaunchLock lock =
             LaunchLifecycleUtils.lockFor(request.projectName, applicationId);
         LaunchLifecycleUtils.Acquisition acquisition =
-            lock.tryAcquire(LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS, null);
+            lock.tryAcquire(LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS, cancelled);
         if (!acquisition.acquired())
         {
             return ToolResult.error(LaunchLifecycleUtils.lockNotAcquiredMessage(acquisition,

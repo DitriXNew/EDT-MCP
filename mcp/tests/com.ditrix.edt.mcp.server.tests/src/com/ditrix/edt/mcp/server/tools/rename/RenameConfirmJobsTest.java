@@ -132,7 +132,8 @@ public class RenameConfirmJobsTest
 
         JsonObject error = error(perform(refused, () -> null));
 
-        assertTrue(error.toString(), error.get("error").getAsString().contains("Nothing was renamed.")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(error.toString(), error.get("error").getAsString() //$NON-NLS-1$
+            .endsWith(com.ditrix.edt.mcp.server.protocol.McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
         verify(refactoring, never()).perform();
 
         RenameProgress admitted = new RenameProgress();

@@ -91,6 +91,11 @@ public final class InfobaseCreation
         {
             return err;
         }
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
+        if (waitSeconds == null)
+        {
+            return OperationJob.waitSecondsError(params);
+        }
         String infobaseServer = JsonUtils.extractStringArgument(params, KEY_INFOBASE_SERVER);
         String infobaseRef = JsonUtils.extractStringArgument(params, KEY_INFOBASE_REF);
         boolean serverTarget = ServerInfobaseTarget.specified(infobaseServer)
@@ -105,11 +110,6 @@ public final class InfobaseCreation
             }
         }
 
-        Integer waitSeconds = OperationJob.readWaitSeconds(params);
-        if (waitSeconds == null)
-        {
-            return OperationJob.waitSecondsError(params);
-        }
         InfobaseJob job = job(params, jobs, waitSeconds.intValue(), serverTarget);
         String busy = OperationJob.busyRefusal(jobs, job.call());
         return busy != null ? busy : dispatch(params, serverTarget, infobaseServer, infobaseRef, job);

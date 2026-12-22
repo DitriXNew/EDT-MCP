@@ -776,6 +776,47 @@ public class StandaloneServerToolTest
     }
 
     @Test
+    public void testACancelThatComesJustBeforeTheLockWaitEndsItToo() throws Exception
+    {
+        Fixture fixture = new Fixture("StandaloneServerJobEarlyCancelProject", 4, false); //$NON-NLS-1$
+        Thread caller = Thread.currentThread();
+        CountDownLatch beforeTheWait = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        Mockito.when(fixture.application.getId()).thenAnswer(invocation -> {
+            // The job reads the id right before it asks for the lock: the cancel's interrupt lands here.
+            if (Thread.currentThread() != caller && beforeTheWait.getCount() != 0)
+            {
+                beforeTheWait.countDown();
+                try
+                {
+                    new CountDownLatch(1).await(30, TimeUnit.SECONDS);
+                }
+                catch (InterruptedException e)
+                {
+                    interrupted.countDown();
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return APPLICATION_ID;
+        });
+        var lock = LaunchLifecycleUtils.lockFor("P", APPLICATION_ID); //$NON-NLS-1$
+        assertTrue(lock.tryAcquire(0L, null).acquired());
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 2))
+        {
+            String jobId = json(change(fixture, jobs, "start", false, 0)).get("jobId").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(beforeTheWait.await(30, TimeUnit.SECONDS));
+            assertEquals(CancellationOutcome.CANCELLED, jobs.cancel(jobId).getOutcome());
+            assertTrue(interrupted.await(30, TimeUnit.SECONDS));
+            assertEquals(BackgroundJobs.Status.CANCELLED, jobs.await(jobId, 10_000L).getStatus());
+        }
+        finally
+        {
+            lock.unlock();
+        }
+        assertEquals("the server must stay stopped", 4, fixture.server.getServerState()); //$NON-NLS-1$
+    }
+
+    @Test
     public void testOnlyAnApprovedOperationBecomesAJobAndAFinishedOneAnswersInline()
     {
         Fixture fixture = new Fixture("StandaloneServerJobInlineProject", 2, true); //$NON-NLS-1$

@@ -99,6 +99,11 @@ public final class InfobaseDeletion
         {
             return err;
         }
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
+        if (waitSeconds == null)
+        {
+            return OperationJob.waitSecondsError(params);
+        }
 
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
@@ -122,12 +127,6 @@ public final class InfobaseDeletion
         {
             return ToolResult.error("Either applicationId (from get_applications) or " //$NON-NLS-1$
                 + "infobaseName is required.").toJson(); //$NON-NLS-1$
-        }
-
-        Integer waitSeconds = OperationJob.readWaitSeconds(params);
-        if (waitSeconds == null)
-        {
-            return OperationJob.waitSecondsError(params);
         }
 
         // Refuse only the transient BUILDING state.

@@ -9,12 +9,14 @@ package com.ditrix.edt.mcp.server.tools.rename;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 
 import com._1c.g5.v8.dt.refactoring.core.IRefactoring;
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.DisableOutcome;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
@@ -112,8 +114,9 @@ final class RenameExecution
         // The confirm job's point of no return, after every check: a cancelled job never starts the cascade.
         if (!progress.admitApply())
         {
-            return ToolResult.error("The rename of '" + objectFqn + "' to '" + newName //$NON-NLS-1$ //$NON-NLS-2$
-                + "' was stopped before EDT applied it. Nothing was renamed.").toJson(); //$NON-NLS-1$
+            return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START,
+                "the rename of '" + objectFqn + "' to '" + newName + "'", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "it was cancelled or its job budget ran out") + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
         // Past the gate the rename is authorised to rewrite the model, and from here on a caller
