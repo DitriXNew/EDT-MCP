@@ -8,6 +8,7 @@ import java.util.Map;
 
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.utils.WorkmateGateway;
 
 /** Explicit admission inventory; moved entries name real host evidence and remaining limitations. */
 public final class HostToolCapabilities
@@ -158,7 +159,8 @@ public final class HostToolCapabilities
     public static boolean available(String name)
     {
         Entry entry = ENTRIES.get(name);
-        return entry != null && entry.capability() != Capability.WINDOWED_ONLY;
+        return WorkmateGateway.forwarded(name)
+            || (entry != null && entry.capability() != Capability.WINDOWED_ONLY);
     }
     public static boolean availableOnCurrentHost(String name)
     { return HostKind.current() == HostKind.WINDOWED || available(name); }

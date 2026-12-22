@@ -10,35 +10,36 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import com.ditrix.edt.mcp.server.execution.InFlightToolCalls;
 import com.ditrix.edt.mcp.server.execution.ServerAccess;
 import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.execution.UserSignal;
+import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.host.PluginState;
-import com.ditrix.edt.mcp.server.execution.InFlightToolCalls;
 import com.ditrix.edt.mcp.server.protocol.AgentTexts;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolArgumentValidator;
 import com.ditrix.edt.mcp.server.protocol.ToolCallArguments;
-import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
-import com.ditrix.edt.mcp.server.tools.UnknownArguments;
-import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
-import com.ditrix.edt.mcp.server.host.HostKind;
-import com.ditrix.edt.mcp.server.tools.HostToolCapabilities;
-import com.ditrix.edt.mcp.server.execution.UserSignal;
-import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
-import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcErrors;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.tools.HostToolCapabilities;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
+import com.ditrix.edt.mcp.server.tools.UnknownArguments;
+import com.ditrix.edt.mcp.server.tools.WorkmateTools.Forwarded;
 import com.ditrix.edt.mcp.server.utils.InfobaseAuthDialogSuppressor;
 import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.ditrix.edt.mcp.server.host.Log;
 
 /** Checks availability and arguments before admitting a call and executing it under its lease. */
 public final class ToolInvocation
@@ -83,7 +84,7 @@ public final class ToolInvocation
         // would record an empty answer as the tool's output - and enablement is the one input to
         // the outputSchema promise that can change UNDER a client (a JSON tool listed with its
         // schema, switched off before the next call), which only an error result is exempt from.
-        if (HostKind.current() != HostKind.HEADLESS && !toolRegistry.isToolEnabled(toolName))
+        if (!toolRegistry.enabled(tool))
         {
             String msg = "Tool '" + toolName + "' is disabled by the user. " //$NON-NLS-1$ //$NON-NLS-2$
                 + AgentTexts.askUserThenRetry("enable it if this functionality is " //$NON-NLS-1$
@@ -98,6 +99,14 @@ public final class ToolInvocation
         ClientCapabilities capabilities, HeadlessLifetime.Lease execution)
     {
         // A value a tool's reader would silently drop or replace is refused before anything runs.
+        if (tool instanceof Forwarded)
+        {
+            if (request.getParams().containsKey("arguments") && request.getArguments() == null)
+            {
+                return JsonRpcResponse.toolRefusal(requestId, "Workmate arguments must be a JSON object.");
+            }
+            return invoke(tool, request, requestId, capabilities, execution, List.of());
+        }
         String invalid = ToolArgumentValidator.validate(tool.getName(), tool.getInputSchema(),
             request.getArguments());
         if (invalid != null)
@@ -129,7 +138,8 @@ public final class ToolInvocation
         Log.info("Processing tools/call: " + tool.getName()); //$NON-NLS-1$
 
         // Extract parameters from request arguments
-        Map<String, String> params = extractToolParams(request);
+        Map<String, String> params = tool instanceof Forwarded
+            ? Map.of("arguments", request.argumentJson()) : extractToolParams(request);
 
         ServerRuntime server = ServerAccess.current();
         com.ditrix.edt.mcp.server.execution.ActiveToolCall call = server != null ? server.getExecutingToolCall() : null;
@@ -149,8 +159,11 @@ public final class ToolInvocation
                 // PII redaction (#242): the single wire-serialization choke point.
                 // A no-op unless redaction is enabled AND the tool is flagged returnsInfobaseData -
                 // returns the same reference otherwise, so output stays byte-identical.
-                result = PiiRedactor.redactIfEnabled(tool, params, result);
-                result = withoutPrivateLocations(result, request);
+                if (!(tool instanceof Forwarded))
+                {
+                    result = PiiRedactor.redactIfEnabled(tool, params, result);
+                    result = withoutPrivateLocations(result, request);
+                }
 
                 if (!unknown.isEmpty())
                 {

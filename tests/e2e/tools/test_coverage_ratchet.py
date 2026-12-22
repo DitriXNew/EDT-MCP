@@ -17,6 +17,12 @@ def test_every_registered_tool_has_e2e_coverage():
         _fail("tools/list returned no tools — cannot verify coverage")
 
     covered = set(t["tool"] for t in harness.REGISTRY)
+    # Workmate owns its evolving registry. Check this group as a whole in test_workmate.py.
+    if any(name.startswith(harness.WORKMATE_PREFIX) for name in advertised):
+        groups = harness.call("list_toolsets", {})
+        harness.assert_ok(groups)
+        registry = next(row for row in groups.structured["toolsets"] if row["id"] == "workmate")
+        covered.update(name for name in registry["tools"] if name.startswith(harness.WORKMATE_PREFIX))
     missing = [name for name in advertised if name not in covered]
     if missing:
         _fail("%d tool(s) advertised by tools/list have NO e2e coverage: %s"

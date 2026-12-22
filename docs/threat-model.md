@@ -45,6 +45,27 @@ EDT instances. Build jobs produce executable plugins and update sites.
 | Input to shared resources | Bound request and response bytes, nesting, regex work, queues, session count and idle lifetime. A timeout must stop waiting even after headers. Verify slot recovery and concurrent progress. |
 | Source to release | Trace the revision of every executable step, pinned action, dependency, cache and artifact. Keep PR-controlled code away from secrets and write tokens. Verify tag ancestry, protected publication, checksums and provenance. |
 
+## Workmate registry
+
+An admitted HTTP, stdio or in-process client can supply arbitrary arguments to the installed registry
+when the operator enables Workmate. The separate group defaults off on every host. Individual
+exclusions apply to listing and dispatch. Progressive disclosure grants no permission. Treat every
+function as a write and check destructive consent per prefixed name before invoking it. Headless
+consent always allows. History suppresses both bodies, but Workmate may record calls itself.
+
+The server never forwards `Execute` (process launch), any function whose name starts with `JShell`
+(Java execution and its supporting tools inside EDT), or `Fetch` (HTTP requests from the EDT host).
+These functions would give clients access to the host's privileges or network. `JGit` is not
+forwarded either: the git tools own repository access. The group omits all of them from discovery
+and treats their prefixed names as unknown, regardless of settings or case.
+The independent `ask_workmate` direct call can still request these names with its own authorization
+and consent. Disable it separately when clients must have no such access.
+
+The registry can change after an upgrade. File and archive operations bypass server path controls
+and Git bypasses server subcommand grants. Sources and credentials may leave the machine.
+Workmate answers bypass location and PII scrubbing. A disabled
+function can have equivalents through other enabled tools. Cancellation cannot undo committed work.
+
 ## Accepted exposure and limits
 
 A client that can write code and launch the application can run that code.

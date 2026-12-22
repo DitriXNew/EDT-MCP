@@ -11,15 +11,16 @@ import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.OutputSchemaCompactor;
-import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcErrors;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolsListResult;
 import com.ditrix.edt.mcp.server.skills.SkillCatalogue;
+import com.ditrix.edt.mcp.server.tools.GuideRenderer;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
-import com.ditrix.edt.mcp.server.tools.GuideRenderer;
+import com.ditrix.edt.mcp.server.tools.WorkmateTools.Forwarded;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -74,8 +75,11 @@ public final class McpCatalog
             // built from goes over the wire; the prose around it stops here, except the
             // few parameters allowlisted in InputSchemaCompactor — see it for why this
             // reverses what OutputSchemaCompactor's javadoc used to say.
-            JsonElement schema =
-                InputSchemaCompactor.compact(tool.getName(), JsonParser.parseString(tool.getInputSchema()));
+            JsonElement schema = JsonParser.parseString(tool.getInputSchema());
+            if (!(tool instanceof Forwarded))
+            {
+                schema = InputSchemaCompactor.compact(tool.getName(), schema);
+            }
             // A tool may supply explicit annotations; otherwise the central
             // classifier derives the MCP behavioral hints from the tool name.
             Object annotations = tool.getAnnotations() != null

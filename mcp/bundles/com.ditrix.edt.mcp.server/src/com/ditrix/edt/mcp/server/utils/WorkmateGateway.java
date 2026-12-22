@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import com.ditrix.edt.mcp.server.protocol.ForwardedToolNames;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -33,6 +34,26 @@ import com.ditrix.edt.mcp.server.utils.WorkmateConversation.TurnSender;
  */
 public class WorkmateGateway
 {
+    public static final String PREFIX = ForwardedToolNames.PREFIX;
+
+    public static boolean forwarded(String name)
+    {
+        return ForwardedToolNames.forwarded(name);
+    }
+
+    public record Specification(String name, String description, String schema) {}
+
+    public java.util.List<Specification> specifications() throws GatewayException
+    {
+        return WorkmateToolCall.specifications(WorkmateToolCall.local());
+    }
+
+    public String forward(String name, String arguments, long timeoutMillis) throws GatewayException
+    {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        return WorkmateToolCall.local().call(name, arguments, deadline, ignored -> {});
+    }
+
     private final WorkmateSessions sessions = new WorkmateSessions();
 
     /**

@@ -15,9 +15,10 @@ import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.ToolsetState;
-import com.ditrix.edt.mcp.server.tools.Toolsets;
 import com.ditrix.edt.mcp.server.tools.Toolsets.Toolset;
+import com.ditrix.edt.mcp.server.tools.Toolsets;
 
 /**
  * Lists the tool groups (toolsets) that drive progressive tool disclosure: their
@@ -62,6 +63,7 @@ public class ListToolsetsTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("workmateStatus", "Whether Workmate tools are available, or why not") //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("progressiveDisclosure", "Whether progressive disclosure is currently on") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("count", "Number of toolsets") //$NON-NLS-1$ //$NON-NLS-2$
             .objectArrayProperty("toolsets", "The toolsets (id, title, description, tools, toolCount, visible, core)") //$NON-NLS-1$ //$NON-NLS-2$
@@ -78,6 +80,8 @@ public class ListToolsetsTool implements IMcpTool
             ToolsetState state = ToolsetState.getInstance();
 
             ToolResult result = ToolResult.success();
+            var workmate = McpToolRegistry.getInstance().workmate();
+            result.put("workmateStatus", workmate.status());
             result.put("progressiveDisclosure", pd); //$NON-NLS-1$
 
             List<Map<String, Object>> toolsets = new ArrayList<>();
@@ -87,11 +91,11 @@ public class ListToolsetsTool implements IMcpTool
                 entry.put("id", ts.getId()); //$NON-NLS-1$
                 entry.put("title", ts.getTitle()); //$NON-NLS-1$
                 entry.put("description", ts.getDescription()); //$NON-NLS-1$
-                List<String> names = Toolsets.toolNamesOf(ts.getId());
+                List<String> names = Toolsets.WORKMATE.equals(ts.getId()) ? workmate.names() : Toolsets.toolNamesOf(ts.getId());
                 entry.put("toolCount", names.size()); //$NON-NLS-1$
                 entry.put("tools", names); //$NON-NLS-1$
                 // When disclosure is off, the full list is exposed, so every toolset is visible.
-                entry.put("visible", !pd || state.isVisible(ts.getId())); //$NON-NLS-1$
+                entry.put("visible", !names.isEmpty() && (!pd || state.isVisible(ts.getId()))); //$NON-NLS-1$
                 entry.put("core", Toolsets.CORE.equals(ts.getId())); //$NON-NLS-1$
                 toolsets.add(entry);
             }

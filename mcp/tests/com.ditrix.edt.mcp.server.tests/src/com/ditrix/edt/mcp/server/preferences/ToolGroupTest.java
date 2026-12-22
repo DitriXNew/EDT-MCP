@@ -27,6 +27,8 @@ public class ToolGroupTest
     {
         for (ToolGroup group : ToolGroup.values())
         {
+            // Workmate is empty until a compatible registry is enabled.
+            if (group == ToolGroup.WORKMATE) { continue; }
             assertFalse("Group " + group.getId() + " should have tools",
                 group.getToolNames().isEmpty());
         }
@@ -68,7 +70,7 @@ public class ToolGroupTest
         // 9 original groups + GIT (added so the default-disabled 'git' tool is reachable from the
         // Tools tab, which builds its tree from ToolGroup.values()) + COMPARISON (the three-way
         // comparison family, kept together so the single comparison slot is toggled in one place).
-        assertEquals("Should have 11 tool groups", 11, ToolGroup.values().length);
+        assertEquals("Should have 12 tool groups", 12, ToolGroup.values().length);
     }
 
     // === Tool membership ===

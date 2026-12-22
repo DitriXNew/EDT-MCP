@@ -18,6 +18,7 @@ import java.util.Set;
 
 import org.eclipse.jface.preference.PreferenceStore;
 import org.eclipse.jface.viewers.CheckboxTreeViewer;
+import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Label;
 import org.junit.After;
@@ -25,6 +26,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.tools.WorkmateTools;
 import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.Activator;
 
@@ -61,6 +63,8 @@ public class ToolsTabProvenanceTest
         tab = mock(ToolsTab.class, CALLS_REAL_METHODS);
         selection = new HashSet<>(ToolPreset.CODE_REVIEW.getDisabledTools());
         setField("disabledTools", selection);
+        setField("workmate", new WorkmateSelection(WorkmateTools.empty("Unavailable"), selection, false));
+        setField("useWorkmate", mock(Button.class));
         // CALLS_REAL_METHODS skips construction: mirror both constructor reads explicitly.
         setField("selectedPreset", ToolPreset.fromId(ToolSettingsService.getInstance().getPresetId()));
         setField("destructiveAllowedTools", new HashSet<String>());

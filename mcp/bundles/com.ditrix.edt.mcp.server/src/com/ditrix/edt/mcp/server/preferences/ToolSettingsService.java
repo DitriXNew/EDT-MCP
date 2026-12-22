@@ -18,13 +18,15 @@ import java.util.stream.Collectors;
 
 import org.eclipse.jface.preference.IPreferenceStore;
 
-import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
-import com.ditrix.edt.mcp.server.host.PluginState;
-import com.ditrix.edt.mcp.server.host.PluginContext;
-import com.ditrix.edt.mcp.server.host.Log;
-import com.ditrix.edt.mcp.server.utils.ToolPreferences;
-import com.ditrix.edt.mcp.server.settings.ToolPolicy;
 import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.host.PluginContext;
+import com.ditrix.edt.mcp.server.host.PluginState;
+import com.ditrix.edt.mcp.server.settings.EnvSwitch;
+import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.settings.ToolPolicy;
+import com.ditrix.edt.mcp.server.utils.ToolPreferences;
+import com.ditrix.edt.mcp.server.utils.WorkmateGateway;
 
 /**
  * Service managing tool enablement state.
@@ -1031,6 +1033,10 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
      */
     public boolean isToolEnabled(String toolName)
     {
+        if (WorkmateGateway.forwarded(toolName))
+        {
+            return workmateEnabled() && !workmateDisabledTools().contains(toolName);
+        }
         return !getDisabledTools().contains(toolName);
     }
 
@@ -1056,7 +1062,8 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
      */
     public boolean isGroupFullyEnabled(ToolGroup group)
     {
-        Set<String> disabled = getDisabledTools();
+        if (group == ToolGroup.WORKMATE && !workmateEnabled()) { return false; }
+        Set<String> disabled = group == ToolGroup.WORKMATE ? workmateDisabledTools() : getDisabledTools();
         for (String toolName : group.getToolNames())
         {
             if (disabled.contains(toolName))
@@ -1072,7 +1079,7 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
      */
     public boolean isGroupPartiallyEnabled(ToolGroup group)
     {
-        Set<String> disabled = getDisabledTools();
+        Set<String> disabled = group == ToolGroup.WORKMATE ? workmateDisabledTools() : getDisabledTools();
         boolean hasEnabled = false;
         boolean hasDisabled = false;
         for (String toolName : group.getToolNames())
@@ -1098,6 +1105,11 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
      */
     public void setGroupEnabled(ToolGroup group, boolean enabled)
     {
+        if (group == ToolGroup.WORKMATE)
+        {
+            setWorkmateEnabled(enabled);
+            return;
+        }
         Set<String> disabled = new HashSet<>(getStoredDisabledTools());
         if (enabled)
         {
@@ -1115,6 +1127,7 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
      */
     public void applyPreset(ToolPreset preset)
     {
+        if (preset != ToolPreset.CUSTOM) { setWorkmateEnabled(false); }
         Set<String> disabledTools = preset.getDisabledTools();
         if (disabledTools != null)
         {
@@ -1156,6 +1169,39 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
     static String serializeDisabledTools(Set<String> disabledTools)
     {
         return ToolPreferences.serializeToolNames(disabledTools);
+    }
+
+    public boolean storedWorkmateEnabled()
+    {
+        IPreferenceStore store = getStore();
+        return store != null && store.getBoolean(PreferenceConstants.PREF_WORKMATE_TOOLS);
+    }
+
+    @Override
+    public boolean workmateEnabled()
+    {
+        if (!EnvSwitch.resolve(System.getenv("EDT_MCP_WORKMATE_TOOLS"), storedWorkmateEnabled()))
+        {
+            return false;
+        }
+        ToolPreset launch = getSessionPreset();
+        return launch == null || launch == ToolPreset.ALL_TOOLS;
+    }
+
+    @Override
+    public Set<String> workmateDisabledTools()
+    {
+        return getStoredDisabledTools();
+    }
+
+    void setWorkmateEnabled(boolean enabled)
+    {
+        IPreferenceStore store = getStore();
+        if (store != null && storedWorkmateEnabled() != enabled)
+        {
+            store.setValue(PreferenceConstants.PREF_WORKMATE_TOOLS, enabled);
+            notifyToolsListChangedBounded(NOTIFY_WAIT_MS);
+        }
     }
 
     private IPreferenceStore getStore()

@@ -7,16 +7,24 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.osgi.framework.Bundle;
+import org.osgi.framework.Version;
 
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.GatewayException;
 import com.ditrix.edt.mcp.server.utils.WorkmateGateway.ProgressListener;
 import com.ditrix.edt.mcp.server.utils.WorkmateRuntime.WorkmateAccess;
+import com.google.gson.JsonObject;
 
 /** Builds and commits a direct Workmate tool call under the original deadline. */
 final class WorkmateToolCall
@@ -36,56 +44,101 @@ final class WorkmateToolCall
     static String call(String toolName, String argsJson, long deadlineNanos, ProgressListener progress)
         throws GatewayException
     {
-        // Outside the try, because the catch at the bottom classifies by it: a tool that has
-        // started may already have run code, and "retry" would run it twice.
-        AtomicBoolean invoked = new AtomicBoolean(false);
+        return resolve(WorkmateRuntime.authorizedWorkmate(progress)).call(toolName, argsJson, deadlineNanos, progress);
+    }
+
+    static Registry local() throws GatewayException
+    {
+        Bundle ai = WorkmateBundles.requireBundle(WorkmateBundles.AI_BUNDLE);
+        if (ai.getVersion().compareTo(new Version(1, 1, 0)) < 0)
+        {
+            throw GatewayException.incompatible("Workmate tools require com.e1c.edt.ai 1.1.0 or later");
+        }
+        return resolve(WorkmateRuntime.localWorkmate(ai));
+    }
+
+    static List<WorkmateGateway.Specification> specifications(Registry registry) throws GatewayException
+    {
+        Method method = WorkmateReflection.requireMethod(registry.callTools().getDeclaringClass(), "getSpecifications");
+        Object response = WorkmateReflection.invoke(method, registry.tools());
         try
         {
-            WorkmateAccess access = WorkmateRuntime.authorizedWorkmate(progress);
-            Bundle aiBundle = access.aiBundle();
-            Class<?> callsClass = WorkmateBundles.requireClass(aiBundle, MCP_TOOL_CALLS);
-            Object calls = buildToolCalls(aiBundle, callsClass, toolName, argsJson);
-            Class<?> toolsClass = WorkmateBundles.requireClass(aiBundle, MCP_TOOLS);
-            Object tools = access.requireInstance(toolsClass, MCP_TOOLS);
-            Class<?> cancellationTokenClass = WorkmateBundles.requireClass(aiBundle, WorkmateCancellation.CANCELLATION_TOKEN);
-            AtomicBoolean cancelled = new AtomicBoolean(false);
-            // The future the deadline half of the token judges. Filled in the moment callTools
-            // hands it over; until then there is nothing running that could be cancelled.
-            AtomicReference<CompletableFuture<?>> toolFuture = new AtomicReference<>();
-            // Two halves. Our own give-up, and the budget - but the budget stops mattering the
-            // instant the future is TERMINAL: Workmate may keep polling this token during its
-            // cleanup, and a call that finished in time must not be told it was cancelled just
-            // because the clock moved on afterwards. Judged by the future's own state rather than
-            // by a flag this side sets after the fact, which scheduler delay could postpone.
-            //
-            // Nanoseconds, not WorkmateCancellation.remainingMillis(): that helper truncates a sub-millisecond
-            // remainder to zero, which would report the budget spent up to a millisecond early
-            // and abort a tool that was about to finish inside it.
-            Object token = WorkmateCancellation.createCancellationToken(cancellationTokenClass, cancelled,
-                () -> !toolFinished(toolFuture) && WorkmateCancellation.budgetSpent(deadlineNanos));
-            Method callTools = WorkmateReflection.requireMethod(toolsClass, "callTools", callsClass, //$NON-NLS-1$
-                cancellationTokenClass);
-            progress.onProgress("Invoking Workmate tool '" + toolName + "' directly."); //$NON-NLS-1$ //$NON-NLS-2$
-
-            commitToolCall(toolName, deadlineNanos, progress);
-            Object futureValue = WorkmateReflection.invoke(callTools, tools, calls, token);
-            // The tool is RUNNING from here on - JShell executes arbitrary code, and other
-            // Workmate tools change this project - so nothing below may advise a retry.
-            invoked.set(true);
-            if (!(futureValue instanceof CompletableFuture<?>))
+            if (!(response instanceof CompletableFuture<?> future)
+                || !(future.get(5, TimeUnit.SECONDS) instanceof List<?> specifications))
             {
-                throw GatewayException.incompatible("method '" + MCP_TOOLS //$NON-NLS-1$
-                    + ".callTools' returned " + WorkmateFailures.typeName(futureValue) //$NON-NLS-1$
-                    + " instead of CompletableFuture"); //$NON-NLS-1$
+                throw GatewayException.incompatible("Expected a Workmate specification list");
             }
-            CompletableFuture<?> future = (CompletableFuture<?>)futureValue;
-            toolFuture.set(future);
-
-            return WorkmateToolResult.readToolResult(future, deadlineNanos, cancelled, toolName, progress);
+            List<WorkmateGateway.Specification> result = new ArrayList<>();
+            for (Object spec : specifications)
+            {
+                JsonObject function = GsonProvider.get().toJsonTree(spec).getAsJsonObject().getAsJsonObject("function");
+                result.add(new WorkmateGateway.Specification(function.get("name").getAsString(),
+                    function.has("description") ? function.get("description").getAsString() : "",
+                    function.getAsJsonObject("parameters").toString()));
+            }
+            return List.copyOf(result);
         }
-        catch (RuntimeException | LinkageError e)
+        catch (InterruptedException interrupted)
         {
-            throw WorkmateFailures.dispatchedOrPlainFailure(invoked.get(), WorkmateFailures.rootCauseMessage(e));
+            Thread.currentThread().interrupt();
+            throw GatewayException.notReady("Workmate discovery interrupted");
+        }
+        catch (ExecutionException | TimeoutException unavailable)
+        {
+            throw GatewayException.notReady("Workmate specifications unavailable");
+        }
+    }
+
+    static Registry resolve(WorkmateAccess access) throws GatewayException
+    {
+        Bundle ai = access.aiBundle();
+        Class<?> tools = WorkmateBundles.requireClass(ai, MCP_TOOLS);
+        Class<?> calls = WorkmateBundles.requireClass(ai, MCP_TOOL_CALLS);
+        Class<?> token = WorkmateBundles.requireClass(ai, WorkmateCancellation.CANCELLATION_TOKEN);
+        Method call = WorkmateReflection.requireMethod(tools, "callTools", calls, token);
+        return new Registry(ai, calls, token, call, access.requireInstance(tools, MCP_TOOLS));
+    }
+
+    record Registry(Bundle aiBundle, Class<?> callsClass, Class<?> cancellationTokenClass, Method callTools,
+        Object tools)
+    {
+        String call(String toolName, String argsJson, long deadlineNanos, ProgressListener progress)
+            throws GatewayException
+        {
+            boolean invoked = false;
+            try
+            {
+                Object calls = buildToolCalls(aiBundle, callsClass, toolName, argsJson);
+                AtomicBoolean cancelled = new AtomicBoolean(false);
+                // The future the deadline half of the token judges. Filled in the moment callTools
+                // hands it over; until then there is nothing running that could be cancelled.
+                AtomicReference<CompletableFuture<?>> toolFuture = new AtomicReference<>();
+                // A late cleanup poll must not cancel a future that already completed.
+                Object token = WorkmateCancellation.createCancellationToken(cancellationTokenClass, cancelled,
+                    () -> !toolFinished(toolFuture) && WorkmateCancellation.budgetSpent(deadlineNanos));
+                progress.onProgress("Invoking Workmate tool '" + toolName + "' directly."); //$NON-NLS-1$ //$NON-NLS-2$
+
+                commitToolCall(toolName, deadlineNanos, progress);
+                invoked = true;
+                Object futureValue = WorkmateReflection.invoke(callTools, tools, calls, token);
+                // The tool is RUNNING from here on - JShell executes arbitrary code, and other
+                // Workmate tools change this project - so nothing below may advise a retry.
+
+                if (!(futureValue instanceof CompletableFuture<?>))
+                {
+                    throw GatewayException.incompatible("method '" + MCP_TOOLS //$NON-NLS-1$
+                        + ".callTools' returned " + WorkmateFailures.typeName(futureValue) //$NON-NLS-1$
+                        + " instead of CompletableFuture"); //$NON-NLS-1$
+                }
+                CompletableFuture<?> future = (CompletableFuture<?>)futureValue;
+                toolFuture.set(future);
+
+                return WorkmateToolResult.readToolResult(future, deadlineNanos, cancelled, toolName, progress);
+            }
+            catch (RuntimeException | LinkageError e)
+            {
+                throw WorkmateFailures.dispatchedOrPlainFailure(invoked, WorkmateFailures.rootCauseMessage(e));
+            }
         }
     }
 
@@ -135,7 +188,7 @@ final class WorkmateToolCall
         }
         // Same reason as the facade above: a Workmate tool can run arbitrary code (JShell)
         // or change the configuration, and cancelling the wait does not undo that.
-        if (!progress.onTryCommit())
+        if (Thread.currentThread().isInterrupted() || !progress.onTryCommit())
         {
             throw GatewayException.callFailed("the job was already reported as finished " //$NON-NLS-1$
                 + "before tool '" + toolName + "' could be invoked, so it was not invoked"); //$NON-NLS-1$ //$NON-NLS-2$

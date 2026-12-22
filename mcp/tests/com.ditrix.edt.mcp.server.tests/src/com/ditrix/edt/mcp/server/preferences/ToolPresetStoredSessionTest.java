@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.Set;
 
 import org.eclipse.jface.viewers.CheckboxTreeViewer;
+import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Label;
 import org.junit.Test;
@@ -27,6 +28,25 @@ import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 /** Exercises the tab model constructor, comparison and save path without native SWT controls. */
 public class ToolPresetStoredSessionTest extends ToolPresetSessionTestSupport
 {
+    @Test
+    public void workmateIsOptInAndSingleToolExclusionsSurviveReopening() throws Exception
+    {
+        launch("custom");
+        assertFalse(service.storedWorkmateEnabled());
+        service.setGroupEnabled(ToolGroup.WORKMATE, true);
+        service.setToolEnabled("workmate_Glob", false);
+        assertTrue(service.storedWorkmateEnabled());
+        assertTrue(service.getStoredDisabledTools().contains("workmate_Glob"));
+        withTab(tab -> {
+            assertFalse(tab.hasChanges());
+            tab.performOk();
+            assertTrue(service.storedWorkmateEnabled());
+            assertTrue(service.getStoredDisabledTools().contains("workmate_Glob"));
+        });
+        launch("analysis-only");
+        assertFalse(service.workmateEnabled());
+    }
+
     @Test
     public void testToolsTabLoadAndSavePreservesStoredBytesAndPresetId() throws Exception
     {
@@ -184,6 +204,7 @@ public class ToolPresetStoredSessionTest extends ToolPresetSessionTestSupport
             setField(tab, "pendingValues", new LinkedHashMap<>());
             setField(tab, "paramSettings", ToolParameterSettings.getInstance());
         }
+        setField(tab, "useWorkmate", mock(Button.class));
         setField(tab, "treeViewer", mock(CheckboxTreeViewer.class));
         setField(tab, "presetCombo", mock(Combo.class));
         setField(tab, "countLabel", mock(Label.class));

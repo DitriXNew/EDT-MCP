@@ -81,6 +81,9 @@ def _canonical_tools_list():
     names = [t["name"] for t in tools]
     if names != sorted(names):
         _fail("tools/list must return tools in ascending name order (received: %s)" % names)
+    if os.environ.get("EDT_MCP_WORKMATE_E2E") == "1":
+        from harness import WORKMATE_PREFIX
+        tools = [t for t in tools if not t["name"].startswith(WORKMATE_PREFIX)]
     entries = [{
         "name": t.get("name"),
         "description": t.get("description", ""),

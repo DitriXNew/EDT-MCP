@@ -109,6 +109,24 @@ python tests/e2e/run_all.py --filter modify_metadata
 python tests/e2e/run_all.py --junit-xml results.xml
 ```
 
+#### Optional Workmate registry checks
+
+Use a disposable EDT 2027.1 workspace with the repository fixture imported in place. Enable
+[Workmate tools](../docs/workmate-bridge.md#workmate-tools) on the host. Leave progressive
+disclosure off, review consent prompts, and enable every function in that group. On the runner,
+set `EDT_MCP_WORKMATE_E2E=1` and run
+
+```sh
+python tests/e2e/run_all.py --project TestConfiguration --filter test_workmate_
+```
+
+The tests check the filtered inventory, read fixture source and create a real catalog. Check the fixture cleanup verdict.
+For the individual switch check, uncheck only `workmate_Glob` in the group, apply, set
+`EDT_MCP_WORKMATE_DISABLED=workmate_Glob` on the runner and repeat. This compares the remaining
+names against the full runtime inventory and checks a direct call is refused. Clear both runner
+variables and restore the stand profile afterwards. The same opt-in also activates separate
+`ask_workmate` tests in unfiltered runs.
+
 #### The stand profile the suite expects
 
 CI (`.github/workflows/e2e-tests.yml`) runs the suite against one stand profile. A local stand that

@@ -10,16 +10,17 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
-import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
+import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.ToolsetState;
-import com.ditrix.edt.mcp.server.tools.Toolsets;
 import com.ditrix.edt.mcp.server.tools.Toolsets.Toolset;
+import com.ditrix.edt.mcp.server.tools.Toolsets;
 
 /**
  * Reveals (or hides) tool groups for progressive tool disclosure. When the visible
@@ -73,6 +74,7 @@ public class EnableToolsetTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("workmateStatus", "Whether Workmate tools are available, or why not") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("action", "'enabled' or 'disabled'") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty("applied", "Toolset ids the change was applied to") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty("invalid", "Requested ids that are not valid toolsets") //$NON-NLS-1$ //$NON-NLS-2$
@@ -115,6 +117,8 @@ public class EnableToolsetTool implements IMcpTool
 
             boolean pd = Toolsets.isProgressiveDisclosureEnabled();
             ToolResult result = ToolResult.success();
+            var workmate = McpToolRegistry.getInstance().workmate();
+            result.put("workmateStatus", workmate.status());
             result.put("action", disable ? "disabled" : "enabled"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             result.put("applied", applied); //$NON-NLS-1$
             if (!invalid.isEmpty())
@@ -127,7 +131,7 @@ public class EnableToolsetTool implements IMcpTool
             }
             result.put("progressiveDisclosure", pd); //$NON-NLS-1$
 
-            result.put("visibleToolsets", collectVisibleToolsets(pd, state)); //$NON-NLS-1$
+            result.put("visibleToolsets", collectVisibleToolsets(pd, state, !workmate.tools().isEmpty())); //$NON-NLS-1$
 
             result.put("note", pd //$NON-NLS-1$
                 ? "Re-request tools/list to see the updated tool set." //$NON-NLS-1$
@@ -196,11 +200,12 @@ public class EnableToolsetTool implements IMcpTool
      * The toolset ids visible in {@code tools/list} after the change: every toolset when progressive
      * disclosure is off, otherwise only the ones {@code state} reports visible. Read-only.
      */
-    private static List<String> collectVisibleToolsets(boolean pd, ToolsetState state)
+    private static List<String> collectVisibleToolsets(boolean pd, ToolsetState state, boolean workmateAvailable)
     {
         List<String> visible = new ArrayList<>();
         for (Toolset ts : Toolsets.all())
         {
+            if (!workmateAvailable && Toolsets.WORKMATE.equals(ts.getId())) { continue; }
             if (!pd || state.isVisible(ts.getId()))
             {
                 visible.add(ts.getId());

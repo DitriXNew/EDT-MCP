@@ -176,6 +176,7 @@ public class GetServerStatusTool implements IMcpTool
             .stringProperty("protocolVersion", "MCP protocol version implemented by the server") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("pluginVersion", "Version of the EDT-MCP plugin") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("edtVersion", "Detected 1C:EDT version") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("workmateStatus", "Whether Workmate tools are available, or why not") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("enabledTools", "Number of tools currently enabled") //$NON-NLS-1$ //$NON-NLS-2$
             .integerProperty("totalTools", "Total number of registered tools") //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty("plainTextMode", "Whether JSON responses are forced to plain text") //$NON-NLS-1$ //$NON-NLS-2$
@@ -223,6 +224,7 @@ public class GetServerStatusTool implements IMcpTool
             result.put("pluginVersion", McpConstants.PLUGIN_VERSION); //$NON-NLS-1$
             result.put("edtVersion", EdtVersion.getEdtVersion()); //$NON-NLS-1$
 
+            result.put("workmateStatus", registry.workmate().status());
             result.put("enabledTools", enabledTools); //$NON-NLS-1$
             result.put("totalTools", totalTools); //$NON-NLS-1$
 

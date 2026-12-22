@@ -13,6 +13,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.ditrix.edt.mcp.server.utils.WorkmateGateway;
+
 /**
  * Static catalogue that groups every built-in tool into a named <em>toolset</em>,
  * the unit of progressive tool disclosure (dynamic toolsets).
@@ -55,6 +57,7 @@ public final class Toolsets
     public static final String COMPARISON = "comparison"; //$NON-NLS-1$
 
     /** Raw git command tool (its own group; disabled by default via PreferenceConstants). */
+    public static final String WORKMATE = "workmate";
     public static final String GIT = "git"; //$NON-NLS-1$
 
     /** A toolset: a stable id plus a human-readable title and description. */
@@ -123,6 +126,7 @@ public final class Toolsets
                 + "expand a node's differences, and read or author the merge-rules file EDT " //$NON-NLS-1$
                 + "re-applies. Nothing is ever merged - running a merge stays a human action " //$NON-NLS-1$
                 + "in EDT's comparison window."); //$NON-NLS-1$
+        define(WORKMATE, "Workmate", "Optional Workmate registry including file writes and metadata edits.");
         define(GIT, "Git",
             "Run raw git commands (status/diff/commit/push/pull/...) in a project's repository via the " //$NON-NLS-1$
             + "'git' tool. Powerful (it can push, checkout, stash); DISABLED by default - check it in the " //$NON-NLS-1$
@@ -226,7 +230,7 @@ public final class Toolsets
      */
     public static String toolsetOf(String toolName)
     {
-        return TOOL_TO_TOOLSET.getOrDefault(toolName, CORE);
+        return TOOL_TO_TOOLSET.getOrDefault(toolName, WorkmateGateway.forwarded(toolName) ? WORKMATE : CORE);
     }
 
     /**
@@ -238,7 +242,7 @@ public final class Toolsets
      */
     public static boolean isExplicitlyMapped(String toolName)
     {
-        return TOOL_TO_TOOLSET.containsKey(toolName);
+        return TOOL_TO_TOOLSET.containsKey(toolName) || WorkmateGateway.forwarded(toolName);
     }
 
     /**
@@ -281,6 +285,10 @@ public final class Toolsets
      */
     public static List<String> toolNamesOf(String toolsetId)
     {
+        if (WORKMATE.equals(toolsetId))
+        {
+            return McpToolRegistry.getInstance().workmate().names();
+        }
         List<String> names = new ArrayList<>();
         for (Map.Entry<String, String> entry : TOOL_TO_TOOLSET.entrySet())
         {

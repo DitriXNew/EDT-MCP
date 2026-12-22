@@ -245,6 +245,9 @@ def registered_tool_names(errors: list[str]) -> set[str]:
     registrar = mask_java_structure(read_java_source(REGISTRAR, errors))
     sections = re.findall(r"\b(\w+ToolCatalogue)\s*\.\s*appendTo\s*\(\s*catalogue\s*\)", registrar)
     for path in sorted(REGISTRAR.parent.glob("*ToolCatalogue.java")):
+        # Workmate publishes a runtime source. Only static catalogues have a fixed NAME and generated docs.
+        if path.stem == "WorkmateToolCatalogue" and "WorkmateToolCatalogue.live()" in registrar:
+            continue
         if path.stem not in sections:
             fail(errors, f"{path.relative_to(ROOT)}: section missing from BuiltInToolRegistrar")
     classes: list[str] = []

@@ -53,6 +53,18 @@ public class JsonRpcRequest
     private Object id;
     private String method;
     private Map<String, Object> params;
+    private transient JsonElement argumentToken;
+
+    void setArgumentToken(JsonElement token)
+    {
+        argumentToken = token;
+    }
+
+    /** Preserve nested numbers and nulls when forwarding a foreign argument object. */
+    public String argumentJson()
+    {
+        return argumentToken == null ? "{}" : argumentToken.toString();
+    }
 
     /** The id member as the message carries it; not a member of the message itself. */
     private transient JsonElement idToken = JsonNull.INSTANCE; // NOSONAR transient is how Gson leaves a field out; never Java-serialized

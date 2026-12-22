@@ -28,6 +28,13 @@ import java.util.List;
  */
 public final class ConsentPreview
 {
+    public static ConsentPreview workmate(String name, String arguments)
+    {
+        return withUnloggableNames("Run a Workmate tool directly",
+            "This may execute arbitrary code in EDT. Argument length: "
+                + (arguments == null ? 0 : arguments.length()), 1, List.of(name));
+    }
+
     private final String title;
     private final String subtitle;
     private final int totalCount;

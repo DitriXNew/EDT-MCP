@@ -108,7 +108,12 @@ one export wait; headless delete reserves two instead of consent.
 
 ## What a client can do without a dialog
 
-**Direct Workmate calls can run Java inside EDT.** A session grant for `ask_workmate` covers every
+The separate [Workmate group](workmate-bridge.md#workmate-tools) grants direct file, Git and
+archive access to all clients when enabled. Every forwarded call uses
+destructive consent under its own name. Request and response bodies are suppressed in server
+history, but the client receives unsanitized output and Workmate may keep its own logs.
+
+**Direct calls through `ask_workmate` can run Java inside EDT.** A session grant for `ask_workmate` covers every
 direct tool, including JShell. The preview shows the requested name and argument length. Treat the caller
 as fully trusted. Chat can also invoke Workmate tools under its own policy.
 
