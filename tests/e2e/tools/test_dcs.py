@@ -3926,6 +3926,66 @@ def test_unknown_action_is_a_clean_non_mutating_error():
 
 
 @e2e_test(tool="dcs", kind="write-metadata")
+def test_query_edits_insert_lines_and_refuse_without_changing_disk_or_model():
+    name = "E2EDcsQueryEdits1444"
+    root = _seed_report(name)
+    address = root + "#/dataSets/DataSet1"
+    scalar = address + "/query"
+    disk = _find_report_dcs(name)
+    assert disk, "seeded report must have an exported Template.dcs"
+    original = "SELECT\n\tC.Ref AS FirstValue,\n\t4 AS LastValue\nFROM Catalog.Catalog AS C"
+    seeded = _write(address, "update", "dataSet", {"query": original})
+    assert_ok(seeded, "seed a multiline query")
+    assert ET.fromstring(read_disk(disk)).findtext("{*}dataSet/{*}query") == original
+    before = _get(scalar, "dataSet")
+    assert_ok(before, "read the original query and hash")
+    old_hash = _hash(before)
+
+    edited = _write(address, "update", "dataSet", {
+        "autoFillFields": False,
+        "queryEdits": [
+            {"oldText": "LastValue", "newText": "FinalValue"},
+            {"oldText": "FirstValue,\n\t4", "newText": "FirstValue,\n\t2 AS SecondValue,\n\t3 AS ThirdValue,\n\t4"},
+        ],
+    }, expectedHash=old_hash)
+    assert_ok(edited, "insert two lines and rename the last column in one update")
+    assert_contains(edited.text, "**Query validation:** `VALID`")
+    assert_contains(edited.text, "**Export drained:** `true`")
+    expected = ("SELECT\n\tC.Ref AS FirstValue,\n\t2 AS SecondValue,\n\t3 AS ThirdValue,\n"
+                "\t4 AS FinalValue\nFROM Catalog.Catalog AS C")
+    assert ET.fromstring(read_disk(disk)).findtext("{*}dataSet/{*}query") == expected
+    assert _read_all_fenced_scalar(scalar, "dataSet", limit=None) == expected
+    current = _get(scalar, "dataSet")
+    assert_ok(current, "read the edited query and hash")
+    current_hash = _hash(current)
+    assert current_hash == _hash(edited) != old_hash
+    snapshot = tree_snapshot()
+
+    def refuse(edits, names, suggests, expected_hash=current_hash):
+        result = _write(address, "update", "dataSet", {"queryEdits": edits}, expectedHash=expected_hash)
+        error = assert_error(result, "refuse query edits " + str(edits))
+        assert_error_quality(error, names=names, suggests=suggests)
+        assert_not_contains(error, expected)
+        assert_tree_unchanged(snapshot, "query edit refusal must preserve every fixture file")
+        after = _get(scalar, "dataSet")
+        assert_ok(after, "read query after refusal")
+        assert after.text == current.text, "refusal changed the query or schema hash"
+        return result
+
+    valid = {"oldText": "FinalValue", "newText": "Changed"}
+    for fragment, count in [(" AS ", 5), ("AbsentValue", 0)]:
+        refuse([valid, {"oldText": fragment, "newText": "X"}],
+               ["queryEdits[1].oldText", "matched %d times" % count], ["action='get'", scalar])
+    refuse([valid], ["expectedHash", old_hash, current_hash], ["action='get'"], old_hash)
+    refuse([valid], ["Read the schema first", "expectedHash"], ["action='get'"], _NO_HASH)
+    invalid = refuse([{"oldText": "C.Ref", "newText": "C.MissingField1444"}],
+                     ["body/query"], ["Correct the query", "retry"])
+    validation = invalid.structured["queryValidation"][0]
+    assert validation["path"] == "body/query", validation
+    assert any(issue["severity"] == "ERROR" and issue["line"] == 2 for issue in validation["issues"]), validation
+
+
+@e2e_test(tool="dcs", kind="write-metadata")
 def test_query_gate_refuses_invalid_dataset_before_mutation_and_reads_back_valid_query():
     report_name = "E2EQueryGate513"
     root = _seed_report(report_name)
