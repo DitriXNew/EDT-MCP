@@ -341,11 +341,16 @@ public class CleanProjectToolJobTest
     }
 
     @Test
-    public void aRevalidationCleanWaitingForTheBuildCanBeCancelled()
+    public void aRevalidationCleanWaitingForTheBuildCanBeCancelled() throws Exception
     {
-        JsonObject answer = json(CleanProjectTool.revalidationClean(jobs, (name, timeoutMs, hooks) -> BUILDING_JSON,
-            "X", 60_000, 100));
+        // Two runs: the job is past its first refusal and in the wait, or right before the next one.
+        CountDownLatch refusals = new CountDownLatch(2);
+        JsonObject answer = json(CleanProjectTool.revalidationClean(jobs, (name, timeoutMs, hooks) -> {
+            refusals.countDown();
+            return BUILDING_JSON;
+        }, "X", 60_000, 0));
         String id = answer.get("jobId").getAsString();
+        assertTrue("the clean is repeated while the project builds", refusals.await(10, TimeUnit.SECONDS));
         jobs.cancel(id);
         assertEquals(Status.CANCELLED, jobs.await(id, 5_000).getStatus());
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
