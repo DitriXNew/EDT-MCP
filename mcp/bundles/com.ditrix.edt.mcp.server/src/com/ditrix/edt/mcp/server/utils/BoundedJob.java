@@ -749,6 +749,8 @@ public final class BoundedJob
         };
         CompletionListener completionListener = attachCompletion(jobName, job, completion, deadline);
         job.setUser(false);
+        // Eclipse swallows an interrupt that arrives while it announces the scheduled job to its listeners.
+        Runnable restoreInterrupt = BackgroundJobs.keepInterrupt();
         try
         {
             scheduler.schedule(job);
@@ -763,6 +765,7 @@ public final class BoundedJob
             throw e;
         }
 
+        restoreInterrupt.run();
         boolean finished;
         try
         {

@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -571,6 +572,180 @@ public class BoundedJobTest
         endedBeforeDeferring.jobFinished();
         endedBeforeDeferring.afterBoundedWait(false);
         assertEquals(1, releases.get());
+    }
+
+    /** Eclipse can swallow the interrupt inside {@code Job.schedule()}; the wait must end all the same. */
+    @Test
+    public void aStopLostWhileTheJobIsScheduledEndsTheWait() throws Exception
+    {
+        assertEquals(Outcome.INTERRUPTED, outcomeInAJob((jobs, id) -> { }, (jobs, id) -> {
+            jobs.cancel(id);
+            assertTrue("the stop interrupts the worker", Thread.interrupted()); //$NON-NLS-1$
+        }));
+    }
+
+    @Test
+    public void aStopPendingBeforeTheJobIsScheduledEndsTheWait() throws Exception
+    {
+        assertEquals(Outcome.INTERRUPTED, outcomeInAJob(BackgroundJobs::cancel,
+            // The real schedule() may have swallowed it already.
+            (jobs, id) -> Thread.interrupted()));
+    }
+
+    /** Work that takes the interrupt to finish what it began must still get its bounded call. */
+    @Test
+    public void aStopTheWorkHasTakenItselfDoesNotEndALaterWait() throws Exception
+    {
+        assertEquals(Outcome.COMPLETED, outcomeInAJob((jobs, id) -> {
+            jobs.cancel(id);
+            assertTrue("the stop interrupts the worker", Thread.interrupted()); //$NON-NLS-1$
+        }, (jobs, id) -> { }));
+    }
+
+    /** The stop arrives while the bounded call looks at the interrupt, and schedule() then swallows it. */
+    @Test
+    public void aStopThatArrivesDuringTheInterruptCheckEndsTheWait() throws Exception
+    {
+        AtomicReference<Thread> stopper = new AtomicReference<>();
+        assertEquals(Outcome.INTERRUPTED, outcomeInAJob(
+            (jobs, id) -> ((HookedThread)Thread.currentThread()).afterCheck.set(() -> {
+                stopper.set(stopFromAnotherThread(jobs, id));
+                spinUntil("the stop is through or held", () -> !stopper.get().isAlive() //$NON-NLS-1$
+                    || stopper.get().getState() == Thread.State.BLOCKED);
+            }), (jobs, id) -> {
+                spinUntil("the stop is through", () -> !stopper.get().isAlive()); //$NON-NLS-1$
+                Thread.interrupted();
+            }));
+    }
+
+    /** The work takes the interrupt and makes its bounded call before the stopping thread has gone on. */
+    @Test
+    public void aStopTheWorkTakesAtOnceDoesNotEndALaterWait() throws Exception
+    {
+        CountDownLatch scheduled = new CountDownLatch(1);
+        AtomicReference<Thread> stopper = new AtomicReference<>();
+        assertEquals(Outcome.COMPLETED, outcomeInAJob((jobs, id) -> {
+            HookedThread worker = (HookedThread)Thread.currentThread();
+            worker.afterInterrupt.set(() -> spinUntil("the worker is in its bounded call", //$NON-NLS-1$
+                () -> scheduled.getCount() == 0 || worker.getState() == Thread.State.BLOCKED));
+            stopper.set(stopFromAnotherThread(jobs, id));
+            spinUntil("the stop interrupts the worker", Thread::interrupted); //$NON-NLS-1$
+        }, (jobs, id) -> {
+            scheduled.countDown();
+            spinUntil("the stop is through", () -> !stopper.get().isAlive()); //$NON-NLS-1$
+        }));
+    }
+
+    private static Thread stopFromAnotherThread(BackgroundJobs jobs, String id)
+    {
+        Thread stopper = new Thread(() -> jobs.cancel(id), "test: stopper"); //$NON-NLS-1$
+        stopper.setDaemon(true);
+        stopper.start();
+        return stopper;
+    }
+
+    /** Waits without a call that an interrupt ends or that takes it. */
+    private static void spinUntil(String what, BooleanSupplier condition)
+    {
+        long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SANE_RETURN_MS);
+        while (!condition.getAsBoolean())
+        {
+            assertTrue(what, System.nanoTime() - end < 0);
+            Thread.yield();
+        }
+    }
+
+    /** A worker that runs a step of the test, once, right after it was interrupted or looked at its interrupt. */
+    private static final class HookedThread extends Thread
+    {
+        private final AtomicReference<Runnable> afterInterrupt = new AtomicReference<>();
+        private final AtomicReference<Runnable> afterCheck = new AtomicReference<>();
+
+        HookedThread(Runnable work)
+        {
+            super(work, "test: worker"); //$NON-NLS-1$
+            setDaemon(true);
+        }
+
+        @Override
+        public void interrupt()
+        {
+            super.interrupt();
+            runOnce(afterInterrupt);
+        }
+
+        @Override
+        public boolean isInterrupted()
+        {
+            boolean interrupted = super.isInterrupted();
+            runOnce(afterCheck);
+            return interrupted;
+        }
+
+        private static void runOnce(AtomicReference<Runnable> hook)
+        {
+            Runnable step = hook.getAndSet(null);
+            if (step != null)
+            {
+                step.run();
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface JobStep
+    {
+        void run(BackgroundJobs jobs, String id);
+    }
+
+    /**
+     * The outcome of a bounded call made by a background job. Its work ends only after the call was scheduled, and
+     * an unstopped wait then sees it complete.
+     */
+    private static Outcome outcomeInAJob(JobStep beforeCall, JobStep whileScheduling) throws Exception
+    {
+        AtomicReference<Outcome> outcome = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch ended = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (BackgroundJobs jobs = new BackgroundJobs(2, 1, SHORT_TIMEOUT_MS, HookedThread::new))
+        {
+            jobs.start("test", GENEROUS_TIMEOUT_MS, "accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                try
+                {
+                    // start() is out of the record's monitor: a stop can only be held by the worker's own check.
+                    started.await();
+                    String id = progress.jobId();
+                    beforeCall.run(jobs, id);
+                    outcome.set(BoundedJob.run("test: bounded call of a job", GENEROUS_TIMEOUT_MS, //$NON-NLS-1$
+                        monitor -> release.await(SHORT_TIMEOUT_MS, TimeUnit.MILLISECONDS), null, job -> {
+                            job.schedule();
+                            whileScheduling.run(jobs, id);
+                        }).getOutcome());
+                }
+                catch (Throwable e) // NOSONAR reported on the test thread
+                {
+                    failure.set(e);
+                }
+                finally
+                {
+                    ended.countDown();
+                }
+                return null;
+            });
+            started.countDown();
+            assertTrue("the job must end", ended.await(SANE_RETURN_MS, TimeUnit.MILLISECONDS)); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+        }
+        if (failure.get() != null)
+        {
+            throw new AssertionError(failure.get());
+        }
+        return outcome.get();
     }
 
     private static final class CountingCompletionListener extends BoundedJob.CompletionListener

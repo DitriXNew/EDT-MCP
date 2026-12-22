@@ -20,6 +20,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -673,6 +674,9 @@ public final class BackgroundJobs implements AutoCloseable
         }
     }
 
+    /** The job whose work runs on this thread. */
+    private static final ThreadLocalScope.Slot<JobRecord> RUNNING_HERE = new ThreadLocalScope.Slot<>();
+
     /**
      * Jobs admitted whose work has not finished running yet.
      * <p>
@@ -712,6 +716,14 @@ public final class BackgroundJobs implements AutoCloseable
     BackgroundJobs(int maxStoredJobs, int workerThreads,
         long committedCancellationHandlerTimeoutMs)
     {
+        this(maxStoredJobs, workerThreads, committedCancellationHandlerTimeoutMs,
+            DaemonThreads.numbered("EDT-MCP background-job-worker")); //$NON-NLS-1$
+    }
+
+    /** Package-local constructor with the worker threads of a test that steps through a stop. */
+    BackgroundJobs(int maxStoredJobs, int workerThreads,
+        long committedCancellationHandlerTimeoutMs, ThreadFactory workerFactory)
+    {
         if (maxStoredJobs < 1 || workerThreads < 1 || committedCancellationHandlerTimeoutMs < 1L)
         {
             throw new IllegalArgumentException("BackgroundJobs limits must be positive"); //$NON-NLS-1$
@@ -719,8 +731,7 @@ public final class BackgroundJobs implements AutoCloseable
         this.maxStoredJobs = maxStoredJobs;
         this.workerThreads = workerThreads;
         this.committedCancellationHandlerTimeoutMs = committedCancellationHandlerTimeoutMs;
-        workers = Executors.newFixedThreadPool(workerThreads,
-            DaemonThreads.numbered("EDT-MCP background-job-worker")); //$NON-NLS-1$
+        workers = Executors.newFixedThreadPool(workerThreads, workerFactory);
         // A job's deadline is cancelled when the job ends first, as most do: the timer drops it at once.
         deadlines = DaemonThreads.timer(DaemonThreads.named("EDT-MCP background-job-deadline"), //$NON-NLS-1$
             DaemonThreads.IDLE_THREAD_SECONDS);
@@ -938,7 +949,7 @@ public final class BackgroundJobs implements AutoCloseable
         FutureTask<Void> task = new FutureTask<>(() -> {
             if (record.beginWork())
             {
-                try
+                try (var running = ThreadLocalScope.open(RUNNING_HERE, record))
                 {
                     runWork(record, timeoutMs, work);
                 }
@@ -978,6 +989,38 @@ public final class BackgroundJobs implements AutoCloseable
     JobSnapshot start(long timeoutMs, int maxRunning, String initialProgress, JobWork work)
     {
         return start("background_jobs_test", timeoutMs, maxRunning, initialProgress, work); //$NON-NLS-1$
+    }
+
+    /**
+     * Guards the stop of the job that runs on this thread against a platform call that swallows the interrupt. A stop
+     * that ended before this call and whose interrupt the work has taken itself is left alone.
+     *
+     * @return to run right after the platform call: interrupts this thread again when that call lost a stop
+     */
+    static Runnable keepInterrupt()
+    {
+        JobRecord running = RUNNING_HERE.get();
+        if (running == null)
+        {
+            return () -> { };
+        }
+        boolean pending;
+        boolean stoppedBefore;
+        // Under the lock a stop has sent its interrupt or has not begun: it is counted on one side only.
+        synchronized (running.interruptLock)
+        {
+            pending = Thread.currentThread().isInterrupted();
+            stoppedBefore = running.workInterrupted;
+        }
+        return () -> {
+            synchronized (running.interruptLock)
+            {
+                if (pending || !stoppedBefore && running.workInterrupted)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
     }
 
     /** @return whether {@link #close()} has run, so no further job is admitted */
@@ -1501,6 +1544,10 @@ public final class BackgroundJobs implements AutoCloseable
         private String errorMessage;
         private String errorMarker;
         private Future<?> workFuture;
+        /** Held while a stop sends its interrupt; guards {@link #workInterrupted}. */
+        private final Object interruptLock = new Object();
+        /** The work was stopped and its interrupt has been sent. */
+        private boolean workInterrupted;
         private ScheduledFuture<?> deadlineFuture;
         /** Gives the admission slot back; see {@link #releaseSlot()}. */
         private Runnable slotRelease;
@@ -2152,7 +2199,11 @@ public final class BackgroundJobs implements AutoCloseable
             }
             if (future != null)
             {
-                future.cancel(true);
+                synchronized (interruptLock)
+                {
+                    future.cancel(true);
+                    workInterrupted = true;
+                }
             }
         }
 
