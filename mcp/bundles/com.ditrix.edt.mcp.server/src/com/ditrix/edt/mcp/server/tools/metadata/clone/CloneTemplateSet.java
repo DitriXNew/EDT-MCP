@@ -196,14 +196,7 @@ public final class CloneTemplateSet
             {
                 throw CloneSetProblems.memberFailure(fqn, e);
             }
-            for (Member other : captured.members)
-            {
-                if (other.ownerFqn.equalsIgnoreCase(member.ownerFqn)
-                    && other.source.getName().equalsIgnoreCase(member.source.getName()))
-                {
-                    throw new MetadataClonePlan.Refusal("fqns names " + member.fqn + " more than once.");
-                }
-            }
+            requireUnique(captured.members, member);
             captured.members.add(member);
             if (member.adopted())
             {
@@ -224,6 +217,19 @@ public final class CloneTemplateSet
             captured.objects.add(entry);
         }
         return captured;
+    }
+
+    /** Refuses a template that one of the already captured members names again. */
+    private static void requireUnique(List<Member> members, Member member)
+    {
+        for (Member other : members)
+        {
+            if (other.ownerFqn.equalsIgnoreCase(member.ownerFqn)
+                && other.source.getName().equalsIgnoreCase(member.source.getName()))
+            {
+                throw new MetadataClonePlan.Refusal("fqns names " + member.fqn + " more than once.");
+            }
+        }
     }
 
     private static Member member(BasicTemplate template, MetadataCloneDestination destination, String targetName)

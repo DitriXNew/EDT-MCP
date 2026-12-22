@@ -339,9 +339,9 @@ public final class ProjectMarkerDiff
             }
             long deadlineAtMs = nowMs() + remainingMs;
             boolean autoBuildOff = false;
-            boolean unobservable = false;
-            boolean pending = baseline == null && baselineFailure == Reason.VALIDATION_PENDING;
-            boolean readFailed = baseline == null && baselineFailure == Reason.READ_FAILED;
+            PassState state = new PassState();
+            state.pending = baseline == null && baselineFailure == Reason.VALIDATION_PENDING;
+            state.readFailed = baseline == null && baselineFailure == Reason.READ_FAILED;
             try
             {
                 autoBuildOff = !env.autoBuilding();
@@ -349,61 +349,15 @@ public final class ProjectMarkerDiff
             catch (RuntimeException e)
             {
                 // Fail closed: an unreadable setting is neither "on" nor "off".
-                unobservable = true;
+                state.unobservable = true;
                 Log.warning("Could not read the auto-build setting: " + e); //$NON-NLS-1$
             }
-            List<Entry> after = null;
             int passes = 0;
             boolean closed = false;
             while (!closed && passes < MAX_PASSES)
             {
                 passes++;
-                // The same closing pass as ModuleMarkers.closingPass: wait, mark, probe, read, probe, one snapshot.
-                ValidationWait stopped = autoBuildOff || unobservable ? ValidationWait.SKIPPED : awaitValidation(deadlineAtMs);
-                BuildUtils.BuildWatch.Snapshot mark =
-                    autoBuildOff || unobservable || stopped != ValidationWait.DONE ? null : watchNow();
-                BuildUtils.Validation before = mark == null ? BuildUtils.Validation.UNKNOWN : probe();
-                // A read that failed closes the passes, and so does a pass with nothing to wait for.
-                try
-                {
-                    after = env.readProject(projectName, true, readTimeoutMs(deadlineAtMs));
-                    closed = autoBuildOff || unobservable;
-                }
-                catch (WrittenObjectMarkers.ReadTimedOut e)
-                {
-                    pending = true;
-                    after = null;
-                    Log.info(MARKERS_OF + projectName + " not read in time: " + e.getMessage()); //$NON-NLS-1$
-                    closed = true;
-                }
-                catch (RuntimeException e)
-                {
-                    readFailed = true;
-                    after = null;
-                    Log.warning("Could not read the markers of " + projectName + " after the change: " + e); //$NON-NLS-1$ //$NON-NLS-2$
-                    closed = true;
-                }
-                if (!closed && (stopped == ValidationWait.BUDGET_ENDED || stopped == ValidationWait.NOT_MADE))
-                {
-                    // A wait that ended early: the budget ran out, or it could not be made. A failed
-                    // build on record (or no watch to say) turns the budget exit into "unobservable": more time
-                    // would not have made the list complete.
-                    pending |= stopped == ValidationWait.BUDGET_ENDED;
-                    unobservable |= stopped == ValidationWait.NOT_MADE;
-                    BuildUtils.BuildWatch.Snapshot last = watchNow();
-                    if (last == null || last.failed() && !last.unfinished())
-                    {
-                        unobservable = true;
-                    }
-                    closed = true;
-                }
-                else if (!closed)
-                {
-                    PassEnd end = passEnd(mark, before, passes, deadlineAtMs);
-                    unobservable |= end == PassEnd.UNOBSERVABLE;
-                    pending |= end == PassEnd.PENDING;
-                    closed = end != PassEnd.AGAIN;
-                }
+                closed = closingPass(state, autoBuildOff, passes, deadlineAtMs);
             }
             SkippedChecks skippedChecks = SkippedChecks.NONE;
             try
@@ -412,18 +366,18 @@ public final class ProjectMarkerDiff
             }
             catch (RuntimeException e)
             {
-                unobservable = true;
+                state.unobservable = true;
                 Log.warning("Could not read whether project checks are disabled: " + e); //$NON-NLS-1$
             }
-            Reason reason = ModuleMarkers.reasonOf(readFailed, autoBuildOff, unobservable, pending,
+            Reason reason = ModuleMarkers.reasonOf(state.readFailed, autoBuildOff, state.unobservable, state.pending,
                 skippedChecks.any());
             List<Entry> added = null;
-            if (baseline != null && after != null)
+            if (baseline != null && state.after != null)
             {
                 // The closing snapshot on the same paths as the baseline: a marker EDT still keeps on the renamed
                 // module's old path is the baseline's marker, not a new one. The rows show the path after the change.
                 added = ModuleMarkers.knownNew(
-                    describeShown(sorted(ModuleMarkers.newEntries(baseline, canonical(after))), deadlineAtMs),
+                    describeShown(sorted(ModuleMarkers.newEntries(baseline, canonical(state.after))), deadlineAtMs),
                     skippedChecks);
             }
             Log.info("Project validation of " + projectName + ": " //$NON-NLS-1$ //$NON-NLS-2$
@@ -431,6 +385,87 @@ public final class ProjectMarkerDiff
                 + (added == null ? ", new markers unknown" : ", " + added.size() + " new marker(s)") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + " (budget " + budgetMs + "ms, " + remainingMs + "ms of it for this report)"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             return new Report(projectName, reason, added, budgetMs, false, false, false, skippedChecks);
+        }
+
+        /**
+         * One closing pass, the same as ModuleMarkers.closingPass: wait, mark, probe, read, probe, one snapshot.
+         *
+         * @return whether the passes are closed
+         */
+        private boolean closingPass(PassState state, boolean autoBuildOff, int passes, long deadlineAtMs)
+        {
+            ValidationWait stopped =
+                autoBuildOff || state.unobservable ? ValidationWait.SKIPPED : awaitValidation(deadlineAtMs);
+            BuildUtils.BuildWatch.Snapshot mark =
+                autoBuildOff || state.unobservable || stopped != ValidationWait.DONE ? null : watchNow();
+            BuildUtils.Validation before = mark == null ? BuildUtils.Validation.UNKNOWN : probe();
+            // A read that failed closes the passes, and so does a pass with nothing to wait for.
+            boolean closed = readAfter(state, autoBuildOff, deadlineAtMs);
+            if (!closed && (stopped == ValidationWait.BUDGET_ENDED || stopped == ValidationWait.NOT_MADE))
+            {
+                // A wait that ended early: the budget ran out, or it could not be made. A failed
+                // build on record (or no watch to say) turns the budget exit into "unobservable": more time
+                // would not have made the list complete.
+                waitEndedEarly(state, stopped);
+                closed = true;
+            }
+            else if (!closed)
+            {
+                PassEnd end = passEnd(mark, before, passes, deadlineAtMs);
+                state.unobservable |= end == PassEnd.UNOBSERVABLE;
+                state.pending |= end == PassEnd.PENDING;
+                closed = end != PassEnd.AGAIN;
+            }
+            return closed;
+        }
+
+        /**
+         * The read of a closing pass into {@code state.after}; a failed read is recorded and closes the passes.
+         *
+         * @return whether the passes are closed
+         */
+        private boolean readAfter(PassState state, boolean autoBuildOff, long deadlineAtMs)
+        {
+            try
+            {
+                state.after = env.readProject(projectName, true, readTimeoutMs(deadlineAtMs));
+                return autoBuildOff || state.unobservable;
+            }
+            catch (WrittenObjectMarkers.ReadTimedOut e)
+            {
+                state.pending = true;
+                state.after = null;
+                Log.info(MARKERS_OF + projectName + " not read in time: " + e.getMessage()); //$NON-NLS-1$
+                return true;
+            }
+            catch (RuntimeException e)
+            {
+                state.readFailed = true;
+                state.after = null;
+                Log.warning("Could not read the markers of " + projectName + " after the change: " + e); //$NON-NLS-1$ //$NON-NLS-2$
+                return true;
+            }
+        }
+
+        /** Records a wait that ended early: pending on the budget; unobservable if not made or a build failed. */
+        private void waitEndedEarly(PassState state, ValidationWait stopped)
+        {
+            state.pending |= stopped == ValidationWait.BUDGET_ENDED;
+            state.unobservable |= stopped == ValidationWait.NOT_MADE;
+            BuildUtils.BuildWatch.Snapshot last = watchNow();
+            if (last == null || last.failed() && !last.unfinished())
+            {
+                state.unobservable = true;
+            }
+        }
+
+        /** What the closing passes of one report have found so far. */
+        private static final class PassState
+        {
+            private boolean pending;
+            private boolean readFailed;
+            private boolean unobservable;
+            private List<Entry> after;
         }
 
         /** How the wait that opens a closing pass ended. */

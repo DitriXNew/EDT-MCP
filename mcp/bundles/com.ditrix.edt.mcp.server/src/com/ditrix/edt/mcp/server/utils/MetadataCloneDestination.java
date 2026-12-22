@@ -310,6 +310,8 @@ public final class MetadataCloneDestination
         Set<EObject> owned = Collections.newSetFromMap(new IdentityHashMap<>());
         owned.addAll(graph.values());
         Set<String> missing = new TreeSet<>();
+        Function<EObject, String> labelOf = target -> missingLabel(EcoreUtil.getURI(target), sourceFqn,
+            sourceNamespace, namespace, resolve, setTops);
         for (EObject node : graph.values())
         {
             for (EReference reference : node.eClass().getEAllReferences())
@@ -319,24 +321,29 @@ public final class MetadataCloneDestination
                 {
                     continue;
                 }
-                Object value = node.eGet(reference, false);
-                Iterable<?> targets = value instanceof Iterable<?> ? (Iterable<?>)value : Collections.singletonList(value);
-                for (Object target : targets)
-                {
-                    if (!(target instanceof EObject) || owned.contains(target))
-                    {
-                        continue;
-                    }
-                    String label = missingLabel(EcoreUtil.getURI((EObject)target), sourceFqn, sourceNamespace,
-                        namespace, resolve, setTops);
-                    if (label != null)
-                    {
-                        missing.add(label);
-                    }
-                }
+                addMissing(node.eGet(reference, false), owned, labelOf, missing);
             }
         }
         return new ArrayList<>(missing);
+    }
+
+    /** Adds the label of every target of {@code value} outside {@code owned} that the destination lacks. */
+    private static void addMissing(Object value, Set<EObject> owned, Function<EObject, String> labelOf,
+        Set<String> missing)
+    {
+        Iterable<?> targets = value instanceof Iterable<?> ? (Iterable<?>)value : Collections.singletonList(value);
+        for (Object target : targets)
+        {
+            if (!(target instanceof EObject) || owned.contains(target))
+            {
+                continue;
+            }
+            String label = labelOf.apply((EObject)target);
+            if (label != null)
+            {
+                missing.add(label);
+            }
+        }
     }
 
     private static String missingLabel(URI uri, String sourceFqn, String sourceNamespace, String namespace,

@@ -133,16 +133,7 @@ public final class AllowedRoots
     {
         if (stored == null || stored.isBlank())
         {
-            List<Root> defaults = new ArrayList<>();
-            if (workspace != null)
-            {
-                defaults.add(new Root(WORKSPACE, workspace));
-                if (workspace.getParent() != null)
-                {
-                    defaults.add(new Root(WORKSPACE_PARENT, workspace.getParent()));
-                }
-            }
-            return new Config(List.copyOf(defaults), List.of(), false);
+            return defaults(workspace);
         }
         List<String> problems = new ArrayList<>();
         List<String> names = new ArrayList<>();
@@ -155,27 +146,7 @@ public final class AllowedRoots
             {
                 continue;
             }
-            int eq = entry.indexOf('=');
-            String name = eq > 0 ? entry.substring(0, eq).strip() : null;
-            String folder = entry;
-            if (name != null && NAME.matcher(name).matches() && PathSpelling.isReservedDevice(name))
-            {
-                problems.add("Root name '" + name + "' is a Windows device name; choose another"); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            if (name != null && NAME.matcher(name).matches())
-            {
-                folder = entry.substring(eq + 1).strip();
-                if (!taken.add(key(name)))
-                {
-                    problems.add("Duplicate root name '" + name + "'"); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-            }
-            else
-            {
-                name = null;
-            }
-            names.add(name);
-            folders.add(folder(folder, problems));
+            addEntry(entry, taken, problems, names, folders);
         }
         boolean generated = false;
         List<Root> roots = new ArrayList<>();
@@ -195,6 +166,48 @@ public final class AllowedRoots
         }
         return problems.isEmpty() ? new Config(List.copyOf(roots), List.of(), generated)
             : new Config(List.of(), List.copyOf(problems), generated);
+    }
+
+    /** The default roots: the workspace and its parent, when known. */
+    private static Config defaults(Path workspace)
+    {
+        List<Root> defaults = new ArrayList<>();
+        if (workspace != null)
+        {
+            defaults.add(new Root(WORKSPACE, workspace));
+            if (workspace.getParent() != null)
+            {
+                defaults.add(new Root(WORKSPACE_PARENT, workspace.getParent()));
+            }
+        }
+        return new Config(List.copyOf(defaults), List.of(), false);
+    }
+
+    /** Adds one non-empty entry's name ({@code null} when unnamed) and folder, recording its problems. */
+    private static void addEntry(String entry, Set<String> taken, List<String> problems, List<String> names,
+        List<Path> folders)
+    {
+        int eq = entry.indexOf('=');
+        String name = eq > 0 ? entry.substring(0, eq).strip() : null;
+        String folder = entry;
+        if (name != null && NAME.matcher(name).matches() && PathSpelling.isReservedDevice(name))
+        {
+            problems.add("Root name '" + name + "' is a Windows device name; choose another"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (name != null && NAME.matcher(name).matches())
+        {
+            folder = entry.substring(eq + 1).strip();
+            if (!taken.add(key(name)))
+            {
+                problems.add("Duplicate root name '" + name + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+        }
+        else
+        {
+            name = null;
+        }
+        names.add(name);
+        folders.add(folder(folder, problems));
     }
 
     private static Path folder(String text, List<String> problems)

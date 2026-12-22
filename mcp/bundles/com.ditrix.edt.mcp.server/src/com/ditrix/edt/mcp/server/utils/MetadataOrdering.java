@@ -175,52 +175,64 @@ public final class MetadataOrdering
             result.sort(Comparator.comparing(MdNameNormalizer::normalizeYo, String.CASE_INSENSITIVE_ORDER));
             break;
         case "explicit":
-            result.clear();
-            Set<String> seen = new HashSet<>();
-            for (String item : items)
-            {
-                String actual = requireName(names, item);
-                if (!seen.add(actual.toLowerCase(Locale.ROOT)))
-                {
-                    throw new IllegalArgumentException("Duplicate items entry '" + item + "'; list each member once.");
-                }
-                result.add(actual);
-            }
-            for (String name : names)
-            {
-                if (!seen.contains(name.toLowerCase(Locale.ROOT)))
-                {
-                    result.add(name);
-                }
-            }
+            explicitOrder(names, items, result);
             break;
         case "move":
-            String actual = requireName(names, move.objectName());
-            int oldIndex = names.indexOf(actual);
-            result.remove(actual);
-            int index;
-            if (move.direction() != null)
-            {
-                long requested = oldIndex
-                    + ("up".equals(move.direction()) ? -(long)move.positions() : move.positions());
-                index = (int)Math.max(0, Math.min(result.size(), requested));
-            }
-            else
-            {
-                String sibling = requireName(names, move.before() != null ? move.before() : move.after());
-                if (sibling.equals(actual))
-                {
-                    throw new IllegalArgumentException("Cannot move '" + move.objectName()
-                        + "' relative to itself; choose another sibling.");
-                }
-                index = result.indexOf(sibling) + (move.after() != null ? 1 : 0);
-            }
-            result.add(index, actual);
+            moveMember(names, move, result);
             break;
         default:
             throw new IllegalArgumentException("Unknown mode '" + mode + "'; use alphabetical, explicit or move.");
         }
         return result;
+    }
+
+    /** Mode {@code explicit}: the listed members in their order, then the unlisted ones in theirs. */
+    private static void explicitOrder(List<String> names, List<String> items, List<String> result)
+    {
+        result.clear();
+        Set<String> seen = new HashSet<>();
+        for (String item : items)
+        {
+            String actual = requireName(names, item);
+            if (!seen.add(actual.toLowerCase(Locale.ROOT)))
+            {
+                throw new IllegalArgumentException("Duplicate items entry '" + item + "'; list each member once.");
+            }
+            result.add(actual);
+        }
+        for (String name : names)
+        {
+            if (!seen.contains(name.toLowerCase(Locale.ROOT)))
+            {
+                result.add(name);
+            }
+        }
+    }
+
+    /** Mode {@code move}: one member taken out and put back where {@code move} says. */
+    private static void moveMember(List<String> names, Move move, List<String> result)
+    {
+        String actual = requireName(names, move.objectName());
+        int oldIndex = names.indexOf(actual);
+        result.remove(actual);
+        int index;
+        if (move.direction() != null)
+        {
+            long requested = oldIndex
+                + ("up".equals(move.direction()) ? -(long)move.positions() : move.positions());
+            index = (int)Math.max(0, Math.min(result.size(), requested));
+        }
+        else
+        {
+            String sibling = requireName(names, move.before() != null ? move.before() : move.after());
+            if (sibling.equals(actual))
+            {
+                throw new IllegalArgumentException("Cannot move '" + move.objectName()
+                    + "' relative to itself; choose another sibling.");
+            }
+            index = result.indexOf(sibling) + (move.after() != null ? 1 : 0);
+        }
+        result.add(index, actual);
     }
 
     private static String requireName(List<String> names, String name)

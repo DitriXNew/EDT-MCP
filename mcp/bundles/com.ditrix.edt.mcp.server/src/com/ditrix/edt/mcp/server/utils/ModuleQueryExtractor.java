@@ -46,24 +46,7 @@ public final class ModuleQueryExtractor
 
     public static List<Literal> extract(String source, String methodName)
     {
-        IResourceServiceProvider provider = IResourceServiceProvider.Registry.INSTANCE
-            .getResourceServiceProvider(BslModuleUtils.BSL_LOOKUP_URI);
-        XtextResource resource = provider == null ? null : provider.get(XtextResource.class);
-        XtextResourceSet set = provider == null ? null : provider.get(XtextResourceSet.class);
-        if (resource == null || set == null)
-            throw new IllegalStateException("BSL parser is unavailable. Install EDT BSL support or pass queryText.");
-        // A detached resource never reads the editor document or the live BM model.
-        resource.setURI(BslModuleUtils.BSL_LOOKUP_URI);
-        set.getResources().add(resource);
-        try (var input = new ByteArrayInputStream(source.getBytes(StandardCharsets.UTF_8)))
-        {
-            resource.load(input, Map.of(XtextResource.OPTION_ENCODING, StandardCharsets.UTF_8.name()));
-        }
-        catch (IOException e)
-        {
-            throw new IllegalArgumentException("Could not parse stored BSL: " + e.getMessage()
-                + ". Check read_module_source or pass queryText.", e);
-        }
+        XtextResource resource = load(source);
         IParseResult parsed = resource.getParseResult();
         if (parsed == null || !(parsed.getRootASTElement() instanceof Module module))
             throw new IllegalArgumentException("Could not parse stored BSL. Check read_module_source or pass queryText.");
@@ -74,20 +57,9 @@ public final class ModuleQueryExtractor
         String missingScope = null;
         if (methodName != null && methodScope == null)
         {
-            var scan = BslMethodRecovery.scan(source.lines().toList());
-            List<String> modelNames = BslMethodDescription.methodNames(module);
-            if (scan.find(methodName) != null || !scan.availableNames(modelNames).equals(modelNames))
-            {
-                missingScope = BslMethodRecovery.missingMethodInScan(module, "the stored BSL module", methodName, scan);
-            }
+            missingScope = scannedMissingScope(module, source, methodName);
         }
-        for (Resource.Diagnostic error : resource.getErrors())
-        {
-            if (error instanceof XtextSyntaxDiagnostic)
-                throw new IllegalArgumentException("Stored BSL has a syntax error at line " + error.getLine()
-                    + " (" + error.getMessage() + "). This is the module's BSL, not a query; fix it using "
-                    + "read_module_source or pass queryText directly." + (missingScope == null ? "" : "\n\n" + missingScope));
-        }
+        requireNoSyntaxError(resource, missingScope);
         if (methodName != null && methodScope == null)
         {
             throw new IllegalArgumentException(missingScope == null ? "Method '" + methodName
@@ -106,6 +78,54 @@ public final class ModuleQueryExtractor
         }
         result.sort(Comparator.comparingInt(Literal::offset));
         return List.copyOf(result);
+    }
+
+    /** A detached BSL resource holding {@code source}, loaded. */
+    private static XtextResource load(String source)
+    {
+        IResourceServiceProvider provider = IResourceServiceProvider.Registry.INSTANCE
+            .getResourceServiceProvider(BslModuleUtils.BSL_LOOKUP_URI);
+        XtextResource resource = provider == null ? null : provider.get(XtextResource.class);
+        XtextResourceSet set = provider == null ? null : provider.get(XtextResourceSet.class);
+        if (resource == null || set == null)
+            throw new IllegalStateException("BSL parser is unavailable. Install EDT BSL support or pass queryText.");
+        // A detached resource never reads the editor document or the live BM model.
+        resource.setURI(BslModuleUtils.BSL_LOOKUP_URI);
+        set.getResources().add(resource);
+        try (var input = new ByteArrayInputStream(source.getBytes(StandardCharsets.UTF_8)))
+        {
+            resource.load(input, Map.of(XtextResource.OPTION_ENCODING, StandardCharsets.UTF_8.name()));
+        }
+        catch (IOException e)
+        {
+            throw new IllegalArgumentException("Could not parse stored BSL: " + e.getMessage()
+                + ". Check read_module_source or pass queryText.", e);
+        }
+        return resource;
+    }
+
+    /** Why the model lacks a method the text scan may still see, or {@code null} when the scan agrees. */
+    private static String scannedMissingScope(Module module, String source, String methodName)
+    {
+        var scan = BslMethodRecovery.scan(source.lines().toList());
+        List<String> modelNames = BslMethodDescription.methodNames(module);
+        if (scan.find(methodName) != null || !scan.availableNames(modelNames).equals(modelNames))
+        {
+            return BslMethodRecovery.missingMethodInScan(module, "the stored BSL module", methodName, scan);
+        }
+        return null;
+    }
+
+    /** Refuses a module with a syntax error, appending {@code missingScope} when there is one. */
+    private static void requireNoSyntaxError(XtextResource resource, String missingScope)
+    {
+        for (Resource.Diagnostic error : resource.getErrors())
+        {
+            if (error instanceof XtextSyntaxDiagnostic)
+                throw new IllegalArgumentException("Stored BSL has a syntax error at line " + error.getLine()
+                    + " (" + error.getMessage() + "). This is the module's BSL, not a query; fix it using "
+                    + "read_module_source or pass queryText directly." + (missingScope == null ? "" : "\n\n" + missingScope));
+        }
     }
 
     /** The query literal {@code object} holds, or {@code null} when it is not a string literal starting a query. */

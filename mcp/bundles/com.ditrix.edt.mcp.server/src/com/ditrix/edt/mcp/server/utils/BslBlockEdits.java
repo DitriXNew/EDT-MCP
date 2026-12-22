@@ -216,24 +216,10 @@ public final class BslBlockEdits
         List<BslModuleUtils.MethodSpan> spans = BslModuleUtils.findMethodSpansViaText(before);
         if (!splice.isInsertion())
         {
-            int first = splice.start;
-            int last = splice.end - 1;
-            List<String> touched = new ArrayList<>();
-            boolean inside = false;
-            for (BslModuleUtils.MethodSpan span : spans)
+            String crossing = crossingViolation(spans, splice, label, shift);
+            if (crossing != null)
             {
-                if (span.startLine <= last && first <= span.endLine)
-                {
-                    touched.add(span.name);
-                    inside = span.startLine <= first && last <= span.endLine;
-                }
-            }
-            if (touched.size() > 1 || touched.size() == 1 && !inside)
-            {
-                return label + " changes " + where(splice.start - shift, splice.end - shift) //$NON-NLS-1$
-                    + " of the module as read, which crosses the boundary of method " + String.join(", ", touched) //$NON-NLS-1$ //$NON-NLS-2$
-                    + ". Nothing was written. A text or line edit stays inside one method or outside all of " //$NON-NLS-1$
-                    + "them: " + METHOD_ROUTES; //$NON-NLS-1$
+                return crossing;
             }
         }
         List<BslModuleUtils.MethodSpan> afterSpans = BslModuleUtils.findMethodSpansViaText(after);
@@ -256,6 +242,32 @@ public final class BslBlockEdits
         {
             return label + " puts code outside method " + outside + ". Nothing was written. A text or line edit " //$NON-NLS-1$ //$NON-NLS-2$
                 + "inside a method keeps its code inside it: " + METHOD_ROUTES; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /** The refusal of a replacing splice whose lines cross a method boundary, or {@code null}. */
+    private static String crossingViolation(List<BslModuleUtils.MethodSpan> spans, Splice splice, String label,
+        int shift)
+    {
+        int first = splice.start;
+        int last = splice.end - 1;
+        List<String> touched = new ArrayList<>();
+        boolean inside = false;
+        for (BslModuleUtils.MethodSpan span : spans)
+        {
+            if (span.startLine <= last && first <= span.endLine)
+            {
+                touched.add(span.name);
+                inside = span.startLine <= first && last <= span.endLine;
+            }
+        }
+        if (touched.size() > 1 || touched.size() == 1 && !inside)
+        {
+            return label + " changes " + where(splice.start - shift, splice.end - shift) //$NON-NLS-1$
+                + " of the module as read, which crosses the boundary of method " + String.join(", ", touched) //$NON-NLS-1$ //$NON-NLS-2$
+                + ". Nothing was written. A text or line edit stays inside one method or outside all of " //$NON-NLS-1$
+                + "them: " + METHOD_ROUTES; //$NON-NLS-1$
         }
         return null;
     }
@@ -283,17 +295,32 @@ public final class BslBlockEdits
         {
             found.add(anchor(span, span.declarationLine, span.endLine));
         }
+        return firstDifference(wanted, found);
+    }
+
+    /** The first position where the wanted and the found anchors differ, described, or {@code null}. */
+    private static String firstDifference(List<String> wanted, List<String> found)
+    {
         for (int i = 0; i < Math.max(wanted.size(), found.size()); i++)
         {
             String w = i < wanted.size() ? wanted.get(i) : null;
             String f = i < found.size() ? found.get(i) : null;
             if (w == null || !w.equals(f))
             {
-                return w == null ? f + " appears" //$NON-NLS-1$
-                    : f == null ? w + " is gone" : w + " becomes " + f; //$NON-NLS-1$ //$NON-NLS-2$
+                return anchorChange(w, f);
             }
         }
         return null;
+    }
+
+    /** How the anchor {@code w} differs from {@code f}, either of which may be missing (not both). */
+    private static String anchorChange(String w, String f)
+    {
+        if (w == null)
+        {
+            return f + " appears"; //$NON-NLS-1$
+        }
+        return f == null ? w + " is gone" : w + " becomes " + f; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static String anchor(BslModuleUtils.MethodSpan span, int declaration, int end)
