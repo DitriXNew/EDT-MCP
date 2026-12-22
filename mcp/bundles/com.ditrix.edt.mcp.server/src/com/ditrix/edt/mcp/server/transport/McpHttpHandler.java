@@ -458,7 +458,7 @@ public class McpHttpHandler implements HttpHandler
                 // Looked up ONCE: the same lookup answers "is it open?" and "what did it declare?",
                 // so a concurrent DELETE cannot pass the check and then be read as an unknown
                 // (permissive) session below.
-                sessionCapabilities = sessions.capabilitiesOf(presentedSessionId);
+                sessionCapabilities = sessions.enter(presentedSessionId);
                 if (!requireValidSession(exchange, presentedSessionId, sessionCapabilities, request))
                 {
                     return false;
@@ -466,7 +466,17 @@ public class McpHttpHandler implements HttpHandler
                 sessionCapabilities = sessionCapabilities.withPlainTextMode(plainTextMode);
             }
 
-            return route(exchange, requestBody, request, startNanos, route, sessionCapabilities, presentedSessionId);
+            try
+            {
+                return route(exchange, requestBody, request, startNanos, route, sessionCapabilities, presentedSessionId);
+            }
+            finally
+            {
+                if (presentedSessionId != null)
+                {
+                    sessions.leave(presentedSessionId);
+                }
+            }
         }
 
         private boolean route(HttpExchange exchange, String requestBody, JsonRpcRequest request, long startNanos,

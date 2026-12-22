@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.protocol;
 
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -46,6 +47,9 @@ public final class McpSessionRegistry
 
     /** Session id -> the capabilities its client declared at initialize; least recently used first. */
     private final Map<String, ClientCapabilities> sessions = new LinkedHashMap<>(16, 0.75f, true);
+
+    /** Session id -> how many of its requests are being dispatched; absent at zero. */
+    private final Map<String, Integer> entered = new HashMap<>();
 
     private final Predicate<String> busy;
     private final Runnable onFull;
@@ -90,7 +94,9 @@ public final class McpSessionRegistry
     {
         for (Iterator<String> ids = sessions.keySet().iterator(); ids.hasNext();)
         {
-            if (!busy.test(ids.next()))
+            String id = ids.next();
+            // In this order: a request leaves only after its call is under way.
+            if (!entered.containsKey(id) && !busy.test(id))
             {
                 ids.remove();
                 if (!wasFull)
@@ -119,6 +125,32 @@ public final class McpSessionRegistry
             return null;
         }
         return sessions.get(sessionId);
+    }
+
+    /**
+     * As {@link #capabilitiesOf}, and keeps an open session from being closed to make room until {@link #leave}.
+     *
+     * @param sessionId the id from the {@code Mcp-Session-Id} header (may be {@code null})
+     * @return that session's capabilities, or {@code null} - and nothing to leave - when the id is absent or unknown
+     */
+    public synchronized ClientCapabilities enter(String sessionId)
+    {
+        ClientCapabilities capabilities = capabilitiesOf(sessionId);
+        if (capabilities != null)
+        {
+            entered.merge(sessionId, 1, Integer::sum);
+        }
+        return capabilities;
+    }
+
+    /**
+     * Ends what {@link #enter} began. A call the request handed off must be known to the busy test by now.
+     *
+     * @param sessionId the session entered; one that was not is ignored
+     */
+    public synchronized void leave(String sessionId)
+    {
+        entered.computeIfPresent(sessionId, (id, count) -> count > 1 ? count - 1 : null);
     }
 
     /**

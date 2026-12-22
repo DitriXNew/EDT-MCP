@@ -158,6 +158,25 @@ public class McpSessionRegistryTest
         assertEquals(McpSessionRegistry.MAX_SESSIONS, allBusy.activeCount());
     }
 
+    @Test
+    public void testASessionWhoseRequestIsBeingDispatchedIsNotClosedToMakeRoom()
+    {
+        McpSessionRegistry registry = new McpSessionRegistry();
+        String sessionId = registry.create(ClientCapabilities.ABSENT);
+        assertNotNull(registry.enter(sessionId));
+        assertNotNull("two requests at once", registry.enter(sessionId)); //$NON-NLS-1$
+        assertNull("an unknown session is not entered", registry.enter("unknown")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        registry.leave(sessionId);
+        fill(registry);
+        fill(registry);
+        assertTrue("the second request is still being dispatched", registry.isValid(sessionId)); //$NON-NLS-1$
+
+        registry.leave(sessionId);
+        registry.create(ClientCapabilities.ABSENT);
+        assertFalse("now it is the one unused for longest", registry.isValid(sessionId)); //$NON-NLS-1$
+    }
+
     private static List<String> fill(McpSessionRegistry registry)
     {
         List<String> ids = new ArrayList<>();
