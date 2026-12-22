@@ -971,15 +971,6 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         }
     }
 
-    /** The size of each scanned folder file, by its document-count key. */
-    private static Map<String, Long> fileSizes(Map<Source, FolderCorpus.Scan> folders) {
-        Map<String, Long> fileSizes = new HashMap<>();
-        for (var scan : folders.values()) {
-            for (var file : scan.files()) { fileSizes.put(FILE_DOCS + file.address(), file.size()); }
-        }
-        return fileSizes;
-    }
-
     private boolean resumable(KeywordIndex.Manifest saved, Map<String, String> next,
         Map<String, SemanticHost.ProjectModules> projects, Map<ModuleAddress, SemanticHost.ModuleFingerprint> fingerprints, boolean staging) {
         if (saved == null || saved.data().containsKey(DETAILS_PROBLEM) || !staging && Boolean.parseBoolean(saved.data().get(COMPLETE))
