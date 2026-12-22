@@ -815,7 +815,7 @@ public class RevalidateObjectsTool implements IMcpTool
 
         BuildUtils.Validation validation(IProject project)
         {
-            return BuildUtils.probeValidation(project);
+            return BuildUtils.probeValidationOfRequestedChecks(project, 1000L);
         }
 
         boolean buildPending()
