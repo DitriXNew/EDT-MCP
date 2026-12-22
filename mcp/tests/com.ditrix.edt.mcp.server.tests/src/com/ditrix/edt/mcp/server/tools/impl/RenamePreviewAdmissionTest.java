@@ -172,9 +172,9 @@ public class RenamePreviewAdmissionTest
         HostedRename.IRenameAction action) throws Exception
     {
         Method method = RenameMetadataObjectTool.class.getDeclaredMethod("startOrAttachJob",
-            String.class, String.class, String.class, boolean.class, int.class, int.class, long.class,
-            HostedRename.IRenameAction.class);
+            RenamePreviewJobs.PreviewRequest.class, int.class, HostedRename.IRenameAction.class);
         method.setAccessible(true);
-        return (String)method.invoke(tool, "Demo", fqn, name, false, 20, 0, 5_000L, action);
+        return (String)method.invoke(tool, new RenamePreviewJobs.PreviewRequest("Demo", fqn, name, false, 20, 5_000L), 0,
+            action);
     }
 }

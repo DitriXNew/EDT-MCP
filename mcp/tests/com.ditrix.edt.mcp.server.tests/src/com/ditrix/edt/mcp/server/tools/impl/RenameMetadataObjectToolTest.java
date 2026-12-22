@@ -1326,8 +1326,8 @@ public class RenameMetadataObjectToolTest
         com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation observation =
             com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.of(platform);
         observation.takeBaseline("Demo", p -> p); //$NON-NLS-1$
-        String answer = tool.reports.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            observation, 5_000L);
+        String answer = tool.reports.appendConfirmReports(EXECUTED, new RenameReports.RenamedObject("Demo", //$NON-NLS-1$
+            "CommonModule.A", "B"), true, false, observation, 5_000L); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(answer, answer.contains("## Handlers named")); //$NON-NLS-1$
         assertTrue(answer, answer.contains("markersIncomplete: false")); //$NON-NLS-1$
         // One deadline: the 600 ms of the handler lookup are gone from what the validation wait may take.
@@ -1359,8 +1359,8 @@ public class RenameMetadataObjectToolTest
         try
         {
             long start = System.nanoTime();
-            String answer = tool.reports.appendConfirmReports(EXECUTED, "Demo", "CommonModule.A", "B", true, false, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                observation, 1_500L);
+            String answer = tool.reports.appendConfirmReports(EXECUTED, new RenameReports.RenamedObject("Demo", //$NON-NLS-1$
+                "CommonModule.A", "B"), true, false, observation, 1_500L); //$NON-NLS-1$ //$NON-NLS-2$
             long tookMs = (System.nanoTime() - start) / 1_000_000L;
             // The blocked lookup took the whole deadline: no wait and no read is started after it.
             assertTrue(platform.calls.toString(), platform.calls.isEmpty());

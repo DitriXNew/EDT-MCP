@@ -14,7 +14,7 @@ public class SemanticUiModelsTest {
         assertEquals("indexed excerpt", SemanticUi.preview(docs));
         assertTrue(SemanticUi.hitLabel(docs).contains("File > Heading"));
         var test = new TestHit(location, TestKind.scenario, "Feature", "Scenario", List.of("@tag"),
-            "Given stock", 0, List.of());
+            "Given stock", 0, List.of(), null, null);
         assertEquals("A missing feature file falls back to the indexed text", UiMessages.text("previewUnavailable") + "\nGiven stock", SemanticUi.preview(test));
         assertTrue(SemanticUi.hitLabel(test).contains("Feature > Scenario"));
     }
@@ -130,10 +130,12 @@ public class SemanticUiModelsTest {
         var file = java.nio.file.Files.createTempFile("preview", ".feature");
         try {
             java.nio.file.Files.writeString(file, "\uFEFFFeature: F\n\nScenario: S\n  Given a step\n");
-            var hit = new TestHit(new Location("P", file.toString(), 3, 4), TestKind.scenario, "F", "S", List.of(), "S", 0, List.of());
+            var hit = new TestHit(new Location("P", file.toString(), 3, 4), TestKind.scenario, "F", "S", List.of(), "S", 0, List.of(),
+                null, null);
             assertEquals("Feature: F\n\nScenario: S\n  Given a step", SemanticUi.preview(hit));
         } finally { java.nio.file.Files.delete(file); }
-        var gone = new TestHit(new Location("P", file.toString(), 3, 4), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of());
+        var gone = new TestHit(new Location("P", file.toString(), 3, 4), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of(),
+            null, null);
         assertTrue(SemanticUi.preview(gone).endsWith("\nexcerpt"));
     }
     @Test public void oversizedFeaturePreviewShowsIndexedText() throws Exception {
@@ -143,7 +145,8 @@ public class SemanticUiModelsTest {
             try (var out = new java.io.RandomAccessFile(file.toFile(), "rw")) {
                 out.setLength(FolderCorpus.MAX_FEATURE_BYTES + 1L);
             }
-            var hit = new TestHit(new Location("P", file.toString(), 2, 3), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of());
+            var hit = new TestHit(new Location("P", file.toString(), 2, 3), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of(),
+                null, null);
             assertEquals(UiMessages.text("previewUnavailable") + "\nexcerpt", SemanticUi.preview(hit));
         } finally { java.nio.file.Files.delete(file); }
     }
@@ -156,10 +159,12 @@ public class SemanticUiModelsTest {
             try { java.nio.file.Files.createSymbolicLink(linked, real); }
             catch (UnsupportedOperationException | java.io.IOException e) { org.junit.Assume.assumeNoException("No symbolic links here", e); }
             // The indexed path ran through a folder that is now a link to another one.
-            var hit = new TestHit(new Location("P", linked.resolve("a.feature").toString(), 2, 3), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of());
+            var hit = new TestHit(new Location("P", linked.resolve("a.feature").toString(), 2, 3), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of(),
+                null, null);
             assertEquals(UiMessages.text("previewUnavailable") + "\nexcerpt", SemanticUi.preview(hit));
             // A folder spelled other than canonically (as configured) is not a link: the file is read.
-            var spelled = new TestHit(new Location("P", real.resolve(".").resolve("a.feature").toString(), 2, 3), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of());
+            var spelled = new TestHit(new Location("P", real.resolve(".").resolve("a.feature").toString(), 2, 3), TestKind.scenario, "F", "S", List.of(), "excerpt", 0, List.of(),
+                null, null);
             assertEquals("Feature: Replaced\n\nScenario: S\n  Given a step", SemanticUi.preview(spelled));
         } finally {
             java.nio.file.Files.deleteIfExists(linked);

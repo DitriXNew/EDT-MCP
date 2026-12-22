@@ -188,7 +188,7 @@ public class SemanticSearchToolTest
         var location = new Location("P", "tests/a.feature", 10, 12);
         when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(), null, Map.of("P", "Russian")),
             1, List.of(new TestHit(location, TestKind.scenario, "Feature", "Scenario", List.of("@tag"),
-                "Нажать кнопку", 0, List.of(), 0.42f))));
+                "Нажать кнопку", 0, List.of(), 0.42f, null))));
         String result = new SemanticSearchTool(() -> service).execute(Map.of("projects", "[\"P\"]",
             "query", "Нажать кнопку", "sources", "[\"tests\"]"));
         verify(service).search(new SearchRequest(Set.of("P"), "Нажать кнопку", Set.of(), Visibility.exported,
@@ -205,7 +205,8 @@ public class SemanticSearchToolTest
             "none", 0, 0, 0, "no documentation folders configured: set them in Preferences \u2192 MCP Server \u2192 Semantic search")),
             "Ready", Map.of("P", "English"));
         when(service.search(any())).thenReturn(new SearchResult(coverage, 1, List.of(
-            new TestHit(location, TestKind.scenario, "Inventory", "Reconcile", List.of("@smoke"), "Given stock", 0, List.of()))));
+            new TestHit(location, TestKind.scenario, "Inventory", "Reconcile", List.of("@smoke"), "Given stock", 0, List.of(),
+                null, null))));
         String result = new SemanticSearchTool(() -> service).execute(Map.of("projects", "[\"P\"]",
             "query", "inventory", "sources", "[\"tests\"]"));
         assertTrue(result, result.contains("no documentation folders configured"));
@@ -353,7 +354,7 @@ public class SemanticSearchToolTest
         when(service.search(any())).thenReturn(new SearchResult(new Coverage(Readiness.ready, List.of(),
             "Dense (KNN)", Map.of()), 2, List.of(
                 new DocumentationHit(loc, List.of("Guide"), "text", 0.8f),
-                new TestHit(loc, TestKind.scenario, "F", "S", List.of(), "text", 0, List.of(), 0.4f))));
+                new TestHit(loc, TestKind.scenario, "F", "S", List.of(), "text", 0, List.of(), 0.4f, null))));
         var result = tool.execute(Map.of("query", "q"));
         assertTrue(result, result.contains("KNN score: 0.8"));
         assertTrue(result, result.contains("KNN score: 0.4"));

@@ -641,10 +641,10 @@ public class RenamePreviewPlaceTest
         long timeoutMs, HostedRename.IRenameAction action) throws Exception
     {
         Method method = RenameMetadataObjectTool.class.getDeclaredMethod("startOrAttachJob",
-            String.class, String.class, String.class, boolean.class, int.class, int.class, long.class,
-            HostedRename.IRenameAction.class);
+            RenamePreviewJobs.PreviewRequest.class, int.class, HostedRename.IRenameAction.class);
         method.setAccessible(true);
-        return (String)method.invoke(tool, "Demo", fqn, name, false, 20, wait, timeoutMs, action);
+        return (String)method.invoke(tool, new RenamePreviewJobs.PreviewRequest("Demo", fqn, name, false, 20, timeoutMs),
+            wait, action);
     }
 
     private static int heldPlaces(RenameMetadataObjectTool tool) throws Exception

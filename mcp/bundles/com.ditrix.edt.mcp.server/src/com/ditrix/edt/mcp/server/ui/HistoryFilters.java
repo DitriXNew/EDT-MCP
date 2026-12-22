@@ -166,12 +166,12 @@ final class HistoryFilters
             fromMs = toEpochMillis(fromDate, fromTime, false);
             toMs = toEpochMillis(toDate, toTime, true);
         }
+        TimeWindow window = new TimeWindow(intervalOn, fromMs, toMs);
 
         List<McpCallRecord> filtered = new ArrayList<>();
         for (McpCallRecord record : snapshot)
         {
-            if (matchesFilters(record, toolsCallOnly, textFilter, errorsOnly, minDurationMs, intervalOn,
-                fromMs, toMs))
+            if (matchesFilters(record, toolsCallOnly, textFilter, errorsOnly, minDurationMs, window))
             {
                 filtered.add(record);
             }
@@ -213,6 +213,14 @@ final class HistoryFilters
     }
 
     /**
+     * The inclusive timestamp window {@code [fromMsInclusive, toMsInclusive]} of the history filter; when {@code on}
+     * is {@code false} no record is filtered by its timestamp.
+     */
+    record TimeWindow(boolean on, long fromMsInclusive, long toMsInclusive)
+    {
+    }
+
+    /**
      * Pure AND-composed predicate for one history row. Combines, in order: the
      * existing {@code tools/call}-only toggle, the case-insensitive method/tool
      * substring, the errors-only toggle, the minimum-duration threshold, and (only
@@ -227,13 +235,11 @@ final class HistoryFilters
      * @param errorsOnly when {@code true}, keep only records classified as an error
      *            outcome by {@link #isError(McpCallRecord)}
      * @param minDurationMs keep only records with {@code getDurationMs() >=} this
-     * @param intervalOn when {@code true}, apply the {@code [fromMs, toMs]} window
-     * @param fromMsInclusive lower timestamp bound, inclusive (used iff {@code intervalOn})
-     * @param toMsInclusive upper timestamp bound, inclusive (used iff {@code intervalOn})
+     * @param window the timestamp window, applied only when it is on
      * @return {@code true} when the record passes every active filter
      */
     static boolean matchesFilters(McpCallRecord record, boolean toolsCallOnly, String textFilter,
-        boolean errorsOnly, long minDurationMs, boolean intervalOn, long fromMsInclusive, long toMsInclusive)
+        boolean errorsOnly, long minDurationMs, TimeWindow window)
     {
         if (record == null)
         {
@@ -255,7 +261,7 @@ final class HistoryFilters
         {
             return false;
         }
-        return !intervalOn || inRange(record.getTimestampMs(), fromMsInclusive, toMsInclusive);
+        return !window.on() || inRange(record.getTimestampMs(), window.fromMsInclusive(), window.toMsInclusive());
     }
 
     private static boolean matchesText(McpCallRecord record, String textFilter)

@@ -345,8 +345,7 @@ final class GitClone
                     return new CloneRun(true, success, null);
                 }
             }
-            boolean cancelled = !control.conclude() && control.stopRequested();
-            return rollBack(json, notInstalled, staging, directory, safeCommand, treeGone, cancelled, control);
+            return rollBack(json, notInstalled, staging, directory, safeCommand, treeGone, control);
         }
         finally
         {
@@ -357,10 +356,11 @@ final class GitClone
         }
     }
 
-    /** Takes a clone's staging directory back and builds the failure answer. */
+    /** Concludes the clone (unless a cancel won: then it reports a cancel), takes its staging back, builds the failure. */
     private static CloneRun rollBack(String processJson, String notInstalled, GitCloneStaging.Staging staging,
-        Path directory, String safeCommand, boolean treeGone, boolean cancelled, CloneControl control)
+        Path directory, String safeCommand, boolean treeGone, CloneControl control)
     {
+        boolean cancelled = !control.conclude() && control.stopRequested();
         boolean clean = treeGone && staging.remove();
         String cleanup;
         if (clean)

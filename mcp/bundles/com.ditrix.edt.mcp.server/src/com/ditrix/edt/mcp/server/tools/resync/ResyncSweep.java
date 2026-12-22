@@ -42,10 +42,21 @@ public final class ResyncSweep
     /** Poll interval (ms) between on-disk re-checks within {@link #MDO_FLUSH_WAIT_MS}. */
     private static final long MDO_FLUSH_POLL_MS = 100L;
 
-    public static String export(String projectName, IProject project, IBmModel bmModel, boolean fullExport,
-        boolean cleanDangling, boolean cleanOrphanRights, boolean revalidate,
+    /**
+     * What a sweep does besides restoring the missing files: export every top object, remove dangling references,
+     * remove proven-absent role-rights entries, and revalidate after the export (run later, after the barrier).
+     */
+    public record SweepOptions(boolean fullExport, boolean cleanDangling, boolean cleanOrphanRights, boolean revalidate)
+    {
+    }
+
+    public static String export(String projectName, IProject project, IBmModel bmModel, SweepOptions options,
         java.util.function.Supplier<DanglingResult> cleanup)
     {
+        boolean fullExport = options.fullExport();
+        boolean cleanDangling = options.cleanDangling();
+        boolean cleanOrphanRights = options.cleanOrphanRights();
+        boolean revalidate = options.revalidate();
         // Step 1: enumerate the real metadata top objects of the configuration via
         // the BM model. getTopObjectIterator() yields every IBmObject top object
         // regardless of kind (so nothing is missed the way a per-collection walk
@@ -138,9 +149,11 @@ public final class ResyncSweep
             result.put("danglingWarning", dangling.warning); //$NON-NLS-1$
         }
         ResyncReport.putOrphanRoleRights(result, orphans, cleanOrphanRights);
+        ResyncReport.DanglingOutcome danglingOutcome = new ResyncReport.DanglingOutcome(dangling.found,
+            dangling.removedFromModel, cleanDangling);
         result.put(McpKeys.MESSAGE, ResyncReport.buildMessage(exported, exported ? exportFqns.size() : 0, fullExport,
-            missingBefore.size(), stillMissing.size(), dangling.found, dangling.removedFromModel,
-            cleanDangling) + ResyncReport.orphanSummary(orphans.scan.count(RoleRightsOrphans.Verdict.ABSENT),
+            missingBefore.size(), stillMissing.size(), danglingOutcome)
+            + ResyncReport.orphanSummary(orphans.scan.count(RoleRightsOrphans.Verdict.ABSENT),
                 orphans.scan.count(RoleRightsOrphans.Verdict.UNDETERMINED), orphans.removed().size(),
                 orphans.scan.rlsFields.size(), cleanOrphanRights));
         return result.toJson();

@@ -9,6 +9,7 @@ import static org.junit.Assert.*;
 
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.HashMap;
@@ -329,10 +330,10 @@ public class RenamePreviewJobTest
         int maxResults, int wait, long timeout, HostedRename.IRenameAction action) throws Exception
     {
         Method method = RenameMetadataObjectTool.class.getDeclaredMethod("startOrAttachJob",
-            String.class, String.class, String.class, boolean.class, int.class, int.class, long.class,
-            HostedRename.IRenameAction.class);
+            RenamePreviewJobs.PreviewRequest.class, int.class, HostedRename.IRenameAction.class);
         method.setAccessible(true);
-        return (String)method.invoke(tool, "Demo", fqn, name, exclude, maxResults, wait, timeout, action);
+        return (String)method.invoke(tool,
+            new RenamePreviewJobs.PreviewRequest("Demo", fqn, name, exclude, maxResults, timeout), wait, action);
     }
 
     private static String jobId(String answer)

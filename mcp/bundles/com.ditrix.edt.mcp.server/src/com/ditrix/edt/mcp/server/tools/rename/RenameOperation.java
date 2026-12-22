@@ -19,6 +19,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename.IRenameAction;
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename.RenameWork;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs.PreviewRequest;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
@@ -35,8 +36,7 @@ public final class RenameOperation
     @FunctionalInterface
     public interface Preview
     {
-        String submit(String projectName, String objectFqn, String newName, boolean excludeText,
-            int maxResults, int waitSeconds, long timeoutMs, IRenameAction action);
+        String submit(PreviewRequest request, int waitSeconds, IRenameAction action);
     }
 
     private final RenameReports reports;
@@ -125,8 +125,9 @@ public final class RenameOperation
         }
         if (!confirm)
         {
-            return preview.submit(projectName, objectFqn, newName, excludeText, maxResults,
-                waitSeconds.intValue(), timeoutMs, action);
+            PreviewRequest request = new PreviewRequest(projectName, objectFqn, newName, excludeText, maxResults,
+                timeoutMs);
+            return preview.submit(request, waitSeconds.intValue(), action);
         }
         return confirms.submit(projectName, objectFqn, newName, timeoutMs, waitSeconds.intValue(),
             (commitApply, slot) -> {
@@ -192,7 +193,8 @@ public final class RenameOperation
             if (result == null || !result.startsWith(RenameReports.EXECUTED_PREFIX)) return result;
             String report = ToolWaitBudget.call(RenameOptions.NAME + " report", //$NON-NLS-1$
                 MetadataCascadeBudget.RENAME_REPORT_TIMEOUT_MS,
-                () -> reports.appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers,
+                () -> reports.appendConfirmReports(result,
+                    new RenameReports.RenamedObject(projectName, objectFqn, newName), awaitMarkers, uiThread, markers,
                     ToolWaitBudget.innerWaitMs(MetadataCascadeBudget.RENAME_REPORT_WAIT_MS)),
                 false, observation.hold());
             return ToolResult.isErrorPayload(report) ? result

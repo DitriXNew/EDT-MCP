@@ -136,9 +136,9 @@ public final class ResyncRefresh
         json.addProperty(McpKeys.MESSAGE,
             ResyncReport.buildMessage(true, json.get("objectsExported").getAsInt(), //$NON-NLS-1$
                 json.get(ResyncFields.KEY_FULL_EXPORT).getAsBoolean(), candidates.size(), stillMissing.size(),
-                json.get("danglingFound").getAsInt(), //$NON-NLS-1$
-                json.get("danglingRemovedCount").getAsInt() > 0, //$NON-NLS-1$
-                json.get(ResyncFields.KEY_CLEAN_DANGLING_REFERENCES).getAsBoolean())
+                new ResyncReport.DanglingOutcome(json.get("danglingFound").getAsInt(), //$NON-NLS-1$
+                    json.get("danglingRemovedCount").getAsInt() > 0, //$NON-NLS-1$
+                    json.get(ResyncFields.KEY_CLEAN_DANGLING_REFERENCES).getAsBoolean()))
                 + ResyncReport.orphanSummaryFrom(json));
         return GsonProvider.get().toJson(json);
     }

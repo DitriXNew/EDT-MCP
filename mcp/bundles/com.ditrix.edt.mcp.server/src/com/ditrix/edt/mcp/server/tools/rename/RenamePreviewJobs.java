@@ -45,6 +45,15 @@ public final class RenamePreviewJobs
     private final BackgroundJobs jobs;
 
     /**
+     * A requested rename preview: the rename, its options ({@code excludeText}, {@code maxResults}) and the
+     * caller's cascade bound {@code timeoutMs}.
+     */
+    public record PreviewRequest(String projectName, String objectFqn, String newName, boolean excludeText,
+        int maxResults, long timeoutMs)
+    {
+    }
+
+    /**
      * One rename preview's place among the {@value #MAX_RUNNING_PREVIEWS}, and its attach entry.
      * <p>
      * The place is held until BOTH the registry job has left RUNNING and every hand-off of the
@@ -143,9 +152,14 @@ public final class RenamePreviewJobs
     }
 
     /** Admission and attachment share a lock; terminal previews are retrieved only by jobId. */
-    public String startOrAttachJob(String projectName, String objectFqn, String newName, boolean excludeText,
-        int maxResults, int waitSeconds, long timeoutMs, IRenameAction action)
+    public String startOrAttachJob(PreviewRequest request, int waitSeconds, IRenameAction action)
     {
+        String projectName = request.projectName();
+        String objectFqn = request.objectFqn();
+        String newName = request.newName();
+        boolean excludeText = request.excludeText();
+        int maxResults = request.maxResults();
+        long timeoutMs = request.timeoutMs();
         String target = RenamePreviewIdentity.previewTarget(projectName, objectFqn, newName);
         String key = RenamePreviewIdentity.previewKey(projectName, objectFqn, newName, timeoutMs);
         JobSnapshot started;
@@ -174,8 +188,7 @@ public final class RenamePreviewJobs
                     {
                         return refusal;
                     }
-                    started = launch(key, target, projectName, objectFqn, newName, excludeText, maxResults, timeoutMs,
-                        action);
+                    started = launch(key, target, request, action);
                     if (started == null)
                     {
                         return ToolResult.error("All " + jobs.getWorkerThreads() //$NON-NLS-1$
@@ -296,13 +309,12 @@ public final class RenamePreviewJobs
         return null;
     }
 
-    private JobSnapshot launch(String key, String target, String projectName, String objectFqn, String newName,
-        boolean excludeText, int maxResults, long timeoutMs, IRenameAction action)
+    private JobSnapshot launch(String key, String target, PreviewRequest request, IRenameAction action)
     {
         JobSnapshot started = null;
-        PreviewSubmission placed = new PreviewSubmission(jobs, target, excludeText,
-            maxResults);
-        long jobBudgetMs = RenameOptions.SETTLE_TIMEOUT_MS + timeoutMs + PREVIEW_JOB_MARGIN_MS;
+        PreviewSubmission placed = new PreviewSubmission(jobs, target, request.excludeText(),
+            request.maxResults());
+        long jobBudgetMs = RenameOptions.SETTLE_TIMEOUT_MS + request.timeoutMs() + PREVIEW_JOB_MARGIN_MS;
         long jobDeadlineNanos = System.nanoTime() + jobBudgetMs * 1_000_000L;
         // Placed under the admission lock before start, so the limit count and the
         // attach entry exist the moment the job can run; removed below if start
@@ -315,9 +327,9 @@ public final class RenamePreviewJobs
             // admitted to wait in the queue while its registry deadline runs down.
             started = jobs.start(RenameOptions.NAME, jobBudgetMs, jobs.getWorkerThreads(),
                 "Accepted the rename preview for " //$NON-NLS-1$
-                    + MetadataTypeUtils.normalizeFqn(objectFqn) // shared by attached calls
-                    + " -> " + newName + ".", progress -> runPreview(projectName, objectFqn, newName,
-                    timeoutMs, action, placed, jobDeadlineNanos, progress)); //$NON-NLS-1$ //$NON-NLS-2$
+                    + MetadataTypeUtils.normalizeFqn(request.objectFqn()) // shared by attached calls
+                    + " -> " + request.newName() + ".", //$NON-NLS-1$ //$NON-NLS-2$
+                    progress -> runPreview(request, action, placed, jobDeadlineNanos, progress));
         }
         finally
         {
@@ -333,12 +345,11 @@ public final class RenamePreviewJobs
         return started;
     }
 
-    private String runPreview(String projectName, String objectFqn, String newName, long timeoutMs,
-        IRenameAction action, PreviewSubmission placed, long jobDeadlineNanos, BackgroundJobs.ProgressReporter progress)
-        throws BackgroundJobs.MarkedFailure
+    private String runPreview(PreviewRequest request, IRenameAction action, PreviewSubmission placed,
+        long jobDeadlineNanos, BackgroundJobs.ProgressReporter progress) throws BackgroundJobs.MarkedFailure
     {
         progress.add("Draining the derived-data pipeline"); //$NON-NLS-1$
-        String building = cascadeSettler.settle(projectName, RenameOptions.SETTLE_TIMEOUT_MS);
+        String building = cascadeSettler.settle(request.projectName(), RenameOptions.SETTLE_TIMEOUT_MS);
         if (building != null)
         {
             throw new BackgroundJobs.MarkedFailure(building, null);
@@ -357,8 +368,8 @@ public final class RenamePreviewJobs
         }
         progress.add("Computing the change points in the background; " //$NON-NLS-1$
             + "EDT's UI thread stays free"); //$NON-NLS-1$
-        String result = RenameDeadline.runRenameBounded(objectFqn, newName, false,
-            previewRenameBoundMs(jobDeadlineNanos, System.nanoTime(), timeoutMs),
+        String result = RenameDeadline.runRenameBounded(request.objectFqn(), request.newName(), false,
+            previewRenameBoundMs(jobDeadlineNanos, System.nanoTime(), request.timeoutMs()),
             action, placed::endHandOff);
         if (ToolResult.isErrorPayload(result))
         {

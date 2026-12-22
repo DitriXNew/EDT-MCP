@@ -56,10 +56,17 @@ public final class ResyncReport
         return new ArrayList<>(values.subList(0, ResyncFields.MAX_LISTED_FQNS));
     }
 
+    /**
+     * The dangling-reference outcome a summary reports: how many were found, whether they were removed from the
+     * model, and whether their removal was requested.
+     */
+    record DanglingOutcome(int found, boolean removedFromModel, boolean cleanRequested)
+    {
+    }
+
     /** Builds a concise human-readable summary of the outcome. */
     static String buildMessage(boolean exported, int objectsExported, boolean fullExport,
-        int missingBefore, int stillMissing, int danglingFound, boolean danglingRemovedFromModel,
-        boolean cleanDangling)
+        int missingBefore, int stillMissing, DanglingOutcome dangling)
     {
         StringBuilder sb = new StringBuilder();
         if (!exported)
@@ -89,20 +96,20 @@ public final class ResyncReport
         }
         // Dangling-reference summary.
         sb.append(' ');
-        if (danglingFound == 0)
+        if (dangling.found() == 0)
         {
             sb.append("No dangling references in Configuration.mdo."); //$NON-NLS-1$
         }
-        else if (danglingRemovedFromModel)
+        else if (dangling.removedFromModel())
         {
-            sb.append("Removed ").append(danglingFound) //$NON-NLS-1$
+            sb.append("Removed ").append(dangling.found()) //$NON-NLS-1$
                 .append(" dangling reference(s) from Configuration.mdo."); //$NON-NLS-1$
         }
         else
         {
-            sb.append("Found ").append(danglingFound) //$NON-NLS-1$
+            sb.append("Found ").append(dangling.found()) //$NON-NLS-1$
                 .append(" dangling reference(s) in Configuration.mdo"); //$NON-NLS-1$
-            sb.append(cleanDangling
+            sb.append(dangling.cleanRequested()
                 ? " (not removed - see danglingWarning)." //$NON-NLS-1$
                 : " (report-only; pass cleanDanglingReferences=true to remove them)."); //$NON-NLS-1$
         }

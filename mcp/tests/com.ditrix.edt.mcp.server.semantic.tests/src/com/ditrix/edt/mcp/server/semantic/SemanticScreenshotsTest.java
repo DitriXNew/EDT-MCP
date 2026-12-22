@@ -133,7 +133,7 @@ public class SemanticScreenshotsTest {
                     "Goods are reserved against the free balance of the warehouse.", 0.81f),
                 new TestHit(new Location("Base", "D:/Projects/Trade/features/Reservation.feature", 5, 18), TestKind.scenario,
                     "Goods reservation", "Reserve goods for a sales order", List.of("@reservation"),
-                    "Scenario: Reserve goods for a sales order\n# Checks that the free balance covers every row.", 0, List.of(), 0.78f)));
+                    "Scenario: Reserve goods for a sales order\n# Checks that the free balance covers every row.", 0, List.of(), 0.78f, null)));
             var preview = SemanticSearchView.class.getDeclaredField("preview");
             preview.setAccessible(true);
             var text = (org.eclipse.swt.custom.StyledText) preview.get(view);

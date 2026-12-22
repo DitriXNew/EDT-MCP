@@ -214,10 +214,8 @@ public class RenameMetadataObjectTool implements IMcpTool
         return operation.execute(params);
     }
 
-    String startOrAttachJob(String projectName, String objectFqn, String newName, boolean excludeText,
-        int maxResults, int waitSeconds, long timeoutMs, IRenameAction action)
+    String startOrAttachJob(RenamePreviewJobs.PreviewRequest request, int waitSeconds, IRenameAction action)
     {
-        return previews.startOrAttachJob(projectName, objectFqn, newName, excludeText, maxResults, waitSeconds,
-            timeoutMs, action);
+        return previews.startOrAttachJob(request, waitSeconds, action);
     }
 }

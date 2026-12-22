@@ -24,6 +24,7 @@ import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.State;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 
 public class KeywordSearchServiceTest
@@ -151,11 +152,13 @@ public class KeywordSearchServiceTest
 
     private static SearchRequest request()
     {
-        return new SearchRequest(Set.of(), "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, true);
+        return new SearchRequest(Set.of(), "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, true,
+            SemanticSearchService.MAX_TOP);
     }
 
     private static SearchRequest folderRequest(String word) {
-        return new SearchRequest(Set.of(), word, Set.of(), Visibility.all, true, Set.of(Source.documentation), 10, 0, true);
+        return new SearchRequest(Set.of(), word, Set.of(), Visibility.all, true, Set.of(Source.documentation), 10, 0, true,
+            SemanticSearchService.MAX_TOP);
     }
 
     private static void awaitFolderRefresh(KeywordSearchService service) throws Exception {
@@ -448,8 +451,10 @@ public class KeywordSearchServiceTest
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             assertTrue(service.configuredFolderFile("md", doc, "base"));
             assertTrue(service.configuredFolderFile("feature", feature, "base"));
-            var oldTest = new SearchRequest(Set.of(), "oldtestneedle", Set.of(), Visibility.all, false, Set.of(Source.tests), 50, 0);
-            var newTest = new SearchRequest(Set.of(), "newtestneedle", Set.of(), Visibility.all, false, Set.of(Source.tests), 50, 0);
+            var oldTest = new SearchRequest(Set.of(), "oldtestneedle", Set.of(), Visibility.all, false, Set.of(Source.tests), 50, 0, false,
+                SemanticSearchService.MAX_TOP);
+            var newTest = new SearchRequest(Set.of(), "newtestneedle", Set.of(), Visibility.all, false, Set.of(Source.tests), 50, 0, false,
+                SemanticSearchService.MAX_TOP);
             assertTrue(service.search(oldTest).total() > 0);
             String before = index.summary().data().get("generation");
             var stamp = java.nio.file.Files.getLastModifiedTime(doc);
@@ -877,9 +882,9 @@ public class KeywordSearchServiceTest
             assertEquals(job.errorMessage(), State.DONE, job.state());
             assertEquals(2, provider.observed.stream().filter(s -> s.startsWith("d:") && s.contains("quartzfication")).count());
             var docsRequest = new SearchRequest(Set.of(), "quartzfication", Set.of(ModuleKind.form),
-                Visibility.internalApi, false, Set.of(Source.documentation), 10, 0);
+                Visibility.internalApi, false, Set.of(Source.documentation), 10, 0, false, SemanticSearchService.MAX_TOP);
             var testsRequest = new SearchRequest(Set.of(), "quartzfication", Set.of(ModuleKind.form),
-                Visibility.internalApi, false, Set.of(Source.tests), 10, 0);
+                Visibility.internalApi, false, Set.of(Source.tests), 10, 0, false, SemanticSearchService.MAX_TOP);
             var result = service.search(docsRequest);
             assertEquals(1, result.total());
             assertEquals(List.of("Guide.MD", "Documentation"), ((DocumentationHit) result.hits().get(0)).headings());
@@ -889,7 +894,8 @@ public class KeywordSearchServiceTest
             var hit = (TestHit) service.search(testsRequest).hits().get(0);
             assertEquals("Purchase", hit.scenario());
             var dense = service.search(new SearchRequest(Set.of(), "несуществующееслово", Set.of(ModuleKind.form),
-                Visibility.internalApi, false, Set.of(Source.documentation, Source.tests), 10, 0));
+                Visibility.internalApi, false, Set.of(Source.documentation, Source.tests), 10, 0, false,
+                SemanticSearchService.MAX_TOP));
             assertEquals(2, dense.total());
             assertEquals(Set.of(Source.documentation, Source.tests), dense.hits().stream().map(Hit::source)
                 .collect(java.util.stream.Collectors.toSet()));
@@ -988,7 +994,7 @@ public class KeywordSearchServiceTest
             var job = service.await(service.start(), 30000);
             assertEquals(job.errorMessage(), State.DONE, job.state());
             var result = service.search(new SearchRequest(Set.of(), "retainedneedle", Set.of(), Visibility.all,
-                true, Set.of(Source.documentation), 10, 0));
+                true, Set.of(Source.documentation), 10, 0, false, SemanticSearchService.MAX_TOP));
             assertEquals(1, result.total());
             var coverage = result.coverage().sources().get(1);
             assertEquals(1, coverage.skipped());
@@ -1013,7 +1019,7 @@ public class KeywordSearchServiceTest
             var job = service.await(service.start(), 30000);
             assertEquals(job.errorMessage(), State.DONE, job.state());
             var result = service.search(new SearchRequest(Set.of(), "русского документа", Set.of(), Visibility.all,
-                true, Set.of(Source.documentation), 10, 0, true));
+                true, Set.of(Source.documentation), 10, 0, true, SemanticSearchService.MAX_TOP));
             assertEquals(1, result.total());
             assertTrue(result.coverage().message(), result.coverage().message().contains("Hybrid (RRF)"));
 
@@ -1243,7 +1249,7 @@ public class KeywordSearchServiceTest
             dir.toString(), "EDT_MCP_SEMANTIC_TEST_DIRS", dir.toString(), "EDT_MCP_SEMANTIC_CACHE_DIR", temp.newFolder().toString()));
         var root = temp.newFolder().toPath();
         var request = new SearchRequest(Set.of(), "searchneedle", Set.of(ModuleKind.form), Visibility.publicApi,
-            false, Set.of(Source.documentation), 10, 0);
+            false, Set.of(Source.documentation), 10, 0, false, SemanticSearchService.MAX_TOP);
         try (var service = new KeywordSearchService(host, root, settings)) {
             var job = service.await(service.start(), 30000);
             assertEquals(job.errorMessage(), State.DONE, job.state());
@@ -1251,16 +1257,16 @@ public class KeywordSearchServiceTest
             assertEquals(1, result.total());
             assertTrue(result.hits().get(0).location().path().endsWith("Good.MARKDOWN"));
             var testResult = service.search(new SearchRequest(Set.of(), "searchneedle", Set.of(ModuleKind.form),
-                Visibility.publicApi, false, Set.of(Source.tests), 10, 0));
+                Visibility.publicApi, false, Set.of(Source.tests), 10, 0, false, SemanticSearchService.MAX_TOP));
             assertEquals(1, testResult.total());
             assertTrue(testResult.hits().get(0) instanceof TestHit);
             var mixed = service.search(new SearchRequest(Set.of(), "searchneedle", Set.of(ModuleKind.form),
-                Visibility.publicApi, false, Set.of(Source.values()), 10, 0));
+                Visibility.publicApi, false, Set.of(Source.values()), 10, 0, false, SemanticSearchService.MAX_TOP));
             assertEquals(2, mixed.total());
             assertEquals(Set.of(Source.documentation, Source.tests), mixed.hits().stream().map(Hit::source)
                 .collect(java.util.stream.Collectors.toSet()));
             assertEquals(0, service.search(new SearchRequest(Set.of(), "searchneedle", Set.of(), Visibility.all,
-                true, Set.of(Source.methods), 10, 0)).total());
+                true, Set.of(Source.methods), 10, 0, false, SemanticSearchService.MAX_TOP)).total());
             var coverage = result.coverage().sources().get(1);
             assertEquals(1, coverage.indexed());
             // Three excluded directories, oversize + decode, and each actually
@@ -1273,10 +1279,10 @@ public class KeywordSearchServiceTest
             var tests = testResult.coverage().sources().get(2);
             assertTrue(tests.detail(), tests.detail().contains("files above 32 MB: 0"));
             assertEquals(1, service.search(new SearchRequest(Set.of(), "largeneedle", Set.of(), Visibility.all,
-                true, Set.of(Source.tests), 10, 0)).total());
+                true, Set.of(Source.tests), 10, 0, false, SemanticSearchService.MAX_TOP)).total());
             assertTrue(coverage.detail().contains("UTF-8 decode failures: 1"));
             assertEquals(0, service.search(new SearchRequest(Set.of(), "unwantedword", Set.of(), Visibility.all,
-                true, Set.of(Source.documentation), 10, 0)).total());
+                true, Set.of(Source.documentation), 10, 0, false, SemanticSearchService.MAX_TOP)).total());
             java.nio.file.Files.delete(nested.resolve("Good.MARKDOWN"));
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             assertEquals(0, service.search(request).total());
@@ -1315,7 +1321,8 @@ public class KeywordSearchServiceTest
         var host = new Host(false);
         host.family = List.of("base");
         host.methodModules = 1;
-        var query = new SearchRequest(Set.of(), "find existing product", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+        var query = new SearchRequest(Set.of(), "find existing product", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, false,
+            SemanticSearchService.MAX_TOP);
         var cold = new AtomicInteger();
         var waits = new AtomicInteger();
         var provider = new VectorLayerTest.Provider() {
@@ -1729,7 +1736,8 @@ public class KeywordSearchServiceTest
             var old = service.search(request());
             assertEquals(2, old.total());
             assertTrue(old.hits().stream().allMatch(hit -> ((MethodHit)hit).methodName().equals("FindProduct")));
-            var changed = new SearchRequest(Set.of(), "QuartzTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
+            var changed = new SearchRequest(Set.of(), "QuartzTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, false,
+                SemanticSearchService.MAX_TOP);
             assertEquals(0, service.search(changed).total());
         }
     }
@@ -1757,7 +1765,8 @@ public class KeywordSearchServiceTest
                 assertEquals(SemanticJobSource.Outcome.ALREADY_COMMITTED, service.cancel(job).outcome());
             }
             assertEquals(State.DONE, service.await(job, 30000).state());
-            var changed = new SearchRequest(Set.of(), "QuartzTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
+            var changed = new SearchRequest(Set.of(), "QuartzTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, false,
+                SemanticSearchService.MAX_TOP);
             var found = service.search(changed);
             assertEquals(2, found.total());
             assertTrue(found.hits().stream().allMatch(hit -> ((MethodHit)hit).methodName().equals("QuartzTarget")));
@@ -1961,12 +1970,15 @@ public class KeywordSearchServiceTest
             System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
             var job = service.await(service.start(), 30000);
             assertEquals(job.errorMessage(), State.DONE, job.state());
-            var russian = new SearchRequest(Set.of(), "поиск товара", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, true);
-            var english = new SearchRequest(Set.of(), "find product", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            var russian = new SearchRequest(Set.of(), "поиск товара", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, true,
+                SemanticSearchService.MAX_TOP);
+            var english = new SearchRequest(Set.of(), "find product", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, false,
+                SemanticSearchService.MAX_TOP);
             assertTrue(service.search(russian).coverage().message(), service.search(russian).coverage().message().contains("Hybrid (RRF)"));
             assertTrue(service.search(english).coverage().message(), service.search(english).coverage().message().contains("Dense (KNN)"));
             assertEquals(2, service.search(english).total());
-            var exact = new SearchRequest(Set.of(), "НайтиТовар", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            var exact = new SearchRequest(Set.of(), "НайтиТовар", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, false,
+                SemanticSearchService.MAX_TOP);
             assertTrue(service.search(exact).hits().get(0).text().contains("exact-name match"));
             int before = (int) provider.observed.stream().filter(t -> t.startsWith("d:") && t.contains("НайтиТовар")).count();
             host.customSource = "Процедура НайтиТовар() Экспорт\n  X = 1;\nКонецПроцедуры\n";
@@ -2048,7 +2060,7 @@ public class KeywordSearchServiceTest
             } finally { host.resume.countDown(); }
             assertEquals(State.DONE, service.await(id, 30000).state());
             var newResult = service.search(new SearchRequest(Set.of(), "ChangedProduct", Set.of(), Visibility.exported, true,
-                Set.of(Source.methods), 50, 0, true));
+                Set.of(Source.methods), 50, 0, true, SemanticSearchService.MAX_TOP));
             assertEquals(40, newResult.total());
             assertTrue(newResult.coverage().message().contains("Hybrid"));
             assertFalse(newResult.coverage().message().contains(oldMessage.substring(oldMessage.indexOf("Generation "), oldMessage.indexOf("; 100%"))));
@@ -2426,7 +2438,7 @@ public class KeywordSearchServiceTest
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             assertEquals(4, service.search(request()).total());
             var forms = service.search(new SearchRequest(Set.of(), "product", Set.of(ModuleKind.form), Visibility.all,
-                true, Set.of(Source.methods), 50, 0));
+                true, Set.of(Source.methods), 50, 0, false, SemanticSearchService.MAX_TOP));
             assertEquals(0, forms.total());
             assertTrue(forms.coverage().sources().get(0).detail().contains("outside the indexed scope"));
         }
@@ -2434,9 +2446,9 @@ public class KeywordSearchServiceTest
             SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "all", "EDT_MCP_SEMANTIC_PROVIDER", "none")))) {
             assertEquals(State.DONE, service.await(service.reindex(), 30000).state());
             assertEquals(12, service.search(new SearchRequest(Set.of(), "product", Set.of(), Visibility.all,
-                true, Set.of(Source.methods), 50, 0)).total());
+                true, Set.of(Source.methods), 50, 0, false, SemanticSearchService.MAX_TOP)).total());
             assertEquals(4, service.search(new SearchRequest(Set.of(), "product", Set.of(ModuleKind.form), Visibility.all,
-                true, Set.of(Source.methods), 50, 0)).total());
+                true, Set.of(Source.methods), 50, 0, false, SemanticSearchService.MAX_TOP)).total());
         }
     }
 
@@ -2473,7 +2485,7 @@ public class KeywordSearchServiceTest
             SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_SCOPES", "all", "EDT_MCP_SEMANTIC_PROVIDER", "none")))) {
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             var all = service.search(new SearchRequest(Set.of(), "product", Set.of(), Visibility.all,
-                true, Set.of(Source.methods), 50, 0));
+                true, Set.of(Source.methods), 50, 0, false, SemanticSearchService.MAX_TOP));
             assertEquals(12, all.total());
             assertEquals(Readiness.ready, all.coverage().readiness());
             assertFalse(all.coverage().message(), all.coverage().message().contains("scope changed"));
@@ -2723,7 +2735,7 @@ public class KeywordSearchServiceTest
             assertEquals(2, java.nio.file.Files.readAllLines(launches).size());
             assertEquals(0, provider.recentFailureCount());
             var hits = service.search(new SearchRequest(Set.of(), "BAD_TOKEN", Set.of(), Visibility.exported,
-                true, Set.of(Source.methods), 50, 0)).hits();
+                true, Set.of(Source.methods), 50, 0, false, SemanticSearchService.MAX_TOP)).hits();
             assertTrue(hits.stream().anyMatch(hit -> hit instanceof MethodHit method && "BAD_TOKEN".equals(method.methodName())));
         }
     }
@@ -2786,22 +2798,27 @@ public class KeywordSearchServiceTest
             assertEquals(8, host.modules.get());
             assertEquals(8, service.search(request()).total());
             assertTrue(service.status().coverage().message().contains("8/8 methods have vectors"));
-            var one = new SearchRequest(Set.of("base"), "FindProduct", Set.of(), Visibility.all, true, Set.of(Source.methods), 50, 0);
-            var two = new SearchRequest(Set.of("base", "external"), "FindProduct", Set.of(), Visibility.all, true, Set.of(Source.methods), 50, 0);
+            var one = new SearchRequest(Set.of("base"), "FindProduct", Set.of(), Visibility.all, true, Set.of(Source.methods), 50, 0, false,
+                SemanticSearchService.MAX_TOP);
+            var two = new SearchRequest(Set.of("base", "external"), "FindProduct", Set.of(), Visibility.all, true, Set.of(Source.methods), 50, 0, false,
+                SemanticSearchService.MAX_TOP);
             assertEquals(2, service.search(one).total());
             assertEquals(4, service.search(two).total());
             assertTrue(service.search(two).hits().stream().anyMatch(hit -> hit.location().path().startsWith("ExternalDataProcessors/")));
             assertEquals(Set.of("base", "external"), service.search(two).hits().stream()
                 .map(hit -> hit.location().projectName()).collect(java.util.stream.Collectors.toSet()));
-            var mixedLanguage = new SearchRequest(Set.of("base", "ext"), "find product", Set.of(), Visibility.all, true, Set.of(Source.methods), 50, 0, true);
-            var russianOnly = new SearchRequest(Set.of("ext"), "find product", Set.of(), Visibility.all, true, Set.of(Source.methods), 50, 0, true);
+            var mixedLanguage = new SearchRequest(Set.of("base", "ext"), "find product", Set.of(), Visibility.all, true, Set.of(Source.methods), 50, 0, true,
+                SemanticSearchService.MAX_TOP);
+            var russianOnly = new SearchRequest(Set.of("ext"), "find product", Set.of(), Visibility.all, true, Set.of(Source.methods), 50, 0, true,
+                SemanticSearchService.MAX_TOP);
             assertTrue(service.search(mixedLanguage).coverage().message().contains("Hybrid (RRF)"));
             assertTrue(service.search(russianOnly).coverage().message().contains("Dense (KNN)"));
             assertTrue("A dropped hybrid request says why", service.search(russianOnly).coverage().message()
                 .contains("hybrid requested but not applied: no selected project's code script matches the query script en"));
             assertFalse(service.search(mixedLanguage).coverage().message().contains("hybrid requested but not applied"));
 
-            var unknown = new SearchRequest(Set.of("absent"), "FindProduct", Set.of(), Visibility.all, true, Set.of(Source.methods), 50, 0);
+            var unknown = new SearchRequest(Set.of("absent"), "FindProduct", Set.of(), Visibility.all, true, Set.of(Source.methods), 50, 0, false,
+                SemanticSearchService.MAX_TOP);
             assertTrue(assertThrows(IllegalArgumentException.class, () -> service.search(unknown)).getMessage().contains("absent"));
             host.loading = true;
             assertEquals(8, service.search(request()).total());
@@ -2948,7 +2965,7 @@ public class KeywordSearchServiceTest
                 assertFalse(provider.status(), provider.status().contains("Query embedding slower"));
 
                 var stalled = new SearchRequest(Set.of(), "FindProduct BLOCK", Set.of(), Visibility.exported,
-                    true, Set.of(Source.methods), 50, 0);
+                    true, Set.of(Source.methods), 50, 0, false, SemanticSearchService.MAX_TOP);
                 var result = assertBudgetFallback(service, stalled);
                 assertTrue(java.nio.file.Files.exists(marker));
                 assertTrue(result.coverage().message(), result.coverage().message().contains("query budget exhausted"));
@@ -3059,7 +3076,7 @@ public class KeywordSearchServiceTest
             assertEquals(job.errorMessage(), State.DONE, job.state());
             assertEquals(2, service.search(request()).total());
             var changed = new SearchRequest(Set.of(), "RefreshTarget", Set.of(), Visibility.exported, true,
-                Set.of(Source.methods), 50, 0);
+                Set.of(Source.methods), 50, 0, false, SemanticSearchService.MAX_TOP);
             assertEquals(38, service.search(changed).total());
             var coverage = service.status().coverage();
             assertEquals(Readiness.ready, coverage.readiness());
@@ -3097,7 +3114,7 @@ public class KeywordSearchServiceTest
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             assertEquals(40, host.modules.get());
             var changed = new SearchRequest(Set.of(), "ChangedProduct", Set.of(), Visibility.exported,
-                true, Set.of(Source.methods), 50, 0);
+                true, Set.of(Source.methods), 50, 0, false, SemanticSearchService.MAX_TOP);
             assertEquals(40, service.search(changed).total());
             assertTrue(service.search(changed).hits().get(0).text().contains("exact-name match"));
         }
@@ -3201,8 +3218,10 @@ public class KeywordSearchServiceTest
             };
             var job = service.await(service.start(), 30000);
             assertEquals(job.errorMessage(), State.DONE, job.state());
-            var old = new SearchRequest(Set.of(), "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
-            var changed = new SearchRequest(Set.of(), "RefreshTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
+            var old = new SearchRequest(Set.of(), "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, false,
+                SemanticSearchService.MAX_TOP);
+            var changed = new SearchRequest(Set.of(), "RefreshTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, false,
+                SemanticSearchService.MAX_TOP);
             assertEquals(1, service.search(old).total());
             assertEquals(2, service.search(changed).total());
             assertEquals(1, service.status().coverage().sources().get(0).skipped());
@@ -3281,7 +3300,8 @@ public class KeywordSearchServiceTest
             failures.set(100);
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             assertEquals(4, calls.get());
-            var request = new SearchRequest(Set.of(), "FailureTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, true);
+            var request = new SearchRequest(Set.of(), "FailureTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, true,
+                SemanticSearchService.MAX_TOP);
             var result = service.search(request);
             assertEquals(2, result.total());
             assertTrue(result.coverage().message(), result.coverage().message().contains("Hybrid (RRF)"));
@@ -3318,7 +3338,8 @@ public class KeywordSearchServiceTest
             var job = service.await(service.autoRefresh(), 30000);
             assertEquals(job.errorMessage(), State.DONE, job.state());
             assertTrue(service.status().coverage().message().contains("Keyword-only (BM25): Offline"));
-            var request = new SearchRequest(Set.of(), "OfflineTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
+            var request = new SearchRequest(Set.of(), "OfflineTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, false,
+                SemanticSearchService.MAX_TOP);
             assertEquals(2, service.search(request).total());
         }
     }
@@ -3341,9 +3362,12 @@ public class KeywordSearchServiceTest
         try (var service = new KeywordSearchService(host, temp.newFolder().toPath(), settings,
             System::currentTimeMillis, new ProviderFactory.Selection(provider, ""))) {
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
-            var dense = new SearchRequest(Set.of(), "find product", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
-            var hybrid = new SearchRequest(Set.of(), "поиск товара", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, true);
-            var byMeaning = new SearchRequest(Set.of(), "поиск товара", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            var dense = new SearchRequest(Set.of(), "find product", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, false,
+                SemanticSearchService.MAX_TOP);
+            var hybrid = new SearchRequest(Set.of(), "поиск товара", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, true,
+                SemanticSearchService.MAX_TOP);
+            var byMeaning = new SearchRequest(Set.of(), "поиск товара", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, false,
+                SemanticSearchService.MAX_TOP);
             assertTrue("Without hybrid the same query ranks by meaning", service.search(byMeaning).coverage().message().startsWith("Dense (KNN)"));
             assertEquals("Смысл", ((MethodHit)service.search(dense).hits().get(0)).methodName());
             assertEquals("Лексика", ((MethodHit)service.search(hybrid).hits().get(0)).methodName());
@@ -3430,8 +3454,10 @@ public class KeywordSearchServiceTest
             host.unavailablePath = "CommonModules/M0/Module.bsl";
             var job = service.await(service.start(), 30000);
             assertEquals(job.errorMessage(), State.DONE, job.state());
-            var old = new SearchRequest(Set.of(), "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
-            var changed = new SearchRequest(Set.of(), "NewTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0);
+            var old = new SearchRequest(Set.of(), "FindProduct", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, false,
+                SemanticSearchService.MAX_TOP);
+            var changed = new SearchRequest(Set.of(), "NewTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 50, 0, false,
+                SemanticSearchService.MAX_TOP);
             assertEquals(1, service.search(old).total());
             assertEquals(1, service.search(changed).total());
             var status = service.status().coverage();
@@ -3461,7 +3487,8 @@ public class KeywordSearchServiceTest
             host.customSource = "Procedure OfflineTarget() Export\nEndProcedure\n";
             var result = service.await(service.start(), 30000);
             assertEquals(result.errorMessage(), State.DONE, result.state());
-            var request = new SearchRequest(Set.of(), "OfflineTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            var request = new SearchRequest(Set.of(), "OfflineTarget", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, false,
+                SemanticSearchService.MAX_TOP);
             assertEquals(1, service.search(request).total());
             assertTrue(service.status().coverage().message(), service.status().coverage().message().contains("EOFException"));
             var freshness = service.status().coverage().freshness();
@@ -4171,7 +4198,8 @@ public class KeywordSearchServiceTest
         host.sourceOverrides.put("base/CommonModules/M0/Module.bsl", "Procedure OfflineEdit() Export\nEndProcedure\n");
         host.modules.set(0);
         try (var service = new KeywordSearchService(host, root, keywordSettings())) {
-            var query = new SearchRequest(Set.of(), "OfflineEdit", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            var query = new SearchRequest(Set.of(), "OfflineEdit", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, false,
+                SemanticSearchService.MAX_TOP);
             assertEquals(FreshnessState.upToDate, service.status().coverage().freshness().state());
             assertTrue(service.search(query).hits().isEmpty());
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
@@ -4181,7 +4209,8 @@ public class KeywordSearchServiceTest
     }
     @Test public void projectFilterBeforeAnyIndexNamesTheStartAction() throws Exception {
         try (var service = new KeywordSearchService(new Host(false), temp.newFolder().toPath(), keywordSettings())) {
-            var query = new SearchRequest(Set.of("base"), "find", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0);
+            var query = new SearchRequest(Set.of("base"), "find", Set.of(), Visibility.exported, true, Set.of(Source.methods), 10, 0, false,
+                SemanticSearchService.MAX_TOP);
             var failure = assertThrows(IllegalArgumentException.class, () -> service.search(query));
             assertTrue(failure.getMessage(), failure.getMessage().contains("Nothing is indexed yet: call semantic_index action=start"));
         }

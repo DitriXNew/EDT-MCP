@@ -30,16 +30,6 @@ public interface SemanticSearchService
             sources = Set.copyOf(sources);
             if (top < 1 || top > MAX_TOP) { throw new IllegalArgumentException("top must be 1.." + MAX_TOP + ": " + top); }
         }
-        public SearchRequest(Set<String> projects, String query, Set<ModuleKind> moduleKinds,
-            Visibility visibility, boolean includeDeprecated, Set<Source> sources, int limit, int offset, boolean hybrid)
-        {
-            this(projects, query, moduleKinds, visibility, includeDeprecated, sources, limit, offset, hybrid, MAX_TOP);
-        }
-        public SearchRequest(Set<String> projects, String query, Set<ModuleKind> moduleKinds,
-            Visibility visibility, boolean includeDeprecated, Set<Source> sources, int limit, int offset)
-        {
-            this(projects, query, moduleKinds, visibility, includeDeprecated, sources, limit, offset, false);
-        }
     }
 
     /** Per-source coverage, including missing/skipped folders or scope and the reason. */
@@ -158,16 +148,6 @@ public interface SemanticSearchService
         String text, int usageCount, List<Location> examples, Float similarity, String match) implements Hit
     {
         public TestHit { tags = List.copyOf(tags); examples = List.copyOf(examples); }
-        public TestHit(Location location, TestKind kind, String feature, String scenario, List<String> tags,
-            String text, int usageCount, List<Location> examples, Float similarity)
-        {
-            this(location, kind, feature, scenario, tags, text, usageCount, examples, similarity, null);
-        }
-        public TestHit(Location location, TestKind kind, String feature, String scenario, List<String> tags,
-            String text, int usageCount, List<Location> examples)
-        {
-            this(location, kind, feature, scenario, tags, text, usageCount, examples, null);
-        }
         @Override public Source source() { return Source.tests; }
     }
 

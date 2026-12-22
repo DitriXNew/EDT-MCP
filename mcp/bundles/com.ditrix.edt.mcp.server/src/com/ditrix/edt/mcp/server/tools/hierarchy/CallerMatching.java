@@ -72,7 +72,7 @@ final class CallerMatching
             Map<String, Discovered> matches = new LinkedHashMap<>();
             Set<URI> gaps = new HashSet<>();
             boolean cut = scanForTargets(candidateModule, relToSrc, byName, matches,
-                new CallGraphTraversal.Diagnostics(), gaps, expired, ctx.preparation);
+                new SemanticGaps(new CallGraphTraversal.Diagnostics(), gaps), expired, ctx.preparation);
             if (!cut && deferred != null && ctx.preparation.hasPending(candidateModule))
             {
                 deferred.add(file);
@@ -135,6 +135,14 @@ final class CallerMatching
     }
 
     /**
+     * Where a scan records its semantic gaps: the level's diagnostics, and the invocation URIs already counted
+     * across levels.
+     */
+    private record SemanticGaps(CallGraphTraversal.Diagnostics diag, Set<URI> unresolved)
+    {
+    }
+
+    /**
      * Walks one parsed module and records every invocation that resolves to one of the level's
      * targets. Each target is judged by the SAME predicate the single-hop search uses, with its own
      * declaration identity and its own "is this the declaring module" answer, and a caller that
@@ -149,14 +157,12 @@ final class CallerMatching
      * @param relToSrc the module's source-relative path
      * @param byName lower-cased method name to the targets carrying that name
      * @param found the level's accumulator, keyed by discovered method
-     * @param diag semantic gaps found in this level
-     * @param unresolved invocation URIs already counted across levels
+     * @param gaps semantic gaps found in this level, and the invocation URIs already counted across levels
      * @param expired cooperative time signal, also passed into EDT resolution
      * @return whether the time budget stopped the scan
      */
     private static boolean scanForTargets(Module candidateModule, String relToSrc,
-        Map<String, List<Target>> byName, Map<String, Discovered> found,
-        CallGraphTraversal.Diagnostics diag, Set<URI> unresolved, BooleanSupplier expired,
+        Map<String, List<Target>> byName, Map<String, Discovered> found, SemanticGaps gaps, BooleanSupplier expired,
         BslCallPreparation preparation)
     {
         var prepared = preparation.preparedCalls(candidateModule);
@@ -184,7 +190,7 @@ final class CallerMatching
             }
             if (matchTargets(inv, relToSrc, resolved, targets, found))
             {
-                recordGap(unresolved, inv, diag);
+                recordGap(gaps.unresolved(), inv, gaps.diag());
             }
         }
         return false;

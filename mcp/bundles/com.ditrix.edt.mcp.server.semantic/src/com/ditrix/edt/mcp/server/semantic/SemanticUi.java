@@ -15,6 +15,7 @@ import org.eclipse.ui.*;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.texteditor.ITextEditor;
 import org.eclipse.xtext.ui.editor.XtextEditor;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
@@ -56,7 +57,8 @@ final class SemanticUi {
         return selection instanceof ITextSelection text ? text : null;
     }
     static SearchRequest request(String query, int limit) {
-        return new SearchRequest(Set.of(), query, Set.of(), Visibility.all, true, Set.of(Source.methods), limit, 0);
+        return new SearchRequest(Set.of(), query, Set.of(), Visibility.all, true, Set.of(Source.methods), limit, 0, false,
+            SemanticSearchService.MAX_TOP);
     }
     static void async(Control owner, Runnable operation) {
         var display = owner.getDisplay();

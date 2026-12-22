@@ -357,8 +357,9 @@ public class ResyncToDiskTool extends AbstractMetadataWriteTool
         {
             return ResaveTargets.resave(ctx.project, bmModel, objects, revalidate, tx -> transactionScope(ctx, tx));
         }
-        return ResyncSweep.export(projectName, ctx.project, bmModel, fullExport, cleanDangling, cleanOrphanRights,
-            revalidate, () -> cleanDanglingReferences(ctx.config, bmModel, ctx.project, cleanDangling));
+        return ResyncSweep.export(projectName, ctx.project, bmModel,
+            new ResyncSweep.SweepOptions(fullExport, cleanDangling, cleanOrphanRights, revalidate),
+            () -> cleanDanglingReferences(ctx.config, bmModel, ctx.project, cleanDangling));
     }
 
     /** Read the configuration identity on the selected host, before opening the cleanup transaction. */

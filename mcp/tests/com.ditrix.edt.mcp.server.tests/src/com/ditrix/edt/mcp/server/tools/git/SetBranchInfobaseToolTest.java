@@ -325,8 +325,9 @@ public class SetBranchInfobaseToolTest
     private static String applyResolved(IInfobaseAssociationManager manager, IProject project, String branch,
         String applicationId, InfobaseReference ref, boolean attach, boolean setDefault)
     {
-        return SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT), Collections::emptyList, project,
-            branch, applicationId, ref, attach, setDefault);
+        return SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, currentIs(CHECKED_OUT), Collections::emptyList, project), branch, applicationId,
+            ref, attach, setDefault);
     }
 
     /**
@@ -605,8 +606,9 @@ public class SetBranchInfobaseToolTest
             .thenReturn(association(ref, other))
             .thenReturn(association(other));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(InfobaseAssociationContext.of(FULL)),
-            Collections::emptyList, project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, currentIs(InfobaseAssociationContext.of(FULL)),
+            Collections::emptyList, project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
         verify(manager).dissociate(project, ref, InfobaseAssociationContext.of(FULL));
@@ -662,8 +664,8 @@ public class SetBranchInfobaseToolTest
         InfobaseReference extBase = infobase("ExtBase"); //$NON-NLS-1$
         when(manager.getAssociation(extension, BRANCH)).thenReturn(association(extBase));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT),
-            () -> List.of(extension), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, currentIs(CHECKED_OUT),
+            () -> List.of(extension), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue("the remedy must name the dependent residual: " + result, //$NON-NLS-1$
@@ -689,8 +691,9 @@ public class SetBranchInfobaseToolTest
         InfobaseReference sibling = infobase("SiblingBase"); //$NON-NLS-1$
         when(manager.getAssociation(project, BRANCH)).thenReturn(association(ref, sibling));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(InfobaseAssociationContext.empty()),
-            Collections::emptyList, project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, currentIs(InfobaseAssociationContext.empty()),
+            Collections::emptyList, project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue(result, result.contains("infobase 'SiblingBase'")); //$NON-NLS-1$
@@ -710,8 +713,9 @@ public class SetBranchInfobaseToolTest
         InfobaseReference siblingBase = infobase("SiblingBase"); //$NON-NLS-1$
         when(manager.getAssociation(project, BRANCH)).thenReturn(association(ref, siblingBase));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(BRANCH), Collections::emptyList,
-            project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, currentIs(BRANCH), Collections::emptyList,
+            project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
         verify(manager).dissociate(project, ref, BRANCH);
@@ -752,8 +756,8 @@ public class SetBranchInfobaseToolTest
         InfobaseReference extBase = infobase("ExtBase"); //$NON-NLS-1$
         when(manager.getAssociation(extension, BRANCH)).thenReturn(association(extBase));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT),
-            () -> List.of(extension), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, currentIs(CHECKED_OUT),
+            () -> List.of(extension), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue("the refusal must name the extension and its base: " + result, //$NON-NLS-1$
@@ -778,7 +782,8 @@ public class SetBranchInfobaseToolTest
         IInfobaseAssociationContextProvider provider = currentIs(CHECKED_OUT);
         when(provider.get(extension)).thenReturn(BRANCH);
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(extension), project,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(extension), project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
@@ -799,7 +804,8 @@ public class SetBranchInfobaseToolTest
         IInfobaseAssociationContextProvider provider = currentIs(CHECKED_OUT);
         when(provider.get(extension)).thenThrow(new InfobaseAssociationException("no context")); //$NON-NLS-1$
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(extension), project,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(extension), project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
@@ -815,9 +821,9 @@ public class SetBranchInfobaseToolTest
         InfobaseReference ref = infobase("Base1"); //$NON-NLS-1$
         when(manager.getAssociation(project, BRANCH)).thenReturn(association(ref));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT), () -> {
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, currentIs(CHECKED_OUT), () -> {
             throw new IllegalStateException("IV8ProjectManager service is not available"); //$NON-NLS-1$
-        }, project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        }, project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue(result, result.contains("IV8ProjectManager service is not available")); //$NON-NLS-1$
@@ -892,7 +898,8 @@ public class SetBranchInfobaseToolTest
         InfobaseReference ref = infobase("Base1"); //$NON-NLS-1$
         when(manager.getAssociation(project, BRANCH)).thenReturn(association(ref));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, null, Collections::emptyList, project, SHORT,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, null, Collections::emptyList, project), SHORT,
             "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
@@ -907,9 +914,9 @@ public class SetBranchInfobaseToolTest
         IProject project = mock(IProject.class);
         InfobaseReference ref = infobase("Base1"); //$NON-NLS-1$
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, null, () -> {
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, null, () -> {
             throw new IllegalStateException("not needed"); //$NON-NLS-1$
-        }, project, SHORT, "app1", ref, true, false); //$NON-NLS-1$
+        }, project), SHORT, "app1", ref, true, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
         assertEquals(BRANCH, attachedContext(manager, project, ref));
@@ -932,8 +939,8 @@ public class SetBranchInfobaseToolTest
         InfobaseReference extLegacy = infobase("ExtLegacy"); //$NON-NLS-1$
         when(manager.getAssociation(extension, legacy)).thenReturn(association(extLegacy));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT),
-            () -> List.of(extension), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, currentIs(CHECKED_OUT),
+            () -> List.of(extension), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue("the refusal must name what would go with the key: " + result, //$NON-NLS-1$
@@ -961,8 +968,8 @@ public class SetBranchInfobaseToolTest
         InfobaseReference extLegacy = infobase("ExtLegacy"); //$NON-NLS-1$
         when(manager.getAssociation(extension, legacy)).thenReturn(association(extLegacy));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT),
-            () -> List.of(extension), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, currentIs(CHECKED_OUT),
+            () -> List.of(extension), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue(result, result.contains("the binding of extension project 'Ext' under this key (ExtLegacy)")); //$NON-NLS-1$
@@ -1095,8 +1102,8 @@ public class SetBranchInfobaseToolTest
         onlyBinding(project, BRANCH, ref);
         bindingFile(storeOf(extension), BRANCH, "Infobases=" + STALE); //$NON-NLS-1$
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT),
-            () -> List.of(extension), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, currentIs(CHECKED_OUT),
+            () -> List.of(extension), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue("the refusal must name the extension's entry: " + result, //$NON-NLS-1$
@@ -1120,7 +1127,8 @@ public class SetBranchInfobaseToolTest
         IInfobaseAssociationContextProvider provider = currentIs(CHECKED_OUT);
         when(provider.get(extension)).thenReturn(BRANCH);
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(extension), project,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(extension), project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
@@ -1141,8 +1149,8 @@ public class SetBranchInfobaseToolTest
         when(manager.getAssociationContexts(extension))
             .thenReturn(List.of(InfobaseAssociationContext.of(FULL, CHECKED_OUT)));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT),
-            () -> List.of(extension), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, currentIs(CHECKED_OUT),
+            () -> List.of(extension), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue(result, result.contains("the binding of extension project 'Ext' to this branch, which EDT keeps " //$NON-NLS-1$
@@ -1211,8 +1219,9 @@ public class SetBranchInfobaseToolTest
             awaitQuietly(release);
             return List.of();
         };
-        Thread detach = new Thread(() -> SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT),
-            blockingDependents, project, SHORT, "app1", ref, false, false)); //$NON-NLS-1$
+        Thread detach = new Thread(() -> SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, currentIs(CHECKED_OUT),
+            blockingDependents, project), SHORT, "app1", ref, false, false)); //$NON-NLS-1$
         detach.start();
         try
         {
@@ -1241,8 +1250,9 @@ public class SetBranchInfobaseToolTest
             awaitQuietly(release);
             return null;
         }).when(manager).dissociate(any(), any(), any());
-        Thread detach = new Thread(() -> SetBranchInfobaseTool.applyResolved(manager, currentIs(BRANCH),
-            Collections::emptyList, project, SHORT, "app1", ref, false, false)); //$NON-NLS-1$
+        Thread detach = new Thread(() -> SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, currentIs(BRANCH),
+            Collections::emptyList, project), SHORT, "app1", ref, false, false)); //$NON-NLS-1$
         detach.start();
         try
         {
@@ -1273,8 +1283,8 @@ public class SetBranchInfobaseToolTest
             awaitQuietly(release);
             return BRANCH;
         });
-        Thread detach = new Thread(() -> SetBranchInfobaseTool.applyResolved(manager, provider,
-            Collections::emptyList, project, SHORT, "app1", ref, false, false)); //$NON-NLS-1$
+        Thread detach = new Thread(() -> SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, provider,
+            Collections::emptyList, project), SHORT, "app1", ref, false, false)); //$NON-NLS-1$
         detach.start();
         try
         {
@@ -1340,8 +1350,8 @@ public class SetBranchInfobaseToolTest
             return null;
         });
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT),
-            () -> List.of(extension), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, currentIs(CHECKED_OUT),
+            () -> List.of(extension), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue("the re-check must name what changed: " + result, //$NON-NLS-1$
@@ -1369,8 +1379,8 @@ public class SetBranchInfobaseToolTest
             return null;
         });
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT),
-            () -> List.of(extension, later), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, currentIs(CHECKED_OUT),
+            () -> List.of(extension, later), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue("the re-check must name the dependent's new entry: " + result, //$NON-NLS-1$
@@ -1438,8 +1448,8 @@ public class SetBranchInfobaseToolTest
             .thenReturn(List.of())
             .thenReturn(List.of(InfobaseAssociationContext.of(FULL, CHECKED_OUT)));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT),
-            () -> List.of(extension), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, currentIs(CHECKED_OUT),
+            () -> List.of(extension), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue("the re-check must name the dependent's new reference: " + result, //$NON-NLS-1$
@@ -1461,7 +1471,8 @@ public class SetBranchInfobaseToolTest
         IInfobaseAssociationContextProvider provider = mock(IInfobaseAssociationContextProvider.class);
         when(provider.get(project)).thenReturn(BRANCH, CHECKED_OUT);
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, Collections::emptyList, project,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, Collections::emptyList, project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
@@ -1497,8 +1508,8 @@ public class SetBranchInfobaseToolTest
         InfobaseReference extBase = infobase("ExtBase"); //$NON-NLS-1$
         when(manager.getAssociation(extension, BRANCH)).thenReturn(association(extBase));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, projectReadsTheBranch(project),
-            () -> List.of(extension), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, projectReadsTheBranch(project),
+            () -> List.of(extension), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue("the refusal must say why: " + result, //$NON-NLS-1$
@@ -1524,8 +1535,8 @@ public class SetBranchInfobaseToolTest
         when(manager.getAssociation(project, BRANCH)).thenReturn(association(ref));
         bindingFile(storeOf(extension), BRANCH, "Infobases=" + STALE); //$NON-NLS-1$
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, projectReadsTheBranch(project),
-            () -> List.of(extension), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, projectReadsTheBranch(project),
+            () -> List.of(extension), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue("the refusal must name the extension's entry: " + result, //$NON-NLS-1$
@@ -1548,8 +1559,9 @@ public class SetBranchInfobaseToolTest
         InfobaseReference extBase = infobase("ExtBase"); //$NON-NLS-1$
         when(manager.getAssociation(extension, BRANCH)).thenReturn(association(extBase));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(BRANCH), () -> List.of(extension),
-            project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, currentIs(BRANCH), () -> List.of(extension),
+            project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
         verify(manager).dissociate(project, ref, BRANCH);
@@ -1570,8 +1582,8 @@ public class SetBranchInfobaseToolTest
         when(manager.getAssociation(project, BRANCH)).thenReturn(association(ref));
         storeOf(extension);
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, projectReadsTheBranch(project),
-            () -> List.of(extension), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, projectReadsTheBranch(project),
+            () -> List.of(extension), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
         verify(manager).dissociate(project, ref, BRANCH);
@@ -1589,8 +1601,8 @@ public class SetBranchInfobaseToolTest
         when(manager.getAssociation(project, BRANCH)).thenReturn(association(ref));
         bindingFile(storeOf(extension), BRANCH, "#Infobase association data of the project"); //$NON-NLS-1$
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, projectReadsTheBranch(project),
-            () -> List.of(extension), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, projectReadsTheBranch(project),
+            () -> List.of(extension), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
         verify(manager).dissociate(project, ref, BRANCH);
@@ -1609,7 +1621,8 @@ public class SetBranchInfobaseToolTest
         IInfobaseAssociationContextProvider provider = projectReadsTheBranch(project);
         when(provider.get(extension)).thenThrow(new InfobaseAssociationException("no context")); //$NON-NLS-1$
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(extension), project,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(extension), project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
@@ -1625,9 +1638,9 @@ public class SetBranchInfobaseToolTest
         InfobaseReference ref = infobase("Base1"); //$NON-NLS-1$
         when(manager.getAssociation(project, BRANCH)).thenReturn(association(ref));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(BRANCH), () -> {
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, currentIs(BRANCH), () -> {
             throw new IllegalStateException("IV8ProjectManager service is not available"); //$NON-NLS-1$
-        }, project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        }, project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue(result, result.contains("IV8ProjectManager service is not available")); //$NON-NLS-1$
@@ -1653,8 +1666,8 @@ public class SetBranchInfobaseToolTest
             return null;
         });
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, projectReadsTheBranch(project),
-            () -> List.of(extension, later), project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, projectReadsTheBranch(project),
+            () -> List.of(extension, later), project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue("the re-check must name the dependent's new entry: " + result, //$NON-NLS-1$
@@ -1681,7 +1694,8 @@ public class SetBranchInfobaseToolTest
         IInfobaseAssociationContextProvider provider = currentIs(CHECKED_OUT);
         when(provider.get(extension)).thenReturn(BRANCH, CHECKED_OUT);
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(extension), project,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(extension), project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
@@ -1706,7 +1720,8 @@ public class SetBranchInfobaseToolTest
         IInfobaseAssociationContextProvider provider = projectReadsTheBranch(project);
         when(provider.get(extension)).thenReturn(BRANCH, CHECKED_OUT);
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(extension), project,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(extension), project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
@@ -1730,7 +1745,8 @@ public class SetBranchInfobaseToolTest
         IInfobaseAssociationContextProvider provider = projectReadsTheBranch(project);
         when(provider.get(extension)).thenReturn(BRANCH);
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(extension), project,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(extension), project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
@@ -1752,7 +1768,8 @@ public class SetBranchInfobaseToolTest
         int[] listed = {0};
         Supplier<Collection<IProject>> growing = () -> listed[0]++ == 0 ? List.of() : List.of(extension);
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(CHECKED_OUT), growing, project,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, currentIs(CHECKED_OUT), growing, project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
@@ -1805,8 +1822,9 @@ public class SetBranchInfobaseToolTest
             return BRANCH;
         });
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(empty, spared),
-            project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(empty, spared),
+            project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue("the re-check must see the entry written meanwhile: " + result, //$NON-NLS-1$
@@ -1832,8 +1850,9 @@ public class SetBranchInfobaseToolTest
             return BRANCH;
         });
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(empty, spared),
-            project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(empty, spared),
+            project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue("the re-check must see the entry written meanwhile: " + result, //$NON-NLS-1$
@@ -1863,8 +1882,9 @@ public class SetBranchInfobaseToolTest
             return BRANCH;
         });
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(empty, spared),
-            project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(empty, spared),
+            project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
         verify(manager).dissociate(project, ref, BRANCH);
@@ -1885,7 +1905,8 @@ public class SetBranchInfobaseToolTest
         IInfobaseAssociationContextProvider provider = currentIs(CHECKED_OUT);
         when(provider.get(empty)).thenThrow(new InfobaseAssociationException("no context")); //$NON-NLS-1$
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(empty), project,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(empty), project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
@@ -1910,7 +1931,8 @@ public class SetBranchInfobaseToolTest
             return BRANCH;
         });
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(spared), project,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(spared), project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
@@ -1940,7 +1962,8 @@ public class SetBranchInfobaseToolTest
             return BRANCH;
         });
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, provider, () -> List.of(spared), project,
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, provider, () -> List.of(spared), project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
@@ -1960,8 +1983,9 @@ public class SetBranchInfobaseToolTest
         when(manager.getAssociation(eq(project), any(InfobaseAssociationContext.class)))
             .thenReturn(association(namesake));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(BRANCH), Collections::emptyList,
-            project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, currentIs(BRANCH), Collections::emptyList,
+            project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue(result, result.contains("is not bound to branch")); //$NON-NLS-1$
@@ -1977,8 +2001,9 @@ public class SetBranchInfobaseToolTest
         InfobaseReference ref = infobase("Base1"); //$NON-NLS-1$
         when(manager.getAssociation(project, BRANCH)).thenThrow(new InfobaseAssociationException("read failed")); //$NON-NLS-1$
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(BRANCH), Collections::emptyList,
-            project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, currentIs(BRANCH), Collections::emptyList,
+            project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue(result, result.contains("read failed")); //$NON-NLS-1$
@@ -1995,8 +2020,9 @@ public class SetBranchInfobaseToolTest
         when(manager.getAssociation(eq(project), any(InfobaseAssociationContext.class)))
             .thenReturn(association(ref));
 
-        String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(BRANCH), Collections::emptyList,
-            project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+        String result = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, currentIs(BRANCH), Collections::emptyList,
+            project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
         assertTrue(result, result.contains("without a UUID")); //$NON-NLS-1$
@@ -2170,8 +2196,9 @@ public class SetBranchInfobaseToolTest
         {
             BlockingJob.record(checkout, List.of("Running656")); //$NON-NLS-1$
 
-            String refused = SetBranchInfobaseTool.applyResolved(manager, currentIs(BRANCH), Collections::emptyList,
-                project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+            String refused = SetBranchInfobaseTool.applyResolved(
+                new ProjectBindings(manager, currentIs(BRANCH), Collections::emptyList,
+                project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
             assertTrue(refused, refused.contains("\"success\":false")); //$NON-NLS-1$
             assertTrue("the refusal must name the project and the way out: " + refused, //$NON-NLS-1$
@@ -2185,7 +2212,8 @@ public class SetBranchInfobaseToolTest
         }
         BlockingJob.awaitNotInFlight("Running656"); //$NON-NLS-1$
 
-        String done = SetBranchInfobaseTool.applyResolved(manager, currentIs(BRANCH), Collections::emptyList, project,
+        String done = SetBranchInfobaseTool.applyResolved(
+            new ProjectBindings(manager, currentIs(BRANCH), Collections::emptyList, project),
             SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
         assertTrue("once the checkout ended the detach goes through: " + done, //$NON-NLS-1$
@@ -2210,8 +2238,9 @@ public class SetBranchInfobaseToolTest
         {
             BlockingJob.record(refresh, List.of("Ext656")); //$NON-NLS-1$
 
-            String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(BRANCH), () -> List.of(extension),
-                project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+            String result = SetBranchInfobaseTool.applyResolved(
+                new ProjectBindings(manager, currentIs(BRANCH), () -> List.of(extension),
+                project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
             assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
             assertTrue("the refusal must name the dependent: " + result, //$NON-NLS-1$
@@ -2236,8 +2265,9 @@ public class SetBranchInfobaseToolTest
         {
             BlockingJob.record(elsewhere, List.of("Elsewhere656")); //$NON-NLS-1$
 
-            String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(BRANCH), Collections::emptyList,
-                project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+            String result = SetBranchInfobaseTool.applyResolved(
+                new ProjectBindings(manager, currentIs(BRANCH), Collections::emptyList,
+                project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
             assertTrue(result, result.contains("\"success\":true")); //$NON-NLS-1$
             verify(manager).dissociate(project, ref, BRANCH);
@@ -2260,9 +2290,9 @@ public class SetBranchInfobaseToolTest
         {
             BlockingJob.record(elsewhere, List.of("Elsewhere656b")); //$NON-NLS-1$
 
-            String result = SetBranchInfobaseTool.applyResolved(manager, currentIs(BRANCH), () -> {
+            String result = SetBranchInfobaseTool.applyResolved(new ProjectBindings(manager, currentIs(BRANCH), () -> {
                 throw new IllegalStateException("dependents unavailable"); //$NON-NLS-1$
-            }, project, SHORT, "app1", ref, false, false); //$NON-NLS-1$
+            }, project), SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
             assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
             assertTrue("a dependent that cannot be listed cannot be ruled out: " + result, //$NON-NLS-1$
@@ -2292,7 +2322,8 @@ public class SetBranchInfobaseToolTest
         });
         try
         {
-            String result = SetBranchInfobaseTool.applyResolved(manager, provider, Collections::emptyList, project,
+            String result = SetBranchInfobaseTool.applyResolved(
+                new ProjectBindings(manager, provider, Collections::emptyList, project),
                 SHORT, "app1", ref, false, false); //$NON-NLS-1$
 
             assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
