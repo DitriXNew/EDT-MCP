@@ -47,11 +47,12 @@ package com.ditrix.edt.mcp.server.utils.compare;
  * Stated here rather than left to be discovered, because the boundary was declared before the work
  * started and the remainder is architecture rather than a missing branch:
  * <ol>
- *   <li><b>Nothing retries on its own.</b> {@link Verdict#UNREACHABLE} and
- *       {@link Verdict#NOT_FREED} keep the record so the hand-back CAN be retried, but the retry
- *       rides on the next call that touches the registry - there is no timer and no thread. A
- *       workbench where nobody calls a comparison tool again keeps the session until the bundle
- *       stops.</li>
+ *   <li><b>A failed hand-back is not retried on its own.</b> {@link Verdict#NOT_FREED} keeps the
+ *       record so the hand-back CAN be retried, but the retry rides on the next call that touches
+ *       the registry - there is no timer. A workbench where nobody calls a comparison tool again
+ *       keeps the session until the bundle stops. Only a stop EDT was not asked for is delivered
+ *       by itself, see
+ *       {@link ComparisonSessionRegistry#handBackWhenPossible(String, Ending, boolean)}.</li>
  *   <li><b>Liveness is a reading, not a subscription.</b> "EDT still holds this handle" is
  *       {@code getHandles} answered at one instant. Between the reading and the stop, a workbench
  *       cancellation or an EDT session restart can end the comparison; the hand-back then reports
@@ -234,7 +235,7 @@ public final class SlotHandback
 
     private final Verdict verdict;
     private final String comparisonId;
-    /** Whether the owner keeps a stop EDT could not take and delivers it itself. */
+    /** Whether the registry owns the stop EDT did not perform; otherwise it is the caller's to ask for again. */
     private final boolean stopRecorded;
 
     private SlotHandback(Verdict verdict, String comparisonId, boolean stopRecorded)
@@ -256,7 +257,7 @@ public final class SlotHandback
         return new SlotHandback(verdict, comparisonId, false);
     }
 
-    /** @return this hand-back, saying that the owner delivers the stop later */
+    /** @return this hand-back, saying that the registry owns the stop */
     SlotHandback withStopRecorded()
     {
         return new SlotHandback(verdict, comparisonId, true);
@@ -419,8 +420,10 @@ public final class SlotHandback
             case NOT_FREED:
                 return "EDT still held comparison '" + comparisonId + "' and ending it did NOT " //$NON-NLS-1$ //$NON-NLS-2$
                     + "complete - the failure is in the EDT error log. Its record here is KEPT, " //$NON-NLS-1$
-                    + "so compare_configurations with releaseComparisonId='" + comparisonId //$NON-NLS-1$
-                    + "' can retry it; do NOT assume EDT's single comparison slot is free."; //$NON-NLS-1$
+                    + (stopRecorded ? "and this server tries again at the next comparison call; " //$NON-NLS-1$
+                        : "so compare_configurations with releaseComparisonId='" + comparisonId //$NON-NLS-1$
+                            + "' can retry it; ") //$NON-NLS-1$
+                    + "do NOT assume EDT's single comparison slot is free."; //$NON-NLS-1$
             default:
                 return "EDT's comparison service could not be asked, so comparison '" //$NON-NLS-1$
                     + comparisonId + "' was NOT ended and may still hold EDT's single comparison " //$NON-NLS-1$

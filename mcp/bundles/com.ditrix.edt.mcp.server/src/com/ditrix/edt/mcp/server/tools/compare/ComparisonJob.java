@@ -309,7 +309,7 @@ final class ComparisonJob
         // The job is the last party to this ending, so a stop EDT did not take must outlive it. The exception is a
         // comparison that has not begun and that nobody cancelled: its answer hands the id to the caller.
         SlotHandback handback = owesStop || conclusion.kind() != Conclusion.Kind.NEVER_STARTED
-            ? backend.handBackWhenPossible(id, ending) : backend.handBack(id, ending);
+            ? backend.handBackWhenPossible(id, ending, true) : backend.handBack(id, ending);
         if (owesStop)
         {
             String because = conclusion.kind() == Conclusion.Kind.FINISHED
@@ -528,10 +528,10 @@ final class ComparisonJob
         return cancellationOf(launch, handback);
     }
 
-    /** Delivers a stop whose job has already concluded without it; nobody comes after this handler. */
+    /** Delivers a stop whose job has already concluded without it; one EDT fails to perform is the caller's again. */
     private CommittedCancellation stopAfterTheJob(Launch launch, String id)
     {
-        SlotHandback handback = backend.handBackWhenPossible(id, Ending.CANCELLED);
+        SlotHandback handback = backend.handBackWhenPossible(id, Ending.CANCELLED, false);
         return handback.stopCanFollow() ? CommittedCancellation.stopInitiated(handback.sentence(), null)
             : cancellationOf(launch, handback);
     }

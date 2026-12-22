@@ -809,7 +809,7 @@ public class ComparisonSessionRegistryTest
         ComparisonSessionRegistry registry = registry();
         String id = openingComparison(registry);
 
-        SlotHandback handback = registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED);
+        SlotHandback handback = registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED, true);
 
         assertEquals(SlotHandback.Verdict.STILL_OPENING, handback.verdict());
         assertTrue(handback.sentence(), handback.sentence().contains("The stop is recorded")); //$NON-NLS-1$
@@ -832,7 +832,7 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
         String id = openingComparison(registry);
-        registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED);
+        registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED, true);
         launchProgress.begun = Boolean.TRUE;
         assertTrue(registry.handBack(id, SlotHandback.Ending.CLOSED).slotIsFree());
 
@@ -846,7 +846,7 @@ public class ComparisonSessionRegistryTest
     {
         ComparisonSessionRegistry registry = registry();
         String id = openingComparison(registry);
-        registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED);
+        registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED, true);
         launchProgress.begun = Boolean.TRUE;
         launchProgress.reachable = false;
         launchProgress.reachableAfterAsks = launchProgress.asked + 3;
@@ -865,7 +865,7 @@ public class ComparisonSessionRegistryTest
         launchProgress.reachable = false;
         releaser.serviceGone = true;
 
-        SlotHandback handback = registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED);
+        SlotHandback handback = registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED, true);
 
         assertEquals(SlotHandback.Verdict.UNREACHABLE, handback.verdict());
         assertTrue(handback.sentence(), handback.sentence().contains("The stop is recorded")); //$NON-NLS-1$
@@ -891,12 +891,48 @@ public class ComparisonSessionRegistryTest
         releaser.explode = true;
 
         assertEquals(SlotHandback.Verdict.NOT_FREED,
-            registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED).verdict());
+            registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED, true).verdict());
 
         assertTrue("an immediate retry would only repeat the failure", deliveries.isEmpty()); //$NON-NLS-1$
         releaser.explode = false;
         assertNull("the next launch must find the slot free", registry.lookup().activeComparisonId()); //$NON-NLS-1$
         assertEquals(0, registry.lookup().size());
+    }
+
+    /** The registry must not end a comparison whose failed stop it has told a caller to ask for again. */
+    @Test
+    public void testAFailedStopStaysWithACallerThatCanAskAgain()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+        launchProgress.begun = Boolean.TRUE;
+        releaser.explode = true;
+
+        SlotHandback handback = registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED, false);
+
+        assertEquals(SlotHandback.Verdict.NOT_FREED, handback.verdict());
+        assertTrue(handback.sentence(), handback.sentence().contains("releaseComparisonId='" + id)); //$NON-NLS-1$
+        assertFalse(handback.sentence(), handback.sentence().contains("this server tries again")); //$NON-NLS-1$
+        assertTrue(deliveries.isEmpty());
+        releaser.explode = false;
+        assertTrue(registry.lookup().find(id).isPresent());
+        assertTrue(registry.handBack(id, SlotHandback.Ending.CLOSED).slotIsFree());
+    }
+
+    /** Whoever asks, the answer names the owner the registry has recorded. */
+    @Test
+    public void testEveryAnswerAboutAStopOwnedHereNamesThisServer()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+        launchProgress.begun = Boolean.TRUE;
+        releaser.explode = true;
+
+        SlotHandback last = registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED, true);
+        SlotHandback later = registry.handBack(id, SlotHandback.Ending.CLOSED);
+
+        assertTrue(last.sentence(), last.sentence().contains("this server tries again")); //$NON-NLS-1$
+        assertEquals(last.sentence(), later.sentence());
     }
 
     /** Every verdict that leaves the comparison on EDT leaves an owner for its stop. */
@@ -918,7 +954,7 @@ public class ComparisonSessionRegistryTest
         String id = openingComparison(registry);
         launchProgress.begun = Boolean.TRUE;
 
-        assertTrue(registry.handBackWhenPossible(id, SlotHandback.Ending.CLOSED).slotIsFree());
+        assertTrue(registry.handBackWhenPossible(id, SlotHandback.Ending.CLOSED, true).slotIsFree());
 
         assertTrue(deliveries.isEmpty());
     }
