@@ -1441,12 +1441,11 @@ public class SetExtensionBaseProjectToolTest
         {
             private static final long serialVersionUID = 1L;
 
-            private int reads;
-
             @Override
             public String getMessage()
             {
-                if (reads++ == 0)
+                if (StackWalker.getInstance().walk(frames -> frames.anyMatch(
+                    frame -> frame.getClassName().endsWith(".BaseProjectWrite"))))
                 {
                     throw new IllegalStateException("no message");
                 }

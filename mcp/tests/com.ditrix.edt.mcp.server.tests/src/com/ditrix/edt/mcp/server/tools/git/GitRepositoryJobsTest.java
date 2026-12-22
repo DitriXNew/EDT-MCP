@@ -480,7 +480,7 @@ public class GitRepositoryJobsTest
             return "{}"; //$NON-NLS-1$
         });
         String id = update.job().getId();
-        for (String command : List.of("pull", "merge side", "checkout side", "switch side", "reset --hard")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        for (String command : List.of("pull", "merge side", "checkout side", "switch side", "stash")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         {
             String refusal = git.activeJobRefusal(argv(command), workTree(), PROJECT);
             assertNotNull(command, refusal);
