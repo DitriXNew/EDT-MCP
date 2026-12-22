@@ -1084,7 +1084,7 @@ public final class Backend
             .DELETE();
         long sequence = authenticationRequestSequence.incrementAndGet();
         verifyEndpoint(sequence).thenCompose(ignored -> client.sendAsync(
-            BearerAuthentication.addHeader(delete, authToken).build(), HttpResponse.BodyHandlers.discarding()))
+            BearerAuthentication.addHeader(delete, authToken).build(), DiscardedBody.within(deleteAttemptMillis)))
             .whenComplete((response, failure) -> {
                 if (response == null && firstAttempt != NO_RETRY && !stopMark.seen(null) && unwrapped(failure) instanceof IOException e
                     && !(e instanceof java.net.ConnectException) && !(e instanceof AuthenticationException))
@@ -1164,15 +1164,16 @@ public final class Backend
         try
         {
             String handshakeBody = readResponse(response, McpWire.METHOD_INITIALIZE);
-            if (Json.isJsonRpcError(handshakeBody))
+            JsonObject answer = Json.parseObject(handshakeBody);
+            if (answer == null || answer.has(McpWire.KEY_ERROR))
             {
-                throw new HandshakeRefusedException(port,
-                    Json.jsonRpcErrorMessage(Json.parseObject(handshakeBody)));
+                // One the proxy cannot read is no consent either.
+                throw new HandshakeRefusedException(port, Json.jsonRpcErrorMessage(answer));
             }
 
             String initialized = Json.compact(McpRequests.initializedNotification());
             sendMcpRequest(newPostRequest(mode, initialized, issued, HANDSHAKE_TIMEOUT_SECONDS),
-                HttpResponse.BodyHandlers::discarding);
+                () -> DiscardedBody.within(HANDSHAKE_TIMEOUT_SECONDS * 1000L));
             completed = true;
             return issued;
         }
@@ -1453,7 +1454,7 @@ public final class Backend
     void sendNotification(String rawBody, String session, DeliveryMode mode) throws IOException, InterruptedException
     {
         sendMcpRequest(newPostRequest(mode, rawBody, session, HANDSHAKE_TIMEOUT_SECONDS),
-            HttpResponse.BodyHandlers::discarding);
+            () -> DiscardedBody.within(HANDSHAKE_TIMEOUT_SECONDS * 1000L));
     }
 
     private HttpResponse<InputStream> sendWithStaleSessionRetry(String rawBody, String acceptHeader,
@@ -1775,17 +1776,17 @@ public final class Backend
 
     /**
      * Sends a request whose answer the proxy reads itself - {@code tools/list} - under the shared session, with
-     * the default {@code Accept} (see the class javadoc) and this backend's own timeout, and reads the whole
-     * response with its SSE framing stripped.
+     * the default {@code Accept} (see the class javadoc), and reads the whole response with its SSE framing stripped.
      *
      * @param rawBody the request
      * @param what what it asks for, for the failure message
+     * @param requestTimeoutSeconds how long the EDT may take, in seconds
      * @return the plain JSON-RPC response
      * @throws ResponseTooLargeException when the answer is larger than the proxy can hold
      */
-    String send(String rawBody, String what) throws IOException, InterruptedException
+    String send(String rawBody, String what, int requestTimeoutSeconds) throws IOException, InterruptedException
     {
-        return readResponse(sendWithStaleSessionRetry(rawBody, null, timeoutSeconds, null, null, null), what);
+        return readResponse(sendWithStaleSessionRetry(rawBody, null, requestTimeoutSeconds, null, null, null), what);
     }
 
     /**

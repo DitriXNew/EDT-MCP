@@ -14,7 +14,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
@@ -59,8 +58,8 @@ final class JsonRpc
     }
 
     /**
-     * Reads a client's message. The answer to one that cannot be dispatched is the plugin's: text that is not JSON
-     * is a parse error; any other is an invalid request, answered under its id when that is a string or a number -
+     * Reads a client's message. The answer to one that cannot be dispatched is the plugin's: text that is not JSON,
+     * or nests deeper than {@link Json#MAX_DEPTH}, is a parse error; any other is an invalid request, answered under its id when that is a string or a number -
      * a message that is not a JSON object, a {@code jsonrpc} other than the string {@code "2.0"}, a method that is
      * not a string, an id of another type, parameters that are not an object or name a member twice. A
      * {@code notifications/*} method that carries an id is a request for a method nobody has. A request method
@@ -72,16 +71,7 @@ final class JsonRpc
      */
     static Message read(String raw)
     {
-        JsonElement value;
-        try
-        {
-            // The lenient parser reads an empty or blank text as nothing at all.
-            value = raw.isBlank() ? null : JsonParser.parseString(raw);
-        }
-        catch (RuntimeException e)
-        {
-            value = null;
-        }
+        JsonElement value = Json.parse(raw);
         if (value == null)
         {
             return new Message(null, null, null, false,

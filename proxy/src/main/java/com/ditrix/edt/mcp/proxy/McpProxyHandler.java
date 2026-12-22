@@ -1050,8 +1050,9 @@ public final class McpProxyHandler implements HttpHandler
 
     /**
      * Serves {@code tools/list} from an eligible donor, preferring the machine project-list
-     * contract and ascending ports. Authentication/transport failures try the next candidate,
-     * then the cached descriptors. With no cache, authentication failures stay explicit; a
+     * contract and ascending ports. Each donor gets the scan's short wait: a listing changes nothing, so giving up
+     * on it is safe, and it holds one of the {@link #FAN_OUTS}. An answer without a tool list, and an authentication
+     * or transport failure, try the next candidate, then the cached descriptors. With no cache, authentication failures stay explicit; a
      * proxy with no live backends exposes only its router tools. A session that declined
      * {@code structuredContent} gets the descriptors without their {@code outputSchema}
      * ({@link #toolsListFor}).
@@ -1061,6 +1062,7 @@ public final class McpProxyHandler implements HttpHandler
     {
         String authenticationFailure = null;
         Integer unreachablePort = null;
+        String withoutTools = null;
         boolean rescan = false;
         for (Backend backend : registry.toolsListDonors())
         {
@@ -1070,7 +1072,7 @@ public final class McpProxyHandler implements HttpHandler
             try
             {
                 // Read whole and bounded: the router tools are injected into the descriptor set in memory.
-                raw = backend.send(rawBody, McpWire.METHOD_TOOLS_LIST);
+                raw = backend.send(rawBody, McpWire.METHOD_TOOLS_LIST, registry.discoveryTimeoutSeconds);
             }
             catch (Backend.ResponseTooLargeException e)
             {
@@ -1102,6 +1104,12 @@ public final class McpProxyHandler implements HttpHandler
                 refuseFanOut(exchange, McpWire.METHOD_TOOLS_LIST, requestId, Backend.PROXY_STOPPING, null);
                 return;
             }
+            JsonObject result = Json.obj(Json.parseObject(raw), McpWire.KEY_RESULT);
+            if (result == null || !result.has(McpWire.KEY_TOOLS) || !result.get(McpWire.KEY_TOOLS).isJsonArray())
+            {
+                withoutTools = withoutTools == null ? raw : withoutTools;
+                continue;
+            }
             String injected = RouterTools.injectIntoToolsList(raw);
             registry.cacheToolsListResponse(injected);
             sendMcpResponse(exchange, 200, toolsListFor(rewriteId(injected, requestId), allowStructuredContent), null);
@@ -1129,10 +1137,18 @@ public final class McpProxyHandler implements HttpHandler
             }
         }
         String body = authenticationFailure != null ? JsonRpc.error(McpWire.ERROR_AUTHENTICATION, authenticationFailure, requestId)
+            : withoutTools != null ? withoutToolsAnswer(withoutTools, requestId)
             : unreachablePort != null ? JsonRpc.error(McpWire.ERROR_BACKEND_UNREACHABLE,
                 deadBackendMessage(unreachablePort, "", rescan) + ". Ask for tools/list again.", requestId) //$NON-NLS-1$
                 : toolsListFor(minimalToolsListResponse(requestId), allowStructuredContent);
         sendMcpResponse(exchange, 200, body, null);
+    }
+
+    /** The answer when no EDT gave a tool list: the first EDT's own JSON-RPC error, or that it sent none. */
+    private static String withoutToolsAnswer(String raw, Object requestId)
+    {
+        return Json.isJsonRpcError(raw) ? rewriteId(raw, requestId) : JsonRpc.error(McpWire.ERROR_INTERNAL,
+            "EDT answered " + McpWire.METHOD_TOOLS_LIST + " without a tool list. Ask for it again.", requestId); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -1773,7 +1789,18 @@ public final class McpProxyHandler implements HttpHandler
         {
             if (rewrite)
             {
-                relayWithoutStructuredContent(exchange, response, new String(head, StandardCharsets.UTF_8));
+                String rewritten;
+                try
+                {
+                    rewritten = rewriteEnvelopes(new String(head, StandardCharsets.UTF_8));
+                }
+                catch (AnswerTooDeepException e)
+                {
+                    writeOutcomeUnknown(exchange, backend, "its answer nests deeper than " + Json.MAX_DEPTH //$NON-NLS-1$
+                        + " levels, " + MUST_REWRITE, isToolCall, requestId, call); //$NON-NLS-1$
+                    return;
+                }
+                relayWithoutStructuredContent(exchange, response, rewritten);
                 return;
             }
             copyContentType(exchange, response);
@@ -2003,18 +2030,15 @@ public final class McpProxyHandler implements HttpHandler
                 warnings.add(notListed(backend));
                 continue;
             }
-            // One that did not answer its last listing is given the scan's short wait, not a call's: the listing
-            // of every other EDT must not wait on it.
-            boolean silent = views.stream().anyMatch(
-                view -> view.backend() == backend && view.listing() == BackendRegistry.Listing.UNANSWERED);
             try
             {
                 // Always ask for the MACHINE payload: the merge reads structuredContent.projects, and
                 // the human table of the merged response is re-rendered from it. A backend whose
                 // plugin ignores the parameter answers without structuredContent and contributes
                 // nothing - the registry reports it as an unsupported plugin version.
-                ProjectListing listing =
-                    backend.listProjects(silent ? registry.discoveryTimeoutSeconds : -1, workspace);
+                // Each EDT gets the scan's short wait, not a call's: the listing of every other EDT must not wait on
+                // one that froze, and this request holds one of the FAN_OUTS meanwhile.
+                ProjectListing listing = backend.listProjects(registry.discoveryTimeoutSeconds, workspace);
                 BackendRegistry.ProjectsUnknown unknown = BackendRegistry.ProjectsUnknown.of(listing);
                 if (unknown != null)
                 {
@@ -2088,16 +2112,13 @@ public final class McpProxyHandler implements HttpHandler
      *
      * @param exchange the client exchange to answer
      * @param response the backend response
-     * @param raw the response body, within {@link #MAX_BODY_BYTES}; a larger one is not rewritten
-     *        ({@link #relayBackendResponse})
+     * @param rewritten the response body, rewritten IN PLACE ({@link #rewriteEnvelopes}), line by line, so a
+     *        multi-event SSE body keeps every event, its order and its framing (id/event lines) - collapsing it to
+     *        the last event would drop progress notifications the client is entitled to
      */
-    private void relayWithoutStructuredContent(HttpExchange exchange, HttpResponse<InputStream> response, String raw)
-        throws IOException
+    private void relayWithoutStructuredContent(HttpExchange exchange, HttpResponse<InputStream> response,
+        String rewritten) throws IOException
     {
-        // Rewritten IN PLACE, line by line, so a multi-event SSE body keeps every event, its order
-        // and its framing (id/event lines) - collapsing it to the last event would drop progress
-        // notifications the client is entitled to.
-        String rewritten = rewriteEnvelopes(raw);
         copyContentType(exchange, response);
         writeBytes(exchange, response.statusCode(), rewritten.getBytes(StandardCharsets.UTF_8));
     }
@@ -2112,6 +2133,12 @@ public final class McpProxyHandler implements HttpHandler
     static String rewriteEnvelopesForTest(String raw)
     {
         return rewriteEnvelopes(raw);
+    }
+
+    /** An answer that must be rewritten and nests deeper than {@link Json#MAX_DEPTH}. */
+    private static final class AnswerTooDeepException extends RuntimeException
+    {
+        private static final long serialVersionUID = 1L;
     }
 
     private static String rewriteEnvelopes(String raw)
@@ -2132,10 +2159,15 @@ public final class McpProxyHandler implements HttpHandler
      *
      * @param envelopeJson one JSON-RPC envelope
      * @return the rewritten envelope, or the input when there is nothing to move
+     * @throws AnswerTooDeepException when it nests too deep to be rewritten, so the field could not be dropped
      */
     private static String withoutStructuredContent(String envelopeJson)
     {
         JsonObject envelope = Json.parseObject(envelopeJson);
+        if (envelope == null && Json.isTooDeep(envelopeJson))
+        {
+            throw new AnswerTooDeepException();
+        }
         JsonObject result = envelope == null ? null : Json.obj(envelope, McpWire.KEY_RESULT);
         JsonElement structured = result == null ? null : result.get(McpWire.KEY_STRUCTURED_CONTENT);
         if (structured == null)

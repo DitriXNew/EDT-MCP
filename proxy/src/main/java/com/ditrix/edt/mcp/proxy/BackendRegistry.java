@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -253,7 +254,7 @@ public final class BackendRegistry
                 // operator is told when it begins or changes, not on every scan.
                 if (probe.unknown().listing() != Listing.UNANSWERED && !probe.unknown().equals(previous.unknown.get(port)))
                 {
-                    LOGGER.info(probe.unknown().sentence(port));
+                    LOGGER.info(Json.singleLine(probe.unknown().sentence(port)));
                 }
             }
             for (String project : probe.names())
@@ -472,18 +473,22 @@ public final class BackendRegistry
      */
     static Map<String, List<Integer>> duplicateProjects(List<BackendView> views)
     {
-        Map<String, List<Integer>> duplicates = new TreeMap<>();
+        // One pass: how many names an EDT lists is that EDT's say, so this must not grow with their square.
+        Map<String, List<BackendView>> holders = new TreeMap<>();
         for (BackendView view : views)
         {
-            for (String project : view.projects())
+            for (String project : new HashSet<>(view.projects()))
             {
-                List<BackendView> holders = holding(views, project, null);
-                if (holders.size() > 1)
-                {
-                    duplicates.putIfAbsent(project, portsOf(holders));
-                }
+                holders.computeIfAbsent(project, name -> new ArrayList<>()).add(view);
             }
         }
+        Map<String, List<Integer>> duplicates = new TreeMap<>();
+        holders.forEach((project, held) -> {
+            if (held.size() > 1)
+            {
+                duplicates.put(project, portsOf(held));
+            }
+        });
         return Collections.unmodifiableMap(duplicates);
     }
 
@@ -776,7 +781,7 @@ public final class BackendRegistry
                 return new ProjectsProbe(listing.names(), null, listing.workspace());
             }
             // The operator is told by the scan, once per change (refresh); here only for a trace.
-            LOGGER.fine(unknown.sentence(backend.getPort()));
+            LOGGER.fine(Json.singleLine(unknown.sentence(backend.getPort())));
             return ProjectsProbe.unknown(unknown);
         }
         catch (InterruptedException e)
@@ -821,12 +826,14 @@ public final class BackendRegistry
         List<Integer> after = ports(current.live);
         if (!before.equals(after))
         {
-            LOGGER.info("Live EDT backends changed: " + before + " -> " + after //$NON-NLS-1$ //$NON-NLS-2$
-                + ", projects: " + current.knownProjects); //$NON-NLS-1$
+            // The names are the backends' words: one must not forge a line of this log.
+            LOGGER.info(Json.singleLine("Live EDT backends changed: " + before + " -> " + after //$NON-NLS-1$ //$NON-NLS-2$
+                + ", projects: " + current.knownProjects)); //$NON-NLS-1$
         }
         else
         {
-            LOGGER.fine("Backend refresh completed: live=" + after + ", projects=" + current.knownProjects); //$NON-NLS-1$ //$NON-NLS-2$
+            LOGGER.fine(Json.singleLine("Backend refresh completed: live=" + after + ", projects=" //$NON-NLS-1$ //$NON-NLS-2$
+                + current.knownProjects));
         }
     }
 

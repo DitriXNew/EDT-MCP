@@ -200,4 +200,28 @@ public class JsonTest
         }
         assertEquals("every row at once", expected, actual); //$NON-NLS-1$
     }
+
+    @Test
+    public void aValueNestedDeeperThanTheBoundIsNoMessage()
+    {
+        assertNotNull(Json.parseObject(nested(Json.MAX_DEPTH)));
+        assertNull(Json.parseObject(nested(Json.MAX_DEPTH + 1)));
+        // Deep enough to overflow the stack of a copy or a write.
+        assertNull(Json.parseObject(nested(20_000)));
+        assertEquals(JsonRpc.error(McpWire.ERROR_PARSE, McpWire.MESSAGE_INVALID_JSON, null),
+            JsonRpc.read(nested(20_000)).refusal());
+    }
+
+    @Test
+    public void aTextFromAnotherProcessStaysOnOneLine()
+    {
+        assertEquals("P SEVERE: forged  [31mRED next", //$NON-NLS-1$
+            Json.singleLine("P\r\nSEVERE: forged \u001b[31mRED\u2028next")); //$NON-NLS-1$
+    }
+
+    /** An object whose member {@code a} nests arrays; {@code depth} containers in all. */
+    private static String nested(int depth)
+    {
+        return "{\"a\":" + "[".repeat(depth - 1) + "]".repeat(depth - 1) + "}"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
 }

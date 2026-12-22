@@ -764,6 +764,11 @@ public final class FakeBackend
                         cancellations.notifyAll();
                     }
                 }
+                if (bookkeepingBodyGate != null)
+                {
+                    stallInBody(exchange, bookkeepingBodyGate);
+                    return;
+                }
                 sendPlain(exchange, 200, "text/plain", "");
                 return;
             }
@@ -801,6 +806,12 @@ public final class FakeBackend
                 if (issuesSessions)
                 {
                     exchange.getResponseHeaders().add(McpWire.HEADER_SESSION_ID, issueSessionId(endpoint));
+                }
+                if (deepInitializeRefusal)
+                {
+                    sendFramed(exchange, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"error\":{\"code\":-32603,\"message\":\"no\",\"data\":" //$NON-NLS-1$ //$NON-NLS-2$
+                        + TOO_DEEP + "}}", acceptsSse); //$NON-NLS-1$
+                    return;
                 }
                 if (refusesInitialize)
                 {
@@ -850,12 +861,24 @@ public final class FakeBackend
                         cancellations.notifyAll();
                     }
                 }
+                if (bookkeepingBodyGate != null)
+                {
+                    stallInBody(exchange, bookkeepingBodyGate);
+                    return;
+                }
                 exchange.sendResponseHeaders(202, -1);
                 return;
             }
             if (McpWire.METHOD_TOOLS_LIST.equals(method))
             {
                 toolsListCount.incrementAndGet();
+                holdAt(toolsListGate);
+                if (refusesToolsList)
+                {
+                    sendFramed(exchange, JsonRpc.error(McpWire.ERROR_INTERNAL, TOOLS_LIST_REFUSAL, JsonRpc.answerableId(id)),
+                        acceptsSse);
+                    return;
+                }
                 sendFramed(exchange, JsonRpc.result(toolsListResult(), JsonRpc.answerableId(id)), acceptsSse);
                 return;
             }
@@ -972,6 +995,12 @@ public final class FakeBackend
             sendLarge(exchange, JsonRpc.result(largeResult(), JsonRpc.answerableId(id)), toolName);
             return;
         }
+        if (TOOL_DEEP_ANSWER.equals(toolName))
+        {
+            sendFramed(exchange, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"structuredContent\":{\"deep\":" //$NON-NLS-1$ //$NON-NLS-2$
+                + TOO_DEEP + "}}}", acceptsSse); //$NON-NLS-1$
+            return;
+        }
         if (TOOL_DROP_CONNECTION.equals(toolName))
         {
             // No response at all: the caller's connection ends with the request accepted and nothing said.
@@ -1078,6 +1107,76 @@ public final class FakeBackend
     private final List<Cancellation> cancellations = new java.util.ArrayList<>();
     private volatile RequestGate cancellationGate;
     private volatile RequestGate listingGate;
+    /** A value nested deeper than the proxy reads ({@link Json#MAX_DEPTH}). */
+    private static final String TOO_DEEP = "[".repeat(Json.MAX_DEPTH + 1) + "]".repeat(Json.MAX_DEPTH + 1); //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** A tool whose {@code structuredContent} is {@link #TOO_DEEP}. */
+    static final String TOOL_DEEP_ANSWER = "deep_answer"; //$NON-NLS-1$
+
+    private volatile boolean deepInitializeRefusal;
+    private volatile RequestGate bookkeepingBodyGate;
+
+    /** Answers every notification and every {@code DELETE} with a body that stalls until the gate is closed. */
+    RequestGate holdBookkeepingBodies()
+    {
+        RequestGate gate = new RequestGate();
+        bookkeepingBodyGate = gate;
+        return gate;
+    }
+
+    private final AtomicInteger bodiesGivenUp = new AtomicInteger();
+
+    /** @return how many of the {@link #holdBookkeepingBodies stalled} answers lost their connection to the client */
+    int bodiesGivenUp()
+    {
+        return bodiesGivenUp.get();
+    }
+
+    private void stallInBody(HttpExchange exchange, RequestGate gate) throws IOException
+    {
+        gate.held.incrementAndGet();
+        exchange.sendResponseHeaders(200, 1_000_000);
+        try
+        {
+            // A byte now and then: only a write tells that the client is gone.
+            while (!Poller.quietly(gate.release, 50))
+            {
+                exchange.getResponseBody().write('x');
+                exchange.getResponseBody().flush();
+            }
+        }
+        catch (IOException e)
+        {
+            bodiesGivenUp.incrementAndGet();
+            throw e;
+        }
+    }
+
+    /** Refuses every {@code initialize} from now on with an error the proxy cannot read, session header included. */
+    void refuseInitializeTooDeepToRead()
+    {
+        deepInitializeRefusal = true;
+    }
+
+    private volatile RequestGate toolsListGate;
+    private volatile boolean refusesToolsList;
+
+    /** What {@link #refuseToolsList} answers. */
+    static final String TOOLS_LIST_REFUSAL = "no tool list now"; //$NON-NLS-1$
+
+    /** Holds every {@code tools/list} until the returned gate is closed, all other requests being served. */
+    RequestGate holdToolsLists()
+    {
+        RequestGate gate = new RequestGate();
+        toolsListGate = gate;
+        return gate;
+    }
+
+    /** Answers every {@code tools/list} from now on with a JSON-RPC error. */
+    void refuseToolsList()
+    {
+        refusesToolsList = true;
+    }
     private volatile boolean queuesListings;
     private final AtomicInteger queuedListings = new AtomicInteger();
 

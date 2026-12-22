@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.proxy;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.After;
 import org.junit.Before;
@@ -65,6 +66,7 @@ public class MainTest
 
         Main.capOpenConnections();
 
+        assertTrue("a stalled client must not hold a worker for minutes", Main.REQUEST_READ_TIMEOUT_S <= 120L); //$NON-NLS-1$
         assertEquals("the plugin's deadline", String.valueOf(Main.REQUEST_READ_TIMEOUT_S), //$NON-NLS-1$
             System.getProperty(READ_DEADLINE));
 

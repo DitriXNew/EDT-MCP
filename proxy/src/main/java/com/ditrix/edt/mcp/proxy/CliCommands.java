@@ -9,10 +9,12 @@ package com.ditrix.edt.mcp.proxy;
 import com.ditrix.edt.mcp.server.protocol.EndpointProof;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintStream;
 import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -225,14 +227,14 @@ public final class CliCommands
             .build();
         try
         {
-            HttpResponse<String> response = newClient().send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 200)
+            Answer response = send(newClient(), request);
+            if (response.status() == 200)
             {
                 out.println("edt-mcp-proxy: proxy on :" + port + " is stopping."); //$NON-NLS-1$ //$NON-NLS-2$
                 return 0;
             }
             err.println("edt-mcp-proxy: proxy on :" + port + " refused the stop request (HTTP " //$NON-NLS-1$ //$NON-NLS-2$
-                + response.statusCode() + "): " + response.body()); //$NON-NLS-1$
+                + response.status() + "): " + (response.body() == null ? "" : Json.singleLine(response.body()))); //$NON-NLS-1$ //$NON-NLS-2$
             return 1;
         }
         catch (IOException e)
@@ -289,6 +291,29 @@ public final class CliCommands
     // status / stop plumbing
     // ------------------------------------------------------------------------------------
 
+    /**
+     * An answer read whole.
+     *
+     * @param body its body, or {@code null} when it is larger than {@link McpProxyHandler#MAX_BODY_BYTES}
+     */
+    private record Answer(int status, HttpHeaders headers, String body)
+    {
+    }
+
+    /**
+     * Sends a request and reads its whole answer within {@link #CLIENT_TIMEOUT_SECONDS} and the proxy's body cap:
+     * what listens on the port need not be a proxy, and the JDK's request timeout ends with the headers.
+     */
+    private static Answer send(HttpClient client, HttpRequest request) throws IOException, InterruptedException
+    {
+        HttpResponse<InputStream> response =
+            client.send(request, InterruptibleBody.bounded((int)CLIENT_TIMEOUT_SECONDS));
+        try (InputStream body = response.body())
+        {
+            return new Answer(response.statusCode(), response.headers(), McpProxyHandler.readBounded(body));
+        }
+    }
+
     private static boolean isHealthy(ProxyConfig.ClientOptions options)
     {
         try
@@ -299,8 +324,8 @@ public final class CliCommands
                 .timeout(Duration.ofSeconds(CLIENT_TIMEOUT_SECONDS))
                 .GET()
                 .build();
-            HttpResponse<String> response = newClient().send(request, HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 200)
+            Answer response = send(newClient(), request);
+            if (response.status() != 200)
             {
                 return false;
             }
@@ -337,9 +362,9 @@ public final class CliCommands
         URI mcpUri = options.uri("/mcp");
         String token = options.token;
 
-        HttpResponse<String> initResponse = post(client, mcpUri, null,
+        Answer initResponse = post(client, mcpUri, null,
             JsonRpc.request(1, McpWire.METHOD_INITIALIZE, McpRequests.initializeParams(CLIENT_NAME)), token);
-        if (initResponse.statusCode() != 200)
+        if (initResponse.status() != 200)
         {
             return null;
         }
@@ -353,9 +378,9 @@ public final class CliCommands
         {
             post(client, mcpUri, sessionId, McpRequests.initializedNotification(), token);
 
-            HttpResponse<String> statusResponse = post(client, mcpUri, sessionId, JsonRpc.request(2,
+            Answer statusResponse = post(client, mcpUri, sessionId, JsonRpc.request(2,
                 McpWire.METHOD_TOOLS_CALL, McpRequests.toolCallParams(ProjectRouter.TOOL_ROUTER_STATUS, null)), token);
-            if (statusResponse.statusCode() != 200)
+            if (statusResponse.status() != 200)
             {
                 return null;
             }
@@ -370,7 +395,7 @@ public final class CliCommands
                 .header(McpWire.HEADER_SESSION_ID, sessionId).DELETE(), token).build();
             try
             {
-                client.send(close, HttpResponse.BodyHandlers.discarding());
+                send(client, close);
             }
             catch (IOException ignored)
             {
@@ -388,7 +413,7 @@ public final class CliCommands
      * plain JSON rather than SSE - see {@code McpProxyHandler#sendMcpResponse}), avoiding any
      * SSE-framing parsing in this small CLI client.
      */
-    private static HttpResponse<String> post(HttpClient client, URI uri, String sessionId, JsonObject body,
+    private static Answer post(HttpClient client, URI uri, String sessionId, JsonObject body,
         String token)
         throws IOException, InterruptedException
     {
@@ -401,11 +426,10 @@ public final class CliCommands
         {
             builder.header(McpWire.HEADER_SESSION_ID, sessionId);
         }
-        HttpResponse<String> response = client.send(BearerAuthentication.addHeader(builder, token).build(),
-            HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        if (response.statusCode() == 401 || response.statusCode() == 403)
+        Answer response = send(client, BearerAuthentication.addHeader(builder, token).build());
+        if (response.status() == 401 || response.status() == 403)
         {
-            throw new IOException("Proxy rejected authentication (HTTP " + response.statusCode()
+            throw new IOException("Proxy rejected authentication (HTTP " + response.status()
                 + "). Supply --config PATH with authToken/authTokenEnv or set "
                 + ProxyCredentials.ENV_AUTH_TOKEN + ".");
         }
@@ -433,7 +457,7 @@ public final class CliCommands
                     + joinOrNone(asArray(backend, McpWire.KEY_PROJECTS)));
                 if (backend.has("authenticationError"))
                 {
-                    out.println("           " + backend.get("authenticationError").getAsString());
+                    out.println("           " + Json.singleLine(backend.get("authenticationError").getAsString()));
                 }
             }
         }
@@ -458,7 +482,7 @@ public final class CliCommands
                 sb.append("; "); //$NON-NLS-1$
             }
             first = false;
-            sb.append(entry.getKey()).append(" -> ").append(joinPorts(entry.getValue().getAsJsonArray())); //$NON-NLS-1$
+            sb.append(Json.singleLine(entry.getKey())).append(" -> ").append(joinPorts(entry.getValue().getAsJsonArray())); //$NON-NLS-1$
         }
         return sb.toString();
     }
@@ -468,7 +492,7 @@ public final class CliCommands
         List<String> values = new ArrayList<>();
         for (JsonElement port : ports)
         {
-            values.add(port.getAsString());
+            values.add(Json.singleLine(port.getAsString()));
         }
         return String.join(", ", values); //$NON-NLS-1$
     }
@@ -482,7 +506,7 @@ public final class CliCommands
         List<String> names = new ArrayList<>();
         for (JsonElement project : projects)
         {
-            names.add(project.getAsString());
+            names.add(Json.singleLine(project.getAsString()));
         }
         return String.join(", ", names); //$NON-NLS-1$
     }
@@ -522,7 +546,7 @@ public final class CliCommands
     private static String stringOrEmpty(JsonObject parent, String key)
     {
         String value = parent == null ? null : Json.str(parent, key);
-        return value == null ? "" : value; //$NON-NLS-1$
+        return value == null ? "" : Json.singleLine(value); //$NON-NLS-1$
     }
 
     private static long longOrZero(JsonObject parent, String key)

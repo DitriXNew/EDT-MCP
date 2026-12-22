@@ -260,9 +260,11 @@ public class McpServer implements ServerRuntime
     /**
      * How long the JDK's listener lets a client take to send a request - its headers and its body - in s
      * ({@code sun.net.httpserver.maxReqTime}, set in {@link #start}). It bounds the reading of the request only:
-     * the time a tool runs falls under {@link #RESPONSE_TIMEOUT_S}.
+     * the time a tool runs falls under {@link #RESPONSE_TIMEOUT_S}. Short, because a client that stalls holds a
+     * thread before its {@code Host} and token are checked; long enough for the largest body over a slow link and a
+     * wait for a request thread, which counts too.
      */
-    static final long REQUEST_READ_TIMEOUT_S = 600L;
+    static final long REQUEST_READ_TIMEOUT_S = 120L;
 
     /**
      * How long an HTTP tool call may own its exchange before a deadline response ends the wait: below
