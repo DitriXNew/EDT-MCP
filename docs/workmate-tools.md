@@ -187,12 +187,12 @@ project remains possible with `clone_metadata_set`.
 
 - cloning into another project and cloning sets of objects;
 - a batch of metadata changes with a preview and an explicit result for every step;
-- control of adopted property states, relinking adopted objects to the base objects with the same names;
+- planning of adopted property states, relinking adopted objects to the base objects with the same names;
 - BSL-aware references, edits of one method protected by a content hash;
 - form model validation, layout bounds, form and template screenshots;
 - semantic search, query validation, quick fixes;
 - starting and stopping profiling, infobase sessions, the standalone server;
-- three-way configuration comparison and translation tools.
+- tools for three-way configuration comparison and translation, which Workmate 1.1.0 does not list among its own.
 
 Workmate has no MCP server or MCP client of its own, so an MCP client can reach its tools only through a server such as
 this one.
@@ -227,9 +227,9 @@ removes protections which the built-in tools have.
 | Risk | Built-in tools | Workmate tools | What this server does |
 | --- | --- | --- | --- |
 | Reading and writing files outside the project rules | Objects are addressed by project and name. In a windowed EDT, locations outside a project need Allowed roots, see [Security](security.md) | File tools accept absolute paths; Allowed roots are not checked | The group is off by default; every tool can be turned off separately |
-| Disk locations, secrets or personal data in answers | Disk locations are hidden; infobase data can be masked by a setting. Source code and other project data can still contain secrets | Returned as is, without either protection | The call history does not store the arguments and answers of these calls. The client still receives everything, and Workmate may keep its own logs |
+| Disk locations, secrets or personal data in answers | Location fields and error messages do not show disk locations; selected infobase data can be masked by a setting. Source code and other project data are returned as they are and can contain paths or secrets | Returned as is, without either protection | The call history does not store the arguments and answers of these calls. The client still receives everything, and Workmate may keep its own logs |
 | A change without the user knowing | Consent for destructive tools | The server cannot tell a read from a write | Every call goes through [consent](#consent), reads included |
-| Starting programs, running Java, network access | Only through specific tools with their own rules: `launch`, `git`, debugging, `ask_workmate` | `Execute`, `JShell*`, `Fetch` do it without such rules | These three are never forwarded, whatever the settings |
+| Starting programs, running Java, network access | Only through specific tools with their own rules, for example `launch`, `git`, debugging, `ask_workmate`, and semantic search with a remote provider | `Execute`, `JShell*`, `Fetch` do it without such rules | These three are never forwarded, whatever the settings |
 | Very large answers | Text is limited to 100,000 characters | This limit does not apply; over stdio an answer is still limited to 16 MiB | Nothing; ask for less, for example with `first_line` and `lines_number` in `Read` |
 | Wrong arguments | Checked against the schema before the call | Checked by Workmate | The schema is passed on in full, with all parameter descriptions |
 | A write that did not reach the disk | The export is awaited and its result reported: check `persisted` or `persistenceState` | See problems 1–3 | The short description of `1C_EditMetadata` tells the agent to look at errors and at the next required step |
@@ -243,9 +243,10 @@ create files.
 ### Consent
 
 In a windowed EDT with the default policy, a dialog asks before a call. It shows the tool's name and the length of the
-arguments, not what will change. The approval covers the whole tool: allowing `workmate_1C_EditMetadata` allows all its
-operations, deletion included. A saved approval, an approval for the session or the **Allow all without asking** policy skips the dialog. A
-headless EDT always allows the call.
+arguments, not what will change. **Allow** covers only this call. An approval for the session and a
+saved approval cover the whole tool: for `workmate_1C_EditMetadata` that means all its operations, deletion included.
+The **Allow all without asking** policy and `EDT_MCP_DESTRUCTIVE_CONSENT=allow` skip the dialog. A headless EDT always
+allows the call.
 
 To allow one tool without a question each time, choose **Ask, except allowed tools** in the **General** tab, select the
 tool in the **Tools** tab and check **Allow this destructive operation without consent**.
@@ -257,12 +258,13 @@ machine where EDT runs. `JGit` is left out because this server has its own git t
 They are not listed, a call by the prefixed name is refused as an unknown tool, and no setting turns them on.
 
 `ask_workmate` is separate: its direct calls can still run Workmate's own tools, including these. In a windowed EDT it is
-off by default; keep it off if clients must not have such access. A headless EDT ignores that setting and does not ask
+off by default; keep it off, and do not use the `all-tools` launch preset, if clients must not have such access. A headless EDT ignores that setting and does not ask
 for consent, so give it only to clients you fully trust. See [Security](security.md).
 
 ### Descriptions
 
-Workmate's own descriptions take more than 80 KB, and a client pays for them on every request. The tool list therefore
+Workmate's own descriptions take more than 80 KB. A client that sends the whole tool list with every request pays for
+them each time. The tool list therefore
 carries a short description of each tool this server knows. These descriptions also name the traps that agents fell into during the
 test: which operations reject `language_code`, and checking for the form after a failed `createObjectForm`.
 

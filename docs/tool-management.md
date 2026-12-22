@@ -110,7 +110,7 @@ When on, only the `core` toolset (navigation, source read, metadata discovery, a
 two management tools) appears in `tools/list`. To use more tools:
 
 1. Call **`list_toolsets`** to see the groups (`core`, `metadata`, `code`, `debug`,
-   `testing`, `profiling`, `forms`, `tags`, `translation`, `project`, `comparison`, `git`, and `workmate` when it is available) and their tools.
+   `testing`, `profiling`, `forms`, `tags`, `translation`, `project`, `comparison`, `git`, `workmate`) and their tools. The `workmate` group is empty until it is turned on and available.
 2. Call **`enable_toolset`** with `toolsets=[ids]` (e.g. `["code","debug"]`).
 3. **Re-request `tools/list`** — the revealed tools now appear.
 

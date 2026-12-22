@@ -28,7 +28,7 @@ Two details decide whether this actually works. Both were measured against Workm
 
 - **The skill.** `ConversationFacade` defaults to `raw` in 1.0.5 and to `edt` in 1.0.7
   and 1.1.0. Under `raw` the cloud answers from the model alone — one assistant message,
-  no tool call, no look at the project. `ask_workmate` therefore sends `custom` unless you pass `skillName` (the skill Workmate's own
+  no tool call, no look at the project. In answer mode `ask_workmate` therefore sends `custom` unless you pass `skillName` (the skill Workmate's own
   autopilot uses), which runs the full tool loop. Override with `skillName` only
   if you know the name is accepted; the cloud refuses most others outright.
 - **The question carries the bridge.** Workmate's chat reads a project's
