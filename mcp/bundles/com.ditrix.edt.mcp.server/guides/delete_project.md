@@ -41,7 +41,7 @@ When the call returns a `jobId`, poll `get_job_status` until it is done: its Res
 `action='deleted'` means the Eclipse workspace resource was deleted. EDT releases its project context asynchronously, after outstanding builds finish. The deletion waits up to **30 s** for that release and reports it separately:
 
 - `state='released'`: EDT has processed a DELETE stop, or its DT registration is absent and its workspace context is no longer started. Sequential callers can now `clean_project` the base or `create_project` the same name.
-- `state='releasing'`: the resource is gone, but EDT has not released its context within 30 s. Do not `clean_project` its base or `create_project` the same name yet: EDT may try to restart the deleted project and fail. Let EDT finish its background work; if release cannot be verified, restart EDT before retrying.
+- `state='releasing'`: the resource is gone, but EDT has not released its context within 30 s. Do not `clean_project` its base or `create_project` the same name yet: EDT may try to restart the deleted project and fail. Let EDT finish its background work; if release cannot be verified, restart EDT before retrying. Until EDT has released the context, for up to 10 minutes, jobs on this project name are refused with this job as `blockingJobId`, although the job has ended.
 - `state='unverified'`: the resource is gone, but lifecycle services are unavailable, so release could not be verified. Avoid those follow-up operations until release can be verified; restart EDT if needed.
 
 `list_projects` enumerates Eclipse workspace resources. A deleted resource can already be absent there while EDT still holds its context; absence does not prove context release.

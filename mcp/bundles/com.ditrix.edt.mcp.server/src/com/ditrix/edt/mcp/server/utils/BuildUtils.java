@@ -1052,7 +1052,8 @@ public final class BuildUtils
             return DerivedDataState.PENDING;
         }
         DerivedDataState[] answered = new DerivedDataState[1];
-        BoundedJob.Result result = BoundedJob.run("Waiting for the derived data of " + projectName, timeoutMs, //$NON-NLS-1$
+        BoundedJob.Result result = WorkHold.observing(
+            () -> BoundedJob.run("Waiting for the derived data of " + projectName, timeoutMs, //$NON-NLS-1$
             monitor -> {
                 try
                 {
@@ -1062,7 +1063,7 @@ public final class BuildUtils
                 {
                     returned.set(true);
                 }
-            });
+            }));
         if (result.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START)
         {
             // Never ran and never will: nothing outstanding, reopen at once (see waitForDiskExport).
@@ -1172,7 +1173,8 @@ public final class BuildUtils
         long timeoutMs, BoundedJob.Deadline deadline, JoinableWait wait)
     {
         DerivedDataState[] answered = new DerivedDataState[1];
-        BoundedJob.Result result = BoundedJob.runWithDeadline("Waiting for the derived data of " + projectName, //$NON-NLS-1$
+        BoundedJob.Result result = WorkHold.observing(
+            () -> BoundedJob.runWithDeadline("Waiting for the derived data of " + projectName, //$NON-NLS-1$
             deadline,
             monitor -> {
                 DerivedDataState state = DerivedDataState.UNOBSERVABLE;
@@ -1187,7 +1189,7 @@ public final class BuildUtils
                 }
             },
             // The job ended without running the wait: nothing is out, a joiner starts its own.
-            () -> wait.end(DerivedDataState.PENDING));
+            () -> wait.end(DerivedDataState.PENDING)));
         return derivedDataStateAfter(result, answered[0]);
     }
 
@@ -1292,7 +1294,7 @@ public final class BuildUtils
 
         boolean[] drained = new boolean[1];
         BoundedJob.Result result =
-            BoundedJob.run("Waiting for the .mdo export of " + key, timeoutMs, //$NON-NLS-1$
+            WorkHold.observing(() -> BoundedJob.run("Waiting for the .mdo export of " + key, timeoutMs, //$NON-NLS-1$
                 monitor -> {
                     try
                     {
@@ -1305,7 +1307,7 @@ public final class BuildUtils
                         // timeout path, is after the caller has already gone.
                         returned.set(true);
                     }
-                });
+                }));
         if (result.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START)
         {
             // The ONLY outcome that proves the work neither ran nor ever will: cancelling it is
@@ -1468,7 +1470,8 @@ public final class BuildUtils
         }
 
         ValidationState[] state = { ValidationState.PENDING };
-        BoundedJob.Result result = BoundedJob.run("Waiting for the validation of written objects in " + key, //$NON-NLS-1$
+        BoundedJob.Result result = WorkHold.observing(
+            () -> BoundedJob.run("Waiting for the validation of written objects in " + key, //$NON-NLS-1$
             platformTimeoutMs, monitor -> {
                 try
                 {
@@ -1478,7 +1481,7 @@ public final class BuildUtils
                 {
                     returned.set(true);
                 }
-            });
+            }));
         if (result.getOutcome() == BoundedJob.Outcome.TIMED_OUT_BEFORE_START)
         {
             // Never ran and never will: nothing outstanding, reopen at once (see waitForDiskExport).

@@ -16,6 +16,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.eclipse.core.runtime.ICoreRunnable;
+import org.eclipse.core.runtime.jobs.Job;
 import org.junit.After;
 import org.junit.Test;
 
@@ -27,6 +29,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
+import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -414,6 +417,36 @@ public class GitCheckoutJobsTest
         {
             publish.countDown();
             checkout.countDown();
+        }
+    }
+
+    @Test
+    public void aCheckoutThatOutlivesItsWaitKeepsItsProjectsUntilItEnds() throws Exception
+    {
+        BackgroundJobs jobs = jobs();
+        CountDownLatch checkout = new CountDownLatch(1);
+        GitCheckoutJobs.Call call = call("A"); //$NON-NLS-1$
+        try
+        {
+            String answer = run(GitCheckoutJobs.admission(jobs, call, BUDGET), call, 30, steps -> {
+                assertTrue(steps.beforeCheckout());
+                McpJobs.schedule(Job.createSystem("checkout", (ICoreRunnable)monitor -> { //$NON-NLS-1$
+                    await(checkout);
+                }));
+                return ANSWER;
+            });
+            assertEquals(json(answer).get(GitJobAnswer.KEY_JOB_ID).getAsString(),
+                BackgroundJobAdmission.activeProjectJob(jobs, "A").getId()); //$NON-NLS-1$
+        }
+        finally
+        {
+            checkout.countDown();
+        }
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (BackgroundJobAdmission.activeProjectJob(jobs, "A") != null) //$NON-NLS-1$
+        {
+            assertTrue("the project was never released", System.nanoTime() < end); //$NON-NLS-1$
+            Thread.sleep(10);
         }
     }
 }

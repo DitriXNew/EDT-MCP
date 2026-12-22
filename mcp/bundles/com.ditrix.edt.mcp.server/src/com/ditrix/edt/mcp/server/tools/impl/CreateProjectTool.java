@@ -31,9 +31,7 @@ import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
-import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
-import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.emf.common.util.EMap;
 import org.eclipse.emf.ecore.EClass;
 import org.osgi.framework.Bundle;
@@ -413,12 +411,12 @@ public class CreateProjectTool implements IMcpTool
         String argErr = JsonUtils.requireArguments(params, KEY_PROJECT_KIND, "name"); //$NON-NLS-1$
         if (argErr != null)
         {
+            return argErr;
+        }
         Integer waitSeconds = OperationJob.readWaitSeconds(params);
         if (waitSeconds == null)
         {
             return OperationJob.waitSecondsError(params);
-        }
-            return argErr;
         }
 
         String projectKind = JsonUtils.extractStringArgument(params, KEY_PROJECT_KIND);
@@ -2126,7 +2124,6 @@ public class CreateProjectTool implements IMcpTool
         Function<CreateJobResult, String> concluded)
     {
         String projectName = creation.projectName();
-        Job createJob = creation.job();
         // An import or another create of this name may have ended between the call's check and the claim.
         String taken = takenProjectRefusal(projectName, creation.location());
         if (taken != null)
@@ -2137,28 +2134,7 @@ public class CreateProjectTool implements IMcpTool
         {
             return null;
         }
-        Runnable createEnded = steps.retainSlot();
-        createJob.addJobChangeListener(new JobChangeAdapter()
-        {
-            @Override
-            public void done(IJobChangeEvent event)
-            {
-                createEnded.run();
-            }
-        });
-        CreateJobResult result;
-        try
-        {
-            result = runCreateJob(creation);
-        }
-        finally
-        {
-            if (createJob.getState() == Job.NONE)
-            {
-                createEnded.run();
-            }
-        }
-        return concluded.apply(result);
+        return concluded.apply(runCreateJob(creation));
     }
 
     /** Status codes returned by {@link #runCreateJob}. Package-visible for tests. */

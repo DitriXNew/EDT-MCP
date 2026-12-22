@@ -202,12 +202,12 @@ final class MetadataWriteJobs
     {
         String holderTarget = holder.getProgress().isEmpty() ? holder.getOwningTool()
             : holder.getProgress().get(0).getMessage();
-        // A job that has ended but keeps its slot is still running its UI work: get_job_status already shows it
+        // A job that has ended but keeps its slot still waits for work it started: get_job_status already shows it
         // as ended, so it cannot be the signal to repeat.
         String repeat = holder.getStatus() == BackgroundJobs.Status.RUNNING
             ? "Repeat this call after that job ends (get_job_status " + holder.getId() + " shows when)." //$NON-NLS-1$ //$NON-NLS-2$
-            : "That job has ended its wait, but EDT has not finished its UI work and the project stays held " //$NON-NLS-1$
-                + "until it does; repeat this call later."; //$NON-NLS-1$
+            : "That job has ended its wait, but EDT work it started (UI work, a background job, a process) still " //$NON-NLS-1$
+                + "runs and keeps what the job held until it ends; repeat this call later."; //$NON-NLS-1$
         return ToolResult.error(name + " was refused: " + why + " (job " + holder.getId() + ", " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + holderTarget + "). " + McpConstants.NOTHING_RAN + " This request started no job; that job's result " //$NON-NLS-1$ //$NON-NLS-2$
             + "is not the answer to this request. " + repeat) //$NON-NLS-1$

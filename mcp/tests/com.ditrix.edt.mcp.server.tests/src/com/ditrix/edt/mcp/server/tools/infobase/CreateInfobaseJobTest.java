@@ -19,7 +19,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
+import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.Job;
 import org.junit.After;
 import org.junit.Test;
 
@@ -37,6 +39,7 @@ import com.ditrix.edt.mcp.server.utils.InfobaseBindings;
 import com.ditrix.edt.mcp.server.utils.InfobaseBindingsTest.State;
 import com.ditrix.edt.mcp.server.utils.InfobaseTarget;
 import com.ditrix.edt.mcp.server.utils.LocationScrubber;
+import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.ditrix.edt.mcp.server.utils.ServerInfobaseTarget;
 import com.e1c.g5.dt.applications.IApplicationManager;
 import com.google.gson.JsonObject;
@@ -205,5 +208,33 @@ public class CreateInfobaseJobTest
         });
         assertEquals(before + 1, during.get());
         assertEquals(before, InfobaseAuthDialogSuppressor.inFlightCount());
+    }
+
+    @Test
+    public void aNativeCreationThatOutlivesItsWaitKeepsTheProjectUntilItEnds() throws InterruptedException
+    {
+        CountDownLatch created = new CountDownLatch(1);
+        // Ignores its cancellation, as 1cv8 does.
+        Job creation = Job.createSystem("Create infobase: test", (ICoreRunnable)monitor -> { //$NON-NLS-1$
+            held(created);
+        });
+        try
+        {
+            String answer = InfobaseCreation.job(ARGUMENTS, jobs, 30, true).run(steps -> {
+                assertTrue(steps.commit("Creating or registering the infobase.")); //$NON-NLS-1$
+                McpJobs.schedule(creation);
+                return InfobaseCreationJob.awaitCreationJob(creation, 50, () -> "still creating", () -> "interrupted"); //$NON-NLS-1$ //$NON-NLS-2$
+            });
+            assertTrue(answer, answer.contains("still creating")); //$NON-NLS-1$
+            assertTrue("the call was answered", jobs.running().isEmpty()); //$NON-NLS-1$
+
+            String refusal = OperationJob.busyRefusal(jobs, onProject("delete_project")); //$NON-NLS-1$
+            assertTrue(refusal, refusal != null && refusal.contains("still runs and keeps what the job held")); //$NON-NLS-1$
+        }
+        finally
+        {
+            created.countDown();
+        }
+        awaitProjectFree();
     }
 }

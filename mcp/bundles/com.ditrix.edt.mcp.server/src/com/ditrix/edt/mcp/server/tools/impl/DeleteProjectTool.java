@@ -12,6 +12,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -20,6 +21,7 @@ import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
+import org.eclipse.core.runtime.jobs.Job;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -35,6 +37,7 @@ import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.BoundedRule;
+import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter;
@@ -65,6 +68,12 @@ public class DeleteProjectTool implements IMcpTool
 
     /** Bound on asynchronous EDT context release after the Eclipse resource is deleted. */
     static final long RELEASE_TIMEOUT_MS = 30_000L;
+
+    /** How long the name stays held for a release that outlived {@link #RELEASE_TIMEOUT_MS}. */
+    static final long LATE_RELEASE_MS = 10 * 60_000L;
+
+    /** How long one check of a late release waits. */
+    private static final long RELEASE_POLL_MS = 1_000L;
 
     /** Bound on the wait for the workspace root rule after consent (#1352). */
     static final long RULE_WAIT_MS = 30_000L;
@@ -282,7 +291,12 @@ public class DeleteProjectTool implements IMcpTool
                     public boolean await(long timeoutMs)
                     {
                         steps.reached("The project is deleted; waiting for EDT to release its context."); //$NON-NLS-1$
-                        return waiter.await(timeoutMs);
+                        boolean released = waiter.await(timeoutMs);
+                        if (!released)
+                        {
+                            awaitLateRelease(projectName, LATE_RELEASE_MS, () -> releasedNow(project, projectName));
+                        }
+                        return released;
                     }
 
                     @Override
@@ -292,6 +306,36 @@ public class DeleteProjectTool implements IMcpTool
                     }
                 };
             }, deleter);
+    }
+
+    /**
+     * Goes on waiting for a release that outlived the answer, in a job of this operation: the project's name stays held
+     * until EDT has released it, or for {@code timeoutMs} when it never does.
+     */
+    static void awaitLateRelease(String projectName, long timeoutMs, BooleanSupplier released)
+    {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        Job wait = Job.createSystem(NAME + ": wait for the release of " + projectName, (ICoreRunnable)monitor -> { //$NON-NLS-1$
+            boolean over = false;
+            while (!over && !monitor.isCanceled() && System.nanoTime() < deadline)
+            {
+                over = released.getAsBoolean() || Thread.currentThread().isInterrupted();
+            }
+        });
+        try
+        {
+            McpJobs.schedule(wait);
+        }
+        catch (RuntimeException e) // NOSONAR the project is deleted already: the answer must not turn into a failure
+        {
+            Log.warning(NAME + ": could not wait for the late release of a project", e); //$NON-NLS-1$
+        }
+    }
+
+    private static boolean releasedNow(IProject project, String projectName)
+    {
+        ProjectReleaseWaiter waiter = LifecycleWaiter.prepareForRelease(project, projectName);
+        return waiter == null || waiter.await(RELEASE_POLL_MS);
     }
 
     /** Returns an error before preview, consent or mutation; no consent mode can bypass it. */

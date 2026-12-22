@@ -340,7 +340,6 @@ public class InfobaseExtensionsTool implements IMcpTool
         ConsentOperationBudget budget = operationBudget(operationMs, request.confirm());
         AtomicReference<ToolResult> result = new AtomicReference<>();
         AtomicBoolean sessionsChecked = new AtomicBoolean();
-        // The native worker can outlive its bounded wait: the application stays held until it really ends.
         BoundedJob.Result bounded = ConsentOperationBudget.run("Infobase extensions: " + applicationId, //$NON-NLS-1$
             operationMs, budget, monitor -> {
                 InfobaseAuthDialogSuppressor.markActivityStart();
@@ -385,7 +384,7 @@ public class InfobaseExtensionsTool implements IMcpTool
                 {
                     InfobaseAuthDialogSuppressor.markActivityEnd();
                 }
-            }, steps.retainSlot());
+            }, null);
         String response = result.get() == null ? null : identified(result.get(), request, target);
         return answer(bounded, budget, operationMs, applicationId, response);
     }

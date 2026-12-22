@@ -28,6 +28,8 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
+import com.ditrix.edt.mcp.server.utils.SecretScrubber;
+import com.ditrix.edt.mcp.server.utils.WorkHold;
 import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
 
 /**
@@ -121,11 +123,14 @@ public final class OperationJob
     {
         private final ProgressReporter progress;
 
+        private final WorkHold hold;
+
         private volatile boolean committed;
 
-        Steps(ProgressReporter progress)
+        Steps(ProgressReporter progress, WorkHold hold)
         {
             this.progress = progress;
+            this.hold = hold;
         }
 
         /**
@@ -174,10 +179,13 @@ public final class OperationJob
             return progress.remainingMillis();
         }
 
-        /** Keeps the hold until the returned callback runs: for EDT work that outlives a bounded wait. */
+        /**
+         * Keeps the hold until the returned callback runs: for work that outlives a bounded wait and is no Eclipse job
+         * ({@link WorkHold} covers those).
+         */
         public Runnable retainSlot()
         {
-            return progress.retainSlot();
+            return hold.retain();
         }
 
         /** Hands in the report of a stopped operation ({@link ProgressReporter#cancellationResult}). */
@@ -288,7 +296,12 @@ public final class OperationJob
         try
         {
             submission = admission(jobs, call).start(call.hold().target(), call.hold().use(), call.hold().projects(),
-                cancellation, progress -> settle(call, new Steps(progress), work));
+                cancellation, progress -> {
+                    try (WorkHold hold = WorkHold.enter(progress.retainSlot()))
+                    {
+                        return settle(call, new Steps(progress, hold), work);
+                    }
+                });
         }
         catch (RejectedExecutionException e)
         {

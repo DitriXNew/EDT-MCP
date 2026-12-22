@@ -145,10 +145,10 @@ public class CreateProjectJobTest
     @Test
     public void aCreateThatOutlivesTheJobsWaitKeepsTheNameUntilItEnds() throws Exception
     {
-        // Running already: a wait of 1 ms then ends while the create runs, whenever the scheduler starts it.
-        create.schedule();
-        await(entered);
-        JsonObject timedOut = json(createAsJob(30, 1L));
+        // Long enough for the scheduler to start the create, which then outlives the wait.
+        JsonObject timedOut = json(createAsJob(30, 2_000L));
+        assertEquals("the create runs", 0, entered.getCount()); //$NON-NLS-1$
+        assertTrue(timedOut.toString(), timedOut.get("error").getAsString().contains("project creation timed out")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(timedOut.toString(), timedOut.get(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN).getAsBoolean());
         assertNotNull("EDT is still creating the project", ImportConfigurationFromXmlTool.importClaimedAt(name)); //$NON-NLS-1$
 

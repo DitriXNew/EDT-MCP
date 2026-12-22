@@ -23,6 +23,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.MarkedFailure;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
+import com.ditrix.edt.mcp.server.utils.WorkHold;
 
 /**
  * The job mode of a checkout by {@code switch_git_branch} and {@code create_git_branch} (#1080). The call's own
@@ -215,7 +216,13 @@ public final class GitCheckoutJobs
         try
         {
             submission = admission.start(null, ProjectUse.REWRITE, projects, null,
-                progress -> runWork(work, new Steps(progress, stage, refreshing)));
+                progress -> {
+                    // A checkout or a refresh that outlives its wait keeps the projects until it ends.
+                    try (WorkHold hold = WorkHold.enter(progress.retainSlot())) // NOSONAR a scope: it is only closed
+                    {
+                        return runWork(work, new Steps(progress, stage, refreshing));
+                    }
+                });
         }
         catch (RejectedExecutionException e)
         {

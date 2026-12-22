@@ -231,4 +231,59 @@ public class DeleteProjectJobTest
             Thread.currentThread().interrupt();
         }
     }
+
+    @Test
+    public void aReleaseThatOutlivesTheAnswerKeepsTheNameUntilEdtHasReleasedIt() throws Exception
+    {
+        java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
+        String answer = DeleteProjectTool.runJob(jobs, PROJECT, true, 30, steps -> {
+            assertTrue(steps.commit("deleting")); //$NON-NLS-1$
+            DeleteProjectTool.awaitLateRelease(PROJECT, 30_000L, () -> {
+                pause();
+                return released.get();
+            });
+            return DeleteProjectTool.deleteOutcome(PROJECT, true, false, true);
+        });
+        assertEquals("releasing", json(answer).get("state").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        String refusal = OperationJob.busyRefusal(jobs, DeleteProjectTool.call(PROJECT, true));
+        assertTrue(refusal, refusal != null && refusal.contains("still runs and keeps what the job held")); //$NON-NLS-1$
+
+        released.set(true);
+        awaitFree();
+    }
+
+    @Test
+    public void aReleaseThatNeverComesFreesTheNameAfterItsLimit() throws Exception
+    {
+        DeleteProjectTool.runJob(jobs, PROJECT, true, 30, steps -> {
+            DeleteProjectTool.awaitLateRelease(PROJECT, 100L, () -> {
+                pause();
+                return false;
+            });
+            return DeleteProjectTool.deleteOutcome(PROJECT, true, false, true);
+        });
+        awaitFree();
+    }
+
+    private void awaitFree() throws InterruptedException
+    {
+        long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+        while (OperationJob.busyRefusal(jobs, DeleteProjectTool.call(PROJECT, true)) != null)
+        {
+            assertTrue("the name was never released", System.nanoTime() < end); //$NON-NLS-1$
+            Thread.sleep(10);
+        }
+    }
+
+    private static void pause()
+    {
+        try
+        {
+            Thread.sleep(10);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+    }
 }

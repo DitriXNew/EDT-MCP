@@ -192,7 +192,7 @@ final class GitRepositoryJobs
         String json = GitRepositoryCommand.runGitWith(run.argv(), run.workTree(), () -> {
             refusal.set(run.recheck().get());
             return refusal.get() == null && steps.commit("git started."); //$NON-NLS-1$
-        }, () -> runProcess(run), change -> {
+        }, () -> runProcess(run, steps), change -> {
             if (GitRefresh.changesWorkTree(run.argv()))
             {
                 steps.reached("git ended; the projects of the work tree are being refreshed."); //$NON-NLS-1$
@@ -204,14 +204,23 @@ final class GitRepositoryJobs
         return json == null ? refusal.get() : json;
     }
 
-    private String runProcess(Run run)
+    private String runProcess(Run run, OperationJob.Steps steps)
     {
         GitRunControl control = run.control();
         if (control.stopRequested())
         {
             return cancelledBeforeStart(run);
         }
-        String json = GitProcess.runGitProcess(run.argv(), run.workTree(), timeoutMillis, null, control.watch());
+        String json;
+        try
+        {
+            json = GitProcess.runGitProcess(run.argv(), run.workTree(), timeoutMillis, null, control.watch());
+        }
+        finally
+        {
+            // A killed git, or a child it started, may still write: the repository stays held until each has exited.
+            control.watch().whenExited(steps.retainSlot());
+        }
         return control.conclude() ? unfinished(run, json) : stopped(run, json);
     }
 
