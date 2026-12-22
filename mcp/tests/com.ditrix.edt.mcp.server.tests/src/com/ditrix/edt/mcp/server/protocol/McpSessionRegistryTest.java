@@ -14,6 +14,12 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
 import org.junit.Test;
 
 import com.google.gson.JsonObject;
@@ -113,35 +119,73 @@ public class McpSessionRegistryTest
     }
 
     @Test
-    public void testTheSessionCapRefusesRatherThanGrowingForever()
+    public void testAtTheCapANewSessionClosesTheLeastRecentlyUsedOne()
     {
-        McpSessionRegistry registry = new McpSessionRegistry();
-        for (int i = 0; i < McpSessionRegistry.MAX_SESSIONS; i++)
-        {
-            assertNotNull("session " + i + " must be issued", registry.create(ClientCapabilities.ABSENT)); //$NON-NLS-1$ //$NON-NLS-2$
-        }
+        AtomicInteger full = new AtomicInteger();
+        McpSessionRegistry registry = new McpSessionRegistry(sessionId -> false, full::incrementAndGet);
+        List<String> ids = fill(registry);
+        assertEquals("room is made at the cap only", 0, full.get()); //$NON-NLS-1$
+        registry.capabilitiesOf(ids.get(0));
 
-        assertNull("past the cap, initialize is refused instead of growing the map", //$NON-NLS-1$
-            registry.create(ClientCapabilities.ABSENT));
+        String next = registry.create(ClientCapabilities.ABSENT);
+
+        assertTrue("the new client is let in", registry.isValid(next)); //$NON-NLS-1$
+        assertTrue("a session used since stays open", registry.isValid(ids.get(0))); //$NON-NLS-1$
+        assertFalse("the one unused for longest is closed", registry.isValid(ids.get(1))); //$NON-NLS-1$
+        assertTrue("and no other", registry.isValid(ids.get(2))); //$NON-NLS-1$
         assertEquals(McpSessionRegistry.MAX_SESSIONS, registry.activeCount());
+
+        registry.create(ClientCapabilities.ABSENT);
+        assertEquals("it is reported once", 1, full.get()); //$NON-NLS-1$
     }
 
     @Test
-    public void testClosingASessionMakesRoomAgain()
+    public void testASessionWithACallUnderWayIsNotClosedToMakeRoom()
+    {
+        Set<String> busy = new HashSet<>();
+        McpSessionRegistry registry = new McpSessionRegistry(busy::contains, () -> { });
+        List<String> ids = fill(registry);
+        busy.add(ids.get(0));
+
+        assertNotNull(registry.create(ClientCapabilities.ABSENT));
+        assertTrue(registry.isValid(ids.get(0)));
+        assertFalse(registry.isValid(ids.get(1)));
+
+        McpSessionRegistry allBusy = new McpSessionRegistry(sessionId -> true, () -> { });
+        fill(allBusy);
+        assertNull("nothing can be closed: refused instead of growing the map", //$NON-NLS-1$
+            allBusy.create(ClientCapabilities.ABSENT));
+        assertEquals(McpSessionRegistry.MAX_SESSIONS, allBusy.activeCount());
+    }
+
+    @Test
+    public void testASessionWhoseRequestIsBeingDispatchedIsNotClosedToMakeRoom()
     {
         McpSessionRegistry registry = new McpSessionRegistry();
-        String first = null;
+        String sessionId = registry.create(ClientCapabilities.ABSENT);
+        assertNotNull(registry.enter(sessionId));
+        assertNotNull("two requests at once", registry.enter(sessionId)); //$NON-NLS-1$
+        assertNull("an unknown session is not entered", registry.enter("unknown")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        registry.leave(sessionId);
+        fill(registry);
+        fill(registry);
+        assertTrue("the second request is still being dispatched", registry.isValid(sessionId)); //$NON-NLS-1$
+
+        registry.leave(sessionId);
+        registry.create(ClientCapabilities.ABSENT);
+        assertFalse("now it is the one unused for longest", registry.isValid(sessionId)); //$NON-NLS-1$
+    }
+
+    private static List<String> fill(McpSessionRegistry registry)
+    {
+        List<String> ids = new ArrayList<>();
         for (int i = 0; i < McpSessionRegistry.MAX_SESSIONS; i++)
         {
-            String created = registry.create(ClientCapabilities.ABSENT);
-            first = first == null ? created : first;
+            ids.add(registry.create(ClientCapabilities.ABSENT));
         }
-        assertNull(registry.create(ClientCapabilities.ABSENT));
-
-        registry.close(first);
-
-        assertNotNull("a DELETE must let the next client in - the cap is not a one-way door", //$NON-NLS-1$
-            registry.create(ClientCapabilities.ABSENT));
+        assertEquals("each got a session", McpSessionRegistry.MAX_SESSIONS, registry.activeCount()); //$NON-NLS-1$
+        return ids;
     }
 
     /** A client that explicitly declared it cannot accept {@code structuredContent}. */

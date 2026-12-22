@@ -124,7 +124,7 @@ public class McpHttpHandler implements HttpHandler
      * one are told to initialize again rather than being served against a listener that no longer
      * knows them.
      */
-    private final McpSessionRegistry sessions = new McpSessionRegistry();
+    private final McpSessionRegistry sessions;
 
     /** A handler outside a listener of its own, in the default result mode; a test seam. */
     public McpHttpHandler(ServerRuntime server, McpProtocolHandler protocolHandler,
@@ -151,6 +151,8 @@ public class McpHttpHandler implements HttpHandler
         long deferredResponseDeadlineMs, TrackedCalls toolCalls)
     {
         this.toolCalls = toolCalls;
+        sessions = new McpSessionRegistry(toolCalls::hasCallOf, () -> Log.warning(McpSessionRegistry.MAX_SESSIONS
+            + " MCP sessions are open: clients leave without DELETE /mcp. From now on a new session closes the least recently used one.")); //$NON-NLS-1$
         this.server = server;
         this.protocolHandler = protocolHandler;
         this.interruptibleExecutor = interruptibleExecutor;
@@ -456,7 +458,7 @@ public class McpHttpHandler implements HttpHandler
                 // Looked up ONCE: the same lookup answers "is it open?" and "what did it declare?",
                 // so a concurrent DELETE cannot pass the check and then be read as an unknown
                 // (permissive) session below.
-                sessionCapabilities = sessions.capabilitiesOf(presentedSessionId);
+                sessionCapabilities = sessions.enter(presentedSessionId);
                 if (!requireValidSession(exchange, presentedSessionId, sessionCapabilities, request))
                 {
                     return false;
@@ -464,7 +466,17 @@ public class McpHttpHandler implements HttpHandler
                 sessionCapabilities = sessionCapabilities.withPlainTextMode(plainTextMode);
             }
 
-            return route(exchange, requestBody, request, startNanos, route, sessionCapabilities, presentedSessionId);
+            try
+            {
+                return route(exchange, requestBody, request, startNanos, route, sessionCapabilities, presentedSessionId);
+            }
+            finally
+            {
+                if (presentedSessionId != null)
+                {
+                    sessions.leave(presentedSessionId);
+                }
+            }
         }
 
         private boolean route(HttpExchange exchange, String requestBody, JsonRpcRequest request, long startNanos,

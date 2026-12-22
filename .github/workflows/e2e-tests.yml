@@ -475,24 +475,27 @@ jobs:
             IU="$IU,com.ditrix.edt.mcp.server.semantic.feature.feature.group"
           fi
           ok=0
-          for attempt in 1 2; do
-            echo "[edt] plugin overlay attempt $attempt/2 ..."
+          for attempt in 1 2 3; do
+            echo "[edt] plugin overlay attempt $attempt/3 ..."
             # $EDT_P2 MUST be in the overlay repo list: the director re-resolves the EDT platform
             # bundles here, and without the full EDT metadata it cannot pick a consistent
             # servlet-api / jetty wiring for dt.html -> activedocument.ui (a felix uses-constraint
             # conflict once the cached base carries a newer EDT point-release). The retry covers
-            # the rate-limited edt.1c.ru re-contact.
-            if "$ECLIPSE/eclipse" -nosplash -consoleLog \
+            # the rate-limited edt.1c.ru re-contact, and `timeout` ends one that hangs there: an overlay
+            # takes a minute or two.
+            if timeout -k 30 600 "$ECLIPSE/eclipse" -nosplash -consoleLog \
                 -application org.eclipse.equinox.p2.director \
                 "${REPO_ARGS[@]}" \
                 -installIU "$IU" \
                 -destination "$ECLIPSE" \
                 -profileProperties org.eclipse.update.install.features=true \
                 -p2.os linux -p2.ws gtk -p2.arch x86_64 -tag mcp-plugin \
-                -vmargs -Dorg.eclipse.equinox.p2.transport.ecf.retry=5; then
+                -vmargs -Dorg.eclipse.equinox.p2.transport.ecf.retry=5 \
+                -Dorg.eclipse.ecf.provider.filetransfer.retrieve.readTimeout=120000 \
+                -Dorg.eclipse.ecf.provider.filetransfer.retrieve.connectTimeout=60000; then
               ok=1; break
             fi
-            echo "[edt] plugin overlay attempt $attempt failed; retrying ..."; sleep 10
+            echo "[edt] plugin overlay attempt $attempt failed/timed out; retrying ..."; sleep 10
           done
           [ "$ok" = 1 ] || { echo "[edt] ERROR: plugin overlay failed"; exit 1; }
 

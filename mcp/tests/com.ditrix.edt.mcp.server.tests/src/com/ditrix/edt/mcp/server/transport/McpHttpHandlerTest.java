@@ -208,12 +208,60 @@ public class McpHttpHandlerTest
     }
 
     @Test
-    public void anInitializePastTheSessionLimitIsRefusedWithItsCodeInTheOwnersWords() throws Exception
+    public void anInitializePastTheSessionLimitClosesTheSessionLeftLongestAgo() throws Exception
     {
         McpHttpHandler route = MockedExchange.route(new com.ditrix.edt.mcp.server.McpServer(), handler);
-        for (int i = 0; i < McpSessionRegistry.MAX_SESSIONS; i++)
+        String left = route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+        String next = route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+        while (route.getSessions().activeCount() < McpSessionRegistry.MAX_SESSIONS)
         {
             route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+        }
+
+        var answer = MockedExchange.post(route, "/mcp", "none", TestFrames.initialize("1")).answer().json();
+
+        assertTrue(answer.toString(), answer.has("result"));
+        org.junit.Assert.assertFalse(route.getSessions().isValid(left));
+        assertTrue(route.getSessions().isValid(next));
+    }
+
+    /** Between the session's lookup and the registration of its call only the request itself holds the session. */
+    @Test
+    public void aSessionIsNotClosedToMakeRoomWhileItsCallIsHandedOver() throws Exception
+    {
+        var executor = org.mockito.Mockito.mock(InterruptibleToolExecutor.class);
+        McpHttpHandler route = new McpHttpHandler(new com.ditrix.edt.mcp.server.McpServer(), handler, executor, false);
+        String session = route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+        var open = new java.util.concurrent.atomic.AtomicBoolean();
+        org.mockito.Mockito.when(executor.handOff(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+            .thenAnswer(call -> {
+                for (int i = 0; i <= McpSessionRegistry.MAX_SESSIONS; i++)
+                {
+                    route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+                }
+                open.set(route.getSessions().isValid(session));
+                return false;
+            });
+
+        MockedExchange.post(route, "/mcp", session, TestFrames.call("1", "get_edt_version")).answer();
+
+        assertTrue("the session stays open", open.get());
+        route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+        org.junit.Assert.assertFalse("the request holds it no longer", route.getSessions().isValid(session));
+    }
+
+    @Test
+    public void anInitializeIsRefusedInTheOwnersWordsWhenEverySessionHasACallUnderWay() throws Exception
+    {
+        var server = new com.ditrix.edt.mcp.server.McpServer();
+        McpHttpHandler route = MockedExchange.route(server, handler);
+        var transport = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.execution.ToolCallResponder.class);
+        for (int i = 0; i < McpSessionRegistry.MAX_SESSIONS; i++)
+        {
+            String session = route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+            // A header names a session by an equal string, not by the same one.
+            server.getDeferredHttpCalls().add(new com.ditrix.edt.mcp.server.execution.ActiveToolCall(transport, "tool", 1, null),
+                new String(session));
         }
         // initialize needs no session: the header is not read.
         var error = MockedExchange.post(route, "/mcp", "none", TestFrames.initialize("1")).answer().json()
