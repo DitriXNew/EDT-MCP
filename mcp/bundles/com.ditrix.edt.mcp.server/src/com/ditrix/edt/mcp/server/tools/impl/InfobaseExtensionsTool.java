@@ -278,17 +278,12 @@ public class InfobaseExtensionsTool implements IMcpTool
     {
         return new Request(action, JsonUtils.extractStringArgument(params, EXTENSION_NAME),
             cfe,
-            optionalBoolean(params, SAFE_MODE),
-            optionalBoolean(params, PROTECTION_FROM_DANGEROUS_ACTIONS),
+            params.containsKey(SAFE_MODE) ? JsonUtils.extractBooleanArgument(params, SAFE_MODE, true) : null,
+            params.containsKey(PROTECTION_FROM_DANGEROUS_ACTIONS)
+                ? JsonUtils.extractBooleanArgument(params, PROTECTION_FROM_DANGEROUS_ACTIONS, true) : null,
             JsonUtils.extractStringArgument(params, "expectedVersion"),
             JsonUtils.extractBooleanArgument(params, CONFIRM, false),
             JsonUtils.extractStringArgument(params, "expectedHash"));
-    }
-
-    /** The boolean argument when passed, otherwise {@code null}. */
-    private static Boolean optionalBoolean(Map<String, String> params, String key)
-    {
-        return params.containsKey(key) ? JsonUtils.extractBooleanArgument(params, key, true) : null;
     }
 
     private static String unexpected(String applicationId, Exception e)
