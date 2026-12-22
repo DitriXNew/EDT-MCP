@@ -10,7 +10,6 @@ Report, stop or start the EDT standalone server (ibsrv) of a wst-server applicat
 | action | — | string (one of: status, stop, start, restart) | status (default) reads the server; stop and restart end its sessions; start releases the hold a stop leaves. |
 | confirm | — | boolean | For stop/restart: omit to preview what ends, true to do it. Refused on status/start. |
 | standaloneServerPortConflict | — | string | For start/restart only. On a standalone-server port conflict: cancel (default) = fail and name the busy ports; reassign = move the server to free ports (rewrites its configuration). |
-| waitSeconds | — | integer | Seconds a start, stop or restart waits before returning a jobId; defaults to 20, accepts 0 to 45. |
 | waitSeconds | — | integer | Seconds this call waits before returning the job; default 20, integer 0..45; expiry does not cancel the operation |
 
 ## Guide
