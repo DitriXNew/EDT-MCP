@@ -361,18 +361,7 @@ public final class RoleRightsWriter
             List<RightPlan> rightsPlan = planRights(ctx, rights);
             if (!rightsPlan.isEmpty())
             {
-                // EDT's rights tasks sort the role's entries and fail on one whose target is an
-                // unresolved proxy (no UUID); refuse before anything commits.
-                List<String> unresolved = BmTransactions.read(ctx.model, "FindUnresolvedRights", //$NON-NLS-1$
-                    (tx, pm) -> {
-                        IBmObject current = tx.getObjectById(ctx.roleBmId);
-                        return current instanceof Role ? unresolvedTargets(((Role)current).getRights())
-                            : Collections.<String>emptyList();
-                    });
-                if (unresolved != null && !unresolved.isEmpty())
-                {
-                    throw new RoleWriteException(unresolvedTargetsRefusal(roleName, unresolved));
-                }
+                refuseUnresolvedTargets(ctx, roleName);
             }
 
             // A RoleDescription must exist AND be registered as a BM top object before ANY rights task
@@ -397,10 +386,7 @@ public final class RoleRightsWriter
         }
         catch (RoleWriteException e)
         {
-            String error = ctx.hasWritten() ? reportPartialApplication(e.getErrorJson(), ctx.appliedRights,
-                ctx.appliedTemplates, ctx.appliedRoleProperties) : e.getErrorJson();
-            return Result.failed(error, ctx.appliedRights, ctx.appliedTemplates,
-                ctx.appliedRoleProperties, rightsFqn, ctx.hasWritten());
+            return failedResult(ctx, e.getErrorJson(), rightsFqn);
         }
         catch (RuntimeException e)
         {
@@ -412,11 +398,35 @@ public final class RoleRightsWriter
             // pinnable by a unit test.
             Refusals.log("Failed to apply role rights to " + roleName, e); //$NON-NLS-1$
             String failure = applyFailure(roleName, e);
-            String error = ctx.hasWritten() ? reportPartialApplication(failure, ctx.appliedRights,
-                ctx.appliedTemplates, ctx.appliedRoleProperties) : failure;
-            return Result.failed(error, ctx.appliedRights, ctx.appliedTemplates,
-                ctx.appliedRoleProperties, rightsFqn, ctx.hasWritten());
+            return failedResult(ctx, failure, rightsFqn);
         }
+    }
+
+    /**
+     * EDT's rights tasks sort the role's entries and fail on one whose target is an unresolved proxy
+     * (no UUID); refuses before anything commits.
+     */
+    private static void refuseUnresolvedTargets(Context ctx, String roleName)
+    {
+        List<String> unresolved = BmTransactions.read(ctx.model, "FindUnresolvedRights", //$NON-NLS-1$
+            (tx, pm) -> {
+                IBmObject current = tx.getObjectById(ctx.roleBmId);
+                return current instanceof Role ? unresolvedTargets(((Role)current).getRights())
+                    : Collections.<String>emptyList();
+            });
+        if (unresolved != null && !unresolved.isEmpty())
+        {
+            throw new RoleWriteException(unresolvedTargetsRefusal(roleName, unresolved));
+        }
+    }
+
+    /** A refusal of {@link #applyResolved}, reporting what this call already committed. */
+    private static Result failedResult(Context ctx, String error, String rightsFqn)
+    {
+        String reported = ctx.hasWritten() ? reportPartialApplication(error, ctx.appliedRights,
+            ctx.appliedTemplates, ctx.appliedRoleProperties) : error;
+        return Result.failed(reported, ctx.appliedRights, ctx.appliedTemplates,
+            ctx.appliedRoleProperties, rightsFqn, ctx.hasWritten());
     }
 
     // ---- rights[] -----------------------------------------------------------------------------
@@ -459,47 +469,53 @@ public final class RoleRightsWriter
         List<RightPlan> plan = new ArrayList<>(rights.size());
         for (JsonObject entry : rights)
         {
-            String objectFqn = str(entry.get(KEY_OBJECT));
-            String malformed = malformedChain(objectFqn);
-            if (malformed != null)
-            {
-                throw new RoleWriteException(ToolResult.error(malformed).toJson());
-            }
-            MdObject targetMd = resolveObject(config, objectFqn);
-            if (targetMd == null)
-            {
-                throw new RoleWriteException(objectNotFound(config, objectFqn));
-            }
-            EObject target = targetMd;
-
-            String rightName = str(entry.get(KEY_RIGHT));
-            // The right is resolved by walking rightInfos.getEClassRights(object, eClass()) - a
-            // model read - so it runs inside a read boundary; only the resolved Right handle (a
-            // task input) escapes.
-            Right right = resolveRight(ctx.rightInfos, target, rightName);
-            if (right == null)
-            {
-                throw new RoleWriteException(rightNotFound(ctx.rightInfos, target, rightName, objectFqn));
-            }
-
-            RightValue value = parseRightValue(entry.get(KEY_VALUE));
-            String rls = emptyToNull(str(entry.get("rls"))); //$NON-NLS-1$
-            Collection<DbViewFieldDef> fields = Collections.emptyList();
-            if (rls != null)
-            {
-                List<String> fieldNames = strList(entry.get("rlsFields")); //$NON-NLS-1$
-                // DbViewUtil.getRlsFields reads DB-view derived data - a model read - so resolve inside
-                // a read boundary; only the resolved field collection (a task input) escapes.
-                fields = resolveRlsFields(targetMd, fieldNames);
-                if (fields == null)
-                {
-                    throw new RoleWriteException(rlsFieldsNotFound(targetMd, fieldNames));
-                }
-            }
-            plan.add(new RightPlan(target, right, value, rls, fields));
+            plan.add(planRight(ctx, config, entry));
         }
         return plan;
         });
+    }
+
+    /** Resolves one {@code rights[]} entry; runs inside the read boundary of {@link #planRights}. */
+    private static RightPlan planRight(Context ctx, Configuration config, JsonObject entry)
+    {
+        String objectFqn = str(entry.get(KEY_OBJECT));
+        String malformed = malformedChain(objectFqn);
+        if (malformed != null)
+        {
+            throw new RoleWriteException(ToolResult.error(malformed).toJson());
+        }
+        MdObject targetMd = resolveObject(config, objectFqn);
+        if (targetMd == null)
+        {
+            throw new RoleWriteException(objectNotFound(config, objectFqn));
+        }
+        EObject target = targetMd;
+
+        String rightName = str(entry.get(KEY_RIGHT));
+        // The right is resolved by walking rightInfos.getEClassRights(object, eClass()) - a
+        // model read - so it runs inside a read boundary; only the resolved Right handle (a
+        // task input) escapes.
+        Right right = resolveRight(ctx.rightInfos, target, rightName);
+        if (right == null)
+        {
+            throw new RoleWriteException(rightNotFound(ctx.rightInfos, target, rightName, objectFqn));
+        }
+
+        RightValue value = parseRightValue(entry.get(KEY_VALUE));
+        String rls = emptyToNull(str(entry.get("rls"))); //$NON-NLS-1$
+        Collection<DbViewFieldDef> fields = Collections.emptyList();
+        if (rls != null)
+        {
+            List<String> fieldNames = strList(entry.get("rlsFields")); //$NON-NLS-1$
+            // DbViewUtil.getRlsFields reads DB-view derived data - a model read - so resolve inside
+            // a read boundary; only the resolved field collection (a task input) escapes.
+            fields = resolveRlsFields(targetMd, fieldNames);
+            if (fields == null)
+            {
+                throw new RoleWriteException(rlsFieldsNotFound(targetMd, fieldNames));
+            }
+        }
+        return new RightPlan(target, right, value, rls, fields);
     }
 
     /**

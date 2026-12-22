@@ -176,63 +176,7 @@ public final class QueryValidationJobs implements AutoCloseable
         {
             synchronized (this)
             {
-                while (true)
-                {
-                    if (closed || paused)
-                    {
-                        throw new RejectedExecutionException("Query validation is shutting down."); //$NON-NLS-1$
-                    }
-                    if (generation != expectedGeneration)
-                    {
-                        throw new RejectedExecutionException("MCP restarted during query admission."); //$NON-NLS-1$
-                    }
-                    if (Thread.currentThread().isInterrupted() || responseDelivered.getAsBoolean())
-                    {
-                        return new Result(null, null);
-                    }
-                    long remaining = budget - (nanoTime.getAsLong() - startNanos);
-                    if (admitted.size() < limit)
-                    {
-                        if (remaining <= 0)
-                        {
-                            return new Result(null, null);
-                        }
-                        admitted.add(task);
-                        try
-                        {
-                            workers.execute(task);
-                            submitted = true;
-                            break;
-                        }
-                        catch (RuntimeException | Error e) // NOSONAR clean up, then rethrow the same failure
-                        {
-                            admitted.remove(task);
-                            notifyAll();
-                            throw e;
-                        }
-                    }
-                    // Attached calls can finish and free capacity without creating a job. Only
-                    // report actionable IDs; a waiting caller never owns a slot or visible job.
-                    List<String> blockingIds = admitted.stream().filter(t -> t.published)
-                        .map(t -> t.id).toList();
-                    if (blockingIds.size() == limit)
-                    {
-                        throw new CapacityException(blockingIds);
-                    }
-                    if (remaining <= 0)
-                    {
-                        return new Result(null, null);
-                    }
-                    try
-                    {
-                        TimeUnit.NANOSECONDS.timedWait(this, Math.min(remaining, INTERRUPT_POLL_NANOS));
-                    }
-                    catch (InterruptedException e)
-                    {
-                        Thread.currentThread().interrupt();
-                        return new Result(null, null);
-                    }
-                }
+                submitted = admit(task, expectedGeneration, responseDelivered);
             }
         }
         finally
@@ -241,6 +185,10 @@ public final class QueryValidationJobs implements AutoCloseable
             {
                 Lease.release(lease);
             }
+        }
+        if (!submitted)
+        {
+            return new Result(null, null);
         }
         boolean interrupted = false;
         try
@@ -264,28 +212,7 @@ public final class QueryValidationJobs implements AutoCloseable
                         interrupted = true;
                     }
                 }
-                if (!interrupted && !task.cancellationRequested && task.finished() && task.finishedInTime)
-                {
-                    if (task.failure != null)
-                    {
-                        throw task.failure;
-                    }
-                    return new Result(task.response, null);
-                }
-                if (task.cancellationRequested || task.finished())
-                {
-                    return new Result(null, task.published ? task.id : null);
-                }
-                // An early reply is committed here, under the same lock used at callback exit.
-                // A worker already done is not promoted. Once published, the id never changes.
-                if (!task.started)
-                {
-                    task.cancel();
-                    return new Result(null, null);
-                }
-                publish(task);
-                task.cancel();
-                return new Result(null, task.id);
+                return settle(task, interrupted);
             }
         }
         finally
@@ -295,6 +222,112 @@ public final class QueryValidationJobs implements AutoCloseable
                 Thread.currentThread().interrupt();
             }
         }
+    }
+
+    /** Waits for a free slot and submits the task; false means an empty result. Caller holds this monitor. */
+    private boolean admit(Task task, long expectedGeneration, BooleanSupplier responseDelivered)
+    {
+        while (true)
+        {
+            ensureAdmissionOpen(expectedGeneration);
+            if (Thread.currentThread().isInterrupted() || responseDelivered.getAsBoolean())
+            {
+                return false;
+            }
+            long remaining = task.remaining();
+            if (admitted.size() < limit)
+            {
+                return submit(task, remaining);
+            }
+            // Attached calls can finish and free capacity without creating a job. Only
+            // report actionable IDs; a waiting caller never owns a slot or visible job.
+            List<String> blockingIds = admitted.stream().filter(t -> t.published)
+                .map(t -> t.id).toList();
+            if (blockingIds.size() == limit)
+            {
+                throw new CapacityException(blockingIds);
+            }
+            if (remaining <= 0 || !awaitSlot(remaining))
+            {
+                return false;
+            }
+        }
+    }
+
+    /** Refuses admission once the lane closed, paused or restarted. Caller holds this monitor. */
+    private void ensureAdmissionOpen(long expectedGeneration)
+    {
+        if (closed || paused)
+        {
+            throw new RejectedExecutionException("Query validation is shutting down."); //$NON-NLS-1$
+        }
+        if (generation != expectedGeneration)
+        {
+            throw new RejectedExecutionException("MCP restarted during query admission."); //$NON-NLS-1$
+        }
+    }
+
+    /** Takes a free slot for the task; false when its budget is already spent. Caller holds this monitor. */
+    private boolean submit(Task task, long remaining)
+    {
+        if (remaining <= 0)
+        {
+            return false;
+        }
+        admitted.add(task);
+        try
+        {
+            workers.execute(task);
+            return true;
+        }
+        catch (RuntimeException | Error e) // NOSONAR clean up, then rethrow the same failure
+        {
+            admitted.remove(task);
+            notifyAll();
+            throw e;
+        }
+    }
+
+    /** Waits for a slot to free up; false when the wait was interrupted. Caller holds this monitor. */
+    private boolean awaitSlot(long remaining)
+    {
+        try
+        {
+            TimeUnit.NANOSECONDS.timedWait(this, Math.min(remaining, INTERRUPT_POLL_NANOS));
+            return true;
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /** Turns the state of an admitted task into the call's result. Caller holds this monitor. */
+    private Result settle(Task task, boolean interrupted)
+    {
+        if (!interrupted && !task.cancellationRequested && task.finished() && task.finishedInTime)
+        {
+            if (task.failure != null)
+            {
+                throw task.failure;
+            }
+            return new Result(task.response, null);
+        }
+        if (task.cancellationRequested || task.finished())
+        {
+            return new Result(null, task.published ? task.id : null);
+        }
+        // An early reply is committed here, under the same lock used at callback exit.
+        // A worker already done is not promoted. Once published, the id never changes.
+        if (!task.started)
+        {
+            task.cancel();
+            return new Result(null, null);
+        }
+        publish(task);
+        task.cancel();
+        return new Result(null, task.id);
     }
 
     /** Validation runs on behalf of an admitted call, so a drain must still let it start. */

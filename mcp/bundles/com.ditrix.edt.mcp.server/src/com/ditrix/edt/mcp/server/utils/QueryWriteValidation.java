@@ -108,37 +108,45 @@ public final class QueryWriteValidation
         StringBuilder message = new StringBuilder("Query at '").append(query.path())
             .append("' was refused before mutation. Correct the query and retry.");
         if (values.get("incompleteReason") instanceof String reason) message.append('\n').append(reason);
-        if (values.get("issues") instanceof List<?> issues)
-        {
-            var listed = new ArrayList<>(issues);
-            listed.sort(java.util.Comparator.comparingInt(item -> item instanceof Map<?, ?> issue
-                && "ERROR".equals(issue.get("severity")) ? 0 : 1));
-            int count = 0;
-            for (Object item : listed)
-            {
-                if (item instanceof Map<?, ?> issue)
-                {
-                    if (count++ == 10)
-                    {
-                        message.append("\nFurther issues omitted; see structuredContent.queryValidation."); //$NON-NLS-1$
-                        break;
-                    }
-                    message.append('\n').append(issue.get("severity")).append(": ") //$NON-NLS-1$ //$NON-NLS-2$
-                        .append(issue.get("message")); //$NON-NLS-1$
-                    if (issue.containsKey("line")) //$NON-NLS-1$
-                    {
-                        message.append("; line ").append(issue.get("line")); //$NON-NLS-1$ //$NON-NLS-2$
-                    }
-                    if (issue.containsKey("column")) //$NON-NLS-1$
-                    {
-                        message.append(", column ").append(issue.get("column")); //$NON-NLS-1$ //$NON-NLS-2$
-                    }
-                }
-            }
-        }
+        if (values.get("issues") instanceof List<?> issues) appendIssues(message, issues);
         if (!result.complete()) message.append("\nRun validate_query with the same query and dcsMode=")
             .append(query.dcsMode()).append(" after resolving the incomplete validation, then retry.");
         return message.toString();
+    }
+
+    /** Lists up to ten issues, errors first, then notes that the rest were omitted. */
+    private static void appendIssues(StringBuilder message, List<?> issues)
+    {
+        var listed = new ArrayList<>(issues);
+        listed.sort(java.util.Comparator.comparingInt(item -> item instanceof Map<?, ?> issue
+            && "ERROR".equals(issue.get("severity")) ? 0 : 1));
+        int count = 0;
+        for (Object item : listed)
+        {
+            if (item instanceof Map<?, ?> issue)
+            {
+                if (count++ == 10)
+                {
+                    message.append("\nFurther issues omitted; see structuredContent.queryValidation."); //$NON-NLS-1$
+                    return;
+                }
+                appendIssue(message, issue);
+            }
+        }
+    }
+
+    private static void appendIssue(StringBuilder message, Map<?, ?> issue)
+    {
+        message.append('\n').append(issue.get("severity")).append(": ") //$NON-NLS-1$ //$NON-NLS-2$
+            .append(issue.get("message")); //$NON-NLS-1$
+        if (issue.containsKey("line")) //$NON-NLS-1$
+        {
+            message.append("; line ").append(issue.get("line")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (issue.containsKey("column")) //$NON-NLS-1$
+        {
+            message.append(", column ").append(issue.get("column")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 
     public record Batch(String errorJson, List<Map<String, Object>> results)

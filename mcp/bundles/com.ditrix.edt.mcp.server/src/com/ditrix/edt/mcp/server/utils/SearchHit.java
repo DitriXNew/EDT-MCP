@@ -67,16 +67,7 @@ public final class SearchHit
         {
             return null;
         }
-        for (int i = start; i < parts.length; i++)
-        {
-            if (parts[i].isEmpty())
-            {
-                return null;
-            }
-        }
-        String file = parts[parts.length - 1];
-        if (!file.startsWith(TEMPLATE_STEM) || file.length() == TEMPLATE_STEM.length()
-            || file.endsWith(BslModuleAddress.BSL_EXTENSION))
+        if (hasEmptySegment(parts, start) || !isTemplateBody(parts[parts.length - 1]))
         {
             return null;
         }
@@ -93,6 +84,25 @@ public final class SearchHit
         return !commonTemplate && TEMPLATES_FOLDER.equals(parts[start + 2])
             && MetadataTypeUtils.typeCanContain(type, TEMPLATES_FEATURE)
             ? type + '.' + parts[start + 1] + TEMPLATE_KIND + parts[start + 3] : null;
+    }
+
+    private static boolean hasEmptySegment(String[] parts, int start)
+    {
+        for (int i = start; i < parts.length; i++)
+        {
+            if (parts[i].isEmpty())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether a file name is {@code Template.<ext>} with an extension other than a module's. */
+    private static boolean isTemplateBody(String file)
+    {
+        return file.startsWith(TEMPLATE_STEM) && file.length() != TEMPLATE_STEM.length()
+            && !file.endsWith(BslModuleAddress.BSL_EXTENSION);
     }
 
     /** @return whether the file is a template body */

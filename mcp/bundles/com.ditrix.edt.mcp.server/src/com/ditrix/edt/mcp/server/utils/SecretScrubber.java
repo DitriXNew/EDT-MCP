@@ -168,34 +168,7 @@ public final class SecretScrubber
             {
                 break;
             }
-            int end = start;
-            if (text.charAt(start) == '"')
-            {
-                end = start + 1;
-                while (end < text.length())
-                {
-                    if (text.charAt(end) != '"')
-                    {
-                        end++;
-                    }
-                    else if (end + 1 < text.length() && text.charAt(end + 1) == '"')
-                    {
-                        end += 2;
-                    }
-                    else
-                    {
-                        end++;
-                        break;
-                    }
-                }
-            }
-            else
-            {
-                while (end < text.length() && !Character.isWhitespace(text.charAt(end)))
-                {
-                    end++;
-                }
-            }
+            int end = text.charAt(start) == '"' ? quotedValueEnd(text, start) : plainValueEnd(text, start);
             if (out == null)
             {
                 out = new StringBuilder(text.length());
@@ -209,6 +182,39 @@ public final class SecretScrubber
             return text;
         }
         return out.append(text, copied, text.length()).toString();
+    }
+
+    /** The end of a quoted switch value that opens at {@code start}: just past its closing quote, or the text end. */
+    private static int quotedValueEnd(String text, int start)
+    {
+        int end = start + 1;
+        while (end < text.length())
+        {
+            if (text.charAt(end) != '"')
+            {
+                end++;
+            }
+            else if (end + 1 < text.length() && text.charAt(end + 1) == '"')
+            {
+                end += 2;
+            }
+            else
+            {
+                return end + 1;
+            }
+        }
+        return end;
+    }
+
+    /** The end of an unquoted switch value that starts at {@code start}: the next blank, or the text end. */
+    private static int plainValueEnd(String text, int start)
+    {
+        int end = start;
+        while (end < text.length() && !Character.isWhitespace(text.charAt(end)))
+        {
+            end++;
+        }
+        return end;
     }
 
     /**

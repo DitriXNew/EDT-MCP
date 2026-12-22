@@ -296,41 +296,45 @@ public final class ReferenceMembershipWriter
 
         long topBmId = ((IBmObject)top).bmGetId();
         String topName = top.getName();
-        return () -> {
-            try
+        return () -> write(model, kind, topBmId, topName, plan);
+    }
+
+    /** Runs the planned membership changes in one write boundary; the deferred body of {@link #prepare}. */
+    private static Result write(IBmModel model, Kind kind, long topBmId, String topName, List<PlannedEntry> plan)
+    {
+        try
+        {
+            return BmTransactions.write(model, "ModifyReferenceMembership", (tx, pm) -> //$NON-NLS-1$
             {
-                return BmTransactions.write(model, "ModifyReferenceMembership", (tx, pm) -> //$NON-NLS-1$
+                Object inTxTop = tx.getObjectById(topBmId);
+                if (!(inTxTop instanceof MdObject))
                 {
-                    Object inTxTop = tx.getObjectById(topBmId);
-                    if (!(inTxTop instanceof MdObject))
-                    {
-                        throw new ContentWriteException(ToolResult.error("The metadata object could not " //$NON-NLS-1$
-                            + "be resolved inside the transaction.").toJson());
-                    }
-                    MdObject topInTx = (MdObject)inTxTop;
-                    int added = 0;
-                    int removed = 0;
-                    for (PlannedEntry planned : plan)
-                    {
-                        int[] delta = applyPlannedEntry(kind, tx, topInTx, planned);
-                        added += delta[0];
-                        removed += delta[1];
-                    }
-                    return Result.ok(added, removed);
-                });
-            }
-            catch (ContentWriteException e)
-            {
-                return Result.failed(e.getErrorJson());
-            }
-            catch (RuntimeException e)
-            {
-                Refusals.log("Failed to modify " + kind.memberLabel + " list for " //$NON-NLS-1$ //$NON-NLS-2$
-                    + topName, e);
-                return Result.failed(ToolResult.error("Failed to modify the " + kind.memberLabel //$NON-NLS-1$
-                    + " list: " + e.getMessage()).toJson()); //$NON-NLS-1$
-            }
-        };
+                    throw new ContentWriteException(ToolResult.error("The metadata object could not " //$NON-NLS-1$
+                        + "be resolved inside the transaction.").toJson()); //$NON-NLS-1$
+                }
+                MdObject topInTx = (MdObject)inTxTop;
+                int added = 0;
+                int removed = 0;
+                for (PlannedEntry planned : plan)
+                {
+                    int[] delta = applyPlannedEntry(kind, tx, topInTx, planned);
+                    added += delta[0];
+                    removed += delta[1];
+                }
+                return Result.ok(added, removed);
+            });
+        }
+        catch (ContentWriteException e)
+        {
+            return Result.failed(e.getErrorJson());
+        }
+        catch (RuntimeException e)
+        {
+            Refusals.log("Failed to modify " + kind.memberLabel + " list for " //$NON-NLS-1$ //$NON-NLS-2$
+                + topName, e);
+            return Result.failed(ToolResult.error("Failed to modify the " + kind.memberLabel //$NON-NLS-1$
+                + " list: " + e.getMessage()).toJson()); //$NON-NLS-1$
+        }
     }
 
     // ---- mutation (inside the write boundary) -------------------------------------------------
