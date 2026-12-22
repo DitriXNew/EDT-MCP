@@ -774,6 +774,50 @@ public final class BuildUtils
     }
 
     /**
+     * {@link #probeValidation} after EDT has taken over the checks requested so far. EDT puts a request into a queue
+     * that another thread empties; until then the derived data still reads idle and computed. The hand-over can block,
+     * so call this inside a bounded job only.
+     *
+     * @param project the project
+     * @param timeoutMs how long to wait for the hand-over
+     * @return the state; {@link Validation#PENDING} when the hand-over is not confirmed within the timeout or the
+     *     thread was interrupted, {@link Validation#UNKNOWN} when it failed
+     */
+    public static Validation probeValidationOfRequestedChecks(IProject project, long timeoutMs)
+    {
+        return validationOfRequestedChecks(BuildUtils::isWorkspaceBuildPending,
+            () -> resolveDerivedDataManager(project), timeoutMs);
+    }
+
+    static Validation validationOfRequestedChecks(BooleanSupplier buildPending,
+        Supplier<IDerivedDataManager> derivedData, long timeoutMs)
+    {
+        try
+        {
+            IDerivedDataManager ddManager = derivedData.get();
+            if (ddManager != null && !handedOver(ddManager, timeoutMs))
+            {
+                return Validation.PENDING;
+            }
+        }
+        catch (RuntimeException e)
+        {
+            Log.warning("Could not hand the requested checks over to EDT: " + e); //$NON-NLS-1$
+            return Validation.UNKNOWN;
+        }
+        return validationOf(buildPending, derivedData);
+    }
+
+    /** An empty update returns once EDT has emptied its queue; EDT also answers {@code true} when the time is up. */
+    private static boolean handedOver(IDerivedDataManager ddManager, long timeoutMs)
+    {
+        long start = System.nanoTime();
+        boolean accepted = ddManager.updateDerivedData((session, model) -> { }, timeoutMs, null);
+        return accepted && !Thread.currentThread().isInterrupted()
+            && System.nanoTime() - start < TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+    }
+
+    /**
      * {@link #probeValidation} over any build-queue probe and derived-data source; package-visible so a test can
      * drive every outcome without a live EDT.
      *

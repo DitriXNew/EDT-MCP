@@ -13,6 +13,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyZeroInteractions;
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -44,6 +46,7 @@ import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.MultiRule;
 import org.junit.After;
 import org.junit.Test;
+import org.mockito.stubbing.Answer;
 
 import com._1c.g5.v8.derived.IDerivedDataManager;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.BuildWait;
@@ -672,6 +675,65 @@ public class BuildUtilsWorkspaceBuildTest
             BuildUtils.validationOf(() -> false, () -> derivedData));
         when(derivedData.isAllComputed()).thenReturn(true);
         assertEquals(BuildUtils.Validation.VALIDATED, BuildUtils.validationOf(() -> false, () -> derivedData));
+    }
+
+    /** EDT's derived data reads idle and computed until it has taken a requested check out of its queue. */
+    @Test
+    public void testARequestedCheckStillInEdtsQueueIsPending()
+    {
+        AtomicBoolean handedOver = new AtomicBoolean();
+        IDerivedDataManager derivedData = mock(IDerivedDataManager.class);
+        when(derivedData.updateDerivedData(any(), anyLong(), any())).thenAnswer(call -> {
+            handedOver.set(true);
+            return true;
+        });
+        when(derivedData.isIdle()).thenAnswer(call -> !handedOver.get());
+        when(derivedData.isAllComputed()).thenAnswer(call -> !handedOver.get());
+
+        assertEquals(BuildUtils.Validation.PENDING,
+            BuildUtils.validationOfRequestedChecks(() -> false, () -> derivedData, 1000L));
+    }
+
+    @Test
+    public void testAFailedHandOverOfRequestedChecksIsUnknown()
+    {
+        assertEquals(BuildUtils.Validation.UNKNOWN, validationAfterHandOver(1000L, call -> {
+            throw new IllegalStateException("disposed"); //$NON-NLS-1$
+        }));
+    }
+
+    /** Refused, or out of time: EDT answers {@code true} to the second one too. */
+    @Test
+    public void testAnUnconfirmedHandOverOfRequestedChecksIsPending()
+    {
+        assertEquals(BuildUtils.Validation.PENDING, validationAfterHandOver(1000L, call -> false));
+        assertEquals(BuildUtils.Validation.PENDING, validationAfterHandOver(0L, call -> true));
+    }
+
+    @Test
+    public void testAnInterruptDuringTheHandOverIsNeverValidated()
+    {
+        try
+        {
+            assertEquals(BuildUtils.Validation.PENDING, validationAfterHandOver(1000L, call -> {
+                Thread.currentThread().interrupt();
+                return true;
+            }));
+        }
+        finally
+        {
+            assertTrue("the caller still sees the interrupt", Thread.interrupted()); //$NON-NLS-1$
+        }
+    }
+
+    /** The probe over derived data that reads idle and computed whatever the hand-over did. */
+    private static BuildUtils.Validation validationAfterHandOver(long timeoutMs, Answer<Boolean> handOver)
+    {
+        IDerivedDataManager derivedData = mock(IDerivedDataManager.class);
+        when(derivedData.updateDerivedData(any(), anyLong(), any())).thenAnswer(handOver);
+        when(derivedData.isIdle()).thenReturn(true);
+        when(derivedData.isAllComputed()).thenReturn(true);
+        return BuildUtils.validationOfRequestedChecks(() -> false, () -> derivedData, timeoutMs);
     }
 
     @Test
