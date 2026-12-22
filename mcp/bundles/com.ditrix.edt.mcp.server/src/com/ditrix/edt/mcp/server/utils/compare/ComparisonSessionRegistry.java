@@ -244,6 +244,8 @@ public final class ComparisonSessionRegistry
          * comparison is gone" — see the class javadoc.
          */
         private boolean seenAliveByEdt;
+        /** Its last user is gone and EDT has not ended it yet, so the sweep need not wait for it to idle. */
+        private boolean stopOwed;
 
         ComparisonSession(String comparisonId, String projectName, ComparisonProcessHandle handle,
             CompareMergeProcessBatch batch, long nowMillis)
@@ -525,17 +527,35 @@ public final class ComparisonSessionRegistry
     }
 
     /**
-     * {@link #handBack} for a caller that will not come back: a hand-back withheld because EDT is still starting
-     * the comparison stays owed by this registry, which delivers it once EDT can take it.
+     * {@link #handBack} for a caller that will not come back: whatever leaves the comparison on EDT leaves its stop
+     * owed by this registry.
+     * <ul>
+     *   <li>EDT was asked for nothing ({@link SlotHandback#stopCanFollow()}): the stop is delivered as soon as EDT can
+     *       take it.</li>
+     *   <li>EDT failed to end it ({@link SlotHandback.Verdict#NOT_FREED}): every later lookup, so also the next
+     *       launch, tries again through the sweep. Retrying at once would only repeat the failure.</li>
+     * </ul>
      *
      * @param comparisonId the id issued by {@link Registration#register}
      * @param ending why it is being ended
-     * @return what the hand-back observed now; a withheld one says that the stop is recorded
+     * @return what the hand-back observed now, saying so when the stop is recorded
      */
     public SlotHandback handBackWhenPossible(String comparisonId, SlotHandback.Ending ending)
     {
         SlotHandback handback = handBack(comparisonId, ending);
-        if (!handback.withheldWhileStarting())
+        if (!handback.recordKept())
+        {
+            return handback;
+        }
+        synchronized (this)
+        {
+            ComparisonSession session = sessions.get(comparisonId);
+            if (session != null)
+            {
+                session.stopOwed = true;
+            }
+        }
+        if (!handback.stopCanFollow())
         {
             return handback;
         }
@@ -1529,7 +1549,7 @@ public final class ComparisonSessionRegistry
         }
 
         /**
-         * Releases every session that has sat untouched longer than the TTL.
+         * Releases every session that has sat untouched longer than the TTL or whose stop is owed.
          * <p>
          * Public for the tests and for a caller that wants to reclaim without asking anything else;
          * production never has to call it, because every liveness-checking lookup already does.
@@ -1569,7 +1589,7 @@ public final class ComparisonSessionRegistry
             List<ComparisonSession> expired = new ArrayList<>();
             for (ComparisonSession session : sessions.values())
             {
-                if (session.leases == 0 && session.lastTouchedMillis <= deadline)
+                if (session.leases == 0 && (session.stopOwed || session.lastTouchedMillis <= deadline))
                 {
                     expired.add(session);
                 }

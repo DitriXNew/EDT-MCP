@@ -33,6 +33,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -4259,6 +4260,19 @@ public class CompareConfigurationsToolTest
     @Test
     public void testAStopOwedByAJobOutOfTimeIsDeliveredOnceTheStartIsOver() throws Exception
     {
+        assertTheStopOutlivesTheJob(false, 0L);
+    }
+
+    /** EDT's service goes away between the hand-over of the stop and the job's own hand-back. */
+    @Test
+    public void testAStopThatMeetsAServiceGapAtTheJobsEndIsDeliveredAfterIt() throws Exception
+    {
+        assertTheStopOutlivesTheJob(true, 60_000L);
+    }
+
+    private void assertTheStopOutlivesTheJob(boolean serviceGap, long budgetMillis) throws Exception
+    {
+        Launch launch = new Launch();
         AtomicReference<IDtProject> otherProject = new AtomicReference<>();
         IComparisonDataSource other = mock(IComparisonDataSource.class);
         when(other.getDtProject()).thenAnswer(invocation -> otherProject.get());
@@ -4273,19 +4287,19 @@ public class CompareConfigurationsToolTest
             stopped.countDown();
             return null;
         }).when(manager).cancel(any());
-        ComparisonEngine.install(() -> manager);
+        AtomicBoolean serviceIsBack = new AtomicBoolean(!serviceGap);
+        ComparisonEngine.install(() -> serviceIsBack.get() || !launch.stopWasRequested() ? manager : null);
         try
         {
             String id = ComparisonSessionRegistry.shared().registration().register(comparisonHandle(),
                 new CompareMergeProcessBatch(List.of()));
             backend.engine = new EngineBackend();
             backend.enginesComparisonId = id;
-            Launch launch = new Launch();
             backend.requestStopDuringStart(launch);
             backend.handOverDuringFirstPoll(launch);
             try
             {
-                quickTool().job().runComparison(launchRequest(), reporter(0L), launch);
+                quickTool().job().runComparison(launchRequest(), reporter(budgetMillis), launch);
                 fail("the cancelled comparison has no report"); //$NON-NLS-1$
             }
             catch (ComparisonException e)
@@ -4296,6 +4310,7 @@ public class CompareConfigurationsToolTest
             verify(manager, never()).cancel(any());
 
             otherProject.set(mock(IDtProject.class));
+            serviceIsBack.set(true);
 
             assertTrue("nobody delivered the stop the job left behind", stopped.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
             assertFalse(ComparisonSessionRegistry.shared().lookup().find(id).isPresent());
@@ -4306,6 +4321,37 @@ public class CompareConfigurationsToolTest
         {
             ComparisonEngine.uninstall();
         }
+    }
+
+    /** A cancellation EDT did not perform is left to the caller, and the repeat is a real one. */
+    @Test
+    public void testACancelAfterOneEdtDidNotPerformIsPerformed() throws Exception
+    {
+        backend.keepRunning();
+        String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.awaitStarted());
+        backend.answerHandBackWith(SlotHandback.Verdict.NOT_FREED);
+        assertEquals(CancellationOutcome.ALREADY_COMMITTED, jobs.cancel(jobId).getOutcome());
+        backend.answerHandBackWith(SlotHandback.Verdict.UNREACHABLE);
+        assertEquals(CancellationOutcome.ALREADY_COMMITTED, jobs.cancel(jobId).getOutcome());
+        backend.answerHandBackWith(SlotHandback.Verdict.FREED);
+
+        assertEquals(CancellationOutcome.TERMINATED, jobs.cancel(jobId).getOutcome());
+
+        assertEquals(3, backend.handBacks());
+    }
+
+    @Test
+    public void testAStopHandedOverAfterTheLaunchConcludedGoesBackToTheHandler()
+    {
+        Launch launch = new Launch();
+        launch.requestStop();
+        assertFalse(launch.concludeAndClaimHandedOverStop());
+
+        assertTrue(launch.handOverStop());
+
+        assertFalse("nobody is left to take it but the handler", launch.launchOwesStop()); //$NON-NLS-1$
+        assertFalse(launch.claimHandedOverStop());
     }
 
     @Test

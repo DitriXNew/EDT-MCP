@@ -228,9 +228,13 @@ public final class SlotHandback
         UNREACHABLE
     }
 
+    private static final String STOP_RECORDED =
+        "The stop is recorded and this server delivers it as soon as EDT can take it; until then the " //$NON-NLS-1$
+            + "comparison holds EDT's single comparison slot."; //$NON-NLS-1$
+
     private final Verdict verdict;
     private final String comparisonId;
-    /** Whether the owner keeps a withheld stop and delivers it itself. */
+    /** Whether the owner keeps a stop EDT could not take and delivers it itself. */
     private final boolean stopRecorded;
 
     private SlotHandback(Verdict verdict, String comparisonId, boolean stopRecorded)
@@ -252,7 +256,7 @@ public final class SlotHandback
         return new SlotHandback(verdict, comparisonId, false);
     }
 
-    /** @return this withheld hand-back, saying that the owner delivers the stop later */
+    /** @return this hand-back, saying that the owner delivers the stop later */
     SlotHandback withStopRecorded()
     {
         return new SlotHandback(verdict, comparisonId, true);
@@ -320,6 +324,17 @@ public final class SlotHandback
     public boolean withheldWhileStarting()
     {
         return verdict == Verdict.NOT_STARTED_YET || verdict == Verdict.STILL_OPENING;
+    }
+
+    /**
+     * Whether EDT was asked for nothing and the same request can succeed by itself a moment later: it is still
+     * starting the comparison, or its comparison service was away.
+     *
+     * @return {@code true} for {@link #withheldWhileStarting()} and {@link Verdict#UNREACHABLE}
+     */
+    public boolean stopCanFollow()
+    {
+        return withheldWhileStarting() || verdict == Verdict.UNREACHABLE;
     }
 
     /**
@@ -409,9 +424,10 @@ public final class SlotHandback
             default:
                 return "EDT's comparison service could not be asked, so comparison '" //$NON-NLS-1$
                     + comparisonId + "' was NOT ended and may still hold EDT's single comparison " //$NON-NLS-1$
-                    + "slot. Its record here is KEPT, so compare_configurations with " //$NON-NLS-1$
-                    + "releaseComparisonId='" + comparisonId + "' retries it once EDT has " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "finished starting."; //$NON-NLS-1$
+                    + "slot. " + (stopRecorded ? STOP_RECORDED //$NON-NLS-1$
+                        : "Its record here is KEPT, so compare_configurations with " //$NON-NLS-1$
+                            + "releaseComparisonId='" + comparisonId + "' retries it once EDT has " //$NON-NLS-1$ //$NON-NLS-2$
+                            + "finished starting."); //$NON-NLS-1$
         }
     }
 
@@ -420,8 +436,7 @@ public final class SlotHandback
     {
         if (stopRecorded)
         {
-            return "The stop is recorded and this server delivers it as soon as EDT can take it; until then the " //$NON-NLS-1$
-                + "comparison holds EDT's single comparison slot."; //$NON-NLS-1$
+            return STOP_RECORDED;
         }
         return "Its record here is KEPT: repeat the request, or use compare_configurations with " //$NON-NLS-1$
             + "releaseComparisonId='" + comparisonId + "' once it is under way."; //$NON-NLS-1$ //$NON-NLS-2$

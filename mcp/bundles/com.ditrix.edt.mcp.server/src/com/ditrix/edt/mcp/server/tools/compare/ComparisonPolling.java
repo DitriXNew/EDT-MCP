@@ -57,14 +57,13 @@ final class ComparisonPolling
             if (launch.hasHandedOverStop() && !backend.isStarting(id))
             {
                 // A cancellation arrived during the start-up and its handler passed the duty here:
-                // either it ran out of time waiting for the id, or EDT could not take the stop yet.
+                // either it ran out of time waiting for the id, or EDT could not take the stop then.
                 // Looked at on EVERY tick and not once after the launch: a hand-over that lands just
                 // after a single check is owed by nobody, and the report then promises a stop that never happens. It
                 // is only READ here - the atomic claim belongs to the single exit, which makes it
                 // for every ending rather than for this one.
                 return Conclusion.of(Conclusion.Kind.HANDED_OVER_STOP, "the cancellation " //$NON-NLS-1$
-                    + "arrived while EDT was still starting it, so this job delivered the stop once " //$NON-NLS-1$
-                    + "EDT could take it."); //$NON-NLS-1$
+                    + "arrived while EDT was still starting it."); //$NON-NLS-1$
             }
             Progress state = backend.poll(id);
             // Counted CONSECUTIVELY and reset by any tick that did get an answer: a status the

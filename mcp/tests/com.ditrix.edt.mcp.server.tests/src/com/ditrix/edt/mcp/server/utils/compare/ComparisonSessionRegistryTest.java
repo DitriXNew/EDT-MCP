@@ -856,6 +856,61 @@ public class ComparisonSessionRegistryTest
         assertEquals(Collections.singletonList(id), releaser.released);
     }
 
+    /** The service is away already when the last hand-back is asked for, so no delivery is running yet. */
+    @Test
+    public void testALastStopThatMeetsAServiceGapIsDeliveredAfterIt()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+        launchProgress.reachable = false;
+        releaser.serviceGone = true;
+
+        SlotHandback handback = registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED);
+
+        assertEquals(SlotHandback.Verdict.UNREACHABLE, handback.verdict());
+        assertTrue(handback.sentence(), handback.sentence().contains("The stop is recorded")); //$NON-NLS-1$
+        assertEquals(1, deliveries.size());
+        releaser.released.clear();
+        releaser.serviceGone = false;
+        launchProgress.reachable = true;
+        launchProgress.beginsAfterAsks = launchProgress.asked + 3;
+
+        deliveries.get(0).run();
+
+        assertEquals(Collections.singletonList(id), releaser.released);
+        assertFalse(registry.lookup().find(id).isPresent());
+    }
+
+    /** A stop EDT failed to perform is tried again by the next lookup instead of after the idle TTL. */
+    @Test
+    public void testALastStopEdtFailedToPerformIsRetriedByTheNextLookup()
+    {
+        ComparisonSessionRegistry registry = registry();
+        String id = openingComparison(registry);
+        launchProgress.begun = Boolean.TRUE;
+        releaser.explode = true;
+
+        assertEquals(SlotHandback.Verdict.NOT_FREED,
+            registry.handBackWhenPossible(id, SlotHandback.Ending.CANCELLED).verdict());
+
+        assertTrue("an immediate retry would only repeat the failure", deliveries.isEmpty()); //$NON-NLS-1$
+        releaser.explode = false;
+        assertNull("the next launch must find the slot free", registry.lookup().activeComparisonId()); //$NON-NLS-1$
+        assertEquals(0, registry.lookup().size());
+    }
+
+    /** Every verdict that leaves the comparison on EDT leaves an owner for its stop. */
+    @Test
+    public void testEveryKeptRecordIsEitherDeliverableLaterOrAFailureOfEdt()
+    {
+        for (SlotHandback.Verdict verdict : SlotHandback.Verdict.values())
+        {
+            SlotHandback handback = SlotHandbacks.of(verdict, "cmp-x-1"); //$NON-NLS-1$
+            assertEquals(verdict.name(), handback.recordKept(),
+                handback.stopCanFollow() || verdict == SlotHandback.Verdict.NOT_FREED);
+        }
+    }
+
     @Test
     public void testAStopEdtTookAtOnceIsNotRecorded()
     {
