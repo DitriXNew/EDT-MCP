@@ -6,6 +6,10 @@
 
 package com.ditrix.edt.mcp.proxy;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.regex.Pattern;
+
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
@@ -31,19 +35,28 @@ public final class Json
      */
     private static final Gson GSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
 
+    /**
+     * How deep a value the proxy takes may nest. Copying and writing a tree recurse once a level and run out of stack
+     * at about ten thousand; no message of MCP or of the plugin comes near this bound.
+     */
+    static final int MAX_DEPTH = 512;
+
+    /** What ends a line or steers a terminal: control characters and the Unicode line and paragraph separators. */
+    private static final Pattern LINE_CONTROLS = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]+"); //$NON-NLS-1$
+
     private Json()
     {
         // utility class
     }
 
     /**
-     * Parses a string into a JSON object.
+     * Parses a text into a JSON tree that is safe to copy and to write.
      *
      * @param s the raw JSON text, may be {@code null}
-     * @return the parsed object, or {@code null} on any failure (null/blank input, malformed JSON,
-     *         or a root element that is not a JSON object)
+     * @return the value; {@code null} for a null, blank or malformed text and for one nested deeper than
+     *         {@link #MAX_DEPTH}
      */
-    public static JsonObject parseObject(String s)
+    static JsonElement parse(String s)
     {
         if (s == null || s.isBlank())
         {
@@ -52,12 +65,81 @@ public final class Json
         try
         {
             JsonElement element = JsonParser.parseString(s);
-            return element.isJsonObject() ? element.getAsJsonObject() : null;
+            return deeperThan(element, MAX_DEPTH) ? null : element;
         }
         catch (RuntimeException | StackOverflowError e)
         {
             return null;
         }
+    }
+
+    /** Whether a text is JSON that {@link #parse} refuses for its depth alone. */
+    static boolean isTooDeep(String s)
+    {
+        try
+        {
+            return s != null && deeperThan(JsonParser.parseString(s), MAX_DEPTH);
+        }
+        catch (RuntimeException | StackOverflowError e)
+        {
+            return false;
+        }
+    }
+
+    /** Whether containers nest deeper than {@code limit}; walks level by level, so no depth overflows the stack. */
+    private static boolean deeperThan(JsonElement root, int limit)
+    {
+        Deque<JsonElement> level = new ArrayDeque<>();
+        if (root.isJsonArray() || root.isJsonObject())
+        {
+            level.add(root);
+        }
+        for (int depth = 1; !level.isEmpty(); depth++)
+        {
+            if (depth > limit)
+            {
+                return true;
+            }
+            Deque<JsonElement> next = new ArrayDeque<>();
+            for (JsonElement element : level)
+            {
+                Iterable<JsonElement> children = element.isJsonArray() ? element.getAsJsonArray()
+                    : element.getAsJsonObject().asMap().values();
+                for (JsonElement child : children)
+                {
+                    if (child.isJsonArray() || child.isJsonObject())
+                    {
+                        next.add(child);
+                    }
+                }
+            }
+            level = next;
+        }
+        return false;
+    }
+
+    /**
+     * A text another process sent, for a log line or a terminal.
+     *
+     * @param s the text, not {@code null}
+     * @return it on one line, each run of control characters replaced by a space
+     */
+    static String singleLine(String s)
+    {
+        return LINE_CONTROLS.matcher(s).replaceAll(" "); //$NON-NLS-1$
+    }
+
+    /**
+     * Parses a string into a JSON object.
+     *
+     * @param s the raw JSON text, may be {@code null}
+     * @return the parsed object, or {@code null} on any failure (null/blank input, malformed or too deep JSON,
+     *         or a root element that is not a JSON object)
+     */
+    public static JsonObject parseObject(String s)
+    {
+        JsonElement element = parse(s);
+        return element != null && element.isJsonObject() ? element.getAsJsonObject() : null;
     }
 
     /**
@@ -143,11 +225,12 @@ public final class Json
      * backend's own words into the failure the caller sees instead of a generic one.
      *
      * @param envelope the response (may be {@code null})
-     * @return the error message, or {@value McpWire#UNKNOWN_ERROR} - the one placeholder for an error that gives none
+     * @return the error message on one line, or {@value McpWire#UNKNOWN_ERROR} - the one placeholder for an error
+     *         that gives none
      */
     public static String jsonRpcErrorMessage(JsonObject envelope)
     {
         String message = str(obj(envelope, McpWire.KEY_ERROR), McpWire.KEY_MESSAGE);
-        return message == null || message.isBlank() ? McpWire.UNKNOWN_ERROR : message;
+        return message == null || message.isBlank() ? McpWire.UNKNOWN_ERROR : singleLine(message);
     }
 }

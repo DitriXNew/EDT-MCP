@@ -51,10 +51,12 @@ public final class Main
 
     /**
      * How long a client may take to send a request - its headers and its body - in s, when the operator has not set
-     * it: the plugin's deadline. It bounds the reading of the request only; a call waits on its EDT for as long as
-     * its own timeout says.
+     * it: the plugin's deadline. It bounds the reading of the request only; a call waits on its EDT for as long as its own timeout says.
+     * Short, because a client that stalls holds a worker before its {@code Host} and token are even checked; long
+     * enough for the largest body ({@link McpProxyHandler#MAX_BODY_BYTES}) over a slow link and a wait for a worker,
+     * which counts too.
      */
-    static final long REQUEST_READ_TIMEOUT_S = 600L;
+    static final long REQUEST_READ_TIMEOUT_S = 120L;
 
     private Main()
     {

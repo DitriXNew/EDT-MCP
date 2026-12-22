@@ -342,8 +342,8 @@ proxy's credentials is reported with its `authenticationError` and holds up noth
    response lacks is named in its `warnings` with the reason - `EDT at :<port> refused the project
    listing: <the EDT's own words>` when it answered with a refusal or a tool error,
    `EDT at :<port> did not answer the project listing: ...` when no answer came, or that its list was
-   cut or its plugin is too old; when none answers, the call is a tool error carrying those lines. A backend
-   that did not answer its last listing is given the short discovery timeout here.
+   cut or its plugin is too old; when none answers, the call is a tool error carrying those lines. Each
+   backend gets the short discovery timeout (10 s) here, so one frozen EDT does not hold up the others.
 3. **Project-scoped call** — if the tool arguments contain `projectName` (or `project`),
    the call is routed to the backend that owns that project:
    - owned by exactly one backend → forwarded there - unless the projects of another live backend
@@ -471,20 +471,21 @@ Discovery): then the call needs `workspace`.
   workspace with one, and so do the requests to every EDT and one scan, and the lane takes what the
   plugin's `LIST_PROJECTS_SLOTS + LIST_PROJECTS_QUEUE_LIMIT` allow (`MirroredSourcesTest` checks the sum).
   That sum counts the listings the proxy waits for: one it gives up on - a workspace check or a discovery
-  poll past its 10 s, a fan-out's listing of an EDT that did not answer its last one past the discovery
-  poll's wait, any other listing past its EDT's call timeout, any listing when the proxy stops - is
+  poll past its 10 s, a fan-out's listing past the discovery poll's wait, any listing when the proxy stops - is
   cancelled at the EDT, and leaves its queue at once. Not covered: up to
   `LIST_PROJECTS_SLOTS` given-up listings that already run keep their slots until they return, and one whose
   cancellation was dropped, could not be sent or is still on its way, or that is not cancelled because its
   connection broke, keeps its place until the plugin's queue wait ends it;
   a call that finds the lane full meanwhile is refused by the EDT as not started, and says so.
   The proxy sends at most 3 requests to every EDT at once - `tools/list`, the `list_projects`
-  fan-out, `router_refresh` - and one more waits up to 2 s for a place. The proxy serves at most
+  fan-out, `router_refresh` - and one more waits up to 2 s for a place. An EDT gets the discovery poll's
+  10 s to answer a listing; past it `tools/list` goes on to the next EDT, then to the last list the proxy got. The proxy serves at most
   28 requests on its own threads at once - those requests, the routing of each call (with the scan an
   unknown project calls for) up to its hand-over, the router tools, a close waiting for its EDTs - and the worker pool is 32, so
   the rest stay free for notifications and `ping` - a client that stalls while it sends a request holds a
-  worker until the 600 s request read deadline (`sun.net.httpserver.maxReqTime`, the plugin's; an explicit
-  `-D` wins) closes its connection. The calls handed to their EDTs hold at most
+  worker until the 120 s request read deadline (`sun.net.httpserver.maxReqTime`, the plugin's; an explicit
+  `-D` wins) closes its connection. The token is checked only once the headers are read, so
+  put a listener that other hosts reach behind a firewall or a TLS reverse proxy. The calls handed to their EDTs hold at most
   224 MiB of requests and answers at once (28 x 2 x 4 MiB: what 28 waiting requests held before
   each EDT had threads of its own); a call whose request does not fit is not sent, and an answer that
   does not fit is relayed as an answer larger than the body cap is. Past any of these bounds, and when more

@@ -38,6 +38,9 @@ import com.google.gson.JsonObject;
 /** Real HTTP tests with two independently authenticated EDT backends and a protected loopback listener. */
 public class AuthenticationIT
 {
+    /** Longer than any answer these tests wait for. */
+    private static final int SEND_TIMEOUT_S = 30;
+
     private static final String CLIENT_TOKEN = "test-proxy-client-key";
     private static final String FIRST_TOKEN = "test-first-edt-key";
     private static final String SECOND_TOKEN = "test-second-edt-key";
@@ -93,7 +96,7 @@ public class AuthenticationIT
         try (var gate = first.holdHealth())
         {
             var call = worker.submit(() -> backend.send(McpTestClient.toolCallRequest("1",
-                FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT));
+                FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT, 1));
             assertTrue(gate.entered.await(5, TimeUnit.SECONDS));
             // Delay only the proof, after it has started. The actual operation replies immediately.
             java.util.concurrent.CompletableFuture.delayedExecutor(1150, TimeUnit.MILLISECONDS).execute(gate::close);
@@ -475,19 +478,19 @@ public class AuthenticationIT
         var executor = Executors.newSingleThreadExecutor();
         try (var gate = first.pauseNextRequest())
         {
-            var older = executor.submit(() -> backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT));
+            var older = executor.submit(() -> backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT, SEND_TIMEOUT_S));
             assertTrue(gate.entered.await(3, TimeUnit.SECONDS));
             first.setAuthToken("revoked");
             first.setProofToken(FIRST_TOKEN);
             assertThrows(Backend.AuthenticationException.class,
-                () -> backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT));
+                () -> backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT, SEND_TIMEOUT_S));
             String failure = backend.authenticationError();
             assertNotNull(failure);
             gate.close();
             older.get(3, TimeUnit.SECONDS);
             assertEquals(failure, backend.authenticationError());
             first.setAuthToken(FIRST_TOKEN);
-            backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT);
+            backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT, SEND_TIMEOUT_S);
             assertNull(backend.authenticationError());
         }
         finally
@@ -508,10 +511,10 @@ public class AuthenticationIT
         try (var gate = first.pauseNextRequest())
         {
             var older = executor.submit(() -> assertThrows(Backend.AuthenticationException.class,
-                () -> backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT)));
+                () -> backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT, SEND_TIMEOUT_S)));
             assertTrue(gate.entered.await(3, TimeUnit.SECONDS));
             first.setAuthToken(FIRST_TOKEN);
-            backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT);
+            backend.send(McpTestClient.toolCallRequest("1", FakeBackend.TOOL_ECHO_PORT, projectArgs("Alpha")), FakeBackend.TOOL_ECHO_PORT, SEND_TIMEOUT_S);
             gate.close();
             older.get(3, TimeUnit.SECONDS);
             assertNull(backend.authenticationError());
@@ -601,7 +604,7 @@ public class AuthenticationIT
             assertEquals(2, registry.live().size());
             Backend backend = BackendRegistry.holding(registry.backendViews(), "Alpha", null).get(0).backend();
             assertNotNull(backend);
-            assertTrue(Json.parseObject(backend.send(PING, McpWire.METHOD_PING)).has(McpWire.KEY_RESULT));
+            assertTrue(Json.parseObject(backend.send(PING, McpWire.METHOD_PING, SEND_TIMEOUT_S)).has(McpWire.KEY_RESULT));
             registry.refresh();
             assertNull(interceptor.lastAuthorization());
             assertEquals("Bearer " + FIRST_TOKEN, first.lastAuthorization());

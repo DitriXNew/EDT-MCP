@@ -103,7 +103,7 @@ public class BackendSessionUpgradeIT
 
         // A malformed body: the fake answers it inside the session, so any 400 here would be
         // about the request, not the session.
-        client.send("{\"jsonrpc\":\"2.0\",\"id\":9}", McpWire.METHOD_PING); //$NON-NLS-1$
+        client.send("{\"jsonrpc\":\"2.0\",\"id\":9}", McpWire.METHOD_PING, 30); //$NON-NLS-1$
 
         assertEquals("a call inside a valid session must not trigger a re-handshake", //$NON-NLS-1$
             handshakesAfterFirstCall, backend.getInitializeCount());
@@ -131,6 +131,79 @@ public class BackendSessionUpgradeIT
 
         backend.setRefusesInitialize(false);
         assertAnswered("and nothing was cached, so recovery is immediate", forwardPing()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aHandshakeAnswerTheProxyCannotReadIsNoConsent() throws Exception
+    {
+        backend.refuseInitializeTooDeepToRead();
+
+        try
+        {
+            String answer = forwardPing();
+            throw new AssertionError("nothing may be forwarded into it: " + answer); //$NON-NLS-1$
+        }
+        catch (java.io.IOException expected)
+        {
+            assertTrue(expected.toString(), expected instanceof Backend.HandshakeRefusedException);
+        }
+    }
+
+    /** The status of these answers is all the proxy needs; the request timeout ends with their headers. */
+    @Test
+    public void anAnswerThatStallsInItsBodyHoldsNeitherAHandshakeNorTheDeleteOfARefusedOne() throws Exception
+    {
+        try (FakeBackend.RequestGate stalled = backend.holdBookkeepingBodies(false))
+        {
+            assertAnswered("notifications/initialized stalls", forwardPing()); //$NON-NLS-1$
+            assertEquals("the notification was answered", 1, stalled.held()); //$NON-NLS-1$
+
+            backend.refuseInitializeTooDeepToRead();
+            Backend another = FakeBackend.handleAt(backend.getPort());
+            for (int i = 0; i < 3; i++)
+            {
+                try
+                {
+                    another.listProjects(5, null);
+                    throw new AssertionError("a refused handshake forwards nothing"); //$NON-NLS-1$
+                }
+                catch (Backend.HandshakeRefusedException expected)
+                {
+                    // Its session is deleted in the background.
+                }
+            }
+            Poller.waitUntil("each DELETE is sent, and its connection dropped with the notification's", //$NON-NLS-1$
+                () -> stalled.held() == 4 && another.notificationsUnderWay() == 0 && backend.bodiesGivenUp() == 4);
+        }
+    }
+
+    /** Not one byte of the body comes: only the bound on its silence ends these answers. */
+    @Test
+    public void anAnswerWithoutTheBodyItAnnouncedHoldsNeitherANotificationNorADelete() throws Exception
+    {
+        Backend another = FakeBackend.handleAt(backend.getPort());
+        client.discardedBodyMillis = 200;
+        another.discardedBodyMillis = 200;
+        try (FakeBackend.RequestGate silent = backend.holdBookkeepingBodies(true))
+        {
+            assertAnswered("notifications/initialized is answered without its body", forwardPing()); //$NON-NLS-1$
+            assertAnswered("a later call goes out", forwardPing()); //$NON-NLS-1$
+
+            backend.refuseInitializeTooDeepToRead();
+            try
+            {
+                another.listProjects(5, null);
+                throw new AssertionError("a refused handshake forwards nothing"); //$NON-NLS-1$
+            }
+            catch (Backend.HandshakeRefusedException expected)
+            {
+                // Its session is deleted in the background.
+            }
+            Poller.waitUntil("the DELETE is sent and over", //$NON-NLS-1$
+                () -> silent.held() == 2 && another.notificationsUnderWay() == 0);
+            assertEquals("no body was sent yet", 0, backend.bodiesGivenUp()); //$NON-NLS-1$
+        }
+        Poller.waitUntil("each connection was dropped", () -> backend.bodiesGivenUp() == 2); //$NON-NLS-1$
     }
 
     @Test
@@ -164,7 +237,7 @@ public class BackendSessionUpgradeIT
 
     private String forwardPing() throws Exception
     {
-        return client.send(McpTestClient.requestMessage("1", McpWire.METHOD_PING, null), McpWire.METHOD_PING); //$NON-NLS-1$
+        return client.send(McpTestClient.requestMessage("1", McpWire.METHOD_PING, null), McpWire.METHOD_PING, 30); //$NON-NLS-1$
     }
 
     private static void assertAnswered(String body)

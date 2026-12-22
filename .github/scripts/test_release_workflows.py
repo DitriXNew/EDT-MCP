@@ -60,6 +60,23 @@ class SupplyChainTests(unittest.TestCase):
                     if not action.startswith("./"):
                         self.assertRegex(action, r"^[^@]+@[a-f0-9]{40}$", str(path))
 
+    def test_checkouts_leave_no_token_on_disk(self):
+        for path in (ROOT / ".github").rglob("*.y*ml"):
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(text.count("actions/checkout@"),
+                             len(re.findall(r"persist-credentials: false\b", text)), path.name)
+
+    def test_only_jobs_that_publish_results_may_write_checks(self):
+        write = re.compile(r"""(?:checks|pull-requests)["']?\s*:\s*["']?write|write-all""")
+        for path in (ROOT / ".github/workflows").glob("*.yml"):
+            header, jobs = path.read_text(encoding="utf-8").split("\njobs:", 1)
+            if write.search(header):
+                # A caller grants what the called workflow's report job needs; every job there restates its own.
+                self.assertIn("uses: ./.github/workflows/e2e-tests.yml", jobs, path.name)
+            for job in re.split(r"""^  (?=["']?[\w-]+["']?:\s*(?:#.*)?$)""", jobs, flags=re.M):
+                if write.search(job):
+                    self.assertIn("uses: EnricoMi/publish-unit-test-result-action", job, path.name)
+
     def test_tag_must_match_trigger_and_be_reachable_from_master(self):
         with tempfile.TemporaryDirectory() as repo:
             git = fixture_git(repo)

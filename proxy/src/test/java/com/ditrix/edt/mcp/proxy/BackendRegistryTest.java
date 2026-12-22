@@ -544,4 +544,75 @@ public class BackendRegistryTest
     {
         return registry.backendViews().stream().flatMap(view -> view.projects().stream()).distinct().sorted().toList();
     }
+
+    /** An answer within the body cap can name over a hundred thousand projects. */
+    @Test
+    public void theDuplicateReportReadsEachProjectListOnceNotOncePerName()
+    {
+        int count = 2_000;
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        List<String> names = new java.util.AbstractList<>()
+        {
+            @Override
+            public String get(int index)
+            {
+                reads.incrementAndGet();
+                return "Project" + index; //$NON-NLS-1$
+            }
+
+            @Override
+            public int size()
+            {
+                return count;
+            }
+        };
+        List<BackendRegistry.BackendView> views = List.of(
+            new BackendRegistry.BackendView(FakeBackend.handleAt(8765), null, names, null),
+            new BackendRegistry.BackendView(FakeBackend.handleAt(8766), null, List.of("Project1999", "Other", "Other"), null)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        assertEquals(Map.of("Project1999", List.of(8765, 8766)), BackendRegistry.duplicateProjects(views)); //$NON-NLS-1$
+        assertTrue("read " + reads + " times", reads.get() <= 4 * count); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void aBackendsProjectNameCannotForgeALineOfTheLog() throws IOException
+    {
+        backendOne = new FakeBackend(reserveFreePorts(1)[0], "P\nSEVERE: forged\u001b[31m"); //$NON-NLS-1$
+        backendOne.start();
+        BackendRegistry registry = new BackendRegistry(scanningConfig(backendOne.getPort(), backendOne.getPort()));
+        List<String> logged = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.logging.Logger logger = java.util.logging.Logger.getLogger(BackendRegistry.class.getName());
+        java.util.logging.Handler handler = new java.util.logging.Handler()
+        {
+            @Override
+            public void publish(java.util.logging.LogRecord entry)
+            {
+                logged.add(entry.getMessage());
+            }
+
+            @Override
+            public void flush()
+            {
+                // Nothing is buffered.
+            }
+
+            @Override
+            public void close()
+            {
+                // Nothing to close.
+            }
+        };
+        logger.addHandler(handler);
+        try
+        {
+            registry.refresh();
+        }
+        finally
+        {
+            logger.removeHandler(handler);
+        }
+
+        assertTrue("the change was logged: " + logged, logged.stream().anyMatch(line -> line.contains("P SEVERE: forged [31m"))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("on one line: " + logged, logged.stream().noneMatch(line -> line.matches("(?s).*[\\n\\x1b].*"))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
 }

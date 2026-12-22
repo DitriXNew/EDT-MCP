@@ -163,4 +163,101 @@ public class CliIT
             this.err = err;
         }
     }
+
+    /** What answers on the port need not be a proxy: wherever it stalls inside an answer, the command goes on. */
+    @Test
+    public void anAnswerThatStallsAnywhereDoesNotHoldStatusOrStop() throws Exception
+    {
+        for (String stalls : List.of("GET /health", "POST /admin/shutdown")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            try (StallingProxy foreign = new StallingProxy(stalls))
+            {
+                assertEquals(stalls, 1,
+                    runCommand((out, err) -> CliCommands.stop(foreign.portArguments(), out, err)).exitCode);
+                assertTrue(stalls, foreign.stalled);
+            }
+        }
+        for (String stalls : List.of(McpWire.METHOD_INITIALIZE, McpWire.METHOD_TOOLS_CALL, "DELETE /mcp")) //$NON-NLS-1$
+        {
+            try (StallingProxy foreign = new StallingProxy(stalls))
+            {
+                Captured status = runCommand((out, err) -> CliCommands.status(foreign.portArguments(), out, err));
+                // Closing the session is cleanup: its stall must not cost the status that was read.
+                assertEquals(stalls + status.err, "DELETE /mcp".equals(stalls) ? 0 : 1, status.exitCode); //$NON-NLS-1$
+                assertTrue(stalls, foreign.stalled);
+                assertTrue("one line per backend and per summary: " + status.out, !status.out.contains("\nFORGED") //$NON-NLS-1$ //$NON-NLS-2$
+                    && !status.out.contains("\u001b")); //$NON-NLS-1$
+            }
+        }
+    }
+
+    /** Answers as a proxy does, but stops inside the body of the one answer it is told to. */
+    private static final class StallingProxy implements AutoCloseable
+    {
+        private static final String STATUS = "{\"backends\":[{\"port\":1,\"projects\":[\"P\\nFORGED\"]}]," //$NON-NLS-1$
+            + "\"duplicates\":{\"P\\nFORGED\":[\"8765\\nFORGED\\u001b[31m\"]}}"; //$NON-NLS-1$
+
+        private final com.sun.net.httpserver.HttpServer server;
+        private final java.util.concurrent.ExecutorService threads = java.util.concurrent.Executors.newCachedThreadPool();
+        private final java.util.concurrent.CountDownLatch over = new java.util.concurrent.CountDownLatch(1);
+        private final String stalls;
+        /** Whether the answer was held, and still is: nothing but the command's own bound can have ended its wait. */
+        volatile boolean stalled;
+
+        StallingProxy(String stalls) throws java.io.IOException
+        {
+            this.stalls = stalls;
+            server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), 0), 0); //$NON-NLS-1$
+            server.setExecutor(threads);
+            server.createContext("/", this::answer); //$NON-NLS-1$
+            server.start();
+        }
+
+        String[] portArguments()
+        {
+            return new String[] { "--port", String.valueOf(server.getAddress().getPort()) }; //$NON-NLS-1$
+        }
+
+        private void answer(com.sun.net.httpserver.HttpExchange exchange) throws java.io.IOException
+        {
+            String request = exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath(); //$NON-NLS-1$
+            com.google.gson.JsonObject message = Json.parseObject(
+                new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            String method = Json.str(message, McpWire.KEY_METHOD);
+            String body = "{}"; //$NON-NLS-1$
+            if ("GET /health".equals(request)) //$NON-NLS-1$
+            {
+                body = "{\"" + Backend.HEALTH_KEY_STATUS + "\":\"" + Backend.HEALTH_STATUS_OK + "\",\"" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + Backend.HEALTH_KEY_ROLE + "\":\"" + Backend.HEALTH_ROLE_PROXY + "\"}"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            else if (McpWire.METHOD_INITIALIZE.equals(method))
+            {
+                exchange.getResponseHeaders().set(McpWire.HEADER_SESSION_ID, "s"); //$NON-NLS-1$
+            }
+            else if (McpWire.METHOD_TOOLS_CALL.equals(method))
+            {
+                body = "{\"result\":{\"structuredContent\":" + STATUS + "}}"; //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            boolean stall = stalls.equals(request) || stalls.equals(method);
+            exchange.sendResponseHeaders(200, stall ? bytes.length + 100L : bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.getResponseBody().flush();
+            if (stall)
+            {
+                stalled = true;
+                stalled = Poller.quietly(over, FakeBackend.RequestGate.MAX_HOLD_SECONDS * 1000);
+            }
+            exchange.close();
+        }
+
+        @Override
+        public void close()
+        {
+            over.countDown();
+            server.stop(0);
+            threads.shutdownNow();
+        }
+    }
 }

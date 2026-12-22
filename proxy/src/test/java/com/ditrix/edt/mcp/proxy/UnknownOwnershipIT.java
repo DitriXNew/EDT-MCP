@@ -243,6 +243,45 @@ public class UnknownOwnershipIT
         }
     }
 
+    /** A froze after the scan that listed its projects, so nothing told the proxy to expect silence. */
+    @Test
+    public void anEdtThatFrozeAfterItsListingHoldsNoListingForTheCallTimeout()
+    {
+        proxy.registry().discoveryTimeoutSeconds = FakeBackend.GATED_DISCOVERY_TIMEOUT_SECONDS;
+        try (FakeBackend.RequestGate frozen = backendA.holdListings();
+            FakeBackend.RequestGate noTools = backendA.holdToolsLists())
+        {
+            long asked = System.nanoTime();
+            String listing = call(ProjectRouter.TOOL_LIST_PROJECTS, new JsonObject());
+            long listed = System.nanoTime();
+            String tools = RecordingExchange.post(session, McpTestClient.toolsListRequest("3")) //$NON-NLS-1$
+                .handledBy(handler).body();
+            long waited = Math.max(listed - asked, System.nanoTime() - listed);
+
+            assertTrue(listing, listing.contains(Backend.label(backendA.getPort()) + " " + McpWire.UNANSWERED_PROJECT_LISTING)); //$NON-NLS-1$
+            assertEquals("tools/list went to A first", 1, noTools.held()); //$NON-NLS-1$
+            assertTrue("and then to B: " + tools, tools.contains(FakeBackend.TOOL_ECHO_PORT)); //$NON-NLS-1$
+            assertTrue("each ended with the discovery timeout, not the call timeout", //$NON-NLS-1$
+                waited < java.util.concurrent.TimeUnit.SECONDS.toNanos(proxy.config().backendTimeoutSeconds));
+        }
+    }
+
+    @Test
+    public void aToolsListAnEdtRefusesIsAskedOfTheNextOneAndNotCached()
+    {
+        backendA.refuseToolsList();
+        String fromB = RecordingExchange.post(session, McpTestClient.toolsListRequest("3")).handledBy(handler).body(); //$NON-NLS-1$
+        assertTrue(fromB, fromB.contains(FakeBackend.TOOL_ECHO_PORT));
+
+        backendB.refuseToolsList();
+        String cached = RecordingExchange.post(session, McpTestClient.toolsListRequest("4")).handledBy(handler).body(); //$NON-NLS-1$
+        assertTrue("the last tool list, not the refusal: " + cached, cached.contains(FakeBackend.TOOL_ECHO_PORT)); //$NON-NLS-1$
+
+        proxy.registry().cacheToolsListResponse(null);
+        String refused = RecordingExchange.post(session, McpTestClient.toolsListRequest("5")).handledBy(handler).body(); //$NON-NLS-1$
+        assertTrue("with none, the EDT's own words: " + refused, refused.contains(FakeBackend.TOOLS_LIST_REFUSAL)); //$NON-NLS-1$
+    }
+
     @Test
     public void aCallNamingTheWorkspaceOfAnEdtWhoseProjectsAreUnknownGoesToThatEdt()
     {

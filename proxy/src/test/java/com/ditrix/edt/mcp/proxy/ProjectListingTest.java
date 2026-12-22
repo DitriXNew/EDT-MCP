@@ -90,4 +90,13 @@ public class ProjectListingTest
         result.addProperty(McpWire.KEY_IS_ERROR, true);
         return result;
     }
+
+    @Test
+    public void aNameIsKeptAsItIsAndTheReasonStaysOnOneLine()
+    {
+        // Eclipse allows it in a project name, and routing must find the project by it.
+        assertEquals(java.util.List.of("P\u2028Q"), ProjectListing.ofResult(machineList("P\u2028Q")).names()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("busy forged line", ProjectListing.decode(200, //$NON-NLS-1$
+            JsonRpc.result(toolError("busy\nforged line"), 1)).unansweredReason()); //$NON-NLS-1$
+    }
 }

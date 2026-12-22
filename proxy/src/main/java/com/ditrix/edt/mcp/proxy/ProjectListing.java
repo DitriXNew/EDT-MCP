@@ -192,7 +192,7 @@ final class ProjectListing
             String text = item.isJsonObject() ? Json.str(item.getAsJsonObject(), McpWire.KEY_TEXT) : null;
             if (text != null && !text.isBlank())
             {
-                texts.add(text.strip());
+                texts.add(Json.singleLine(text.strip()));
             }
         }
         return texts.isEmpty() ? null : String.join(" ", texts); //$NON-NLS-1$

@@ -339,6 +339,22 @@ public class ProxyOutcomeUnknownIT
             call.body().contains('"' + McpWire.KEY_STRUCTURED_CONTENT + "\":")); //$NON-NLS-1$
     }
 
+    @Test
+    public void anAnswerTooDeepToRewriteForAnOptedOutClientIsOutcomeUnknown() throws Exception
+    {
+        for (String accept : new String[] { McpTestClient.ACCEPT_JSON, McpWire.TEXT_EVENT_STREAM })
+        {
+            McpTestClient client = new McpTestClient(proxy.port());
+            client.handshake(McpTestClient.structuredContentOptOut());
+
+            String answer = client.send(toolCallRequest(68, FakeBackend.TOOL_DEEP_ANSWER, PROJECT), accept).body();
+
+            McpTestClient.assertOutcomeUnknown(answer);
+            assertTrue("it says why: " + answer, answer.contains("nests deeper than " + Json.MAX_DEPTH)); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(accept, answer.contains('"' + McpWire.KEY_STRUCTURED_CONTENT + "\":{\"deep")); //$NON-NLS-1$
+        }
+    }
+
     /** The answer to a call whose EDT answered more than the proxy can pass on. */
     private void assertLargeAnswerOutcomeUnknown(HttpResponse<String> call)
     {
