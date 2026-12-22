@@ -13,6 +13,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -25,6 +26,7 @@ import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.swt.widgets.Display;
 import org.junit.Test;
 
 import com.google.gson.JsonObject;
@@ -66,8 +68,47 @@ public class RefactoringApplyTest
         }
     }
 
+    /** EDT's UI thread waits only its short bound; the refusal names the bound that was used. */
+    @Test
+    public void theUiThreadWaitsOnlyItsShortBound() throws InterruptedException
+    {
+        Display current = Display.getCurrent();
+        Display own = current == null ? new Display() : null;
+        try
+        {
+            String refusal = refusedWhileHeld(() -> {
+                // An interrupt ends the wait at once, so the bound is read, not waited for.
+                Thread.currentThread().interrupt();
+                return RefactoringApply.run("test_tool", () -> { }); //$NON-NLS-1$
+            });
+
+            assertTrue(refusal, refusal.contains("not free within " //$NON-NLS-1$
+                + BoundedRule.UI_THREAD_RULE_WAIT_MS / 1000L + " s")); //$NON-NLS-1$
+        }
+        finally
+        {
+            if (own != null)
+            {
+                own.dispose();
+            }
+        }
+    }
+
     @Test
     public void aBusyWorkspaceIsRefusedAndTheApplyNeverRuns() throws InterruptedException
+    {
+        AtomicBoolean ran = new AtomicBoolean();
+
+        JsonObject refusal = JsonParser.parseString(refusedWhileHeld(() -> RefactoringApply.run(workspace,
+            WriteStartGate.within(200L), "test_tool", () -> ran.set(true)))).getAsJsonObject(); //$NON-NLS-1$
+
+        assertEquals("workspaceBusy", refusal.get("reason").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(refusal.toString(), refusal.get("busyWith").toString().contains("Test workspace holder")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(ran.get());
+    }
+
+    /** Runs {@code apply} while another job holds the workspace root. */
+    private String refusedWhileHeld(Supplier<String> apply) throws InterruptedException
     {
         CountDownLatch holding = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -85,23 +126,17 @@ public class RefactoringApplyTest
         });
         holder.setRule(workspace.getRoot());
         holder.schedule();
-        AtomicBoolean ran = new AtomicBoolean();
         try
         {
             assertTrue(holding.await(30, TimeUnit.SECONDS));
-
-            JsonObject refusal = JsonParser.parseString(RefactoringApply.run(workspace, WriteStartGate.within(200L),
-                "test_tool", () -> ran.set(true))).getAsJsonObject(); //$NON-NLS-1$
-
-            assertEquals("workspaceBusy", refusal.get("reason").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(refusal.toString(), refusal.get("busyWith").toString().contains("Test workspace holder")); //$NON-NLS-1$ //$NON-NLS-2$
+            return apply.get();
         }
         finally
         {
+            Thread.interrupted();
             release.countDown();
             holder.join(30_000L, new NullProgressMonitor());
         }
-        assertFalse(ran.get());
     }
 
     @Test

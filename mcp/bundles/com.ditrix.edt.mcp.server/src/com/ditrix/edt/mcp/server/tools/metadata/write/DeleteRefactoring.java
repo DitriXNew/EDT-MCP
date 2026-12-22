@@ -11,8 +11,10 @@ import static com.ditrix.edt.mcp.server.tools.metadata.write.DeleteRegistration.
 import static com.ditrix.edt.mcp.server.tools.metadata.write.DeleteRegistration.registeringFilePath;
 
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.OperationCanceledException;
 
 import com._1c.g5.v8.dt.refactoring.core.IRefactoring;
 import com.ditrix.edt.mcp.server.host.Log;
@@ -21,6 +23,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteProblems.RefactoringProblems;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.RefactoringApply;
+import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
 
 /** Applies an authorized EDT refactoring and records the participating projects and container export. */
@@ -55,12 +58,16 @@ final class DeleteRefactoring
         String containerFqn, IRefactoring refactoring, boolean force, RefactoringProblems problems)
     {
         String projectName = project.getName();
+        AtomicBoolean admitted = new AtomicBoolean();
         try
         {
             // EDT's refactoring API does not expose rollback/partial-apply state if perform()
             // throws. Record that opacity before entering it; a normal return is upgraded to the
             // known write below, while a throw makes the base finalizer emit outcome-unknown.
             String busy = RefactoringApply.run(DeleteMetadataService.TOOL_NAME, () -> {
+                // The mutation boundary (I6): a delete refused for a busy workspace was never admitted.
+                ToolWaitBudget.beginMutation();
+                admitted.set(true);
                 WriteScope.recordUndeterminable("delete refactoring may mutate before throwing", //$NON-NLS-1$
                     Collections.singletonList(projectName));
                 refactoring.perform();
@@ -121,6 +128,10 @@ final class DeleteRefactoring
         }
         catch (Exception e)
         {
+            if (!admitted.get() && e instanceof OperationCanceledException cancelled)
+            {
+                throw cancelled; // the caller had stopped waiting, so nothing was deleted
+            }
             Log.error("Error performing delete refactoring", e); //$NON-NLS-1$
             return ToolResult.error("Delete failed for '" + fqn + "' in project '" + projectName //$NON-NLS-1$ //$NON-NLS-2$
                 + "'. The final state is uncertain. Use get_metadata_details to check whether the " //$NON-NLS-1$

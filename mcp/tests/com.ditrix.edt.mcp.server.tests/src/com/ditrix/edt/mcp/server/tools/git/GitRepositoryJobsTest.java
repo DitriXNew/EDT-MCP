@@ -171,15 +171,6 @@ public class GitRepositoryJobsTest
         awaitRepositoryFree();
     }
 
-    /** The end of a job is published before its worker lets the repository go. */
-    private void awaitRepositoryFree() throws Exception
-    {
-        while (git.activeJobRefusal(argv("commit -m x"), workTree(), PROJECT) != null) //$NON-NLS-1$
-        {
-            Thread.sleep(5); // the class timeout ends a repository that is never freed
-        }
-    }
-
     @Test
     public void aCancelOfAStartedPullIsRefusedAndTheJobReportsGitsOutcome() throws Exception
     {
@@ -604,6 +595,7 @@ public class GitRepositoryJobsTest
         awaitRepositoryFree();
     }
 
+    /** The end of a job is published before its worker lets the repository go. */
     private void awaitRepositoryFree() throws Exception
     {
         while (git.activeJobRefusal(argv("commit -m x"), workTree(), PROJECT) != null) //$NON-NLS-1$

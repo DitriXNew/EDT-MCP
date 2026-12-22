@@ -44,6 +44,7 @@ public class MutationBoundaryRatchetTest
         new Boundary(RENAME, APPLYING, ADMIT),
         new Boundary(RENAME, "refactoring.perform();", ADMIT), //$NON-NLS-1$
         new Boundary("tools/metadata/write/DeleteMetadataService.java", "return write.perform();", ADMIT), //$NON-NLS-1$ //$NON-NLS-2$
+        new Boundary("tools/metadata/write/DeleteRefactoring.java", "refactoring.perform();", ADMIT), //$NON-NLS-1$ //$NON-NLS-2$
         new Boundary("tools/impl/StepTool.java", "registry.clearSnapshot(appId);", ADMIT), //$NON-NLS-1$ //$NON-NLS-2$
         new Boundary("tools/impl/StepTool.java", "stepper.stepOver();", ADMIT), //$NON-NLS-1$ //$NON-NLS-2$
         new Boundary("tools/impl/StepTool.java", "stepper.stepInto();", ADMIT), //$NON-NLS-1$ //$NON-NLS-2$
@@ -59,6 +60,7 @@ public class MutationBoundaryRatchetTest
     private static final Map<String, Integer> ADMISSIONS = Map.of(
         "tools/rename/RenameExecution.java", 1, //$NON-NLS-1$
         "tools/metadata/write/DeleteMetadataService.java", 1, //$NON-NLS-1$
+        "tools/metadata/write/DeleteRefactoring.java", 1, //$NON-NLS-1$
         "tools/impl/StepTool.java", 1, //$NON-NLS-1$
         "utils/DebugPause.java", 2, //$NON-NLS-1$
         "tools/impl/InfobaseExtensionsTool.java", 1); //$NON-NLS-1$
@@ -105,7 +107,33 @@ public class MutationBoundaryRatchetTest
     public void theRenameAndDeleteAdmissionIsTheStatementRightBeforeTheBoundary() throws IOException
     {
         assertImmediatelyBefore(RENAME, APPLYING);
-        assertImmediatelyBefore("tools/metadata/write/DeleteMetadataService.java", "return write.perform();"); //$NON-NLS-1$ //$NON-NLS-2$
+        String gate = compact(Files.readString(
+            sources().resolve("tools/metadata/write/DeleteMetadataService.java"), StandardCharsets.UTF_8)); //$NON-NLS-1$
+        assertTrue("the gate admits every write that does not admit itself", gate.contains(compact( //$NON-NLS-1$
+            "if (!(write instanceof AdmitsItself)) { " + ADMIT + " } return write.perform();"))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Only the refactoring delete can still be refused after the consent, so only it admits itself. */
+    @Test
+    public void onlyTheRefactoringDeleteAdmitsItself() throws IOException
+    {
+        try (Stream<Path> files = Files.walk(sources().resolve("tools"))) //$NON-NLS-1$
+        {
+            List<String> owners = new ArrayList<>();
+            for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) //$NON-NLS-1$
+            {
+                if (Files.readString(file, StandardCharsets.UTF_8).contains("& DeleteMetadataService.AdmitsItself)")) //$NON-NLS-1$
+                {
+                    owners.add(file.getFileName().toString());
+                }
+            }
+            assertEquals(List.of("MdClassDelete.java"), owners); //$NON-NLS-1$
+        }
+    }
+
+    private static String compact(String source)
+    {
+        return source.replaceAll("\\s+", ""); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test

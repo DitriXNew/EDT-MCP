@@ -21,7 +21,9 @@ public final class RefactoringApply
     }
 
     /**
-     * Runs {@code apply} once the workspace root is free, waiting at most {@link BoundedRule#RULE_WAIT_MS}.
+     * Runs {@code apply} once the workspace root is free; the wait is short on EDT's UI thread
+     * ({@link BoundedRule#waitMsForThisThread()}). {@code apply} admits the mutation itself, so a refusal carries
+     * no mutation marker.
      *
      * @param tool the tool name, for the refusal
      * @param apply applies the refactoring
@@ -29,7 +31,7 @@ public final class RefactoringApply
      */
     public static String run(String tool, Runnable apply)
     {
-        return run(ResourcesPlugin.getWorkspace(), WriteStartGate.within(BoundedRule.RULE_WAIT_MS), tool, apply);
+        return run(ResourcesPlugin.getWorkspace(), WriteStartGate.within(BoundedRule.waitMsForThisThread()), tool, apply);
     }
 
     static String run(IWorkspace workspace, WriteStartGate gate, String tool, Runnable apply)
