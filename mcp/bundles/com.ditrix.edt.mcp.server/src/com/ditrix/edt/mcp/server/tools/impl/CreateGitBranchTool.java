@@ -324,8 +324,8 @@ public class CreateGitBranchTool implements IMcpTool
         return startCheckoutJob(made, rewritten, checkoutWait.intValue());
     }
 
-    /** The branch this call created, and what the call does with it next. */
-    private record Created(IProject project, String branch, String startPoint, String createdRef,
+    /** The branch this call created, and what the call does with it next. Package-visible for tests. */
+    record Created(IProject project, String branch, String startPoint, String createdRef,
         String applicationId, boolean setDefault)
     {
         boolean attaches()
@@ -341,8 +341,7 @@ public class CreateGitBranchTool implements IMcpTool
         ToolResult ok = createdAnswer(made.branch(), made.startPoint());
         if (made.attaches())
         {
-            bindApplication(made.project(), made.branch(), made.createdRef(), made.applicationId(), made.setDefault(),
-                ok, warnings);
+            bindApplication(made, ok, warnings);
             // The binding may wait for BranchBindingLock while another checkout moves the repository (#922).
             checkedOut = checkedOut && repo != null
                 && stillCheckedOut(repo, made.branch(), "while this call attached the application", warnings); //$NON-NLS-1$
@@ -624,37 +623,37 @@ public class CreateGitBranchTool implements IMcpTool
      * has released it. A call that waits {@link BranchBindingLock#WAIT_SECONDS} for it attaches nothing and says
      * so in {@code warnings}.
      */
-    private static void bindApplication(IProject project, String branch, String createdRef, String applicationId,
-        boolean setDefault, ToolResult ok, List<String> warnings)
+    private static void bindApplication(Created made, ToolResult ok, List<String> warnings)
     {
         IInfobaseAssociationManager assocManager = EdtAccess.applications().getInfobaseAssociationManager();
         if (assocManager == null)
         {
-            warnings.add("Could not attach application '" + applicationId + "' to branch '" + branch //$NON-NLS-1$ //$NON-NLS-2$
-                + "': IInfobaseAssociationManager service is not available."); //$NON-NLS-1$
+            warnings.add("Could not attach application '" + made.applicationId() + "' to branch '" //$NON-NLS-1$ //$NON-NLS-2$
+                + made.branch() + "': IInfobaseAssociationManager service is not available."); //$NON-NLS-1$
             return;
         }
 
-        ApplicationReferenceResolution appRef = resolveApplicationReference(project, applicationId);
+        ApplicationReferenceResolution appRef = resolveApplicationReference(made.project(), made.applicationId());
         if (appRef.warning() != null)
         {
             warnings.add(appRef.warning());
             return;
         }
-        bindResolved(assocManager, project, branch, createdRef, applicationId, appRef.reference(),
-            setDefault, ok, warnings);
+        bindResolved(assocManager, made, appRef.reference(), ok, warnings);
     }
 
     /**
      * The binding itself, with the association manager and the application's infobase already
-     * resolved (unit-testable without a live workspace). {@code createdRef} is the ref that was
+     * resolved (unit-testable without a live workspace). {@code made.createdRef()} is the ref that was
      * created ({@code refs/heads/<branch>}); the binding, the default and the read-back all use it.
      */
-    static void bindResolved(IInfobaseAssociationManager assocManager, IProject project, String branch,
-        String createdRef, String applicationId, InfobaseReference ref, boolean setDefault, ToolResult ok,
-        List<String> warnings)
+    static void bindResolved(IInfobaseAssociationManager assocManager, Created made, InfobaseReference ref,
+        ToolResult ok, List<String> warnings)
     {
-        BranchContexts.Resolution resolution = BranchContexts.resolve(createdRef);
+        IProject project = made.project();
+        String branch = made.branch();
+        String applicationId = made.applicationId();
+        BranchContexts.Resolution resolution = BranchContexts.resolve(made.createdRef());
         if (!resolution.ok())
         {
             warnings.add(BRANCH + branch + "' was created, but application '" + applicationId //$NON-NLS-1$
@@ -671,8 +670,7 @@ public class CreateGitBranchTool implements IMcpTool
         }
         try
         {
-            if (!writeBinding(assocManager, project, branch, applicationId, ref, setDefault, resolution.target(),
-                warnings))
+            if (!writeBinding(assocManager, made, ref, resolution.target(), warnings))
             {
                 return;
             }
@@ -695,10 +693,12 @@ public class CreateGitBranchTool implements IMcpTool
      *
      * @return {@code false} when the attach itself failed (a warning says so), {@code true} once it stands
      */
-    private static boolean writeBinding(IInfobaseAssociationManager assocManager, IProject project, String branch,
-        String applicationId, InfobaseReference ref, boolean setDefault, BranchContexts.Target target,
-        List<String> warnings)
+    private static boolean writeBinding(IInfobaseAssociationManager assocManager, Created made,
+        InfobaseReference ref, BranchContexts.Target target, List<String> warnings)
     {
+        IProject project = made.project();
+        String branch = made.branch();
+        String applicationId = made.applicationId();
         InfobaseAssociationContext ctx = target.context();
         try
         {
@@ -712,7 +712,7 @@ public class CreateGitBranchTool implements IMcpTool
                 + "' failed: " + e.getMessage()); //$NON-NLS-1$
             return false;
         }
-        if (setDefault)
+        if (made.setDefault())
         {
             // The attach above is done: a refused default must neither hide it nor fail the creation.
             // EDT refuses a default for a branch that is not checked out, unless the checked-out branch

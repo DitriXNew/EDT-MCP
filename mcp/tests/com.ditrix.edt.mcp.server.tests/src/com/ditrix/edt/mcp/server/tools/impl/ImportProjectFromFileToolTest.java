@@ -815,8 +815,9 @@ public class ImportProjectFromFileToolTest
     {
         Path source = tempFile(".cf"); //$NON-NLS-1$
         ImportProjectFromFileTool.Request request = new ImportProjectFromFileTool.Request(
-            BinaryToXmlConverter.SourceKind.CONFIGURATION, source, false, "Imported", null, null, //$NON-NLS-1$
-            new FakeThickClient(), null, null, null);
+            BinaryToXmlConverter.SourceKind.CONFIGURATION, source, false,
+            new ImportProjectFromFileTool.NewProject("Imported", null, null, null), //$NON-NLS-1$
+            new FakeThickClient(), null, null);
         org.eclipse.core.runtime.IPath inside = ResourcesPlugin.getWorkspace().getRoot().getLocation().append("Imported"); //$NON-NLS-1$
         Path external = Files.createTempDirectory("nopath-import-file-"); //$NON-NLS-1$
         try

@@ -394,7 +394,8 @@ public class ReadMethodSourceTool implements IMcpTool
         // Best-effort: a re-read failure just omits the field rather than failing the read.
         String contentHash = access.moduleHash(file);
 
-        return render(projectName, modulePath, contentHash, allLines, located, missing, unbounded, multi);
+        return render(projectName, modulePath, contentHash, allLines,
+            new LookupResult(located, missing, unbounded), multi);
     }
 
     /**
@@ -567,7 +568,8 @@ public class ReadMethodSourceTool implements IMcpTool
             // Whole-MODULE revision token (see readViaEmf) for the expectedHash
             // round-trip; same canonical text read_module_source hashes.
             String contentHash = access.moduleHash(file);
-            return render(projectName, modulePath, contentHash, allLines, located, missing, unbounded, multi);
+            return render(projectName, modulePath, contentHash, allLines,
+                new LookupResult(located, missing, unbounded), multi);
         }
         catch (Exception e)
         {
@@ -605,13 +607,24 @@ public class ReadMethodSourceTool implements IMcpTool
     }
 
     /**
+     * What the lookup of the requested names found.
+     *
+     * @param located the methods found, in request order
+     * @param missing the names the module does not declare
+     * @param unbounded the notes on names whose method has no end the text can find
+     */
+    private record LookupResult(List<LocatedMethod> located, List<String> missing, List<String> unbounded)
+    {
+    }
+
+    /**
      * Renders the answer: the single-method shape for {@code methodName}, the sectioned shape
      * for {@code methodNames}.
      */
     private static String render(String projectName, String modulePath, String contentHash,
-        List<String> allLines, List<LocatedMethod> located, List<String> missing, List<String> unbounded,
-        boolean multi)
+        List<String> allLines, LookupResult lookup, boolean multi)
     {
+        List<LocatedMethod> located = lookup.located();
         FrontMatter fm = FrontMatter.create()
             .put(McpKeys.PROJECT_NAME, projectName)
             .putModule(ModuleAddressAnswer.ofSourcePath(modulePath));
@@ -630,11 +643,11 @@ public class ReadMethodSourceTool implements IMcpTool
 
         fm.put(KEY_TOTAL_LINES, allLines.size())
             .put(KEY_METHODS_FOUND, located.size());
-        if (!missing.isEmpty())
+        if (!lookup.missing().isEmpty())
         {
-            fm.putList(KEY_METHODS_NOT_FOUND, missing);
+            fm.putList(KEY_METHODS_NOT_FOUND, lookup.missing());
         }
-        for (String note : unbounded)
+        for (String note : lookup.unbounded())
         {
             sb.append("> ").append(note).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }

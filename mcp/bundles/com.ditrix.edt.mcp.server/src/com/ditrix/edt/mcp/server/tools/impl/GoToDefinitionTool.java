@@ -81,6 +81,11 @@ public class GoToDefinitionTool implements IMcpTool
     {
     }
 
+    /** A method found in a module's saved text: the scan and the method's span in it. */
+    private record TextHit(BslMethodRecovery.TextScan text, BslModuleUtils.MethodSpan span)
+    {
+    }
+
     @FunctionalInterface
     interface BaseModuleReader
     {
@@ -448,7 +453,7 @@ public class GoToDefinitionTool implements IMcpTool
             return new MethodLookup(null, text == null ? List.of() : text.names());
         }
         return new MethodLookup(formatTextDefinition(baseProjectName, baseFile, includeSource,
-            qualifiedPrefix, text, span, true, "Span read from the base module's saved source text: EDT could not " //$NON-NLS-1$
+            qualifiedPrefix, new TextHit(text, span), true, "Span read from the base module's saved source text: EDT could not " //$NON-NLS-1$
                 + "load the base module now."), List.of()); //$NON-NLS-1$
     }
 
@@ -470,7 +475,8 @@ public class GoToDefinitionTool implements IMcpTool
         if (span != null)
         {
             return new MethodLookup(formatTextDefinition(projectName, moduleFile, includeSource,
-                qualifiedPrefix, text, span, base, BslMethodRecovery.recoveredSpanNotice(span)), List.of());
+                qualifiedPrefix, new TextHit(text, span), base, BslMethodRecovery.recoveredSpanNotice(span)),
+                List.of());
         }
         String unbounded = text == null ? null : text.unbounded(methodName, label);
         if (unbounded != null)
@@ -625,7 +631,7 @@ public class GoToDefinitionTool implements IMcpTool
                     methodName, label, text.names())).toJson();
             }
             return formatTextDefinition(projectName, file, includeSource, qualifiedPrefix,
-                text, span, false, null);
+                new TextHit(text, span), false, null);
         }
         catch (Exception e)
         {
@@ -634,9 +640,10 @@ public class GoToDefinitionTool implements IMcpTool
     }
 
     private static String formatTextDefinition(String projectName, IFile file, boolean includeSource,
-        String qualifiedPrefix, BslMethodRecovery.TextScan text, BslModuleUtils.MethodSpan span,
-        boolean base, String notice)
+        String qualifiedPrefix, TextHit hit, boolean base, String notice)
     {
+        BslMethodRecovery.TextScan text = hit.text();
+        BslModuleUtils.MethodSpan span = hit.span();
         boolean recovered = notice != null;
         int from = span.startLine + 1;
         int to = span.endLine + 1;

@@ -297,8 +297,9 @@ public class ImportProjectFromFileTool implements IMcpTool
 
         boolean outsideWorkspace = warnIfOutsideWorkspace(file);
 
-        Request request = new Request(kind, file, outsideWorkspace, projectName, baseProjectName,
-            runtimeVersionOrNull(baseProject.get()), client, effectiveLifecycle, root, location);
+        Request request = new Request(kind, file, outsideWorkspace,
+            new NewProject(projectName, baseProjectName, runtimeVersionOrNull(baseProject.get()), location),
+            client, effectiveLifecycle, root);
         JobSnapshot started;
         try
         {
@@ -914,6 +915,18 @@ public class ImportProjectFromFileTool implements IMcpTool
         COMMITTED
     }
 
+    /**
+     * The project the import creates.
+     *
+     * @param name the new project's name
+     * @param baseProjectName the project to link it to, or {@code null}
+     * @param runtimeVersion the project's runtime version, or {@code null} to derive it
+     * @param location the folder to create it in, or {@code null} for the workspace
+     */
+    record NewProject(String name, String baseProjectName, String runtimeVersion, Path location)
+    {
+    }
+
     /** A validated request, handed to the job. */
     static final class Request
     {
@@ -928,20 +941,19 @@ public class ImportProjectFromFileTool implements IMcpTool
         final Path scratchRoot;
         final Path location;
 
-        Request(SourceKind kind, Path file, boolean outsideWorkspace, String projectName,
-            String baseProjectName, String runtimeVersion, IThickClient client,
-            IImportLifecycle lifecycle, Path scratchRoot, Path location)
+        Request(SourceKind kind, Path file, boolean outsideWorkspace, NewProject project, IThickClient client,
+            IImportLifecycle lifecycle, Path scratchRoot)
         {
             this.kind = kind;
             this.file = file;
             this.outsideWorkspace = outsideWorkspace;
-            this.projectName = projectName;
-            this.baseProjectName = baseProjectName;
-            this.runtimeVersion = runtimeVersion;
+            this.projectName = project.name();
+            this.baseProjectName = project.baseProjectName();
+            this.runtimeVersion = project.runtimeVersion();
             this.client = client;
             this.lifecycle = lifecycle;
             this.scratchRoot = scratchRoot;
-            this.location = location;
+            this.location = project.location();
         }
     }
 

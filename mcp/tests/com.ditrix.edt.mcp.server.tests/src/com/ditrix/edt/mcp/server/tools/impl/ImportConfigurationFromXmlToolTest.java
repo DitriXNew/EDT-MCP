@@ -49,6 +49,7 @@ import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImpo
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.IImportRunner;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.StartOutcome;
 import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.StartPhase;
+import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.StepState;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
 
 /**
@@ -656,8 +657,8 @@ public class ImportConfigurationFromXmlToolTest
         AtomicBoolean stepClaimed = new AtomicBoolean();
         IProject project = projectHandle();
         StartOutcome outcome = ImportConfigurationFromXmlTool.concludeTheStep(project,
-            "Imported", lifecycle, BoundedJob.Outcome.TIMED_OUT, null, phase, refreshDone, //$NON-NLS-1$
-            stepClaimed);
+            "Imported", lifecycle, BoundedJob.Outcome.TIMED_OUT, null, //$NON-NLS-1$
+            new StepState(phase, refreshDone, stepClaimed, new AtomicBoolean()));
 
         assertEquals("a body that never entered is abandoned, not reported as refreshing", //$NON-NLS-1$
             StartPhase.NOT_SCHEDULED, outcome.phase);
@@ -669,8 +670,8 @@ public class ImportConfigurationFromXmlToolTest
         // Whatever the platform does with that job later, a body that does run finds the step
         // taken and leaves EDT alone: no refresh, no start, no second release.
         ImportConfigurationFromXmlTool.runTheStep(project, "Imported", lifecycle, //$NON-NLS-1$
-            SHORT_START_BUDGET_MS, new NullProgressMonitor(), phase, refreshDone, stepClaimed,
-            new AtomicBoolean(true));
+            SHORT_START_BUDGET_MS, new NullProgressMonitor(),
+            new StepState(phase, refreshDone, stepClaimed, new AtomicBoolean(true)));
         assertEquals("a late body must do nothing, got " + lifecycle.calls, //$NON-NLS-1$
             Collections.singletonList(RecordingLifecycle.PERMIT), lifecycle.calls);
         assertEquals("nor advance the phase", StartPhase.REFRESHING, phase.get()); //$NON-NLS-1$
@@ -687,8 +688,8 @@ public class ImportConfigurationFromXmlToolTest
         AtomicBoolean ownedByTheBody = new AtomicBoolean(true);
         IProject project = projectHandle();
         StartOutcome running = ImportConfigurationFromXmlTool.concludeTheStep(project,
-            "Imported", lifecycle, BoundedJob.Outcome.TIMED_OUT, null, phase, //$NON-NLS-1$
-            new AtomicBoolean(true), ownedByTheBody);
+            "Imported", lifecycle, BoundedJob.Outcome.TIMED_OUT, null, //$NON-NLS-1$
+            new StepState(phase, new AtomicBoolean(true), ownedByTheBody, new AtomicBoolean()));
 
         assertEquals("the answer is the phase the body reached", StartPhase.START_REQUESTED, //$NON-NLS-1$
             running.phase);
@@ -699,8 +700,8 @@ public class ImportConfigurationFromXmlToolTest
         // The same wait once EDT has started the project: that is a fact about EDT now.
         lifecycle.started = true;
         StartOutcome ready = ImportConfigurationFromXmlTool.concludeTheStep(project,
-            "Imported", lifecycle, BoundedJob.Outcome.TIMED_OUT, null, phase, //$NON-NLS-1$
-            new AtomicBoolean(true), ownedByTheBody);
+            "Imported", lifecycle, BoundedJob.Outcome.TIMED_OUT, null, //$NON-NLS-1$
+            new StepState(phase, new AtomicBoolean(true), ownedByTheBody, new AtomicBoolean()));
         assertEquals("a project EDT has started is reported STARTED", StartPhase.STARTED, //$NON-NLS-1$
             ready.phase);
         assertFalse("still with no release, got " + lifecycle.calls, //$NON-NLS-1$
@@ -726,7 +727,8 @@ public class ImportConfigurationFromXmlToolTest
                 ? new InterruptedException("wait interrupted") : null; //$NON-NLS-1$
             StartOutcome outcome = ImportConfigurationFromXmlTool.concludeTheStep(projectHandle(),
                 "Imported", lifecycle, runOutcome, runFailure, //$NON-NLS-1$
-                new AtomicReference<>(StartPhase.REFRESHING), new AtomicBoolean(), stepClaimed);
+                new StepState(new AtomicReference<>(StartPhase.REFRESHING), new AtomicBoolean(), stepClaimed,
+                    new AtomicBoolean()));
 
             assertEquals(runOutcome + ": an unclaimed step is abandoned", //$NON-NLS-1$
                 StartPhase.NOT_SCHEDULED, outcome.phase);
@@ -825,8 +827,8 @@ public class ImportConfigurationFromXmlToolTest
             try
             {
                 ImportConfigurationFromXmlTool.runTheStep(projectHandle(), "Imported", lifecycle, //$NON-NLS-1$
-                    SHORT_START_BUDGET_MS, new NullProgressMonitor(), phase, new AtomicBoolean(),
-                    new AtomicBoolean(), new AtomicBoolean(true));
+                    SHORT_START_BUDGET_MS, new NullProgressMonitor(),
+                    new StepState(phase, new AtomicBoolean(), new AtomicBoolean(), new AtomicBoolean(true)));
             }
             catch (Throwable t) // NOSONAR recorded for the assertion below
             {
@@ -870,8 +872,8 @@ public class ImportConfigurationFromXmlToolTest
                 ImportConfigurationFromXmlTool.runTheStep(
                     ResourcesPlugin.getWorkspace().getRoot().getProject(projectName), projectName,
                     lifecycle, SHORT_START_BUDGET_MS, new NullProgressMonitor(),
-                    new AtomicReference<>(StartPhase.REFRESHING), new AtomicBoolean(),
-                    new AtomicBoolean(), new AtomicBoolean(true));
+                    new StepState(new AtomicReference<>(StartPhase.REFRESHING), new AtomicBoolean(),
+                        new AtomicBoolean(), new AtomicBoolean(true)));
                 fail("the start failure must be rethrown"); //$NON-NLS-1$
             }
             catch (IllegalStateException expected)

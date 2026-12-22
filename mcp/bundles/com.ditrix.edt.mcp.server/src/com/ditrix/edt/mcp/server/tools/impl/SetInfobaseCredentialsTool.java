@@ -248,8 +248,8 @@ public class SetInfobaseCredentialsTool implements IMcpTool
             return ToolResult.error(building).toJson();
         }
 
-        return store(projectName, applicationId, user, password, access,
-            hasName ? configName : null, clientConfig, derivedApplicationId);
+        return store(new StoreTarget(projectName, applicationId, derivedApplicationId), user, password, access,
+            new ClientLaunch(hasName ? configName : null, clientConfig));
     }
 
     /**
@@ -519,20 +519,51 @@ public class SetInfobaseCredentialsTool implements IMcpTool
         }
     }
 
-    private String store(String projectName, String applicationId, String user, String password,
-            String access, String clientConfigName, ILaunchConfiguration clientConfig,
-            boolean derivedApplicationId)
+    /**
+     * The application whose infobase the credentials are stored for.
+     *
+     * @param projectName the project
+     * @param applicationId the application
+     * @param derivedApplicationId whether EDT's project-default application supplied the id
+     */
+    record StoreTarget(String projectName, String applicationId, boolean derivedApplicationId)
+    {
+    }
+
+    /**
+     * The launch configuration whose CLIENT credentials are written as well.
+     *
+     * @param name the launch configuration named as the target, or {@code null} when the target was
+     *     given as projectName + applicationId
+     * @param config the resolved launch configuration, or {@code null}
+     */
+    record ClientLaunch(String name, ILaunchConfiguration config)
+    {
+    }
+
+    /**
+     * What the store wrote, as the success answer reports it.
+     *
+     * @param user the stored user, or empty for none
+     * @param passwordSet whether a non-empty password was stored
+     * @param access the access kind
+     * @param result the store's verification outcome
+     */
+    record Stored(String user, boolean passwordSet, InfobaseAccess access, StoreResult result)
+    {
+    }
+
+    private String store(StoreTarget target, String user, String password, String access, ClientLaunch client)
     {
         // Prelude on the calling thread: resolving the IApplicationManager is a cheap service lookup.
-        ApplicationSupport.ManagerResult mr = ApplicationSupport.resolveManager(projectName);
+        ApplicationSupport.ManagerResult mr = ApplicationSupport.resolveManager(target.projectName());
         if (!mr.ok())
         {
             return mr.errorJson();
         }
         final IProject project = mr.project();
         final IApplicationManager appManager = mr.manager();
-        return storeWithBindings(project, appManager, projectName, applicationId, user, password,
-            access, clientConfigName, clientConfig, derivedApplicationId);
+        return storeWithBindings(project, appManager, target, user, password, access, client);
     }
 
     InfobaseBindings captureBindings(IApplicationManager manager)
@@ -540,27 +571,24 @@ public class SetInfobaseCredentialsTool implements IMcpTool
         return InfobaseBindings.capture(manager);
     }
 
-    String storeWithBindings(IProject project, IApplicationManager appManager, String projectName,
-            String applicationId, String user, String password, String access, String clientConfigName,
-            ILaunchConfiguration clientConfig, boolean derivedApplicationId)
+    String storeWithBindings(IProject project, IApplicationManager appManager, StoreTarget target, String user,
+            String password, String access, ClientLaunch client)
     {
-        return captureBindings(appManager).run(() -> storeResolved(project, appManager, projectName,
-            applicationId, user, password, access, clientConfigName, clientConfig, derivedApplicationId),
-            projectName, false, false);
+        return captureBindings(appManager).run(() -> storeResolved(project, appManager, target, user, password,
+            access, client), target.projectName(), false, false);
     }
 
-    String storeResolved(IProject project, IApplicationManager appManager, String projectName,
-            String applicationId, String user, String password, String access, String clientConfigName,
-            ILaunchConfiguration clientConfig, boolean derivedApplicationId)
+    String storeResolved(IProject project, IApplicationManager appManager, StoreTarget target, String user,
+            String password, String access, ClientLaunch client)
     {
-        final String finalProjectName = projectName;
-        final String finalApplicationId = applicationId;
+        final String finalProjectName = target.projectName();
+        final String finalApplicationId = target.applicationId();
         final String finalUser = user;
         final String finalPassword = password;
         final String finalAccess = access;
-        final String finalClientConfigName = clientConfigName;
-        final ILaunchConfiguration finalClientConfig = clientConfig;
-        final boolean finalDerivedApplicationId = derivedApplicationId;
+        final String finalClientConfigName = client.name();
+        final ILaunchConfiguration finalClientConfig = client.config();
+        final boolean finalDerivedApplicationId = target.derivedApplicationId();
 
         // The model work (getApplication -> storeCredentials -> getName) runs in a bounded background
         // Job. Resolving an application can provoke EDT's background application-update-state recompute,
@@ -594,10 +622,9 @@ public class SetInfobaseCredentialsTool implements IMcpTool
                 // The credentials have committed and verification has concluded. Record the result
                 // before the cosmetic display-name read-back and before the client half starts.
                 boolean passwordSet = finalPassword != null && !finalPassword.isEmpty();
-                String storedUser = storedUserOf(finalUser);
+                Stored stored = new Stored(storedUserOf(finalUser), passwordSet, accessKind, storeResult);
                 publish.accept(buildSuccess(finalProjectName, finalApplicationId,
-                    finalDerivedApplicationId, finalApplicationId,
-                    storedUser, passwordSet, accessKind, storeResult, finalClientConfigName,
+                    finalDerivedApplicationId, finalApplicationId, stored, finalClientConfigName,
                     CLIENT_WRITE_UNFINISHED));
 
                 // The agent half has committed, so now — and only now — the CLIENT half. Writing it
@@ -607,8 +634,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
                     finalClientConfig, finalUser, finalPassword,
                     InfobaseAccessSupport.isOsAccess(finalAccess));
                 publish.accept(buildSuccess(finalProjectName, finalApplicationId,
-                    finalDerivedApplicationId, finalApplicationId,
-                    storedUser, passwordSet, accessKind, storeResult, finalClientConfigName, clientError));
+                    finalDerivedApplicationId, finalApplicationId, stored, finalClientConfigName, clientError));
 
                 // Best-effort enrich: replace the applicationId-named success with the real display name.
                 try
@@ -617,8 +643,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
                     if (name != null && !name.isEmpty())
                     {
                         publish.accept(buildSuccess(finalProjectName, finalApplicationId,
-                            finalDerivedApplicationId, name, storedUser, passwordSet, accessKind,
-                            storeResult, finalClientConfigName, clientError));
+                            finalDerivedApplicationId, name, stored, finalClientConfigName, clientError));
                     }
                 }
                 catch (Exception e) // NOSONAR cosmetic read-back — keep the applicationId-named success
@@ -626,7 +651,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
                     // The credentials are already stored; keep the success recorded above.
                 }
             });
-        return finishBoundedStore(storeRun, projectName, applicationId);
+        return finishBoundedStore(storeRun, finalProjectName, finalApplicationId);
     }
 
     /** The application to store for; {@code null} after publishing why it could not be resolved. */
@@ -754,20 +779,20 @@ public class SetInfobaseCredentialsTool implements IMcpTool
      * the display name is the applicationId (persist-first) or the real read-back name, so the
      * output shape is identical across branches.
      */
-    static String buildSuccess(String projectName, String applicationId, String displayName,
-            String storedUser, boolean passwordSet, InfobaseAccess accessKind, StoreResult storeResult,
+    static String buildSuccess(String projectName, String applicationId, String displayName, Stored stored,
             String clientConfigName, String clientError)
     {
-        return buildSuccess(projectName, applicationId, false, displayName, storedUser,
-            passwordSet, accessKind, storeResult, clientConfigName, clientError);
+        return buildSuccess(projectName, applicationId, false, displayName, stored, clientConfigName, clientError);
     }
 
     /** Same success payload, explicitly reporting a project-default application derivation. */
     static String buildSuccess(String projectName, String applicationId,
-            boolean derivedApplicationId, String displayName, String storedUser, boolean passwordSet,
-            InfobaseAccess accessKind, StoreResult storeResult, String clientConfigName,
+            boolean derivedApplicationId, String displayName, Stored stored, String clientConfigName,
             String clientError)
     {
+        String storedUser = stored.user();
+        InfobaseAccess accessKind = stored.access();
+        StoreResult storeResult = stored.result();
         String derivedNote = derivedApplicationId
             ? " The launch configuration had no applicationId attribute, so EDT's project-default " //$NON-NLS-1$
                 + "application '" + applicationId + "' was derived for project '" + projectName + "'." //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -785,7 +810,7 @@ public class SetInfobaseCredentialsTool implements IMcpTool
             .put(KEY_APPLICATION_NAME, displayName)
             .put(KEY_USER, storedUser)
             .put(KEY_ACCESS, accessKind.name())
-            .put(KEY_PASSWORD_SET, passwordSet)
+            .put(KEY_PASSWORD_SET, stored.passwordSet())
             .put(STORED_FOR, storedFor(storeResult))
             .put(VERIFICATION, verificationName(storeResult))
             .put("verificationReason", storeResult.verificationReason()); //$NON-NLS-1$
