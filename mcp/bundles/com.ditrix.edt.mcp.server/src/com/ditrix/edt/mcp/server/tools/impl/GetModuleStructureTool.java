@@ -294,7 +294,7 @@ public class GetModuleStructureTool implements IMcpTool
         {
             sb.append(" EDT reported syntax errors without a location."); //$NON-NLS-1$
         }
-        if (recovered && !text.addressable())
+        if (recovered && text != null && !text.addressable())
         {
             sb.append(" Methods recovered from text have no end line: ").append(text.undelimited()).append('.'); //$NON-NLS-1$
         }
