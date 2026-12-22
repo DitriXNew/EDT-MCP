@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.Rectangle;
 import org.junit.Test;
 
@@ -237,13 +238,14 @@ public class FormPreviewCaptureTest
     }
 
     private final Preview preview = new Preview();
+    private FormPreviewCapture.Bounds bounds = FormPreviewCapture.IMAGE;
 
     private RenderedFrame capture(FormItem item, boolean refresh) throws Exception
     {
         return new FormPreviewCapture(preview, () -> TimeUnit.MILLISECONDS.toNanos(millis), pause -> {
             millis += pause;
             return true;
-        }).capture(item == null ? null : FormPreviewCapture.Target.of(item.getName(), item), refresh);
+        }, bounds).capture(item == null ? null : FormPreviewCapture.Target.of(item.getName(), item), refresh);
     }
 
     private String refusal(FormItem item, boolean refresh) throws Exception
@@ -291,6 +293,62 @@ public class FormPreviewCaptureTest
         String refusal = refusal(null, false);
         assertTrue(refusal, refusal.contains("does not fit 2048x8192 pixels")); //$NON-NLS-1$
         assertEquals("release,restoreSelection", preview.last(2)); //$NON-NLS-1$
+    }
+
+    /** The bounds of an image divided by 32 in both directions: the frames stay small. */
+    private List<String> resizesOfAForm(int width, int height, boolean fits) throws Exception
+    {
+        bounds = new FormPreviewCapture.Bounds(64, 256, FormPreviewCapture.IMAGE.maxPixels() / (32 * 32));
+        preview.formWidth = width;
+        preview.formHeight = height;
+        if (fits)
+        {
+            RenderedFrame image = capture(null, false);
+            assertEquals(width, image.width());
+            assertEquals(height, image.height());
+        }
+        else
+        {
+            String refusal = refusal(null, false);
+            assertTrue(refusal, refusal.contains("does not fit " + preview.width + 'x' + preview.height + " pixels")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return preview.calls.stream().filter(call -> call.startsWith("resize")).toList(); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aFormOverTheDoubledSidesGetsTheLargestViewportTheBoundAllows() throws Exception
+    {
+        assertEquals(List.of("resize 64x64", "resize 128x128", "resize 197x198"), resizesOfAForm(156, 156, true)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void aFormOverTheLargestViewportIsRefusedAfterOneMoreStep() throws Exception
+    {
+        assertEquals(List.of("resize 64x64", "resize 128x128", "resize 197x198"), resizesOfAForm(210, 210, false)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void aSingleSideGetsThePixelsTheOtherLeaves()
+    {
+        FormPreviewCapture.Bounds image = FormPreviewCapture.IMAGE;
+        assertEquals(new Point(4096, 4096), image.larger(2048, 2048, true, true));
+        assertEquals(new Point(6324, 6325), image.larger(4096, 4096, true, true));
+        assertEquals(new Point(4882, 8192), image.larger(4096, 8192, true, false));
+        assertEquals(new Point(4882, 8192), image.larger(4096, 8192, true, true));
+        assertEquals(new Point(8192, 4882), image.larger(8192, 4096, false, true));
+    }
+
+    @Test
+    public void nothingIsLargerThanTheClampedViewport()
+    {
+        FormPreviewCapture.Bounds image = FormPreviewCapture.IMAGE;
+        for (Point last : List.of(new Point(6324, 6325), new Point(4882, 8192), new Point(8192, 4882)))
+        {
+            assertTrue(image.fit(last.x, last.y));
+            assertEquals(last, image.larger(last.x, last.y, true, true));
+            assertEquals(last, image.larger(last.x, last.y, true, false));
+            assertEquals(last, image.larger(last.x, last.y, false, true));
+        }
     }
 
     @Test

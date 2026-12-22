@@ -9,6 +9,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.Rectangle;
 
 import com._1c.g5.v8.dt.form.model.Form;
@@ -31,9 +32,40 @@ final class FormPreviewCapture
     /** An outline the preview does not draw (a hidden item) must not cost the whole selection wait. */
     static final long OUTLINE_MS = 1_000;
     static final long POLL_MS = 60;
-    static final int INITIAL_SIDE = 2048;
-    static final int MAX_SIDE = 8192;
-    static final long MAX_PIXELS = 40_000_000;
+    static final Bounds IMAGE = new Bounds(2048, 8192, 40_000_000);
+
+    /** The size of the first viewport and the bounds of one image. */
+    record Bounds(int initialSide, int maxSide, long maxPixels)
+    {
+        boolean fit(long width, long height)
+        {
+            return width <= maxSide && height <= maxSide && width * height <= maxPixels;
+        }
+
+        /** The next viewport to try: twice the size in every needed direction, or what the bounds leave of it. */
+        Point larger(int width, int height, boolean wider, boolean taller)
+        {
+            int nextWidth = wider ? Math.min(width * 2, maxSide) : width;
+            int nextHeight = taller ? Math.min(height * 2, maxSide) : height;
+            if (!fit(nextWidth, nextHeight))
+            {
+                if (nextWidth > width && nextHeight > height)
+                {
+                    nextWidth = Math.max(width, (int)Math.sqrt(maxPixels));
+                    nextHeight = (int)(maxPixels / nextWidth);
+                }
+                else if (nextWidth > width)
+                {
+                    nextWidth = (int)(maxPixels / height);
+                }
+                else
+                {
+                    nextHeight = (int)(maxPixels / width);
+                }
+            }
+            return new Point(nextWidth, nextHeight);
+        }
+    }
 
     /** The element to show, and the items whose selection brings the default pages and the top of the form back. */
     record Target(String name, FormItem item, List<FormItem> defaults)
@@ -60,11 +92,20 @@ final class FormPreviewCapture
     private final FormPreview preview;
     private final LongSupplier nanoClock;
     private final LongPredicate pause;
-    private int width = INITIAL_SIDE;
-    private int height = INITIAL_SIDE;
+    private final Bounds bounds;
+    private int width;
+    private int height;
 
     FormPreviewCapture(FormPreview preview, LongSupplier nanoClock, LongPredicate pause)
     {
+        this(preview, nanoClock, pause, IMAGE);
+    }
+
+    FormPreviewCapture(FormPreview preview, LongSupplier nanoClock, LongPredicate pause, Bounds bounds)
+    {
+        this.bounds = bounds;
+        this.width = bounds.initialSide();
+        this.height = bounds.initialSide();
         this.preview = preview;
         this.nanoClock = nanoClock;
         this.pause = pause;
@@ -332,29 +373,23 @@ final class FormPreviewCapture
     {
         boolean wide = frame.showsRightEdge();
         boolean tall = frame.showsBottomEdge();
-        int nextWidth = wide && !tall ? width : width * 2;
-        int nextHeight = tall && !wide ? height : height * 2;
-        if (!fits(nextWidth, nextHeight))
+        Point next = bounds.larger(width, height, !wide || tall, !tall || wide);
+        if (next.x <= width && next.y <= height)
         {
             throw tooLarge(width, height);
         }
-        width = nextWidth;
-        height = nextHeight;
+        width = next.x;
+        height = next.y;
         preview.resize(width, height);
-    }
-
-    private static boolean fits(long width, long height)
-    {
-        return width <= MAX_SIDE && height <= MAX_SIDE && width * height <= MAX_PIXELS;
     }
 
     /** Refuses a preview of a known size that is over the bound of one image. */
     static void requireFits(long width, long height)
     {
-        if (!fits(width, height))
+        if (!IMAGE.fit(width, height))
         {
-            long most = Math.max(1, Math.min(width, MAX_SIDE));
-            throw tooLarge(most, Math.min(height, Math.min(MAX_SIDE, MAX_PIXELS / most)));
+            long most = Math.max(1, Math.min(width, IMAGE.maxSide()));
+            throw tooLarge(most, Math.min(height, Math.min(IMAGE.maxSide(), IMAGE.maxPixels() / most)));
         }
     }
 
