@@ -282,19 +282,25 @@ public class RefactoringApplyTest
         assertNull(Job.getJobManager().currentRule());
     }
 
-    /**
-     * The import shows only under the root, so every retry goes back to it. The gate may close at either wait, and a
-     * background build may hold the root: both refusals say that nothing ran.
-     */
+    /** The import shows only under the root: every retry goes back to it, and the gate is asked before the next one. */
     @Test(timeout = 60_000L)
-    public void anImportSeenOnlyUnderTheRootIsRefusedWhenTheGateCloses()
+    public void theGateIsAskedBeforeEveryRetry()
     {
         AtomicBoolean ran = new AtomicBoolean();
+        AtomicInteger underRoot = new AtomicInteger();
+        AtomicInteger withoutRoot = new AtomicInteger();
+        // The gate closes while the second attempt holds the root, so the first retry has been made.
+        WriteStartGate gate = WriteStartGate.of(() -> underRoot.get() >= 2, () -> true, 1_000L);
 
-        String refusal = RefactoringApply.run(workspace, WriteStartGate.within(200L), "test_tool", //$NON-NLS-1$
-            () -> workspace.getRoot().equals(Job.getJobManager().currentRule()), () -> ran.set(true));
+        String refusal = RefactoringApply.run(workspace, gate, "test_tool", () -> { //$NON-NLS-1$
+            boolean root = workspace.getRoot().equals(Job.getJobManager().currentRule());
+            (root ? underRoot : withoutRoot).incrementAndGet();
+            return root;
+        }, () -> ran.set(true));
 
-        assertTrue(refusal, refusal.contains("EDT did not start test_tool")); //$NON-NLS-1$
+        assertEquals(2, underRoot.get());
+        assertEquals("a closed gate ends the wait before the next probe", 1, withoutRoot.get()); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("EDT did not start test_tool: EDT is still importing changed project files.")); //$NON-NLS-1$
         assertFalse(ran.get());
         assertNull(Job.getJobManager().currentRule());
     }
