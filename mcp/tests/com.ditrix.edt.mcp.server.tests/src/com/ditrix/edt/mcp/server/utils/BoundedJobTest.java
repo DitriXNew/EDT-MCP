@@ -702,6 +702,7 @@ public class BoundedJobTest
     {
         AtomicReference<Outcome> outcome = new AtomicReference<>();
         AtomicReference<Throwable> failure = new AtomicReference<>();
+        CountDownLatch started = new CountDownLatch(1);
         CountDownLatch ended = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         try (BackgroundJobs jobs = new BackgroundJobs(2, 1, SHORT_TIMEOUT_MS, HookedThread::new))
@@ -709,6 +710,8 @@ public class BoundedJobTest
             jobs.start("test", GENEROUS_TIMEOUT_MS, "accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
                 try
                 {
+                    // start() is out of the record's monitor: a stop can only be held by the worker's own check.
+                    started.await();
                     String id = progress.jobId();
                     beforeCall.run(jobs, id);
                     outcome.set(BoundedJob.run("test: bounded call of a job", GENEROUS_TIMEOUT_MS, //$NON-NLS-1$
@@ -727,6 +730,7 @@ public class BoundedJobTest
                 }
                 return null;
             });
+            started.countDown();
             assertTrue("the job must end", ended.await(SANE_RETURN_MS, TimeUnit.MILLISECONDS)); //$NON-NLS-1$
         }
         finally
