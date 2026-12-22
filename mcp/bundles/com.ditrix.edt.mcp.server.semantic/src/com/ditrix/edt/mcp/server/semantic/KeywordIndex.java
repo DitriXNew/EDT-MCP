@@ -217,37 +217,52 @@ final class KeywordIndex
     private static Manifest readManifest(Path path, DirectoryReader reader, boolean details) throws IOException {
         var data = new HashMap<>(reader.getIndexCommit().getUserData());
         // An index completed before the time was recorded: its commit file was written then.
-        if (!data.containsKey("indexedAt") && Boolean.parseBoolean(data.get("complete"))) {
-            try {
-                data.put("indexedAt", Long.toString(Files.getLastModifiedTime(
-                    path.resolve(reader.getIndexCommit().getSegmentsFileName())).toMillis()));
-            } catch (IOException | RuntimeException e) { /* The time stays unknown. */ }
-        }
-        if (data.containsKey(DETAILS)) {
-            String file = data.get(DETAILS);
-            if (details) { data.remove(DETAILS); }
-            try {
-                if (!file.matches("semantic-details-[a-f0-9-]{36}")) { throw new IOException("Invalid manifest details path"); }
-                Path detailPath = path.resolve(file);
-                if (!Files.isRegularFile(detailPath) || !Files.isReadable(detailPath) || Files.size(detailPath) < 4
-                    || data.containsKey(DETAILS_BYTES) && !data.get(DETAILS_BYTES).equals(Long.toString(Files.size(detailPath)))) {
-                    throw new IOException("Missing or unreadable manifest details");
-                }
-                if (details) {
-                    var entries = new HashMap<String, String>();
-                    try (var in = new java.io.DataInputStream(new java.io.BufferedInputStream(Files.newInputStream(detailPath)))) {
-                        int count = in.readInt();
-                        if (count < 0 || count > Files.size(detailPath) / 4) { throw new IOException("Invalid manifest details count"); }
-                        for (int i = 0; i < count; i++) { entries.put(in.readUTF(), in.readUTF()); }
-                        if (in.read() != -1) { throw new IOException("Invalid manifest details tail"); }
-                    }
-                    data.putAll(entries);
-                }
-            } catch (IOException e) {
-                data.put("detailsProblem", "Missing or unreadable semantic manifest details; rebuild required");
-            }
-        }
+        if (!data.containsKey("indexedAt") && Boolean.parseBoolean(data.get("complete"))) { recordCommitTime(data, path, reader); }
+        if (data.containsKey(DETAILS)) { readDetails(data, path, details); }
         if (details) { data.remove(DETAILS_BYTES); }
+        checkCounts(data);
+        return new Manifest(Map.copyOf(data), reader.numDocs());
+    }
+
+    /** Records the commit file's time as the indexing time; the time stays unknown when it cannot be read. */
+    private static void recordCommitTime(Map<String, String> data, Path path, DirectoryReader reader) {
+        try {
+            data.put("indexedAt", Long.toString(Files.getLastModifiedTime(
+                path.resolve(reader.getIndexCommit().getSegmentsFileName())).toMillis()));
+        } catch (IOException | RuntimeException e) { /* The time stays unknown. */ }
+    }
+
+    /** Checks the manifest details file and, when asked, adds its entries; a bad file is recorded as a details problem. */
+    private static void readDetails(Map<String, String> data, Path path, boolean details) {
+        String file = data.get(DETAILS);
+        if (details) { data.remove(DETAILS); }
+        try {
+            if (!file.matches("semantic-details-[a-f0-9-]{36}")) { throw new IOException("Invalid manifest details path"); }
+            Path detailPath = path.resolve(file);
+            if (!Files.isRegularFile(detailPath) || !Files.isReadable(detailPath) || Files.size(detailPath) < 4
+                || data.containsKey(DETAILS_BYTES) && !data.get(DETAILS_BYTES).equals(Long.toString(Files.size(detailPath)))) {
+                throw new IOException("Missing or unreadable manifest details");
+            }
+            if (details) { data.putAll(detailEntries(detailPath)); }
+        } catch (IOException e) {
+            data.put("detailsProblem", "Missing or unreadable semantic manifest details; rebuild required");
+        }
+    }
+
+    /** The entries of a manifest details file: a count, then that many key and value pairs, then nothing. */
+    private static Map<String, String> detailEntries(Path detailPath) throws IOException {
+        var entries = new HashMap<String, String>();
+        try (var in = new java.io.DataInputStream(new java.io.BufferedInputStream(Files.newInputStream(detailPath)))) {
+            int count = in.readInt();
+            if (count < 0 || count > Files.size(detailPath) / 4) { throw new IOException("Invalid manifest details count"); }
+            for (int i = 0; i < count; i++) { entries.put(in.readUTF(), in.readUTF()); }
+            if (in.read() != -1) { throw new IOException("Invalid manifest details tail"); }
+        }
+        return entries;
+    }
+
+    /** Rejects a manifest whose counts are not non-negative numbers. */
+    private static void checkCounts(Map<String, String> data) throws IOException {
         for (String key : List.of("total", "processed", "skipped", "vectorCount", "embedded", "cacheHits", TOKENIZER_REJECTED)) {
             if (data.containsKey(key)) {
                 try {
@@ -255,7 +270,6 @@ final class KeywordIndex
                 } catch (NumberFormatException e) { throw new IOException("Invalid semantic manifest field: " + key, e); }
             }
         }
-        return new Manifest(Map.copyOf(data), reader.numDocs());
     }
 
     /** Compared by content; {@code toString} names only the vector's size. */
@@ -287,21 +301,26 @@ final class KeywordIndex
             try { reader = DirectoryReader.open(directory); }
             catch (IOException | RuntimeException e) { directory.close(); throw e; }
             try {
-                // Existing commits store the method key, but do not index it as a term.
-                for (var leaf : reader.leaves()) {
-                    var live = leaf.reader().getLiveDocs();
-                    var fields = leaf.reader().storedFields();
-                    var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
-                    for (int i = 0; i < leaf.reader().maxDoc(); i++) {
-                        if ((live == null || live.get(i)) && values.advanceExact(i)) {
-                            var key = fields.document(i, Set.of("key")).get("key");
-                            if (key != null) { docIds.put(key, leaf.docBase + i); }
-                        }
-                    }
-                }
+                mapVectorKeys();
             } catch (IOException | RuntimeException e) {
                 try { close(); } catch (IOException closing) { e.addSuppressed(closing); }
                 throw e;
+            }
+        }
+
+        /** Maps the key of each live document that has a vector to its document id. */
+        private void mapVectorKeys() throws IOException {
+            // Existing commits store the method key, but do not index it as a term.
+            for (var leaf : reader.leaves()) {
+                var live = leaf.reader().getLiveDocs();
+                var fields = leaf.reader().storedFields();
+                var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
+                for (int i = 0; i < leaf.reader().maxDoc(); i++) {
+                    if ((live == null || live.get(i)) && values.advanceExact(i)) {
+                        var key = fields.document(i, Set.of("key")).get("key");
+                        if (key != null) { docIds.put(key, leaf.docBase + i); }
+                    }
+                }
             }
         }
 
@@ -458,22 +477,25 @@ final class KeywordIndex
             deleteModules(modules);
             try (var source = new NIOFSDirectory(previous.path); var reader = DirectoryReader.open(source)) {
                 for (var leaf : reader.leaves()) {
-                    var live = leaf.reader().getLiveDocs();
-                    var fields = leaf.reader().storedFields();
-                    var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
-                    for (int i = 0; i < leaf.reader().maxDoc(); i++) {
-                        if (live != null && !live.get(i)) { continue; }
-                        var locator = fields.document(i, Set.of(PROJECT, "path", SOURCE));
-                        if (locator.get(SOURCE) != null && !Source.methods.name().equals(locator.get(SOURCE))) {
-                            String address = locator.get(SOURCE) + ":" + locator.get("path");
-                            if (modules.contains(address)) { restoreChunk(fields.document(i), values, i, retainVectors, pending); }
-                        } else {
-                            String address = locator.get(PROJECT) + "/" + locator.get("path");
-                            if (modules.contains(address)) {
-                                restoreMethod(fields.document(i), values, i, retainVectors, scope, pending, fillMissingVectors);
-                            }
-                        }
-                    }
+                    restoreLeaf(leaf.reader(), modules, retainVectors, scope, pending, fillMissingVectors);
+                }
+            }
+        }
+
+        /** Restores the live documents of one segment that belong to the given modules. */
+        private void restoreLeaf(org.apache.lucene.index.LeafReader leaf, Set<String> modules, boolean retainVectors,
+            SemanticSettings.Scope scope, List<IndexedDocument> pending, boolean fillMissingVectors) throws IOException {
+            var live = leaf.getLiveDocs();
+            var fields = leaf.storedFields();
+            var values = DocValues.getBinary(leaf, HALF_VECTOR);
+            for (int i = 0; i < leaf.maxDoc(); i++) {
+                if (live != null && !live.get(i)) { continue; }
+                var locator = fields.document(i, Set.of(PROJECT, "path", SOURCE));
+                boolean chunk = locator.get(SOURCE) != null && !Source.methods.name().equals(locator.get(SOURCE));
+                String address = chunk ? locator.get(SOURCE) + ":" + locator.get("path") : locator.get(PROJECT) + "/" + locator.get("path");
+                if (modules.contains(address)) {
+                    if (chunk) { restoreChunk(fields.document(i), values, i, retainVectors, pending); }
+                    else { restoreMethod(fields.document(i), values, i, retainVectors, scope, pending, fillMissingVectors); }
                 }
             }
         }
@@ -702,26 +724,7 @@ final class KeywordIndex
                 var manifest = readManifest(path, reader, false);
                 boolean changed = vector != null && expectedGeneration != null &&
                     !expectedGeneration.equals(manifest.data().get("generation"));
-                if (expectedFolderConfig != null) {
-                    var indexed = manifest.data().keySet().stream().filter(k -> k.startsWith("lang:"))
-                        .map(k -> k.substring(5)).collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
-                    var unknown = new java.util.TreeSet<>(request.projects());
-                    unknown.removeAll(indexed);
-                    if (!unknown.isEmpty()) {
-                        throw new IllegalArgumentException("Unknown projects " + unknown + "; indexed projects: " + indexed);
-                    }
-                    var allowed = java.util.EnumSet.noneOf(Source.class);
-                    allowed.addAll(request.sources());
-                    for (Source source : List.of(Source.documentation, Source.tests)) {
-                        String expected = expectedFolderConfig.get(source);
-                        if (expected == null || !expected.equals(manifest.data().get(source + ":config"))) {
-                            allowed.remove(source);
-                        }
-                    }
-                    request = new SearchRequest(request.projects(), request.query(), request.moduleKinds(),
-                        request.visibility(), request.includeDeprecated(), allowed, request.limit(), request.offset(), request.hybrid(),
-                        request.top());
-                }
+                if (expectedFolderConfig != null) { request = indexedRequest(request, manifest, expectedFolderConfig); }
                 Page page;
                 if (request.sources().isEmpty()) {
                     page = new Page(0, List.of());
@@ -733,102 +736,164 @@ final class KeywordIndex
         }
     }
 
+    /**
+     * The request limited to the folder sources whose indexed configuration is the expected one; a project the index
+     * does not hold is refused.
+     */
+    private static SearchRequest indexedRequest(SearchRequest request, Manifest manifest, Map<Source, String> expectedFolderConfig) {
+        var indexed = manifest.data().keySet().stream().filter(k -> k.startsWith("lang:"))
+            .map(k -> k.substring(5)).collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+        var unknown = new java.util.TreeSet<>(request.projects());
+        unknown.removeAll(indexed);
+        if (!unknown.isEmpty()) {
+            throw new IllegalArgumentException("Unknown projects " + unknown + "; indexed projects: " + indexed);
+        }
+        var allowed = java.util.EnumSet.noneOf(Source.class);
+        allowed.addAll(request.sources());
+        for (Source source : List.of(Source.documentation, Source.tests)) {
+            String expected = expectedFolderConfig.get(source);
+            if (expected == null || !expected.equals(manifest.data().get(source + ":config"))) {
+                allowed.remove(source);
+            }
+        }
+        return new SearchRequest(request.projects(), request.query(), request.moduleKinds(),
+            request.visibility(), request.includeDeprecated(), allowed, request.limit(), request.offset(), request.hybrid(),
+            request.top());
+    }
+
     private Page search(DirectoryReader reader, SearchRequest request, Set<String> projects, float[] vector, boolean hybrid,
         MethodDocument excluded) throws IOException {
         var searcher = new IndexSearcher(reader);
         searcher.setSimilarity(new BM25Similarity());
         Query filters = filters(request, projects);
-        int excludedDoc = -1;
-        if (excluded != null) {
-            // Legacy commits stored the key without indexing it.
-            var sameModule = new TermQuery(new Term(MODULE, excluded.project() + "/" + excluded.path()));
-            for (var candidate : searcher.search(sameModule, Math.max(1, searcher.count(sameModule))).scoreDocs) {
-                if (excluded.key().equals(searcher.storedFields().document(candidate.doc, Set.of("key")).get("key"))) {
-                    excludedDoc = candidate.doc;
-                    break;
-                }
-            }
-        }
+        int excludedDoc = excludedDocId(searcher, excluded);
         Query exact = excluded == null ? terms(EXACT, exactTokens(request.query())) : new MatchNoDocsQuery();
         Query pinned = new BooleanQuery.Builder().add(filters, Occur.FILTER)
             .add(exact, Occur.MUST).build();
         Query rest = new BooleanQuery.Builder().add(filters, Occur.FILTER)
             .add(bm25(request.query()), Occur.MUST).add(exact, Occur.MUST_NOT).build();
-        int pins = searcher.count(pinned);
-        if (vector != null) {
-            var nonPinned = new BooleanQuery.Builder().add(filters, Occur.FILTER).add(exact, Occur.MUST_NOT).build();
-            var nearest = nearest(searcher, nonPinned, vector, excludedDoc < 0 ? 100 : 101);
-            var ranked = new ArrayList<ScoreDoc>();
-            Query hybridCandidates = new BooleanQuery.Builder()
-                .add(new TermQuery(new Term("folderLanguage", FolderChunker.language(request.query()))), Occur.SHOULD)
-                .add(hybrid ? new BooleanQuery.Builder().add(new MatchAllDocsQuery(), Occur.MUST)
-                    .add(terms(SOURCE, List.of(Source.documentation.name(), Source.tests.name())), Occur.MUST_NOT).build()
-                    : new MatchNoDocsQuery(), Occur.SHOULD)
-                .build();
-            // Keyword fusion only on request; otherwise every source ranks by meaning alone.
-            boolean useHybrid = request.hybrid() && excluded == null && searcher.count(new BooleanQuery.Builder()
-                .add(filters, Occur.FILTER).add(hybridCandidates, Occur.FILTER).build()) > 0;
-            var keyword = new ScoreDoc[0];
-            if (useHybrid) {
-                Map<Integer, Double> scores = new java.util.LinkedHashMap<>();
-                var keywordCandidates = new BooleanQuery.Builder().add(rest, Occur.MUST)
-                    .add(hybridCandidates, Occur.FILTER).build();
-                keyword = searcher.search(keywordCandidates, 100).scoreDocs;
-                fuse(scores, keyword);
-                fuse(scores, nearest);
-                scores.entrySet().stream().sorted(Map.Entry.<Integer, Double>comparingByValue().reversed())
-                    .forEach(e -> ranked.add(new ScoreDoc(e.getKey(), e.getValue().floatValue())));
-            } else { ranked.addAll(List.of(nearest)); }
-            final int omit = excludedDoc;
-            ranked.removeIf(score -> score.doc == omit);
-            var spans = mergeOverlaps(searcher, ranked);
-            // Both rankings stay 100 deep so the fused order does not depend on top.
-            if (ranked.size() > request.top()) { ranked.subList(request.top(), ranked.size()).clear(); }
-            var results = new ArrayList<Hit>();
-            if (request.offset() < pins) {
-                append(searcher, pinned, request.offset(), Math.min(request.limit(), pins - request.offset()), true, results);
-            }
-            int offset = Math.max(0, request.offset() - pins);
-            var similarity = new java.util.HashMap<Integer, Float>();
-            if (useHybrid) { for (var near : nearest) { similarity.put(near.doc, near.score); } }
-            var keywordRank = ranks(keyword);
-            var denseRank = ranks(nearest);
-            for (int i = offset; i < ranked.size() && results.size() < request.limit(); i++) {
-                int doc = ranked.get(i).doc;
-                String match = !useHybrid ? null
-                    : "hybrid: " + rank("keyword", keywordRank.get(doc)) + ", " + rank("meaning", denseRank.get(doc));
-                appendHit(searcher, ranked.get(i), false, new Ranking(useHybrid ? "RRF" : "KNN", similarity.get(doc), match), results, spans.get(doc));
-            }
-            String dropped = droppedHybridReason(request, useHybrid, excluded, hybrid);
-            return new Page(pins + ranked.size(), results, useHybrid ? "Hybrid (RRF)" : "Dense (KNN)", dropped);
-        }
-        if (excludedDoc >= 0) {
-            int all = searcher.count(rest);
-            boolean matched = searcher.explain(rest, excludedDoc).isMatch();
-            int other = Math.min(all - (matched ? 1 : 0), request.top());
-            var results = new ArrayList<Hit>();
-            int seen = 0;
-            int bound = Math.min(all, request.offset() + request.limit() + 1);
-            if (bound > 0) {
-                for (var score : searcher.search(rest, bound).scoreDocs) {
-                    if (score.doc == excludedDoc) { continue; }
-                    int index = seen++;
-                    if (index >= request.offset() && index < other && results.size() < request.limit()) {
-                        appendHit(searcher, score, false, "BM25", results);
-                    }
-                }
-            }
-            return new Page(other, results);
-        }
+        var queries = new Queries(filters, exact, pinned, rest, searcher.count(pinned));
+        if (vector != null) { return denseSearch(searcher, request, queries, vector, hybrid, excluded, excludedDoc); }
+        if (excludedDoc >= 0) { return keywordSearchExcluding(searcher, request, rest, excludedDoc); }
+        int pins = queries.pins();
         int other = Math.min(searcher.count(rest), request.top());
         var results = new ArrayList<Hit>();
-        if (request.offset() < pins) {
-            append(searcher, pinned, request.offset(), Math.min(request.limit(), pins - request.offset()), true, results);
-        }
+        appendPinned(searcher, request, queries, results);
         int restOffset = Math.max(0, request.offset() - pins);
         int remaining = Math.min(request.limit() - results.size(), other - restOffset);
         if (remaining > 0) { append(searcher, rest, restOffset, remaining, false, results); }
         return new Page(pins + other, results);
+    }
+
+    /** The queries of one search: its filters, the exact-name match, the pinned exact hits, the keyword rest, and the pin count. */
+    private record Queries(Query filters, Query exact, Query pinned, Query rest, int pins) { }
+
+    /** The document of the method a similarity search starts from, or -1 when there is none or it is not indexed. */
+    private static int excludedDocId(IndexSearcher searcher, MethodDocument excluded) throws IOException {
+        if (excluded == null) { return -1; }
+        // Legacy commits stored the key without indexing it.
+        var sameModule = new TermQuery(new Term(MODULE, excluded.project() + "/" + excluded.path()));
+        for (var candidate : searcher.search(sameModule, Math.max(1, searcher.count(sameModule))).scoreDocs) {
+            if (excluded.key().equals(searcher.storedFields().document(candidate.doc, Set.of("key")).get("key"))) {
+                return candidate.doc;
+            }
+        }
+        return -1;
+    }
+
+    /** Appends the pinned exact-name hits that fall on the requested page. */
+    private static void appendPinned(IndexSearcher searcher, SearchRequest request, Queries queries, List<Hit> results)
+        throws IOException {
+        int pins = queries.pins();
+        if (request.offset() < pins) {
+            append(searcher, queries.pinned(), request.offset(), Math.min(request.limit(), pins - request.offset()), true, results);
+        }
+    }
+
+    /** A vector search: pinned exact-name hits, then the nearest documents, fused with keyword ranks when hybrid applies. */
+    private static Page denseSearch(IndexSearcher searcher, SearchRequest request, Queries queries, float[] vector, boolean hybrid,
+        MethodDocument excluded, int excludedDoc) throws IOException {
+        Query filters = queries.filters();
+        var nonPinned = new BooleanQuery.Builder().add(filters, Occur.FILTER).add(queries.exact(), Occur.MUST_NOT).build();
+        var nearest = nearest(searcher, nonPinned, vector, excludedDoc < 0 ? 100 : 101);
+        var ranked = new ArrayList<ScoreDoc>();
+        Query hybridCandidates = hybridCandidates(request, hybrid);
+        // Keyword fusion only on request; otherwise every source ranks by meaning alone.
+        boolean useHybrid = request.hybrid() && excluded == null && searcher.count(new BooleanQuery.Builder()
+            .add(filters, Occur.FILTER).add(hybridCandidates, Occur.FILTER).build()) > 0;
+        var keyword = new ScoreDoc[0];
+        if (useHybrid) {
+            var keywordCandidates = new BooleanQuery.Builder().add(queries.rest(), Occur.MUST)
+                .add(hybridCandidates, Occur.FILTER).build();
+            keyword = searcher.search(keywordCandidates, 100).scoreDocs;
+            fuseInto(ranked, keyword, nearest);
+        } else { ranked.addAll(List.of(nearest)); }
+        final int omit = excludedDoc;
+        ranked.removeIf(score -> score.doc == omit);
+        var spans = mergeOverlaps(searcher, ranked);
+        // Both rankings stay 100 deep so the fused order does not depend on top.
+        if (ranked.size() > request.top()) { ranked.subList(request.top(), ranked.size()).clear(); }
+        var results = new ArrayList<Hit>();
+        appendPinned(searcher, request, queries, results);
+        int offset = Math.max(0, request.offset() - queries.pins());
+        var similarity = useHybrid ? similarities(nearest) : new java.util.HashMap<Integer, Float>();
+        var keywordRank = ranks(keyword);
+        var denseRank = ranks(nearest);
+        for (int i = offset; i < ranked.size() && results.size() < request.limit(); i++) {
+            int doc = ranked.get(i).doc;
+            String match = !useHybrid ? null
+                : "hybrid: " + rank("keyword", keywordRank.get(doc)) + ", " + rank("meaning", denseRank.get(doc));
+            appendHit(searcher, ranked.get(i), false, new Ranking(useHybrid ? "RRF" : "KNN", similarity.get(doc), match), results, spans.get(doc));
+        }
+        String dropped = droppedHybridReason(request, useHybrid, excluded, hybrid);
+        return new Page(queries.pins() + ranked.size(), results, useHybrid ? "Hybrid (RRF)" : "Dense (KNN)", dropped);
+    }
+
+    /** The documents keyword fusion may rank: those in the query's folder language, and every method when hybrid applies. */
+    private static Query hybridCandidates(SearchRequest request, boolean hybrid) {
+        return new BooleanQuery.Builder()
+            .add(new TermQuery(new Term("folderLanguage", FolderChunker.language(request.query()))), Occur.SHOULD)
+            .add(hybrid ? new BooleanQuery.Builder().add(new MatchAllDocsQuery(), Occur.MUST)
+                .add(terms(SOURCE, List.of(Source.documentation.name(), Source.tests.name())), Occur.MUST_NOT).build()
+                : new MatchNoDocsQuery(), Occur.SHOULD)
+            .build();
+    }
+
+    /** Adds the documents of both rankings to ranked in their reciprocal-rank-fusion order. */
+    private static void fuseInto(List<ScoreDoc> ranked, ScoreDoc[] keyword, ScoreDoc[] nearest) {
+        Map<Integer, Double> scores = new java.util.LinkedHashMap<>();
+        fuse(scores, keyword);
+        fuse(scores, nearest);
+        scores.entrySet().stream().sorted(Map.Entry.<Integer, Double>comparingByValue().reversed())
+            .forEach(e -> ranked.add(new ScoreDoc(e.getKey(), e.getValue().floatValue())));
+    }
+
+    /** Each nearest document's similarity score. */
+    private static Map<Integer, Float> similarities(ScoreDoc[] nearest) {
+        var similarity = new java.util.HashMap<Integer, Float>();
+        for (var near : nearest) { similarity.put(near.doc, near.score); }
+        return similarity;
+    }
+
+    /** A keyword search that leaves out the method a similarity search starts from. */
+    private static Page keywordSearchExcluding(IndexSearcher searcher, SearchRequest request, Query rest, int excludedDoc)
+        throws IOException {
+        int all = searcher.count(rest);
+        boolean matched = searcher.explain(rest, excludedDoc).isMatch();
+        int other = Math.min(all - (matched ? 1 : 0), request.top());
+        var results = new ArrayList<Hit>();
+        int seen = 0;
+        int bound = Math.min(all, request.offset() + request.limit() + 1);
+        if (bound > 0) {
+            for (var score : searcher.search(rest, bound).scoreDocs) {
+                if (score.doc == excludedDoc) { continue; }
+                int index = seen++;
+                if (index >= request.offset() && index < other && results.size() < request.limit()) {
+                    appendHit(searcher, score, false, "BM25", results);
+                }
+            }
+        }
+        return new Page(other, results);
     }
 
     static ScoreDoc[] nearest(IndexSearcher searcher, Query filter, float[] query, int limit) throws IOException {
@@ -837,30 +902,45 @@ final class KeywordIndex
             .thenComparingInt(d -> d.doc);
         var best = new java.util.PriorityQueue<ScoreDoc>(limit, order.reversed());
         for (var leaf : searcher.getIndexReader().leaves()) {
-            var scorer = weight.scorer(leaf);
-            if (scorer == null) { continue; }
-            var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
-            var twoPhase = scorer.twoPhaseIterator();
-            var docs = twoPhase == null ? scorer.iterator() : TwoPhaseIterator.asDocIdSetIterator(twoPhase);
-            var live = leaf.reader().getLiveDocs();
-            for (int doc = docs.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = docs.nextDoc()) {
-                if (Thread.currentThread().isInterrupted()) { throw new java.util.concurrent.CancellationException(); }
-                if (live != null && !live.get(doc) || !values.advanceExact(doc)) { continue; }
-                var bytes = values.binaryValue();
-                if (bytes.length != query.length * 2) { throw new IOException("Vector dimension mismatch"); }
-                float dot = 0;
-                for (int i = 0; i < query.length; i++) {
-                    dot += query[i] * HalfVector.component(bytes.bytes, bytes.offset + 2*i);
-                }
-                int id = leaf.docBase + doc;
-                if (best.size() < limit || dot > best.peek().score
-                    || dot == best.peek().score && id < best.peek().doc) {
-                    if (best.size() == limit) { best.poll(); }
-                    best.add(new ScoreDoc(id, dot));
-                }
-            }
+            nearestInLeaf(weight, leaf, query, limit, best);
         }
         return best.stream().sorted(order).toArray(ScoreDoc[]::new);
+    }
+
+    /** Offers each live document of one segment that matches the filter and has a vector to the best queue. */
+    private static void nearestInLeaf(org.apache.lucene.search.Weight weight, org.apache.lucene.index.LeafReaderContext leaf,
+        float[] query, int limit, java.util.PriorityQueue<ScoreDoc> best) throws IOException {
+        var scorer = weight.scorer(leaf);
+        if (scorer == null) { return; }
+        var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
+        var twoPhase = scorer.twoPhaseIterator();
+        var docs = twoPhase == null ? scorer.iterator() : TwoPhaseIterator.asDocIdSetIterator(twoPhase);
+        var live = leaf.reader().getLiveDocs();
+        for (int doc = docs.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = docs.nextDoc()) {
+            if (Thread.currentThread().isInterrupted()) { throw new java.util.concurrent.CancellationException(); }
+            if (live != null && !live.get(doc) || !values.advanceExact(doc)) { continue; }
+            var bytes = values.binaryValue();
+            if (bytes.length != query.length * 2) { throw new IOException("Vector dimension mismatch"); }
+            offer(best, limit, leaf.docBase + doc, dot(query, bytes));
+        }
+    }
+
+    /** The dot product of the query with a stored half-precision vector of the same dimension. */
+    private static float dot(float[] query, BytesRef bytes) {
+        float dot = 0;
+        for (int i = 0; i < query.length; i++) {
+            dot += query[i] * HalfVector.component(bytes.bytes, bytes.offset + 2*i);
+        }
+        return dot;
+    }
+
+    /** Keeps a document among the best {@code limit}: a higher score wins, a tie goes to the lower id. */
+    private static void offer(java.util.PriorityQueue<ScoreDoc> best, int limit, int id, float dot) {
+        if (best.size() < limit || dot > best.peek().score
+            || dot == best.peek().score && id < best.peek().doc) {
+            if (best.size() == limit) { best.poll(); }
+            best.add(new ScoreDoc(id, dot));
+        }
     }
 
     private static Map<Integer, Integer> ranks(ScoreDoc[] ranking) {
