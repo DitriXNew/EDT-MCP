@@ -207,13 +207,7 @@ public class ImportProjectFromFileTool implements IMcpTool
 
     private String executeInRoots(Map<String, String> params)
     {
-        String err = JsonUtils.requireArgument(params, KEY_FILE_PATH,
-            ": the '<root>/<path>' of the .cf, .cfe, .epf or .erf file to import. " + AllowedRoots.advice()); //$NON-NLS-1$
-        if (err == null)
-        {
-            err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME,
-                ": the name of the NEW project to create."); //$NON-NLS-1$
-        }
+        String err = requireArguments(params);
         if (err != null)
         {
             return err;
@@ -252,7 +246,7 @@ public class ImportProjectFromFileTool implements IMcpTool
         try
         {
             location = ProjectLocation.parse(JsonUtils.extractStringArgument(params, McpKeys.LOCATION));
-            projectName = location == null ? requestedName.trim() : ProjectLocation.importProjectName(location, requestedName);
+            projectName = projectNameFor(location, requestedName);
         }
         catch (IllegalArgumentException e)
         {
@@ -276,29 +270,19 @@ public class ImportProjectFromFileTool implements IMcpTool
             return ToolResult.error("IImportConfigurationFilesApi is not available: the EDT plugin " //$NON-NLS-1$
                 + "com._1c.g5.v8.dt.cli.api is not installed, so no project can be imported.").toJson(); //$NON-NLS-1$
         }
-        IImportLifecycle effectiveLifecycle = lifecycle;
-        if (effectiveLifecycle == null)
+        // Checked before anything runs: a project created without them could not be started.
+        String missing = missingLifecycleError();
+        if (missing != null)
         {
-            // Checked before anything runs: a project created without them could not be started.
-            String missing = ImportConfigurationFromXmlTool.missingLifecycleServiceError();
-            if (missing != null)
-            {
-                return missing;
-            }
-            effectiveLifecycle = ImportConfigurationFromXmlTool.platformLifecycle();
+            return missing;
         }
+        IImportLifecycle effectiveLifecycle = effectiveLifecycle();
 
-        Path root = scratchRoot != null ? scratchRoot
-            : Paths.get(System.getProperty("java.io.tmpdir")).toAbsolutePath(); //$NON-NLS-1$
-        String rootError = kind.isExternalObject() ? null
-            : BinaryToXmlConverter.infobasePathProblem(root, File.separatorChar == '\\');
+        Path root = scratchRoot();
+        String rootError = scratchRootError(kind, root);
         if (rootError != null)
         {
-            return ToolResult.error("The temporary infobase of a ." + kind.extension() //$NON-NLS-1$
-                + " conversion is created under the EDT temp folder (java.io.tmpdir), and " //$NON-NLS-1$
-                + rootError
-                + ". Start EDT with -Djava.io.tmpdir=<a directory whose path has no spaces> " //$NON-NLS-1$
-                + "(after -vmargs in 1cedt.ini) and retry. No project was created.").toJson(); //$NON-NLS-1$
+            return rootError;
         }
 
         IThickClient client;
@@ -311,16 +295,10 @@ public class ImportProjectFromFileTool implements IMcpTool
             return ToolResult.error(e.getMessage()).toJson();
         }
 
-        boolean outsideWorkspace = WorkspacePaths.isOutsideWorkspace(file);
-        if (outsideWorkspace)
-        {
-            Log.warning(NAME + ": filePath is OUTSIDE the EDT workspace: " + file //$NON-NLS-1$
-                + " (trusted-caller-only - see docs/security.md)."); //$NON-NLS-1$
-        }
+        boolean outsideWorkspace = warnIfOutsideWorkspace(file);
 
         Request request = new Request(kind, file, outsideWorkspace, projectName, baseProjectName,
-            baseProject.get() == null ? null : runtimeVersionOf(baseProject.get()), client,
-            effectiveLifecycle, root, location);
+            runtimeVersionOrNull(baseProject.get()), client, effectiveLifecycle, root, location);
         JobSnapshot started;
         try
         {
@@ -342,6 +320,78 @@ public class ImportProjectFromFileTool implements IMcpTool
                 + "' before importing again.").toJson(); //$NON-NLS-1$
         }
         return renderStart(latest);
+    }
+
+    /** The name of the new project: the requested one, or the one the location implies. */
+    private static String projectNameFor(Path location, String requestedName)
+    {
+        return location == null ? requestedName.trim() : ProjectLocation.importProjectName(location, requestedName);
+    }
+
+    /** Whether the file lies outside the EDT workspace; logs a warning when it does. */
+    private static boolean warnIfOutsideWorkspace(Path file)
+    {
+        boolean outsideWorkspace = WorkspacePaths.isOutsideWorkspace(file);
+        if (outsideWorkspace)
+        {
+            Log.warning(NAME + ": filePath is OUTSIDE the EDT workspace: " + file //$NON-NLS-1$
+                + " (trusted-caller-only - see docs/security.md)."); //$NON-NLS-1$
+        }
+        return outsideWorkspace;
+    }
+
+    /** The refusal of the first missing required argument, or {@code null}. */
+    private static String requireArguments(Map<String, String> params)
+    {
+        String err = JsonUtils.requireArgument(params, KEY_FILE_PATH,
+            ": the '<root>/<path>' of the .cf, .cfe, .epf or .erf file to import. " + AllowedRoots.advice()); //$NON-NLS-1$
+        if (err == null)
+        {
+            err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME,
+                ": the name of the NEW project to create."); //$NON-NLS-1$
+        }
+        return err;
+    }
+
+    /** The refusal when no lifecycle was injected and the platform's services are missing, or {@code null}. */
+    private String missingLifecycleError()
+    {
+        return lifecycle != null ? null : ImportConfigurationFromXmlTool.missingLifecycleServiceError();
+    }
+
+    /** The injected lifecycle, or the platform's one. */
+    private IImportLifecycle effectiveLifecycle()
+    {
+        return lifecycle != null ? lifecycle : ImportConfigurationFromXmlTool.platformLifecycle();
+    }
+
+    /** The injected scratch root, or the EDT temp folder. */
+    private Path scratchRoot()
+    {
+        return scratchRoot != null ? scratchRoot
+            : Paths.get(System.getProperty("java.io.tmpdir")).toAbsolutePath(); //$NON-NLS-1$
+    }
+
+    /** The refusal when a conversion of this kind cannot create its temporary infobase under the root, or {@code null}. */
+    private static String scratchRootError(SourceKind kind, Path root)
+    {
+        String rootError = kind.isExternalObject() ? null
+            : BinaryToXmlConverter.infobasePathProblem(root, File.separatorChar == '\\');
+        if (rootError == null)
+        {
+            return null;
+        }
+        return ToolResult.error("The temporary infobase of a ." + kind.extension() //$NON-NLS-1$
+            + " conversion is created under the EDT temp folder (java.io.tmpdir), and " //$NON-NLS-1$
+            + rootError
+            + ". Start EDT with -Djava.io.tmpdir=<a directory whose path has no spaces> " //$NON-NLS-1$
+            + "(after -vmargs in 1cedt.ini) and retry. No project was created.").toJson(); //$NON-NLS-1$
+    }
+
+    /** The runtime version of the base project, or {@code null} without one. */
+    private static String runtimeVersionOrNull(IProject baseProject)
+    {
+        return baseProject == null ? null : runtimeVersionOf(baseProject);
     }
 
     /**
@@ -492,28 +542,7 @@ public class ImportProjectFromFileTool implements IMcpTool
                     + "was created."); //$NON-NLS-1$
             }
             // Asked again: the conversion took time, and the name was free only when the call came.
-            IProject existing = WorkspacePaths.existingProjectVariant(name);
-            Path folder = ProjectLocation.effectiveFolder(name, request.location);
-            if (existing != null || request.location == null && folder != null && Files.exists(folder))
-            {
-                String appeared = (request.location == null
-                    ? "A project or workspace folder named '" + name + "' appeared " //$NON-NLS-1$ //$NON-NLS-2$
-                    : "Project '" + name + "' appeared ") //$NON-NLS-1$ //$NON-NLS-2$
-                    + "while the file was being converted, so nothing was imported. Pass a new project " //$NON-NLS-1$
-                    + "name."; //$NON-NLS-1$
-                throw new ImportFailure(existing == null ? appeared
-                    : ImportConfigurationFromXmlTool.existingProjectMessage(name, existing, appeared,
-                        "It appeared while the file was being converted, so nothing was imported. Pass a " //$NON-NLS-1$
-                            + "new project name.", request.location)); //$NON-NLS-1$
-            }
-            if (request.location != null)
-            {
-                String locationProblem = ProjectLocation.validate(name, request.location);
-                if (locationProblem != null)
-                {
-                    throw new ImportFailure(locationProblem + " Nothing was imported."); //$NON-NLS-1$
-                }
-            }
+            checkStillImportable(name, request.location);
             mutation.set(Mutation.UNKNOWN);
             progress.add("Importing the XML files into new project " + name + "."); //$NON-NLS-1$ //$NON-NLS-2$
             try
@@ -547,6 +576,39 @@ public class ImportProjectFromFileTool implements IMcpTool
             if (workDir != null && !BinaryToXmlConverter.deleteQuietly(workDir))
             {
                 Log.warning(NAME + ": could not delete the scratch directory " + workDir); //$NON-NLS-1$
+            }
+        }
+    }
+
+    /**
+     * Refuses when the project or its folder appeared during the conversion, or the location no longer fits.
+     *
+     * @param name the project being created
+     * @param location the requested location, or {@code null}
+     * @throws ImportFailure when nothing may be imported
+     */
+    private static void checkStillImportable(String name, Path location) throws ImportFailure
+    {
+        IProject existing = WorkspacePaths.existingProjectVariant(name);
+        Path folder = ProjectLocation.effectiveFolder(name, location);
+        if (existing != null || location == null && folder != null && Files.exists(folder))
+        {
+            String appeared = (location == null
+                ? "A project or workspace folder named '" + name + "' appeared " //$NON-NLS-1$ //$NON-NLS-2$
+                : "Project '" + name + "' appeared ") //$NON-NLS-1$ //$NON-NLS-2$
+                + "while the file was being converted, so nothing was imported. Pass a new project " //$NON-NLS-1$
+                + "name."; //$NON-NLS-1$
+            throw new ImportFailure(existing == null ? appeared
+                : ImportConfigurationFromXmlTool.existingProjectMessage(name, existing, appeared,
+                    "It appeared while the file was being converted, so nothing was imported. Pass a " //$NON-NLS-1$
+                        + "new project name.", location)); //$NON-NLS-1$
+        }
+        if (location != null)
+        {
+            String locationProblem = ProjectLocation.validate(name, location);
+            if (locationProblem != null)
+            {
+                throw new ImportFailure(locationProblem + " Nothing was imported."); //$NON-NLS-1$
             }
         }
     }
@@ -666,19 +728,7 @@ public class ImportProjectFromFileTool implements IMcpTool
     {
         Observation observation = new Observation();
         observation.path = ProjectLocation.actual(project);
-        Set<String> natures = ProjectContext.naturesOf(project);
-        if (natures != null && natures.contains(NATURE_EXTENSION))
-        {
-            observation.projectKind = "extension"; //$NON-NLS-1$
-        }
-        else if (natures != null && natures.contains(NATURE_EXTERNAL_OBJECTS))
-        {
-            observation.projectKind = "external objects"; //$NON-NLS-1$
-        }
-        else if (natures != null && natures.contains(NATURE_CONFIGURATION))
-        {
-            observation.projectKind = "configuration"; //$NON-NLS-1$
-        }
+        observation.projectKind = projectKindOf(ProjectContext.naturesOf(project));
         if (!ready)
         {
             return observation;
@@ -697,26 +747,11 @@ public class ImportProjectFromFileTool implements IMcpTool
             IBmModel bmModel = BmModelResolver.resolve(project, bmManager).getModel();
             if (bmModel != null && v8Project instanceof IConfigurationAware)
             {
-                IConfigurationAware aware = (IConfigurationAware)v8Project;
-                observation.configurationName = BmTransactions.read(bmModel, NAME + ".observe", //$NON-NLS-1$
-                    (tx, pm) -> {
-                        Configuration configuration = aware.getConfiguration();
-                        return configuration == null ? null : configuration.getName();
-                    });
+                observation.configurationName = readConfigurationName(bmModel, (IConfigurationAware)v8Project);
             }
             if (bmModel != null && v8Project instanceof IExternalObjectProject)
             {
-                IExternalObjectProject external = (IExternalObjectProject)v8Project;
-                observation.externalObjects = BmTransactions.read(bmModel, NAME + ".observe", //$NON-NLS-1$
-                    (tx, pm) -> {
-                        List<String> names = new ArrayList<>();
-                        Collection<MdObject> objects = external.getExternalObjects();
-                        for (MdObject object : objects == null ? Collections.<MdObject> emptyList() : objects)
-                        {
-                            names.add(object.eClass().getName() + "." + object.getName()); //$NON-NLS-1$
-                        }
-                        return names;
-                    });
+                observation.externalObjects = readExternalObjects(bmModel, (IExternalObjectProject)v8Project);
             }
         }
         catch (RuntimeException e)
@@ -724,6 +759,53 @@ public class ImportProjectFromFileTool implements IMcpTool
             observation.readError = PlatformFailures.describe(e);
         }
         return observation;
+    }
+
+    /** The project kind its natures name, or {@code null} when none does. */
+    private static String projectKindOf(Set<String> natures)
+    {
+        if (natures == null)
+        {
+            return null;
+        }
+        if (natures.contains(NATURE_EXTENSION))
+        {
+            return "extension"; //$NON-NLS-1$
+        }
+        if (natures.contains(NATURE_EXTERNAL_OBJECTS))
+        {
+            return "external objects"; //$NON-NLS-1$
+        }
+        if (natures.contains(NATURE_CONFIGURATION))
+        {
+            return "configuration"; //$NON-NLS-1$
+        }
+        return null;
+    }
+
+    /** Reads the configuration's name in a read transaction. */
+    private static String readConfigurationName(IBmModel bmModel, IConfigurationAware aware)
+    {
+        return BmTransactions.read(bmModel, NAME + ".observe", //$NON-NLS-1$
+            (tx, pm) -> {
+                Configuration configuration = aware.getConfiguration();
+                return configuration == null ? null : configuration.getName();
+            });
+    }
+
+    /** Reads the external objects' type-qualified names in a read transaction. */
+    private static List<String> readExternalObjects(IBmModel bmModel, IExternalObjectProject external)
+    {
+        return BmTransactions.read(bmModel, NAME + ".observe", //$NON-NLS-1$
+            (tx, pm) -> {
+                List<String> names = new ArrayList<>();
+                Collection<MdObject> objects = external.getExternalObjects();
+                for (MdObject object : objects == null ? Collections.<MdObject> emptyList() : objects)
+                {
+                    names.add(object.eClass().getName() + "." + object.getName()); //$NON-NLS-1$
+                }
+                return names;
+            });
     }
 
     /**

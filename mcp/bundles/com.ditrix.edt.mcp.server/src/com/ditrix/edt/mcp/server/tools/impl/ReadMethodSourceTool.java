@@ -354,19 +354,7 @@ public class ReadMethodSourceTool implements IMcpTool
         catch (Exception e)
         {
             Log.warning("readMethodViaEmf: failed to read file, using getText(): " + e.getMessage()); //$NON-NLS-1$
-            if (multi)
-            {
-                // Several sections need real line numbers: let the text path report the read.
-                return null;
-            }
-            // Fallback: use getText() from EMF node (may include doc-comment)
-            Method method = modelMethods.get(0);
-            if (method == null)
-            {
-                return null;
-            }
-            return readMethodFromEmfText(method, projectName, modulePath, access.startLine(method),
-                access.endLine(method));
+            return readFromEmfTextOnly(access, modelMethods, projectName, modulePath, multi);
         }
 
         BslMethodRecovery.TextScan text = needsText ? BslMethodRecovery.scan(allLines) : null;
@@ -376,8 +364,7 @@ public class ReadMethodSourceTool implements IMcpTool
         for (int i = 0; i < names.size(); i++)
         {
             Method method = modelMethods.get(i);
-            BslModuleUtils.MethodSpan corrected = method == null || text == null ? null
-                : text.correctedSpan(parseIncomplete, method.getName(), access.startLine(method), access.endLine(method));
+            BslModuleUtils.MethodSpan corrected = correctedSpan(access, text, parseIncomplete, method);
             if (corrected != null)
             {
                 located.add(locateCorrected(access, module, method, allLines, corrected));
@@ -388,15 +375,10 @@ public class ReadMethodSourceTool implements IMcpTool
             }
             else
             {
-                String name = names.get(i);
-                var span = text.find(name);
-                if (span == null)
+                LocatedMethod byText = locateByText(text, names.get(i), label, missing, unbounded, multi);
+                if (byText != null)
                 {
-                    addUnlocated(text, name, label, missing, unbounded);
-                }
-                else
-                {
-                    located.add(locateFromText(text, span, multi ? span.name : name, true));
+                    located.add(byText);
                 }
             }
         }
@@ -413,6 +395,49 @@ public class ReadMethodSourceTool implements IMcpTool
         String contentHash = access.moduleHash(file);
 
         return render(projectName, modulePath, contentHash, allLines, located, missing, unbounded, multi);
+    }
+
+    /**
+     * The answer when the file could not be read: one method from its EMF node text (may include its
+     * doc-comment), or {@code null} to fall back to the text path.
+     */
+    private static String readFromEmfTextOnly(ModuleAccess access, List<Method> modelMethods, String projectName,
+        String modulePath, boolean multi)
+    {
+        if (multi)
+        {
+            // Several sections need real line numbers: let the text path report the read.
+            return null;
+        }
+        // Fallback: use getText() from EMF node (may include doc-comment)
+        Method method = modelMethods.get(0);
+        if (method == null)
+        {
+            return null;
+        }
+        return readMethodFromEmfText(method, projectName, modulePath, access.startLine(method),
+            access.endLine(method));
+    }
+
+    /** The text's corrected span of a model method, or {@code null} when there is no method, no text or no correction. */
+    private static BslModuleUtils.MethodSpan correctedSpan(ModuleAccess access, BslMethodRecovery.TextScan text,
+        boolean parseIncomplete, Method method)
+    {
+        return method == null || text == null ? null
+            : text.correctedSpan(parseIncomplete, method.getName(), access.startLine(method), access.endLine(method));
+    }
+
+    /** The method the text delimits for a name the model lacks; {@code null} after recording it as unlocated. */
+    private static LocatedMethod locateByText(BslMethodRecovery.TextScan text, String name, String label,
+        List<String> missing, List<String> unbounded, boolean multi)
+    {
+        var span = text.find(name);
+        if (span == null)
+        {
+            addUnlocated(text, name, label, missing, unbounded);
+            return null;
+        }
+        return locateFromText(text, span, multi ? span.name : name, true);
     }
 
     /** A name the text has no span for: not declared, or declared where the text cannot delimit it. */

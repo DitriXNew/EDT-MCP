@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.EReference;
 
@@ -120,16 +121,7 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
         }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String fqn = JsonUtils.extractStringArgument(params, "fqn");
-        String mode = JsonUtils.extractStringArgument(params, "mode");
-        boolean recursive = JsonUtils.extractBooleanArgument(params, "recursive", false);
-        List<String> items = JsonArrayArguments.extractArrayArgument(params, "items");
-        String objectName = JsonUtils.extractStringArgument(params, "objectName");
-        String direction = JsonUtils.extractStringArgument(params, "direction");
-        int positions = JsonUtils.extractIntArgument(params, POSITIONS, 0);
-        String before = JsonUtils.extractStringArgument(params, "before");
-        String after = JsonUtils.extractStringArgument(params, "after");
-        Request request = new Request(mode == null ? ALPHABETICAL : mode, recursive, items,
-            objectName, direction, params.containsKey(POSITIONS) ? positions : 1, before, after);
+        Request request = requestOf(params);
         try
         {
             request.validate(params.containsKey(POSITIONS));
@@ -154,20 +146,13 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
                 return readOrder(bm.getModel(), ctx.config, fqn, autosort);
             }
             Outcome outcome = reorder(bm.getModel(), ctx.config, fqn, request, autosort);
+            String exportError = exportChanges(ctx.project, outcome, projectName);
+            if (exportError != null)
+            {
+                return exportError;
+            }
+            // Reached only when nothing was queued or EDT accepted every export.
             boolean persisted = true;
-            if (outcome.exports.isEmpty())
-            {
-                WriteScope.recordNothingQueued();
-            }
-            else
-            {
-                persisted = BmTransactions.forceExportToDisk(ctx.project, new ArrayList<>(outcome.exports));
-                if (!persisted)
-                {
-                    return ToolResult.errorAfterMutation("Metadata order changed, but EDT did not accept its export. "
-                        + "Use resync_to_disk for project '" + projectName + "', then read the order back.").toJson();
-                }
-            }
             String verification = refreshCommittedOrder(bm.getModel(), ctx.config, outcome);
             if (verification != null)
             {
@@ -190,6 +175,38 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
             return ToolResult.error("Cannot " + ("list".equals(request.mode) ? "list" : "sort")
                 + " metadata at '" + fqn + "': " + unwrapCauseMessage(e)).toJson();
         }
+    }
+
+    /** The request of the call's arguments. */
+    private static Request requestOf(Map<String, String> params)
+    {
+        String mode = JsonUtils.extractStringArgument(params, "mode");
+        boolean recursive = JsonUtils.extractBooleanArgument(params, "recursive", false);
+        List<String> items = JsonArrayArguments.extractArrayArgument(params, "items");
+        String objectName = JsonUtils.extractStringArgument(params, "objectName");
+        String direction = JsonUtils.extractStringArgument(params, "direction");
+        int positions = JsonUtils.extractIntArgument(params, POSITIONS, 0);
+        String before = JsonUtils.extractStringArgument(params, "before");
+        String after = JsonUtils.extractStringArgument(params, "after");
+        return new Request(mode == null ? ALPHABETICAL : mode, recursive, items,
+            objectName, direction, params.containsKey(POSITIONS) ? positions : 1, before, after);
+    }
+
+    /** Exports the changed owners; the error when EDT did not accept the export, otherwise {@code null}. */
+    private static String exportChanges(IProject project, Outcome outcome, String projectName)
+    {
+        if (outcome.exports.isEmpty())
+        {
+            WriteScope.recordNothingQueued();
+            return null;
+        }
+        boolean persisted = BmTransactions.forceExportToDisk(project, new ArrayList<>(outcome.exports));
+        if (!persisted)
+        {
+            return ToolResult.errorAfterMutation("Metadata order changed, but EDT did not accept its export. "
+                + "Use resync_to_disk for project '" + projectName + "', then read the order back.").toJson();
+        }
+        return null;
     }
 
     static List<Change> plan(Configuration config, String fqn, Request request, MetadataAutoSort.Settings autosort)
@@ -227,25 +244,7 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
             Configuration config = tx.toTransactionObject(source);
             MetadataOrdering.Level level = MetadataOrdering.resolve(config, fqn);
             List<Change> changes = plan(config, fqn, request, autosort);
-            String levelRefusal = ownerRefusal(level.owner(), config, fqn);
-            if (levelRefusal != null)
-            {
-                throw new IllegalArgumentException(levelRefusal);
-            }
-            // Validate every owner before the first move, including locked descendants.
-            Set<MdObject> checked = Collections.newSetFromMap(new IdentityHashMap<>());
-            checked.add(level.owner());
-            for (Change change : changes)
-            {
-                if (!change.moved.isEmpty() && checked.add(change.owner))
-                {
-                    String refusal = ownerRefusal(change.owner, config, change.fqn);
-                    if (refusal != null)
-                    {
-                        throw new IllegalArgumentException(refusal);
-                    }
-                }
-            }
+            requireOwnersWritable(level, changes, config, fqn);
             Outcome result = new Outcome();
             for (Change change : changes)
             {
@@ -254,6 +253,31 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
             }
             return result;
         });
+    }
+
+    /** Refuses the level's owner and, before the first move, every owner of a moving collection. */
+    private static void requireOwnersWritable(MetadataOrdering.Level level, List<Change> changes,
+        Configuration config, String fqn)
+    {
+        String levelRefusal = ownerRefusal(level.owner(), config, fqn);
+        if (levelRefusal != null)
+        {
+            throw new IllegalArgumentException(levelRefusal);
+        }
+        // Validate every owner before the first move, including locked descendants.
+        Set<MdObject> checked = Collections.newSetFromMap(new IdentityHashMap<>());
+        checked.add(level.owner());
+        for (Change change : changes)
+        {
+            if (!change.moved.isEmpty() && checked.add(change.owner))
+            {
+                String refusal = ownerRefusal(change.owner, config, change.fqn);
+                if (refusal != null)
+                {
+                    throw new IllegalArgumentException(refusal);
+                }
+            }
+        }
     }
 
     static String readOrder(IBmModel model, Configuration config, String fqn)
@@ -338,18 +362,24 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
             }
             if ("move".equals(mode))
             {
-                int anchors = (direction == null ? 0 : 1) + (before == null ? 0 : 1) + (after == null ? 0 : 1);
-                if (objectName == null || objectName.isBlank() || anchors != 1
-                    || (direction != null && !Set.of("up", "down").contains(direction))
-                    || positions < 1 || (hasPositions && direction == null))
-                {
-                    throw new IllegalArgumentException("mode move requires objectName and exactly one of direction "
-                        + "(up/down, positive integer positions), before or after. Omit incompatible move parameters.");
-                }
+                validateMove(hasPositions);
             }
             else if (objectName != null || direction != null || hasPositions || before != null || after != null)
             {
                 throw new IllegalArgumentException("objectName/direction/positions/before/after require mode move; omit them otherwise.");
+            }
+        }
+
+        /** Mode move: an object name, exactly one anchor and a usable direction or position count. */
+        private void validateMove(boolean hasPositions)
+        {
+            int anchors = (direction == null ? 0 : 1) + (before == null ? 0 : 1) + (after == null ? 0 : 1);
+            if (objectName == null || objectName.isBlank() || anchors != 1
+                || (direction != null && !Set.of("up", "down").contains(direction))
+                || positions < 1 || (hasPositions && direction == null))
+            {
+                throw new IllegalArgumentException("mode move requires objectName and exactly one of direction "
+                    + "(up/down, positive integer positions), before or after. Omit incompatible move parameters.");
             }
         }
     }
