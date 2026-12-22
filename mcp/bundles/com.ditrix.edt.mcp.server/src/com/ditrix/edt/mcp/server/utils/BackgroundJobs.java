@@ -673,6 +673,9 @@ public final class BackgroundJobs implements AutoCloseable
         }
     }
 
+    /** The job whose work runs on this thread. */
+    private static final ThreadLocalScope.Slot<JobRecord> RUNNING_HERE = new ThreadLocalScope.Slot<>();
+
     /**
      * Jobs admitted whose work has not finished running yet.
      * <p>
@@ -938,7 +941,7 @@ public final class BackgroundJobs implements AutoCloseable
         FutureTask<Void> task = new FutureTask<>(() -> {
             if (record.beginWork())
             {
-                try
+                try (var running = ThreadLocalScope.open(RUNNING_HERE, record))
                 {
                     runWork(record, timeoutMs, work);
                 }
@@ -978,6 +981,30 @@ public final class BackgroundJobs implements AutoCloseable
     JobSnapshot start(long timeoutMs, int maxRunning, String initialProgress, JobWork work)
     {
         return start("background_jobs_test", timeoutMs, maxRunning, initialProgress, work); //$NON-NLS-1$
+    }
+
+    /**
+     * Guards the stop of the job that runs on this thread against a platform call that swallows the interrupt. A stop
+     * that ended before this call and whose interrupt the work has taken itself is left alone.
+     *
+     * @return to run right after the platform call: interrupts this thread again when that call lost a stop
+     */
+    static Runnable keepInterrupt()
+    {
+        JobRecord running = RUNNING_HERE.get();
+        if (running == null)
+        {
+            return () -> { };
+        }
+        boolean pending = Thread.currentThread().isInterrupted();
+        boolean stoppedBefore = running.workInterrupted;
+        return () -> {
+            // The future is cancelled before its interrupt is sent: a later wait sees this check's interrupt or its own.
+            if (pending || !stoppedBefore && running.isWorkCancelled())
+            {
+                Thread.currentThread().interrupt();
+            }
+        };
     }
 
     /** @return whether {@link #close()} has run, so no further job is admitted */
@@ -1501,6 +1528,8 @@ public final class BackgroundJobs implements AutoCloseable
         private String errorMessage;
         private String errorMarker;
         private Future<?> workFuture;
+        /** The work was stopped and its interrupt has been sent. */
+        private volatile boolean workInterrupted;
         private ScheduledFuture<?> deadlineFuture;
         /** Gives the admission slot back; see {@link #releaseSlot()}. */
         private Runnable slotRelease;
@@ -2153,7 +2182,14 @@ public final class BackgroundJobs implements AutoCloseable
             if (future != null)
             {
                 future.cancel(true);
+                workInterrupted = true;
             }
+        }
+
+        /** @return whether {@link #cancelWork} has stopped the work; true before the interrupt is sent */
+        synchronized boolean isWorkCancelled()
+        {
+            return workFuture != null && workFuture.isCancelled();
         }
 
         /** Waits within the budget for the job to complete and, where awaited, for its owner to exit. */
