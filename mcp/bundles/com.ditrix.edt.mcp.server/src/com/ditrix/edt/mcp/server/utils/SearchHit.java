@@ -39,13 +39,10 @@ public final class SearchHit
      */
     public static SearchHit ofPath(String projectRelativePath)
     {
-        if (projectRelativePath == null || projectRelativePath.isEmpty())
-        {
-            throw new IllegalArgumentException("projectRelativePath is required"); //$NON-NLS-1$
-        }
+        // First: it owns the refusal of a missing path.
+        ModuleAddressAnswer module = ModuleAddressAnswer.ofPath(projectRelativePath);
         String template = templateFqn(projectRelativePath);
-        return template != null ? new SearchHit(template, null)
-            : new SearchHit(null, ModuleAddressAnswer.ofPath(projectRelativePath));
+        return template != null ? new SearchHit(template, null) : new SearchHit(null, module);
     }
 
     /**

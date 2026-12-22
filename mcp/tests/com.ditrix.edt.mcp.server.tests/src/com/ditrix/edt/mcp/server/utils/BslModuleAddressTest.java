@@ -88,12 +88,6 @@ public class BslModuleAddressTest
         assertNull(Kind.ofStem("Comment")); //$NON-NLS-1$
     }
 
-    /**
-     * The kinds come from the model: every module reference of every class an owner can have - the metadata
-     * classes, the form content and the BSL model itself - is one of the ten, under its exact feature name,
-     * and is the owner's own feature for that kind. The metadata package declares them all; the one reference
-     * declared elsewhere is the BSL scope spec's, which owns no module.
-     */
     @Test
     public void sourcePathOfNamesNoFileWithoutAKindOrAFolder()
     {
@@ -104,6 +98,12 @@ public class BslModuleAddressTest
         assertNull(BslModuleAddress.sourcePathOf(List.of("Catalog"), Kind.OBJECT_MODULE)); //$NON-NLS-1$
     }
 
+    /**
+     * The kinds come from the model: every module reference of every class an owner can have - the metadata
+     * classes, the form content and the BSL model itself - is one of the ten, under its exact feature name,
+     * and is the owner's own feature for that kind. The metadata package declares them all; the one reference
+     * declared elsewhere is the BSL scope spec's, which owns no module.
+     */
     @Test
     public void everyModuleReferenceInTheMetamodelIsAKind()
     {
