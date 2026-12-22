@@ -250,7 +250,8 @@ final class SidecarProcess implements AutoCloseable {
 
     private String exitReason() throws InterruptedException {
         String reason = "Sidecar exited without response";
-        if (process.waitFor(100, TimeUnit.MILLISECONDS)) {
+        // The streams close before the process has ended: on a loaded machine the exit code comes noticeably later.
+        if (process.waitFor(2, TimeUnit.SECONDS)) {
             int code = process.exitValue();
             reason += " (exit " + String.format("0x%08X", code) + ")";
             if (code == 0xC0000135 || code == 0xC0000139) {
