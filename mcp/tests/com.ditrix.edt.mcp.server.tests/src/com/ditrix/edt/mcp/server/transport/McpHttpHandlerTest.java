@@ -208,12 +208,35 @@ public class McpHttpHandlerTest
     }
 
     @Test
-    public void anInitializePastTheSessionLimitIsRefusedWithItsCodeInTheOwnersWords() throws Exception
+    public void anInitializePastTheSessionLimitClosesTheSessionLeftLongestAgo() throws Exception
     {
         McpHttpHandler route = MockedExchange.route(new com.ditrix.edt.mcp.server.McpServer(), handler);
-        for (int i = 0; i < McpSessionRegistry.MAX_SESSIONS; i++)
+        String left = route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+        String next = route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+        while (route.getSessions().activeCount() < McpSessionRegistry.MAX_SESSIONS)
         {
             route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+        }
+
+        var answer = MockedExchange.post(route, "/mcp", "none", TestFrames.initialize("1")).answer().json();
+
+        assertTrue(answer.toString(), answer.has("result"));
+        org.junit.Assert.assertFalse(route.getSessions().isValid(left));
+        assertTrue(route.getSessions().isValid(next));
+    }
+
+    @Test
+    public void anInitializeIsRefusedInTheOwnersWordsWhenEverySessionHasACallUnderWay() throws Exception
+    {
+        var server = new com.ditrix.edt.mcp.server.McpServer();
+        McpHttpHandler route = MockedExchange.route(server, handler);
+        var transport = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.execution.ToolCallResponder.class);
+        for (int i = 0; i < McpSessionRegistry.MAX_SESSIONS; i++)
+        {
+            String session = route.getSessions().create(com.ditrix.edt.mcp.server.protocol.ClientCapabilities.ABSENT);
+            // A header names a session by an equal string, not by the same one.
+            server.getDeferredHttpCalls().add(new com.ditrix.edt.mcp.server.execution.ActiveToolCall(transport, "tool", 1, null),
+                new String(session));
         }
         // initialize needs no session: the header is not read.
         var error = MockedExchange.post(route, "/mcp", "none", TestFrames.initialize("1")).answer().json()

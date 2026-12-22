@@ -6,9 +6,11 @@
 
 package com.ditrix.edt.mcp.server.protocol;
 
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * The MCP sessions this server has issued.
@@ -30,23 +32,40 @@ import java.util.concurrent.ConcurrentHashMap;
  * and the "unknown session is permissive" rule for capabilities: the two components implement the
  * same MCP session layer, and where they disagreed the client saw the difference.</p>
  *
- * <p>Thread-safe: backed by a concurrent map, so transport threads can create, validate and close
- * sessions concurrently.</p>
+ * <p>Thread-safe: every method holds the registry's monitor, briefly.</p>
  */
 public final class McpSessionRegistry
 {
     /**
-     * Hard cap on concurrently open sessions; {@link #create(ClientCapabilities)} returns
-     * {@code null} past it. Deliberately a cap only, with no idle-eviction sweep - a well-behaved
-     * client sends {@code DELETE /mcp}, and reaching this number means sessions are leaking and
-     * is worth investigating rather than papering over. Sessions do not survive a server
-     * stop/start: the registry belongs to the running listener, and a client whose session
-     * vanished is told to initialize again.
+     * Hard cap on concurrently open sessions. A client may go away without {@code DELETE /mcp}, so at
+     * the cap a new session closes the least recently used one without a call under way. Sessions do
+     * not survive a server stop/start: the registry belongs to the running listener, and a client
+     * whose session vanished is told to initialize again.
      */
     public static final int MAX_SESSIONS = 10_000;
 
-    /** Session id -> the capabilities that session's client declared at initialize. */
-    private final Map<String, ClientCapabilities> sessions = new ConcurrentHashMap<>();
+    /** Session id -> the capabilities its client declared at initialize; least recently used first. */
+    private final Map<String, ClientCapabilities> sessions = new LinkedHashMap<>(16, 0.75f, true);
+
+    private final Predicate<String> busy;
+    private final Runnable onFull;
+    private boolean wasFull;
+
+    /** A registry whose sessions never have a call under way. */
+    public McpSessionRegistry()
+    {
+        this(sessionId -> false, () -> { });
+    }
+
+    /**
+     * @param busy whether a session has a call under way, so it is not closed to make room; must not block
+     * @param onFull run once, when the first session is closed to make room; must not block
+     */
+    public McpSessionRegistry(Predicate<String> busy, Runnable onFull)
+    {
+        this.busy = busy;
+        this.onFull = onFull;
+    }
 
     /**
      * Opens a session for a client that has just initialized.
@@ -54,11 +73,11 @@ public final class McpSessionRegistry
      * @param capabilities the capabilities the client declared; {@code null} is stored as
      *            {@link ClientCapabilities#ABSENT} (the permissive default)
      * @return the freshly issued random UUID session id, or {@code null} when {@link #MAX_SESSIONS}
-     *         sessions are already open
+     *         sessions are already open and each has a call under way
      */
-    public String create(ClientCapabilities capabilities)
+    public synchronized String create(ClientCapabilities capabilities)
     {
-        if (sessions.size() >= MAX_SESSIONS)
+        if (sessions.size() >= MAX_SESSIONS && !closeLeastRecentlyUsed())
         {
             return null;
         }
@@ -67,15 +86,33 @@ public final class McpSessionRegistry
         return sessionId;
     }
 
+    private boolean closeLeastRecentlyUsed()
+    {
+        for (Iterator<String> ids = sessions.keySet().iterator(); ids.hasNext();)
+        {
+            if (!busy.test(ids.next()))
+            {
+                ids.remove();
+                if (!wasFull)
+                {
+                    wasFull = true;
+                    onFull.run();
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Looks a session up ONCE, answering both "is it open?" and "what did its client declare?" -
      * so a concurrent {@code DELETE} cannot land between the two questions and turn a session that
-     * opted out of a feature into a permissive unknown one.
+     * opted out of a feature into a permissive unknown one. Counts as a use of the session.
      *
      * @param sessionId the id from the {@code Mcp-Session-Id} header (may be {@code null})
      * @return that session's capabilities, or {@code null} when the id is absent or unknown
      */
-    public ClientCapabilities capabilitiesOf(String sessionId)
+    public synchronized ClientCapabilities capabilitiesOf(String sessionId)
     {
         if (sessionId == null)
         {
@@ -90,7 +127,7 @@ public final class McpSessionRegistry
      * @param sessionId the id from the {@code Mcp-Session-Id} header (may be {@code null})
      * @return {@code true} when the id belongs to an open session
      */
-    public boolean isValid(String sessionId)
+    public synchronized boolean isValid(String sessionId)
     {
         return sessionId != null && sessions.containsKey(sessionId);
     }
@@ -101,7 +138,7 @@ public final class McpSessionRegistry
      * @param sessionId the session id to close (may be {@code null})
      * @return {@code true} when a session was actually open and is now closed
      */
-    public boolean close(String sessionId)
+    public synchronized boolean close(String sessionId)
     {
         return sessionId != null && sessions.remove(sessionId) != null;
     }
@@ -111,7 +148,7 @@ public final class McpSessionRegistry
      *
      * @return the open session count
      */
-    public int activeCount()
+    public synchronized int activeCount()
     {
         return sessions.size();
     }

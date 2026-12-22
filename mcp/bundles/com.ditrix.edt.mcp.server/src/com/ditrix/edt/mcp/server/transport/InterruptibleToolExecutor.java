@@ -312,7 +312,7 @@ public class InterruptibleToolExecutor
                         JsonRpcErrors.duplicateId(requestId)), refused, server::deliverLater));
                 }
                 call.whenDelivered(() -> server.unregisterToolCall(start.session(), call));
-                if (!start.tracked().add(call))
+                if (!start.tracked().add(call, start.session()))
                 {
                     // Its endpoint is closing: it ends as the endpoint ends its calls.
                     return refuse(call, giveBack, start.tracked()::abort);

@@ -6,9 +6,9 @@
 package com.ditrix.edt.mcp.server.execution;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -21,7 +21,8 @@ import java.util.function.Consumer;
  */
 public final class TrackedCalls
 {
-    private final Set<ActiveToolCall> calls = new HashSet<>();
+    /** Call -> the session it came on, {@code null} for none. */
+    private final Map<ActiveToolCall, Object> calls = new HashMap<>();
     private final Consumer<ActiveToolCall> abort;
     private boolean closed;
 
@@ -38,15 +39,16 @@ public final class TrackedCalls
      * Adds a call that is being handed over.
      *
      * @param call the call
+     * @param session the session it came on, or {@code null}
      * @return false when the endpoint is already closed: the call must not start, and {@link #abort} ends it
      */
-    public synchronized boolean add(ActiveToolCall call)
+    public synchronized boolean add(ActiveToolCall call, Object session)
     {
         if (closed)
         {
             return false;
         }
-        calls.add(call);
+        calls.put(call, session);
         return true;
     }
 
@@ -94,12 +96,18 @@ public final class TrackedCalls
         synchronized (this)
         {
             closed = true;
-            open = new ArrayList<>(calls);
+            open = new ArrayList<>(calls.keySet());
         }
         for (ActiveToolCall call : open)
         {
             abort(call);
         }
+    }
+
+    /** @return whether a call of {@code session} is still in flight */
+    public synchronized boolean hasCallOf(Object session)
+    {
+        return calls.containsValue(session);
     }
 
     /** @return how many calls are tracked; a test seam */
