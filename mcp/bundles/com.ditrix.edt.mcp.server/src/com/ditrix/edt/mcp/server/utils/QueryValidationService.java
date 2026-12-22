@@ -15,6 +15,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
@@ -54,6 +55,9 @@ public class QueryValidationService
     private static final String ERROR_2 = "ERROR"; //$NON-NLS-1$
     private static final String WARNING_2 = "WARNING"; //$NON-NLS-1$
 
+    static final String INHERITED_CHECK_TIMED_OUT = "Time ran out while checking fields inherited from the base "
+        + "configuration, so a missing-field error may be false. Split the query into smaller steps and retry.";
+
     private static final URI LOOKUP = URI.createURI("/nopr/mcp_validation.qldcs"); //$NON-NLS-1$
     public static final int MAX_FUNCTION_DEPTH = 16;
     static final int VALIDATION_SECONDS = 30;
@@ -91,10 +95,9 @@ public class QueryValidationService
                     ? Result.unavailable(dcsMode, "BM model is unavailable for project '" + project.getName()
                         + "'. Check list_projects, wait for project loading and retry.")
                     : BmTransactions.read(model, "ValidateQuery", (tx, monitor) ->
-                        validateNative(project, v8Project, queryText, dcsMode,
-                            () -> budget.isCanceled() || (monitor != null && monitor.isCanceled())));
+                        validateNative(project, v8Project, queryText, dcsMode, budget, monitor));
                 // Includes BM unwind and resource cleanup time, not just validator.validate().
-                result.set(budget.isCanceled() ? canceled(dcsMode) : validation);
+                result.set(budget.finish(validation, dcsMode));
             }
             catch (OperationCanceledError | OperationCanceledException e)
             {
@@ -129,20 +132,37 @@ public class QueryValidationService
 
     protected long nanoTime() { return System.nanoTime(); }
 
-    private final class Budget implements CancelIndicator
+    final class Budget implements CancelIndicator
     {
         private final long started = nanoTime();
         private final CancelIndicator cancellation;
+        private IProgressMonitor monitor;
+        private boolean retryTimedOut;
 
         Budget(CancelIndicator cancellation)
         {
             this.cancellation = cancellation;
         }
 
-        @Override public boolean isCanceled()
+        private boolean requested()
         {
             return Thread.currentThread().isInterrupted() || cancellation.isCanceled()
-                || nanoTime() - started >= java.util.concurrent.TimeUnit.SECONDS.toNanos(VALIDATION_SECONDS);
+                || (monitor != null && monitor.isCanceled());
+        }
+
+        private boolean expired()
+        {
+            return nanoTime() - started >= java.util.concurrent.TimeUnit.SECONDS.toNanos(VALIDATION_SECONDS);
+        }
+
+        @Override public boolean isCanceled()
+        {
+            return requested() || expired();
+        }
+
+        Result finish(Result validation, boolean mode)
+        {
+            return requested() || (!retryTimedOut && expired()) ? canceled(mode) : validation;
         }
     }
 
@@ -169,8 +189,9 @@ public class QueryValidationService
     }
 
     private Result validateNative(IProject project, IV8Project v8Project, String text, boolean dcsMode,
-        CancelIndicator budget)
+        Budget budget, IProgressMonitor monitor)
     {
+        budget.monitor = monitor;
         XtextResource resource = null;
         try
         {
@@ -218,6 +239,7 @@ public class QueryValidationService
         }
         finally
         {
+            budget.monitor = null;
             if (resource != null)
             {
                 ResourceSet set = resource.getResourceSet();
@@ -238,16 +260,9 @@ public class QueryValidationService
         DbViewFieldComputer computer, boolean dcsMode, CancelIndicator indicator)
     {
         if (indicator.isCanceled()) return canceled(dcsMode);
-        List<Problem> problems = new ArrayList<>();
         // Validation installs derived state before the source census.
         List<Issue> nativeIssues = validator.validate(resource, CheckMode.ALL, indicator);
         if (indicator.isCanceled()) return canceled(dcsMode);
-        for (Resource.Diagnostic diagnostic : resource.getErrors())
-            problems.add(new Problem(ERROR_2, diagnostic.getMessage(), diagnostic.getLine(),
-                diagnostic.getColumn(), -1, "resource", null, false));
-        for (Resource.Diagnostic diagnostic : resource.getWarnings())
-            problems.add(new Problem(WARNING_2, diagnostic.getMessage(), diagnostic.getLine(),
-                diagnostic.getColumn(), -1, "resource", null, false));
 
         List<Source> sources = new ArrayList<>();
         var all = resource.getAllContents();
@@ -268,6 +283,43 @@ public class QueryValidationService
                     view == null ? null : new ArrayList<>(view.getFields())));
             }
         }
+        Result first = diagnostics(resource, nativeIssues, dcsMode, indicator, sources);
+        if (!first.available() || nativeIssues.isEmpty()) return first;
+        try
+        {
+            var second = ProjectedReferenceRetry.retry(resource, nativeIssues, validator, computer, indicator);
+            if (!indicator.isCanceled())
+            {
+                if (second == nativeIssues) return first;
+                var result = diagnostics(resource, second, dcsMode, indicator, sources);
+                if (result.available()) return result;
+            }
+        }
+        catch (OperationCanceledError | OperationCanceledException e)
+        {
+            if (!indicator.isCanceled()) throw e;
+        }
+        // The optional pass can exhaust the deadline after the first verdict is complete.
+        if (indicator instanceof Budget budget && !budget.requested() && budget.expired())
+        {
+            budget.retryTimedOut = true;
+            List<Problem> problems = new ArrayList<>(first.issues);
+            problems.add(new Problem(WARNING_2, INHERITED_CHECK_TIMED_OUT, -1, -1, -1, "validator", null, false));
+            return new Result(dcsMode, problems, first.sources, null);
+        }
+        return canceled(dcsMode);
+    }
+
+    private static Result diagnostics(XtextResource resource, List<Issue> nativeIssues, boolean dcsMode,
+        CancelIndicator indicator, List<Source> sources)
+    {
+        List<Problem> problems = new ArrayList<>();
+        for (Resource.Diagnostic diagnostic : resource.getErrors())
+            problems.add(new Problem(ERROR_2, diagnostic.getMessage(), diagnostic.getLine(),
+                diagnostic.getColumn(), -1, "resource", null, false));
+        for (Resource.Diagnostic diagnostic : resource.getWarnings())
+            problems.add(new Problem(WARNING_2, diagnostic.getMessage(), diagnostic.getLine(),
+                diagnostic.getColumn(), -1, "resource", null, false));
         for (Issue issue : nativeIssues)
         {
             if (indicator.isCanceled()) return canceled(dcsMode);
