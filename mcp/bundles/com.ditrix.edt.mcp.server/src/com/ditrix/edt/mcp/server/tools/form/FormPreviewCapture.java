@@ -334,15 +334,35 @@ final class FormPreviewCapture
         boolean tall = frame.showsBottomEdge();
         int nextWidth = wide && !tall ? width : width * 2;
         int nextHeight = tall && !wide ? height : height * 2;
-        if (nextWidth > MAX_SIDE || nextHeight > MAX_SIDE || (long)nextWidth * nextHeight > MAX_PIXELS)
+        if (!fits(nextWidth, nextHeight))
         {
-            throw Refusals.state("The form preview does not fit " + width + "x" + height //$NON-NLS-1$ //$NON-NLS-2$
-                + " pixels, and a cut image is not returned. Choose a smaller resolution or scale in the form editor, " //$NON-NLS-1$
-                + "or read the form with get_metadata_details."); //$NON-NLS-1$
+            throw tooLarge(width, height);
         }
         width = nextWidth;
         height = nextHeight;
         preview.resize(width, height);
+    }
+
+    private static boolean fits(long width, long height)
+    {
+        return width <= MAX_SIDE && height <= MAX_SIDE && width * height <= MAX_PIXELS;
+    }
+
+    /** Refuses a preview of a known size that is over the bound of one image. */
+    static void requireFits(long width, long height)
+    {
+        if (!fits(width, height))
+        {
+            long most = Math.max(1, Math.min(width, MAX_SIDE));
+            throw tooLarge(most, Math.min(height, Math.min(MAX_SIDE, MAX_PIXELS / most)));
+        }
+    }
+
+    private static RuntimeException tooLarge(long width, long height)
+    {
+        return Refusals.state("The form preview does not fit " + width + "x" + height //$NON-NLS-1$ //$NON-NLS-2$
+            + " pixels, and a cut image is not returned. Choose a smaller resolution or scale in the form editor, " //$NON-NLS-1$
+            + "or read the form with get_metadata_details."); //$NON-NLS-1$
     }
 
     private BoundedJob.Deadline deadline(long millis)

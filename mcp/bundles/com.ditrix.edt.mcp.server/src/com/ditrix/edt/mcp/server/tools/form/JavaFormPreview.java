@@ -8,8 +8,6 @@ import org.eclipse.jface.viewers.Viewer;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
-import org.eclipse.swt.graphics.ImageData;
-import org.eclipse.swt.graphics.PaletteData;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Control;
@@ -24,6 +22,9 @@ import com.ditrix.edt.mcp.server.utils.ReflectionUtils;
  */
 final class JavaFormPreview implements FormPreview
 {
+    /** The SWT setting: a number is the zoom, in percent, SWT draws everything with, images included. */
+    private static final String ZOOM_PROPERTY = "swt.autoScale"; //$NON-NLS-1$
+
     private final Viewer viewer;
     private final Object representation;
     private final Object view;
@@ -67,12 +68,13 @@ final class JavaFormPreview implements FormPreview
     @Override
     public RenderedFrame frame() throws Exception
     {
-        return rendered() ? EdtUi.call(this::paint) : null;
+        return rendered() ? EdtUi.call(() -> paint(
+            (Control)ReflectionUtils.invokeMethod(view, "getControl"), Integer.getInteger(ZOOM_PROPERTY, 100))) : null; //$NON-NLS-1$
     }
 
-    private RenderedFrame paint() throws Exception
+    /** The control at that zoom. Read at another zoom than the forced one, the image shows a part of the form only. */
+    static RenderedFrame paint(Control control, int zoom)
     {
-        Control control = (Control)ReflectionUtils.invokeMethod(view, "getControl"); //$NON-NLS-1$
         if (control == null || control.isDisposed())
         {
             return null;
@@ -82,26 +84,28 @@ final class JavaFormPreview implements FormPreview
         {
             return null;
         }
-        // An image without an alpha channel: the text of the form is lost in one that has it.
-        Image image = new Image(control.getDisplay(),
-            new ImageData(size.x, size.y, 24, new PaletteData(0xFF, 0xFF00, 0xFF0000)));
-        GC gc = new GC(image);
+        FormPreviewCapture.requireFits((long)size.x * zoom / 100, (long)size.y * zoom / 100);
+        // A drawer image: it is painted at the zoom it is read at, and has no alpha channel to lose the text in.
+        Image image = new Image(control.getDisplay(), (gc, width, height) -> paint(control, gc, size), size.x, size.y);
         try
         {
-            gc.setBackground(control.getBackground());
-            gc.fillRectangle(0, 0, size.x, size.y);
-            Event paint = new Event();
-            paint.gc = gc;
-            paint.width = size.x;
-            paint.height = size.y;
-            control.notifyListeners(SWT.Paint, paint);
-            return RenderedFrame.of(image.getImageData());
+            return RenderedFrame.of(image.getImageData(zoom));
         }
         finally
         {
-            gc.dispose();
             image.dispose();
         }
+    }
+
+    private static void paint(Control control, GC gc, Point size)
+    {
+        gc.setBackground(control.getBackground());
+        gc.fillRectangle(0, 0, size.x, size.y);
+        Event paint = new Event();
+        paint.gc = gc;
+        paint.width = size.x;
+        paint.height = size.y;
+        control.notifyListeners(SWT.Paint, paint);
     }
 
     @Override

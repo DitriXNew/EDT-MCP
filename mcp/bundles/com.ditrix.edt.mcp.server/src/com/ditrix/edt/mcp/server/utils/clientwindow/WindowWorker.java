@@ -19,13 +19,18 @@ final class WindowWorker<T>
     private final FutureTask<T> task;
     private final Thread thread;
     private volatile boolean running;
+    private Runnable ended = () -> { };
 
     WindowWorker(String name, Callable<T> call)
     {
         task = new FutureTask<>(call);
         thread = new Thread(() -> {
             try { task.run(); }
-            finally { running = false; }
+            finally
+            {
+                running = false;
+                ended.run();
+            }
         }, name);
         thread.setDaemon(true);
     }
@@ -39,6 +44,13 @@ final class WindowWorker<T>
     {
         running = true;
         thread.start();
+    }
+
+    /** @param whenEnded runs on the worker once the call has really returned, also after a timeout */
+    void start(Runnable whenEnded)
+    {
+        ended = whenEnded;
+        start();
     }
 
     T answer(long millis) throws InterruptedException, ExecutionException, TimeoutException

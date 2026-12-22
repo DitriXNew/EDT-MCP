@@ -25,7 +25,7 @@ public final class RenderWindow
 
     private static final int CLIENT_WITH_FULL_CONTENT = 1 | 2; // PW_CLIENTONLY | PW_RENDERFULLCONTENT
 
-    /** The last print of each render process: a hung one gets no second worker. */
+    /** The print each render process still owes: a hung one gets no second worker. */
     private static final Map<Long, WindowWorker<?>> PRINTS = new HashMap<>();
 
     private final String id;
@@ -84,19 +84,34 @@ public final class RenderWindow
     /** Runs the call for that process, or gives {@code null} when it or an earlier one does not return in time. */
     static <T> T bounded(long pid, long millis, Callable<T> call) throws Exception // NOSONAR the call's own failure
     {
+        WindowWorker<T> worker = begin(pid, call);
+        return worker == null ? null : answer(pid, worker, millis);
+    }
+
+    /** Starts the call, or gives {@code null} while an earlier one for that process has not returned. */
+    static <T> WindowWorker<T> begin(long pid, Callable<T> call)
+    {
         WindowWorker<T> worker = new WindowWorker<>("EDT-MCP form preview print", call); //$NON-NLS-1$
         synchronized (PRINTS)
         {
-            PRINTS.values().removeIf(earlier -> !earlier.running());
-            if (PRINTS.putIfAbsent(pid, worker) != null)
+            if (PRINTS.containsKey(pid))
             {
                 return null;
             }
-            worker.start();
+            worker.start(() -> forget(pid, worker));
+            PRINTS.put(pid, worker);
         }
+        return worker;
+    }
+
+    static <T> T answer(long pid, WindowWorker<T> worker, long millis) throws Exception // NOSONAR the call's own failure
+    {
         try
         {
-            return worker.answer(millis);
+            T answer = worker.answer(millis);
+            // The call has returned: the next one need not wait for the end of the thread.
+            forget(pid, worker);
+            return answer;
         }
         catch (TimeoutException e)
         {
@@ -104,7 +119,25 @@ public final class RenderWindow
         }
         catch (ExecutionException e)
         {
+            forget(pid, worker);
             throw e.getCause() instanceof Exception failure ? failure : e;
+        }
+    }
+
+    private static void forget(long pid, WindowWorker<?> worker)
+    {
+        synchronized (PRINTS)
+        {
+            PRINTS.remove(pid, worker);
+        }
+    }
+
+    /** Whether a print of that process has not returned yet. */
+    static boolean printing(long pid)
+    {
+        synchronized (PRINTS)
+        {
+            return PRINTS.containsKey(pid);
         }
     }
 
