@@ -2,6 +2,7 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.metadata.adopt;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -76,6 +77,7 @@ public class AdoptedUpdateRunTest
     @Test
     public void testAnInterruptedCallerStillWaitsForTheWorkerAndKeepsItsInterrupt() throws Exception
     {
+        CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         AtomicBoolean workerEnded = new AtomicBoolean();
         AtomicBoolean endedBeforeReturn = new AtomicBoolean();
@@ -103,6 +105,7 @@ public class AdoptedUpdateRunTest
         Thread caller = new Thread(() -> {
             Thread.currentThread().interrupt();
             AdoptedUpdateRun.runOnWorker(() -> {
+                entered.countDown();
                 release.await();
                 workerEnded.set(true);
             }, stopped);
@@ -112,12 +115,15 @@ public class AdoptedUpdateRunTest
         caller.start();
         try
         {
+            assertTrue("the worker runs", entered.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (caller.isAlive() && caller.getState() != Thread.State.WAITING && System.nanoTime() < deadline)
+            Thread.State state = caller.getState();
+            while (state != Thread.State.WAITING && state != Thread.State.TERMINATED && System.nanoTime() < deadline)
             {
                 Thread.onSpinWait();
+                state = caller.getState();
             }
-            assertTrue("the interrupted caller waits for the worker", caller.isAlive()); //$NON-NLS-1$
+            assertEquals("the interrupted caller waits for the worker", Thread.State.WAITING, state); //$NON-NLS-1$
         }
         finally
         {
