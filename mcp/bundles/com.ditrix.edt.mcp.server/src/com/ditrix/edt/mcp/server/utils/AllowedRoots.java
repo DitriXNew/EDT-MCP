@@ -220,7 +220,7 @@ public final class AllowedRoots
     {
         String base = folder == null || folder.getFileName() == null ? "" //$NON-NLS-1$
             : NOT_NAME.matcher(folder.getFileName().toString()).replaceAll("-"); //$NON-NLS-1$
-        base = base.replaceAll("^-+|-+$", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        base = base.replaceAll("(?:^-+)|(?:-+$)", ""); //$NON-NLS-1$ //$NON-NLS-2$
         if (base.isEmpty())
         {
             base = "root"; //$NON-NLS-1$

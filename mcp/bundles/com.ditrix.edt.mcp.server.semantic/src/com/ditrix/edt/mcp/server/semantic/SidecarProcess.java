@@ -75,7 +75,10 @@ final class SidecarProcess implements AutoCloseable {
                 if (line == null || !replies.offer(line)) { break; }
             }
         } catch (IOException e) { /* The waiting caller observes EOF. */ }
-        finally { replies.offer(EOF); }
+        finally {
+            // EOF must reach a waiting request; a full queue means the sidecar broke the protocol, so drop the oldest line.
+            while (!replies.offer(EOF)) { replies.poll(); }
+        }
     }
 
     // On the stderr thread: logs the lines the filter lets through until the process ends.

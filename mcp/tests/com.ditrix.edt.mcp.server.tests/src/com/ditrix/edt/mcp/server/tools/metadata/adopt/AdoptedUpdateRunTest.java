@@ -2,6 +2,7 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.tools.metadata.adopt;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -9,6 +10,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
@@ -70,6 +72,66 @@ public class AdoptedUpdateRunTest
         {
             assertNotNull("the extension is free once the update ended", again); //$NON-NLS-1$
         }
+    }
+
+    @Test
+    public void testAnInterruptedCallerStillWaitsForTheWorkerAndKeepsItsInterrupt() throws Exception
+    {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean workerEnded = new AtomicBoolean();
+        AtomicBoolean endedBeforeReturn = new AtomicBoolean();
+        AtomicBoolean interruptKept = new AtomicBoolean();
+        AdoptedUpdateRun.Pump stopped = new AdoptedUpdateRun.Pump()
+        {
+            @Override
+            public boolean stopped()
+            {
+                return true;
+            }
+
+            @Override
+            public void turn()
+            {
+                // Never turned: the loop is stopped.
+            }
+
+            @Override
+            public void wake()
+            {
+                // Nothing sleeps in this loop.
+            }
+        };
+        Thread caller = new Thread(() -> {
+            Thread.currentThread().interrupt();
+            AdoptedUpdateRun.runOnWorker(() -> {
+                entered.countDown();
+                release.await();
+                workerEnded.set(true);
+            }, stopped);
+            endedBeforeReturn.set(workerEnded.get());
+            interruptKept.set(Thread.currentThread().isInterrupted());
+        });
+        caller.start();
+        try
+        {
+            assertTrue("the worker runs", entered.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            Thread.State state = caller.getState();
+            while (state != Thread.State.WAITING && state != Thread.State.TERMINATED && System.nanoTime() < deadline)
+            {
+                Thread.onSpinWait();
+                state = caller.getState();
+            }
+            assertEquals("the interrupted caller waits for the worker", Thread.State.WAITING, state); //$NON-NLS-1$
+        }
+        finally
+        {
+            release.countDown();
+        }
+        caller.join(10_000L);
+        assertTrue("the worker ended before the caller returned", endedBeforeReturn.get()); //$NON-NLS-1$
+        assertTrue("the caller's interrupt survives the wait", interruptKept.get()); //$NON-NLS-1$
     }
 
     @Test
