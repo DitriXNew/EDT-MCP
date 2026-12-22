@@ -20,6 +20,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -715,6 +716,14 @@ public final class BackgroundJobs implements AutoCloseable
     BackgroundJobs(int maxStoredJobs, int workerThreads,
         long committedCancellationHandlerTimeoutMs)
     {
+        this(maxStoredJobs, workerThreads, committedCancellationHandlerTimeoutMs,
+            DaemonThreads.numbered("EDT-MCP background-job-worker")); //$NON-NLS-1$
+    }
+
+    /** Package-local constructor with the worker threads of a test that steps through a stop. */
+    BackgroundJobs(int maxStoredJobs, int workerThreads,
+        long committedCancellationHandlerTimeoutMs, ThreadFactory workerFactory)
+    {
         if (maxStoredJobs < 1 || workerThreads < 1 || committedCancellationHandlerTimeoutMs < 1L)
         {
             throw new IllegalArgumentException("BackgroundJobs limits must be positive"); //$NON-NLS-1$
@@ -722,8 +731,7 @@ public final class BackgroundJobs implements AutoCloseable
         this.maxStoredJobs = maxStoredJobs;
         this.workerThreads = workerThreads;
         this.committedCancellationHandlerTimeoutMs = committedCancellationHandlerTimeoutMs;
-        workers = Executors.newFixedThreadPool(workerThreads,
-            DaemonThreads.numbered("EDT-MCP background-job-worker")); //$NON-NLS-1$
+        workers = Executors.newFixedThreadPool(workerThreads, workerFactory);
         // A job's deadline is cancelled when the job ends first, as most do: the timer drops it at once.
         deadlines = DaemonThreads.timer(DaemonThreads.named("EDT-MCP background-job-deadline"), //$NON-NLS-1$
             DaemonThreads.IDLE_THREAD_SECONDS);
@@ -996,13 +1004,21 @@ public final class BackgroundJobs implements AutoCloseable
         {
             return () -> { };
         }
-        boolean pending = Thread.currentThread().isInterrupted();
-        boolean stoppedBefore = running.workInterrupted;
+        boolean pending;
+        boolean stoppedBefore;
+        // Under the lock a stop has sent its interrupt or has not begun: it is counted on one side only.
+        synchronized (running.interruptLock)
+        {
+            pending = Thread.currentThread().isInterrupted();
+            stoppedBefore = running.workInterrupted;
+        }
         return () -> {
-            // The future is cancelled before its interrupt is sent: a later wait sees this check's interrupt or its own.
-            if (pending || !stoppedBefore && running.isWorkCancelled())
+            synchronized (running.interruptLock)
             {
-                Thread.currentThread().interrupt();
+                if (pending || !stoppedBefore && running.workInterrupted)
+                {
+                    Thread.currentThread().interrupt();
+                }
             }
         };
     }
@@ -1528,8 +1544,10 @@ public final class BackgroundJobs implements AutoCloseable
         private String errorMessage;
         private String errorMarker;
         private Future<?> workFuture;
+        /** Held while a stop sends its interrupt; guards {@link #workInterrupted}. */
+        private final Object interruptLock = new Object();
         /** The work was stopped and its interrupt has been sent. */
-        private volatile boolean workInterrupted;
+        private boolean workInterrupted;
         private ScheduledFuture<?> deadlineFuture;
         /** Gives the admission slot back; see {@link #releaseSlot()}. */
         private Runnable slotRelease;
@@ -2181,15 +2199,12 @@ public final class BackgroundJobs implements AutoCloseable
             }
             if (future != null)
             {
-                future.cancel(true);
-                workInterrupted = true;
+                synchronized (interruptLock)
+                {
+                    future.cancel(true);
+                    workInterrupted = true;
+                }
             }
-        }
-
-        /** @return whether {@link #cancelWork} has stopped the work; true before the interrupt is sent */
-        synchronized boolean isWorkCancelled()
-        {
-            return workFuture != null && workFuture.isCancelled();
         }
 
         /** Waits within the budget for the job to complete and, where awaited, for its owner to exit. */
