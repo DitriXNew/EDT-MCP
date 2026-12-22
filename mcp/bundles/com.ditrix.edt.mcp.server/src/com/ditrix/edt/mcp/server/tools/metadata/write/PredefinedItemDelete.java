@@ -121,7 +121,7 @@ final class PredefinedItemDelete
             () -> performPredefinedItemDelete(ctx.project, target.ownerId, normFqn, ref, refScan, force));
     }
 
-    private static ConsentPreview predefinedConsent(String normFqn, PredefinedWriter.PredefinedRef ref,
+    static ConsentPreview predefinedConsent(String normFqn, PredefinedWriter.PredefinedRef ref,
         PredefinedWriter.DeletePreview preview, PredefinedRefScan refScan)
     {
         int cascadeTotal = 1 + preview.descendantCount;
@@ -145,6 +145,7 @@ final class PredefinedItemDelete
             consentSubtitle.append(' ').append(refScan.refs.size())
                 .append(" incoming reference(s) will be left dangling."); //$NON-NLS-1$
         }
+        consentSubtitle.append(missingReferencesNote(refScan));
         return new ConsentPreview(
             "Delete predefined item", //$NON-NLS-1$
             consentSubtitle.toString(), cascadeTotal, Collections.singletonList(normFqn));
@@ -158,7 +159,7 @@ final class PredefinedItemDelete
      * did NOT run to completion, that the check could not be completed (so a confirm=true may still
      * be blocked) - so a caller sees the block coming before ever calling confirm=true.
      */
-    private String buildPredefinedItemDeletePreview(String normFqn, PredefinedWriter.PredefinedRef ref,
+    static String buildPredefinedItemDeletePreview(String normFqn, PredefinedWriter.PredefinedRef ref,
         PredefinedWriter.DeletePreview preview, PredefinedRefScan refScan)
     {
         Map<String, Object> head = new java.util.LinkedHashMap<>();
@@ -204,7 +205,7 @@ final class PredefinedItemDelete
                 .append(" place(s) that cannot be auto-cleaned: a confirm=true delete will be BLOCKED " //$NON-NLS-1$
                     + "unless force=true is also passed (force leaves these references dangling)."); //$NON-NLS-1$
         }
-        message.append(" Call confirm=true to apply."); //$NON-NLS-1$
+        message.append(missingReferencesNote(refScan)).append(" Call confirm=true to apply."); //$NON-NLS-1$
 
         ToolResult result = ToolResult.success()
             .put(McpKeys.ACTION, DeleteMetadataService.VAL_PREVIEW)
@@ -212,9 +213,21 @@ final class PredefinedItemDelete
             .put(DeleteMetadataService.KEY_REFACTORING_TITLE, "Delete predefined item " + ref.itemName) //$NON-NLS-1$
             .put(DeleteMetadataService.KEY_ITEMS, items)
             .put(DeleteMetadataService.KEY_BLOCKING, wouldBlock);
-        return putBlockingReferences(result, refScan.refs)
+        return putScanState(putBlockingReferences(result, refScan.refs), refScan)
             .put(McpKeys.MESSAGE, message.toString())
             .toJson();
+    }
+
+    /** The sentence for a project whose BSL index may lack references; empty when EDT checks every module. */
+    static String missingReferencesNote(PredefinedRefScan refScan)
+    {
+        return refScan.skippedChecks.any() ? ' ' + refScan.skippedChecks.referencesNote() : ""; //$NON-NLS-1$
+    }
+
+    /** Flags a completed scan whose BSL index may lack references; an incomplete one is told by the message. */
+    static ToolResult putScanState(ToolResult result, PredefinedRefScan refScan)
+    {
+        return refScan.skippedChecks.any() ? result.put(DeleteProblems.KEY_BSL_SCAN_COMPLETE, false) : result;
     }
 
     /**
@@ -281,7 +294,13 @@ final class PredefinedItemDelete
         }
 
         boolean persisted = BmTransactions.forceExportToDisk(project, canonicalOwnerFqnHolder[0]);
-        PredefinedWriter.DeletePreview txPreview = txPreviewHolder[0];
+        return executedAnswer(normFqn, ref, txPreviewHolder[0], refScan, force, persisted);
+    }
+
+    /** The answer of a committed delete; {@code txPreview} counts the nested items it removed. */
+    static String executedAnswer(String normFqn, PredefinedWriter.PredefinedRef ref,
+        PredefinedWriter.DeletePreview txPreview, PredefinedRefScan refScan, boolean force, boolean persisted)
+    {
         // Cascade is driven by the CONTAINMENT descendant count, not isFolder: a ChartOfAccounts
         // parent account (isFolder=false) still cascades its childItems, so the executed-result
         // message must report the nested count too (the "(with its N nested item(s))" clause below is
@@ -294,7 +313,7 @@ final class PredefinedItemDelete
             .put("fqn", MetadataTypeUtils.toCanonicalEnglishFqn(normFqn)) //$NON-NLS-1$
             .put("forced", force); //$NON-NLS-1$
         StringBuilder message =
-            new StringBuilder("Deleted predefined item '" + itemName + FROM + ref.ownerFqn()); //$NON-NLS-1$
+            new StringBuilder("Deleted predefined item '" + ref.itemName + FROM + ref.ownerFqn()); //$NON-NLS-1$
         if (cascaded)
         {
             message.append(" (with its ").append(txPreview.descendantCount).append(" nested item(s))"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -316,6 +335,7 @@ final class PredefinedItemDelete
                 .append(" incoming reference(s) were left dangling."); //$NON-NLS-1$
             putBlockingReferences(result, refScan.refs);
         }
-        return result.put(McpKeys.MESSAGE, message.toString()).toJson();
+        message.append(missingReferencesNote(refScan));
+        return putScanState(result, refScan).put(McpKeys.MESSAGE, message.toString()).toJson();
     }
 }

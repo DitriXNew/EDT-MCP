@@ -24,7 +24,7 @@ Output shape (verified live against the committed TestConfiguration fixture):
 
   [**Scan incomplete:** <why>]          (optional paragraph: a search-scope project is not
                                         ready, adopted copies could not be searched, or EDT
-                                        runs without project checks; the count may be low)
+                                        skips its checks in the scope; the count may be low)
 
   - <metadata path> [ - <feature>]      (one per metadata reference, sorted)
   ...

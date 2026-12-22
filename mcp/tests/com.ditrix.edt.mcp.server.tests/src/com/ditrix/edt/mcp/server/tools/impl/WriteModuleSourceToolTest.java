@@ -30,6 +30,7 @@ import com.ditrix.edt.mcp.server.utils.AdoptedModuleStateTestFixtures;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -2791,6 +2792,9 @@ public class WriteModuleSourceToolTest
         int watchesClosed;
         /** Everything but the watch: probes, waits and reads. */
         int asked;
+        List<ModuleMarkers.Entry> markers = Arrays.asList(new ModuleMarkers.Entry(
+            com._1c.g5.v8.dt.validation.marker.MarkerSeverity.MINOR, "doc-comment-type", "msg", 4)); //$NON-NLS-1$ //$NON-NLS-2$
+        SkippedChecks skippedChecks = SkippedChecks.NONE;
 
         FixedValidation(boolean validationFinishes)
         {
@@ -2849,21 +2853,25 @@ public class WriteModuleSourceToolTest
         public List<ModuleMarkers.Entry> read(String projectName, String modulePath, long timeoutMs)
         {
             asked++;
-            return Arrays.asList(new ModuleMarkers.Entry(
-                com._1c.g5.v8.dt.validation.marker.MarkerSeverity.MINOR, "doc-comment-type", "msg", 4)); //$NON-NLS-1$ //$NON-NLS-2$
+            return markers;
         }
 
         @Override
-        public boolean checksDisabled()
+        public SkippedChecks skippedChecks(String projectName)
         {
-            return false;
+            return skippedChecks;
         }
     }
 
     private static ModuleMarkers.Report markersReport(boolean validationFinishes)
     {
+        return markersReport(new FixedValidation(validationFinishes));
+    }
+
+    private static ModuleMarkers.Report markersReport(FixedValidation env)
+    {
         // A module that did not exist: its baseline is empty, and the one marker read below is the closing one.
-        ModuleMarkers.Observation observation = ModuleMarkers.Observation.open(new FixedValidation(validationFinishes));
+        ModuleMarkers.Observation observation = ModuleMarkers.Observation.open(env);
         observation.takeBaseline("P", "CommonModules/OK/Module.bsl", false, () -> 1L); //$NON-NLS-1$ //$NON-NLS-2$
         return observation.report(10_000L, () -> true);
     }
@@ -2911,6 +2919,22 @@ public class WriteModuleSourceToolTest
         assertTrue(response, response.contains("EDT validation of the written module finished: 1 markers (1 new).")); //$NON-NLS-1$
         assertTrue(response, response.contains("| MINOR | doc-comment-type | 4 | msg |")); //$NON-NLS-1$
         assertTrue(response, response.indexOf("**New markers (1)**") < response.indexOf("**Markers (1)**")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testAWriteThatEdtDoesNotCheckIsNotReportedAsValidated()
+    {
+        FixedValidation env = new FixedValidation(true);
+        env.markers = List.of();
+        env.skippedChecks = new SkippedChecks(false, List.of("P")); //$NON-NLS-1$
+        String response = WriteModuleSourceTool.buildSuccessResponse("P", "CommonModules/OK/Module.bsl", "append", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            false, twoLines(), true, 1, null, null, AdoptedModuleState.Result.notApplicable(), null, markersReport(env));
+        assertTrue(response, response.contains("status: success\n")); //$NON-NLS-1$
+        assertTrue(response, response.contains("markersIncomplete: true\nmarkersIncompleteReason: checksDisabled\n" //$NON-NLS-1$
+            + "markerCount: 0\n---\n")); //$NON-NLS-1$
+        assertTrue(response, response.contains("EDT does not check the written module: the setting " //$NON-NLS-1$
+            + "'Disable massive checks computation' is on in project(s) P. New errors are unknown")); //$NON-NLS-1$
+        assertFalse(response, response.contains("validation of the written module finished")); //$NON-NLS-1$
     }
 
     @Test

@@ -306,6 +306,10 @@ public final class MdClassDelete
                     : " and its " + descendants.size() + " nested subsystem(s)") //$NON-NLS-1$ //$NON-NLS-2$
                 + " and cascades reference cleanup (forms, metadata; BSL code is not rewritten)."; //$NON-NLS-1$
         }
+        if (problems.skippedChecks.any())
+        {
+            subtitle += ' ' + problems.skippedChecks.referencesNote();
+        }
         List<String> deletionTargets = new ArrayList<>();
         deletionTargets.add(fqn);
         deletionTargets.addAll(descendants);

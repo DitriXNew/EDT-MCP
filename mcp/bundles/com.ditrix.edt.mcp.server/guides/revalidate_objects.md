@@ -25,6 +25,11 @@ When finished within the wait, the original terminal Markdown is returned inline
 front-matter summary (tool, status, project, mode `full`/`objects`, counts) and, for object mode, sections listing
 which FQNs were **Validated**, **Not found**, and **Skipped (no persistent id)**.
 
+When EDT skips its checks the summary has `checks`. With the project setting `Disable massive checks computation`
+on, object mode still checks the named objects, what they own and their modules (`namedObjectsOnly`); what EDT
+skipped even so is listed as **Not checked**. Full mode (and any mode in an EDT started with
+`-DdisableProjectChecks`) refreshes the project but re-checks nothing (`skipped`).
+
 ## Notes & gotchas
 - Full-project mode runs an incremental build and can be heavy on a large configuration; object mode is targeted
   and faster.

@@ -10,12 +10,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 
 /** Renders scope and presentation warnings for project problem reports. */
-final class ProblemWarnings
+public final class ProblemWarnings
 {
     private ProblemWarnings()
     {
+    }
+
+    /** Appends the line for projects whose checks EDT skips, so an empty answer does not read as clean. */
+    public static void appendSkippedChecks(StringBuilder md, SkippedChecks skipped)
+    {
+        if (skipped.any())
+        {
+            md.append("\n> ⚠️ ").append(skipped.problemsNote()); //$NON-NLS-1$
+        }
     }
 
     /**

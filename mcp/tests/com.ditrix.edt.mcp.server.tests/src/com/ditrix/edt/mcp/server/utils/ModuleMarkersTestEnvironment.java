@@ -69,7 +69,7 @@ public class ModuleMarkersTestEnvironment implements ModuleMarkers.Environment
     RuntimeException checksDisabledFailure;
     List<Entry> after = new ArrayList<>();
     RuntimeException readFailure;
-    boolean checksDisabled;
+    SkippedChecks skippedChecks = SkippedChecks.NONE;
     int derivedDataWaits;
     final List<Long> derivedDataTimeouts = new ArrayList<>();
     final List<Long> readTimeouts = new ArrayList<>();
@@ -236,13 +236,13 @@ public class ModuleMarkersTestEnvironment implements ModuleMarkers.Environment
     }
 
     @Override
-    public boolean checksDisabled()
+    public SkippedChecks skippedChecks(String projectName)
     {
         if (checksDisabledFailure != null)
         {
             throw checksDisabledFailure;
         }
-        return checksDisabled;
+        return skippedChecks;
     }
 
     /** The baseline of {@link #report} when the markers before the write could not be read. */

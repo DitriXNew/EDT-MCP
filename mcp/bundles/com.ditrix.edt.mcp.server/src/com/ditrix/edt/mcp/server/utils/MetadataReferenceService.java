@@ -15,7 +15,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
-import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -232,7 +231,7 @@ public class MetadataReferenceService
     static ReferenceScanResult strictResult(ReferenceCollector collector)
     {
         return new ReferenceScanResult(collector.getAllReferences(),
-            collector.isBslScanComplete() && !collector.isTruncated());
+            collector.isBslScanComplete() && !collector.isTruncated(), collector.skippedChecks);
     }
 
     /** The target, its collector and the base project of an adopted copy, all read in one model read. */
@@ -368,9 +367,9 @@ public class MetadataReferenceService
                 + "and inspect the EDT log."; //$NON-NLS-1$
             note = note == null ? targetNote : note + "\n\n" + targetNote; //$NON-NLS-1$
         }
-        if (collector.projectChecksDisabled)
+        String checksNote = skippedChecksScanNote(objectFqn, collector.skippedChecks);
+        if (checksNote != null)
         {
-            String checksNote = checksDisabledScanNote(objectFqn);
             note = note == null ? checksNote : note + "\n\n" + checksNote; //$NON-NLS-1$
         }
         if (note == null && collector.bslScanIncompleteForReport)
@@ -548,13 +547,28 @@ public class MetadataReferenceService
             + "; BSL references to the copies are marked with their project."; //$NON-NLS-1$
     }
 
-    /** The note for an EDT started with project checks disabled: deep analysis never indexes those references. */
-    static String checksDisabledScanNote(String objectFqn)
+    /**
+     * The note for a scope where EDT skips its checks: deep analysis never indexes those references.
+     * {@code null} when the checks run in the whole scope.
+     */
+    static String skippedChecksScanNote(String objectFqn, SkippedChecks skipped)
     {
-        return "**Scan incomplete:** EDT runs with project checks disabled (-DdisableProjectChecks). " //$NON-NLS-1$
-            + INDEXED_AFTER_CHECKS + ", so BSL references to " + objectFqn //$NON-NLS-1$
-            + " may be missing and the count above may be low. " //$NON-NLS-1$
-            + "Use search_in_code for a literal search of the object name."; //$NON-NLS-1$
+        if (!skipped.any())
+        {
+            return null;
+        }
+        String literalSearch = " may be missing and the count above may be low. " //$NON-NLS-1$
+            + "Use search_in_code for a literal search of the object name"; //$NON-NLS-1$
+        if (skipped.everywhere())
+        {
+            return "**Scan incomplete:** " + skipped.cause() + ". " //$NON-NLS-1$ //$NON-NLS-2$
+                + INDEXED_AFTER_CHECKS + ", so BSL references to " + objectFqn + literalSearch + '.'; //$NON-NLS-1$
+        }
+        return "**Scan incomplete:** " + skipped.cause() //$NON-NLS-1$
+            + ", so EDT does not check modules changed outside its module editor there. " + INDEXED_AFTER_CHECKS //$NON-NLS-1$
+            + ", so BSL references to " + objectFqn + " in these projects" + literalSearch //$NON-NLS-1$ //$NON-NLS-2$
+            + ", or ask the user to turn the setting off in " + SkippedChecks.PROJECT_SETTING_PAGE //$NON-NLS-1$
+            + " and retry once list_projects reports every project ready."; //$NON-NLS-1$
     }
 
     /** Why the diagnostic scan's index or target set may be incomplete. */
@@ -854,11 +868,14 @@ public class MetadataReferenceService
     {
         public final List<ReferenceInfo> refs;
         public final boolean complete;
+        /** Where EDT skips the checks that fill the BSL index: a completed scan may still lack references there. */
+        public final SkippedChecks skippedChecks;
 
-        ReferenceScanResult(List<ReferenceInfo> refs, boolean complete)
+        ReferenceScanResult(List<ReferenceInfo> refs, boolean complete, SkippedChecks skippedChecks)
         {
             this.refs = refs;
             this.complete = complete;
+            this.skippedChecks = skippedChecks;
         }
     }
 
@@ -952,8 +969,8 @@ public class MetadataReferenceService
          * with no extension project holds no adopted copy (see {@link #recordAdoptedTargetsOutcome}).
          */
         private boolean bslScanIncompleteForReport;
-        /** EDT runs without project checks, so its deep analysis never indexes manager references. */
-        private boolean projectChecksDisabled;
+        /** Where EDT skips its checks, so its deep analysis never indexes manager references. */
+        private SkippedChecks skippedChecks = SkippedChecks.NONE;
 
         /** See {@link #bslScanComplete}. */
         boolean isBslScanComplete()
@@ -1441,20 +1458,23 @@ public class MetadataReferenceService
             Supplier<BslReferenceSearch> searchLookup,
             Function<IProject, SearchDependenciesResult> searchScopeLookup)
         {
-            collectBslReferences(target, searchLookup, searchScopeLookup,
-                WrittenObjectMarkers.PLATFORM::checksDisabled);
+            collectBslReferences(target, searchLookup, searchScopeLookup, SkippedChecks::in);
         }
 
-        /** Package-visible seam: {@code checksDisabled} reports whether EDT runs without project checks. */
+        /** The projects a search over the whole index reads. Package-visible seam. */
+        Collection<IProject> indexedProjects()
+        {
+            return SkippedChecks.startedProjects();
+        }
+
+        /** Package-visible seam: {@code skippedChecksLookup} names where in the scope EDT skips its checks. */
         void collectBslReferences(IBmObject target,
             Supplier<BslReferenceSearch> searchLookup,
             Function<IProject, SearchDependenciesResult> searchScopeLookup,
-            BooleanSupplier checksDisabled)
+            Function<Collection<IProject>, SkippedChecks> skippedChecksLookup)
         {
             try
             {
-                // Report-only: the strict result keeps its meaning (a finder that ran over the index).
-                projectChecksDisabled = checksDisabled.getAsBoolean();
                 BslReferenceSearch search = searchLookup.get();
 
                 if (search == null)
@@ -1469,6 +1489,10 @@ public class MetadataReferenceService
 
                 SearchDependenciesResult searchDependencies = searchScopeLookup.apply(bslScope);
                 captureScanGap(searchDependencies);
+                // Report-only: the strict result keeps its meaning (a finder that ran over the index).
+                // Without a determined scope the search runs over the whole index, so every project counts.
+                skippedChecks = skippedChecksLookup.apply(searchDependencies.isDetermined()
+                    ? searchDependencies.getProjects() : indexedProjects());
 
                 BslReferenceTargets.Resolution baseTargets = BslReferenceTargets.resolve(target);
                 List<URI> targetURIs = new ArrayList<>(baseTargets.targetURIs());
@@ -1505,7 +1529,7 @@ public class MetadataReferenceService
          */
         void collectBslReferencesFromBase(IProject baseProject, IBmObject baseTarget,
             Supplier<BslReferenceSearch> searchLookup, Function<IProject, SearchDependenciesResult> searchScopeLookup,
-            BooleanSupplier checksDisabled)
+            Function<Collection<IProject>, SkippedChecks> skippedChecksLookup)
         {
             if (stopped())
             {
@@ -1519,7 +1543,7 @@ public class MetadataReferenceService
                 bslTargetFailure = "EDT finds no base object of the adopted copy in base project " + adoptedFromBase; //$NON-NLS-1$
                 return;
             }
-            collectBslReferences(baseTarget, searchLookup, searchScopeLookup, checksDisabled);
+            collectBslReferences(baseTarget, searchLookup, searchScopeLookup, skippedChecksLookup);
         }
 
         /** Production lookups for {@link #collectBslReferencesFromBase}. */
@@ -1528,7 +1552,7 @@ public class MetadataReferenceService
             collectBslReferencesFromBase(baseProject, baseTarget,
                 () -> BslReferenceSearch.from(IResourceServiceProvider.Registry.INSTANCE
                     .getResourceServiceProvider(BslModuleUtils.BSL_LOOKUP_URI)),
-                ProjectStateChecker::determineSearchDependencies, WrittenObjectMarkers.PLATFORM::checksDisabled);
+                ProjectStateChecker::determineSearchDependencies, SkippedChecks::in);
         }
 
         /** Searches the index; a result built on a dependency snapshot that changed is marked incomplete. */

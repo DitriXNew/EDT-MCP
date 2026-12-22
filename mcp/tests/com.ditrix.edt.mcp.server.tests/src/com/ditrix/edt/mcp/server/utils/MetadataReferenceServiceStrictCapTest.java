@@ -66,7 +66,32 @@ public class MetadataReferenceServiceStrictCapTest
         assertTrue(result.complete);
     }
 
+    @Test
+    public void theStrictResultNamesWhereChecksAreSkippedAndAClonePlanDisclosesThem() throws Exception
+    {
+        SkippedChecks skipped = new SkippedChecks(false, List.of(PROJECT));
+        ReferenceScanResult result = scan(List.of(EXTERNAL), skipped);
+        assertTrue(result.complete);
+        assertEquals(skipped, result.skippedChecks);
+
+        List<String> warnings = new ArrayList<>();
+        MetadataClonePlan.addSkippedChecksWarning(warnings, result);
+        assertEquals(List.of(skipped.referencesNote()), warnings);
+        assertFalse("the plan must not call the scan complete", MetadataClonePlan.scanComplete(result)); //$NON-NLS-1$
+
+        ReferenceScanResult checked = scan(List.of(EXTERNAL));
+        warnings.clear();
+        MetadataClonePlan.addSkippedChecksWarning(warnings, checked);
+        assertEquals(List.of(), warnings);
+        assertTrue(MetadataClonePlan.scanComplete(checked));
+    }
+
     private static ReferenceScanResult scan(List<String> sources) throws Exception
+    {
+        return scan(sources, SkippedChecks.NONE);
+    }
+
+    private static ReferenceScanResult scan(List<String> sources, SkippedChecks skipped) throws Exception
     {
         IProject project = mock(IProject.class);
         when(project.getName()).thenReturn(PROJECT);
@@ -88,7 +113,7 @@ public class MetadataReferenceServiceStrictCapTest
         var snapshot = MetadataReferenceServiceScanGapTest.snapshot(readiness, "TestConfiguration.tests"); //$NON-NLS-1$
         collector.collectBslReferences(target,
             () -> new BslReferenceSearch(mock(IResourceServiceProvider.class), new Finder(sources)), scope -> snapshot,
-            () -> false);
+            scope -> skipped);
         assertTrue("the BSL step itself ran to completion", collector.isBslScanComplete()); //$NON-NLS-1$
         return MetadataReferenceService.strictResult(collector);
     }

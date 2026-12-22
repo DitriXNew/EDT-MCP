@@ -75,9 +75,6 @@ public final class WrittenObjectMarkers
     /** The configuration's own top-object FQN. */
     static final String CONFIGURATION_FQN = "Configuration"; //$NON-NLS-1$
 
-    /** The EDT system property that makes the check framework produce no markers. */
-    private static final String DISABLE_CHECKS_PROPERTY = "disableProjectChecks"; //$NON-NLS-1$
-
     /** Result member: whether the list is NOT confirmed complete. */
     public static final String KEY_INCOMPLETE = "markersIncomplete"; //$NON-NLS-1$
     /** Result member: why the list is incomplete. */
@@ -684,7 +681,7 @@ public final class WrittenObjectMarkers
         case OBJECT_UNRESOLVED:
             return "could not be scoped to every written object"; //$NON-NLS-1$
         case CHECKS_DISABLED:
-            return "ran with project checks disabled (-DdisableProjectChecks)"; //$NON-NLS-1$
+            return "ran with " + SkippedChecks.JVM_FLAG_CAUSE; //$NON-NLS-1$
         case READ_FAILED:
         default:
             return "could not be read"; //$NON-NLS-1$
@@ -785,7 +782,7 @@ public final class WrittenObjectMarkers
         @Override
         public boolean checksDisabled()
         {
-            return Boolean.getBoolean(DISABLE_CHECKS_PROPERTY);
+            return SkippedChecks.disabledByJvmFlag();
         }
 
         private IBmModel modelOf(String projectName)

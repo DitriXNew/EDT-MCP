@@ -295,8 +295,11 @@ public final class ModuleMarkers
          */
         List<Entry> read(String projectName, String modulePath, long timeoutMs);
 
-        /** @return whether the check framework is disabled globally */
-        boolean checksDisabled();
+        /**
+         * @param projectName the project
+         * @return whether EDT skips its checks of a module changed there
+         */
+        SkippedChecks skippedChecks(String projectName);
 
         /**
          * Reads ALL the project's markers, bounded: a complete pass without a module filter, outside any
@@ -341,15 +344,19 @@ public final class ModuleMarkers
         final boolean skipped;
         /** The markers were not read at all (skipped, or the call came on the SWT thread). */
         final boolean unread;
+        /** Where EDT skips its checks; with any, an absent new marker proves nothing. */
+        final SkippedChecks skippedChecks;
 
-        Report(String modulePath, Reason reason, List<Entry> markers, List<Entry> newMarkers, long budgetMs)
+        Report(String modulePath, Reason reason, List<Entry> markers, List<Entry> newMarkers, long budgetMs,
+            SkippedChecks skippedChecks)
         {
-            this(modulePath, reason, markers, newMarkers, budgetMs, false, false);
+            this(modulePath, reason, markers, newMarkers, budgetMs, false, false, skippedChecks);
         }
 
-        private Report(String modulePath, Reason reason, List<Entry> markers, List<Entry> newMarkers, long budgetMs,
-            boolean skipped, boolean unread)
+        private Report(String modulePath, Reason reason, List<Entry> markers, List<Entry> newMarkers, long budgetMs, // NOSONAR the report's facts
+            boolean skipped, boolean unread, SkippedChecks skippedChecks)
         {
+            this.skippedChecks = skippedChecks;
             this.unread = unread;
             this.modulePath = modulePath;
             this.reason = reason;
@@ -367,7 +374,7 @@ public final class ModuleMarkers
          */
         public static Report skipped(String modulePath)
         {
-            return new Report(modulePath, null, Collections.<Entry> emptyList(), null, 0L, true, true);
+            return new Report(modulePath, null, Collections.<Entry> emptyList(), null, 0L, true, true, SkippedChecks.NONE);
         }
 
         /**
@@ -379,7 +386,8 @@ public final class ModuleMarkers
          */
         public static Report uiThread(String modulePath)
         {
-            return new Report(modulePath, Reason.UI_THREAD, Collections.<Entry> emptyList(), null, 0L, false, true);
+            return new Report(modulePath, Reason.UI_THREAD, Collections.<Entry> emptyList(), null, 0L, false, true,
+                SkippedChecks.NONE);
         }
 
         /** @return whether the markers were not read at all (skipped, or the SWT thread) */
@@ -839,10 +847,10 @@ public final class ModuleMarkers
                 unobservable = true;
                 Log.info("The module " + modulePath + " changed after the write: markers not attributed"); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            boolean checksDisabled = false;
+            SkippedChecks skippedChecks = SkippedChecks.NONE;
             try
             {
-                checksDisabled = env.checksDisabled();
+                skippedChecks = env.skippedChecks(projectName);
             }
             catch (RuntimeException e)
             {
@@ -850,15 +858,16 @@ public final class ModuleMarkers
                 unobservable = true;
                 Log.warning("Could not read whether project checks are disabled: " + e); //$NON-NLS-1$
             }
-            Reason reason = reasonOf(reading.failed, autoBuildOff, unobservable, pending, checksDisabled);
+            Reason reason = reasonOf(reading.failed, autoBuildOff, unobservable, pending, skippedChecks.any());
             List<Entry> before = baseline();
             List<Entry> added =
-                before == null || !reading.known || !sameRevision ? null : newEntries(before, reading.entries);
+                before == null || !reading.known || !sameRevision ? null
+                    : knownNew(newEntries(before, reading.entries), skippedChecks);
             Log.info("Module validation of " + modulePath + " in " + projectName + ": " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + (reason == null ? "complete" : reason.wire()) + ", " + reading.entries.size() //$NON-NLS-1$ //$NON-NLS-2$
                 + " marker(s) (budget " + budgetMs + "ms)"); //$NON-NLS-1$ //$NON-NLS-2$
             return new Report(modulePath, reason, sorted(reading.entries), added == null ? null : sorted(added),
-                budgetMs);
+                budgetMs, skippedChecks);
         }
 
         /**
@@ -1085,6 +1094,12 @@ public final class ModuleMarkers
         return added;
     }
 
+    /** The added markers; {@code null} (unknown) when none appeared but EDT skips the checks that would add them. */
+    static List<Entry> knownNew(List<Entry> added, SkippedChecks skippedChecks)
+    {
+        return added.isEmpty() && skippedChecks.any() ? null : added; // NOSONAR null = unknown, not "none"
+    }
+
     /**
      * The first applicable reason in precedence order, or {@code null} when the list is complete.
      */
@@ -1171,12 +1186,16 @@ public final class ModuleMarkers
                 + recheckCall(report.modulePath) + '.';
         }
         String counts = report.markers.size() + " markers (" //$NON-NLS-1$
-            + (report.newMarkers == null ? "new ones unknown: the markers before the write are not known" //$NON-NLS-1$
-                : report.newMarkers.size() + " new") //$NON-NLS-1$
+            + (report.newMarkers == null ? "new ones unknown" + (report.skippedChecks.any() ? "" //$NON-NLS-1$ //$NON-NLS-2$
+                : ": the markers before the write are not known") : report.newMarkers.size() + " new") //$NON-NLS-1$ //$NON-NLS-2$
             + ')';
         if (!report.incomplete())
         {
             return "EDT validation of the written module finished: " + counts + '.'; //$NON-NLS-1$
+        }
+        if (report.reason == Reason.CHECKS_DISABLED)
+        {
+            return report.skippedChecks.changeNote("the written module") + " Seen so far: " + counts + '.'; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return "EDT validation of the written module " + whyIncomplete(report) + ", so this marker list may be " //$NON-NLS-1$ //$NON-NLS-2$
             + "stale or incomplete - do not treat it as clean; re-check with " + recheckCall(report.modulePath) //$NON-NLS-1$
@@ -1226,8 +1245,6 @@ public final class ModuleMarkers
             return "was not run: Eclipse automatic build is off, so EDT sees the write only after the next build"; //$NON-NLS-1$
         case UI_THREAD:
             return "was not waited for on the UI thread"; //$NON-NLS-1$
-        case CHECKS_DISABLED:
-            return "ran with project checks disabled (-DdisableProjectChecks)"; //$NON-NLS-1$
         case READ_FAILED:
         default:
             return "could not be read"; //$NON-NLS-1$
@@ -1388,9 +1405,9 @@ public final class ModuleMarkers
         }
 
         @Override
-        public boolean checksDisabled()
+        public SkippedChecks skippedChecks(String projectName)
         {
-            return WrittenObjectMarkers.PLATFORM.checksDisabled();
+            return SkippedChecks.of(projectName);
         }
 
         @Override

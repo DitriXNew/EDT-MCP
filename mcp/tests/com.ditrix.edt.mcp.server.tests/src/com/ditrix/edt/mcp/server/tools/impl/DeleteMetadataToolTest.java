@@ -86,6 +86,7 @@ import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter.FormObjectRef;
 import com.ditrix.edt.mcp.server.utils.MetadataLanguageUtils;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.XdtoWriter;
 
@@ -2580,6 +2581,40 @@ public class DeleteMetadataToolTest
         assertEquals("executed", executed.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(executed.get("bslReferenceScanComplete").getAsBoolean()); //$NON-NLS-1$
         assertTrue(executed.get("message").getAsString().contains("check get_project_errors")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testSkippedChecksAreDisclosedFromThePreviewToTheFinalAnswerWithoutBlocking()
+    {
+        for (SkippedChecks skipped : List.of(new SkippedChecks(false, List.of("TestConfiguration")), //$NON-NLS-1$
+            new SkippedChecks(true, List.of())))
+        {
+            List<String> consents = new ArrayList<>();
+            ExportOrderRecorder recorder = new ExportOrderRecorder();
+            GenericDeleteFixture fixture =
+                genericDelete(recorder, DestructiveConsentGate.ConsentDecision.ALLOW, null);
+            fixture.tool = new DeleteMetadataTool((name, preview) -> {
+                consents.add(preview.getSubtitle());
+                return DestructiveConsentGate.ConsentDecision.ALLOW;
+            }, (projectName, timeoutMs) -> null, recorder.submitter(), base -> fixture.participants,
+                (projectName, file, container, target) -> DeleteMetadataTool.RegistrationState.ABSENT);
+            fixture.bslReferences =
+                (project, model, object, fqn) -> new BslDeleteReferences.Scan(List.of(), true, skipped);
+            String note = "BSL references may be missing: " + skipped.cause(); //$NON-NLS-1$
+
+            JsonObject preview = JsonParser.parseString(fixture.run("Configuration", false)).getAsJsonObject(); //$NON-NLS-1$
+            assertFalse(preview.get("blocking").getAsBoolean()); //$NON-NLS-1$
+            assertFalse(preview.get("bslReferenceScanComplete").getAsBoolean()); //$NON-NLS-1$
+            String message = preview.get("message").getAsString(); //$NON-NLS-1$
+            assertTrue(message, message.contains(note) && message.contains("search_in_code")); //$NON-NLS-1$
+
+            JsonObject executed = JsonParser.parseString(fixture.run("Configuration", true)).getAsJsonObject(); //$NON-NLS-1$
+            assertEquals("executed", executed.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(executed.get("bslReferenceScanComplete").getAsBoolean()); //$NON-NLS-1$
+            assertTrue(executed.get("message").getAsString().contains(note)); //$NON-NLS-1$
+            assertEquals(1, consents.size());
+            assertTrue(consents.get(0), consents.get(0).contains(note));
+        }
     }
 
     @Test

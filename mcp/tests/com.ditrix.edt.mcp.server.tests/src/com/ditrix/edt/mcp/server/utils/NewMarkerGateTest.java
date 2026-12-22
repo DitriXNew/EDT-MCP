@@ -136,7 +136,7 @@ public class NewMarkerGateTest
                 env.derivedDataDone = false;
                 break;
             case CHECKS_DISABLED:
-                env.checksDisabled = true;
+                env.skippedChecks = new SkippedChecks(false, List.of("P")); //$NON-NLS-1$
                 break;
             case UI_THREAD:
             default:

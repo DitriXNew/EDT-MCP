@@ -296,7 +296,7 @@ public class DeleteMetadataTool extends DeleteMetadataService
                 + "dangling when force=true (action='executed')") //$NON-NLS-1$
             .integerProperty("blockingReferencesCount", "Count of blocking references") //$NON-NLS-1$ //$NON-NLS-2$
             .booleanProperty(DeleteProblems.KEY_BSL_SCAN_COMPLETE, "Present and false when the scan for BSL " //$NON-NLS-1$
-                + "callers did not complete, so a caller may be missing from blockingReferences") //$NON-NLS-1$
+                + "callers did not complete or EDT skips its checks, so a caller may be missing from blockingReferences") //$NON-NLS-1$
             .objectArrayProperty("affectedReferences", "Deprecated alias of blockingReferences (the " //$NON-NLS-1$ //$NON-NLS-2$
                 + "same list), kept for one release for wire compatibility") //$NON-NLS-1$
             .integerProperty("affectedReferencesCount", "Deprecated alias of blockingReferencesCount " //$NON-NLS-1$ //$NON-NLS-2$

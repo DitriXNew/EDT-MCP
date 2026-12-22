@@ -54,7 +54,7 @@ public class ProjectMarkerDiffTest
         int probeCount;
         BuildUtils.BuildWait build = BuildUtils.BuildWait.DRAINED;
         BuildUtils.DerivedDataState derived = BuildUtils.DerivedDataState.COMPUTED;
-        boolean checksDisabled;
+        SkippedChecks skippedChecks = SkippedChecks.NONE;
         /** What successive project reads answer; the last one repeats. A RuntimeException element is thrown. */
         final List<Object> reads = new ArrayList<>();
         int readCount;
@@ -152,9 +152,9 @@ public class ProjectMarkerDiffTest
         }
 
         @Override
-        public boolean checksDisabled()
+        public SkippedChecks skippedChecks(String projectName)
         {
-            return checksDisabled;
+            return skippedChecks;
         }
 
         @SuppressWarnings("unchecked")
@@ -420,9 +420,29 @@ public class ProjectMarkerDiffTest
             run(stillPending, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
 
         Scripted disabled = new Scripted();
-        disabled.checksDisabled = true;
+        disabled.skippedChecks = new SkippedChecks(true, List.of());
         assertEquals(Reason.CHECKS_DISABLED,
             run(disabled, Collections.<Entry> emptyList(), Collections.<Entry> emptyList()).reason());
+    }
+
+    @Test
+    public void testSkippedChecksLeaveNewErrorsUnknownInsteadOfZero()
+    {
+        for (SkippedChecks skipped : List.of(new SkippedChecks(false, List.of(PROJECT)),
+            new SkippedChecks(true, List.of())))
+        {
+            Scripted env = new Scripted();
+            env.skippedChecks = skipped;
+            Report report = run(env, Collections.<Entry> emptyList(), Collections.<Entry> emptyList());
+
+            assertEquals(Reason.CHECKS_DISABLED, report.reason());
+            assertEquals(-1, report.newMarkerCount());
+            String text = ProjectMarkerDiff.markdown(report);
+            assertTrue(text, text.startsWith("EDT does not check what the rename changed: " + skipped.cause() //$NON-NLS-1$
+                + ". New errors are unknown")); //$NON-NLS-1$
+            assertTrue(text, text.contains("Seen so far: new markers unknown.")); //$NON-NLS-1$
+            assertFalse(ProjectMarkerDiff.frontMatterLines(report).contains("newMarkerCount")); //$NON-NLS-1$
+        }
     }
 
     @Test

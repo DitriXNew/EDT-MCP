@@ -221,6 +221,89 @@ def test_a_project_folder_is_imported_in_place_and_unregistered_without_losing_f
     assert_no_diff("importing a copy changes no fixture")
 
 
+def _clone_that_skips_checks(name):
+    root, folder = _clone(EXT_OBJECTS_REL, name)
+    os.makedirs(os.path.join(folder, ".settings"), exist_ok=True)
+    with open(os.path.join(folder, ".settings", "com.e1c.g5.v8.dt.check.prefs"), "w", encoding="utf-8") as handle:
+        handle.write("disableMassiveChecks=true\neclipse.preferences.version=1\n")
+    return root, folder
+
+
+@e2e_test(tool=TOOL, kind="action")
+def test_a_project_that_skips_massive_checks_is_never_reported_as_clean():
+    """No tool may claim a result of checks that EDT skips; a named object is checked all the same."""
+    name = _unique_name()
+    processor = "ExternalDataProcessor.ExtProc"
+    cause = "the setting 'Disable massive checks computation' is on in project(s) %s" % name
+    root, folder = _clone_that_skips_checks(name)
+    try:
+        assert_ok(call(TOOL, {"path": rooted(folder)}), "import the copy with the setting on")
+        settle_or_fail("the calls on the imported project")
+
+        for tool, arguments in (("get_project_errors", {}), ("get_problem_summary", {}),
+                                ("get_problem_summary", {"groupBy": "check"})):
+            report = call(tool, dict(arguments, projectName=name))
+            assert_ok(report, tool)
+            assert_contains(report.text, "Checks skipped: " + cause, "%s %s names the switch" % (tool, arguments))
+        exact = call("get_project_errors", {"projectName": name, "objectFqns": [processor]})
+        assert_ok(exact, "get_project_errors by address")
+        assert_contains(exact.structured["report"], "Checks skipped: " + cause, "the exact-address report too")
+
+        full = call("revalidate_objects", {"projectName": name, "waitSeconds": 45})
+        assert_ok(full, "full revalidation")
+        assert_contains(full.text, "Nothing was re-checked: " + cause, "full mode claims no validation")
+        named = call("revalidate_objects", {"projectName": name, "objects": [processor], "waitSeconds": 45})
+        assert_ok(named, "revalidation of a named object")
+        assert_contains(named.text, "checks: namedObjectsOnly", "EDT lets the named object through")
+        assert_contains(named.text, "## Validated (1)", "the named object was checked")
+
+        written = call("write_module_source", {
+            "projectName": name, "fqn": processor, "moduleType": "ObjectModule", "mode": "create",
+            "source": "\nProcedure SkippedCheck() Export\nEndProcedure\n"})
+        assert_ok(written, "a write in a project that skips its checks")
+        assert_contains(written.text, "EDT does not check the written module: " + cause, "the write says so")
+        assert_contains(written.text, "markersIncompleteReason: checksDisabled", "and flags it")
+        assert_not_contains(written.text, "newMarkerCount: 0", "unknown is not zero")
+    finally:
+        _cleanup(name, root)
+    settle_or_fail("the imported project is gone")
+    clean = call("get_project_errors", {"projectName": PROJECT})
+    assert_ok(clean, "get_project_errors with the checks on")
+    assert_not_contains(clean.text, "Checks skipped", "a project whose checks run gets no line")
+    assert_no_diff("the committed fixtures are untouched")
+
+
+@e2e_test(tool="find_references", kind="action")
+def test_find_references_names_a_dependent_project_that_skips_massive_checks():
+    """EDT reads "Disable massive checks computation" when it starts a project, so a copy imported with the
+    setting on makes a mixed scope without touching the setting of a committed fixture."""
+    query = {"projectName": PROJECT, "objectFqn": "Catalog.Catalog"}
+    setting = "Disable massive checks computation"
+    name = _unique_name()
+    root, folder = _clone_that_skips_checks(name)
+    try:
+        assert_ok(call(TOOL, {"path": rooted(folder)}), "import the copy with the setting on")
+        settle_or_fail("the scan of a scope that holds the imported project")
+        report = call("find_references", query)
+        assert_ok(report, "find_references with a project that skips its checks in scope")
+        assert_contains(report.text, "**Total references found:**", "the search itself still completes")
+        assert_contains(report.text, "**Scan incomplete:** the setting '%s' is on in project(s) %s, so EDT"
+                        % (setting, name), "only the imported project is named")
+        preview = call("delete_metadata", {"projectName": PROJECT, "fqn": "Catalog.Catalog"})
+        assert_ok(preview, "the delete preview of an object in the same scope")
+        assert_contains(preview.structured["message"], "BSL references may be missing: the setting '%s' is on in "
+                        "project(s) %s" % (setting, name), "the preview discloses the gap")
+        assert preview.structured["bslReferenceScanComplete"] is False, preview.structured
+    finally:
+        _cleanup(name, root)
+    settle_or_fail("the scan after the imported project is gone")
+    clean = call("find_references", query)
+    assert_ok(clean, "find_references with every project's checks on")
+    assert_contains(clean.text, "**Total references found:**", "the control scan completes")
+    assert_not_contains(clean.text, setting, "a scope with the setting off gets no warning")
+    assert_no_diff("reading the setting changes no fixture")
+
+
 @e2e_test(tool=TOOL, kind="action")
 def test_a_path_that_is_not_an_importable_project_folder_is_refused():
     name = _unique_name()

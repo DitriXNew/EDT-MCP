@@ -52,6 +52,7 @@ import com._1c.g5.v8.dt.rights.RightsPlugin;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com._1c.g5.wiring.ServiceProperties;
 import com.e1c.g5.dt.applications.IApplicationManager;
+import com.e1c.g5.dt.core.api.dependencies.IDependenciesManager;
 import com.e1c.g5.v8.dt.check.ICheckScheduler;
 import com.e1c.g5.v8.dt.check.qfix.IFixManager;
 import com.e1c.g5.v8.dt.check.qfix.IFixRepository;
@@ -84,6 +85,7 @@ public class EdtServices
     private ServiceTracker<IMarkerManager, IMarkerManager> markerManagerTracker;
     private ServiceTracker<ICheckScheduler, ICheckScheduler> checkSchedulerTracker;
     private ServiceTracker<ICheckRepository, ICheckRepository> checkRepositoryTracker;
+    private ServiceTracker<IDependenciesManager, IDependenciesManager> dependenciesManagerTracker;
     private ServiceTracker<IFixManager, IFixManager> fixManagerTracker;
     private ServiceTracker<IFixRepository, IFixRepository> fixRepositoryTracker;
     private ServiceTracker<IBmModelManager, IBmModelManager> bmModelManagerTracker;
@@ -206,6 +208,9 @@ public class EdtServices
 
         checkRepositoryTracker = new ServiceTracker<>(context, ICheckRepository.class, null);
         checkRepositoryTracker.open();
+
+        dependenciesManagerTracker = new ServiceTracker<>(context, IDependenciesManager.class, null);
+        dependenciesManagerTracker.open();
 
         fixManagerTracker = new ServiceTracker<>(context, IFixManager.class, null);
         fixManagerTracker.open();
@@ -345,6 +350,7 @@ public class EdtServices
         markerManagerTracker = closeTracker(markerManagerTracker);
         checkSchedulerTracker = closeTracker(checkSchedulerTracker);
         checkRepositoryTracker = closeTracker(checkRepositoryTracker);
+        dependenciesManagerTracker = closeTracker(dependenciesManagerTracker);
         fixManagerTracker = closeTracker(fixManagerTracker);
         fixRepositoryTracker = closeTracker(fixRepositoryTracker);
         bmModelManagerTracker = closeTracker(bmModelManagerTracker);
@@ -532,6 +538,16 @@ public class EdtServices
             return null;
         }
         return checkRepositoryTracker.getService();
+    }
+
+    /**
+     * Returns the {@link IDependenciesManager} service that names the nested objects and modules a check covers.
+     *
+     * @return dependencies manager or null if not available
+     */
+    public IDependenciesManager getDependenciesManager()
+    {
+        return dependenciesManagerTracker == null ? null : dependenciesManagerTracker.getService();
     }
 
     /**

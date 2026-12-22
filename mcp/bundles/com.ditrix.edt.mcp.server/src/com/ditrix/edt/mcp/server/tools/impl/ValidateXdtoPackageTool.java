@@ -25,6 +25,7 @@ import com.ditrix.edt.mcp.server.utils.ReferencedTopObjects;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 
 /**
  * Read-only "validate this XDTO package" verb: runs EDT's OWN validation (the same
@@ -155,7 +156,7 @@ public class ValidateXdtoPackageTool implements IMcpTool
      * @param problems the Markdown (or JSON error) returned by {@code getProjectErrors}
      * @return the final Markdown response, or the untouched JSON error
      */
-    private static String withVerdict(String fqn, String problems)
+    static String withVerdict(String fqn, String problems)
     {
         if (problems == null || problems.startsWith("{")) //$NON-NLS-1$
         {
@@ -167,7 +168,13 @@ public class ValidateXdtoPackageTool implements IMcpTool
         StringBuilder md = new StringBuilder();
         if (problems.startsWith(NO_ERRORS_MARKER))
         {
-            if (problems.contains(UNRESOLVED_WARNING_FRAGMENT))
+            if (problems.contains(SkippedChecks.PROBLEMS_NOTE_START))
+            {
+                // EDT skips the checks, so the absence of problems proves nothing.
+                md.append(XDTO_PACKAGE).append(fqn).append("`: no problems matched, but EDT skips its checks** " //$NON-NLS-1$
+                    + "(see the note below).\n\n"); //$NON-NLS-1$
+            }
+            else if (problems.contains(UNRESOLVED_WARNING_FRAGMENT))
             {
                 // No problem matched, but at least one marker's location was unresolvable, so
                 // membership in this package could not be decided - do not assert validity.

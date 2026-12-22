@@ -25,6 +25,7 @@ import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.MetadataPathResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 
 /**
  * Incoming BSL references to a node removed by EDT's delete refactoring. EDT neither rewrites nor reports
@@ -62,7 +63,8 @@ public final class BslDeleteReferences
         {
             MetadataReferenceService.ReferenceScanResult result = new MetadataReferenceService()
                 .collectReferencesForObjectStrict(project, model, target, SCAN_LIMIT);
-            return keepIncomingBsl(result.refs, result.complete, fqn);
+            return new Scan(keepIncomingBsl(result.refs, result.complete, fqn).rows, result.complete,
+                result.skippedChecks);
         }
         catch (RuntimeException e)
         {
@@ -153,18 +155,27 @@ public final class BslDeleteReferences
     {
         public final List<Map<String, Object>> rows;
         public final boolean complete;
+        /** Where EDT skips the checks that index BSL references. */
+        public final SkippedChecks skippedChecks;
 
         public Scan(List<Map<String, Object>> rows, boolean complete)
         {
-            this.rows = rows;
-            this.complete = complete;
+            this(rows, complete, SkippedChecks.NONE);
         }
 
-        /** Adds the rows to the references EDT reported; an incomplete scan is flagged on them. */
+        public Scan(List<Map<String, Object>> rows, boolean complete, SkippedChecks skippedChecks)
+        {
+            this.rows = rows;
+            this.complete = complete;
+            this.skippedChecks = skippedChecks;
+        }
+
+        /** Adds the rows to the references EDT reported; a scan that may lack callers is flagged on them. */
         void addTo(DeleteProblems.RefactoringProblems problems)
         {
             problems.references.addAll(rows);
             problems.bslScanIncomplete = !complete;
+            problems.skippedChecks = skippedChecks;
         }
     }
 }

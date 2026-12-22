@@ -1084,9 +1084,9 @@ public class RenameMetadataObjectToolTest
         }
 
         @Override
-        public boolean checksDisabled()
+        public com.ditrix.edt.mcp.server.utils.SkippedChecks skippedChecks(String projectName)
         {
-            return false;
+            return com.ditrix.edt.mcp.server.utils.SkippedChecks.NONE;
         }
 
         @Override

@@ -103,18 +103,19 @@ final class DeleteRefactoringReport
             + "(force leaves the incoming references dangling)."; //$NON-NLS-1$
     }
 
-    /** Discloses an incomplete incoming-BSL-reference scan; empty when it completed. */
+    /** Discloses an incoming-BSL-reference scan that may lack callers; empty when it can be relied on. */
     static String bslScanNote(RefactoringProblems problems, boolean executed)
     {
+        String skipped = problems.skippedChecks.any() ? ' ' + problems.skippedChecks.referencesNote() : ""; //$NON-NLS-1$
         if (!problems.bslScanIncomplete)
         {
-            return ""; //$NON-NLS-1$
+            return skipped;
         }
-        return executed
+        return (executed
             ? " The check for callers in BSL code did not complete, so a caller may have been left " //$NON-NLS-1$
                 + "dangling: check get_project_errors." //$NON-NLS-1$
             : " The check for callers in BSL code did not complete, so a caller may be missing from " //$NON-NLS-1$
-                + "blockingReferences: check find_references on the target before confirming."; //$NON-NLS-1$
+                + "blockingReferences: check find_references on the target before confirming.") + skipped; //$NON-NLS-1$
     }
 
     static String blockedMessage(String fqn, RefactoringProblems problems)

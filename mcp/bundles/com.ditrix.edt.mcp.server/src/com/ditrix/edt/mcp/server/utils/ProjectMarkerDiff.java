@@ -66,16 +66,19 @@ public final class ProjectMarkerDiff
         final boolean unread;
         /** The report's share of the budget was spent before it began: nothing was waited for or read. */
         final boolean notAwaited;
+        /** Where EDT skips its checks; with any, an absent new marker proves nothing. */
+        final SkippedChecks skippedChecks;
 
         private Report(String projectName, Reason reason, List<Entry> newMarkers, long budgetMs, boolean skipped,
             boolean unread)
         {
-            this(projectName, reason, newMarkers, budgetMs, skipped, unread, false);
+            this(projectName, reason, newMarkers, budgetMs, skipped, unread, false, SkippedChecks.NONE);
         }
 
-        private Report(String projectName, Reason reason, List<Entry> newMarkers, long budgetMs, boolean skipped,
-            boolean unread, boolean notAwaited)
+        private Report(String projectName, Reason reason, List<Entry> newMarkers, long budgetMs, boolean skipped, // NOSONAR the report's facts
+            boolean unread, boolean notAwaited, SkippedChecks skippedChecks)
         {
+            this.skippedChecks = skippedChecks;
             this.projectName = projectName;
             this.reason = reason;
             this.newMarkers = newMarkers;
@@ -331,7 +334,8 @@ public final class ProjectMarkerDiff
                 // The earlier steps of the caller's deadline spent the budget: no wait and no read is started.
                 Log.info("Project validation of " + projectName + ": not awaited, " + remainingMs //$NON-NLS-1$ //$NON-NLS-2$
                     + "ms left of the budget " + budgetMs + "ms"); //$NON-NLS-1$ //$NON-NLS-2$
-                return new Report(projectName, Reason.VALIDATION_PENDING, null, budgetMs, false, false, true);
+                return new Report(projectName, Reason.VALIDATION_PENDING, null, budgetMs, false, false, true,
+                    SkippedChecks.NONE);
             }
             long deadlineAtMs = nowMs() + remainingMs;
             boolean autoBuildOff = false;
@@ -401,29 +405,32 @@ public final class ProjectMarkerDiff
                     closed = end != PassEnd.AGAIN;
                 }
             }
-            boolean checksDisabled = false;
+            SkippedChecks skippedChecks = SkippedChecks.NONE;
             try
             {
-                checksDisabled = env.checksDisabled();
+                skippedChecks = env.skippedChecks(projectName);
             }
             catch (RuntimeException e)
             {
                 unobservable = true;
                 Log.warning("Could not read whether project checks are disabled: " + e); //$NON-NLS-1$
             }
-            Reason reason = ModuleMarkers.reasonOf(readFailed, autoBuildOff, unobservable, pending, checksDisabled);
+            Reason reason = ModuleMarkers.reasonOf(readFailed, autoBuildOff, unobservable, pending,
+                skippedChecks.any());
             List<Entry> added = null;
             if (baseline != null && after != null)
             {
                 // The closing snapshot on the same paths as the baseline: a marker EDT still keeps on the renamed
                 // module's old path is the baseline's marker, not a new one. The rows show the path after the change.
-                added = describeShown(sorted(ModuleMarkers.newEntries(baseline, canonical(after))), deadlineAtMs);
+                added = ModuleMarkers.knownNew(
+                    describeShown(sorted(ModuleMarkers.newEntries(baseline, canonical(after))), deadlineAtMs),
+                    skippedChecks);
             }
             Log.info("Project validation of " + projectName + ": " //$NON-NLS-1$ //$NON-NLS-2$
                 + (reason == null ? "complete" : reason.wire()) //$NON-NLS-1$
                 + (added == null ? ", new markers unknown" : ", " + added.size() + " new marker(s)") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + " (budget " + budgetMs + "ms, " + remainingMs + "ms of it for this report)"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            return new Report(projectName, reason, added, budgetMs, false, false);
+            return new Report(projectName, reason, added, budgetMs, false, false, false, skippedChecks);
         }
 
         /** How the wait that opens a closing pass ended. */
@@ -617,13 +624,19 @@ public final class ProjectMarkerDiff
                 + "check it with " + recheck + '.'; //$NON-NLS-1$
         }
         String counts = report.newMarkers == null
-            ? "new markers unknown: the markers before the rename or after it could not be read" //$NON-NLS-1$
+            ? "new markers unknown" + (report.skippedChecks.any() ? "" //$NON-NLS-1$ //$NON-NLS-2$
+                : ": the markers before the rename or after it could not be read") //$NON-NLS-1$
             : report.newMarkers.size() + " new marker(s) in project " + project; //$NON-NLS-1$
         String scope = " New markers are the ones that appeared in the project since the rename began; they may " //$NON-NLS-1$
             + "include markers of parallel edits."; //$NON-NLS-1$
         if (!report.incomplete())
         {
             return "EDT validation after the rename finished: " + counts + '.' + scope; //$NON-NLS-1$
+        }
+        if (report.reason == Reason.CHECKS_DISABLED)
+        {
+            return report.skippedChecks.changeNote("what the rename changed") + " Seen so far: " + counts + '.' //$NON-NLS-1$ //$NON-NLS-2$
+                + scope;
         }
         return "EDT validation after the rename " + ModuleMarkers.whyIncomplete(report.reason, report.budgetMs) //$NON-NLS-1$
             + ", so the new-marker list may be stale or incomplete - do not treat it as clean; re-check with " //$NON-NLS-1$

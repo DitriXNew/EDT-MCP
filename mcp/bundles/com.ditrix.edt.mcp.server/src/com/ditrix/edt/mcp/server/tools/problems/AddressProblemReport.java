@@ -22,6 +22,7 @@ import com._1c.g5.v8.dt.validation.marker.Marker;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
 import com.ditrix.edt.mcp.server.utils.ObjectScopeFilter;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 
 import com.ditrix.edt.mcp.server.tools.problems.AddressLookup.AddressResolution;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemMarkers.CollectContext;
@@ -135,6 +136,7 @@ public final class AddressProblemReport
             }
             StringBuilder withModuleNote = new StringBuilder(report).append(otherSeverities);
             modules.appendWithoutFileNote(withModuleNote);
+            ProblemWarnings.appendSkippedChecks(withModuleNote, SkippedChecks.of(projectName));
             // The machine rows are the rows the report shows: a row cut by the size budget is on the next page.
             return addressPayload(withModuleNote.toString(), errors.subList(0, Math.min(shown, errors.size())),
                 resolution, total, offset);

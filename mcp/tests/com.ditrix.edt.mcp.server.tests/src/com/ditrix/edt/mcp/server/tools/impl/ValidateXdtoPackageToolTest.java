@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 
 /**
  * Ratchet tests for {@link ValidateXdtoPackageTool}.
@@ -273,5 +274,17 @@ public class ValidateXdtoPackageToolTest
             }
         }
         return false;
+    }
+
+    @Test
+    public void testAnEmptyListOfSkippedChecksIsNotAValidVerdict()
+    {
+        String clean = "# No Errors Found\n"; //$NON-NLS-1$
+        String note = new SkippedChecks(false, List.of("P")).problemsNote(); //$NON-NLS-1$
+        String skipped = ValidateXdtoPackageTool.withVerdict("XDTOPackage.X", clean + note); //$NON-NLS-1$
+        assertTrue(skipped, skipped.contains("no problems matched, but EDT skips its checks")); //$NON-NLS-1$
+        assertFalse(skipped, skipped.contains("is valid")); //$NON-NLS-1$
+        String checked = ValidateXdtoPackageTool.withVerdict("XDTOPackage.X", clean); //$NON-NLS-1$
+        assertTrue(checked, checked.contains("is valid")); //$NON-NLS-1$
     }
 }
