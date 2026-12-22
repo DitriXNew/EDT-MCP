@@ -188,6 +188,7 @@ public class ProjectedReferenceRetryTest
         assertEquals(QueryValidationService.State.INVALID, result.state());
         assertTrue(result.toJson().contains("new type error"));
         assertFalse(result.toJson().contains("localized diagnostic"));
+        assertFalse(result.toJson().contains(QueryValidationService.INHERITED_CHECK_TIMED_OUT));
         verify(computer, times(2)).computeDbView(member);
         verify(validator, times(2)).validate(resource, CheckMode.ALL, CancelIndicator.NullImpl);
         assertSame(old, member.getComputeDbView());
@@ -401,6 +402,7 @@ public class ProjectedReferenceRetryTest
         assertTrue(result.toJson().contains("localized diagnostic"));
         assertTrue(result.toJson().contains("\"line\":8"));
         assertTrue(result.toJson().contains("\"column\":12"));
+        assertTrue(result.toJson().contains(QueryValidationService.INHERITED_CHECK_TIMED_OUT));
     }
 
     @Test
@@ -419,6 +421,7 @@ public class ProjectedReferenceRetryTest
         assertTrue(budget.finish(result, true).available());
         assertEquals(QueryValidationService.State.INVALID, result.state());
         assertTrue(result.toJson().contains("localized diagnostic"));
+        assertTrue(result.toJson().contains(QueryValidationService.INHERITED_CHECK_TIMED_OUT));
         canceled.set(true);
         assertFalse(budget.finish(result, true).available());
     }

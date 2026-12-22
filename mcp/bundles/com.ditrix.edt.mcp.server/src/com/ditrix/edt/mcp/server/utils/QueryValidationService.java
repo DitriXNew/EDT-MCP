@@ -55,6 +55,9 @@ public class QueryValidationService
     private static final String ERROR_2 = "ERROR"; //$NON-NLS-1$
     private static final String WARNING_2 = "WARNING"; //$NON-NLS-1$
 
+    static final String INHERITED_CHECK_TIMED_OUT = "Time ran out while checking fields inherited from the base "
+        + "configuration, so a missing-field error may be false. Split the query into smaller steps and retry.";
+
     private static final URI LOOKUP = URI.createURI("/nopr/mcp_validation.qldcs"); //$NON-NLS-1$
     public static final int MAX_FUNCTION_DEPTH = 16;
     static final int VALIDATION_SECONDS = 30;
@@ -300,7 +303,9 @@ public class QueryValidationService
         if (indicator instanceof Budget budget && !budget.requested() && budget.expired())
         {
             budget.retryTimedOut = true;
-            return first;
+            List<Problem> problems = new ArrayList<>(first.issues);
+            problems.add(new Problem(WARNING_2, INHERITED_CHECK_TIMED_OUT, -1, -1, -1, "validator", null, false));
+            return new Result(dcsMode, problems, first.sources, null);
         }
         return canceled(dcsMode);
     }
