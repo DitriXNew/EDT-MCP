@@ -17,10 +17,14 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.jobs.ISchedulingRule;
+import org.eclipse.core.runtime.jobs.Job;
 import org.junit.After;
 import org.junit.Test;
 
@@ -70,6 +74,21 @@ public class RenameConfirmJobsTest
         verify(refactoring).perform();
         assertEquals(1, settles.get());
         assertNull("the project is free again", BackgroundJobAdmission.activeProjectJob(jobs, PROJECT)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void edtAppliesTheRenameUnderTheWorkspaceRoot() throws Exception
+    {
+        AtomicReference<ISchedulingRule> held = new AtomicReference<>();
+        doAnswer(invocation -> {
+            held.set(Job.getJobManager().currentRule());
+            return null;
+        }).when(refactoring).perform();
+
+        String answer = confirm(30, () -> null);
+
+        assertTrue(answer, answer.startsWith(RenameReports.EXECUTED_PREFIX));
+        assertEquals(ResourcesPlugin.getWorkspace().getRoot(), held.get());
     }
 
     @Test

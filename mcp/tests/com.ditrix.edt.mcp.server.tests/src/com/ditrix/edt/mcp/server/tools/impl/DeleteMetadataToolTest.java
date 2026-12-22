@@ -2705,6 +2705,22 @@ public class DeleteMetadataToolTest
     }
 
     @Test
+    public void testEdtAppliesTheGenericDeleteUnderTheWorkspaceRoot()
+    {
+        GenericDeleteFixture fixture =
+            genericDelete(new ExportOrderRecorder(), DestructiveConsentGate.ConsentDecision.ALLOW, null);
+        java.util.concurrent.atomic.AtomicReference<Object> held = new java.util.concurrent.atomic.AtomicReference<>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            held.set(org.eclipse.core.runtime.jobs.Job.getJobManager().currentRule());
+            return null;
+        }).when(fixture.refactoring).perform();
+
+        fixture.run("Configuration", true); //$NON-NLS-1$
+
+        assertEquals(org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot(), held.get());
+    }
+
+    @Test
     public void testPreviewQueuesNoExport()
     {
         ExportOrderRecorder recorder = new ExportOrderRecorder();

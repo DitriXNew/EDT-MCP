@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -22,6 +23,7 @@ import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.DisableOutco
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
+import com.ditrix.edt.mcp.server.utils.RefactoringApply;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 
 /** Checks the preview and consent before admitting and applying the rename. */
@@ -111,6 +113,23 @@ final class RenameExecution
             return ToolResult.error(guardRefusal).toJson();
         }
 
+        AtomicReference<String> answer = new AtomicReference<>();
+        String busy = RefactoringApply.run("rename_metadata_object", //$NON-NLS-1$
+            () -> answer.set(apply(project, objectFqn, newName, run, new Applied(refactorings, textOccurrencesSkipped))));
+        return busy != null ? busy : answer.get();
+    }
+
+    /** What the apply works on: EDT's refactorings, and the text changes the policy already switched off. */
+    private record Applied(Collection<IRefactoring> refactorings, int textOccurrencesSkipped)
+    {
+    }
+
+    /** Admits and applies the rename; runs under the workspace root. */
+    private static String apply(IProject project, String objectFqn, String newName, RenameRun run, Applied plan)
+    {
+        Collection<IRefactoring> refactorings = plan.refactorings();
+        DisableRequest disableRequest = run.disableRequest();
+        RenameProgress progress = run.progress();
         // The confirm job's point of no return, after every check: a cancelled job never starts the cascade.
         if (!progress.admitApply())
         {
@@ -132,7 +151,7 @@ final class RenameExecution
         // Apply disableIndices by traversing items and their native changes. Malformed entries cannot
         // reach this point: the tool refuses them before the cascade starts (#401).
         DisableOutcome disableOutcome = new DisableOutcome(disableRequest);
-        disableOutcome.textOccurrencesSkipped = textOccurrencesSkipped;
+        disableOutcome.textOccurrencesSkipped = plan.textOccurrencesSkipped();
         if (!disableRequest.indices().isEmpty())
         {
             ReadToolExecution.readOnHost(project, "Select rename changes", () -> {

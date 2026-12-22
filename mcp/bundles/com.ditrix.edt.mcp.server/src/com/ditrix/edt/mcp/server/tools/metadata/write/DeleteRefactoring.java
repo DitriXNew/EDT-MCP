@@ -20,6 +20,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteProblems.RefactoringProblems;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.RefactoringApply;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
 
 /** Applies an authorized EDT refactoring and records the participating projects and container export. */
@@ -59,9 +60,15 @@ final class DeleteRefactoring
             // EDT's refactoring API does not expose rollback/partial-apply state if perform()
             // throws. Record that opacity before entering it; a normal return is upgraded to the
             // known write below, while a throw makes the base finalizer emit outcome-unknown.
-            WriteScope.recordUndeterminable("delete refactoring may mutate before throwing", //$NON-NLS-1$
-                Collections.singletonList(projectName));
-            refactoring.perform();
+            String busy = RefactoringApply.run(DeleteMetadataService.TOOL_NAME, () -> {
+                WriteScope.recordUndeterminable("delete refactoring may mutate before throwing", //$NON-NLS-1$
+                    Collections.singletonList(projectName));
+                refactoring.perform();
+            });
+            if (busy != null)
+            {
+                return busy;
+            }
             // This project was written in, whatever the container export below manages to queue:
             // stating it here rather than leaving it to that submission keeps the wait honest when
             // the container could not be named at all.
