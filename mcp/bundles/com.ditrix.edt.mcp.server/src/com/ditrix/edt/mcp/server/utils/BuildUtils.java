@@ -780,7 +780,8 @@ public final class BuildUtils
      *
      * @param project the project
      * @param timeoutMs how long to wait for the hand-over
-     * @return the state, {@link Validation#UNKNOWN} when the hand-over failed
+     * @return the state; {@link Validation#PENDING} when the hand-over is not confirmed within the timeout or the
+     *     thread was interrupted, {@link Validation#UNKNOWN} when it failed
      */
     public static Validation probeValidationOfRequestedChecks(IProject project, long timeoutMs)
     {
@@ -794,10 +795,9 @@ public final class BuildUtils
         try
         {
             IDerivedDataManager ddManager = derivedData.get();
-            if (ddManager != null)
+            if (ddManager != null && !handedOver(ddManager, timeoutMs))
             {
-                // An empty update: EDT returns from it once the queue has been emptied.
-                ddManager.updateDerivedData((session, model) -> { }, timeoutMs, null);
+                return Validation.PENDING;
             }
         }
         catch (RuntimeException e)
@@ -806,6 +806,15 @@ public final class BuildUtils
             return Validation.UNKNOWN;
         }
         return validationOf(buildPending, derivedData);
+    }
+
+    /** An empty update returns once EDT has emptied its queue; EDT also answers {@code true} when the time is up. */
+    private static boolean handedOver(IDerivedDataManager ddManager, long timeoutMs)
+    {
+        long start = System.nanoTime();
+        boolean accepted = ddManager.updateDerivedData((session, model) -> { }, timeoutMs, null);
+        return accepted && !Thread.currentThread().isInterrupted()
+            && System.nanoTime() - start < TimeUnit.MILLISECONDS.toNanos(timeoutMs);
     }
 
     /**

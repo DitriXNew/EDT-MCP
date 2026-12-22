@@ -46,6 +46,7 @@ import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.MultiRule;
 import org.junit.After;
 import org.junit.Test;
+import org.mockito.stubbing.Answer;
 
 import com._1c.g5.v8.derived.IDerivedDataManager;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.BuildWait;
@@ -696,13 +697,43 @@ public class BuildUtilsWorkspaceBuildTest
     @Test
     public void testAFailedHandOverOfRequestedChecksIsUnknown()
     {
+        assertEquals(BuildUtils.Validation.UNKNOWN, validationAfterHandOver(1000L, call -> {
+            throw new IllegalStateException("disposed"); //$NON-NLS-1$
+        }));
+    }
+
+    /** Refused, or out of time: EDT answers {@code true} to the second one too. */
+    @Test
+    public void testAnUnconfirmedHandOverOfRequestedChecksIsPending()
+    {
+        assertEquals(BuildUtils.Validation.PENDING, validationAfterHandOver(1000L, call -> false));
+        assertEquals(BuildUtils.Validation.PENDING, validationAfterHandOver(0L, call -> true));
+    }
+
+    @Test
+    public void testAnInterruptDuringTheHandOverIsNeverValidated()
+    {
+        try
+        {
+            assertEquals(BuildUtils.Validation.PENDING, validationAfterHandOver(1000L, call -> {
+                Thread.currentThread().interrupt();
+                return true;
+            }));
+        }
+        finally
+        {
+            assertTrue("the caller still sees the interrupt", Thread.interrupted()); //$NON-NLS-1$
+        }
+    }
+
+    /** The probe over derived data that reads idle and computed whatever the hand-over did. */
+    private static BuildUtils.Validation validationAfterHandOver(long timeoutMs, Answer<Boolean> handOver)
+    {
         IDerivedDataManager derivedData = mock(IDerivedDataManager.class);
-        when(derivedData.updateDerivedData(any(), anyLong(), any())).thenThrow(new IllegalStateException("disposed")); //$NON-NLS-1$
+        when(derivedData.updateDerivedData(any(), anyLong(), any())).thenAnswer(handOver);
         when(derivedData.isIdle()).thenReturn(true);
         when(derivedData.isAllComputed()).thenReturn(true);
-
-        assertEquals(BuildUtils.Validation.UNKNOWN,
-            BuildUtils.validationOfRequestedChecks(() -> false, () -> derivedData, 1000L));
+        return BuildUtils.validationOfRequestedChecks(() -> false, () -> derivedData, timeoutMs);
     }
 
     @Test
