@@ -382,31 +382,10 @@ public class GetComparisonNodeTool implements IMcpTool
         String rawObjectFqn = JsonUtils.extractStringArgument(params, KEY_OBJECT_FQN);
         String objectFqn = trimToNull(rawObjectFqn);
         String rawNodeId = trimToNull(JsonUtils.extractStringArgument(params, KEY_NODE_ID));
-        if (objectFqn == null && rawNodeId == null)
+        String refusal = addressRefusal(objectFqn, rawNodeId);
+        if (refusal != null)
         {
-            return ToolResult.error("Address the node: pass objectFqn (e.g. 'Catalog.Products') or " //$NON-NLS-1$
-                + "nodeId (from the compare_configurations report). Neither was supplied.").toJson(); //$NON-NLS-1$
-        }
-        if (objectFqn != null && rawNodeId != null)
-        {
-            return ToolResult.error("Pass objectFqn or nodeId, not both: objectFqn '" + objectFqn //$NON-NLS-1$
-                + "' and nodeId '" + rawNodeId + "' address different nodes and the tool will not " //$NON-NLS-1$ //$NON-NLS-2$
-                + "guess which one you meant.").toJson(); //$NON-NLS-1$
-        }
-        // The SAME question compare_configurations asks of a scope entry, asked through the same
-        // predicate: an address padded with whitespace trim() does not cut matches no node's
-        // symlink, because the engine compares them with String.equals. Without it this call
-        // spends its whole retry budget waiting for a lazily-built tree to produce a node that
-        // cannot exist, and then refuses with a generic "no such node" that echoes the address
-        // back without naming anything wrong with it. Both halves are asked here - whitespace at
-        // a segment boundary, and a segment that names nothing at all - and each refusal names
-        // what it found: the code point and its offset, or the ordinal of the empty segment.
-        // Asked here rather than inside canonicalize(), because canonicalize answers a String
-        // and a refusal is not one.
-        String paddedFqn = unusableAddressRefusal(objectFqn);
-        if (paddedFqn != null)
-        {
-            return paddedFqn;
+            return refusal;
         }
         Long explicitNodeId = null;
         if (rawNodeId != null)
@@ -471,6 +450,36 @@ public class GetComparisonNodeTool implements IMcpTool
                 + ". Check the comparison is still alive with get_job_status, or start a new one " //$NON-NLS-1$
                 + "with compare_configurations.").toJson(); //$NON-NLS-1$
         }
+    }
+
+    /**
+     * Refuses an address that is missing, given twice, or that names no node: the error JSON, or {@code null}
+     * when exactly one of {@code objectFqn} and {@code rawNodeId} is supplied and the FQN is usable.
+     */
+    private static String addressRefusal(String objectFqn, String rawNodeId)
+    {
+        if (objectFqn == null && rawNodeId == null)
+        {
+            return ToolResult.error("Address the node: pass objectFqn (e.g. 'Catalog.Products') or " //$NON-NLS-1$
+                + "nodeId (from the compare_configurations report). Neither was supplied.").toJson(); //$NON-NLS-1$
+        }
+        if (objectFqn != null && rawNodeId != null)
+        {
+            return ToolResult.error("Pass objectFqn or nodeId, not both: objectFqn '" + objectFqn //$NON-NLS-1$
+                + "' and nodeId '" + rawNodeId + "' address different nodes and the tool will not " //$NON-NLS-1$ //$NON-NLS-2$
+                + "guess which one you meant.").toJson(); //$NON-NLS-1$
+        }
+        // The SAME question compare_configurations asks of a scope entry, asked through the same
+        // predicate: an address padded with whitespace trim() does not cut matches no node's
+        // symlink, because the engine compares them with String.equals. Without it this call
+        // spends its whole retry budget waiting for a lazily-built tree to produce a node that
+        // cannot exist, and then refuses with a generic "no such node" that echoes the address
+        // back without naming anything wrong with it. Both halves are asked here - whitespace at
+        // a segment boundary, and a segment that names nothing at all - and each refusal names
+        // what it found: the code point and its offset, or the ordinal of the empty segment.
+        // Asked here rather than inside canonicalize(), because canonicalize answers a String
+        // and a refusal is not one.
+        return unusableAddressRefusal(objectFqn);
     }
 
     // ==================== Expansion ====================

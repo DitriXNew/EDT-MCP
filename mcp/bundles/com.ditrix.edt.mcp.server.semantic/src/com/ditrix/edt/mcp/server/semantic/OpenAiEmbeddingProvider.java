@@ -164,13 +164,7 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         var vectors = new ArrayList<List<float[]>>(java.util.Collections.<List<float[]>>nCopies(count, null));
         int[] attempts = new int[count];
         var waiting = new java.util.ArrayDeque<Integer>();
-        int done = 0;
-        var kept = salvaged.get();
-        salvaged.remove();
-        for (int i = 0; i < count; i++) {
-            var reused = kept == null ? null : kept.get(batchOf(texts, i));
-            if (reused != null) { vectors.set(i, reused); done++; } else { waiting.add(i); }
-        }
+        int done = reuseSalvaged(texts, vectors, waiting);
         var inFlight = new java.util.HashMap<Integer, Call>();
         var completed = new java.util.concurrent.LinkedBlockingQueue<Call>();
         long resumeAt = 0;
@@ -178,45 +172,86 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         try {
             while (done < count) {
                 checkCancelled();
-                if (resumeAt != 0) {
-                    // The pause withholds new sends only: answers already in flight are still read as they land.
-                    long left = millisUntil(resumeAt);
-                    resumeAt = 0;
-                    while (left > 0) {
-                        checkCancelled();
-                        long part = Math.min(100, left);
-                        delay.waitMillis(part);
-                        left -= part;
-                        expire(inFlight.values());
-                        for (Call call; (call = completed.poll()) != null; ) {
-                            long until = settle(call, inFlight, vectors, attempts, waiting);
-                            if (until == 0) { done++; } else { left = Math.max(left, millisUntil(until)); }
-                        }
-                    }
-                }
-                while (!waiting.isEmpty() && inFlight.size() < concurrencyLimit()) {
-                    int index = waiting.poll();
-                    inFlight.put(index, start(index, batchOf(texts, index), completed));
-                }
+                done += settleDuringPause(resumeAt, inFlight, completed, vectors, attempts, waiting);
+                resumeAt = 0;
+                fillWindow(texts, waiting, inFlight, completed);
                 if (done == count) { break; }
                 var call = completed.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS);
                 if (call == null) {
                     expire(inFlight.values());
                 } else {
                     long until = settle(call, inFlight, vectors, attempts, waiting);
-                    if (until == 0) { done++; } else { resumeAt = resumeAt == 0 || until - resumeAt > 0 ? until : resumeAt; }
+                    if (until == 0) { done++; } else { resumeAt = laterResume(resumeAt, until); }
                 }
             }
             finished = true;
         } catch (InterruptedException e) {
             throw interrupted();
         } finally {
-            for (var call : inFlight.values()) { call.future.cancel(true); }
+            cancelAll(inFlight.values());
             if (!finished) { salvage(texts, vectors); }
         }
-        var result = new ArrayList<float[]>(texts.size());
-        for (var part : vectors) { result.addAll(part); }
+        return flatten(vectors, texts.size());
+    }
+
+    private static List<float[]> flatten(List<List<float[]>> parts, int size) {
+        var result = new ArrayList<float[]>(size);
+        for (var part : parts) { result.addAll(part); }
         return result;
+    }
+
+    /** Starts waiting batches while the adaptive limit leaves room in flight. */
+    private void fillWindow(List<String> texts, java.util.Deque<Integer> waiting, java.util.Map<Integer, Call> inFlight,
+        java.util.concurrent.BlockingQueue<Call> completed) throws IOException {
+        while (!waiting.isEmpty() && inFlight.size() < concurrencyLimit()) {
+            int index = waiting.poll();
+            inFlight.put(index, start(index, batchOf(texts, index), completed));
+        }
+    }
+
+    /** Takes this thread's salvaged batches into {@code vectors}, queues the rest, and returns how many were reused. */
+    private int reuseSalvaged(List<String> texts, List<List<float[]>> vectors, java.util.Deque<Integer> waiting) {
+        int reusedCount = 0;
+        var kept = salvaged.get();
+        salvaged.remove();
+        for (int i = 0; i < vectors.size(); i++) {
+            var reused = kept == null ? null : kept.get(batchOf(texts, i));
+            if (reused != null) { vectors.set(i, reused); reusedCount++; } else { waiting.add(i); }
+        }
+        return reusedCount;
+    }
+
+    /**
+     * Waits until {@code resumeAt} (no pause when 0) while settling answers that land; returns how many batches completed.
+     */
+    private int settleDuringPause(long resumeAt, java.util.Map<Integer, Call> inFlight,
+        java.util.concurrent.BlockingQueue<Call> completed, List<List<float[]>> vectors, int[] attempts,
+        java.util.Deque<Integer> waiting) throws IOException, InterruptedException {
+        int settled = 0;
+        if (resumeAt == 0) { return settled; }
+        // The pause withholds new sends only: answers already in flight are still read as they land.
+        long left = millisUntil(resumeAt);
+        while (left > 0) {
+            checkCancelled();
+            long part = Math.min(100, left);
+            delay.waitMillis(part);
+            left -= part;
+            expire(inFlight.values());
+            for (Call call; (call = completed.poll()) != null; ) {
+                long until = settle(call, inFlight, vectors, attempts, waiting);
+                if (until == 0) { settled++; } else { left = Math.max(left, millisUntil(until)); }
+            }
+        }
+        return settled;
+    }
+
+    /** The later of the current resume time (0 when none) and {@code until}, on the wrapping nanoTime scale. */
+    private static long laterResume(long resumeAt, long until) {
+        return resumeAt == 0 || until - resumeAt > 0 ? until : resumeAt;
+    }
+
+    private static void cancelAll(java.util.Collection<Call> calls) {
+        for (var call : calls) { call.future.cancel(true); }
     }
 
     private List<String> batchOf(List<String> texts, int index) {
@@ -351,50 +386,72 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
     }
 
     private List<float[]> request(List<String> texts) throws IOException {
-        Duration requestTimeout = requestTimeout(texts.size());
         Long deadline = queryDeadline.get();
-        if (deadline != null) {
-            long remaining = deadline - System.nanoTime();
-            if (remaining <= 0) { throw new IOException("Embedding query timed out"); }
-            requestTimeout = Duration.ofNanos(Math.min(remaining, requestTimeout.toNanos()));
-        }
+        Duration requestTimeout = budgetedTimeout(requestTimeout(texts.size()), deadline);
         int retries = deadline == null ? 2 : 0;
         for (int attempt = 0; ; attempt++) {
             try {
-                checkCancelled();
-                var response = send(buildRequest(texts, requestTimeout), requestTimeout);
-                int status = response.statusCode();
-                if ((status == 429 || status >= 500) && attempt < retries) {
-                    long pause = Math.max(250L << attempt, retryAfter(response));
-                    if (pause > requestTimeout.toMillis()) { throw new RateLimited(); }
-                    waitDelay(pause);
-                    continue;
-                }
-                if (status == 429) { throw new RateLimited(); }
-                if (status != 200) { throw new IOException("Embedding endpoint HTTP " + status); }
-                return parseEmbeddings(response, texts.size());
+                var vectors = requestOnce(texts, requestTimeout, attempt, retries);
+                if (vectors != null) { return vectors; }
             } catch (java.net.http.HttpTimeoutException e) {
-                if (attempt >= retries) { throw new IOException("Embedding endpoint timed out"); }
-                try { waitDelay(250L << attempt); }
-                catch (InterruptedException interrupted) { throw interrupted(); }
+                backOff(attempt, retries, "Embedding endpoint timed out");
             } catch (InterruptedException e) {
                 throw interrupted();
             } catch (IOException e) {
-                for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-                    if (cause instanceof ProviderFactory.ProxyConfigurationException proxy) {
-                        throw new IOException(proxy.getMessage());
-                    }
-                }
-                // Never propagate endpoint response bodies, request details or credentials.
-                if (e.getMessage() != null && (e.getMessage().startsWith("Embedding ") || e.getMessage().equals("Invalid embedding response"))) {
-                    throw e;
-                }
-                if (attempt >= retries) { throw new IOException("Embedding endpoint unavailable"); }
-                try { waitDelay(250L << attempt); }
-                catch (InterruptedException interrupted) { throw interrupted(); }
-            } catch (ProviderFactory.ProxyConfigurationException e) { throw new IOException(e.getMessage()); }
-            catch (RuntimeException e) { throw new IOException("Invalid embedding request"); }
+                rethrowIfReportable(e);
+                backOff(attempt, retries, "Embedding endpoint unavailable");
+            } catch (RuntimeException e) { throw invalidRequest(e); }
         }
+    }
+
+    /** The request timeout cut to what is left of a query's budget; a spent budget fails the query. */
+    private static Duration budgetedTimeout(Duration requestTimeout, Long deadline) throws IOException {
+        if (deadline == null) { return requestTimeout; }
+        long remaining = deadline - System.nanoTime();
+        if (remaining <= 0) { throw new IOException("Embedding query timed out"); }
+        return Duration.ofNanos(Math.min(remaining, requestTimeout.toNanos()));
+    }
+
+    /** One attempt of {@link #request}: the vectors, or null when a throttled or failed answer should be retried. */
+    private List<float[]> requestOnce(List<String> texts, Duration requestTimeout, int attempt, int retries)
+        throws IOException, InterruptedException {
+        checkCancelled();
+        var response = send(buildRequest(texts, requestTimeout), requestTimeout);
+        int status = response.statusCode();
+        if ((status == 429 || status >= 500) && attempt < retries) {
+            long pause = Math.max(250L << attempt, retryAfter(response));
+            if (pause > requestTimeout.toMillis()) { throw new RateLimited(); }
+            waitDelay(pause);
+            return null;
+        }
+        if (status == 429) { throw new RateLimited(); }
+        if (status != 200) { throw new IOException("Embedding endpoint HTTP " + status); }
+        return parseEmbeddings(response, texts.size());
+    }
+
+    /** Fails with {@code exhausted} once the retries are spent, else waits before the next attempt. */
+    private void backOff(int attempt, int retries, String exhausted) throws IOException {
+        if (attempt >= retries) { throw new IOException(exhausted); }
+        try { waitDelay(250L << attempt); }
+        catch (InterruptedException interrupted) { throw interrupted(); }
+    }
+
+    /** Rethrows a proxy refusal or one of our own messages; any other failure is retried or reported generically. */
+    private static void rethrowIfReportable(IOException e) throws IOException {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ProviderFactory.ProxyConfigurationException proxy) {
+                throw new IOException(proxy.getMessage());
+            }
+        }
+        // Never propagate endpoint response bodies, request details or credentials.
+        if (e.getMessage() != null && (e.getMessage().startsWith("Embedding ") || e.getMessage().equals("Invalid embedding response"))) {
+            throw e;
+        }
+    }
+
+    private static IOException invalidRequest(RuntimeException e) {
+        if (e instanceof ProviderFactory.ProxyConfigurationException) { return new IOException(e.getMessage()); }
+        return new IOException("Invalid embedding request");
     }
 
     private static List<float[]> parseEmbeddings(HttpResponse<String> response, int count) throws IOException {

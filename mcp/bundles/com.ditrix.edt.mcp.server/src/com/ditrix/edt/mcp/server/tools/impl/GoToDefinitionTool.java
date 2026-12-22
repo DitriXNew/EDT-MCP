@@ -865,19 +865,7 @@ public class GoToDefinitionTool implements IMcpTool
         }
         else
         {
-            // firstPart is not a metadata type — suggest similar common modules
-            List<String> similarModules = scope.findSimilarObjects(
-                "CommonModule", firstPart, 10); //$NON-NLS-1$
-            if (!similarModules.isEmpty())
-            {
-                sb.append("### Similar Common Modules\n\n"); //$NON-NLS-1$
-                for (String name : similarModules)
-                {
-                    sb.append("- ").append(name).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-                sb.append("\n"); //$NON-NLS-1$
-            }
-            appendExternalProjectHint(sb, scope, firstPart);
+            appendSimilarCommonModules(sb, scope, firstPart);
         }
 
         // Suggest metadata types
@@ -891,6 +879,24 @@ public class GoToDefinitionTool implements IMcpTool
         sb.append("`go_to_definition(symbol='MethodName', fqn='Document.SalesOrder', moduleType='ObjectModule')`\n"); //$NON-NLS-1$
 
         return ToolResult.error(sb.toString()).toJson();
+    }
+
+    /** The not-found advice when {@code firstPart} is not a metadata type: similar common modules. */
+    private void appendSimilarCommonModules(StringBuilder sb, MetadataScope scope, String firstPart)
+    {
+        // firstPart is not a metadata type — suggest similar common modules
+        List<String> similarModules = scope.findSimilarObjects(
+            "CommonModule", firstPart, 10); //$NON-NLS-1$
+        if (!similarModules.isEmpty())
+        {
+            sb.append("### Similar Common Modules\n\n"); //$NON-NLS-1$
+            for (String name : similarModules)
+            {
+                sb.append("- ").append(name).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            sb.append("\n"); //$NON-NLS-1$
+        }
+        appendExternalProjectHint(sb, scope, firstPart);
     }
 
     // ========== Utility ==========

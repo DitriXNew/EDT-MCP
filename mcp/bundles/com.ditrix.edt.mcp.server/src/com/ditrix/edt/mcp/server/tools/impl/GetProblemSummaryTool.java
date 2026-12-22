@@ -456,20 +456,7 @@ public class GetProblemSummaryTool implements IMcpTool
      */
     static String renderGroups(List<SummaryRow> rows, GroupBy groupBy, int top, String filterLine)
     {
-        Map<String, Group> groups = new LinkedHashMap<>();
-        for (SummaryRow row : rows)
-        {
-            Group group = groups.computeIfAbsent(groupKey(row, groupBy), key -> new Group(key, keyCells(row, groupBy, key)));
-            group.count++;
-            MarkerSeverity severity = row.severity != null ? row.severity : MarkerSeverity.NONE;
-            group.severity = group.severity == null ? severity : MarkerSeverity.moreSevere(group.severity, severity);
-            group.fixRegistered |= row.hasQuickFix;
-            if (row.modulePath != null)
-            {
-                group.modules.add(row.modulePath);
-            }
-            group.checks.merge(checkKey(row), 1, Integer::sum);
-        }
+        Map<String, Group> groups = groupRows(rows, groupBy);
         List<Group> sorted = new ArrayList<>(groups.values());
         sorted.sort(Comparator.<Group> comparingInt(g -> -g.count).thenComparing(g -> g.key));
 
@@ -489,6 +476,43 @@ public class GetProblemSummaryTool implements IMcpTool
             return md.toString();
         }
 
+        appendTableHeader(md, groupBy);
+        for (Group group : sorted.subList(0, shown))
+        {
+            String count = String.valueOf(group.count);
+            String fixRegistered = group.fixRegistered ? "yes" : ""; //$NON-NLS-1$ //$NON-NLS-2$
+            md.append(groupBy == GroupBy.CHECK
+                ? MarkdownUtils.tableRow("`" + group.key + "`", group.severity.name(), count, //$NON-NLS-1$ //$NON-NLS-2$
+                    fixRegistered, String.valueOf(group.modules.size()))
+                : MarkdownUtils.tableRow(groupCells(group, count, checksCell(group))));
+        }
+        appendFoldedRow(md, groupBy, sorted.subList(shown, sorted.size()));
+        return md.toString();
+    }
+
+    /** Groups the rows by their key under {@code groupBy}, in first-seen order. */
+    private static Map<String, Group> groupRows(List<SummaryRow> rows, GroupBy groupBy)
+    {
+        Map<String, Group> groups = new LinkedHashMap<>();
+        for (SummaryRow row : rows)
+        {
+            Group group = groups.computeIfAbsent(groupKey(row, groupBy), key -> new Group(key, keyCells(row, groupBy, key)));
+            group.count++;
+            MarkerSeverity severity = row.severity != null ? row.severity : MarkerSeverity.NONE;
+            group.severity = group.severity == null ? severity : MarkerSeverity.moreSevere(group.severity, severity);
+            group.fixRegistered |= row.hasQuickFix;
+            if (row.modulePath != null)
+            {
+                group.modules.add(row.modulePath);
+            }
+            group.checks.merge(checkKey(row), 1, Integer::sum);
+        }
+        return groups;
+    }
+
+    /** Appends the table header of {@code groupBy}. */
+    private static void appendTableHeader(StringBuilder md, GroupBy groupBy)
+    {
         if (groupBy == GroupBy.CHECK)
         {
             md.append(MarkdownUtils.tableHeader("Check code", "Severity", "Count", "Fix registered", "Modules")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
@@ -499,31 +523,33 @@ public class GetProblemSummaryTool implements IMcpTool
                 ? MarkdownUtils.tableHeader(McpKeys.FQN, McpKeys.MODULE_TYPE, "Count", "Checks") //$NON-NLS-1$ //$NON-NLS-2$
                 : MarkdownUtils.tableHeader("Object", "Count", "Checks")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
-        for (Group group : sorted.subList(0, shown))
-        {
-            String count = String.valueOf(group.count);
-            String fixRegistered = group.fixRegistered ? "yes" : ""; //$NON-NLS-1$ //$NON-NLS-2$
-            md.append(groupBy == GroupBy.CHECK
-                ? MarkdownUtils.tableRow("`" + group.key + "`", group.severity.name(), count, //$NON-NLS-1$ //$NON-NLS-2$
-                    fixRegistered, String.valueOf(group.modules.size()))
-                : MarkdownUtils.tableRow(groupCells(group, count, checksCell(group))));
-        }
-        int foldedGroups = sorted.size() - shown;
+    }
+
+    /** Appends the one row that sums the {@code folded} groups past the top; nothing when none was folded. */
+    private static void appendFoldedRow(StringBuilder md, GroupBy groupBy, List<Group> folded)
+    {
+        int foldedGroups = folded.size();
         if (foldedGroups > 0)
         {
             int foldedCount = 0;
-            for (Group group : sorted.subList(shown, sorted.size()))
+            for (Group group : folded)
             {
                 foldedCount += group.count;
             }
             String label = "*(" + foldedGroups + " other groups)*"; //$NON-NLS-1$ //$NON-NLS-2$
-            md.append(groupBy == GroupBy.CHECK
-                ? MarkdownUtils.tableRow(label, "", String.valueOf(foldedCount), "", "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                : MarkdownUtils.tableRow(groupBy == GroupBy.MODULE
-                    ? new String[] { label, "", String.valueOf(foldedCount), "" } //$NON-NLS-1$ //$NON-NLS-2$
-                    : new String[] { label, String.valueOf(foldedCount), "" })); //$NON-NLS-1$
+            if (groupBy == GroupBy.CHECK)
+            {
+                md.append(MarkdownUtils.tableRow(label, "", String.valueOf(foldedCount), "", "")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            }
+            else if (groupBy == GroupBy.MODULE)
+            {
+                md.append(MarkdownUtils.tableRow(label, "", String.valueOf(foldedCount), "")); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            else
+            {
+                md.append(MarkdownUtils.tableRow(label, String.valueOf(foldedCount), "")); //$NON-NLS-1$
+            }
         }
-        return md.toString();
     }
 
     /** The key cells of a row's group: the module pair (file + outsideMetadata outside the tree), else the key. */
