@@ -3,8 +3,11 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IWorkspace;
@@ -32,7 +35,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 public final class RefactoringApply
 {
     /** Eclipse's job that delivers changes in the middle of an operation once another thread asks for it. */
-    private static final String EARLY_DELIVERY_JOB =
+    static final String EARLY_DELIVERY_JOB =
         "org.eclipse.core.internal.events.NotificationManager$NotifyJob"; //$NON-NLS-1$
 
     private static final long IMPORT_POLL_MS = 50L;
@@ -42,21 +45,45 @@ public final class RefactoringApply
     }
 
     /**
-     * Runs {@code apply} once the workspace root is free, Eclipse has no pending refresh, and no project of
-     * {@code projects} is importing changed files; the wait is short on EDT's UI thread ({@link BoundedRule#waitMsForThisThread()}). {@code apply} admits
-     * the mutation itself, so a refusal carries no mutation marker.
+     * Runs {@code apply} once the workspace root is free, Eclipse has no pending refresh, and no project the
+     * refactoring may change is importing changed files; the wait is short on EDT's UI thread
+     * ({@link BoundedRule#waitMsForThisThread()}). {@code apply} admits the mutation itself, so a refusal carries no
+     * mutation marker.
      *
      * @param tool the tool name, for the refusal
-     * @param projects the projects the refactoring may change
+     * @param project the project whose object changes; every project that depends on it counts as well
+     * @param planned the other projects the caller already knows to take part
      * @param apply applies the refactoring
      * @return {@code null} when {@code apply} ran, or the refusal JSON: it did not run and never will
      */
-    public static String run(String tool, Collection<IProject> projects, Runnable apply)
+    public static String run(String tool, IProject project, Collection<IProject> planned, Runnable apply)
     {
+        Set<IProject> projects = scope(project, planned, RenameEditorGuard::dependents);
         return run(ResourcesPlugin.getWorkspace(), WriteStartGate.within(BoundedRule.waitMsForThisThread()), tool,
-            () -> isRefreshPending()
-                || projects.stream().anyMatch(project -> isImporting(BuildUtils.resolveDerivedDataManager(project))),
+            () -> ProjectStateChecker.isWorkspaceRefreshPending()
+                || projects.stream().anyMatch(changed -> isImporting(BuildUtils.resolveDerivedDataManager(changed))),
             apply);
+    }
+
+    /** Every project the refactoring may change, on a headless host too; an unreadable registry leaves the known ones. */
+    static Set<IProject> scope(IProject project, Collection<IProject> planned,
+        Function<IProject, Collection<IProject>> findDependents)
+    {
+        Set<IProject> projects = new LinkedHashSet<>(planned);
+        projects.add(project);
+        try
+        {
+            Collection<IProject> dependents = findDependents.apply(project);
+            if (dependents != null)
+            {
+                projects.addAll(dependents);
+            }
+        }
+        catch (RuntimeException e)
+        {
+            Log.error("Cannot read the projects that depend on " + project.getName(), e); //$NON-NLS-1$
+        }
+        return projects;
     }
 
     static String run(IWorkspace workspace, WriteStartGate gate, String tool, BooleanSupplier importing, Runnable apply)
@@ -67,15 +94,15 @@ public final class RefactoringApply
             do
             {
                 // Not under the root: the import waits for Eclipse's refresh, and the refresh needs the root.
-                while (importInFlight[0] && importing.getAsBoolean())
+                // The gate is asked before every retry: a free root is taken without asking it.
+                while (importInFlight[0])
                 {
-                    if (gate.monitor().isCanceled())
+                    if (gate.monitor().isCanceled() || !InterruptiblePause.pause(IMPORT_POLL_MS))
                     {
                         return importRefusal(tool);
                     }
-                    pause();
+                    importInFlight[0] = importing.getAsBoolean();
                 }
-                importInFlight[0] = false;
                 BoundedRule.run(workspace, workspace.getRoot(), gate, monitor -> {
                     // Under the root no outside edit can start another import.
                     importInFlight[0] = importing.getAsBoolean();
@@ -97,12 +124,6 @@ public final class RefactoringApply
             Log.error("The workspace operation of " + tool + " ended with an error", e); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return gate.entered() ? null : gate.refusal(tool, "the workspace", workspace.getRoot()); //$NON-NLS-1$
-    }
-
-    /** Whether Eclipse still has to read outside edits: EDT's import waits for that before anything else. */
-    static boolean isRefreshPending()
-    {
-        return Job.getJobManager().find(ResourcesPlugin.FAMILY_AUTO_REFRESH).length > 0;
     }
 
     /** Whether EDT's background import still waits for {@code manager}: the condition that import itself polls. */
@@ -156,17 +177,5 @@ public final class RefactoringApply
         return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, tool,
             "EDT is still importing changed project files") + " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE //$NON-NLS-1$ //$NON-NLS-2$
             + " Repeat the call once list_projects shows the project ready.").toJson(); //$NON-NLS-1$
-    }
-
-    private static void pause()
-    {
-        try
-        {
-            Thread.sleep(IMPORT_POLL_MS);
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt(); // the gate reads it and closes
-        }
     }
 }

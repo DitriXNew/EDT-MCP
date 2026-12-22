@@ -12,7 +12,9 @@ import static org.junit.Assume.assumeTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -35,7 +37,9 @@ import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.core.runtime.Status;
+import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
+import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.swt.widgets.Display;
 import org.junit.Test;
 
@@ -66,7 +70,7 @@ public class RefactoringApplyTest
             workspace.addResourceChangeListener(listener, IResourceChangeEvent.POST_CHANGE);
             AtomicInteger seenDuring = new AtomicInteger(-1);
 
-            assertNull(RefactoringApply.run("test_tool", List.of(), () -> { //$NON-NLS-1$
+            assertNull(RefactoringApply.run("test_tool", anyProject(), List.of(), () -> { //$NON-NLS-1$
                 write(project.getFile("a.txt")); //$NON-NLS-1$
                 write(project.getFile("b.txt")); //$NON-NLS-1$
                 seenDuring.set(changedFiles.get());
@@ -97,7 +101,7 @@ public class RefactoringApplyTest
             String refusal = refusedWhileHeld(() -> {
                 // An interrupt ends the wait at once, so the bound is read, not waited for.
                 Thread.currentThread().interrupt();
-                return RefactoringApply.run("test_tool", List.of(), () -> { }); //$NON-NLS-1$
+                return RefactoringApply.run("test_tool", anyProject(), List.of(), () -> { }); //$NON-NLS-1$
             });
 
             assertTrue(refusal, refusal.contains("not free within " //$NON-NLS-1$
@@ -162,7 +166,7 @@ public class RefactoringApplyTest
     {
         IllegalStateException failure = new IllegalStateException("boom"); //$NON-NLS-1$
 
-        assertSame(failure, assertThrows(IllegalStateException.class, () -> RefactoringApply.run("test_tool", List.of(), () -> { //$NON-NLS-1$
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> RefactoringApply.run("test_tool", anyProject(), List.of(), () -> { //$NON-NLS-1$
             throw failure;
         })));
         assertNull(Job.getJobManager().currentRule());
@@ -172,6 +176,20 @@ public class RefactoringApplyTest
     @Test
     public void anotherThreadsMarkerDoesNotDeliverTheChangesDuringTheApply() throws CoreException
     {
+        AtomicBoolean deliveryAsked = new AtomicBoolean();
+        AtomicBoolean deliveryQueued = new AtomicBoolean(true);
+        JobChangeAdapter asked = new JobChangeAdapter()
+        {
+            @Override
+            public void scheduled(IJobChangeEvent event)
+            {
+                if (isEarlyDelivery(event.getJob()))
+                {
+                    deliveryAsked.set(true);
+                }
+            }
+        };
+        Job.getJobManager().addJobChangeListener(asked);
         IProject project = workspace.getRoot().getProject("RefactoringApplyMarkerTest"); //$NON-NLS-1$
         project.create(null);
         AtomicInteger changedFiles = new AtomicInteger();
@@ -182,18 +200,22 @@ public class RefactoringApplyTest
             workspace.addResourceChangeListener(listener, IResourceChangeEvent.POST_CHANGE);
             AtomicInteger seenDuring = new AtomicInteger(-1);
 
-            assertNull(RefactoringApply.run("test_tool", List.of(), () -> { //$NON-NLS-1$
+            assertNull(RefactoringApply.run("test_tool", anyProject(), List.of(), () -> { //$NON-NLS-1$
                 write(project.getFile("a.txt")); //$NON-NLS-1$
                 markFromAnotherThread(project);
-                sleep(2_500L);
+                // Unless it was cancelled, the job is either still in the job manager or has already delivered.
+                deliveryQueued.set(isEarlyDeliveryQueued());
                 seenDuring.set(changedFiles.get());
             }));
 
+            assertTrue("the marker asked for an early delivery", deliveryAsked.get()); //$NON-NLS-1$
+            assertFalse("the early delivery was cancelled", deliveryQueued.get()); //$NON-NLS-1$
             assertEquals("no change is announced while the refactoring runs", 0, seenDuring.get()); //$NON-NLS-1$
             assertEquals(1, changedFiles.get());
         }
         finally
         {
+            Job.getJobManager().removeJobChangeListener(asked);
             workspace.removeResourceChangeListener(listener);
             project.delete(true, true, null);
         }
@@ -241,7 +263,7 @@ public class RefactoringApplyTest
         refresh.schedule(600_000L);
         try
         {
-            assertTrue(RefactoringApply.isRefreshPending());
+            assertTrue(ProjectStateChecker.isWorkspaceRefreshPending());
         }
         finally
         {
@@ -262,6 +284,36 @@ public class RefactoringApplyTest
         assertTrue(refusal, refusal.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
         assertFalse(ran.get());
         assertNull(Job.getJobManager().currentRule());
+    }
+
+    /** The import shows only under the root: the root is free, so nothing but the gate ends the retries. */
+    @Test(timeout = 60_000L)
+    public void anImportSeenOnlyUnderTheRootIsRefusedWhenTheGateCloses()
+    {
+        AtomicBoolean ran = new AtomicBoolean();
+
+        String refusal = RefactoringApply.run(workspace, WriteStartGate.within(200L), "test_tool", //$NON-NLS-1$
+            () -> workspace.getRoot().equals(Job.getJobManager().currentRule()), () -> ran.set(true));
+
+        assertTrue(refusal, refusal.contains("EDT is still importing changed project files.")); //$NON-NLS-1$
+        assertFalse(ran.get());
+    }
+
+    @Test
+    public void everyDependentProjectIsInScopeWhateverTheCallerPlanned()
+    {
+        IProject target = mock(IProject.class);
+        IProject planned = mock(IProject.class);
+        IProject dependent = mock(IProject.class);
+
+        assertEquals(Set.of(target, dependent),
+            RefactoringApply.scope(target, List.of(), project -> List.of(dependent)));
+        assertEquals(Set.of(target, planned, dependent),
+            RefactoringApply.scope(target, List.of(planned), project -> List.of(dependent)));
+        assertEquals(Set.of(target, planned), RefactoringApply.scope(target, List.of(planned), project -> null));
+        assertEquals(Set.of(target, planned), RefactoringApply.scope(target, List.of(planned), project -> {
+            throw new IllegalStateException("registry is closed"); //$NON-NLS-1$
+        }));
     }
 
     @Test
@@ -310,16 +362,19 @@ public class RefactoringApplyTest
         assertNull(failure.get());
     }
 
-    private static void sleep(long millis)
+    private static boolean isEarlyDelivery(Job job)
     {
-        try
-        {
-            Thread.sleep(millis);
-        }
-        catch (InterruptedException e)
-        {
-            Thread.currentThread().interrupt();
-        }
+        return RefactoringApply.EARLY_DELIVERY_JOB.equals(job.getClass().getName());
+    }
+
+    private static boolean isEarlyDeliveryQueued()
+    {
+        return Arrays.stream(Job.getJobManager().find(null)).anyMatch(RefactoringApplyTest::isEarlyDelivery);
+    }
+
+    private IProject anyProject()
+    {
+        return workspace.getRoot().getProject("RefactoringApplyTarget"); //$NON-NLS-1$
     }
 
     private static void write(IFile file)
