@@ -188,6 +188,13 @@ public class CreateGitBranchToolTest
 
     private static final String FULL = "refs/heads/feature/x"; //$NON-NLS-1$
 
+    /** The created branch {@code ref} with application {@code app1} to attach. */
+    private static CreateGitBranchTool.Created created(IProject project, String branch, String ref,
+        boolean setDefault)
+    {
+        return new CreateGitBranchTool.Created(project, branch, "HEAD", ref, "app1", setDefault); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     private static InfobaseReference infobase(String name)
     {
         InfobaseReference ref = mock(InfobaseReference.class);
@@ -211,7 +218,7 @@ public class CreateGitBranchToolTest
         InfobaseReference ref = infobase("Base1"); //$NON-NLS-1$
         List<String> warnings = new ArrayList<>();
 
-        CreateGitBranchTool.bindResolved(manager, project, SHORT, FULL, "app1", ref, false, //$NON-NLS-1$
+        CreateGitBranchTool.bindResolved(manager, created(project, SHORT, FULL, false), ref,
             ToolResult.success(), warnings);
 
         assertTrue("no warning expected: " + warnings, warnings.isEmpty()); //$NON-NLS-1$
@@ -225,7 +232,7 @@ public class CreateGitBranchToolTest
         IProject project = mock(IProject.class);
         InfobaseReference ref = infobase("Base1"); //$NON-NLS-1$
 
-        CreateGitBranchTool.bindResolved(manager, project, SHORT, FULL, "app1", ref, true, //$NON-NLS-1$
+        CreateGitBranchTool.bindResolved(manager, created(project, SHORT, FULL, true), ref,
             ToolResult.success(), new ArrayList<>());
 
         InfobaseAssociationContext shortKey = InfobaseAssociationContext.of(SHORT);
@@ -240,7 +247,7 @@ public class CreateGitBranchToolTest
         IProject project = mock(IProject.class);
         InfobaseReference ref = infobase("Base1"); //$NON-NLS-1$
 
-        CreateGitBranchTool.bindResolved(manager, project, SHORT, FULL, "app1", ref, true, //$NON-NLS-1$
+        CreateGitBranchTool.bindResolved(manager, created(project, SHORT, FULL, true), ref,
             ToolResult.success(), new ArrayList<>());
 
         verify(manager).setDefaultInfobase(project, ref, InfobaseAssociationContext.of(FULL));
@@ -255,8 +262,9 @@ public class CreateGitBranchToolTest
         IProject project = mock(IProject.class);
         InfobaseReference ref = infobase("Base1"); //$NON-NLS-1$
 
-        CreateGitBranchTool.bindResolved(manager, project, "refs/heads/x", "refs/heads/refs/heads/x", "app1", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            ref, false, ToolResult.success(), new ArrayList<>());
+        CreateGitBranchTool.bindResolved(manager,
+            created(project, "refs/heads/x", "refs/heads/refs/heads/x", false), ref, //$NON-NLS-1$ //$NON-NLS-2$
+            ToolResult.success(), new ArrayList<>());
 
         assertEquals(InfobaseAssociationContext.of("refs/heads/refs/heads/x"), //$NON-NLS-1$
             attachedContext(manager, project, ref));
@@ -273,7 +281,7 @@ public class CreateGitBranchToolTest
         when(manager.getAssociation(project, InfobaseAssociationContext.of(FULL))).thenReturn(Optional.of(association));
         ToolResult ok = ToolResult.success();
 
-        CreateGitBranchTool.bindResolved(manager, project, SHORT, FULL, "app1", ref, false, ok, //$NON-NLS-1$
+        CreateGitBranchTool.bindResolved(manager, created(project, SHORT, FULL, false), ref, ok,
             new ArrayList<>());
 
         String json = ok.toJson();
@@ -294,7 +302,7 @@ public class CreateGitBranchToolTest
         when(manager.getAssociation(project, InfobaseAssociationContext.of(FULL))).thenReturn(Optional.of(association));
         doThrow(refusal).when(manager).setDefaultInfobase(any(), any(), any());
         ToolResult ok = ToolResult.success();
-        CreateGitBranchTool.bindResolved(manager, project, SHORT, FULL, "app1", ref, true, ok, warnings); //$NON-NLS-1$
+        CreateGitBranchTool.bindResolved(manager, created(project, SHORT, FULL, true), ref, ok, warnings);
         return ok;
     }
 
@@ -375,8 +383,8 @@ public class CreateGitBranchToolTest
             return null;
         }).when(manager).associate(any(), any(), any());
         List<String> warnings = new ArrayList<>();
-        Thread attach = new Thread(() -> CreateGitBranchTool.bindResolved(manager, project, SHORT, FULL, "app1", //$NON-NLS-1$
-            ref, false, ToolResult.success(), warnings));
+        Thread attach = new Thread(() -> CreateGitBranchTool.bindResolved(manager,
+            created(project, SHORT, FULL, false), ref, ToolResult.success(), warnings));
         checkout.start();
         try
         {

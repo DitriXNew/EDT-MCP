@@ -232,8 +232,7 @@ public class SetBreakpointTool implements IMcpTool
                     // one that never fires - and this tool has no 'enabled' parameter to fix that.
                     each.setEnabled(true);
                 }
-                return buildSuccessResult(existing, target.file, target.answer, lineNumber, action, settings,
-                    reconciliation.configuration(), reconciliation.markerId(), reconciledIds);
+                return buildSuccessResult(existing, target, lineNumber, action, settings, reconciliation);
             }
             catch (Exception configurationFailure)
             {
@@ -734,16 +733,18 @@ public class SetBreakpointTool implements IMcpTool
      * state — reads only the supplied breakpoint/file/coordinates.
      *
      * @param bp the created breakpoint
-     * @param file the resolved module file
-     * @param module the module's address, answered as {@code fqn} + {@code moduleType}
+     * @param target the resolved module file and its address, answered as {@code fqn} + {@code moduleType}
      * @param lineNumber the breakpoint line
+     * @param reconciliation what configuring the reconciled breakpoints captured
      * @return the success result JSON
      */
-    private static String buildSuccessResult(List<IBreakpoint> reconciled, IFile file, ModuleAddressAnswer module,
-        int lineNumber, String action, Settings settings,
-        BreakpointUtils.LineBreakpointConfiguration configuration, long markerId,
-        List<Long> reconciledIds)
+    private static String buildSuccessResult(List<IBreakpoint> reconciled, ResolvedTarget target, int lineNumber,
+        String action, Settings settings, Reconciliation reconciliation)
     {
+        BreakpointUtils.LineBreakpointConfiguration configuration = reconciliation.configuration();
+        long markerId = reconciliation.markerId();
+        IFile file = target.file;
+        ModuleAddressAnswer module = target.answer;
         // ANY of the reconciled breakpoints being marker-only degrades the answer: taking the
         // flag from the first one made the warning depend on registration order, so a native
         // breakpoint listed before a marker-only twin hid the degradation entirely.
@@ -766,7 +767,7 @@ public class SetBreakpointTool implements IMcpTool
             // legacy duplicates at one line, and removing the returned breakpointId alone
             // would leave the others live - coordinate-based removal takes one too. Taken from
             // what the mutation loop captured, so nothing here reads a marker again.
-            res.put("breakpointIds", reconciledIds); //$NON-NLS-1$
+            res.put("breakpointIds", reconciliation.reconciledIds); //$NON-NLS-1$
         }
         if (configuration.isApplied())
         {

@@ -358,7 +358,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             // Claim only after all dump, base and runtime refusals have passed. The claim is taken
             // together with the job, so a duplicate is refused with the running job's id.
             ImportRequest request = new ImportRequest(importPath, projectName, location, runtimeVersion,
-                baseProjectName, outsideWorkspace, runner, lifecycle, startBudgetMs);
+                baseProjectName, outsideWorkspace, new ImportDriver(runner, lifecycle, startBudgetMs));
             StartedImport started = startClaimedImport(projectName, location, jobs, () -> jobs.startWithTimeoutMessages(
                 NAME, preCommitBudgetMs,
                 "Queued: import " + importPath.getFileName() + " into new project " + projectName + ".", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -542,6 +542,17 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
                 + "continues in EDT: check list_projects before importing again."); //$NON-NLS-1$
     }
 
+    /**
+     * What performs the import and drives the project start afterwards.
+     *
+     * @param runner the import to perform
+     * @param lifecycle the platform lifecycle to drive, or {@code null} to resolve the live EDT services
+     * @param startBudgetMs how long to wait for the project start, in milliseconds
+     */
+    private record ImportDriver(IImportRunner runner, IImportLifecycle lifecycle, long startBudgetMs)
+    {
+    }
+
     /** What the job needs to run one validated import. */
     private static final class ImportRequest
     {
@@ -556,8 +567,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         final long startBudgetMs;
 
         ImportRequest(Path importPath, String projectName, Path location, String runtimeVersion,
-            String baseProjectName, boolean outsideWorkspace, IImportRunner runner,
-            IImportLifecycle lifecycle, long startBudgetMs)
+            String baseProjectName, boolean outsideWorkspace, ImportDriver driver)
         {
             this.importPath = importPath;
             this.projectName = projectName;
@@ -565,9 +575,9 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             this.runtimeVersion = runtimeVersion;
             this.baseProjectName = baseProjectName;
             this.outsideWorkspace = outsideWorkspace;
-            this.runner = runner;
-            this.lifecycle = lifecycle;
-            this.startBudgetMs = startBudgetMs;
+            this.runner = driver.runner();
+            this.lifecycle = driver.lifecycle();
+            this.startBudgetMs = driver.startBudgetMs();
         }
     }
 
@@ -1278,12 +1288,12 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         // Set the moment this call stops waiting, however it stops: from then on a failure the
         // body raises reaches nobody unless the body logs it.
         AtomicBoolean callerStoppedWaiting = new AtomicBoolean();
+        StepState state = new StepState(phase, refreshDone, stepClaimed, callerStoppedWaiting);
         BoundedJob.Result result;
         try
         {
             result = BoundedJob.run(NAME + ": start " + projectName, budgetMs, //$NON-NLS-1$
-                monitor -> runTheStep(project, projectName, lifecycle, budgetMs, monitor, phase,
-                    refreshDone, stepClaimed, callerStoppedWaiting),
+                monitor -> runTheStep(project, projectName, lifecycle, budgetMs, monitor, state),
                 null, scheduler);
         }
         catch (RuntimeException e)
@@ -1304,7 +1314,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         }
         callerStoppedWaiting.set(true);
         return concludeTheStep(project, projectName, lifecycle, result.getOutcome(),
-            result.getFailure(), phase, refreshDone, stepClaimed);
+            result.getFailure(), state);
     }
 
     /**
@@ -1325,14 +1335,11 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
      * @param lifecycle the platform lifecycle to drive
      * @param runOutcome how the bounded wait ended
      * @param runFailure what the bounded run reported as its failure, or {@code null}
-     * @param phase how far the step has got, as the job body advanced it
-     * @param refreshDone set once the workspace refresh has returned
-     * @param stepClaimed the ownership token shared with the job body
+     * @param state the step's phase, refresh flag and ownership token, shared with the job body
      * @return what was observed
      */
     static StartOutcome concludeTheStep(IProject project, String projectName,
-        IImportLifecycle lifecycle, BoundedJob.Outcome runOutcome, Throwable runFailure,
-        AtomicReference<StartPhase> phase, AtomicBoolean refreshDone, AtomicBoolean stepClaimed)
+        IImportLifecycle lifecycle, BoundedJob.Outcome runOutcome, Throwable runFailure, StepState state)
     {
         if (mayNotHaveEnteredTheWork(runOutcome))
         {
@@ -1341,7 +1348,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             // worker still held past BoundedJob's grace, an INTERRUPTED wait - and none of them
             // proves it will stay so. The claim decides: won, the body can never act and the
             // latch is released; lost, the body is running and owns the step.
-            StartOutcome abandoned = abandonTheStep(project, projectName, lifecycle, stepClaimed);
+            StartOutcome abandoned = abandonTheStep(project, projectName, lifecycle, state.stepClaimed());
             if (abandoned != null)
             {
                 return abandoned;
@@ -1354,7 +1361,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         if (failure != null)
         {
             return new StartOutcome(
-                refreshDone.get() ? StartPhase.FAILED : StartPhase.REFRESH_FAILED, failure);
+                state.refreshDone().get() ? StartPhase.FAILED : StartPhase.REFRESH_FAILED, failure);
         }
         // Asked again on the calling thread: whether the project is usable is a fact about EDT
         // now, not about how this wait ended.
@@ -1362,7 +1369,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         {
             return new StartOutcome(StartPhase.STARTED, null);
         }
-        return new StartOutcome(phase.get(), null);
+        return new StartOutcome(state.phase().get(), null);
     }
 
     /**
@@ -1378,19 +1385,18 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
      * @param lifecycle the platform lifecycle to drive
      * @param budgetMs the wait the caller was given; also the poll's own bound
      * @param monitor the job's own monitor, cancelled by {@link BoundedJob} at the deadline
-     * @param phase how far the step has got, advanced here
-     * @param refreshDone set once the workspace refresh has returned
-     * @param stepClaimed the ownership token shared with the caller
-     * @param callerStoppedWaiting set once the caller has stopped waiting: a failure raised after
-     *     that is logged here, because nobody else will ever see it
+     * @param state the step's phase and refresh flag, advanced here, the ownership token shared with
+     *     the caller, and whether the caller has stopped waiting: a failure raised after that is
+     *     logged here, because nobody else will ever see it
      * @throws Exception whatever the platform raised, rethrown unchanged
      */
     static void runTheStep(IProject project, String projectName, IImportLifecycle lifecycle,
-        long budgetMs, IProgressMonitor monitor, AtomicReference<StartPhase> phase,
-        AtomicBoolean refreshDone, AtomicBoolean stepClaimed, AtomicBoolean callerStoppedWaiting)
+        long budgetMs, IProgressMonitor monitor, StepState state)
         throws Exception
     {
-        if (!stepClaimed.compareAndSet(false, true))
+        AtomicReference<StartPhase> phase = state.phase();
+        AtomicBoolean refreshDone = state.refreshDone();
+        if (!state.stepClaimed().compareAndSet(false, true))
         {
             // The caller gave up on this job before it ran and released the latch: a start
             // issued now would compete with the one EDT's watchdog may already be making.
@@ -1419,7 +1425,7 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             // wait is interrupted); the caller marks when it stopped waiting, which also covers a
             // body that runs after a wait BoundedJob never cancelled. Either way, a failure
             // raised now is one the caller will never hear about otherwise.
-            if (monitor.isCanceled() || callerStoppedWaiting.get())
+            if (monitor.isCanceled() || state.callerStoppedWaiting().get())
             {
                 Log.error(
                     lateFailureMessage(projectName, refreshDone.get(), phase.get(), budgetMs), t);
@@ -1801,6 +1807,20 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
          * no start of ours coming, the watchdog is the only route left.
          */
         NOT_SCHEDULED
+    }
+
+    /**
+     * The state the post-import step shares between its job body and the caller waiting for it.
+     *
+     * @param phase how far the step has got, as the job body advanced it
+     * @param refreshDone set once the workspace refresh has returned
+     * @param stepClaimed the ownership token: whoever claims it first owns the step
+     * @param callerStoppedWaiting set once the caller has stopped waiting: a failure the body raises
+     *     after that is logged by the body, because nobody else will ever see it
+     */
+    record StepState(AtomicReference<StartPhase> phase, AtomicBoolean refreshDone, AtomicBoolean stepClaimed,
+        AtomicBoolean callerStoppedWaiting)
+    {
     }
 
     /** What the post-import start observed. */

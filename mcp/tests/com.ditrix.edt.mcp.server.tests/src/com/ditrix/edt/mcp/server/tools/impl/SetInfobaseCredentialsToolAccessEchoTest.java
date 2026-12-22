@@ -49,6 +49,6 @@ public class SetInfobaseCredentialsToolAccessEchoTest
         when(ref.getName()).thenReturn("Main infobase"); //$NON-NLS-1$
         when(ref.getUuid()).thenReturn(UUID.fromString("eb53270d-489b-4f58-9f22-ae7fd9426bc9")); //$NON-NLS-1$
         return SetInfobaseCredentialsTool.buildSuccess("TestProject", "app1", "Main infobase", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "Admin", true, access, StoreResult.verified(ref), null, null); //$NON-NLS-1$
+            new SetInfobaseCredentialsTool.Stored("Admin", true, access, StoreResult.verified(ref)), null, null); //$NON-NLS-1$
     }
 }

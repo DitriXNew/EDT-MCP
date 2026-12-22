@@ -48,6 +48,7 @@ import org.junit.Test;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseAccess;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.tools.impl.SetInfobaseCredentialsTool.Stored;
 import com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport;
 import com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport.BoundedStoreResult;
 import com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport.StoreResult;
@@ -109,9 +110,9 @@ public class SetInfobaseCredentialsToolTest
                 }
             };
             var result = JsonParser.parseString(tool.storeWithBindings(state.project, state.manager,
-                "project", "prior", "user", "", null,
-                namedConfiguration ? "Thin client" : null,
-                namedConfiguration ? state.configuration : null, false)).getAsJsonObject();
+                new SetInfobaseCredentialsTool.StoreTarget("project", "prior", false), "user", "", null,
+                new SetInfobaseCredentialsTool.ClientLaunch(namedConfiguration ? "Thin client" : null,
+                    namedConfiguration ? state.configuration : null))).getAsJsonObject();
             assertEquals(result.toString(), !failRestore, result.get("success").getAsBoolean());
             assertEquals("prior", state.defaultId.get());
             assertEquals(failRestore ? null : "prior", state.launchId.get());
@@ -398,12 +399,11 @@ public class SetInfobaseCredentialsToolTest
         assertEquals(Boolean.TRUE, resolutionValue(resolution, "derivedApplicationId")); //$NON-NLS-1$
 
         Method buildSuccess = SetInfobaseCredentialsTool.class.getDeclaredMethod("buildSuccess", //$NON-NLS-1$
-            String.class, String.class, boolean.class, String.class, String.class,
-            boolean.class, InfobaseAccess.class, StoreResult.class, String.class, String.class);
+            String.class, String.class, boolean.class, String.class, Stored.class, String.class, String.class);
         buildSuccess.setAccessible(true);
         String success = (String)buildSuccess.invoke(null, "B", "app-derived", true, //$NON-NLS-1$ //$NON-NLS-2$
-            "Infobase B", "Admin", true, InfobaseAccess.INFOBASE, //$NON-NLS-1$ //$NON-NLS-2$
-            StoreResult.verified(storedFor()), "B Thin Client", null); //$NON-NLS-1$
+            "Infobase B", new Stored("Admin", true, InfobaseAccess.INFOBASE, //$NON-NLS-1$ //$NON-NLS-2$
+            StoreResult.verified(storedFor())), "B Thin Client", null); //$NON-NLS-1$
         assertTrue("the caller must see exactly which application the tool derived", //$NON-NLS-1$
             success.contains("project-default application 'app-derived' was derived for project 'B'")); //$NON-NLS-1$
     }
@@ -849,7 +849,7 @@ public class SetInfobaseCredentialsToolTest
         // now work", ran the tests, and got the platform's login dialog. With no launch
         // configuration named, the answer has to say the client is NOT covered and how to cover it.
         String json = SetInfobaseCredentialsTool.buildSuccess("TestProject", "app1", "My Infobase", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "Admin", true, InfobaseAccess.INFOBASE, StoreResult.verified(storedFor()), null, null); //$NON-NLS-1$
+            new Stored("Admin", true, InfobaseAccess.INFOBASE, StoreResult.verified(storedFor())), null, null); //$NON-NLS-1$
 
         assertTrue("clientConfigured must be false with no launch configuration named", //$NON-NLS-1$
             json.contains("\"clientConfigured\":false")); //$NON-NLS-1$
@@ -869,7 +869,8 @@ public class SetInfobaseCredentialsToolTest
     public void successReportsTheClientAsConfiguredWhenTheLaunchConfigWasUpdated()
     {
         String json = SetInfobaseCredentialsTool.buildSuccess("TestProject", "app1", "My Infobase", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "Admin", true, InfobaseAccess.INFOBASE, StoreResult.verified(storedFor()), CONFIG_NAME, null); //$NON-NLS-1$
+            new Stored("Admin", true, InfobaseAccess.INFOBASE, StoreResult.verified(storedFor())), CONFIG_NAME, //$NON-NLS-1$
+            null);
 
         assertTrue("clientConfigured must be true once the launch config was updated", //$NON-NLS-1$
             json.contains("\"clientConfigured\":true")); //$NON-NLS-1$
@@ -882,7 +883,7 @@ public class SetInfobaseCredentialsToolTest
         // The agent-side credentials committed, so this is still a success - but claiming the
         // client is configured when its write failed is exactly the lie this field exists to stop.
         String json = SetInfobaseCredentialsTool.buildSuccess("TestProject", "app1", "My Infobase", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "Admin", true, InfobaseAccess.INFOBASE, StoreResult.verified(storedFor()), CONFIG_NAME, //$NON-NLS-1$
+            new Stored("Admin", true, InfobaseAccess.INFOBASE, StoreResult.verified(storedFor())), CONFIG_NAME, //$NON-NLS-1$
             "launch config is read-only"); //$NON-NLS-1$
 
         assertTrue("a failed client write is NOT a configured client", //$NON-NLS-1$
@@ -930,7 +931,7 @@ public class SetInfobaseCredentialsToolTest
                 + "so the read-back cannot prove that a stored entry exists.", storedFor()); //$NON-NLS-1$
 
         String json = SetInfobaseCredentialsTool.buildSuccess("TestProject", "app1", //$NON-NLS-1$ //$NON-NLS-2$
-            "My Infobase", "", false, InfobaseAccess.OS, notVerifiable, null, null); //$NON-NLS-1$ //$NON-NLS-2$
+            "My Infobase", new Stored("", false, InfobaseAccess.OS, notVerifiable), null, null); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(json.contains("\"verification\":\"not_verifiable\"")); //$NON-NLS-1$
         assertTrue(json.contains("default fallback")); //$NON-NLS-1$

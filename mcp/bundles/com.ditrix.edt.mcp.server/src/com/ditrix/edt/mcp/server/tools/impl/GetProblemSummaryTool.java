@@ -120,6 +120,17 @@ public class GetProblemSummaryTool implements IMcpTool
         boolean presentationUnresolved;
     }
 
+    /**
+     * The filters a marker row must pass.
+     *
+     * @param severity the exact severity to keep, or {@code null} for all
+     * @param checkId the check-id substring filter, or {@code null}
+     * @param modulePathKeys the module-path keys ({@link MarkerRows#modulePathKeys}); empty keeps all
+     */
+    record RowFilter(MarkerSeverity severity, String checkId, Set<String> modulePathKeys)
+    {
+    }
+
     @Override
     public String getName()
     {
@@ -243,8 +254,9 @@ public class GetProblemSummaryTool implements IMcpTool
             Map<IProject, List<Marker>> markersByProject =
                 MarkerRows.groupMarkersByProject(markerManager, projectName, project, severityFilter, moduleIds);
             List<SummaryRow> rows = collectRows(markersByProject,
-                EdtAccess.projects().getBmModelManager(), severityFilter, checkId,
-                MarkerRows.modulePathKeys(modules.paths()), EdtAccess.validation().getCheckRepository(),
+                EdtAccess.projects().getBmModelManager(),
+                new RowFilter(severityFilter, checkId, MarkerRows.modulePathKeys(modules.paths())),
+                EdtAccess.validation().getCheckRepository(),
                 EdtAccess.validation().getFixRepository(), groupBy == GroupBy.OBJECT);
 
             String filters = filterLine(projectName, severity, checkId, modules.labels());
@@ -256,9 +268,8 @@ public class GetProblemSummaryTool implements IMcpTool
                 // other filters keep at the other levels. Run only on an empty answer, without the model read.
                 List<SummaryRow> unfiltered = collectRows(MarkerRows.otherSeveritiesScope(markerManager, projectName,
                     project, severityFilter, markersByProject, moduleIds), EdtAccess.projects().getBmModelManager(),
-                    null, checkId,
-                    MarkerRows.modulePathKeys(modules.paths()), EdtAccess.validation().getCheckRepository(),
-                    null, false);
+                    new RowFilter(null, checkId, MarkerRows.modulePathKeys(modules.paths())),
+                    EdtAccess.validation().getCheckRepository(), null, false);
                 MarkerRows.appendOtherSeveritiesNote(md, severityFilter, severityCounts(unfiltered, severityFilter));
             }
             modules.appendWithoutFileNote(md);
@@ -282,17 +293,14 @@ public class GetProblemSummaryTool implements IMcpTool
      *
      * @param markersByProject the markers grouped by project, in processing order
      * @param bmModelManager the BM model manager, may be {@code null}
-     * @param severityFilter the exact severity to keep, or {@code null} for all
-     * @param checkId the check-id substring filter, or {@code null}
-     * @param modulePathKeys the module-path keys ({@link MarkerRows#modulePathKeys}); empty keeps all
+     * @param filter the severity, check-id and module filters
      * @param checkRepository resolves the symbolic check id, may be {@code null}
      * @param fixRepository answers whether a check has a registered fix, may be {@code null}
      * @param resolvePresentation whether the rows need the object presentation ({@code groupBy=object})
      * @return the matching rows (never {@code null})
      */
     static List<SummaryRow> collectRows(Map<IProject, List<Marker>> markersByProject, IBmModelManager bmModelManager,
-        MarkerSeverity severityFilter, String checkId, Set<String> modulePathKeys, ICheckRepository checkRepository,
-        IFixRepository fixRepository, boolean resolvePresentation)
+        RowFilter filter, ICheckRepository checkRepository, IFixRepository fixRepository, boolean resolvePresentation)
     {
         List<SummaryRow> rows = new ArrayList<>();
         for (Map.Entry<IProject, List<Marker>> entry : markersByProject.entrySet())
@@ -302,8 +310,8 @@ public class GetProblemSummaryTool implements IMcpTool
             if (bmModel != null)
             {
                 BmTransactions.<Void> read(bmModel, "SummarizeProjectProblems", (tx, pm) -> { //$NON-NLS-1$
-                    collectProjectRows(projectMarkers, severityFilter, checkId, modulePathKeys, checkRepository,
-                        fixRepository, resolvePresentation, false, rows);
+                    collectProjectRows(projectMarkers, filter, checkRepository, fixRepository, resolvePresentation,
+                        false, rows);
                     return null;
                 });
             }
@@ -311,8 +319,8 @@ public class GetProblemSummaryTool implements IMcpTool
             {
                 // No BM model: the presentation is a model read, so it is never attempted outside a read
                 // boundary. Rows that need it get the unresolved placeholder and form the <unresolved> group.
-                collectProjectRows(projectMarkers, severityFilter, checkId, modulePathKeys, checkRepository,
-                    fixRepository, false, resolvePresentation, rows);
+                collectProjectRows(projectMarkers, filter, checkRepository, fixRepository, false,
+                    resolvePresentation, rows);
             }
         }
         return rows;
@@ -324,9 +332,9 @@ public class GetProblemSummaryTool implements IMcpTool
      * is never read and the row's {@code objectPresentation} stays {@code null} - or, with
      * {@code markUnresolved}, becomes the unresolved placeholder and the row is flagged unresolved.
      */
-    private static void collectProjectRows(List<Marker> projectMarkers, MarkerSeverity severityFilter,
-        String checkId, Set<String> modulePathKeys, ICheckRepository checkRepository, IFixRepository fixRepository,
-        boolean resolvePresentation, boolean markUnresolved, List<SummaryRow> rows)
+    private static void collectProjectRows(List<Marker> projectMarkers, RowFilter filter,
+        ICheckRepository checkRepository, IFixRepository fixRepository, boolean resolvePresentation,
+        boolean markUnresolved, List<SummaryRow> rows)
     {
         Set<String> noObjects = Collections.emptySet();
         int[] unresolvedShown = {0};
@@ -334,9 +342,9 @@ public class GetProblemSummaryTool implements IMcpTool
         for (Marker marker : projectMarkers)
         {
             int unresolvedBefore = unresolvedShown[0];
-            SummaryRow row = MarkerRows.buildIfMatches(marker, severityFilter, checkId, noObjects, modulePathKeys,
-                checkRepository, fixRepository, unresolvedShown, unresolvedFilteredOut, false, resolvePresentation,
-                SummaryRow::new);
+            SummaryRow row = MarkerRows.buildIfMatches(marker, filter.severity(), filter.checkId(), noObjects,
+                filter.modulePathKeys(), checkRepository, fixRepository, unresolvedShown, unresolvedFilteredOut, false,
+                resolvePresentation, SummaryRow::new);
             if (row != null)
             {
                 MarkerSeverity severity = marker.getSeverity();
