@@ -63,7 +63,8 @@ final class GitRedaction
     static List<String> withoutServerPayloads(List<String> argv, List<String> payloads)
     {
         List<String> safe = new ArrayList<>(argv);
-        for (int i = 2; i < argv.size() && !"--".equals(argv.get(i)); i++) //$NON-NLS-1$
+        // Git can take "--", or an option itself, as the value of another option: no token ends the scan or is skipped.
+        for (int i = 2; i < argv.size(); i++)
         {
             String token = argv.get(i);
             int valueAt = serverPayloadAt(token, argv.get(1));
@@ -74,13 +75,15 @@ final class GitRedaction
             if (valueAt < token.length())
             {
                 payloads.add(token.substring(valueAt));
-                safe.set(i, token.substring(0, valueAt) + SecretScrubber.MARKER);
+                if (!SecretScrubber.MARKER.equals(safe.get(i)))
+                {
+                    safe.set(i, token.substring(0, valueAt) + SecretScrubber.MARKER);
+                }
             }
             else if (!token.endsWith("=") && i + 1 < argv.size()) //$NON-NLS-1$
             {
-                i++; // NOSONAR the next token is the value, also when it looks like an option
-                payloads.add(argv.get(i));
-                safe.set(i, SecretScrubber.MARKER);
+                payloads.add(argv.get(i + 1));
+                safe.set(i + 1, SecretScrubber.MARKER);
             }
         }
         return safe;

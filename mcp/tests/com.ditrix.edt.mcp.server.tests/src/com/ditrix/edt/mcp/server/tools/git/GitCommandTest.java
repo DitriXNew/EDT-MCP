@@ -2088,6 +2088,9 @@ public class GitCommandTest
         commands.put("push -foTOKEN-1 origin", "git push -fo[REDACTED] origin"); //$NON-NLS-1$ //$NON-NLS-2$
         commands.put("fetch --server-option 'a TOKEN-1' origin", "git fetch --server-option [REDACTED] origin"); //$NON-NLS-1$ //$NON-NLS-2$
         commands.put("pull --server=TOKEN-1 origin", "git pull --server=[REDACTED] origin"); //$NON-NLS-1$ //$NON-NLS-2$
+        // Git takes "--" or an option as the value of --repo and goes on reading options.
+        commands.put("push --repo -- --push-option=TOKEN-1 HEAD", "git push --repo -- --push-option=[REDACTED] HEAD"); //$NON-NLS-1$ //$NON-NLS-2$
+        commands.put("push --repo -- -o TOKEN-1 HEAD", "git push --repo -- -o [REDACTED] HEAD"); //$NON-NLS-1$ //$NON-NLS-2$
         for (java.util.Map.Entry<String, String> command : commands.entrySet())
         {
             List<String> argv = GitCommand.parseCommand(command.getKey());
@@ -2097,6 +2100,8 @@ public class GitCommandTest
                 "remote: got " + GitRedaction.serverPayloads(argv).get(0), argv); //$NON-NLS-1$
             assertEquals("remote: got [REDACTED]", echoed); //$NON-NLS-1$
         }
+        assertEquals("git push --repo -o [REDACTED] [REDACTED] HEAD", //$NON-NLS-1$
+            GitRedaction.safeCommand(GitCommand.parseCommand("push --repo -o -o TOKEN-1 HEAD"))); //$NON-NLS-1$
         // Not such options: a strategy option, a set-upstream and an operand stay readable.
         for (String plain : List.of("pull -Xours origin main", "fetch --set-upstream origin main", //$NON-NLS-1$ //$NON-NLS-2$
             "push --porcelain origin topic", "log -o main")) //$NON-NLS-1$ //$NON-NLS-2$
