@@ -35,12 +35,14 @@ public final class SearchHit
     /**
      * @param projectRelativePath the file's path relative to its project ({@code src/...}), either separator
      * @return how the file is named
+     * @throws IllegalArgumentException when the path is {@code null} or empty
      */
     public static SearchHit ofPath(String projectRelativePath)
     {
+        // First: it owns the refusal of a missing path.
+        ModuleAddressAnswer module = ModuleAddressAnswer.ofPath(projectRelativePath);
         String template = templateFqn(projectRelativePath);
-        return template != null ? new SearchHit(template, null)
-            : new SearchHit(null, ModuleAddressAnswer.ofPath(projectRelativePath));
+        return template != null ? new SearchHit(template, null) : new SearchHit(null, module);
     }
 
     /**

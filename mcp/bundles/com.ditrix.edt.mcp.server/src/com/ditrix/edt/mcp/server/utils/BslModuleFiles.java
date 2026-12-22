@@ -115,6 +115,11 @@ public final class BslModuleFiles
     {
         String sourcePath = address.sourcePath();
         String module = "Module '" + address.describe() + "' of project '" + project.getName() + "' "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        if (sourcePath == null)
+        {
+            throw Refusals.argument(module + "has no folder in the metadata tree. " //$NON-NLS-1$
+                + "get_metadata_objects lists the objects and their modules."); //$NON-NLS-1$
+        }
         if (modulePathProblem(sourcePath, MODULE_PATH) != null)
         {
             throw Refusals.argument(module + "has a Name this file system cannot store as a folder. " //$NON-NLS-1$

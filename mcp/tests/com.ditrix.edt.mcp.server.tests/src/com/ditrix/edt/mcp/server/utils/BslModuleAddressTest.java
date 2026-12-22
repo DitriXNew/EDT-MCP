@@ -88,6 +88,16 @@ public class BslModuleAddressTest
         assertNull(Kind.ofStem("Comment")); //$NON-NLS-1$
     }
 
+    @Test
+    public void sourcePathOfNamesNoFileWithoutAKindOrAFolder()
+    {
+        assertEquals("Catalogs/Goods/ObjectModule.bsl", //$NON-NLS-1$
+            BslModuleAddress.sourcePathOf(List.of("Catalog", "Goods"), Kind.OBJECT_MODULE)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(BslModuleAddress.sourcePathOf(List.of("Catalog", "Goods"), null)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(BslModuleAddress.sourcePathOf(List.of("NoSuchType", "Goods"), Kind.OBJECT_MODULE)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNull(BslModuleAddress.sourcePathOf(List.of("Catalog"), Kind.OBJECT_MODULE)); //$NON-NLS-1$
+    }
+
     /**
      * The kinds come from the model: every module reference of every class an owner can have - the metadata
      * classes, the form content and the BSL model itself - is one of the ten, under its exact feature name,
