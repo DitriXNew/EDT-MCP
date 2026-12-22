@@ -29,7 +29,9 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CommittedCancellation;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.compare.ComparisonExportGate;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonFailures;
+import com.ditrix.edt.mcp.server.utils.compare.SideLoadWatch;
 import com.ditrix.edt.mcp.server.utils.compare.SlotClaim;
 import com.ditrix.edt.mcp.server.utils.compare.SlotHandback.Ending;
 import com.ditrix.edt.mcp.server.utils.compare.SlotHandback;
@@ -129,6 +131,37 @@ final class ComparisonJob
     Object runComparison(LaunchRequest request, ProgressReporter progress,
         Launch launch) throws Exception // NOSONAR passes on ComparisonException and InterruptedException unchanged
     {
+        try (SideLoadWatch sides = SideLoadWatch.open())
+        {
+            String id = start(request, progress, launch);
+            Conclusion conclusion =
+                ComparisonPolling.pollUntilConcluded(backend, pollIntervalMs, progress, launch, id);
+            return conclude(request, progress, launch, id, checkedSides(conclusion, sides.failure()));
+        }
+    }
+
+    /** A comparison with a side EDT could not load ends like any other, but the differences it found are false. */
+    private static Conclusion checkedSides(Conclusion conclusion, Throwable failure)
+    {
+        return failure == null || conclusion.kind() != Conclusion.Kind.FINISHED ? conclusion
+            : Conclusion.of(Conclusion.Kind.FAILED, "EDT could not load one of the compared sides (" //$NON-NLS-1$
+                + ComparisonFailures.describe(failure) + "), so the differences it found are not real"); //$NON-NLS-1$
+    }
+
+    private String start(LaunchRequest request, ProgressReporter progress, Launch launch)
+        throws ComparisonException, InterruptedException
+    {
+        // Entered above the claim, which expires, and above the commit, so a job that waits here can be cancelled.
+        try (ComparisonExportGate.Permit permit = ComparisonExportGate.shared().enterLaunch(() -> progress.add(
+            "Waiting for a running XML export to end: EDT cannot load a comparison meanwhile."))) //$NON-NLS-1$
+        {
+            return startInTurn(request, progress, launch);
+        }
+    }
+
+    private String startInTurn(LaunchRequest request, ProgressReporter progress, Launch launch)
+        throws ComparisonException
+    {
         progress.add("Resolving the project and the two revisions."); //$NON-NLS-1$
         // Asked again on the job thread: the check in execute() is a fast refusal, and it cannot
         // see a comparison started between that check and this launch - a comparison opened from
@@ -166,8 +199,7 @@ final class ComparisonJob
             Backend.Prepared prepared = backend.prepare(request, claim);
             String id = handOver(prepared, progress, launch);
             handedOver = true;
-            return conclude(request, progress, launch, id,
-                ComparisonPolling.pollUntilConcluded(backend, pollIntervalMs, progress, launch, id));
+            return id;
         }
         finally
         {

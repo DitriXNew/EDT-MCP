@@ -226,7 +226,7 @@ public class ExportConfigurationToXmlOutcomeTest
             assertEquals(budget.get(), timeoutMs);
             retained = work;
             revoke = beforeCancellation;
-            if (stage.equals("scheduler")) { throw new IllegalStateException("schedule failed"); } //$NON-NLS-1$ //$NON-NLS-2$
+            if (stage.equals("scheduler")) { completion.run(); throw new IllegalStateException("schedule failed"); } //$NON-NLS-1$ //$NON-NLS-2$
             if (stage.equals("deadline")) { budget.set(0); } //$NON-NLS-1$
             if (stage.equals("revoked")) { beforeCancellation.run(); } //$NON-NLS-1$
             api.onEntry = stage.equals("entered") ? beforeCancellation : () -> { }; //$NON-NLS-1$
@@ -244,6 +244,10 @@ public class ExportConfigurationToXmlOutcomeTest
             catch (Exception e)
             {
                 throw new AssertionError(e);
+            }
+            finally
+            {
+                completion.run();
             }
         }
     }

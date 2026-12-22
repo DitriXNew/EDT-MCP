@@ -25,6 +25,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.compare.ComparisonExportGate;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 
 /** Validates the target and owns deadline, cancellation and observation of the bounded EDT export. */
@@ -104,12 +105,17 @@ public final class XmlExport
             Method method = api.getClass().getMethod("exportProject", //$NON-NLS-1$
                 String.class, Path.class);
 
+            // Above the commit, so a job that waits here can be cancelled and still meets its deadline.
+            ComparisonExportGate.Permit permit = ComparisonExportGate.shared().enterExport(
+                () -> progress.add("Waiting for EDT to finish a comparison: an export would break it.")); //$NON-NLS-1$
             if (!progress.tryCommit())
             {
+                permit.close();
                 return state.finish(null);
             }
             return runBounded(projectName, outputPath,
-                new ExportAttempt.Plan(destination, validation.kind(), outsideWorkspace, method, api), progress, state);
+                new ExportAttempt.Plan(destination, validation.kind(), outsideWorkspace, method, api), progress, state,
+                permit);
         }
         catch (Exception e)
         {
@@ -204,13 +210,20 @@ public final class XmlExport
     }
 
     private String runBounded(String projectName, Path outputPath, ExportAttempt.Plan plan, ProgressReporter progress,
-        ExportState state)
+        ExportState state, ComparisonExportGate.Permit permit)
     {
         IProgressMonitor monitor = BackgroundJobAdmission.deadlineMonitor(progress);
+        boolean scheduled = false;
         try
         {
             ExportAttempt.checkBudget(monitor);
-            Runnable completion = progress.retainSlot();
+            Runnable slot = progress.retainSlot();
+            // The export can outlive this wait, and it leaves EDT only when its own job ends.
+            Runnable completion = () -> {
+                permit.close();
+                slot.run();
+            };
+            scheduled = true;
             BoundedJob.Result bounded = support.runBounded("Export " + projectName, //$NON-NLS-1$
                 progress.remainingMillis(), ignored -> {
                     try
@@ -231,6 +244,10 @@ public final class XmlExport
         }
         finally
         {
+            if (!scheduled)
+            {
+                permit.close();
+            }
             state.revoke(monitor);
         }
     }

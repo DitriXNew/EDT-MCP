@@ -51,6 +51,10 @@ import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 
 import org.eclipse.emf.common.util.BasicEList;
 import org.eclipse.emf.common.util.EList;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.Status;
+import org.osgi.framework.FrameworkUtil;
 
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.compare.core.CompareMergeProcessBatch;
@@ -84,6 +88,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressEntry;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonEngine;
+import com.ditrix.edt.mcp.server.utils.compare.ComparisonExportGate;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonScopeBuilder;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonSessionRegistry;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonTreeReport;
@@ -4458,6 +4463,92 @@ public class CompareConfigurationsToolTest
         assertEquals(failed.getDetail(), CancellationOutcome.ALREADY_COMMITTED, failed.getOutcome());
         verify(comparison.manager, times(1)).cancel(any());
         return jobId;
+    }
+
+    /** An export inside EDT keeps the comparison out of it, and the wait can be cancelled. */
+    @Test
+    public void testALaunchWaitingForAnExportStartsNothingWhenCancelled() throws Exception
+    {
+        try (var export = ComparisonExportGate.shared().enterExport(() -> { }))
+        {
+            String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+            awaitProgressLine(jobId, "Waiting for a running XML export"); //$NON-NLS-1$
+
+            assertEquals(CancellationOutcome.CANCELLED, jobs.cancel(jobId).getOutcome());
+
+            assertEquals(BackgroundJobs.Status.CANCELLED, awaitTerminal(jobId).getStatus());
+            assertEquals(0, backend.starts.get());
+            assertEquals("a waiting launch must not hold the slot either", 0, backend.claims()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testALaunchStartsOnceTheExportHasLeftEdt() throws Exception
+    {
+        String jobId;
+        try (var export = ComparisonExportGate.shared().enterExport(() -> { }))
+        {
+            jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+            awaitProgressLine(jobId, "Waiting for a running XML export"); //$NON-NLS-1$
+            assertEquals(0, backend.starts.get());
+        }
+
+        assertEquals(BackgroundJobs.Status.DONE, awaitTerminal(jobId).getStatus());
+        assertEquals(1, backend.starts.get());
+    }
+
+    /** The launch covers itself only until EDT has the comparison: a running one must not keep the gate. */
+    @Test
+    public void testAStartedComparisonGivesTheGateBack() throws Exception
+    {
+        backend.keepRunning();
+        jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.polls.tryAcquire(10, TimeUnit.SECONDS));
+
+        ComparisonExportGate.shared().enterLaunch(() -> fail("the launch still holds the gate")).close(); //$NON-NLS-1$
+    }
+
+    /** EDT compares on without a side it could not load, so its result must not be reported. */
+    @Test
+    public void testAComparisonWithASideEdtCouldNotLoadIsReportedAsFailed() throws Exception
+    {
+        backend.keepRunning();
+        String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.polls.tryAcquire(10, TimeUnit.SECONDS));
+        logFromEdt("onUnrelatedWork", "unrelated failure"); //$NON-NLS-1$ //$NON-NLS-2$
+        logFromEdt("startIfNecessary", "assertion failed"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        backend.finish();
+
+        JobSnapshot ended = awaitTerminal(jobId);
+        assertEquals(BackgroundJobs.Status.FAILED, ended.getStatus());
+        assertContains(ended.getErrorMessage(), "EDT could not load one of the compared sides"); //$NON-NLS-1$
+        assertContains(ended.getErrorMessage(), "assertion failed"); //$NON-NLS-1$
+        assertTrue("the report must not be read", backend.reports.isEmpty()); //$NON-NLS-1$
+        assertEquals("the comparison is closed", 1, backend.handBacks()); //$NON-NLS-1$
+    }
+
+    /** Another failure in EDT's comparison plugin does not discard a sound result. */
+    @Test
+    public void testAnUnrelatedEdtErrorKeepsTheReport() throws Exception
+    {
+        backend.keepRunning();
+        String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.polls.tryAcquire(10, TimeUnit.SECONDS));
+        logFromEdt("onUnrelatedWork", "unrelated failure"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        backend.finish();
+
+        assertEquals(BackgroundJobs.Status.DONE, awaitTerminal(jobId).getStatus());
+    }
+
+    private static void logFromEdt(String method, String message)
+    {
+        IllegalStateException failure = new IllegalStateException(message);
+        failure.setStackTrace(new StackTraceElement[] {
+            new StackTraceElement("com._1c.g5.v8.dt.internal.compare.datasource.Side", method, "Side.java", 1)}); //$NON-NLS-1$ //$NON-NLS-2$
+        Platform.getLog(FrameworkUtil.getBundle(IComparisonManager.class))
+            .log(new Status(IStatus.ERROR, "com._1c.g5.v8.dt.compare", message, failure)); //$NON-NLS-1$
     }
 
     /** Nothing was started, so no cancellation of it may ever claim a verified stop, a repeated one included. */
