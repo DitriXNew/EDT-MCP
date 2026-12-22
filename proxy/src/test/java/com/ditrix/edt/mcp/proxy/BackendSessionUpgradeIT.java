@@ -182,8 +182,8 @@ public class BackendSessionUpgradeIT
     public void anAnswerWithoutTheBodyItAnnouncedHoldsNeitherANotificationNorADelete() throws Exception
     {
         Backend another = FakeBackend.handleAt(backend.getPort());
-        client.notificationBodyMillis = 200;
-        another.deleteAttemptMillis = 200;
+        client.discardedBodyMillis = 200;
+        another.discardedBodyMillis = 200;
         try (FakeBackend.RequestGate silent = backend.holdBookkeepingBodies(true))
         {
             assertAnswered("notifications/initialized is answered without its body", forwardPing()); //$NON-NLS-1$

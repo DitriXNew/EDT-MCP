@@ -982,8 +982,8 @@ public final class Backend
      */
     static final long DELETE_ATTEMPT_MILLIS = TimeUnit.SECONDS.toMillis(HANDSHAKE_TIMEOUT_SECONDS);
 
-    /** How long the body of a notification's answer may stay silent; package-visible so a test can lower it. */
-    long notificationBodyMillis = TimeUnit.SECONDS.toMillis(HANDSHAKE_TIMEOUT_SECONDS);
+    /** How long the body of an answer to a notification or a DELETE may stay silent; package-visible so a test can lower it. */
+    long discardedBodyMillis = TimeUnit.SECONDS.toMillis(HANDSHAKE_TIMEOUT_SECONDS);
 
     /** {@link #DELETE_ATTEMPT_MILLIS} in effect; package-visible so a test can lower it. */
     long deleteAttemptMillis = DELETE_ATTEMPT_MILLIS;
@@ -1087,7 +1087,7 @@ public final class Backend
             .DELETE();
         long sequence = authenticationRequestSequence.incrementAndGet();
         verifyEndpoint(sequence).thenCompose(ignored -> client.sendAsync(
-            BearerAuthentication.addHeader(delete, authToken).build(), DiscardedBody.within(deleteAttemptMillis)))
+            BearerAuthentication.addHeader(delete, authToken).build(), DiscardedBody.within(discardedBodyMillis)))
             .whenComplete((response, failure) -> {
                 if (response == null && firstAttempt != NO_RETRY && !stopMark.seen(null) && unwrapped(failure) instanceof IOException e
                     && !(e instanceof java.net.ConnectException) && !(e instanceof AuthenticationException))
@@ -1176,7 +1176,7 @@ public final class Backend
 
             String initialized = Json.compact(McpRequests.initializedNotification());
             sendMcpRequest(newPostRequest(mode, initialized, issued, HANDSHAKE_TIMEOUT_SECONDS),
-                () -> DiscardedBody.within(notificationBodyMillis));
+                () -> DiscardedBody.within(discardedBodyMillis));
             completed = true;
             return issued;
         }
@@ -1457,7 +1457,7 @@ public final class Backend
     void sendNotification(String rawBody, String session, DeliveryMode mode) throws IOException, InterruptedException
     {
         sendMcpRequest(newPostRequest(mode, rawBody, session, HANDSHAKE_TIMEOUT_SECONDS),
-            () -> DiscardedBody.within(notificationBodyMillis));
+            () -> DiscardedBody.within(discardedBodyMillis));
     }
 
     private HttpResponse<InputStream> sendWithStaleSessionRetry(String rawBody, String acceptHeader,
