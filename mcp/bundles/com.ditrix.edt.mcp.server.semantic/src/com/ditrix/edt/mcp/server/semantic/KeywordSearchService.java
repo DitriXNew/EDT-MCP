@@ -509,465 +509,672 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     private void rebuild(Job job) throws IOException
     {
         job.appliedSettings = indexingSettings();
-        var projects = new LinkedHashMap<String, SemanticHost.ProjectModules>();
-        var manifest = new LinkedHashMap<String, String>();
-        int total = 0;
-        for (String project : job.projectNames) {
-            if (job.stopping()) { return; }
-            var modules = host.enumerateModules(project);
-            projects.put(project, modules);
-            manifest.put(LANG + project, modules.codeLanguage());
-            manifest.put(MODULES + project, MethodExtractor.hash(modules.toString()));
-            total += (int) modules.paths().stream().filter(p -> effectiveSettings().scope().includes(MethodExtractor.kind(p))).count();
-        }
-        var folders = new LinkedHashMap<Source, FolderCorpus.Scan>();
-        for (Source source : List.of(Source.documentation, Source.tests)) {
-            if (job.stopping()) { return; }
-            var scan = FolderCorpus.scan(host, job.projectNames, source, configuredFolders(source), job::stopping, folderWalker);
-            if (job.stopping()) { return; }
-            folders.put(source, scan);
-            manifest.put(source + CONFIG, folderConfig(source, job.projectNames));
-            manifest.put(source + SETTINGS, folderSettings(source));
-            manifest.put(source + STAMP, scan.stamp());
-            manifest.put(source + ":searched", scan.searched().toString());
-            manifest.put(source + ":missing", summarize(scan.missing()));
-            manifest.put(source + ":missingCount", Integer.toString(scan.missing().size()));
-            manifest.put(source + ":files", Integer.toString(scan.files().size()));
-            manifest.put(source + ":otherKind", Integer.toString(scan.otherKind()));
-            manifest.put(source + ":ignored", Integer.toString(scan.ignored()));
-        }
-        int folderTotal = folders.values().stream().mapToInt(scan -> scan.files().size()).sum();
-        manifest.put(FOLDER_CHUNKER_VERSION, FolderChunker.VERSION);
-        manifest.put("base", job.base);
-        manifest.put(SCOPE, effectiveSettings().scope().name());
-        manifest.put(GENERATION, UUID.randomUUID().toString());
-        manifest.put(TOTAL, Integer.toString(total));
+        var pass = new RebuildPass(job);
+        if (!inventoryProjects(pass) || !scanFolderSources(pass)) { return; }
+        recordFolderTotals(pass);
         if (job.stopping()) { return; }
-        int processed = 0, skipped = 0;
-        var published = index(job.base);
-        var previousManifest = published.manifest();
-        // Intersect prior counts with the current inventory. New paths have no
-        // prior count; their actual size becomes known at extraction.
-        Map<String, Long> priorCounts = new HashMap<>();
-        if (previousManifest != null && Boolean.parseBoolean(previousManifest.data().get(COMPLETE))
-            && !previousManifest.data().containsKey(DETAILS_PROBLEM)
-            && effectiveSettings().scope().name().equals(previousManifest.data().get(SCOPE))) {
-            var prior = previousManifest.data();
-            for (var entry : projects.entrySet()) {
-                for (String path : entry.getValue().paths()) {
-                    if (effectiveSettings().scope().includes(MethodExtractor.kind(path))) {
-                        rememberCount(prior, priorCounts, KeywordIndex.DOCS + entry.getKey() + "/" + path);
-                    }
-                }
+        loadPublished(pass);
+        VectorCache.Run cacheRun = beginVectorRun(pass);
+        try (var run = cacheRun) {
+            reusePublishedVectors(pass);
+            resumeCheckpoint(pass);
+            try (var priorText = openPriorText(pass);
+                var resumedText = openResumedText(pass);
+                var remote = openRemote(pass);
+                var build = openBuild(pass)) {
+                if (!indexAll(pass, priorText, resumedText, remote, build)) { return; }
             }
-            if (FolderChunker.VERSION.equals(prior.get(FOLDER_CHUNKER_VERSION))) {
-                for (var entry : folders.entrySet()) {
-                    String config = entry.getKey() + CONFIG;
-                    if (!manifest.get(config).equals(prior.get(config))) { continue; }
-                    for (var file : entry.getValue().files()) {
-                        rememberCount(prior, priorCounts, FILE_DOCS + file.address());
-                    }
-                }
-            }
+            job.closePrior();
+            publishGeneration(pass);
         }
+    }
+
+    /** Chunks a documentation (Markdown) or tests (Gherkin) folder file. */
+    private static List<TextDocument> chunkFolderFile(Source source, FolderCorpus.FileEntry file, FolderCorpus.Content content) {
+        return source == Source.documentation
+            ? FolderChunker.markdown(file.project(), file.folder().toString(), file.relative(), content.text())
+            : FolderChunker.gherkin(file.project(), file.folder().toString(), file.relative(), content.text());
+    }
+
+    /** The state shared by the phases of {@link #rebuild(Job)}; each phase method runs one part of it in the original order. */
+    private static final class RebuildPass {
+        final Job job;
+        final Map<String, SemanticHost.ProjectModules> projects = new LinkedHashMap<>();
+        final Map<String, String> manifest = new LinkedHashMap<>();
+        final Map<Source, FolderCorpus.Scan> folders = new LinkedHashMap<>();
+        final List<IndexedDocument> pending = new ArrayList<>();
+        final Map<ModuleAddress, SemanticHost.ModuleFingerprint> fingerprints = new LinkedHashMap<>();
+        final Map<ModuleAddress, SemanticHost.ModuleFingerprint> recent = new LinkedHashMap<>();
+        final FolderCorpus.Checks beforeRead = new FolderCorpus.Checks();
+        final FolderCorpus.Checks afterRead = new FolderCorpus.Checks();
+        final Map<String, FolderPrior> filePriors = new HashMap<>();
+        int total;
+        int folderTotal;
+        int processed;
+        int skipped;
+        int folderProcessed;
+        int lastProcessed;
+        long lastCheckpoint;
+        long moduleAdded;
+        KeywordIndex published;
+        KeywordIndex.Manifest previousManifest;
+        boolean existing;
+        KeywordIndex target;
+        boolean checkRemoteCap;
+        KeywordIndex.Manifest saved;
+        boolean resume;
+        Set<String> retryModules = Set.of();
+        RemotePending remote;
+        KeywordIndex.Build build;
+
+        RebuildPass(Job job) { this.job = job; }
+    }
+
+    /** Enumerates each project's modules; false when the job stopped. */
+    private boolean inventoryProjects(RebuildPass p) {
+        for (String project : p.job.projectNames) {
+            if (p.job.stopping()) { return false; }
+            var modules = host.enumerateModules(project);
+            p.projects.put(project, modules);
+            p.manifest.put(LANG + project, modules.codeLanguage());
+            p.manifest.put(MODULES + project, MethodExtractor.hash(modules.toString()));
+            p.total += (int) modules.paths().stream().filter(path -> effectiveSettings().scope().includes(MethodExtractor.kind(path))).count();
+        }
+        return true;
+    }
+
+    /** Scans the documentation and tests folders; false when the job stopped. */
+    private boolean scanFolderSources(RebuildPass p) throws IOException {
+        for (Source source : List.of(Source.documentation, Source.tests)) {
+            if (p.job.stopping()) { return false; }
+            var scan = FolderCorpus.scan(host, p.job.projectNames, source, configuredFolders(source), p.job::stopping, folderWalker);
+            if (p.job.stopping()) { return false; }
+            p.folders.put(source, scan);
+            p.manifest.put(source + CONFIG, folderConfig(source, p.job.projectNames));
+            p.manifest.put(source + SETTINGS, folderSettings(source));
+            p.manifest.put(source + STAMP, scan.stamp());
+            p.manifest.put(source + ":searched", scan.searched().toString());
+            p.manifest.put(source + ":missing", summarize(scan.missing()));
+            p.manifest.put(source + ":missingCount", Integer.toString(scan.missing().size()));
+            p.manifest.put(source + ":files", Integer.toString(scan.files().size()));
+            p.manifest.put(source + ":otherKind", Integer.toString(scan.otherKind()));
+            p.manifest.put(source + ":ignored", Integer.toString(scan.ignored()));
+        }
+        return true;
+    }
+
+    private void recordFolderTotals(RebuildPass p) {
+        p.folderTotal = p.folders.values().stream().mapToInt(scan -> scan.files().size()).sum();
+        p.manifest.put(FOLDER_CHUNKER_VERSION, FolderChunker.VERSION);
+        p.manifest.put("base", p.job.base);
+        p.manifest.put(SCOPE, effectiveSettings().scope().name());
+        p.manifest.put(GENERATION, UUID.randomUUID().toString());
+        p.manifest.put(TOTAL, Integer.toString(p.total));
+    }
+
+    /** Reads the published generation, sets the progress rate and picks the build target. */
+    private void loadPublished(RebuildPass p) throws IOException {
+        p.published = index(p.job.base);
+        p.previousManifest = p.published.manifest();
+        Map<String, Long> priorCounts = priorCounts(p);
         Map<String, Long> fileSizes = new HashMap<>();
-        for (var scan : folders.values()) {
+        for (var scan : p.folders.values()) {
             for (var file : scan.files()) { fileSizes.put(FILE_DOCS + file.address(), file.size()); }
         }
-        job.rate.set(new IndexRate(clock, (long) total + folderTotal, priorCounts.isEmpty() ? null : priorCounts, fileSizes));
-        boolean existing = previousManifest != null && (Boolean.parseBoolean(previousManifest.data().get(COMPLETE))
-            || previousManifest.data().containsKey(DETAILS_PROBLEM));
-        var target = existing ? published.staging() : published;
+        p.job.rate.set(new IndexRate(clock, (long) p.total + p.folderTotal, priorCounts.isEmpty() ? null : priorCounts, fileSizes));
+        p.existing = p.previousManifest != null && (Boolean.parseBoolean(p.previousManifest.data().get(COMPLETE))
+            || p.previousManifest.data().containsKey(DETAILS_PROBLEM));
+        p.target = p.existing ? p.published.staging() : p.published;
+    }
+
+    /** Intersects prior counts with the current inventory. New paths have no prior count; their actual size becomes known at extraction. */
+    private Map<String, Long> priorCounts(RebuildPass p) {
+        Map<String, Long> priorCounts = new HashMap<>();
+        if (p.previousManifest != null && Boolean.parseBoolean(p.previousManifest.data().get(COMPLETE))
+            && !p.previousManifest.data().containsKey(DETAILS_PROBLEM)
+            && effectiveSettings().scope().name().equals(p.previousManifest.data().get(SCOPE))) {
+            var prior = p.previousManifest.data();
+            rememberModuleCounts(p, prior, priorCounts);
+            if (FolderChunker.VERSION.equals(prior.get(FOLDER_CHUNKER_VERSION))) {
+                rememberFileCounts(p, prior, priorCounts);
+            }
+        }
+        return priorCounts;
+    }
+
+    private void rememberModuleCounts(RebuildPass p, Map<String, String> prior, Map<String, Long> priorCounts) {
+        for (var entry : p.projects.entrySet()) {
+            for (String path : entry.getValue().paths()) {
+                if (effectiveSettings().scope().includes(MethodExtractor.kind(path))) {
+                    rememberCount(prior, priorCounts, KeywordIndex.DOCS + entry.getKey() + "/" + path);
+                }
+            }
+        }
+    }
+
+    private static void rememberFileCounts(RebuildPass p, Map<String, String> prior, Map<String, Long> priorCounts) {
+        for (var entry : p.folders.entrySet()) {
+            String config = entry.getKey() + CONFIG;
+            if (!p.manifest.get(config).equals(prior.get(config))) { continue; }
+            for (var file : entry.getValue().files()) {
+                rememberCount(prior, priorCounts, FILE_DOCS + file.address());
+            }
+        }
+    }
+
+    /** Begins the vector cache run, if any. The keyword checkpoint before explicit model preparation is also
+     * intentionally built without an available vector provider. */
+    private VectorCache.Run beginVectorRun(RebuildPass p) {
         VectorCache.Run cacheRun = null;
-        // The keyword checkpoint before explicit model preparation is also
-        // intentionally built without an available vector provider.
-        job.vectorUnavailable = vectors == null || job.vectorError != null;
+        p.job.vectorUnavailable = vectors == null || p.job.vectorError != null;
         if (vectors != null) {
             try {
                 cacheRun = cache.beginRun();
                 cache.register(root);
-                if (job.vectorError == null) {
-                    checkVectors(job);
-                    manifest.put(VECTOR_IDENTITY, vectors.generationIdentity());
-                    manifest.put(VECTOR_STORAGE, HALF_16);
-                    manifest.put(CANARY_TEXTS, String.join("\n", VectorSession.CANARIES));
-                    manifest.put(CANARIES_2, vectors.canaryHeader());
-                    job.vectorRate.set(new IndexRate(clock, (long) total + folderTotal));
+                if (p.job.vectorError == null) { recordVectorIdentity(p); }
+            } catch (IOException e) {
+                p.job.vectorError = reason(e);
+                if (!p.job.vectorUnavailable) { p.job.failVector(e); }
+            }
+        } else { p.job.vectorError = providerReason; }
+        return cacheRun;
+    }
+
+    private void recordVectorIdentity(RebuildPass p) throws IOException {
+        checkVectors(p.job);
+        p.manifest.put(VECTOR_IDENTITY, vectors.generationIdentity());
+        p.manifest.put(VECTOR_STORAGE, HALF_16);
+        p.manifest.put(CANARY_TEXTS, String.join("\n", VectorSession.CANARIES));
+        p.manifest.put(CANARIES_2, vectors.canaryHeader());
+        p.job.vectorRate.set(new IndexRate(clock, (long) p.total + p.folderTotal));
+    }
+
+    private void reusePublishedVectors(RebuildPass p) {
+        if (p.existing && vectors != null && HALF_16.equals(p.previousManifest.data().get(VECTOR_STORAGE))
+            && Long.parseLong(p.previousManifest.data().getOrDefault(VECTOR_COUNT, "0")) > 0) {
+            var oldIdentity = p.previousManifest.data().get(VECTOR_IDENTITY);
+            try {
+                var header = cache.header(vectors.identity);
+                if (!header.pending() && !header.canaries().isEmpty() &&
+                    (vectors.identity + ":" + header.epoch()).equals(oldIdentity) &&
+                    (!p.manifest.containsKey(VECTOR_IDENTITY) || oldIdentity.equals(p.manifest.get(VECTOR_IDENTITY)))) {
+                    adoptPublishedVectorFields(p);
+                    p.job.priorVectors = p.published.new PriorVectors();
                 }
             } catch (IOException e) {
-                job.vectorError = reason(e);
-                if (!job.vectorUnavailable) { job.failVector(e); }
+                p.job.progress("Cannot reuse published vectors: " + reason(e));
             }
-        } else { job.vectorError = providerReason; }
-        try (var run = cacheRun) {
-            if (existing && vectors != null && HALF_16.equals(previousManifest.data().get(VECTOR_STORAGE))
-                && Long.parseLong(previousManifest.data().getOrDefault(VECTOR_COUNT, "0")) > 0) {
-                var oldIdentity = previousManifest.data().get(VECTOR_IDENTITY);
-                try {
-                    var header = cache.header(vectors.identity);
-                    if (!header.pending() && !header.canaries().isEmpty() &&
-                        (vectors.identity + ":" + header.epoch()).equals(oldIdentity) &&
-                        (!manifest.containsKey(VECTOR_IDENTITY) || oldIdentity.equals(manifest.get(VECTOR_IDENTITY)))) {
-                        for (String field : List.of(VECTOR_IDENTITY, VECTOR_STORAGE, CANARY_TEXTS, CANARIES_2)) {
-                            if (previousManifest.data().containsKey(field)) {
-                                manifest.putIfAbsent(field, previousManifest.data().get(field));
-                            }
-                        }
-                        job.priorVectors = published.new PriorVectors();
-                    }
-                } catch (IOException e) {
-                    job.progress("Cannot reuse published vectors: " + reason(e));
-                }
-            }
-            var pending = new ArrayList<IndexedDocument>();
-            var fingerprints = new LinkedHashMap<ModuleAddress, SemanticHost.ModuleFingerprint>();
-            var recent = new LinkedHashMap<ModuleAddress, SemanticHost.ModuleFingerprint>();
-            boolean checkRemoteCap = job.automatic && vectors != null && vectors.provider.remote() && job.vectorError == null;
-            var saved = target.manifest();
-            boolean resume = !job.force && !checkRemoteCap && resumable(saved, manifest, projects, fingerprints, existing);
-            Set<String> retryModules = Set.of();
-            if (resume) {
-                var freshFolderData = new LinkedHashMap<>(manifest);
-                manifest.putAll(saved.data());
-                manifest.keySet().removeIf(k -> k.startsWith(LANG) || k.startsWith(MODULES));
-                manifest.putAll(freshFolderData);
-                manifest.remove(REASON);
-                // Retry incomplete modules, preserving only fingerprint-verified modules.
-                var verified = fingerprints.keySet().stream().map(a -> a.project() + "/" + a.path()).collect(java.util.stream.Collectors.toSet());
-                retryModules = manifest.keySet().stream()
-                    .filter(k -> k.startsWith(KeywordIndex.FINGERPRINT) || k.startsWith(KeywordIndex.SKIPPED) || k.startsWith(KeywordIndex.DOCS))
-                    .map(k -> k.substring(k.indexOf(':') + 1))
-                    .filter(address -> !verified.contains(address))
-                    .collect(java.util.stream.Collectors.toSet());
-                for (String address : retryModules) {
-                    manifest.remove(KeywordIndex.FINGERPRINT + address);
-                    manifest.remove(KeywordIndex.DOCS + address);
-                    manifest.remove(KeywordIndex.SKIPPED + address);
-                }
-                job.vectorCount.set(Long.parseLong(manifest.getOrDefault(VECTOR_COUNT, "0")));
-                job.embedded.set(Long.parseLong(manifest.getOrDefault(EMBEDDED, "0")));
-                job.cacheHits.set(Long.parseLong(manifest.getOrDefault(CACHE_HITS, "0")));
-            } else { fingerprints.clear(); }
-            long lastCheckpoint = clock.getAsLong();
-            int lastProcessed = 0;
-            try (var priorText = folderTotal > 0 && previousManifest != null && !previousManifest.data().containsKey(DETAILS_PROBLEM)
-                    ? published.new PriorText() : null;
-                var resumedText = folderTotal > 0 && resume && existing ? target.new PriorText() : null;
-                var remote = checkRemoteCap ? new RemotePending(root, job.base) : null;
-                var build = target.new Build(resume)) {
+        }
+    }
 
-                if (resume && !retryModules.isEmpty()) {
-                    build.deleteModules(retryModules);
-                    job.vectorCount.set(build.vectorCount());
-                }
-                // The method checkpoint is independent of folder enumeration/configuration.
-                // Reconcile the folder portion against this walk before any resumed checkpoint.
-                for (var entry : folders.entrySet()) {
-                    Source source = entry.getKey();
-                    var scan = entry.getValue();
-                    var current = scan.files().stream().map(FolderCorpus.FileEntry::address)
-                        .collect(java.util.stream.Collectors.toSet());
-                    var retired = new java.util.HashSet<String>();
-                    if (resume) {
-                        boolean sameConfig = java.util.Objects.equals(saved.data().get(source + CONFIG), manifest.get(source + CONFIG));
-                        for (String address : fileAddresses(manifest, source)) {
-                            if (!sameConfig || !current.contains(address) && !scan.incomplete(address, source)) {
-                                retired.add(address);
-                                forgetFile(manifest, address);
-                            }
-                        }
-                        build.deleteModules(retired);
-                    }
-                    // Incomplete enumeration is not proof of deletion.
-                    String previousVersion = existing ? previousManifest.data().get(FOLDER_CHUNKER_VERSION) : null;
-                    boolean sameChunker = FolderChunker.VERSION.equals(previousVersion);
-                    if (existing && previousVersion != null && folderConfig(source, job.projectNames, previousVersion)
-                        .equals(previousManifest.data().get(source + CONFIG))) {
-                        var restore = new java.util.HashSet<String>();
-                        for (String address : fileAddresses(previousManifest.data(), source)) {
-                            if (scan.incomplete(address, source) && !current.contains(address)
-                                && !manifest.containsKey(FILE_DOCS + address)) {
-                                restore.add(address);
-                                for (String key : List.of(KeywordIndex.FILE_HASH, FILE_DOCS, FILE_PROBLEM, FILE_STAMP)) {
-                                    String value = previousManifest.data().get(key + address);
-                                    // Older chunker output remains visible, but cannot become an unchanged-file cache hit.
-                                    if (value != null && (sameChunker || !key.equals(KeywordIndex.FILE_HASH) && !key.equals(FILE_STAMP))) {
-                                        manifest.put(key + address, value);
-                                    }
-                                }
-                            }
-                        }
-                        build.restoreModules(published, restore, sameChunker && java.util.Objects.equals(
-                            previousManifest.data().get(VECTOR_IDENTITY), manifest.get(VECTOR_IDENTITY)), effectiveSettings().scope(), pending);
-                    }
-                    long retainedFiles = fileAddresses(manifest, source).stream()
-                        .filter(address -> !current.contains(address)).count();
-                    manifest.put(source + ":retainedFiles", Long.toString(retainedFiles));
-                    manifest.put(source + ":files", Long.toString(current.size() + retainedFiles));
-                    recountFiles(manifest, source);
-                }
-                if (!resume && existing && !job.force
-                    && !indexedProjects(previousManifest).equals(projects.keySet())
-                    && java.util.Objects.equals(previousManifest.data().get(SCOPE), manifest.get(SCOPE))
-                    && !previousManifest.data().containsKey(DETAILS_PROBLEM)
-                    && java.util.Objects.equals(previousManifest.data().get(VECTOR_IDENTITY), manifest.get(VECTOR_IDENTITY))) {
-                    verifyReusableModules(previousManifest, manifest, projects, fingerprints);
-                    var reuse = new java.util.HashSet<String>();
-                    for (var address : fingerprints.keySet()) {
-                        String key = address.project() + "/" + address.path();
-                        reuse.add(key);
-                        manifest.put(KeywordIndex.FINGERPRINT + key, previousManifest.data().get(KeywordIndex.FINGERPRINT + key));
-                        manifest.put(KeywordIndex.DOCS + key, previousManifest.data().get(KeywordIndex.DOCS + key));
-                    }
-                    build.restoreModules(published, reuse, true, effectiveSettings().scope(), pending, job.vectorError == null && vectors != null);
-                }
-                job.vectorCount.set(build.vectorCount());
-                manifest.put(VECTOR_COUNT, Long.toString(job.vectorCount.get()));
-                if (!existing && !resume && previousManifest == null) {
-                    checkpoint(build, manifest, job, processed, skipped, false, true);
-                }
-                for (var entry : projects.entrySet()) {
-                    var project = entry.getKey();
-                    var modules = entry.getValue();
-                    // Stops before the next module once the job is stopping.
-                    for (var paths = modules.paths().iterator(); paths.hasNext() && !job.stopping();) {
-                        String path = paths.next();
-                        if (!effectiveSettings().scope().includes(MethodExtractor.kind(path))) { continue; }
-                        long added = 0;
-                        var address = new ModuleAddress(project, path);
-                        String key = KeywordIndex.FINGERPRINT + project + "/" + path;
-                        if (manifest.containsKey(key)) {
-                            processed++;
-                            skipped += manifest.containsKey(KeywordIndex.SKIPPED + project + "/" + path) ? 1 : 0;
-                            String countKey = KeywordIndex.DOCS + project + "/" + path;
-                            job.rate.get().resume(countKey, Long.parseLong(manifest.getOrDefault(countKey, "0")));
-                            IndexRate currentVectorRate = job.vectorRate.get();
-                            if (currentVectorRate != null) { currentVectorRate.resume(1, 0); job.vectorModules++; }
-                        } else {
-                            String problem = null;
-                            try {
-                                var fingerprint = host.moduleFingerprint(project, path);
-                                if (fingerprint != null) {
-                                    manifest.put(key, fingerprint.sourceBytesHash() + ":" + fingerprint.metadataHash());
-                                }
-                                var module = loadModuleForRebuild(project, path);
-                                if (fingerprint != null && module != null
-                                    && (!fingerprint.sourceTextHash().equals(MethodExtractor.sourceHash(module))
-                                        || !fingerprint.equals(host.moduleFingerprint(project, path)))) {
-                                    module = null;
-                                    manifest.remove(key);
-                                }
-                                if (module == null) {
-                                    problem = "Saved module unavailable or changed during load";
-                                } else {
-                                    var incomplete = new ArrayList<String>();
-                                    var methods = MethodExtractor.extract(project, path, modules.codeLanguage(), modules.oldCommentFormat(),
-                                        module, host::sourceMethods, incomplete::add);
-                                    if (fingerprint != null) {
-                                        fingerprints.put(address, fingerprint);
-                                        recent.put(address, fingerprint);
-                                    }
-                                    if (!incomplete.isEmpty()) { problem = String.join("; ", incomplete); }
-                                    for (var method : methods) {
-                                        if (effectiveSettings().scope().includes(method)) { pending.add(method); added++; }
-                                    }
-                                }
-                            } catch (RuntimeException e) {
-                                problem = e.toString();
-                            }
-                            if (problem != null) {
-                                skipped++;
-                                manifest.remove(key);
-                                if (added > 0) { problem = "Partial extraction (" + added + " methods indexed): " + problem; }
-                                manifest.put(KeywordIndex.SKIPPED + project + "/" + path, problem);
-                                job.progress((added == 0 ? SKIPPED_2 : "Coverage warning for ") + project + "/" + path + ": " + problem);
-                            }
-                            manifest.putIfAbsent(key, UNVERIFIED);
-                            manifest.put(KeywordIndex.DOCS + project + "/" + path, Long.toString(added));
-                            job.rate.get().moduleCompleted(KeywordIndex.DOCS + project + "/" + path, added);
+    private static void adoptPublishedVectorFields(RebuildPass p) {
+        for (String field : List.of(VECTOR_IDENTITY, VECTOR_STORAGE, CANARY_TEXTS, CANARIES_2)) {
+            if (p.previousManifest.data().containsKey(field)) {
+                p.manifest.putIfAbsent(field, p.previousManifest.data().get(field));
+            }
+        }
+    }
 
-                            processed++;
-                            // Publish a small initial sample for first-use latency, then amortize fsync.
-                            boolean due = (!existing && !resume && processed == 16) || processed - lastProcessed >= CHECKPOINT_MODULES
-                                || clock.getAsLong() - lastCheckpoint >= CHECKPOINT_MS;
-                            if (!job.stopping() && (due || pending.size() >= Math.max(256, vectorChunk()))) {
-                                if (remote != null) {
-                                    spool(remote, pending, job);
-                                } else if (!flush(build, pending, manifest, job, processed)) { return; }
-                                if (due && remote == null) {
-                                    skipped += markChanged(recent, fingerprints, build, manifest, job);
-                                    checkpoint(build, manifest, job, processed, skipped, false, !existing);
-                                    recent.clear();
-                                    lastCheckpoint = clock.getAsLong();
-                                    lastProcessed = processed;
-                                }
-                            }
-                        }
-                    }
-                    if (job.stopping()) { break; }
-                }
-                int folderProcessed = 0;
-                var beforeRead = new FolderCorpus.Checks();
-                var afterRead = new FolderCorpus.Checks();
-                var filePriors = new HashMap<String, FolderPrior>();
-                for (var entry : folders.entrySet()) {
-                    Source source = entry.getKey();
-                    FolderPrior publishedPrior = folderPrior(source, job.projectNames, previousManifest, priorText);
-                    var checkpointText = resumedText == null ? priorText : resumedText;
-                    FolderPrior checkpointPrior = resume ? folderPrior(source, job.projectNames, saved, checkpointText) : null;
-                    for (var file : entry.getValue().files()) {
-                        if (job.stopping()) { break; }
-                        String address = file.address();
-                        String hashKey = KeywordIndex.FILE_HASH + address;
-                        String countKey = FILE_DOCS + address;
-                        String problemKey = FILE_PROBLEM + address;
-                        String stampKey = FILE_STAMP + address;
-                        boolean inCheckpoint = resume && manifest.containsKey(countKey);
-                        FolderPrior prior = inCheckpoint ? checkpointPrior : publishedPrior;
-                        if (prior != null && !prior.data().containsKey(countKey)) { prior = null; }
-                        if (prior != null) { filePriors.put(address, prior); }
-                        String oldProblem = prior == null ? "" : prior.data().getOrDefault(problemKey, "");
-                        boolean matchingStamp = prior != null && prior.sameChunker()
-                            && !job.changedFolderFiles.contains(file.file())
-                            && file.stamp().equals(prior.data().get(stampKey));
-                        List<TextDocument> chunks = null;
-                        if (job.automatic && matchingStamp && oldProblem.isEmpty()) {
-                            chunks = prior.chunks(file).orElse(null);
-                        }
-                        // A stamp hit needs actual stored chunks, not just a manifest entry.
-                        // Stable failures are retried only on their own stamp change or explicit start.
-                        var content = chunks != null ? new FolderCorpus.Content(prior.data().get(hashKey), "", "")
-                            : readOrKeepFailure(file, matchingStamp && job.automatic, oldProblem, beforeRead, afterRead);
-                        long count;
-                        if (!content.problem().isEmpty()) {
-                            job.progress(SKIPPED_2 + file.file() + ": " + content.problem());
-                            if (FolderCorpus.policyRejection(content.problem())) {
-                                if (inCheckpoint) {
-                                    build.deleteModules(Set.of(address));
-                                    job.vectorCount.set(build.vectorCount());
-                                }
-                                count = 0;
-                            } else if (inCheckpoint) { count = Long.parseLong(manifest.get(countKey)); }
-                            else {
-                                var restored = restoreFolder(build, prior, file, manifest, pending);
-                                count = restored.chunks();
-                                job.vectorCount.addAndGet(restored.vectors());
-                            }
-                            // Problems must not become a clean stamp/hash hit.
-                            manifest.remove(hashKey);
-                        } else {
-                            if (chunks == null && prior != null && prior.sameChunker()
-                                && content.hash().equals(prior.data().get(hashKey))) {
-                                chunks = prior.chunks(file).orElse(null);
-                            }
-                            if (chunks != null && inCheckpoint && content.hash().equals(manifest.get(hashKey))) {
-                                count = chunks.size();
-                            } else {
-                                if (inCheckpoint) {
-                                    build.deleteModules(Set.of(address));
-                                    job.vectorCount.set(build.vectorCount());
-                                }
-                                if (chunks == null) { chunks = source == Source.documentation
-                                    ? FolderChunker.markdown(file.project(), file.folder().toString(), file.relative(), content.text())
-                                    : FolderChunker.gherkin(file.project(), file.folder().toString(), file.relative(), content.text()); }
-                                count = chunks.size();
-                                pending.addAll(chunks);
-                            }
-                            manifest.put(hashKey, content.hash());
-                        }
-                        manifest.put(countKey, Long.toString(count));
-                        manifest.put(problemKey, content.problem());
-                        manifest.put(stampKey, file.stamp());
-                        folderProcessed++;
-                        job.rate.get().moduleCompleted(countKey, count);
-                        boolean due = processed + folderProcessed - lastProcessed >= CHECKPOINT_MODULES
-                            || clock.getAsLong() - lastCheckpoint >= CHECKPOINT_MS;
-                        if (due || pending.size() >= Math.max(256, vectorChunk())) {
-                            if (remote != null) { spool(remote, pending, job); }
-                            else if (!flush(build, pending, manifest, job, processed + folderProcessed)) { return; }
-                            if (remote == null && due) {
-                                skipped += markChanged(recent, fingerprints, build, manifest, job);
-                                checkpoint(build, manifest, job, processed, skipped, false, !existing);
-                                recent.clear();
-                                lastProcessed = processed + folderProcessed;
-                                lastCheckpoint = clock.getAsLong();
-                            }
-                        }
-                    }
-                    if (job.stopping()) { break; }
-                }
-                if (remote != null && !job.stopping()) {
-                    spool(remote, pending, job);
-                    if (remoteCapExceeded(remote, job)) { return; }
-                    try (var reader = remote.reader()) {
-                        for (String line; (line = reader.readLine()) != null;) {
-                            if (job.stopping()) { return; }
-                            pending.add(line.startsWith("M") ? remote.gson.fromJson(line.substring(1), MethodDocument.class) : remote.gson.fromJson(line.substring(1), TextDocument.class));
-                            if (pending.size() >= vectorChunk()
-                                && !flush(build, pending, manifest, job, processed + folderProcessed)) { return; }
-                        }
-                    }
-                }
-                // A stopped vector batch is not a resumable vector checkpoint.
-                if (job.stopping() && vectors != null && job.vectorError == null && !pending.isEmpty()) { return; }
-                if (!flush(build, pending, manifest, job, processed + folderProcessed)) { return; }
-                skipped += markChanged(job.stopping() ? recent : fingerprints, fingerprints, build, manifest, job);
-                if (!job.stopping()) {
-                    var finalChecks = new FolderCorpus.Checks();
-                    for (var entry : folders.entrySet()) {
-                        for (var file : entry.getValue().files()) {
-                            if (job.stopping()) { break; }
-                            recheckFolderFile(file, finalChecks, build, manifest, filePriors, pending, job);
-                        }
-                        finishFolderRetry(job, entry.getKey(), entry.getValue(), previousManifest, manifest);
-                    }
-                    job.vectorCount.set(build.vectorCount());
-                    if (remote != null) {
-                        countRemoteDirty(remote, pending, job);
-                        if (remoteCapExceeded(remote, job)) { return; }
-                    }
-                    if (!flush(build, pending, manifest, job, processed + folderProcessed)) { return; }
-                    // An undetermined set (a project still registering) keeps this pass but re-checks membership later.
-                    var live = liveProjects();
-                    if (live == null) { job.recheckMembership = true; }
-                    else if (!live.equals(job.projectNames)) {
-                        job.recheckMembership = true;
-                        throw new IOException("Workspace project set changed during indexing; retry");
-                    }
-                    for (var entry : projects.entrySet()) {
-                        if (!entry.getValue().equals(host.enumerateModules(entry.getKey()))) {
-                            throw new IOException("Module enumeration changed during indexing; retry");
-                        }
-                    }
-                }
-                if (!job.stopping() && existing && skipped > 0) {
-                    var addresses = manifest.keySet().stream().filter(k -> k.startsWith(KeywordIndex.SKIPPED))
-                        .map(k -> k.substring(8)).filter(a -> "0".equals(manifest.get(KeywordIndex.DOCS + a)))
-                        .collect(java.util.stream.Collectors.toSet());
-                    build.restoreModules(published, addresses, java.util.Objects.equals(
-                        previousManifest.data().get(VECTOR_IDENTITY), manifest.get(VECTOR_IDENTITY)), effectiveSettings().scope(), pending);
-                    job.vectorCount.set(build.vectorCount());
-                    manifest.put(VECTOR_COUNT, Long.toString(job.vectorCount.get()));
-                }
-                boolean complete = !job.stopping();
-                if (complete && !existing) { complete = job.beginPublication(); }
-                checkpoint(build, manifest, job, processed, skipped, complete, !existing);
+    /** Decides whether the saved checkpoint resumes, and adopts it when it does. */
+    private void resumeCheckpoint(RebuildPass p) throws IOException {
+        p.checkRemoteCap = p.job.automatic && vectors != null && vectors.provider.remote() && p.job.vectorError == null;
+        p.saved = p.target.manifest();
+        p.resume = !p.job.force && !p.checkRemoteCap && resumable(p.saved, p.manifest, p.projects, p.fingerprints, p.existing);
+        if (p.resume) { adoptSavedCheckpoint(p); }
+        else { p.fingerprints.clear(); }
+        p.lastCheckpoint = clock.getAsLong();
+    }
+
+    private static void adoptSavedCheckpoint(RebuildPass p) {
+        var freshFolderData = new LinkedHashMap<>(p.manifest);
+        p.manifest.putAll(p.saved.data());
+        p.manifest.keySet().removeIf(k -> k.startsWith(LANG) || k.startsWith(MODULES));
+        p.manifest.putAll(freshFolderData);
+        p.manifest.remove(REASON);
+        // Retry incomplete modules, preserving only fingerprint-verified modules.
+        var verified = p.fingerprints.keySet().stream().map(a -> a.project() + "/" + a.path()).collect(java.util.stream.Collectors.toSet());
+        p.retryModules = p.manifest.keySet().stream()
+            .filter(k -> k.startsWith(KeywordIndex.FINGERPRINT) || k.startsWith(KeywordIndex.SKIPPED) || k.startsWith(KeywordIndex.DOCS))
+            .map(k -> k.substring(k.indexOf(':') + 1))
+            .filter(address -> !verified.contains(address))
+            .collect(java.util.stream.Collectors.toSet());
+        for (String address : p.retryModules) {
+            p.manifest.remove(KeywordIndex.FINGERPRINT + address);
+            p.manifest.remove(KeywordIndex.DOCS + address);
+            p.manifest.remove(KeywordIndex.SKIPPED + address);
+        }
+        p.job.vectorCount.set(Long.parseLong(p.manifest.getOrDefault(VECTOR_COUNT, "0")));
+        p.job.embedded.set(Long.parseLong(p.manifest.getOrDefault(EMBEDDED, "0")));
+        p.job.cacheHits.set(Long.parseLong(p.manifest.getOrDefault(CACHE_HITS, "0")));
+    }
+
+    private static KeywordIndex.PriorText openPriorText(RebuildPass p) throws IOException {
+        return p.folderTotal > 0 && p.previousManifest != null && !p.previousManifest.data().containsKey(DETAILS_PROBLEM)
+            ? p.published.new PriorText() : null;
+    }
+
+    private static KeywordIndex.PriorText openResumedText(RebuildPass p) throws IOException {
+        return p.folderTotal > 0 && p.resume && p.existing ? p.target.new PriorText() : null;
+    }
+
+    private RemotePending openRemote(RebuildPass p) throws IOException {
+        return p.checkRemoteCap ? new RemotePending(root, p.job.base) : null;
+    }
+
+    private static KeywordIndex.Build openBuild(RebuildPass p) throws IOException {
+        return p.target.new Build(p.resume);
+    }
+
+    /** Indexes modules and folder files into the open build; false when the pass must end without publishing. */
+    private boolean indexAll(RebuildPass p, KeywordIndex.PriorText priorText, KeywordIndex.PriorText resumedText, RemotePending remote,
+        KeywordIndex.Build build) throws IOException {
+        p.remote = remote;
+        p.build = build;
+        prepareBuild(p);
+        if (!indexModules(p) || !indexFolders(p, priorText, resumedText) || !drainRemote(p)) { return false; }
+        // A stopped vector batch is not a resumable vector checkpoint.
+        if (p.job.stopping() && vectors != null && p.job.vectorError == null && !p.pending.isEmpty()) { return false; }
+        if (!flush(p.build, p.pending, p.manifest, p.job, p.processed + p.folderProcessed)) { return false; }
+        p.skipped += markChanged(p.job.stopping() ? p.recent : p.fingerprints, p.fingerprints, p.build, p.manifest, p.job);
+        if (!p.job.stopping() && !verifyIndexed(p)) { return false; }
+        restoreSkippedModules(p);
+        boolean complete = !p.job.stopping();
+        if (complete && !p.existing) { complete = p.job.beginPublication(); }
+        checkpoint(p.build, p.manifest, p.job, p.processed, p.skipped, complete, !p.existing);
+        return true;
+    }
+
+    private void prepareBuild(RebuildPass p) throws IOException {
+        if (p.resume && !p.retryModules.isEmpty()) {
+            p.build.deleteModules(p.retryModules);
+            p.job.vectorCount.set(p.build.vectorCount());
+        }
+        // The method checkpoint is independent of folder enumeration/configuration.
+        // Reconcile the folder portion against this walk before any resumed checkpoint.
+        for (var entry : p.folders.entrySet()) { reconcileFolderSource(p, entry.getKey(), entry.getValue()); }
+        if (reusesPublishedModules(p)) { restoreReusableModules(p); }
+        p.job.vectorCount.set(p.build.vectorCount());
+        p.manifest.put(VECTOR_COUNT, Long.toString(p.job.vectorCount.get()));
+        if (!p.existing && !p.resume && p.previousManifest == null) {
+            checkpoint(p.build, p.manifest, p.job, p.processed, p.skipped, false, true);
+        }
+    }
+
+    private void reconcileFolderSource(RebuildPass p, Source source, FolderCorpus.Scan scan) throws IOException {
+        var current = scan.files().stream().map(FolderCorpus.FileEntry::address)
+            .collect(java.util.stream.Collectors.toSet());
+        if (p.resume) { retireFolderFiles(p, source, scan, current); }
+        // Incomplete enumeration is not proof of deletion.
+        String previousVersion = p.existing ? p.previousManifest.data().get(FOLDER_CHUNKER_VERSION) : null;
+        boolean sameChunker = FolderChunker.VERSION.equals(previousVersion);
+        if (p.existing && previousVersion != null && folderConfig(source, p.job.projectNames, previousVersion)
+            .equals(p.previousManifest.data().get(source + CONFIG))) {
+            restoreIncompleteFiles(p, source, scan, current, sameChunker);
+        }
+        long retainedFiles = fileAddresses(p.manifest, source).stream()
+            .filter(address -> !current.contains(address)).count();
+        p.manifest.put(source + ":retainedFiles", Long.toString(retainedFiles));
+        p.manifest.put(source + ":files", Long.toString(current.size() + retainedFiles));
+        recountFiles(p.manifest, source);
+    }
+
+    private static void retireFolderFiles(RebuildPass p, Source source, FolderCorpus.Scan scan, Set<String> current) throws IOException {
+        var retired = new java.util.HashSet<String>();
+        boolean sameConfig = java.util.Objects.equals(p.saved.data().get(source + CONFIG), p.manifest.get(source + CONFIG));
+        for (String address : fileAddresses(p.manifest, source)) {
+            if (!sameConfig || !current.contains(address) && !scan.incomplete(address, source)) {
+                retired.add(address);
+                forgetFile(p.manifest, address);
             }
-            job.closePrior();
-            if (existing && !job.stopping()) {
-                // ProjectLock serializes writers. Lucene commits atomically replace the reader snapshot.
-                boolean committed = published.publish(target, manifest, () -> {
-                    job.progress("Publishing generation");
-                    fireChanged();
-                    return job.beginPublication();
-                });
-                if (!committed) { return; }
-                synchronized (ioLock) {
-                    job.modified = true;
-                    queryProblems.remove(job.base);
-                }
-                target.clear();
+        }
+        p.build.deleteModules(retired);
+    }
+
+    private void restoreIncompleteFiles(RebuildPass p, Source source, FolderCorpus.Scan scan, Set<String> current, boolean sameChunker)
+        throws IOException {
+        var restore = new java.util.HashSet<String>();
+        for (String address : fileAddresses(p.previousManifest.data(), source)) {
+            if (scan.incomplete(address, source) && !current.contains(address)
+                && !p.manifest.containsKey(FILE_DOCS + address)) {
+                restore.add(address);
+                restoreFileEntries(p, address, sameChunker);
             }
+        }
+        p.build.restoreModules(p.published, restore, sameChunker && java.util.Objects.equals(
+            p.previousManifest.data().get(VECTOR_IDENTITY), p.manifest.get(VECTOR_IDENTITY)), effectiveSettings().scope(), p.pending);
+    }
+
+    private static void restoreFileEntries(RebuildPass p, String address, boolean sameChunker) {
+        for (String key : List.of(KeywordIndex.FILE_HASH, FILE_DOCS, FILE_PROBLEM, FILE_STAMP)) {
+            String value = p.previousManifest.data().get(key + address);
+            // Older chunker output remains visible, but cannot become an unchanged-file cache hit.
+            if (value != null && (sameChunker || !key.equals(KeywordIndex.FILE_HASH) && !key.equals(FILE_STAMP))) {
+                p.manifest.put(key + address, value);
+            }
+        }
+    }
+
+    private static boolean reusesPublishedModules(RebuildPass p) {
+        return !p.resume && p.existing && !p.job.force
+            && !indexedProjects(p.previousManifest).equals(p.projects.keySet())
+            && java.util.Objects.equals(p.previousManifest.data().get(SCOPE), p.manifest.get(SCOPE))
+            && !p.previousManifest.data().containsKey(DETAILS_PROBLEM)
+            && java.util.Objects.equals(p.previousManifest.data().get(VECTOR_IDENTITY), p.manifest.get(VECTOR_IDENTITY));
+    }
+
+    private void restoreReusableModules(RebuildPass p) throws IOException {
+        verifyReusableModules(p.previousManifest, p.manifest, p.projects, p.fingerprints);
+        var reuse = new java.util.HashSet<String>();
+        for (var address : p.fingerprints.keySet()) {
+            String key = address.project() + "/" + address.path();
+            reuse.add(key);
+            p.manifest.put(KeywordIndex.FINGERPRINT + key, p.previousManifest.data().get(KeywordIndex.FINGERPRINT + key));
+            p.manifest.put(KeywordIndex.DOCS + key, p.previousManifest.data().get(KeywordIndex.DOCS + key));
+        }
+        p.build.restoreModules(p.published, reuse, true, effectiveSettings().scope(), p.pending, p.job.vectorError == null && vectors != null);
+    }
+
+    private boolean indexModules(RebuildPass p) throws IOException {
+        for (var entry : p.projects.entrySet()) {
+            var project = entry.getKey();
+            var modules = entry.getValue();
+            // Stops before the next module once the job is stopping.
+            for (var paths = modules.paths().iterator(); paths.hasNext() && !p.job.stopping();) {
+                if (!indexModule(p, project, modules, paths.next())) { return false; }
+            }
+            if (p.job.stopping()) { break; }
+        }
+        return true;
+    }
+
+    /** Indexes one module, or counts it when the checkpoint already has it; false when a flush failed. */
+    private boolean indexModule(RebuildPass p, String project, SemanticHost.ProjectModules modules, String path) throws IOException {
+        if (!effectiveSettings().scope().includes(MethodExtractor.kind(path))) { return true; }
+        String key = KeywordIndex.FINGERPRINT + project + "/" + path;
+        if (p.manifest.containsKey(key)) {
+            countIndexedModule(p, project, path);
+            return true;
+        }
+        extractModule(p, project, modules, path, key);
+        p.processed++;
+        return moduleCheckpoint(p);
+    }
+
+    private static void countIndexedModule(RebuildPass p, String project, String path) {
+        p.processed++;
+        p.skipped += p.manifest.containsKey(KeywordIndex.SKIPPED + project + "/" + path) ? 1 : 0;
+        String countKey = KeywordIndex.DOCS + project + "/" + path;
+        p.job.rate.get().resume(countKey, Long.parseLong(p.manifest.getOrDefault(countKey, "0")));
+        IndexRate currentVectorRate = p.job.vectorRate.get();
+        if (currentVectorRate != null) { currentVectorRate.resume(1, 0); p.job.vectorModules++; }
+    }
+
+    private void extractModule(RebuildPass p, String project, SemanticHost.ProjectModules modules, String path, String key) {
+        p.moduleAdded = 0;
+        String problem;
+        try {
+            problem = extractMethods(p, project, modules, path, key);
+        } catch (RuntimeException e) {
+            problem = e.toString();
+        }
+        if (problem != null) { recordModuleProblem(p, project, path, key, problem); }
+        p.manifest.putIfAbsent(key, UNVERIFIED);
+        p.manifest.put(KeywordIndex.DOCS + project + "/" + path, Long.toString(p.moduleAdded));
+        p.job.rate.get().moduleCompleted(KeywordIndex.DOCS + project + "/" + path, p.moduleAdded);
+    }
+
+    /** Extracts a module's methods into the pending batch; returns its coverage problem, or null. */
+    private String extractMethods(RebuildPass p, String project, SemanticHost.ProjectModules modules, String path, String key) {
+        var fingerprint = host.moduleFingerprint(project, path);
+        if (fingerprint != null) {
+            p.manifest.put(key, fingerprint.sourceBytesHash() + ":" + fingerprint.metadataHash());
+        }
+        var module = loadModuleForRebuild(project, path);
+        if (fingerprint != null && module != null
+            && (!fingerprint.sourceTextHash().equals(MethodExtractor.sourceHash(module))
+                || !fingerprint.equals(host.moduleFingerprint(project, path)))) {
+            module = null;
+            p.manifest.remove(key);
+        }
+        if (module == null) { return "Saved module unavailable or changed during load"; }
+        var incomplete = new ArrayList<String>();
+        var methods = MethodExtractor.extract(project, path, modules.codeLanguage(), modules.oldCommentFormat(),
+            module, host::sourceMethods, incomplete::add);
+        if (fingerprint != null) {
+            var address = new ModuleAddress(project, path);
+            p.fingerprints.put(address, fingerprint);
+            p.recent.put(address, fingerprint);
+        }
+        String problem = null;
+        if (!incomplete.isEmpty()) { problem = String.join("; ", incomplete); }
+        for (var method : methods) {
+            if (effectiveSettings().scope().includes(method)) { p.pending.add(method); p.moduleAdded++; }
+        }
+        return problem;
+    }
+
+    private static void recordModuleProblem(RebuildPass p, String project, String path, String key, String problem) {
+        p.skipped++;
+        p.manifest.remove(key);
+        String detail = p.moduleAdded > 0 ? "Partial extraction (" + p.moduleAdded + " methods indexed): " + problem : problem;
+        p.manifest.put(KeywordIndex.SKIPPED + project + "/" + path, detail);
+        p.job.progress((p.moduleAdded == 0 ? SKIPPED_2 : "Coverage warning for ") + project + "/" + path + ": " + detail);
+    }
+
+    private boolean moduleCheckpoint(RebuildPass p) throws IOException {
+        // Publish a small initial sample for first-use latency, then amortize fsync.
+        boolean due = (!p.existing && !p.resume && p.processed == 16) || p.processed - p.lastProcessed >= CHECKPOINT_MODULES
+            || clock.getAsLong() - p.lastCheckpoint >= CHECKPOINT_MS;
+        if (!p.job.stopping() && (due || p.pending.size() >= Math.max(256, vectorChunk()))) {
+            if (p.remote != null) {
+                spool(p.remote, p.pending, p.job);
+            } else if (!flush(p.build, p.pending, p.manifest, p.job, p.processed)) { return false; }
+            if (due && p.remote == null) { checkpointAt(p, p.processed); }
+        }
+        return true;
+    }
+
+    /** Writes an intermediate checkpoint and restarts the checkpoint interval at the given processed count. */
+    private void checkpointAt(RebuildPass p, int processedMark) throws IOException {
+        p.skipped += markChanged(p.recent, p.fingerprints, p.build, p.manifest, p.job);
+        checkpoint(p.build, p.manifest, p.job, p.processed, p.skipped, false, !p.existing);
+        p.recent.clear();
+        p.lastCheckpoint = clock.getAsLong();
+        p.lastProcessed = processedMark;
+    }
+
+    private boolean indexFolders(RebuildPass p, KeywordIndex.PriorText priorText, KeywordIndex.PriorText resumedText) throws IOException {
+        for (var entry : p.folders.entrySet()) {
+            Source source = entry.getKey();
+            FolderPrior publishedPrior = folderPrior(source, p.job.projectNames, p.previousManifest, priorText);
+            FolderPrior checkpointPrior = checkpointPrior(p, source, priorText, resumedText);
+            for (var file : entry.getValue().files()) {
+                if (p.job.stopping()) { break; }
+                if (!indexFolderFile(p, source, file, publishedPrior, checkpointPrior)) { return false; }
+            }
+            if (p.job.stopping()) { break; }
+        }
+        return true;
+    }
+
+    private FolderPrior checkpointPrior(RebuildPass p, Source source, KeywordIndex.PriorText priorText, KeywordIndex.PriorText resumedText) {
+        var checkpointText = resumedText == null ? priorText : resumedText;
+        return p.resume ? folderPrior(source, p.job.projectNames, p.saved, checkpointText) : null;
+    }
+
+    /** Indexes, restores or keeps one folder file; false when a flush failed. */
+    private boolean indexFolderFile(RebuildPass p, Source source, FolderCorpus.FileEntry file, FolderPrior publishedPrior,
+        FolderPrior checkpointPrior) throws IOException {
+        String address = file.address();
+        String hashKey = KeywordIndex.FILE_HASH + address;
+        String countKey = FILE_DOCS + address;
+        String problemKey = FILE_PROBLEM + address;
+        String stampKey = FILE_STAMP + address;
+        boolean inCheckpoint = p.resume && p.manifest.containsKey(countKey);
+        FolderPrior prior = usablePrior(p, address, countKey, inCheckpoint ? checkpointPrior : publishedPrior);
+        String oldProblem = prior == null ? "" : prior.data().getOrDefault(problemKey, "");
+        boolean matchingStamp = prior != null && prior.sameChunker()
+            && !p.job.changedFolderFiles.contains(file.file())
+            && file.stamp().equals(prior.data().get(stampKey));
+        List<TextDocument> chunks = null;
+        if (p.job.automatic && matchingStamp && oldProblem.isEmpty()) {
+            chunks = prior.chunks(file).orElse(null);
+        }
+        // A stamp hit needs actual stored chunks, not just a manifest entry.
+        // Stable failures are retried only on their own stamp change or explicit start.
+        var content = chunks != null ? new FolderCorpus.Content(prior.data().get(hashKey), "", "")
+            : readOrKeepFailure(file, matchingStamp && p.job.automatic, oldProblem, p.beforeRead, p.afterRead);
+        long count = content.problem().isEmpty()
+            ? countReadFile(p, source, file, prior, content, chunks, inCheckpoint)
+            : countFailedFile(p, file, prior, content, inCheckpoint);
+        p.manifest.put(countKey, Long.toString(count));
+        p.manifest.put(problemKey, content.problem());
+        p.manifest.put(stampKey, file.stamp());
+        p.folderProcessed++;
+        p.job.rate.get().moduleCompleted(countKey, count);
+        return folderCheckpoint(p);
+    }
+
+    /** The prior when it has this file's entry, remembered for the final recheck; otherwise null. */
+    private static FolderPrior usablePrior(RebuildPass p, String address, String countKey, FolderPrior candidate) {
+        if (candidate == null || !candidate.data().containsKey(countKey)) { return null; }
+        p.filePriors.put(address, candidate);
+        return candidate;
+    }
+
+    private long countFailedFile(RebuildPass p, FolderCorpus.FileEntry file, FolderPrior prior, FolderCorpus.Content content,
+        boolean inCheckpoint) throws IOException {
+        p.job.progress(SKIPPED_2 + file.file() + ": " + content.problem());
+        long count;
+        if (FolderCorpus.policyRejection(content.problem())) {
+            if (inCheckpoint) { dropFolderFile(p, file.address()); }
+            count = 0;
+        } else if (inCheckpoint) { count = Long.parseLong(p.manifest.get(FILE_DOCS + file.address())); }
+        else {
+            var restored = restoreFolder(p.build, prior, file, p.manifest, p.pending);
+            count = restored.chunks();
+            p.job.vectorCount.addAndGet(restored.vectors());
+        }
+        // Problems must not become a clean stamp/hash hit.
+        p.manifest.remove(KeywordIndex.FILE_HASH + file.address());
+        return count;
+    }
+
+    private static long countReadFile(RebuildPass p, Source source, FolderCorpus.FileEntry file, FolderPrior prior, FolderCorpus.Content content,
+        List<TextDocument> storedChunks, boolean inCheckpoint) throws IOException {
+        String hashKey = KeywordIndex.FILE_HASH + file.address();
+        List<TextDocument> chunks = storedChunks;
+        if (chunks == null && prior != null && prior.sameChunker()
+            && content.hash().equals(prior.data().get(hashKey))) {
+            chunks = prior.chunks(file).orElse(null);
+        }
+        long count;
+        if (chunks != null && inCheckpoint && content.hash().equals(p.manifest.get(hashKey))) {
+            count = chunks.size();
+        } else {
+            if (inCheckpoint) { dropFolderFile(p, file.address()); }
+            if (chunks == null) { chunks = chunkFolderFile(source, file, content); }
+            count = chunks.size();
+            p.pending.addAll(chunks);
+        }
+        p.manifest.put(hashKey, content.hash());
+        return count;
+    }
+
+    private static void dropFolderFile(RebuildPass p, String address) throws IOException {
+        p.build.deleteModules(Set.of(address));
+        p.job.vectorCount.set(p.build.vectorCount());
+    }
+
+    private boolean folderCheckpoint(RebuildPass p) throws IOException {
+        boolean due = p.processed + p.folderProcessed - p.lastProcessed >= CHECKPOINT_MODULES
+            || clock.getAsLong() - p.lastCheckpoint >= CHECKPOINT_MS;
+        if (due || p.pending.size() >= Math.max(256, vectorChunk())) {
+            if (p.remote != null) { spool(p.remote, p.pending, p.job); }
+            else if (!flush(p.build, p.pending, p.manifest, p.job, p.processed + p.folderProcessed)) { return false; }
+            if (p.remote == null && due) { checkpointAt(p, p.processed + p.folderProcessed); }
+        }
+        return true;
+    }
+
+    /** Embeds the spooled remote batch; false when the pass must end. */
+    private boolean drainRemote(RebuildPass p) throws IOException {
+        if (p.remote == null || p.job.stopping()) { return true; }
+        spool(p.remote, p.pending, p.job);
+        if (remoteCapExceeded(p.remote, p.job)) { return false; }
+        try (var reader = p.remote.reader()) {
+            for (String line; (line = reader.readLine()) != null;) {
+                if (p.job.stopping()) { return false; }
+                p.pending.add(line.startsWith("M") ? p.remote.gson.fromJson(line.substring(1), MethodDocument.class) : p.remote.gson.fromJson(line.substring(1), TextDocument.class));
+                if (p.pending.size() >= vectorChunk()
+                    && !flush(p.build, p.pending, p.manifest, p.job, p.processed + p.folderProcessed)) { return false; }
+            }
+        }
+        return true;
+    }
+
+    /** Rechecks folder files, flushes, and verifies the project and module sets did not change; false when the pass must end. */
+    private boolean verifyIndexed(RebuildPass p) throws IOException {
+        recheckFolders(p);
+        p.job.vectorCount.set(p.build.vectorCount());
+        if (p.remote != null) {
+            countRemoteDirty(p.remote, p.pending, p.job);
+            if (remoteCapExceeded(p.remote, p.job)) { return false; }
+        }
+        if (!flush(p.build, p.pending, p.manifest, p.job, p.processed + p.folderProcessed)) { return false; }
+        // An undetermined set (a project still registering) keeps this pass but re-checks membership later.
+        var live = liveProjects();
+        if (live == null) { p.job.recheckMembership = true; }
+        else if (!live.equals(p.job.projectNames)) {
+            p.job.recheckMembership = true;
+            throw new IOException("Workspace project set changed during indexing; retry");
+        }
+        for (var entry : p.projects.entrySet()) {
+            if (!entry.getValue().equals(host.enumerateModules(entry.getKey()))) {
+                throw new IOException("Module enumeration changed during indexing; retry");
+            }
+        }
+        return true;
+    }
+
+    private void recheckFolders(RebuildPass p) throws IOException {
+        var finalChecks = new FolderCorpus.Checks();
+        for (var entry : p.folders.entrySet()) {
+            for (var file : entry.getValue().files()) {
+                if (p.job.stopping()) { break; }
+                recheckFolderFile(file, finalChecks, p.build, p.manifest, p.filePriors, p.pending, p.job);
+            }
+            finishFolderRetry(p.job, entry.getKey(), entry.getValue(), p.previousManifest, p.manifest);
+        }
+    }
+
+    private void restoreSkippedModules(RebuildPass p) throws IOException {
+        if (!p.job.stopping() && p.existing && p.skipped > 0) {
+            var addresses = p.manifest.keySet().stream().filter(k -> k.startsWith(KeywordIndex.SKIPPED))
+                .map(k -> k.substring(8)).filter(a -> "0".equals(p.manifest.get(KeywordIndex.DOCS + a)))
+                .collect(java.util.stream.Collectors.toSet());
+            p.build.restoreModules(p.published, addresses, java.util.Objects.equals(
+                p.previousManifest.data().get(VECTOR_IDENTITY), p.manifest.get(VECTOR_IDENTITY)), effectiveSettings().scope(), p.pending);
+            p.job.vectorCount.set(p.build.vectorCount());
+            p.manifest.put(VECTOR_COUNT, Long.toString(p.job.vectorCount.get()));
+        }
+    }
+
+    /** Publishes the staged generation over the published one. */
+    private void publishGeneration(RebuildPass p) throws IOException {
+        if (p.existing && !p.job.stopping()) {
+            // ProjectLock serializes writers. Lucene commits atomically replace the reader snapshot.
+            boolean committed = p.published.publish(p.target, p.manifest, () -> {
+                p.job.progress("Publishing generation");
+                fireChanged();
+                return p.job.beginPublication();
+            });
+            if (!committed) { return; }
+            synchronized (ioLock) {
+                p.job.modified = true;
+                queryProblems.remove(p.job.base);
+            }
+            p.target.clear();
         }
     }
 
