@@ -2,6 +2,7 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils.clientwindow;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,7 +22,27 @@ import com.sun.jna.platform.win32.WinDef.RECT;
 public final class RenderWindow
 {
     /** Client pixels as 0xRRGGBB, row by row. */
-    public record Pixels(int width, int height, int[] rgb) { }
+    public record Pixels(int width, int height, int[] rgb)
+    {
+        @Override
+        public boolean equals(Object other)
+        {
+            return other instanceof Pixels that && width == that.width && height == that.height
+                && Arrays.equals(rgb, that.rgb);
+        }
+
+        @Override
+        public int hashCode()
+        {
+            return 31 * (31 * Integer.hashCode(width) + Integer.hashCode(height)) + Arrays.hashCode(rgb);
+        }
+
+        @Override
+        public String toString()
+        {
+            return "Pixels[" + width + 'x' + height + ", " + (rgb == null ? 0 : rgb.length) + " pixels]"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
 
     private static final int CLIENT_WITH_FULL_CONTENT = 1 | 2; // PW_CLIENTONLY | PW_RENDERFULLCONTENT
 
