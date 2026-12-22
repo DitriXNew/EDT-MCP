@@ -67,7 +67,8 @@ import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
  */
 public class ToolsTab
 {
-    private static final String WORKMATE_COMPARISON_URL = "https://github.com/DitriXNew/EDT-MCP/discussions/1454";
+    private static final String WORKMATE_COMPARISON_URL =
+        "https://github.com/DitriXNew/EDT-MCP/blob/master/docs/workmate-tools.md";
 
     private Composite composite;
     private CheckboxTreeViewer treeViewer;

@@ -163,7 +163,7 @@ Codex and Claude Code already load MCP tools on demand, so it saves them nothing
 | `project` | Diagnostics, applications, infobases, database updates and import of existing project folders | [Project](docs/tools/README.md#project) |
 | `comparison` | Three-way configuration comparison and merge rules | [Comparison](docs/tools/README.md#comparison) |
 | `git` | Git commands and branch/infobase bindings | [Git](docs/tools/README.md#git) |
-| `workmate` | Optional Workmate registry, including direct file access and metadata edits. Off by default. Workmate's own rules apply. | [Workmate tools](docs/workmate-bridge.md#workmate-tools) · [What differs](https://github.com/DitriXNew/EDT-MCP/discussions/1454) |
+| `workmate` | Optional Workmate registry, including direct file access and metadata edits. Off by default. Workmate's own rules apply. | [Workmate tools](docs/workmate-tools.md) |
 
 ## Skills
 
@@ -197,10 +197,12 @@ Treat connected clients as trusted: tools can edit files, update databases and e
 Windowed EDT asks for human consent before gated destructive operations by default; the dialog waits 45 s,
 below common client timeouts ([request timeouts](docs/clients.md#request-timeouts)).
 **Explicit stdio `-headless` allows everything:** per-tool disabling, read-only presets and the consent window do not apply.
+The optional Workmate group still has to be turned on separately and keeps its own exclusions.
 Preview/confirm steps and tool preconditions still apply. See the [security and trust model](docs/security.md).
 
-**Locations outside a project go through named Allowed roots.** No tool takes an absolute path: pass
-`<root>/<relative path>`; `get_server_status` lists the root names. Upgrading: existing unnamed entries in
+**Locations outside a project go through named Allowed roots.** In windowed EDT pass
+`<root>/<relative path>`, not an absolute path; `get_server_status` lists the root names. Headless EDT accepts any
+path. Workmate's own file tools do not follow this rule. Upgrading: existing unnamed entries in
 **Allowed roots** get names from their last folder on first use (shown on the General tab); a headless or CI EDT
 declares `EDT_MCP_ALLOWED_ROOTS=name=folder;name=folder`. See [Allowed roots](docs/security.md).
 
@@ -227,7 +229,8 @@ declares `EDT_MCP_ALLOWED_ROOTS=name=folder;name=folder`. See [Allowed roots](do
 | [Metadata groups](docs/features/metadata-groups.md) | Organize Navigator collections into folders |
 | [Technological log](docs/features/tech-log.md) | Capture 1C technological logs and investigate them problems-first |
 | [Guided workflows](docs/guided-workflows.md) | Optional MCP prompts, resources and argument completion |
-| [Workmate bridge](docs/workmate-bridge.md) | Integrate with the Workmate assistant |
+| [Workmate tools](docs/workmate-tools.md) | Workmate's own tools: list, duplicates, the switch, known problems and risks |
+| [Workmate bridge](docs/workmate-bridge.md) | Ask Workmate questions and let its chat call this server |
 | [E2E test cases](docs/e2e/mcp-test-cases.md) | Manual and automated tool verification scenarios |
 | [Building](docs/building.md) | Maven/Tycho prerequisites, scripts, options and examples |
 | [Autopilot](docs/autopilot.md) | Whole-task development skill, workflow and token costs |

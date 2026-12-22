@@ -73,7 +73,8 @@ dialog always sees the whole command, redacted or not. The dialog only ever appe
 session at the *Ask* level.
 
 **The explicit headless host always allows destructive operations**, with or without
-`EDT_MCP_DESTRUCTIVE_CONSENT`. It also ignores per-tool disabling and read-only presets.
+`EDT_MCP_DESTRUCTIVE_CONSENT`. It also ignores per-tool disabling and read-only presets, except for the Workmate group, which
+still has to be turned on and keeps its exclusions.
 Preview/confirm protocols and tool preconditions still apply; autosort remains the user's setting.
 The decision uses `HostKind`, not display availability: a headless client attached to windowed EDT
 keeps every windowed gate, and a windowed EDT without a live shell still refuses.
@@ -108,7 +109,7 @@ one export wait; headless delete reserves two instead of consent.
 
 ## What a client can do without a dialog
 
-The separate [Workmate group](workmate-bridge.md#workmate-tools) grants direct file, Git and
+The separate [Workmate group](workmate-tools.md#risks-and-what-this-server-does) grants direct file and
 archive access to all clients when enabled. Every forwarded call uses
 destructive consent under its own name. Request and response bodies are suppressed in server
 history, but the client receives unsanitized output and Workmate may keep its own logs.
@@ -187,7 +188,7 @@ See [embedding settings](semantic-embeddings.md).
 - Treat workspace backups and process diagnostics as sensitive. The launch builder may expose
   client credentials to local process inspection. Prefer OS authentication when possible.
 - **Call history** retains status, duration and sizes for `set_infobase_credentials`,
-  `create_infobase`, `git` and `ask_workmate`, and for `get_job_status` / `cancel_job` calls about
+  `create_infobase`, `git`, `ask_workmate` and every `workmate_*` tool, and for `get_job_status` / `cancel_job` calls about
   their jobs. Both bodies are replaced by `{}` before
   in-memory recording and optional JSONL logging. Other tools can still carry sensitive free text,
   source code or query results. Any client with `get_mcp_history` can read those records.

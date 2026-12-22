@@ -46,7 +46,7 @@ An interrupted call creates exactly one row when its signal response is sent: `i
 ## Bodies vs metadata
 By default records contain metadata: `timestampMs`, `method`, `tool`, `durationMs`, `status` (`ok`/`error`), and full payload sizes `requestChars` / `responseChars`. `includeBodies:true` adds `requestJson` / `responseJson`, each capped at 20000 characters plus a truncation marker. Status is classified from the complete delivered response before capping and preserved on background completion; filters and statistics use that stored classification. Capped bodies may not parse as JSON. Keep bodies off unless needed; they may contain sensitive data.
 
-For `set_infobase_credentials`, `create_infobase`, `git` and `ask_workmate`,
+For `set_infobase_credentials`, `create_infobase`, `git`, `ask_workmate` and `workmate_*` tools,
 the recorder replaces both bodies with `{}` before storing them, including for rejected
 calls and for `get_job_status` / `cancel_job` calls about their jobs. The original character counts, status and duration remain available.
 

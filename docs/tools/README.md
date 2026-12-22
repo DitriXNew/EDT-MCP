@@ -115,7 +115,7 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 |------|-------------|
 | [`get_profiling_results`](get_profiling_results.md) | Inspect BSL performance measurements: summary, list, paged lines, callers of a method and comparison. |
 | [`get_tech_log`](get_tech_log.md) | Analyze 1C JSON technological logs: problems first, then details and correlated chains; describe explains events and capture profiles. Absent events do not p… |
-| [`manage_profiling_results`](manage_profiling_results.md) | Export BSL performance measurements or import native EDT measurements. Requires consent and a writable preset; use absolute paths on the EDT host. Never over… |
+| [`manage_profiling_results`](manage_profiling_results.md) | Export BSL performance measurements or import native EDT measurements. Requires consent and a writable preset; name files as '<root>/<path>'. Never overwrite… |
 | [`manage_tech_log`](manage_tech_log.md) | Preview and manage 1C JSON technological-log capture, or export CSV. Preview before start; start, stop and export require consent and refuse read-only mode.… |
 | [`start_profiling`](start_profiling.md) | Measure execution time and coverage of BSL code in a debug session. Parameters and examples: get_tool_guide('start_profiling'). |
 | [`stop_profiling`](stop_profiling.md) | Stop BSL performance measurement and optionally name the newly collected measurement. |

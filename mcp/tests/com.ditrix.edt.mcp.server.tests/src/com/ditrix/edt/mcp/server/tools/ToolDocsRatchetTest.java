@@ -193,7 +193,7 @@ public class ToolDocsRatchetTest
             // Workmate has a runtime registry and a dedicated article instead of generated tool pages.
             if (Toolsets.WORKMATE.equals(toolset.getId()))
             {
-                if (!table.contains("| `workmate` |") || !table.contains("(docs/workmate-bridge.md#workmate-tools)"))
+                if (!table.contains("| `workmate` |") || !table.contains("(docs/workmate-tools.md)"))
                 {
                     problems.add("README must link the Workmate registry article");
                 }
