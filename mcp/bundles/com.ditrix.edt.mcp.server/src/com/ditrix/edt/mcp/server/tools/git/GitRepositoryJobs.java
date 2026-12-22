@@ -5,6 +5,7 @@ package com.ditrix.edt.mcp.server.tools.git;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,6 +25,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationCapability;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CommittedCancellation;
 import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
 import com.ditrix.edt.mcp.server.utils.git.GitFailureLog;
 import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
@@ -83,7 +85,7 @@ final class GitRepositoryJobs
 
         String safeCommand()
         {
-            return GitRepositoryJobs.safeCommand(argv);
+            return GitRedaction.safeCommand(argv);
         }
     }
 
@@ -120,8 +122,24 @@ final class GitRepositoryJobs
     String start(List<String> argv, File workTree, String projectName, int waitSeconds, Supplier<String> recheck)
     {
         Run run = new Run(argv, workTree, recheck, controls.get());
-        return OperationJob.run(jobs, call(argv, workTree, projectName), waitSeconds, cancellation(run),
-            steps -> work(run, steps), job -> running(run, job.getId()));
+        try (var caller = LocationScrubber.asCaller(callerValues(argv))) // NOSONAR a scope: it is only closed
+        {
+            return OperationJob.run(jobs, call(argv, workTree, projectName), waitSeconds, cancellation(run),
+                steps -> work(run, steps), job -> running(run, job.getId()));
+        }
+    }
+
+    /** The registry keeps the values of the call that starts a job: a text for the server must not be among them. */
+    private static List<String> callerValues(List<String> argv)
+    {
+        List<String> payloads = new ArrayList<>();
+        List<String> safe = GitRedaction.withoutServerPayloads(argv, payloads);
+        if (payloads.isEmpty())
+        {
+            return LocationScrubber.callerValues();
+        }
+        safe.add(String.join(" ", safe)); //$NON-NLS-1$
+        return safe;
     }
 
     /** What the answers say about the job of a command, and what it holds. */
@@ -132,12 +150,7 @@ final class GitRepositoryJobs
         return new OperationJob.Call(GitCommand.NAME, "git " + subcommand, whatIsLeft(subcommand), //$NON-NLS-1$
             OperationJob.DEFAULT_BUDGET_MS, new OperationJob.Hold("this repository or a project of its work tree", //$NON-NLS-1$
                 repositoryKey(workTree), ProjectUse.REWRITE, heldProjects(argv, workTree, projectName)),
-            Map.of(GitCommand.KEY_COMMAND, safeCommand(argv)));
-    }
-
-    private static String safeCommand(List<String> argv)
-    {
-        return GitRedaction.redactCredentialUrls(String.join(" ", argv)); //$NON-NLS-1$
+            Map.of(GitCommand.KEY_COMMAND, GitRedaction.safeCommand(argv)));
     }
 
     /** The repository, however its folder is spelled. */

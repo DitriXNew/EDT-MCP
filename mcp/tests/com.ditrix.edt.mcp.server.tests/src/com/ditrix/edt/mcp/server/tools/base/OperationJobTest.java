@@ -7,6 +7,9 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -14,9 +17,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.eclipse.core.runtime.IStatus;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.PluginLog;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -176,10 +181,24 @@ public class OperationJobTest
     @Test
     public void aFailureThrownAfterTheCommitNamesWhatToCheck()
     {
-        JsonObject answer = json(OperationJob.run(jobs, CALL, 30, steps -> {
-            steps.commit("Creating."); //$NON-NLS-1$
-            throw new IllegalStateException("password-do-not-echo"); //$NON-NLS-1$
-        }));
+        JsonObject answer;
+        List<IStatus> logged;
+        try (PluginLog log = PluginLog.of(status -> true))
+        {
+            answer = json(OperationJob.run(jobs, CALL, 30, steps -> {
+                steps.commit("Creating."); //$NON-NLS-1$
+                throw new IllegalStateException("password-do-not-echo", //$NON-NLS-1$
+                    new IllegalArgumentException("connection string with password-do-not-echo")); //$NON-NLS-1$
+            }));
+            logged = log.records();
+        }
+        assertEquals(1, logged.size());
+        StringWriter text = new StringWriter();
+        logged.get(0).getException().printStackTrace(new PrintWriter(text, true));
+        String line = logged.get(0).getMessage() + text;
+        assertFalse(line, line.contains("password-do-not-echo")); //$NON-NLS-1$
+        assertTrue(line, line.contains("java.lang.IllegalStateException") //$NON-NLS-1$
+            && line.contains("java.lang.IllegalArgumentException") && line.contains("OperationJobTest.java")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(answer.toString(), answer.get(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN).getAsBoolean());
         assertTrue(answer.toString(), answer.get("error").getAsString().contains("Check list_projects.")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(answer.toString(), answer.toString().contains("password-do-not-echo")); //$NON-NLS-1$

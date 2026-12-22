@@ -351,8 +351,8 @@ public final class OperationJob
             {
                 throw e;
             }
-            Log.error(call.tool() + ": " + call.operation() + " failed", e); //$NON-NLS-1$ //$NON-NLS-2$
-            // The type only: a message may carry a credential of the call.
+            // The types only, in the log too: a message may carry a credential of the call.
+            Log.error(call.tool() + ": " + call.operation() + " failed", SecretScrubber.withoutMessages(e)); //$NON-NLS-1$ //$NON-NLS-2$
             answer = failed(call, steps, "it failed (" + e.getClass().getSimpleName() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (answer == null)

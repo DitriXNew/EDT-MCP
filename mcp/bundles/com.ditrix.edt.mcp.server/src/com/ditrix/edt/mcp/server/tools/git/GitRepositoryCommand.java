@@ -317,7 +317,7 @@ final class GitRepositoryCommand
         }
         if (!BranchBindingLock.tryLock())
         {
-            String safeCommand = GitRedaction.redactCredentialUrls(String.join(" ", argv)); //$NON-NLS-1$
+            String safeCommand = GitRedaction.safeCommand(argv);
             return ToolResult.error("'" + safeCommand + "' was not run: " + BranchBindingLock.busyReason() //$NON-NLS-1$ //$NON-NLS-2$
                 + ". Nothing was changed; retry.") //$NON-NLS-1$
                 .put(GitCommand.KEY_COMMAND, safeCommand).toJson();

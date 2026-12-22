@@ -21,8 +21,14 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IProjectDescription;
+import org.eclipse.core.resources.IWorkspace;
+import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.util.FileUtils;
 import org.junit.After;
@@ -33,13 +39,16 @@ import org.junit.Test;
 import org.junit.rules.Timeout;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.ApplicationUpdateJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
+import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -496,5 +505,119 @@ public class GitRepositoryJobsTest
 
         release.countDown();
         jobs.await(id, 60_000);
+    }
+
+    @Test
+    public void aTextForTheServerStaysOutOfEveryAnswerAndOfTheJobsRecord() throws Exception
+    {
+        String token = "TOKEN-do-not-echo"; //$NON-NLS-1$
+        CountDownLatch release = new CountDownLatch(1);
+        String command = "push --push-option=" + token + " -o " + token + "-2 no-such-remote side"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String pending;
+        String refused;
+        try (var caller = LocationScrubber.asCaller(List.of(command)))
+        {
+            LocationScrubber.keepAsCaller(argv(command));
+            pending = start(command, 0, held(null, release));
+            refused = start(command, 0, ALLOWED);
+        }
+        release.countDown();
+        JobSnapshot failed = jobs.await(id(pending), 60_000);
+
+        assertEquals(Status.FAILED, failed.getStatus());
+        assertTrue(failed.getCallerValues().toString(), failed.getCallerValues().contains("no-such-remote")); //$NON-NLS-1$
+        assertTrue(failed.getErrorMessage(), failed.getErrorMessage().contains("--push-option=[REDACTED]")); //$NON-NLS-1$
+        for (String text : List.of(pending, refused, failed.getCallerValues().toString(), failed.getErrorMessage(),
+            BackgroundJobRenderer.render(failed)))
+        {
+            assertFalse(text, text.contains(token));
+        }
+    }
+
+    @Test
+    public void aKilledGitThatHasNotExitedKeepsTheRepository() throws Exception
+    {
+        AtomicReference<Runnable> exited = new AtomicReference<>();
+        git.controls = () -> new GitRunControl(new GitProcessTree.ProcessWatch()
+        {
+            @Override
+            void whenExited(Runnable action)
+            {
+                exited.set(action);
+            }
+        });
+
+        String json = start("merge side", 45, ALLOWED); //$NON-NLS-1$
+
+        assertTrue(json, json(json).get("success").getAsBoolean()); //$NON-NLS-1$
+        assertNotNull("the repository is held", git.activeJobRefusal(argv("commit -m x"), workTree(), PROJECT)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertNotNull("and its project", BackgroundJobAdmission.activeProjectJob(jobs, PROJECT)); //$NON-NLS-1$
+        exited.get().run();
+        assertNull(git.activeJobRefusal(argv("commit -m x"), workTree(), PROJECT)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void theWatchReportsTheExitOfALiveProcessAndNothingAliveAtOnce() throws Exception
+    {
+        CountDownLatch none = new CountDownLatch(1);
+        new GitProcessTree.ProcessWatch().whenExited(none::countDown);
+        assertEquals(0, none.getCount());
+
+        // Waits for its input: alive until it is killed.
+        Process process = new ProcessBuilder("git", "hash-object", "--stdin").start(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        try
+        {
+            GitProcessTree.ProcessWatch watch = new GitProcessTree.ProcessWatch();
+            watch.started(process);
+            CountDownLatch gone = new CountDownLatch(1);
+            watch.whenExited(gone::countDown);
+            assertEquals("still running", 1, gone.getCount()); //$NON-NLS-1$
+            process.destroyForcibly();
+            await(gone);
+        }
+        finally
+        {
+            process.destroyForcibly();
+        }
+    }
+
+    @Test
+    public void aRefreshThatOutlivesItsWaitKeepsTheRepositoryAndItsProject() throws Exception
+    {
+        IWorkspace workspace = ResourcesPlugin.getWorkspace();
+        IProject project = workspace.getRoot().getProject(PROJECT);
+        IProjectDescription description = workspace.newProjectDescription(PROJECT);
+        description.setLocation(org.eclipse.core.runtime.Path.fromOSString(repository.toRealPath().toString()));
+        project.create(description, null);
+        project.open(null);
+        OperationJob.Call call = new OperationJob.Call(GitCommand.NAME, "git merge", "Check it.", 60_000L, //$NON-NLS-1$ //$NON-NLS-2$
+            OperationJob.Hold.project(PROJECT), java.util.Map.of());
+        try
+        {
+            // The refresh needs the project's rule and waits for it.
+            Job.getJobManager().beginRule(project, null);
+            try
+            {
+                OperationJob.run(jobs, call, 45, steps -> {
+                    GitRefresh.refreshWorkTree(repository.toFile(), () -> 100L, null);
+                    return ToolResult.success().toJson();
+                });
+                assertNotNull(BackgroundJobAdmission.activeProjectJob(jobs, PROJECT));
+            }
+            finally
+            {
+                Job.getJobManager().endRule(project);
+            }
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            while (BackgroundJobAdmission.activeProjectJob(jobs, PROJECT) != null)
+            {
+                assertTrue("the project was never released", System.nanoTime() < end); //$NON-NLS-1$
+                Thread.sleep(10);
+            }
+        }
+        finally
+        {
+            project.delete(false, true, null);
+        }
     }
 }

@@ -2076,4 +2076,32 @@ public class GitCommandTest
             assertFalse("an operand is never split again: " + kept, kept.contains(HOME + "/exports")); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
+
+    @Test
+    public void testATextForTheServerIsMaskedInEverySpellingGitTakes() throws Exception
+    {
+        java.util.Map<String, String> commands = new java.util.LinkedHashMap<>();
+        commands.put("push --push-option=TOKEN-1 origin main", "git push --push-option=[REDACTED] origin main"); //$NON-NLS-1$ //$NON-NLS-2$
+        commands.put("push --push-option TOKEN-1 origin main", "git push --push-option [REDACTED] origin main"); //$NON-NLS-1$ //$NON-NLS-2$
+        commands.put("push --push-opt=TOKEN-1 origin", "git push --push-opt=[REDACTED] origin"); //$NON-NLS-1$ //$NON-NLS-2$
+        commands.put("push -o TOKEN-1 origin", "git push -o [REDACTED] origin"); //$NON-NLS-1$ //$NON-NLS-2$
+        commands.put("push -foTOKEN-1 origin", "git push -fo[REDACTED] origin"); //$NON-NLS-1$ //$NON-NLS-2$
+        commands.put("fetch --server-option 'a TOKEN-1' origin", "git fetch --server-option [REDACTED] origin"); //$NON-NLS-1$ //$NON-NLS-2$
+        commands.put("pull --server=TOKEN-1 origin", "git pull --server=[REDACTED] origin"); //$NON-NLS-1$ //$NON-NLS-2$
+        for (java.util.Map.Entry<String, String> command : commands.entrySet())
+        {
+            List<String> argv = GitCommand.parseCommand(command.getKey());
+            assertEquals(command.getValue(), GitRedaction.safeCommand(argv));
+            assertTrue(command.getKey(), GitRedaction.serverPayloads(argv).get(0).endsWith("TOKEN-1")); //$NON-NLS-1$
+            String echoed = GitRedaction.redactServerPayloads(
+                "remote: got " + GitRedaction.serverPayloads(argv).get(0), argv); //$NON-NLS-1$
+            assertEquals("remote: got [REDACTED]", echoed); //$NON-NLS-1$
+        }
+        // Not such options: a strategy option, a set-upstream and an operand stay readable.
+        for (String plain : List.of("pull -Xours origin main", "fetch --set-upstream origin main", //$NON-NLS-1$ //$NON-NLS-2$
+            "push --porcelain origin topic", "log -o main")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            assertEquals("git " + plain, GitRedaction.safeCommand(GitCommand.parseCommand(plain))); //$NON-NLS-1$
+        }
+    }
 }
