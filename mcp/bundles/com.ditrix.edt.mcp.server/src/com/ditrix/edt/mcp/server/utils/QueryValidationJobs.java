@@ -538,9 +538,9 @@ public final class QueryValidationJobs implements AutoCloseable
             progress.add(new ProgressEntry(startedMs, "Validate queries in project '" + projectName + "'.")); //$NON-NLS-1$ //$NON-NLS-2$
             progress.add(new ProgressEntry(cancellationAtMs, "Cancellation requested; wait for native EDT work to exit.")); //$NON-NLS-1$
             long elapsed = exited ? elapsedAtExit : nanoTime.getAsLong() - startedNanos;
-            return new JobSnapshot(id, TOOL, exited ? Status.CANCELLED : Status.RUNNING, startedMs,
-                completedAtMs, TimeUnit.NANOSECONDS.toMillis(elapsed), progress, null, null, null, null,
-                !exited, false);
+            return new JobSnapshot(JobSnapshot.Origin.of(id, TOOL), exited ? Status.CANCELLED : Status.RUNNING,
+                new JobSnapshot.Timing(startedMs, completedAtMs, TimeUnit.NANOSECONDS.toMillis(elapsed)), progress,
+                new JobSnapshot.Outcome(null, null, null), null, JobSnapshot.Hold.of(!exited, false));
         }
 
         private void trimCompleted()

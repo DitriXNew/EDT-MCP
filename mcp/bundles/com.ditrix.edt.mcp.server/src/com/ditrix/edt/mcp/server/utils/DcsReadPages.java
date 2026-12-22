@@ -65,13 +65,14 @@ final class DcsReadPages
     }
 
     static String renderSettingsPage(String rootFqn, TargetKind kind, EObject root,
-        String type, String language, int limit, int offset, int maxPageChars)
+        String type, String language, DcsReadNode.PageWindow page)
     {
+        int limit = characterPageLimit(page.limit(), page.maxPageChars());
         String feature = kind == TargetKind.DYNAMIC_LIST ? "listSettings" : "defaultSettings"; //$NON-NLS-1$ //$NON-NLS-2$
         String address = child(rootFqn, feature);
         DataCompositionSettings settings = asSettings(featureValue(root, feature));
         return renderTextPage(address, type, DcsReadProjection.renderSettingsOutline(address, settings, language),
-            limit, offset, false, maxPageChars);
+            limit, page.offset(), false, page.maxPageChars());
     }
 
     static String renderTextPage(String address, String type, String value, int limit,

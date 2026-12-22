@@ -92,7 +92,7 @@ public class DcsQueryEditsTest
         String text = "ВЫБРАТЬ\r\n\t1,\r\n\t2,\r\n\t3  ";
         query.setQuery(text);
         var page = DcsReadProjection.render(ROOT, REPORT_MAIN_DCS, schema,
-            DcsAddress.parse(NODE + "/query").address(), "dataSet", "en", null, 0);
+            new DcsReadProjection.ReadRequest(DcsAddress.parse(NODE + "/query").address(), "dataSet", "en"), null, 0);
         assertTrue(page.error(), page.isSuccess());
         assertTrue(page.markdown(), page.markdown().contains("**Page characters:** " + text.length() + "\n"));
         assertTrue(page.markdown(), page.markdown().contains("```sql\n" + text + "\n```"));

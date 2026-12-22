@@ -1391,15 +1391,19 @@ public final class BreakpointUtils
         private final int configuredCount;
         private final FilterAgreement filterAgreement;
 
+        /** The filter the exception breakpoint holds: whether it catches everything, and its message filter. */
+        private record StoredFilter(boolean catchAll, String exceptionMessage)
+        {
+        }
+
         private ExceptionBreakpointChange(String action, IBreakpoint breakpoint, int disabledCount,
-            boolean catchAll, String exceptionMessage, List<Long> configuredIds,
-            int configuredCount, FilterAgreement filterAgreement)
+            StoredFilter filter, List<Long> configuredIds, int configuredCount, FilterAgreement filterAgreement)
         {
             this.action = action;
             this.breakpoint = breakpoint;
             this.disabledCount = disabledCount;
-            this.catchAll = catchAll;
-            this.exceptionMessage = exceptionMessage;
+            this.catchAll = filter.catchAll();
+            this.exceptionMessage = filter.exceptionMessage();
             this.configuredIds = configuredIds;
             this.configuredCount = configuredCount;
             this.filterAgreement = filterAgreement;
@@ -1409,14 +1413,14 @@ public final class BreakpointUtils
             boolean catchAll, String exceptionMessage, List<Long> configuredIds,
             int configuredCount, FilterAgreement filterAgreement)
         {
-            return new ExceptionBreakpointChange(action, breakpoint, 0, catchAll, exceptionMessage,
+            return new ExceptionBreakpointChange(action, breakpoint, 0, new StoredFilter(catchAll, exceptionMessage),
                 configuredIds, configuredCount, filterAgreement);
         }
 
         public static ExceptionBreakpointChange disabled(int disabledCount, List<Long> ids)
         {
             return new ExceptionBreakpointChange(disabledCount > 0 ? "disabled" : "notFound", //$NON-NLS-1$ //$NON-NLS-2$
-                null, disabledCount, true, null, ids, disabledCount, FilterAgreement.SAME);
+                null, disabledCount, new StoredFilter(true, null), ids, disabledCount, FilterAgreement.SAME);
         }
 
         /**

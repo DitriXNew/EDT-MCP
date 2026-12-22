@@ -56,7 +56,16 @@ final class DcsSchemaRename
             return "Body for type='" + request.type + "' needs a non-empty '" + member //$NON-NLS-1$ //$NON-NLS-2$
                 + "' natural key. Add it and retry."; //$NON-NLS-1$
         }
-        return resolveRename(schema, request, oldKey, newKey, member, field, dataSet, path);
+        return resolveRename(schema, new KeyRename(request, oldKey, newKey, member, field, dataSet), path);
+    }
+
+    /**
+     * One natural-key change under way: the request, the key it replaces and the new key, the body member that
+     * carries the key, and whether the type is a field or a data set.
+     */
+    private record KeyRename(Request request, String oldKey, String newKey, String member, boolean field,
+        boolean dataSet)
+    {
     }
 
     private static String renameTarget(Request request, EObject target, String newKey,
@@ -95,9 +104,12 @@ final class DcsSchemaRename
         return null;
     }
 
-    private static String renameCollision(DataCompositionSchema schema, Request request, String newKey,
-        String oldKey, String member, List<String> existing, boolean field, FieldTarget fieldTarget)
+    private static String renameCollision(DataCompositionSchema schema, KeyRename rename, List<String> existing,
+        FieldTarget fieldTarget)
     {
+        Request request = rename.request();
+        String newKey = rename.newKey();
+        String oldKey = rename.oldKey();
         if (TYPE_DATA_SET.equals(request.type) && !existing.contains(newKey))
         {
             String collisionAddress = DcsSchemaSelectors.dataSetAddress(schema.getDataSets(), request.address.rootFqn(),
@@ -114,9 +126,9 @@ final class DcsSchemaRename
         {
             return "Cannot rename " + request.type + " '" + oldKey + TO + newKey //$NON-NLS-1$ //$NON-NLS-2$
                 + "' at '" + request.address + "' because sibling '" + newKey //$NON-NLS-1$ //$NON-NLS-2$
-                + "' already exists. Choose an unused '" + member + "' and retry."; //$NON-NLS-1$ //$NON-NLS-2$
+                + "' already exists. Choose an unused '" + rename.member() + "' and retry."; //$NON-NLS-1$ //$NON-NLS-2$
         }
-        if (field && fieldTarget.parent != null
+        if (rename.field() && fieldTarget.parent != null
             && !newKey.startsWith(fieldTarget.parent.getDataPath() + ".")) //$NON-NLS-1$
         {
             return "Cannot rename " + request.type + " '" + oldKey + TO + newKey //$NON-NLS-1$ //$NON-NLS-2$
@@ -126,12 +138,13 @@ final class DcsSchemaRename
         return null;
     }
 
-    private static String renameExisting(DataCompositionSchema schema, Request request, String oldKey,
-        String newKey, String member, boolean field, boolean dataSet, FieldTarget fieldTarget,
+    private static String renameExisting(DataCompositionSchema schema, KeyRename rename, FieldTarget fieldTarget,
         DataSetTarget dataSetTarget, List<String> existing)
     {
+        Request request = rename.request();
+        String oldKey = rename.oldKey();
         EObject target;
-        if (field)
+        if (rename.field())
         {
             List<DataSetField> matches = DcsSchemaFields.dataSetFields(fieldTarget.fields(), oldKey);
             if (matches.size() != 1)
@@ -145,7 +158,7 @@ final class DcsSchemaRename
             }
             target = addressed;
         }
-        else if (dataSet)
+        else if (rename.dataSet())
         {
             List<DataSet> matches = DcsSchemaLookup.matchingDataSets(dataSetTarget.owner, oldKey);
             if (matches.size() != 1)
@@ -163,24 +176,23 @@ final class DcsSchemaRename
             }
             target = matches.get(0);
         }
-        String collisionError = renameCollision(schema, request, newKey, oldKey, member, existing, field, fieldTarget);
+        String collisionError = renameCollision(schema, rename, existing, fieldTarget);
         if (collisionError != null) return collisionError;
-        return renameTarget(request, target, newKey, fieldTarget);
+        return renameTarget(request, target, rename.newKey(), fieldTarget);
     }
 
-    private static String resolveRename(DataCompositionSchema schema, Request request, String oldKey,
-        String newKey, String member, boolean field, boolean dataSet, List<String> path)
+    private static String resolveRename(DataCompositionSchema schema, KeyRename rename, List<String> path)
     {
-        FieldTarget fieldTarget = field ? DcsSchemaTargets.resolveFieldTarget(schema, path) : null;
+        FieldTarget fieldTarget = rename.field() ? DcsSchemaTargets.resolveFieldTarget(schema, path) : null;
         if (fieldTarget != null && fieldTarget.error != null) return fieldTarget.error;
-        DataSetTarget dataSetTarget = dataSet ? DcsSchemaTargets.resolveDataSetTarget(schema, path, true) : null;
+        DataSetTarget dataSetTarget = rename.dataSet() ? DcsSchemaTargets.resolveDataSetTarget(schema, path, true) : null;
         if (dataSetTarget != null && dataSetTarget.error != null) return dataSetTarget.error;
-        List<String> existing = renameKeys(schema, request.type, fieldTarget, dataSetTarget);
-        if (!existing.contains(oldKey))
+        List<String> existing = renameKeys(schema, rename.request().type, fieldTarget, dataSetTarget);
+        if (!existing.contains(rename.oldKey()))
         {
-            return DcsSchemaLookup.missing(request, oldKey, existing);
+            return DcsSchemaLookup.missing(rename.request(), rename.oldKey(), existing);
         }
-        return renameExisting(schema, request, oldKey, newKey, member, field, dataSet, fieldTarget, dataSetTarget, existing);
+        return renameExisting(schema, rename, fieldTarget, dataSetTarget, existing);
     }
 
     private static List<String> renameKeys(DataCompositionSchema schema, String type, FieldTarget field,

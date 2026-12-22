@@ -74,7 +74,7 @@ public class BmActivityVerdictTest
     private static Snapshot snapshot(GateCounters gate, List<Transaction> transactions, List<ServiceWaiter> waiters,
         List<ThreadFacts> blocked, ThreadFacts ui, List<Long> jvm)
     {
-        return new Snapshot(gate, null, transactions, waiters, blocked, ui, jvm, List.of(), Map.of());
+        return new Snapshot(gate, null, transactions, waiters, blocked, ui, jvm, List.of(), Map.of(), Map.of());
     }
 
     private static Snapshot uiCycle(GateCounters gate, Transaction transaction, ThreadFacts ui, boolean withWaiter)
@@ -231,7 +231,7 @@ public class BmActivityVerdictTest
     {
         ThreadFacts runner = thread(30, "Worker-30", "BLOCKED", 0L, false, "a.B.c");
         Snapshot snapshot = new Snapshot(gate(0, true, 0), runner, List.of(), List.of(), List.of(), null,
-            List.of(Long.valueOf(30)), List.of(), Map.of());
+            List.of(Long.valueOf(30)), List.of(), Map.of(), Map.of());
         BmActivityVerdict.Verdict verdict = BmActivityVerdict.classify(snapshot);
         assertEquals(BmActivityVerdict.DEADLOCKED, verdict.verdict());
         assertTrue(verdict.reason(), verdict.reason().contains("Worker-30"));
@@ -340,7 +340,8 @@ public class BmActivityVerdictTest
         assertEquals(BmActivityVerdict.WAITING, BmActivityVerdict.classify(open).verdict());
         Snapshot unknown = new Snapshot(new GateCounters(1, false, 1, null, "RUNNING", null, GATE_LOCK), null,
             List.of(transaction(ownerInSyncExec(Boolean.FALSE), null)), List.of(waiter(20)),
-            List.of(uiParkedOnGate(Boolean.FALSE)), uiParkedOnGate(Boolean.FALSE), List.of(), List.of(), Map.of());
+            List.of(uiParkedOnGate(Boolean.FALSE)), uiParkedOnGate(Boolean.FALSE), List.of(), List.of(), Map.of(),
+            Map.of());
         assertEquals("an unreadable set proves nothing", BmActivityVerdict.WAITING,
             BmActivityVerdict.classify(unknown).verdict());
     }

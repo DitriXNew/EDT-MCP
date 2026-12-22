@@ -33,9 +33,9 @@ final class DcsAxisGroups
     private DcsAxisGroups() {}
 
     static String applyAxisGroupsMember(AxisItemKind kind, List<EObject> groups,
-        JsonObject body, String member, String action, DcsPresentationParser.LanguageContext languages,
-        Version version, String path)
+        JsonObject body, String member, DcsAuthoring authoring, String path)
     {
+        String action = authoring.action();
         if (!body.has(member))
         {
             return null;
@@ -49,13 +49,16 @@ final class DcsAxisGroups
         {
             groups.clear();
         }
-        return appendAxisGroups(kind, groups, array, action, languages, version, path + "." + member); //$NON-NLS-1$
+        return appendAxisGroups(kind, groups, array, action, authoring.languages(), authoring.version(),
+            path + "." + member); //$NON-NLS-1$
     }
 
     static String applyAxisGroupsPath(AxisItemKind kind, List<EObject> groups,
-        List<String> path, JsonObject body, String action,
-        DcsPresentationParser.LanguageContext languages, Version version, String where)
+        List<String> path, JsonObject body, DcsAuthoring authoring, String where)
     {
+        String action = authoring.action();
+        DcsPresentationParser.LanguageContext languages = authoring.languages();
+        Version version = authoring.version();
         if (path.isEmpty())
         {
             return applyAxisCollection(kind, groups, body, action, languages, version, where);
@@ -82,8 +85,8 @@ final class DcsAxisGroups
         }
         if (DcsAxisHolders.isAxisHolder(member))
         {
-            return DcsAxisHolders.applyAxisHolderPath(group, member, tail, body,
-                new DcsAuthoring(action, languages, version), at, kind.groupCatalogue);
+            return DcsAxisHolders.applyAxisHolderPath(group, member, tail, body, authoring, at,
+                kind.groupCatalogue);
         }
         if (!KEY_ITEMS.equals(member))
         {
@@ -91,8 +94,8 @@ final class DcsAxisGroups
                 + "' is invalid. Use items, groupFields, selection, filter, order, " //$NON-NLS-1$
                 + "conditionalAppearance, or outputParameters."; //$NON-NLS-1$
         }
-        return applyAxisGroupsPath(kind, DcsStructureWriter.axisGroups(group, KEY_ITEMS), tail, body, action, languages,
-            version, at + "/items"); //$NON-NLS-1$
+        return applyAxisGroupsPath(kind, DcsStructureWriter.axisGroups(group, KEY_ITEMS), tail, body, authoring,
+            at + "/items"); //$NON-NLS-1$
     }
 
     private static String applyAxisCollection(AxisItemKind kind, List<EObject> groups, JsonObject body,

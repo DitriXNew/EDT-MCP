@@ -112,8 +112,9 @@ final class DcsGetRequest
         }
         String hash = DcsHash.compute(read.root());
         DcsReadProjection.Result projection = DcsReadProjection.render(
-            target.normalizedRootFqn(), target.kind(), read.root(), request.address(), request.type(),
-            request.language(), request.limit(), request.offset());
+            target.normalizedRootFqn(), target.kind(), read.root(),
+            new DcsReadProjection.ReadRequest(request.address(), request.type(), request.language()),
+            request.limit(), request.offset());
         if (!projection.isSuccess())
         {
             return ToolResult.error(projection.error()).toJson();
