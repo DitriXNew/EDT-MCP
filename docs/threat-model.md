@@ -61,8 +61,8 @@ and treats their prefixed names as unknown, regardless of settings or case.
 The independent `ask_workmate` direct call can still request these names with its own authorization
 and consent. Disable it separately when clients must have no such access.
 
-The registry can change after an upgrade. File and archive operations bypass server path controls
-and Git bypasses server subcommand grants. Sources and credentials may leave the machine.
+The registry can change after an upgrade. File and archive operations bypass server path controls.
+Sources and credentials may leave the machine.
 Workmate answers bypass location and PII scrubbing. A disabled
 function can have equivalents through other enabled tools. Cancellation cannot undo committed work.
 

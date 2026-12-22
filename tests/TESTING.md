@@ -112,7 +112,7 @@ python tests/e2e/run_all.py --junit-xml results.xml
 #### Optional Workmate registry checks
 
 Use a disposable EDT 2027.1 workspace with the repository fixture imported in place. Enable
-[Workmate tools](../docs/workmate-bridge.md#workmate-tools) on the host. Leave progressive
+[Workmate tools](../docs/workmate-tools.md) on the host. Leave progressive
 disclosure off, review consent prompts, and enable every function in that group. On the runner,
 set `EDT_MCP_WORKMATE_E2E=1` and run
 
