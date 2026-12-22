@@ -836,6 +836,8 @@ public class DeleteMetadataToolTest
         // every FQN shape (the pre-#321 text) said something the form / XDTO branches never do.
         assertTrue("description must except the branches that never cascade or block", //$NON-NLS-1$
             desc.contains("exception: an owned form, a form member or an xdto package member")); //$NON-NLS-1$
+        assertTrue("description must say which references such a delete clears", //$NON-NLS-1$
+            desc.contains("references elsewhere stay broken (only the owner's own pointers")); //$NON-NLS-1$
     }
 
     /**

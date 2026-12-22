@@ -102,8 +102,9 @@ public class DeleteMetadataTool extends DeleteMetadataService
             + "confirm to preview what will be removed, then again with confirm=true to apply. A reference EDT " //$NON-NLS-1$
             + "cannot clean, or an EDT prohibition, leaves the delete BLOCKED and is listed; force=true overrides " //$NON-NLS-1$
             + "both and leaves the references dangling, but never overrides vendor support. EXCEPTION: an owned " //$NON-NLS-1$
-            + "FORM, a FORM member or an XDTO package member is removed straight away, with no block and no cleanup: " //$NON-NLS-1$
-            + "references to it stay broken, re-check with get_metadata_details. Pass exactly one of fqn or " //$NON-NLS-1$
+            + "FORM, a FORM member or an XDTO package member is removed straight away: nothing blocks it, and " //$NON-NLS-1$
+            + "references elsewhere stay broken (only the owner's own pointers, such as its default form, are " //$NON-NLS-1$
+            + "cleared); re-check with get_metadata_details. Pass exactly one of fqn or " //$NON-NLS-1$
             + "operations (members of one form, deleted atomically). May return a jobId: poll get_job_status, never " //$NON-NLS-1$
             + "repeat the delete while it runs. Parameters and examples: get_tool_guide('delete_metadata')."; //$NON-NLS-1$
     }
