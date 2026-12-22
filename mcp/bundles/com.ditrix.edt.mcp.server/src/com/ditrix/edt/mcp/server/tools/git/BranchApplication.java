@@ -46,9 +46,9 @@ final class BranchApplication
         {
             return appRef.error();
         }
-        return applyResolved(assocManager, EdtAccess.applications().getInfobaseAssociationContextProvider(),
-            () -> dependentExtensionProjects(project), project, branch, applicationId, appRef.reference(), attach,
-            setDefault);
+        return applyResolved(new ProjectBindings(assocManager,
+            EdtAccess.applications().getInfobaseAssociationContextProvider(), () -> dependentExtensionProjects(project),
+            project), branch, applicationId, appRef.reference(), attach, setDefault);
     }
 
     /**

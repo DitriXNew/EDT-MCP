@@ -9,9 +9,7 @@ package com.ditrix.edt.mcp.server.tools.git;
 import static com.ditrix.edt.mcp.server.tools.git.BranchApplication.apply;
 import static com.ditrix.edt.mcp.server.tools.git.BranchBindingChange.applyLocked;
 
-import java.util.Collection;
 import java.util.Map;
-import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 
@@ -235,13 +233,12 @@ public class SetBranchInfobaseTool implements IMcpTool
      * ({@link com.ditrix.edt.mcp.server.tools.git.BranchDetach.DetachPlan#recheck()}). A detach is refused while a branch change of this server that outlived its
      * bounded wait is still running for the project or a dependent ({@link BranchBindingChange#runningBranchChange}).
      *
-     * @param provider EDT's current-context provider (may be {@code null}: a detach that needs it refuses)
-     * @param dependents the project's dependent extension projects; may throw, which refuses a detach
-     *            that needs them
+     * @param bindings the project and EDT's services: the current-context provider may be {@code null} (a detach that
+     *            needs it refuses), and the dependent extension projects may throw, which refuses a detach that needs
+     *            them
      */
-    static String applyResolved(IInfobaseAssociationManager assocManager, IInfobaseAssociationContextProvider provider,
-        Supplier<Collection<IProject>> dependents, IProject project, String branch, String applicationId,
-        InfobaseReference ref, boolean attach, boolean setDefault)
+    static String applyResolved(ProjectBindings bindings, String branch, String applicationId, InfobaseReference ref,
+        boolean attach, boolean setDefault)
     {
         BranchContexts.Resolution resolution = BranchContexts.resolve(branch);
         if (!resolution.ok())
@@ -255,8 +252,7 @@ public class SetBranchInfobaseTool implements IMcpTool
         }
         try
         {
-            return applyLocked(new ProjectBindings(assocManager, provider, dependents, project), branch, applicationId,
-                ref, attach, setDefault, resolution.target());
+            return applyLocked(bindings, branch, applicationId, ref, attach, setDefault, resolution.target());
         }
         finally
         {

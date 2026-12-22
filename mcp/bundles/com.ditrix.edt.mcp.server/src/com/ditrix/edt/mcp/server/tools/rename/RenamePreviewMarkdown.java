@@ -28,34 +28,9 @@ final class RenamePreviewMarkdown
      * points, problems, debug exact matches) plus {@code shown}. Carried so {@link #appendFrontmatter}
      * reads exactly the same values in the same order while staying within the parameter limit.
      */
-    static final class PreviewSummary
+    record PreviewSummary(String objectFqn, String newName, int totalChanges, long enabledCount, int problemCount,
+        int exactMatchCount, int shown, String contentHash, long referenceChanges, long textChanges)
     {
-        final String objectFqn;
-        final String newName;
-        final int totalChanges;
-        final long enabledCount;
-        final int problemCount;
-        final int exactMatchCount;
-        final int shown;
-        final String contentHash;
-        final long referenceChanges;
-        final long textChanges;
-
-        PreviewSummary(String objectFqn, String newName, int totalChanges, long enabledCount,
-            int problemCount, int exactMatchCount, int shown, String contentHash,
-            long referenceChanges, long textChanges)
-        {
-            this.objectFqn = objectFqn;
-            this.newName = newName;
-            this.totalChanges = totalChanges;
-            this.enabledCount = enabledCount;
-            this.problemCount = problemCount;
-            this.exactMatchCount = exactMatchCount;
-            this.shown = shown;
-            this.contentHash = contentHash;
-            this.referenceChanges = referenceChanges;
-            this.textChanges = textChanges;
-        }
     }
 
     /** Appends the YAML frontmatter, title, totals and (when truncated) the "showing N of M" note. */
@@ -63,29 +38,29 @@ final class RenamePreviewMarkdown
     {
         sb.append("---\n"); //$NON-NLS-1$
         sb.append("action: preview\n"); //$NON-NLS-1$
-        sb.append("objectFqn: ").append(summary.objectFqn).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append("newName: ").append(summary.newName).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append("totalChanges: ").append(summary.totalChanges).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append("enabledChanges: ").append(summary.enabledCount).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append("referenceChanges: ").append(summary.referenceChanges).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append("textChanges: ").append(summary.textChanges).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append("problems: ").append(summary.problemCount).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append("debugExactMatches: ").append(summary.exactMatchCount).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("objectFqn: ").append(summary.objectFqn()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("newName: ").append(summary.newName()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("totalChanges: ").append(summary.totalChanges()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("enabledChanges: ").append(summary.enabledCount()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("referenceChanges: ").append(summary.referenceChanges()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("textChanges: ").append(summary.textChanges()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("problems: ").append(summary.problemCount()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("debugExactMatches: ").append(summary.exactMatchCount()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         // Always present: opaque rows carry a distinct no-identity signature marker and are marked
         // non-skippable, while the token keeps stable rows safe to address across preview and confirm.
-        sb.append("contentHash: ").append(summary.contentHash).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("contentHash: ").append(summary.contentHash()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append("---\n\n"); //$NON-NLS-1$
 
-        sb.append("# Refactoring Preview: Rename `").append(summary.objectFqn) //$NON-NLS-1$
-          .append("` \u2192 `").append(summary.newName).append("`\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("# Refactoring Preview: Rename `").append(summary.objectFqn()) //$NON-NLS-1$
+          .append("` \u2192 `").append(summary.newName()).append("`\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        sb.append("**Total change points:** ").append(summary.totalChanges) //$NON-NLS-1$
-          .append(" | **Enabled by default:** ").append(summary.enabledCount).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("**Total change points:** ").append(summary.totalChanges()) //$NON-NLS-1$
+          .append(" | **Enabled by default:** ").append(summary.enabledCount()).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        if (summary.totalChanges > summary.shown)
+        if (summary.totalChanges() > summary.shown())
         {
-            sb.append("_Showing ").append(summary.shown).append(" of ").append(summary.totalChanges) //$NON-NLS-1$ //$NON-NLS-2$
-              .append(" changes. Pass `maxResults=").append(summary.totalChanges) //$NON-NLS-1$
+            sb.append("_Showing ").append(summary.shown()).append(" of ").append(summary.totalChanges()) //$NON-NLS-1$ //$NON-NLS-2$
+              .append(" changes. Pass `maxResults=").append(summary.totalChanges()) //$NON-NLS-1$
               .append("` to see all._\n\n"); //$NON-NLS-1$
         }
     }

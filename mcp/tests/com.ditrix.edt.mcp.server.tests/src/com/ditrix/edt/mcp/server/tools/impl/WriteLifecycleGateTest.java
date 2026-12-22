@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -193,8 +194,8 @@ public class WriteLifecycleGateTest
             }
 
             @Override
-            String startOrAttachJob(String projectName, String objectFqn, String newName, boolean excludeText,
-                int maxResults, int waitSeconds, long timeoutMs, HostedRename.IRenameAction action)
+            String startOrAttachJob(RenamePreviewJobs.PreviewRequest request, int waitSeconds,
+                HostedRename.IRenameAction action)
             {
                 uiWork.incrementAndGet();
                 return "job started"; //$NON-NLS-1$

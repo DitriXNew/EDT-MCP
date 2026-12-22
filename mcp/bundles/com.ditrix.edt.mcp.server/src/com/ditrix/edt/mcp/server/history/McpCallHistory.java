@@ -135,7 +135,7 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
     public void record(String method, String toolName, String requestJson, String responseJson,
         long durationMs)
     {
-        append(method, toolName, requestJson, responseJson, durationMs, false, null, sensitive(toolName));
+        append(new CallName(method, toolName), requestJson, responseJson, durationMs, false, null, sensitive(toolName));
     }
 
     /** Omit both bodies, including rejected commands, echoes and nested arguments. */
@@ -146,7 +146,12 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
             || "git".equals(toolName) || "ask_workmate".equals(toolName);
     }
 
-    private McpCallRecord append(String method, String toolName, String requestJson, String responseJson,
+    /** The JSON-RPC method of an exchange and, for a {@code tools/call}, its tool name. */
+    private record CallName(String method, String toolName)
+    {
+    }
+
+    private McpCallRecord append(CallName call, String requestJson, String responseJson,
         long durationMs, boolean interrupted, BackgroundOutcome outcome, boolean withoutBodies)
     {
         try
@@ -167,7 +172,7 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
                 requestJson = "{}";
                 responseJson = "{}";
             }
-            McpCallRecord entry = new McpCallRecord(System.currentTimeMillis(), method, toolName,
+            McpCallRecord entry = new McpCallRecord(System.currentTimeMillis(), call.method(), call.toolName(),
                 new McpCallRecord.Payload(capPayload(requestJson), origRequestChars),
                 new McpCallRecord.Payload(capPayload(responseJson), origResponseChars), durationMs,
                 new McpCallRecord.Status(interrupted, error, outcome));
@@ -231,7 +236,7 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
             if (!recorded)
             {
                 recorded = true;
-                entry = append(method, toolName, requestJson, response,
+                entry = append(new CallName(method, toolName), requestJson, response,
                     (System.nanoTime() - startNanos) / 1_000_000L, interrupted, interrupted ? outcome : null,
                     withoutBodies || sensitive(toolName));
             }

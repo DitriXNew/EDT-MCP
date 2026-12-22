@@ -91,6 +91,10 @@ public class GetMethodCallHierarchyResolutionTest
             var resolver = (BslCallTargetResolver)field(service, "callResolver"); //$NON-NLS-1$
             args[args.length - 1] = new BslCallPreparation(resolver);
         }
+        if ("scanForTargets".equals(name)) //$NON-NLS-1$
+        {
+            args = withSemanticGaps(args);
+        }
         if ("matchChunk".equals(name) && args.length == 6) //$NON-NLS-1$
         {
             args = java.util.Arrays.copyOf(args, args.length + 1);
@@ -101,6 +105,18 @@ public class GetMethodCallHierarchyResolutionTest
             args[args.length - 1] = false;
         }
         method.setAccessible(true); return method.invoke(method.getDeclaringClass() == direct.getClass() ? direct : service, args);
+    }
+
+    /** scanForTargets takes the level's diagnostics and its counted invocation URIs as one SemanticGaps. */
+    private static Object[] withSemanticGaps(Object[] args) throws Exception
+    {
+        Class<?> owner = Class.forName("com.ditrix.edt.mcp.server.tools.hierarchy.CallerMatching"); //$NON-NLS-1$
+        Class<?> type = java.util.Arrays.stream(owner.getDeclaredClasses())
+            .filter(nested -> nested.getSimpleName().equals("SemanticGaps")).findFirst().orElseThrow(); //$NON-NLS-1$
+        Constructor<?> ctor = type.getDeclaredConstructors()[0];
+        ctor.setAccessible(true);
+        Object gaps = ctor.newInstance(args[4], args[5]);
+        return new Object[] { args[0], args[1], args[2], args[3], gaps, args[6], args[7] };
     }
 
     private static GetMethodCallHierarchyTool tool(BslCallTargetResolver resolver)

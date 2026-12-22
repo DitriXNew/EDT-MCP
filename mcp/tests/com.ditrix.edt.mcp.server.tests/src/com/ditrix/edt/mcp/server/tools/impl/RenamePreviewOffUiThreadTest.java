@@ -9,6 +9,7 @@ import static org.junit.Assert.*;
 
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
 import com.ditrix.edt.mcp.server.tools.rename.RenameDeadline;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -146,7 +147,7 @@ public class RenamePreviewOffUiThreadTest
         try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
         {
             RenameMetadataObjectTool tool = new RenameMetadataObjectTool((project, timeout) -> null, jobs);
-            String first = jobId(tool.startOrAttachJob("Demo", "Catalog.Products", "Goods", false, 20, 0, 500L,
+            String first = jobId(tool.startOrAttachJob(preview(500L), 0,
                 (progress, monitor) -> {
                     pollUntilCancelled(monitor, 20_000L);
                     return PREVIEW;
@@ -157,7 +158,7 @@ public class RenamePreviewOffUiThreadTest
 
             awaitNoHeldPlaces(tool, 5_000L);
             assertEquals("A repeat preview of the same rename is accepted", PREVIEW,
-                tool.startOrAttachJob("Demo", "Catalog.Products", "Goods", false, 20, 5, 500L,
+                tool.startOrAttachJob(preview(500L), 5,
                     (progress, monitor) -> PREVIEW));
         }
     }
@@ -171,7 +172,7 @@ public class RenamePreviewOffUiThreadTest
         try (BackgroundJobs jobs = new BackgroundJobs(10, 4))
         {
             RenameMetadataObjectTool tool = new RenameMetadataObjectTool((project, timeout) -> null, jobs);
-            String id = jobId(tool.startOrAttachJob("Demo", "Catalog.Products", "Goods", false, 20, 0, 30_000L,
+            String id = jobId(tool.startOrAttachJob(preview(30_000L), 0,
                 (progress, monitor) -> {
                     inWork.countDown();
                     pollUntilCancelled(monitor, 20_000L);
@@ -187,6 +188,12 @@ public class RenamePreviewOffUiThreadTest
             awaitNoHeldPlaces(tool, 5_000L);
             assertTrue("The preview's work must see its monitor cancelled", sawCancel.get());
         }
+    }
+
+    /** A preview of the rename Catalog.Products -> Goods with the default options and the given cascade bound. */
+    private static RenamePreviewJobs.PreviewRequest preview(long timeoutMs)
+    {
+        return new RenamePreviewJobs.PreviewRequest("Demo", "Catalog.Products", "Goods", false, 20, timeoutMs);
     }
 
     private static void assertStopped(String answer)

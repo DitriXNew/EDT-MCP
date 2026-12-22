@@ -9,6 +9,7 @@ import java.util.Set;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 
 public class KeywordIndexTest
@@ -24,7 +25,8 @@ public class KeywordIndexTest
 
     private static SearchRequest request(String query, Set<ModuleKind> kinds, boolean deprecated, int offset)
     {
-        return new SearchRequest(Set.of(), query, kinds, Visibility.exported, deprecated, Set.of(Source.methods), 1, offset, true);
+        return new SearchRequest(Set.of(), query, kinds, Visibility.exported, deprecated, Set.of(Source.methods), 1, offset, true,
+            SemanticSearchService.MAX_TOP);
     }
 
     @Test public void vectorsRankBeforeLexicalNoiseButExactNamesPin() throws Exception
@@ -45,7 +47,7 @@ public class KeywordIndexTest
             assertTrue("A hybrid hit names its rank in each ranking and its dense similarity: " + head,
                 head.matches(".*; hybrid: keyword #1, meaning #2; KNN score: [0-9.]+"));
             var both = index.search(new SearchRequest(Set.of(), "same lexical words", Set.of(), Visibility.exported, true,
-                Set.of(Source.methods), 10, 0, true), Set.of("base"), new float[]{1,0}, true);
+                Set.of(Source.methods), 10, 0, true, SemanticSearchService.MAX_TOP), Set.of("base"), new float[]{1,0}, true);
             String meaning = both.hits().get(1).text().split("\\R", 2)[0];
             assertTrue(meaning, meaning.matches(".*; hybrid: keyword not in top 100, meaning #1; KNN score: [0-9.]+"));
             assertNotNull(SemanticUi.confidence(hybrid.hits().get(0), 1.0));
@@ -73,14 +75,15 @@ public class KeywordIndexTest
             }
             build.checkpoint(Map.of("generation", "test"));
             var request = new SearchRequest(Set.of(), "reserve goods", Set.of(), Visibility.exported, true,
-                Set.of(Source.documentation, Source.tests), 10, 0);
+                Set.of(Source.documentation, Source.tests), 10, 0, false, SemanticSearchService.MAX_TOP);
             var dense = index.search(request, Set.of("base"), new float[]{1,0}, false);
             assertEquals(2, dense.total());
             for (var hit : dense.hits()) { assertNotNull(hit.toString(), SemanticUi.knnScore(hit)); }
             assertEquals("100%", SemanticUi.confidence(dense.hits().get(0), SemanticUi.knnScore(dense.hits().get(0))));
             assertTrue("The test hit is weaker than the document", SemanticUi.weak(dense.hits().get(1), SemanticUi.knnScore(dense.hits().get(0)), 80));
             var hybrid = index.search(new SearchRequest(Set.of(), "reserve goods", Set.of(), Visibility.exported, true,
-                Set.of(Source.documentation, Source.tests), 10, 0, true), Set.of("base"), new float[]{1,0}, true);
+                Set.of(Source.documentation, Source.tests), 10, 0, true,
+                SemanticSearchService.MAX_TOP), Set.of("base"), new float[]{1,0}, true);
             assertTrue(hybrid.total() > 0);
             for (var hit : hybrid.hits()) {
                 assertNotNull("A hybrid folder hit keeps its dense similarity: " + hit, SemanticUi.knnScore(hit));
@@ -114,7 +117,7 @@ public class KeywordIndexTest
             build.add(chunk(folder, section, 4, 140, 140, "second part of the same long line, about reserve."), new float[]{0.5f,0.5f}, "f", "");
             build.checkpoint(Map.of("generation", "test"));
             var request = new SearchRequest(Set.of(), "reserve goods", Set.of(), Visibility.exported, true,
-                Set.of(Source.documentation), 10, 0);
+                Set.of(Source.documentation), 10, 0, false, SemanticSearchService.MAX_TOP);
             var page = index.search(request, Set.of("base"), new float[]{1,0}, false);
             assertEquals("The repeated chunk is dropped; disjoint chunks, line pieces and another section stay", 5, page.total());
             var lines = page.hits().stream().map(hit -> hit.location().startLine() + "-" + hit.location().endLine()).toList();
@@ -143,7 +146,8 @@ public class KeywordIndexTest
             build.checkpoint(Map.of("generation", "test"));
             for (boolean hybrid : List.of(false, true)) {
                 var all = index.search(new SearchRequest(Set.of(), "Test.Needle lexical words", Set.of(), Visibility.exported, true,
-                    Set.of(Source.methods), 10, 0, hybrid), Set.of("base"), new float[]{1,0}, hybrid);
+                    Set.of(Source.methods), 10, 0, hybrid,
+                    SemanticSearchService.MAX_TOP), Set.of("base"), new float[]{1,0}, hybrid);
                 var top = index.search(new SearchRequest(Set.of(), "Test.Needle lexical words", Set.of(), Visibility.exported, true,
                     Set.of(Source.methods), 10, 0, hybrid, 2), Set.of("base"), new float[]{1,0}, hybrid);
                 assertEquals("The exact-name match plus two ranked hits", 3, top.total());
@@ -192,7 +196,8 @@ public class KeywordIndexTest
             build.add(doc("Api", ModuleKind.common, false, true, "api words"), new float[]{1,0}, "c");
             build.add(doc("Hidden", ModuleKind.common, false, false, "hidden words"), new float[]{1,0}, "d");
             build.checkpoint(Map.of("generation", "test"));
-            var all = new SearchRequest(Set.of(), "words", Set.of(), Visibility.all, true, Set.of(Source.methods), 10, 0);
+            var all = new SearchRequest(Set.of(), "words", Set.of(), Visibility.all, true, Set.of(Source.methods), 10, 0, false,
+                SemanticSearchService.MAX_TOP);
             var hits = new java.util.HashMap<String, MethodHit>();
             index.search(all, Set.of("base"), null, false).hits().forEach(h -> hits.put(((MethodHit)h).methodName(), (MethodHit)h));
             assertEquals(hits.keySet().toString(), 4, hits.size());
@@ -311,13 +316,13 @@ public class KeywordIndexTest
             assertEquals(1, index.search(request("find product", Set.of(), false, 0)).total());
             assertEquals(0, index.search(request("find product", Set.of(), true, 99)).hits().size());
             assertEquals(3, index.search(new SearchRequest(Set.of(), "product", Set.of(), Visibility.publicApi,
-                true, Set.of(Source.methods), 10, 0)).total());
+                true, Set.of(Source.methods), 10, 0, false, SemanticSearchService.MAX_TOP)).total());
             assertEquals(0, index.search(new SearchRequest(Set.of(), "product", Set.of(), Visibility.internalApi,
-                true, Set.of(Source.methods), 10, 0)).total());
+                true, Set.of(Source.methods), 10, 0, false, SemanticSearchService.MAX_TOP)).total());
             assertEquals(3, index.search(new SearchRequest(Set.of(), "product", Set.of(), Visibility.all,
-                true, Set.of(Source.methods), 10, 0)).total());
+                true, Set.of(Source.methods), 10, 0, false, SemanticSearchService.MAX_TOP)).total());
             assertEquals(0, index.search(new SearchRequest(Set.of(), "product", Set.of(), Visibility.all, true,
-                Set.of(Source.tests), 10, 0)).total());
+                Set.of(Source.tests), 10, 0, false, SemanticSearchService.MAX_TOP)).total());
             build.add(doc("Uncommitted", ModuleKind.common, false, true, "product"));
             assertEquals(3, index.manifest().count());
         }
@@ -526,7 +531,7 @@ public class KeywordIndexTest
         }
         var index = new KeywordIndex(root, "base");
         var request = new SearchRequest(Set.of(), "semantic benchmark", Set.of(ModuleKind.common), Visibility.exported,
-            true, Set.of(Source.methods), 100, 0);
+            true, Set.of(Source.methods), 100, 0, false, SemanticSearchService.MAX_TOP);
         double[] endToEnd = new double[7];
         for (int i = -3; i < endToEnd.length; i++) {
             long start = System.nanoTime();

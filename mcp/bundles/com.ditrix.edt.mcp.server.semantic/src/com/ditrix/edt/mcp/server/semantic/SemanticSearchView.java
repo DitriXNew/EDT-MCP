@@ -13,6 +13,7 @@ import org.eclipse.swt.graphics.*;
 import org.eclipse.swt.widgets.*;
 import org.eclipse.ui.*;
 import org.eclipse.ui.part.ViewPart;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
@@ -321,7 +322,7 @@ public final class SemanticSearchView extends ViewPart {
             showHits(java.util.List.of()); return;
         }
         var request = new SearchRequest(chosenProjects(), query.getText().strip(), selectedKinds, Visibility.all,
-            deprecated.getSelection(), selectedSources, 100, 0, hybrid.getSelection());
+            deprecated.getSelection(), selectedSources, 100, 0, hybrid.getSelection(), SemanticSearchService.MAX_TOP);
         var display = query.getDisplay();
         queryTask = submitQuery(id, () -> runQuery(id, service, request, similar, display));
     }

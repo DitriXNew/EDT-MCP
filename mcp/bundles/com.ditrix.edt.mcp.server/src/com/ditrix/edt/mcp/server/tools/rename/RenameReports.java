@@ -32,6 +32,11 @@ public final class RenameReports
         String of(String projectName, String objectFqn, String newName);
     }
 
+    /** The rename an answer reports on: its project, the renamed object and the new name. */
+    public record RenamedObject(String projectName, String objectFqn, String newName)
+    {
+    }
+
     /** What an executed rename's Markdown starts with. */
     static final String EXECUTED_PREFIX = "---\naction: executed\n"; //$NON-NLS-1$
 
@@ -43,8 +48,8 @@ public final class RenameReports
     public String appendConfirmReports(String result, String projectName, String objectFqn, String newName,
         boolean awaitMarkers, boolean uiThread, ProjectMarkerDiff.Observation markers)
     {
-        return appendConfirmReports(result, projectName, objectFqn, newName, awaitMarkers, uiThread, markers,
-            MetadataCascadeBudget.RENAME_REPORT_WAIT_MS);
+        return appendConfirmReports(result, new RenamedObject(projectName, objectFqn, newName), awaitMarkers, uiThread,
+            markers, MetadataCascadeBudget.RENAME_REPORT_WAIT_MS);
     }
 
     /**
@@ -53,10 +58,11 @@ public final class RenameReports
      * runs first and the marker report gets only what it left, so a stalled handler lookup cannot be followed by
      * a second full wait.
      *
+     * @param renamed the rename the answer reports on
      * @param budgetMs the time the handler note and the marker report may add together
      */
-    public String appendConfirmReports(String result, String projectName, String objectFqn, String newName,
-        boolean awaitMarkers, boolean uiThread, ProjectMarkerDiff.Observation markers, long budgetMs)
+    public String appendConfirmReports(String result, RenamedObject renamed, boolean awaitMarkers, boolean uiThread,
+        ProjectMarkerDiff.Observation markers, long budgetMs)
     {
         if (result == null || !result.startsWith(EXECUTED_PREFIX))
         {
@@ -67,8 +73,8 @@ public final class RenameReports
         try
         {
             // awaitMarkers=false promises an immediate answer: no handler lookup either.
-            String note = awaitMarkers ? boundedHandlerNote(projectName, objectFqn, newName, uiThread,
-                remainingMillis(deadlineNanos)) : null;
+            String note = awaitMarkers ? boundedHandlerNote(renamed.projectName(), renamed.objectFqn(),
+                renamed.newName(), uiThread, remainingMillis(deadlineNanos)) : null;
             if (note != null && !note.isEmpty())
             {
                 answer = answer.stripTrailing() + "\n\n" + note + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
@@ -80,7 +86,7 @@ public final class RenameReports
         }
         try
         {
-            ProjectMarkerDiff.Report report = markerReport(projectName, awaitMarkers, uiThread, markers,
+            ProjectMarkerDiff.Report report = markerReport(renamed.projectName(), awaitMarkers, uiThread, markers,
                 deadlineNanos, budgetMs);
             answer = withMarkerReport(answer, report);
         }
