@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import com.ditrix.edt.mcp.server.host.Log;
@@ -25,8 +26,8 @@ public final class NativeRenderModeProbe
     public static final String STANDALONE = "nativeFormStandaloneWindow";
     private static final Set<String> WARNED = ConcurrentHashMap.newKeySet();
     private static final AtomicBoolean CAPTURED = new AtomicBoolean();
-    private static volatile Modes startup = new Modes(NativeRenderMode.UNKNOWN, NativeRenderMode.UNKNOWN,
-        NativeRenderMode.UNKNOWN, NativeRenderMode.UNKNOWN);
+    private static final AtomicReference<Modes> STARTUP = new AtomicReference<>(new Modes(NativeRenderMode.UNKNOWN,
+        NativeRenderMode.UNKNOWN, NativeRenderMode.UNKNOWN, NativeRenderMode.UNKNOWN));
 
     /** ABSENT is a release without the capability. UNKNOWN means the value could not be read. */
     public enum NativeRenderMode
@@ -115,17 +116,17 @@ public final class NativeRenderModeProbe
     public static void captureStartupModes()
     {
         if (CAPTURED.compareAndSet(false, true))
-            startup = modes();
+            STARTUP.set(modes());
     }
 
     public static NativeRenderMode getStartupNativeRenderMode()
     {
-        return startup.nativeMode();
+        return STARTUP.get().nativeMode();
     }
 
     public static NativeRenderMode getStartupBufferedRenderMode()
     {
-        return startup.buffered();
+        return STARTUP.get().buffered();
     }
 
     public static NativeRenderMode getNativeRenderMode()
@@ -141,7 +142,7 @@ public final class NativeRenderModeProbe
 
     public static Map<String, Object> status()
     {
-        Modes initial = startup;
+        Modes initial = STARTUP.get();
         Modes current = hasRenderingPreferences() ? modes() : initial;
         return current.status(initial, System::getProperty);
     }

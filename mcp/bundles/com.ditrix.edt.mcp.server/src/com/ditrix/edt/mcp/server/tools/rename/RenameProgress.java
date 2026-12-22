@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.rename;
 
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -72,18 +73,18 @@ public final class RenameProgress
 
     private volatile Phase phase = Phase.QUEUED;
 
-    private volatile BooleanSupplier applyAdmission = () -> true;
+    private final AtomicReference<BooleanSupplier> applyAdmission = new AtomicReference<>(() -> true);
 
     /** The owner's last word before the apply phase: a confirm's job commits here, in one step with its cancel. */
     public void admitApplyWith(BooleanSupplier admission)
     {
-        applyAdmission = admission;
+        applyAdmission.set(admission);
     }
 
     /** @return whether the cascade may start rewriting; {@code false} means nothing may be changed */
     public boolean admitApply()
     {
-        return applyAdmission.getAsBoolean();
+        return applyAdmission.get().getAsBoolean();
     }
 
     /**

@@ -76,6 +76,21 @@ public final class CheckoutReloads
             this.previous = previous;
         }
 
+        /** Records an observation: loading or settling, or {@code null} once idle for long enough. */
+        synchronized State observe(boolean loadingNow, long nowNanos)
+        {
+            if (loadingNow || holds(nowNanos))
+            {
+                idleSinceNanos = 0L;
+                return State.LOADING;
+            }
+            if (idleSinceNanos == 0L)
+            {
+                idleSinceNanos = nowNanos == 0L ? 1L : nowNanos;
+            }
+            return nowNanos - idleSinceNanos < TimeUnit.MILLISECONDS.toNanos(STABLE_MS) ? State.SETTLING : null;
+        }
+
         /** Whether this registration, or one it replaced that has not expired, still holds the project. */
         boolean holds(long nowNanos)
         {
@@ -385,7 +400,7 @@ public final class CheckoutReloads
             {
                 return State.SETTLED;
             }
-            State observed = observeEntry(entry, loadingNow, nowNanos);
+            State observed = entry.observe(loadingNow, nowNanos);
             if (observed != null)
             {
                 return observed;
@@ -401,28 +416,6 @@ public final class CheckoutReloads
             }
             // A newer checkout replaced the registration meanwhile: observe that one instead.
         }
-    }
-
-    /** Records the observation on {@code entry}: loading or settling, or {@code null} once idle for long enough. */
-    private static State observeEntry(Entry entry, boolean loadingNow, long nowNanos)
-    {
-        synchronized (entry)
-        {
-            if (loadingNow || entry.holds(nowNanos))
-            {
-                entry.idleSinceNanos = 0L;
-                return State.LOADING;
-            }
-            if (entry.idleSinceNanos == 0L)
-            {
-                entry.idleSinceNanos = nowNanos == 0L ? 1L : nowNanos;
-            }
-            if (nowNanos - entry.idleSinceNanos < TimeUnit.MILLISECONDS.toNanos(STABLE_MS))
-            {
-                return State.SETTLING;
-            }
-        }
-        return null;
     }
 
     /** Test hook: how many registrations are held. */

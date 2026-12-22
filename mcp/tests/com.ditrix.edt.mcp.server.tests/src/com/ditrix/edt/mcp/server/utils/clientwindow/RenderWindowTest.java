@@ -129,4 +129,18 @@ public class RenderWindowTest
             throw failure;
         })));
     }
+
+    @Test
+    public void pixelsCompareByTheirContent()
+    {
+        RenderWindow.Pixels first = new RenderWindow.Pixels(2, 1, new int[] { 0x112233, 0x445566 });
+        RenderWindow.Pixels same = new RenderWindow.Pixels(2, 1, new int[] { 0x112233, 0x445566 });
+        RenderWindow.Pixels other = new RenderWindow.Pixels(2, 1, new int[] { 0x112233, 0x445567 });
+
+        assertEquals(first, same);
+        assertEquals(first.hashCode(), same.hashCode());
+        assertFalse(first.equals(other));
+        assertFalse(first.equals(new RenderWindow.Pixels(1, 2, new int[] { 0x112233, 0x445566 })));
+        assertEquals("Pixels[2x1, 2 pixels]", first.toString()); //$NON-NLS-1$
+    }
 }
