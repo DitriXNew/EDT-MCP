@@ -623,13 +623,17 @@ public class BoundedJobTest
     public void aStopTheWorkTakesAtOnceDoesNotEndALaterWait() throws Exception
     {
         CountDownLatch scheduled = new CountDownLatch(1);
+        AtomicReference<Thread> stopper = new AtomicReference<>();
         assertEquals(Outcome.COMPLETED, outcomeInAJob((jobs, id) -> {
             HookedThread worker = (HookedThread)Thread.currentThread();
             worker.afterInterrupt.set(() -> spinUntil("the worker is in its bounded call", //$NON-NLS-1$
                 () -> scheduled.getCount() == 0 || worker.getState() == Thread.State.BLOCKED));
-            stopFromAnotherThread(jobs, id);
+            stopper.set(stopFromAnotherThread(jobs, id));
             spinUntil("the stop interrupts the worker", Thread::interrupted); //$NON-NLS-1$
-        }, (jobs, id) -> scheduled.countDown()));
+        }, (jobs, id) -> {
+            scheduled.countDown();
+            spinUntil("the stop is through", () -> !stopper.get().isAlive()); //$NON-NLS-1$
+        }));
     }
 
     private static Thread stopFromAnotherThread(BackgroundJobs jobs, String id)
