@@ -23,6 +23,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.DcsAddress;
+import com.ditrix.edt.mcp.server.utils.DcsQueryEdits;
 import com.ditrix.edt.mcp.server.utils.DcsTemplateWriter;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -61,12 +62,10 @@ final class DcsActionShape
         }
         if (hasBody)
         {
-            String xmlBodyError = validateXmlBody(action, type, address,
-                JsonParser.parseString(body).getAsJsonObject());
-            if (xmlBodyError != null)
-            {
-                return xmlBodyError;
-            }
+            JsonObject object = JsonParser.parseString(body).getAsJsonObject();
+            String refusal = DcsQueryEdits.shapeRefusal(action, type, address, object);
+            if (refusal != null) return ToolResult.error(refusal).toJson();
+            return validateXmlBody(action, type, address, object);
         }
         return null;
     }

@@ -6,7 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.dcs;
 
-import static com.ditrix.edt.mcp.server.tools.dcs.DcsHashChecks.readFirstError;
+import static com.ditrix.edt.mcp.server.tools.dcs.DcsHashChecks.hashRefusal;
 import static com.ditrix.edt.mcp.server.tools.dcs.DcsTransactionServices.vendorSupportRefusal;
 import static com.ditrix.edt.mcp.server.tools.dcs.DcsWriteLanguage.resolveLanguage;
 import static com.ditrix.edt.mcp.server.tools.dcs.DcsWriteServices.resolveWriteServices;
@@ -15,6 +15,7 @@ import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchema;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -22,6 +23,8 @@ import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.DcsAddress;
 import com.ditrix.edt.mcp.server.utils.DcsHash;
+import com.ditrix.edt.mcp.server.utils.DcsQueryEdits;
+import com.ditrix.edt.mcp.server.utils.DcsQueryEdits.Source;
 import com.ditrix.edt.mcp.server.utils.DcsRootReader;
 import com.ditrix.edt.mcp.server.utils.DcsTargetResolver;
 import com.ditrix.edt.mcp.server.utils.DcsTargetResolver.TargetKind;
@@ -64,7 +67,7 @@ final class DcsWriteRequest
                 return ToolResult.error(resolution.failure().message()).toJson();
             }
             DcsTargetResolver.Target target = resolution.target();
-            String readError = checkReadBeforeWrite(address, action, mutation.expectedHash(), model, context, target);
+            String readError = checkReadBeforeWrite(mutation, model, context, target);
             if (readError != null) return readError;
             return resolveWriteServices(mutation, model, context, target, effectiveLanguage);
         }
@@ -88,30 +91,39 @@ final class DcsWriteRequest
                 + ". Re-open or clean the project, run dcs action='get', then retry.").toJson()); //$NON-NLS-1$
     }
 
-    private static String checkReadBeforeWrite(DcsAddress address, String action, String expectedHash,
+    private static String checkReadBeforeWrite(DcsWriteServices.Mutation mutation,
         IBmModel model, ProjectContext.ConfigurationResult context, DcsTargetResolver.Target target)
     {
-        if (expectedHash == null && target.kind() != TargetKind.DYNAMIC_LIST
-            && target.kind() != TargetKind.FORM)
+        boolean edits = DcsQueryEdits.requested(mutation.body());
+        if (target.kind() == TargetKind.DYNAMIC_LIST || target.kind() == TargetKind.FORM)
         {
-            // Refuse an unread write into an existing schema before any query check or planning;
-            // the write transaction repeats the rule against the state it commits on.
-            String readFirst = BmTransactions.executeAndRollback(model, "DcsReadFirst", (tx, monitor) -> //$NON-NLS-1$
-            {
-                // A vendor-locked owner refuses every write, read or not, so that refusal wins.
-                String locked = vendorSupportRefusal(tx, context, target, address);
-                if (locked != null) return locked;
-                DcsRootReader.Result current = DcsRootReader.read(tx, target);
-                return current.isSuccess() && current.root() != null
-                    ? readFirstError(DcsHash.compute(current.root()), action, address,
-                        target.normalizedRootFqn(), target.kind())
-                    : null;
-            });
-            if (readFirst != null)
-            {
-                return ToolResult.error(readFirst).toJson();
-            }
+            return edits ? ToolResult.error("body.queryEdits requires a schema root. Copy a query data set "
+                + "address from dcs action='get'.").toJson() : null;
         }
-        return null;
+        if (!edits && mutation.expectedHash() != null) return null;
+
+        // As in get, roll back lazy template loading. The write repeats both guards at commit time.
+        Source source = BmTransactions.executeAndRollback(model, "DcsReadFirst", (tx, monitor) -> //$NON-NLS-1$
+        {
+            String locked = vendorSupportRefusal(tx, context, target, mutation.address());
+            if (locked != null) return Source.refused(locked);
+            DcsRootReader.Result current = DcsRootReader.read(tx, target);
+            if (!current.isSuccess()) return edits ? Source.refused(current.error()) : null;
+            return readBeforeWrite(mutation, (DataCompositionSchema)current.root(),
+                target.normalizedRootFqn(), target.kind());
+        });
+        if (source == null) return null;
+        String refusal = source.expand(mutation.address(), mutation.body());
+        return refusal == null ? null : ToolResult.error(refusal).toJson();
+    }
+
+    /** Check the hash of the very schema supplying the query, before looking for any fragments. */
+    static Source readBeforeWrite(DcsWriteServices.Mutation mutation, DataCompositionSchema schema,
+        String rootFqn, TargetKind kind)
+    {
+        String refusal = hashRefusal(mutation.expectedHash(), schema != null, DcsHash.compute(schema),
+            mutation.action(), mutation.address(), rootFqn, kind);
+        if (refusal != null) return Source.refused(refusal);
+        return DcsQueryEdits.requested(mutation.body()) ? DcsQueryEdits.read(schema, mutation.address()) : null;
     }
 }

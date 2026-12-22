@@ -274,6 +274,35 @@ public class DcsToolTest
     }
 
     @Test
+    public void testQueryEditsRequireAnExactDataSetUpdateWithoutQuery()
+    {
+        String node = "Report.Sales#/dataSets/Sales";
+        for (String[] call : new String[][] {
+            {"get", "dataSet", node}, {"options", "dataSet", node}, {"remove", "dataSet", node},
+            {"replace", "dataSet", node}, {"upsert", "dataSet", node}, {"update", "field", node},
+            {"update", "schema", "Report.Sales"}, {"update", "dataSet", "Report.Sales#/dataSets"},
+            {"update", "dataSet", node + "/query"}
+        })
+        {
+            var params = baseGet(call[2], call[1]);
+            params.put("action", call[0]);
+            params.put("body", "{\"queryEdits\":[{\"oldText\":\"1\",\"newText\":\"2\"}]}");
+            String result = new DcsTool().execute(params);
+            assertTrue(result, ToolResult.isErrorPayload(result));
+            String error = JsonParser.parseString(result).getAsJsonObject().get("error").getAsString();
+            assertTrue(error, error.contains("body.queryEdits"));
+            assertTrue(error, error.contains("action='update', type='dataSet'"));
+            assertTrue(error, error.contains("#/dataSets/<name>"));
+        }
+        var params = baseGet(node, "dataSet");
+        params.put("action", "update");
+        params.put("body", "{\"query\":\"SELECT 1\",\"queryEdits\":[{\"oldText\":\"1\",\"newText\":\"2\"}]}");
+        String result = new DcsTool().execute(params);
+        assertTrue(result, ToolResult.isErrorPayload(result));
+        assertTrue(result, result.contains("Pass only one of body.queryEdits and body.query"));
+    }
+
+    @Test
     public void testIndexAddressedMutationIsRefusedWithoutExpectedHash()
     {
         Map<String, String> params = new HashMap<>();
