@@ -570,7 +570,7 @@ public class StandaloneServerTool implements IMcpTool
                 : alreadyStoppedResult(request, project, application, server, env);
         }
         Boolean processAlive = awaitExitOrNull(process);
-        if (Boolean.TRUE.equals(processAlive))
+        if (process != null && Boolean.TRUE.equals(processAlive))
         {
             return lingeringProcess(request, project, application, server, env, process.pid());
         }

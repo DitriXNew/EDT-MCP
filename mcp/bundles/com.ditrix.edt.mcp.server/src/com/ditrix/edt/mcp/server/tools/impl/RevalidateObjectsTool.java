@@ -374,6 +374,11 @@ public class RevalidateObjectsTool implements IMcpTool
             progress.add("Resolving and scheduling targeted validation."); //$NON-NLS-1$
             return revalidateSpecificObjects(project, objectFqns, skipped, monitor, state);
         }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            return revalidationFailure(projectName, e);
+        }
         catch (Exception e)
         {
             PlatformFailures.restoreInterrupt(e);
@@ -414,7 +419,7 @@ public class RevalidateObjectsTool implements IMcpTool
             new AtomicReference<>(new SettlementObservation(null, null, false));
         volatile String operation;
         /** Composes the answer from what EDT did, once settled; {@code null} when {@link #operation} is the answer. */
-        volatile Supplier<String> settledAnswer;
+        final AtomicReference<Supplier<String>> settledAnswer = new AtomicReference<>();
         boolean interrupted;
 
         synchronized boolean tryEnter(IProgressMonitor monitor)
@@ -435,7 +440,7 @@ public class RevalidateObjectsTool implements IMcpTool
 
         String answer()
         {
-            Supplier<String> composed = settledAnswer;
+            Supplier<String> composed = settledAnswer.get();
             return composed == null ? operation : composed.get();
         }
 
@@ -582,10 +587,10 @@ public class RevalidateObjectsTool implements IMcpTool
         {
             return targetedAnswer(projectName, objectFqns.size(), lookup, lookup.found, null);
         }
-        state.settledAnswer = () -> {
+        state.settledAnswer.set(() -> {
             List<String> checked = permitScope == null ? List.of() : lookup.checked(services.derivedData);
             return targetedAnswer(projectName, objectFqns.size(), lookup, checked, skipped);
-        };
+        });
         return null; // NOSONAR the answer is composed once EDT has settled
     }
 

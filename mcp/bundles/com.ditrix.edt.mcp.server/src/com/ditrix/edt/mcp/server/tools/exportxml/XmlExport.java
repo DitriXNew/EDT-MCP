@@ -117,6 +117,11 @@ public final class XmlExport
                 new ExportAttempt.Plan(destination, validation.kind(), outsideWorkspace, method, api), progress, state,
                 permit);
         }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            return state.finish(e);
+        }
         catch (Exception e)
         {
             PlatformFailures.restoreInterrupt(e);
