@@ -10,7 +10,6 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import java.util.Arrays;
 import java.util.List;
@@ -43,10 +42,6 @@ import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 import org.eclipse.swt.widgets.Display;
 import org.junit.Test;
 
-import com._1c.g5.v8.derived.pipeline.DerivedDataSegmentBucket;
-import com._1c.g5.v8.derived.DerivedDataStatus;
-import com._1c.g5.v8.derived.IDerivedDataManager;
-import com._1c.g5.v8.derived.pipeline.PipelineStatus;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -277,7 +272,8 @@ public class RefactoringApplyTest
     {
         AtomicBoolean ran = new AtomicBoolean();
 
-        String refusal = RefactoringApply.run(workspace, WriteStartGate.within(200L), "test_tool", () -> true, //$NON-NLS-1$
+        // Long enough for a background build of another test to let go of the root.
+        String refusal = RefactoringApply.run(workspace, WriteStartGate.within(5_000L), "test_tool", () -> true, //$NON-NLS-1$
             () -> ran.set(true));
 
         assertTrue(refusal, refusal.contains("EDT did not start test_tool: EDT is still importing changed project files.")); //$NON-NLS-1$
@@ -286,7 +282,10 @@ public class RefactoringApplyTest
         assertNull(Job.getJobManager().currentRule());
     }
 
-    /** The import shows only under the root: the root is free, so nothing but the gate ends the retries. */
+    /**
+     * The import shows only under the root, so every retry goes back to it. The gate may close at either wait, and a
+     * background build may hold the root: both refusals say that nothing ran.
+     */
     @Test(timeout = 60_000L)
     public void anImportSeenOnlyUnderTheRootIsRefusedWhenTheGateCloses()
     {
@@ -295,8 +294,9 @@ public class RefactoringApplyTest
         String refusal = RefactoringApply.run(workspace, WriteStartGate.within(200L), "test_tool", //$NON-NLS-1$
             () -> workspace.getRoot().equals(Job.getJobManager().currentRule()), () -> ran.set(true));
 
-        assertTrue(refusal, refusal.contains("EDT is still importing changed project files.")); //$NON-NLS-1$
+        assertTrue(refusal, refusal.contains("EDT did not start test_tool")); //$NON-NLS-1$
         assertFalse(ran.get());
+        assertNull(Job.getJobManager().currentRule());
     }
 
     @Test
@@ -314,26 +314,6 @@ public class RefactoringApplyTest
         assertEquals(Set.of(target, planned), RefactoringApply.scope(target, List.of(planned), project -> {
             throw new IllegalStateException("registry is closed"); //$NON-NLS-1$
         }));
-    }
-
-    @Test
-    public void onlyAPipelineThatHasNotLeftTheImportStageIsImporting()
-    {
-        assertTrue(importing(DerivedDataSegmentBucket.SYNC, PipelineStatus.READY));
-        assertTrue(importing(DerivedDataSegmentBucket.SYNC, PipelineStatus.WAITING_STAGE_PROCCESING_END));
-        assertFalse(importing(DerivedDataSegmentBucket.SYNC, PipelineStatus.EMPTY));
-        assertFalse(importing(DerivedDataSegmentBucket.AFTER_BUILD, PipelineStatus.READY));
-        assertFalse(RefactoringApply.isImporting(null));
-    }
-
-    private static boolean importing(DerivedDataSegmentBucket stage, PipelineStatus pipeline)
-    {
-        DerivedDataStatus status = mock(DerivedDataStatus.class);
-        when(status.getActiveStage()).thenReturn(stage);
-        when(status.getPipelineStatus()).thenReturn(pipeline);
-        IDerivedDataManager manager = mock(IDerivedDataManager.class);
-        when(manager.getDerivedDataStatus()).thenReturn(status);
-        return RefactoringApply.isImporting(manager);
     }
 
     private static void markFromAnotherThread(IProject project)

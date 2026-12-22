@@ -17,10 +17,7 @@ import org.eclipse.core.runtime.jobs.IJobChangeEvent;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.JobChangeAdapter;
 
-import com._1c.g5.v8.derived.pipeline.DerivedDataSegmentBucket;
-import com._1c.g5.v8.derived.DerivedDataStatus;
 import com._1c.g5.v8.derived.IDerivedDataManager;
-import com._1c.g5.v8.derived.pipeline.PipelineStatus;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -61,7 +58,7 @@ public final class RefactoringApply
         Set<IProject> projects = scope(project, planned, RenameEditorGuard::dependents);
         return run(ResourcesPlugin.getWorkspace(), WriteStartGate.within(BoundedRule.waitMsForThisThread()), tool,
             () -> ProjectStateChecker.isWorkspaceRefreshPending()
-                || projects.stream().anyMatch(changed -> isImporting(BuildUtils.resolveDerivedDataManager(changed))),
+                || projects.stream().anyMatch(RefactoringApply::isImporting),
             apply);
     }
 
@@ -126,12 +123,11 @@ public final class RefactoringApply
         return gate.entered() ? null : gate.refusal(tool, "the workspace", workspace.getRoot()); //$NON-NLS-1$
     }
 
-    /** Whether EDT's background import still waits for {@code manager}: the condition that import itself polls. */
-    static boolean isImporting(IDerivedDataManager manager)
+    /** A project without a derived-data manager has no import to wait for. */
+    private static boolean isImporting(IProject project)
     {
-        DerivedDataStatus status = manager == null ? null : manager.getDerivedDataStatus();
-        return status != null && status.getPipelineStatus() != PipelineStatus.EMPTY && status.getActiveStage() != null
-            && status.getActiveStage().compareTo(DerivedDataSegmentBucket.SYNC) <= 0;
+        IDerivedDataManager manager = BuildUtils.resolveDerivedDataManager(project);
+        return manager != null && ProjectStateChecker.isLoadingChangedFiles(manager);
     }
 
     /**
