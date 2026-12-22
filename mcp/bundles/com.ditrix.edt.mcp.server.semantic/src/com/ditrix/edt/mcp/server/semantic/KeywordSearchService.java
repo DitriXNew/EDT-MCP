@@ -526,7 +526,15 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             var scan = FolderCorpus.scan(host, job.projectNames, source, configuredFolders(source), job::stopping, folderWalker);
             if (job.stopping()) { return; }
             folders.put(source, scan);
-            recordScan(manifest, source, scan, job.projectNames);
+            manifest.put(source + CONFIG, folderConfig(source, job.projectNames));
+            manifest.put(source + SETTINGS, folderSettings(source));
+            manifest.put(source + STAMP, scan.stamp());
+            manifest.put(source + ":searched", scan.searched().toString());
+            manifest.put(source + ":missing", summarize(scan.missing()));
+            manifest.put(source + ":missingCount", Integer.toString(scan.missing().size()));
+            manifest.put(source + ":files", Integer.toString(scan.files().size()));
+            manifest.put(source + ":otherKind", Integer.toString(scan.otherKind()));
+            manifest.put(source + ":ignored", Integer.toString(scan.ignored()));
         }
         int folderTotal = folders.values().stream().mapToInt(scan -> scan.files().size()).sum();
         manifest.put(FOLDER_CHUNKER_VERSION, FolderChunker.VERSION);
@@ -544,23 +552,72 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         if (previousManifest != null && Boolean.parseBoolean(previousManifest.data().get(COMPLETE))
             && !previousManifest.data().containsKey(DETAILS_PROBLEM)
             && effectiveSettings().scope().name().equals(previousManifest.data().get(SCOPE))) {
-            rememberPriorCounts(previousManifest.data(), priorCounts, projects, folders, manifest);
+            var prior = previousManifest.data();
+            for (var entry : projects.entrySet()) {
+                for (String path : entry.getValue().paths()) {
+                    if (effectiveSettings().scope().includes(MethodExtractor.kind(path))) {
+                        rememberCount(prior, priorCounts, KeywordIndex.DOCS + entry.getKey() + "/" + path);
+                    }
+                }
+            }
+            if (FolderChunker.VERSION.equals(prior.get(FOLDER_CHUNKER_VERSION))) {
+                for (var entry : folders.entrySet()) {
+                    String config = entry.getKey() + CONFIG;
+                    if (!manifest.get(config).equals(prior.get(config))) { continue; }
+                    for (var file : entry.getValue().files()) {
+                        rememberCount(prior, priorCounts, FILE_DOCS + file.address());
+                    }
+                }
+            }
         }
-        Map<String, Long> fileSizes = fileSizes(folders);
+        Map<String, Long> fileSizes = new HashMap<>();
+        for (var scan : folders.values()) {
+            for (var file : scan.files()) { fileSizes.put(FILE_DOCS + file.address(), file.size()); }
+        }
         job.rate.set(new IndexRate(clock, (long) total + folderTotal, priorCounts.isEmpty() ? null : priorCounts, fileSizes));
         boolean existing = previousManifest != null && (Boolean.parseBoolean(previousManifest.data().get(COMPLETE))
             || previousManifest.data().containsKey(DETAILS_PROBLEM));
         var target = existing ? published.staging() : published;
+        VectorCache.Run cacheRun = null;
         // The keyword checkpoint before explicit model preparation is also
         // intentionally built without an available vector provider.
         job.vectorUnavailable = vectors == null || job.vectorError != null;
-        VectorCache.Run cacheRun = null;
-        if (vectors != null) { cacheRun = beginVectorRun(job, manifest, (long) total + folderTotal); }
-        else { job.vectorError = providerReason; }
+        if (vectors != null) {
+            try {
+                cacheRun = cache.beginRun();
+                cache.register(root);
+                if (job.vectorError == null) {
+                    checkVectors(job);
+                    manifest.put(VECTOR_IDENTITY, vectors.generationIdentity());
+                    manifest.put(VECTOR_STORAGE, HALF_16);
+                    manifest.put(CANARY_TEXTS, String.join("\n", VectorSession.CANARIES));
+                    manifest.put(CANARIES_2, vectors.canaryHeader());
+                    job.vectorRate.set(new IndexRate(clock, (long) total + folderTotal));
+                }
+            } catch (IOException e) {
+                job.vectorError = reason(e);
+                if (!job.vectorUnavailable) { job.failVector(e); }
+            }
+        } else { job.vectorError = providerReason; }
         try (var run = cacheRun) {
             if (existing && vectors != null && HALF_16.equals(previousManifest.data().get(VECTOR_STORAGE))
                 && Long.parseLong(previousManifest.data().getOrDefault(VECTOR_COUNT, "0")) > 0) {
-                reusePublishedVectors(job, published, previousManifest, manifest);
+                var oldIdentity = previousManifest.data().get(VECTOR_IDENTITY);
+                try {
+                    var header = cache.header(vectors.identity);
+                    if (!header.pending() && !header.canaries().isEmpty() &&
+                        (vectors.identity + ":" + header.epoch()).equals(oldIdentity) &&
+                        (!manifest.containsKey(VECTOR_IDENTITY) || oldIdentity.equals(manifest.get(VECTOR_IDENTITY)))) {
+                        for (String field : List.of(VECTOR_IDENTITY, VECTOR_STORAGE, CANARY_TEXTS, CANARIES_2)) {
+                            if (previousManifest.data().containsKey(field)) {
+                                manifest.putIfAbsent(field, previousManifest.data().get(field));
+                            }
+                        }
+                        job.priorVectors = published.new PriorVectors();
+                    }
+                } catch (IOException e) {
+                    job.progress("Cannot reuse published vectors: " + reason(e));
+                }
             }
             var pending = new ArrayList<IndexedDocument>();
             var fingerprints = new LinkedHashMap<ModuleAddress, SemanticHost.ModuleFingerprint>();
@@ -569,8 +626,28 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             var saved = target.manifest();
             boolean resume = !job.force && !checkRemoteCap && resumable(saved, manifest, projects, fingerprints, existing);
             Set<String> retryModules = Set.of();
-            if (resume) { retryModules = resumeCheckpoint(manifest, saved, fingerprints, job); }
-            else { fingerprints.clear(); }
+            if (resume) {
+                var freshFolderData = new LinkedHashMap<>(manifest);
+                manifest.putAll(saved.data());
+                manifest.keySet().removeIf(k -> k.startsWith(LANG) || k.startsWith(MODULES));
+                manifest.putAll(freshFolderData);
+                manifest.remove(REASON);
+                // Retry incomplete modules, preserving only fingerprint-verified modules.
+                var verified = fingerprints.keySet().stream().map(a -> a.project() + "/" + a.path()).collect(java.util.stream.Collectors.toSet());
+                retryModules = manifest.keySet().stream()
+                    .filter(k -> k.startsWith(KeywordIndex.FINGERPRINT) || k.startsWith(KeywordIndex.SKIPPED) || k.startsWith(KeywordIndex.DOCS))
+                    .map(k -> k.substring(k.indexOf(':') + 1))
+                    .filter(address -> !verified.contains(address))
+                    .collect(java.util.stream.Collectors.toSet());
+                for (String address : retryModules) {
+                    manifest.remove(KeywordIndex.FINGERPRINT + address);
+                    manifest.remove(KeywordIndex.DOCS + address);
+                    manifest.remove(KeywordIndex.SKIPPED + address);
+                }
+                job.vectorCount.set(Long.parseLong(manifest.getOrDefault(VECTOR_COUNT, "0")));
+                job.embedded.set(Long.parseLong(manifest.getOrDefault(EMBEDDED, "0")));
+                job.cacheHits.set(Long.parseLong(manifest.getOrDefault(CACHE_HITS, "0")));
+            } else { fingerprints.clear(); }
             long lastCheckpoint = clock.getAsLong();
             int lastProcessed = 0;
             try (var priorText = folderTotal > 0 && previousManifest != null && !previousManifest.data().containsKey(DETAILS_PROBLEM)
@@ -850,50 +927,46 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
                         if (remoteCapExceeded(remote, job)) { return; }
                     }
                     if (!flush(build, pending, manifest, job, processed + folderProcessed)) { return; }
-                    requireUnchangedWorkspace(job, projects);
+                    // An undetermined set (a project still registering) keeps this pass but re-checks membership later.
+                    var live = liveProjects();
+                    if (live == null) { job.recheckMembership = true; }
+                    else if (!live.equals(job.projectNames)) {
+                        job.recheckMembership = true;
+                        throw new IOException("Workspace project set changed during indexing; retry");
+                    }
+                    for (var entry : projects.entrySet()) {
+                        if (!entry.getValue().equals(host.enumerateModules(entry.getKey()))) {
+                            throw new IOException("Module enumeration changed during indexing; retry");
+                        }
+                    }
                 }
                 if (!job.stopping() && existing && skipped > 0) {
-                    restoreSkippedModules(build, published, previousManifest, manifest, job, pending);
+                    var addresses = manifest.keySet().stream().filter(k -> k.startsWith(KeywordIndex.SKIPPED))
+                        .map(k -> k.substring(8)).filter(a -> "0".equals(manifest.get(KeywordIndex.DOCS + a)))
+                        .collect(java.util.stream.Collectors.toSet());
+                    build.restoreModules(published, addresses, java.util.Objects.equals(
+                        previousManifest.data().get(VECTOR_IDENTITY), manifest.get(VECTOR_IDENTITY)), effectiveSettings().scope(), pending);
+                    job.vectorCount.set(build.vectorCount());
+                    manifest.put(VECTOR_COUNT, Long.toString(job.vectorCount.get()));
                 }
                 boolean complete = !job.stopping();
                 if (complete && !existing) { complete = job.beginPublication(); }
                 checkpoint(build, manifest, job, processed, skipped, complete, !existing);
             }
             job.closePrior();
-            if (existing && !job.stopping()) { publishStaged(job, published, target, manifest); }
-        }
-    }
-
-    /** Records what a folder scan found in the manifest: its configuration, settings, stamp, and counts. */
-    private void recordScan(Map<String, String> manifest, Source source, FolderCorpus.Scan scan, List<String> projectNames) {
-        manifest.put(source + CONFIG, folderConfig(source, projectNames));
-        manifest.put(source + SETTINGS, folderSettings(source));
-        manifest.put(source + STAMP, scan.stamp());
-        manifest.put(source + ":searched", scan.searched().toString());
-        manifest.put(source + ":missing", summarize(scan.missing()));
-        manifest.put(source + ":missingCount", Integer.toString(scan.missing().size()));
-        manifest.put(source + ":files", Integer.toString(scan.files().size()));
-        manifest.put(source + ":otherKind", Integer.toString(scan.otherKind()));
-        manifest.put(source + ":ignored", Integer.toString(scan.ignored()));
-    }
-
-    /** Remembers the prior document count of each module in scope and, under the same chunker, of each file of an unchanged folder configuration. */
-    private void rememberPriorCounts(Map<String, String> prior, Map<String, Long> priorCounts,
-        Map<String, SemanticHost.ProjectModules> projects, Map<Source, FolderCorpus.Scan> folders, Map<String, String> manifest) {
-        for (var entry : projects.entrySet()) {
-            for (String path : entry.getValue().paths()) {
-                if (effectiveSettings().scope().includes(MethodExtractor.kind(path))) {
-                    rememberCount(prior, priorCounts, KeywordIndex.DOCS + entry.getKey() + "/" + path);
+            if (existing && !job.stopping()) {
+                // ProjectLock serializes writers. Lucene commits atomically replace the reader snapshot.
+                boolean committed = published.publish(target, manifest, () -> {
+                    job.progress("Publishing generation");
+                    fireChanged();
+                    return job.beginPublication();
+                });
+                if (!committed) { return; }
+                synchronized (ioLock) {
+                    job.modified = true;
+                    queryProblems.remove(job.base);
                 }
-            }
-        }
-        if (!FolderChunker.VERSION.equals(prior.get(FOLDER_CHUNKER_VERSION))) { return; }
-        for (var entry : folders.entrySet()) {
-            String config = entry.getKey() + CONFIG;
-            if (manifest.get(config).equals(prior.get(config))) {
-                for (var file : entry.getValue().files()) {
-                    rememberCount(prior, priorCounts, FILE_DOCS + file.address());
-                }
+                target.clear();
             }
         }
     }
@@ -905,123 +978,6 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             for (var file : scan.files()) { fileSizes.put(FILE_DOCS + file.address(), file.size()); }
         }
         return fileSizes;
-    }
-
-    /**
-     * Opens a vector cache run and checks the provider; a usable provider's generation is recorded in the manifest.
-     * A failure is recorded on the job. Returns the run, which stays open after a later failure.
-     */
-    private VectorCache.Run beginVectorRun(Job job, Map<String, String> manifest, long documents) {
-        VectorCache.Run cacheRun = null;
-        try {
-            cacheRun = cache.beginRun();
-            cache.register(root);
-            if (job.vectorError == null) {
-                checkVectors(job);
-                manifest.put(VECTOR_IDENTITY, vectors.generationIdentity());
-                manifest.put(VECTOR_STORAGE, HALF_16);
-                manifest.put(CANARY_TEXTS, String.join("\n", VectorSession.CANARIES));
-                manifest.put(CANARIES_2, vectors.canaryHeader());
-                job.vectorRate.set(new IndexRate(clock, documents));
-            }
-        } catch (IOException e) {
-            job.vectorError = reason(e);
-            if (!job.vectorUnavailable) { job.failVector(e); }
-        }
-        return cacheRun;
-    }
-
-    /** Opens the published vectors for reuse when the cache still holds their generation; a failure only skips the reuse. */
-    private void reusePublishedVectors(Job job, KeywordIndex published, KeywordIndex.Manifest previousManifest, Map<String, String> manifest) {
-        var oldIdentity = previousManifest.data().get(VECTOR_IDENTITY);
-        try {
-            var header = cache.header(vectors.identity);
-            if (!header.pending() && !header.canaries().isEmpty() &&
-                (vectors.identity + ":" + header.epoch()).equals(oldIdentity) &&
-                (!manifest.containsKey(VECTOR_IDENTITY) || oldIdentity.equals(manifest.get(VECTOR_IDENTITY)))) {
-                for (String field : List.of(VECTOR_IDENTITY, VECTOR_STORAGE, CANARY_TEXTS, CANARIES_2)) {
-                    if (previousManifest.data().containsKey(field)) {
-                        manifest.putIfAbsent(field, previousManifest.data().get(field));
-                    }
-                }
-                job.priorVectors = published.new PriorVectors();
-            }
-        } catch (IOException e) {
-            job.progress("Cannot reuse published vectors: " + reason(e));
-        }
-    }
-
-    /**
-     * Resumes from the saved checkpoint: its manifest with this pass's fresh folder data, and its counters.
-     * Returns the modules to retry: those not verified by a fingerprint, whose entries are dropped.
-     */
-    private static Set<String> resumeCheckpoint(Map<String, String> manifest, KeywordIndex.Manifest saved,
-        Map<ModuleAddress, SemanticHost.ModuleFingerprint> fingerprints, Job job) {
-        var freshFolderData = new LinkedHashMap<>(manifest);
-        manifest.putAll(saved.data());
-        manifest.keySet().removeIf(k -> k.startsWith(LANG) || k.startsWith(MODULES));
-        manifest.putAll(freshFolderData);
-        manifest.remove(REASON);
-        // Retry incomplete modules, preserving only fingerprint-verified modules.
-        var verified = fingerprints.keySet().stream().map(a -> a.project() + "/" + a.path()).collect(java.util.stream.Collectors.toSet());
-        Set<String> retryModules = manifest.keySet().stream()
-            .filter(k -> k.startsWith(KeywordIndex.FINGERPRINT) || k.startsWith(KeywordIndex.SKIPPED) || k.startsWith(KeywordIndex.DOCS))
-            .map(k -> k.substring(k.indexOf(':') + 1))
-            .filter(address -> !verified.contains(address))
-            .collect(java.util.stream.Collectors.toSet());
-        for (String address : retryModules) {
-            manifest.remove(KeywordIndex.FINGERPRINT + address);
-            manifest.remove(KeywordIndex.DOCS + address);
-            manifest.remove(KeywordIndex.SKIPPED + address);
-        }
-        job.vectorCount.set(Long.parseLong(manifest.getOrDefault(VECTOR_COUNT, "0")));
-        job.embedded.set(Long.parseLong(manifest.getOrDefault(EMBEDDED, "0")));
-        job.cacheHits.set(Long.parseLong(manifest.getOrDefault(CACHE_HITS, "0")));
-        return retryModules;
-    }
-
-    /** Fails the pass when the project set or a project's module list changed while it ran; an undetermined set is re-checked later. */
-    private void requireUnchangedWorkspace(Job job, Map<String, SemanticHost.ProjectModules> projects) throws IOException {
-        // An undetermined set (a project still registering) keeps this pass but re-checks membership later.
-        var live = liveProjects();
-        if (live == null) { job.recheckMembership = true; }
-        else if (!live.equals(job.projectNames)) {
-            job.recheckMembership = true;
-            throw new IOException("Workspace project set changed during indexing; retry");
-        }
-        for (var entry : projects.entrySet()) {
-            if (!entry.getValue().equals(host.enumerateModules(entry.getKey()))) {
-                throw new IOException("Module enumeration changed during indexing; retry");
-            }
-        }
-    }
-
-    /** Restores from the published index the skipped modules that produced no documents in this pass. */
-    private void restoreSkippedModules(KeywordIndex.Build build, KeywordIndex published, KeywordIndex.Manifest previousManifest,
-        Map<String, String> manifest, Job job, List<IndexedDocument> pending) throws IOException {
-        var addresses = manifest.keySet().stream().filter(k -> k.startsWith(KeywordIndex.SKIPPED))
-            .map(k -> k.substring(8)).filter(a -> "0".equals(manifest.get(KeywordIndex.DOCS + a)))
-            .collect(java.util.stream.Collectors.toSet());
-        build.restoreModules(published, addresses, java.util.Objects.equals(
-            previousManifest.data().get(VECTOR_IDENTITY), manifest.get(VECTOR_IDENTITY)), effectiveSettings().scope(), pending);
-        job.vectorCount.set(build.vectorCount());
-        manifest.put(VECTOR_COUNT, Long.toString(job.vectorCount.get()));
-    }
-
-    /** Publishes the staged generation; once committed, the job has modified the index and its query problem is cleared. */
-    private void publishStaged(Job job, KeywordIndex published, KeywordIndex target, Map<String, String> manifest) throws IOException {
-        // ProjectLock serializes writers. Lucene commits atomically replace the reader snapshot.
-        boolean committed = published.publish(target, manifest, () -> {
-            job.progress("Publishing generation");
-            fireChanged();
-            return job.beginPublication();
-        });
-        if (!committed) { return; }
-        synchronized (ioLock) {
-            job.modified = true;
-            queryProblems.remove(job.base);
-        }
-        target.clear();
     }
 
     private boolean resumable(KeywordIndex.Manifest saved, Map<String, String> next,
