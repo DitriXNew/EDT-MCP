@@ -9,10 +9,12 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
@@ -33,6 +35,8 @@ import org.eclipse.core.resources.IncrementalProjectBuilder;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonParser;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.dt.core.lifecycle.IDtProjectResourceLifecycleBootstrap;
@@ -63,6 +67,7 @@ import com.ditrix.edt.mcp.server.utils.CleanRestartEpoch;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
+import com.ditrix.edt.mcp.server.utils.InterruptiblePause;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter.ProjectRestartWaiter;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
@@ -212,7 +217,7 @@ public class CleanProjectTool implements IMcpTool
                 "Projects whose final context start or restart completion is unconfirmed.") //$NON-NLS-1$
             .stringArrayProperty(RECOVERED, "Dependent projects started after this call's recovery attempt following an incomplete EDT restart.") //$NON-NLS-1$
             .stringArrayProperty(DEPENDENTS_STILL_BUILDING, "Dependent projects restarted by this clean whose derived data had not settled when the wait ended.") //$NON-NLS-1$
-            .stringArrayProperty("busyProjects", //$NON-NLS-1$
+            .stringArrayProperty(KEY_BUSY_PROJECTS,
                 "On a refusal before the clean began: projects of the cleaned configuration that were still " //$NON-NLS-1$
                 + "building, or whose state or configuration could not be read.") //$NON-NLS-1$
             .stringProperty(RESTART_FAILURE, "Platform restart status and exception messages.") //$NON-NLS-1$
@@ -378,7 +383,51 @@ public class CleanProjectTool implements IMcpTool
     static String revalidationClean(BackgroundJobs registry, CleanRunner runner, String projectName,
         long cleanTimeoutMs, long waitMs)
     {
-        return submit(registry, runner, projectName, cleanTimeoutMs, waitMs);
+        return submit(registry, (name, timeoutMs, hooks) -> cleanOnceBuildEnded(runner, name, timeoutMs, hooks),
+            projectName, cleanTimeoutMs, waitMs);
+    }
+
+    /** How long a revalidation waits for a build that is under way: the export before it usually starts one. */
+    private static final long EXPORT_BUILD_WAIT_SECONDS = 60;
+    private static final long EXPORT_BUILD_POLL_MS = 500;
+
+    /** Runs the clean, and runs it again while it is refused, with nothing done, because a project is building. */
+    private static String cleanOnceBuildEnded(CleanRunner runner, String projectName, long cleanTimeoutMs,
+        CleanJobHooks hooks) throws Exception // NOSONAR as the runner's
+    {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(EXPORT_BUILD_WAIT_SECONDS);
+        AtomicBoolean committed = new AtomicBoolean();
+        Set<String> reported = new HashSet<>();
+        CleanJobHooks repeated = new CleanJobHooks(() -> {
+            committed.set(true);
+            return hooks.commit().getAsBoolean();
+        }, hooks.retainSlot(), line -> {
+            if (reported.add(line))
+            {
+                hooks.progress().accept(line);
+            }
+        }, hooks.deadlineNanos());
+        while (true)
+        {
+            String answer = runner.run(projectName, cleanTimeoutMs, repeated);
+            long now = System.nanoTime();
+            if (committed.get() || !refusedAsBuilding(answer) || until - now <= 0 || hooks.deadlineNanos() - now <= 0)
+            {
+                return answer;
+            }
+            repeated.progress().accept("Waiting for EDT to finish its build"); //$NON-NLS-1$
+            if (!InterruptiblePause.pause(EXPORT_BUILD_POLL_MS))
+            {
+                return answer;
+            }
+        }
+    }
+
+    /** Whether {@link #familyAdmission} refused the clean and named a building project. */
+    private static boolean refusedAsBuilding(String answer)
+    {
+        return JsonParser.parseString(answer).getAsJsonObject().get(KEY_BUSY_PROJECTS) instanceof JsonArray busy
+            && !busy.isEmpty();
     }
 
     /** Runs the whole clean for one request; production is {@link #cleanProjectImpl}, tests substitute a latch. */
@@ -409,6 +458,8 @@ public class CleanProjectTool implements IMcpTool
     {
     }
 
+    private static final String KEY_BUSY_PROJECTS = "busyProjects"; //$NON-NLS-1$
+
     /**
      * #1106: the refusal of a clean while a project of the configuration of one of {@code targets} - the target, its
      * base, a sibling extension - is still building, or while that cannot be read; {@code null} when it may begin.
@@ -433,7 +484,7 @@ public class CleanProjectTool implements IMcpTool
                 + PlatformFailures.describe(e) + ")").toJson(); //$NON-NLS-1$
         }
         return refusal == null ? null
-            : cleanBuildNotStarted(refusal.why(), true).put("busyProjects", refusal.busyProjects()).toJson(); //$NON-NLS-1$
+            : cleanBuildNotStarted(refusal.why(), true).put(KEY_BUSY_PROJECTS, refusal.busyProjects()).toJson();
     }
 
     /** The production readings of {@link CleanFamilyPreflight}. */
