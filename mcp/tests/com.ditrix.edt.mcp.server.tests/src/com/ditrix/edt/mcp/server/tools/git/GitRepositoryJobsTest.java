@@ -168,7 +168,16 @@ public class GitRepositoryJobsTest
 
         assertEquals(Status.CANCELLED, jobs.await(id, 60_000).getStatus());
         assertEquals("the work tree is untouched", "first", content()); //$NON-NLS-1$ //$NON-NLS-2$
-        assertNull("the repository is free again", git.activeJobRefusal(argv("commit -m x"), workTree(), PROJECT)); //$NON-NLS-1$ //$NON-NLS-2$
+        awaitRepositoryFree();
+    }
+
+    /** The end of a job is published before its worker lets the repository go. */
+    private void awaitRepositoryFree() throws Exception
+    {
+        while (git.activeJobRefusal(argv("commit -m x"), workTree(), PROJECT) != null) //$NON-NLS-1$
+        {
+            Thread.sleep(5); // the class timeout ends a repository that is never freed
+        }
     }
 
     @Test

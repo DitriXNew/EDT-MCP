@@ -14,12 +14,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
-import java.util.AbstractSet;
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -549,9 +548,8 @@ public class ProjectRevalidationJobsTest
                 delegate.setAccessible(true);
                 Field projects = BackgroundJobAdmission.class.getDeclaredField("running"); //$NON-NLS-1$
                 projects.setAccessible(true);
-                Object projectKey = ((Map<?, ?>)projects.get(delegate.get(admission))).keySet().iterator().next();
-                projects.set(delegate.get(admission),
-                    new AdmissionReadBarrier(projectKey, id, inspected, returnAdmission));
+                projects.set(delegate.get(admission), new AdmissionReadBarrier(
+                    (Collection<?>)projects.get(delegate.get(admission)), inspected, returnAdmission));
                 FutureTask<Submission> duplicate = new FutureTask<>(() -> admission.start("Test", progress -> { //$NON-NLS-1$
                     duplicateRan.set(true);
                     return "must not run"; //$NON-NLS-1$
@@ -749,58 +747,40 @@ public class ProjectRevalidationJobsTest
         }
     }
 
-    /** Pauses after the claim read in both the old two-lookup and the single-pass implementations. */
-    private static final class AdmissionReadBarrier extends HashMap<Object, String>
+    /** The held targets, pausing once after the read that decides an admission. */
+    private static final class AdmissionReadBarrier extends ArrayList<Object>
     {
         private static final long serialVersionUID = 1L;
         private final CountDownLatch inspected;
         private final CountDownLatch returnAdmission;
         private final AtomicBoolean armed = new AtomicBoolean(true);
 
-        AdmissionReadBarrier(Object key, String id, CountDownLatch inspected, CountDownLatch returnAdmission)
+        AdmissionReadBarrier(Collection<?> held, CountDownLatch inspected, CountDownLatch returnAdmission)
         {
-            put(key, id);
+            super(held);
             this.inspected = inspected;
             this.returnAdmission = returnAdmission;
         }
 
         @Override
-        public String get(Object key)
+        public Iterator<Object> iterator()
         {
-            afterRead();
-            return super.get(key);
-        }
-
-        @Override
-        public Set<Map.Entry<Object, String>> entrySet()
-        {
-            Set<Map.Entry<Object, String>> entries = super.entrySet();
-            return new AbstractSet<>()
+            Iterator<Object> iterator = super.iterator();
+            return new Iterator<>()
             {
                 @Override
-                public int size() { return entries.size(); }
+                public boolean hasNext()
+                {
+                    boolean more = iterator.hasNext();
+                    if (!more) { afterRead(); }
+                    return more;
+                }
 
                 @Override
-                public Iterator<Map.Entry<Object, String>> iterator()
-                {
-                    Iterator<Map.Entry<Object, String>> iterator = entries.iterator();
-                    return new Iterator<>()
-                    {
-                        @Override
-                        public boolean hasNext()
-                        {
-                            boolean more = iterator.hasNext();
-                            if (!more) { afterRead(); }
-                            return more;
-                        }
+                public Object next() { return iterator.next(); }
 
-                        @Override
-                        public Map.Entry<Object, String> next() { return iterator.next(); }
-
-                        @Override
-                        public void remove() { iterator.remove(); }
-                    };
-                }
+                @Override
+                public void remove() { iterator.remove(); }
             };
         }
 

@@ -6,6 +6,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.lang.reflect.Field;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -93,9 +95,18 @@ public class WorkHoldTest
     {
         CountDownLatch childStarted = new CountDownLatch(1);
         CountDownLatch childEnd = new CountDownLatch(1);
-        Job[] jobs = {untilTheEnd(() -> McpJobs.schedule(child(childStarted, childEnd))), untilTheEnd(() -> { })};
+        assertTheFollowUpAloneKeepsTheHold(untilTheEnd(() -> McpJobs.schedule(child(childStarted, childEnd))),
+            childStarted, childEnd);
+    }
+
+    @Test
+    public void whatTheEndOfAnOutlivingJobStartsKeepsTheHoldToo() throws Exception
+    {
+        CountDownLatch childStarted = new CountDownLatch(1);
+        CountDownLatch childEnd = new CountDownLatch(1);
+        Job job = untilTheEnd(() -> { });
         // The late conclusion of a job starts its follow-up from the job's end.
-        jobs[1].addJobChangeListener(new JobChangeAdapter()
+        job.addJobChangeListener(new JobChangeAdapter()
         {
             @Override
             public void done(IJobChangeEvent event)
@@ -103,20 +114,50 @@ public class WorkHoldTest
                 McpJobs.schedule(child(childStarted, childEnd));
             }
         });
-        for (Job job : jobs)
+        assertTheFollowUpAloneKeepsTheHold(job, childStarted, childEnd);
+    }
+
+    private void assertTheFollowUpAloneKeepsTheHold(Job parent, CountDownLatch childStarted, CountDownLatch childEnd)
+        throws Exception
+    {
+        WorkHold operation;
+        try (WorkHold hold = WorkHold.enter(released::incrementAndGet))
         {
-            AtomicInteger before = new AtomicInteger();
-            try (WorkHold hold = WorkHold.enter(before::incrementAndGet))
-            {
-                McpJobs.schedule(job);
-            }
-            end.countDown();
-            await(childStarted);
-            job.join();
-            Thread.sleep(50);
-            assertEquals("the follow-up runs", 0, before.get()); //$NON-NLS-1$
+            operation = hold;
+            McpJobs.schedule(parent);
         }
-        childEnd.countDown();
+        end.countDown();
+        try
+        {
+            await(childStarted);
+            awaitEndReported(operation, parent);
+            assertEquals("the follow-up runs", 0, released.get()); //$NON-NLS-1$
+        }
+        finally
+        {
+            childEnd.countDown();
+        }
+        awaitReleased();
+    }
+
+    /** The parent has given its part back once the hold no longer tracks it: a join returns before that. */
+    private static void awaitEndReported(WorkHold hold, Job job) throws Exception
+    {
+        Field tracked = WorkHold.class.getDeclaredField("jobs"); //$NON-NLS-1$
+        tracked.setAccessible(true);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        for (;;)
+        {
+            synchronized (hold)
+            {
+                if (!((Set<?>)tracked.get(hold)).contains(job))
+                {
+                    return;
+                }
+            }
+            assertTrue("the end of the parent was never reported", System.nanoTime() < deadline); //$NON-NLS-1$
+            Thread.sleep(5);
+        }
     }
 
     private static Job child(CountDownLatch started, CountDownLatch end)

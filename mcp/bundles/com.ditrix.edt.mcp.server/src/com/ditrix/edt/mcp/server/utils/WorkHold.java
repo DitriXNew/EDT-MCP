@@ -32,13 +32,12 @@ public final class WorkHold implements AutoCloseable
 
     private static final ThreadLocal<WorkHold> CURRENT = new ThreadLocal<>();
 
-    private final Runnable release;
+    private final SharedRelease parts;
     private final Set<Job> jobs = new HashSet<>();
-    private int holds = 1;
 
     private WorkHold(Runnable release)
     {
-        this.release = release;
+        parts = new SharedRelease(release);
     }
 
     /**
@@ -96,14 +95,9 @@ public final class WorkHold implements AutoCloseable
     }
 
     /** @return ends one more part of the hold; idempotent */
-    public synchronized Runnable retain()
+    public Runnable retain()
     {
-        if (holds == 0)
-        {
-            return () -> { };
-        }
-        holds++;
-        return Runnables.once(this::giveBack);
+        return parts.hold();
     }
 
     /** {@link #retain()} for a job about to be scheduled; the callback runs when the job has ended or was not taken. */
@@ -128,7 +122,7 @@ public final class WorkHold implements AutoCloseable
     {
         CURRENT.remove();
         awaitEndReports();
-        giveBack();
+        parts.creatorHold().run();
     }
 
     /** A job is joined before its listeners have heard of its end: waits for that, not for a running job. */
@@ -147,17 +141,5 @@ public final class WorkHold implements AutoCloseable
                 return;
             }
         }
-    }
-
-    private void giveBack()
-    {
-        synchronized (this)
-        {
-            if (--holds > 0)
-            {
-                return;
-            }
-        }
-        release.run();
     }
 }
