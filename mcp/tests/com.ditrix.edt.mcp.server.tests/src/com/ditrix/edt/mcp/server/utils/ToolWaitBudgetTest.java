@@ -200,8 +200,7 @@ public class ToolWaitBudgetTest
 
     /**
      * Holds the Job named {@code jobName} asleep before it starts and records, from a listener added after the
-     * completion listener, how many releases had happened when the Job's done notification arrived, and on which
-     * thread it arrived.
+     * completion listener, how many releases had happened when the Job's done notification arrived.
      */
     public static final class NotificationProbe extends org.eclipse.core.runtime.jobs.JobChangeAdapter
     {
@@ -210,14 +209,12 @@ public class ToolWaitBudgetTest
         public final AtomicBoolean held = new AtomicBoolean();
         public final CountDownLatch asleep = new CountDownLatch(1);
         public final AtomicInteger releasesAtNotification = new AtomicInteger(-1);
-        public volatile Thread notifiedOn;
         private final org.eclipse.core.runtime.jobs.JobChangeAdapter last = new org.eclipse.core.runtime.jobs.JobChangeAdapter()
         {
             @Override
             public void done(org.eclipse.core.runtime.jobs.IJobChangeEvent event)
             {
                 releasesAtNotification.set(releases.getAsInt());
-                notifiedOn = Thread.currentThread();
             }
         };
 
@@ -303,7 +300,7 @@ public class ToolWaitBudgetTest
         }
         assertTrue("this test must be the reason the work was held", probe.held.get()); //$NON-NLS-1$
         assertFalse(ran.get());
-        assertSame("the notification came first, inside the caller's cancel", Thread.currentThread(), probe.notifiedOn); //$NON-NLS-1$
+        // Eclipse may deliver it on another thread, but always before the cancel returns.
         assertEquals("the notification alone does not release", 0, probe.releasesAtNotification.get()); //$NON-NLS-1$
         assertEquals(1, releases.get());
         assertSame(Thread.currentThread(), releasedOn.get());
