@@ -173,29 +173,42 @@ public final class ToolWaitBudget
             }
             else if (!entered)
             {
-                String why = switch (outcome)
-                {
-                    case INTERRUPTED -> "the wait for it was interrupted"; //$NON-NLS-1$
-                    case NOT_RUN -> "its job was cancelled"; //$NON-NLS-1$
-                    default -> "its " + seconds + " s budget elapsed first"; //$NON-NLS-1$ //$NON-NLS-2$
-                };
-                head = String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, name, why);
-                if (!mutating && !priorMutation && !recorded)
-                {
-                    head += " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE; //$NON-NLS-1$
-                }
+                head = notStartedHead(name, outcome, seconds, !mutating && !priorMutation && !recorded);
             }
             else
             {
-                head = String.format(Locale.ROOT, McpConstants.OPERATION_DID_NOT_FINISH, name, seconds)
-                    + McpConstants.ENDS_THE_WAIT
-                    + (failure == null || failure instanceof OperationCanceledException ? "" //$NON-NLS-1$
-                        : " Failure: " + PlatformFailures.describe(failure) + "."); //$NON-NLS-1$ //$NON-NLS-2$
+                head = notFinishedHead(name, seconds, failure);
             }
             answer = (errorPayload ? ToolResult.parse(answer) : ToolResult.error(head))
                 .put(ToolResult.KEY_ERROR, head).toJson();
         }
         return MutationMarkers.markErrorAfterAdmittedMutation(answer, mutating || priorMutation);
+    }
+
+    /** The failure text of an operation that never started; {@code retryIsSafe} when nothing could have changed. */
+    private static String notStartedHead(String name, BoundedJob.Outcome outcome, long seconds, boolean retryIsSafe)
+    {
+        String why = switch (outcome)
+        {
+            case INTERRUPTED -> "the wait for it was interrupted"; //$NON-NLS-1$
+            case NOT_RUN -> "its job was cancelled"; //$NON-NLS-1$
+            default -> "its " + seconds + " s budget elapsed first"; //$NON-NLS-1$ //$NON-NLS-2$
+        };
+        String head = String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, name, why);
+        if (retryIsSafe)
+        {
+            head += " " + McpConstants.NOTHING_RAN_RETRY_IS_SAFE; //$NON-NLS-1$
+        }
+        return head;
+    }
+
+    /** The failure text of an operation that started but did not finish within its wait. */
+    private static String notFinishedHead(String name, long seconds, Throwable failure)
+    {
+        return String.format(Locale.ROOT, McpConstants.OPERATION_DID_NOT_FINISH, name, seconds)
+            + McpConstants.ENDS_THE_WAIT
+            + (failure == null || failure instanceof OperationCanceledException ? "" //$NON-NLS-1$
+                : " Failure: " + PlatformFailures.describe(failure) + "."); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

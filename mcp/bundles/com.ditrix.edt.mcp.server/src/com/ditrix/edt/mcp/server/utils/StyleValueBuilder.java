@@ -196,19 +196,7 @@ public final class StyleValueBuilder
         }
         if (source != null)
         {
-            if (sources > 1 || color.size() != 1)
-            {
-                return Result.error("A named 'color' must be exactly one of {style:'<name>'}, " //$NON-NLS-1$
-                    + "{palette:'<name>'}, {web:'<name>'} or {windows:'<name>'}, with no RGB or other " //$NON-NLS-1$
-                    + "members."); //$NON-NLS-1$
-            }
-            String name = strictStringMember(color, source);
-            if (name == null || name.trim().isEmpty())
-            {
-                return Result.error("A named 'color' needs a non-empty string name: " //$NON-NLS-1$
-                    + "{color:{" + source + ":'<name>'}}."); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            return namedColor(source, name.trim(), namedColors);
+            return buildNamedColor(color, source, sources, namedColors);
         }
         Integer red = intMember(color, "red"); //$NON-NLS-1$
         Integer green = intMember(color, "green"); //$NON-NLS-1$
@@ -231,6 +219,25 @@ public final class StyleValueBuilder
         colorValue.setValue(colorDef);
         return Result.ok(colorValue, StyleElementType.COLOR,
             "Color RGB(" + red + ", " + green + ", " + blue + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    /** A color named by {@code source}, the only one of the {@code sources} named members of {@code color}. */
+    private static Result buildNamedColor(JsonObject color, String source, int sources,
+        NamedColorResolver namedColors)
+    {
+        if (sources > 1 || color.size() != 1)
+        {
+            return Result.error("A named 'color' must be exactly one of {style:'<name>'}, " //$NON-NLS-1$
+                + "{palette:'<name>'}, {web:'<name>'} or {windows:'<name>'}, with no RGB or other " //$NON-NLS-1$
+                + "members."); //$NON-NLS-1$
+        }
+        String name = strictStringMember(color, source);
+        if (name == null || name.trim().isEmpty())
+        {
+            return Result.error("A named 'color' needs a non-empty string name: " //$NON-NLS-1$
+                + "{color:{" + source + ":'<name>'}}."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return namedColor(source, name.trim(), namedColors);
     }
 
     /**
@@ -470,30 +477,40 @@ public final class StyleValueBuilder
             {
                 return "Unknown font member '" + key + "'."; //$NON-NLS-1$ //$NON-NLS-2$
             }
-            if (FACE_NAME.equals(key))
+            String refusal = strictFontValueRefusal(font, key, value);
+            if (refusal != null)
             {
-                String face = strictStringMember(font, key);
-                if (face == null || face.trim().isEmpty())
-                {
-                    return "Font 'faceName' must be a non-empty string, got " + value + "."; //$NON-NLS-1$ //$NON-NLS-2$
-                }
+                return refusal;
             }
-            else if (FONT_FLAGS.contains(key))
+        }
+        return null;
+    }
+
+    /** The strict policy's refusal for the known member {@code key} when its value is not of its type, or null. */
+    private static String strictFontValueRefusal(JsonObject font, String key, JsonElement value)
+    {
+        if (FACE_NAME.equals(key))
+        {
+            String face = strictStringMember(font, key);
+            if (face == null || face.trim().isEmpty())
             {
-                if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
-                {
-                    return "Font '" + key + "' must be true or false, got " + value + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                }
+                return "Font 'faceName' must be a non-empty string, got " + value + "."; //$NON-NLS-1$ //$NON-NLS-2$
             }
-            else
+            return null;
+        }
+        if (FONT_FLAGS.contains(key))
+        {
+            if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
             {
-                Integer number = value != null && value.isJsonPrimitive()
-                    && value.getAsJsonPrimitive().isNumber() ? intMember(font, key) : null;
-                if (number == null || number <= 0)
-                {
-                    return "Font '" + key + "' must be a positive integer, got " + value + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                }
+                return "Font '" + key + "' must be true or false, got " + value + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             }
+            return null;
+        }
+        Integer number = value != null && value.isJsonPrimitive()
+            && value.getAsJsonPrimitive().isNumber() ? intMember(font, key) : null;
+        if (number == null || number <= 0)
+        {
+            return "Font '" + key + "' must be a positive integer, got " + value + "."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         return null;
     }

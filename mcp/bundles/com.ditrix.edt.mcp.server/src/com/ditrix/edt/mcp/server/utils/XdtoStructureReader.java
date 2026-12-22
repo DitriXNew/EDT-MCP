@@ -100,69 +100,92 @@ public final class XdtoStructureReader
             .append(normalized).append("\n\n"); //$NON-NLS-1$
         if (parts.length == 2 && !parts[1].isEmpty())
         {
-            String name = parts[1];
-            if (XdtoWriter.KIND_OBJECT_TYPE.equalsIgnoreCase(parts[0]))
-            {
-                if (name.startsWith("\"")) //$NON-NLS-1$
-                {
-                    String quoted = renderQuotedObjectMember(sb, pkg, name, limit, offset);
-                    if (quoted != null) { return new MemberResult(quoted, null); }
-                }
-                ObjectType type = findNamed(pkg.getObjects(), name, ObjectType::getName);
-                if (type != null)
-                {
-                    List<Property> properties = page(sb, type.getProperties(), limit, offset);
-                    renderObjectType(sb, type, properties);
-                    return new MemberResult(sb.toString(), null);
-                }
-                ObjectType owner = null;
-                for (ObjectType candidate : pkg.getObjects())
-                {
-                    String candidateName = candidate.getName();
-                    if (candidateName != null && name.startsWith(candidateName)
-                        && name.regionMatches(true, candidateName.length(), PROPERTY_SEPARATOR,
-                            0, PROPERTY_SEPARATOR.length())
-                        && (owner == null || candidate.getName().length() > owner.getName().length()))
-                    {
-                        owner = candidate;
-                    }
-                }
-                if (owner != null)
-                {
-                    String propertyName = name.substring(owner.getName().length() + PROPERTY_SEPARATOR.length());
-                    Property property = findNamed(owner.getProperties(), unquoteName(propertyName), Property::getName);
-                    if (property != null)
-                    {
-                        renderPropertyTable(sb, List.of(property));
-                        return new MemberResult(sb.toString(), null);
-                    }
-                }
-            }
-            else if (VALUE_TYPE.equalsIgnoreCase(parts[0]))
-            {
-                ValueType type = findNamed(pkg.getTypes(), unquoteName(name), ValueType::getName);
-                if (type != null)
-                {
-                    List<Enumeration> values = page(sb, type.getEnumerations(), limit, offset);
-                    renderValueType(sb, type, values);
-                    return new MemberResult(sb.toString(), null);
-                }
-            }
-            else if ("Property".equalsIgnoreCase(parts[0])) //$NON-NLS-1$
-            {
-                Property property = findNamed(pkg.getProperties(), unquoteName(name), Property::getName);
-                if (property != null)
-                {
-                    renderPropertyTable(sb, List.of(property));
-                    return new MemberResult(sb.toString(), null);
-                }
-            }
+            String text = renderKindMember(sb, pkg, parts[0], parts[1], limit, offset);
+            if (text != null) { return new MemberResult(text, null); }
         }
         return new MemberResult(null, "XDTO member not found: '" + fqn //$NON-NLS-1$
             + "'. Read package '" + packageFqn //$NON-NLS-1$
             + "' with limit/offset; use ObjectType.<Name>, ValueType.<Name>, Property.<Name>, or " //$NON-NLS-1$
             + "ObjectType.<Name>.Property.<Name>. XML Names are case-sensitive; " //$NON-NLS-1$
             + "quote a Name to disambiguate dots, e.g. ObjectType.\"A.B\"."); //$NON-NLS-1$
+    }
+
+    /** Renders the member {@code name} of the address kind {@code kind}; {@code null} when there is none. */
+    private static String renderKindMember(StringBuilder sb, Package pkg, String kind, String name, int limit,
+        int offset)
+    {
+        if (XdtoWriter.KIND_OBJECT_TYPE.equalsIgnoreCase(kind))
+        {
+            return renderObjectTypeMember(sb, pkg, name, limit, offset);
+        }
+        if (VALUE_TYPE.equalsIgnoreCase(kind))
+        {
+            ValueType type = findNamed(pkg.getTypes(), unquoteName(name), ValueType::getName);
+            if (type != null)
+            {
+                List<Enumeration> values = page(sb, type.getEnumerations(), limit, offset);
+                renderValueType(sb, type, values);
+                return sb.toString();
+            }
+            return null;
+        }
+        if ("Property".equalsIgnoreCase(kind)) //$NON-NLS-1$
+        {
+            Property property = findNamed(pkg.getProperties(), unquoteName(name), Property::getName);
+            if (property != null)
+            {
+                renderPropertyTable(sb, List.of(property));
+                return sb.toString();
+            }
+        }
+        return null;
+    }
+
+    /** Renders an ObjectType member: a whole type, else a property of the longest type prefix; or {@code null}. */
+    private static String renderObjectTypeMember(StringBuilder sb, Package pkg, String name, int limit, int offset)
+    {
+        if (name.startsWith("\"")) //$NON-NLS-1$
+        {
+            String quoted = renderQuotedObjectMember(sb, pkg, name, limit, offset);
+            if (quoted != null) { return quoted; }
+        }
+        ObjectType type = findNamed(pkg.getObjects(), name, ObjectType::getName);
+        if (type != null)
+        {
+            List<Property> properties = page(sb, type.getProperties(), limit, offset);
+            renderObjectType(sb, type, properties);
+            return sb.toString();
+        }
+        ObjectType owner = longestOwnerPrefix(pkg.getObjects(), name);
+        if (owner != null)
+        {
+            String propertyName = name.substring(owner.getName().length() + PROPERTY_SEPARATOR.length());
+            Property property = findNamed(owner.getProperties(), unquoteName(propertyName), Property::getName);
+            if (property != null)
+            {
+                renderPropertyTable(sb, List.of(property));
+                return sb.toString();
+            }
+        }
+        return null;
+    }
+
+    /** The ObjectType whose Name followed by {@code .Property.} is the longest prefix of {@code name}, or null. */
+    private static ObjectType longestOwnerPrefix(List<ObjectType> objects, String name)
+    {
+        ObjectType owner = null;
+        for (ObjectType candidate : objects)
+        {
+            String candidateName = candidate.getName();
+            if (candidateName != null && name.startsWith(candidateName)
+                && name.regionMatches(true, candidateName.length(), PROPERTY_SEPARATOR,
+                    0, PROPERTY_SEPARATOR.length())
+                && (owner == null || candidate.getName().length() > owner.getName().length()))
+            {
+                owner = candidate;
+            }
+        }
+        return owner;
     }
 
     /** XML Names cannot contain quotes, so quoted Names need no escape grammar. */

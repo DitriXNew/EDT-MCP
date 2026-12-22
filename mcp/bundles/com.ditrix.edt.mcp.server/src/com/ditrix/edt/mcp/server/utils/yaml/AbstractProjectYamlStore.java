@@ -250,8 +250,7 @@ public abstract class AbstractProjectYamlStore<S> {
         try {
             held = Held.open(location, false);
             if (held == Held.BUSY) {
-                S current = cached(project, entry);
-                return refuseChange(operation.apply(current != null ? copy(current) : emptyStorage()), changed);
+                return refuseChange(operation.apply(copyOrEmpty(cached(project, entry))), changed);
             }
             adopt(entry, file, held != null ? held.read() : null);
             if (entry.unparseable) {
@@ -270,18 +269,12 @@ public abstract class AbstractProjectYamlStore<S> {
                     return refused(result);
                 }
                 byte[] created = held.read();
-                if (created.length > 0) {
-                    adopt(entry, file, created);
-                    if (entry.unparseable) {
-                        return refused(result);
-                    }
-                    working = copy(entry.storage);
-                    result = operation.apply(working);
-                    if (!changed.test(result)) {
-                        entry.storage = copy(working);
-                        return result;
-                    }
+                Reapplied<S, R> again = reapplyToCreated(entry, file, created, working, result, operation, changed);
+                if (again.done()) {
+                    return again.result();
                 }
+                working = again.working();
+                result = again.result();
             }
             written = writeHeld(held, location, working, entry);
             if (!written) {
@@ -302,6 +295,37 @@ public abstract class AbstractProjectYamlStore<S> {
                 refresh(file);
             }
         }
+    }
+
+    /** A copy of {@code storage}, or an empty storage for {@code null}. */
+    private S copyOrEmpty(S storage) {
+        return storage != null ? copy(storage) : emptyStorage();
+    }
+
+    /**
+     * The edit and its result after a file was created to save it: when another writer created it meanwhile
+     * ({@code created} is not empty), the edit applied again to that content. {@code done}: the update ends
+     * with {@code result} and writes nothing.
+     */
+    private record Reapplied<T, U>(T working, U result, boolean done) {
+    }
+
+    private <R> Reapplied<S, R> reapplyToCreated(Entry<S> entry, IFile file, byte[] created, S working, R result,
+            Function<S, R> operation, Predicate<R> changed) {
+        if (created.length == 0) {
+            return new Reapplied<>(working, result, false);
+        }
+        adopt(entry, file, created);
+        if (entry.unparseable) {
+            return new Reapplied<>(working, refused(result), true);
+        }
+        S again = copy(entry.storage);
+        R againResult = operation.apply(again);
+        if (!changed.test(againResult)) {
+            entry.storage = copy(again);
+            return new Reapplied<>(again, againResult, true);
+        }
+        return new Reapplied<>(again, againResult, false);
     }
 
     /** A file without a local location (another file system): written through the workspace only. */
