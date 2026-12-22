@@ -6,11 +6,11 @@
 
 package com.ditrix.edt.mcp.server.utils.compare;
 
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.host.Runnables;
 
 /**
  * Keeps an XML export and a comparison out of EDT at the same time.
@@ -38,8 +38,11 @@ public final class ComparisonExportGate
     private final long pollMillis;
     private int exports;
     private boolean launching;
-    /** What EDT said when it could last be asked. */
-    private boolean activeAtLastReading;
+    /**
+     * Whether EDT, when it could last be asked, ran a comparison that was none of this server's: EDT runs one at a
+     * time, so an own one that is registered and not seen to end is the active one, and its end is seen elsewhere.
+     */
+    private boolean foreignAtLastReading;
     private boolean readingFailed;
 
     /**
@@ -98,13 +101,7 @@ public final class ComparisonExportGate
             while (!free.getAsBoolean());
         }
         take.run();
-        AtomicBoolean held = new AtomicBoolean(true);
-        return () -> {
-            if (held.getAndSet(false))
-            {
-                leave(giveBack);
-            }
-        };
+        return Runnables.once(() -> leave(giveBack))::run;
     }
 
     private synchronized void leave(Runnable giveBack)
@@ -118,10 +115,11 @@ public final class ComparisonExportGate
         PlatformAnswer<Boolean> answer = ask();
         if (answer.isUnavailable())
         {
-            return activeAtLastReading || ownMayRun.getAsBoolean();
+            return foreignAtLastReading || ownMayRun.getAsBoolean();
         }
-        activeAtLastReading = Boolean.TRUE.equals(answer.orElse(null));
-        return activeAtLastReading;
+        boolean active = Boolean.TRUE.equals(answer.orElse(null));
+        foreignAtLastReading = active && !ownMayRun.getAsBoolean();
+        return active;
     }
 
     /** A question that threw was not answered; logged once per gap, because a waiting export repeats it. */

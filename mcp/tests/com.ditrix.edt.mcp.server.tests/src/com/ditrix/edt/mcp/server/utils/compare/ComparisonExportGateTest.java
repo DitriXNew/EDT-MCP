@@ -179,6 +179,23 @@ public class ComparisonExportGateTest
         export.get(5, TimeUnit.SECONDS).close();
     }
 
+    /** EDT reported this server's comparison as active; its end is seen in the gap, before EDT answers again. */
+    @Test
+    public void testAnExportEntersInAGapOnceTheReportedComparisonOfThisServerIsSeenToEnd() throws Exception
+    {
+        ownMayRun.set(true);
+        edtCompares.set(true);
+        Future<Permit> export = other.submit(() -> gate.enterExport(waiting::countDown));
+        assertTrue(waiting.await(5, TimeUnit.SECONDS));
+        serviceIsUp.set(false);
+        assertTrue(readingsInTheGap.tryAcquire(2, 5, TimeUnit.SECONDS));
+        assertFalse(export.isDone());
+
+        ownMayRun.set(false);
+
+        export.get(5, TimeUnit.SECONDS).close();
+    }
+
     @Test
     public void testAnExportEntersAtOnceWhereTheServiceNeverWasAndNothingIsKnown() throws Exception
     {
