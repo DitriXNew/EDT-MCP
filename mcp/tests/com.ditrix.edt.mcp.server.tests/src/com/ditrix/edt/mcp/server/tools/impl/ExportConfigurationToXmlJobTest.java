@@ -27,6 +27,7 @@ import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.compare.ComparisonExportGate;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
@@ -257,6 +258,63 @@ public class ExportConfigurationToXmlJobTest
             assertTrue(message, message.contains("'" + AllowedRootsFixture.shown(f.output.resolve("Configuration.xml")) + "'"));
             assertTrue(f.poll(id, "0").endsWith("\n## Result\n\n" + result)); //$NON-NLS-1$ //$NON-NLS-2$
             assertFalse(Files.exists(f.output.resolve("Configuration.xml"))); //$NON-NLS-1$
+        }
+    }
+
+    /** The wait for a comparison ends with a cancellation before EDT is asked for anything. */
+    @Test
+    public void exportWaitingForAComparisonLaunchCanBeCancelled() throws Exception
+    {
+        try (Fixture f = new Fixture(); var launch = ComparisonExportGate.shared().enterLaunch(() -> { }))
+        {
+            String id = jobId(f.call("0")); //$NON-NLS-1$
+            awaitProgress(f, id, "Waiting for EDT to finish a comparison"); //$NON-NLS-1$
+
+            assertEquals(CancellationOutcome.CANCELLED, f.jobs.cancel(id).getOutcome());
+
+            f.jobs.close();
+            assertEquals(0, f.api.calls.get());
+            assertFalse(Files.exists(f.output));
+        }
+    }
+
+    /** A comparison is let in only after the export has left EDT, and an export frees the gate when it ends. */
+    @Test
+    public void comparisonLaunchWaitsForAnExportInsideEdt() throws Exception
+    {
+        ExecutorService launcher = Executors.newSingleThreadExecutor();
+        try (Fixture f = new Fixture())
+        {
+            f.api.hold = true;
+            String id = jobId(f.call("0")); //$NON-NLS-1$
+            assertTrue(f.api.entered.await(5, TimeUnit.SECONDS));
+            CountDownLatch waiting = new CountDownLatch(1);
+            Future<Boolean> exportHadLeft = launcher.submit(() -> {
+                try (var launch = ComparisonExportGate.shared().enterLaunch(waiting::countDown))
+                {
+                    return Boolean.valueOf(f.api.finished.getCount() == 0);
+                }
+            });
+            assertTrue("the launch must wait", waiting.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
+
+            f.api.release.countDown();
+
+            assertTrue(exportHadLeft.get(10, TimeUnit.SECONDS).booleanValue());
+            f.done(id);
+        }
+        finally
+        {
+            launcher.shutdownNow();
+        }
+    }
+
+    private static void awaitProgress(Fixture f, String id, String text) throws Exception
+    {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (f.jobs.get(id).getProgress().stream().noneMatch(entry -> entry.getMessage().contains(text)))
+        {
+            assertTrue(text, System.nanoTime() < deadline);
+            Thread.sleep(10);
         }
     }
 

@@ -14,6 +14,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
@@ -33,9 +35,13 @@ import com._1c.g5.v8.dt.compare.core.CompareMergeProcessBatch;
 import com._1c.g5.v8.dt.compare.core.ComparisonProcessHandle;
 import com._1c.g5.v8.dt.compare.core.ComparisonProcessStatus;
 import com._1c.g5.v8.dt.compare.core.ComparisonScope;
+import com._1c.g5.v8.dt.compare.core.IComparisonManager;
 import com._1c.g5.v8.dt.compare.core.IComparisonSession;
+import com._1c.g5.v8.dt.compare.datasource.IComparisonDataSource;
 import com._1c.g5.v8.dt.compare.datasource.IComparisonDataSourceDescriptor;
+import com._1c.g5.v8.dt.compare.model.ComparisonSide;
 import com._1c.g5.v8.dt.compare.settings.model.RestoredMergeSettings;
+import com._1c.g5.v8.dt.core.platform.IDtProject;
 
 /**
  * Unit tests for {@link ComparisonEngine}, the read-only facade over EDT's comparison engine.
@@ -77,6 +83,8 @@ public class ComparisonEngineTest
         boolean reachable = true;
         boolean active;
         ComparisonProcessStatus status = ComparisonProcessStatus.COMPARISON_PROCESS_INITIALIZATION_FINISHED;
+        /** Whether every project of the comparison is up; {@code null} stands for "could not be asked". */
+        Boolean projectsStarted = Boolean.TRUE;
         RuntimeException statusFailure;
         IOException fileFailure;
         RestoredMergeSettings restored;
@@ -143,6 +151,12 @@ public class ComparisonEngineTest
             // signature types from packages this bundle does not import. Every path exercised here
             // is one where EDT has no session for the handle.
             return reachable ? PlatformAnswer.of(null) : PlatformAnswer.unavailable();
+        }
+
+        @Override
+        public PlatformAnswer<Boolean> projectsStarted(ComparisonProcessHandle handle)
+        {
+            return projectsStarted == null ? PlatformAnswer.unavailable() : PlatformAnswer.of(projectsStarted);
         }
 
         @Override
@@ -271,6 +285,97 @@ public class ComparisonEngineTest
 
         assertEquals(Collections.singletonList("stop"), backend.calls); //$NON-NLS-1$
         assertSame(handle, backend.stopped.get(0));
+    }
+
+    /** @return the id of a comparison the platform holds and reports in the first status of its run */
+    private static String initializing(RecordingBackend backend, ComparisonEngine engine,
+        CompareMergeProcessBatch batch)
+    {
+        ComparisonProcessHandle handle = handle("Main", "Other"); //$NON-NLS-1$ //$NON-NLS-2$
+        backend.handles = List.of(handle);
+        backend.status = ComparisonProcessStatus.COMPARISON_PROCESS_INITIALIZATION_STARTED;
+        return engine.sessions().registration().register(handle, batch);
+    }
+
+    @Test
+    public void aComparisonIsStartingUntilEveryProjectOfItIsUp()
+    {
+        RecordingBackend backend = new RecordingBackend();
+        ComparisonEngine engine = engineOver(backend);
+        String id = initializing(backend, engine, new CompareMergeProcessBatch(Collections.emptyList()));
+
+        backend.projectsStarted = Boolean.FALSE;
+        assertTrue(engine.sessions().isStarting(id));
+        backend.projectsStarted = null;
+        assertTrue("unread projects are not started ones", engine.sessions().isStarting(id)); //$NON-NLS-1$
+        backend.projectsStarted = Boolean.TRUE;
+        assertFalse(engine.sessions().isStarting(id));
+
+        assertTrue(engine.sessions().handBack(id, SlotHandback.Ending.CANCELLED).slotIsFree());
+        assertEquals(1, backend.cancelled.size());
+    }
+
+    @Test
+    public void aComparisonPastItsInitializationIsNotStarting()
+    {
+        RecordingBackend backend = new RecordingBackend();
+        ComparisonEngine engine = engineOver(backend);
+        String id = initializing(backend, engine, new CompareMergeProcessBatch(Collections.emptyList()));
+        backend.projectsStarted = Boolean.FALSE;
+
+        backend.status = ComparisonProcessStatus.COMPARISON_PROCESS_INITIALIZATION_FINISHED;
+
+        assertFalse(engine.sessions().isStarting(id));
+    }
+
+    /** A failed comparison keeps the status it died in, so its failure has to end the wait. */
+    @Test
+    public void aComparisonThatFailedWhileStartingIsNotStarting()
+    {
+        RecordingBackend backend = new RecordingBackend();
+        ComparisonEngine engine = engineOver(backend);
+        CompareMergeProcessBatch batch = new CompareMergeProcessBatch(Collections.emptyList());
+        String id = initializing(backend, engine, batch);
+        backend.projectsStarted = Boolean.FALSE;
+
+        batch.setFailureCause(new IllegalStateException("revision not found")); //$NON-NLS-1$
+
+        assertFalse(engine.sessions().isStarting(id));
+    }
+
+    @Test
+    public void aComparisonEdtReportsNoStatusForIsStarting()
+    {
+        RecordingBackend backend = new RecordingBackend();
+        ComparisonEngine engine = engineOver(backend);
+        String id = initializing(backend, engine, new CompareMergeProcessBatch(Collections.emptyList()));
+
+        backend.status = null;
+
+        assertTrue(engine.sessions().isStarting(id));
+    }
+
+    /** EDT hands a side its project only when the project is up; a two-way comparison has no ancestor at all. */
+    @Test
+    public void theProjectsAreUpWhenEverySideThatExistsHasItsProject()
+    {
+        IComparisonManager manager = mock(IComparisonManager.class);
+        IComparisonSession session = mock(IComparisonSession.class);
+        IComparisonDataSource main = mock(IComparisonDataSource.class);
+        IComparisonDataSource other = mock(IComparisonDataSource.class);
+        ComparisonProcessHandle handle = handle("Main", "Other"); //$NON-NLS-1$ //$NON-NLS-2$
+        IDtProject project = mock(IDtProject.class);
+        when(manager.getComparisonSession(handle)).thenReturn(session);
+        when(session.getDataSource(ComparisonSide.MAIN)).thenReturn(main);
+        when(session.getDataSource(ComparisonSide.OTHER)).thenReturn(other);
+        when(main.getDtProject()).thenReturn(project);
+        ComparisonEngine.Backend backend = new ComparisonEngine.ManagerBackend(() -> manager);
+
+        assertEquals(Boolean.FALSE, backend.projectsStarted(handle).orElse(null));
+        when(other.getDtProject()).thenReturn(project);
+        assertEquals(Boolean.TRUE, backend.projectsStarted(handle).orElse(null));
+        when(manager.getComparisonSession(handle)).thenReturn(null);
+        assertTrue("without a session nothing was learned", backend.projectsStarted(handle).isUnavailable()); //$NON-NLS-1$
     }
 
     @Test

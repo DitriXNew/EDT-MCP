@@ -8,10 +8,14 @@ package com.ditrix.edt.mcp.server.utils.compare;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.function.Predicate;
 
 import com._1c.g5.v8.dt.compare.core.CompareMergeProcessBatch;
 import com._1c.g5.v8.dt.compare.core.ComparisonProcessHandle;
@@ -173,25 +177,36 @@ public final class ComparisonSessionRegistry
         PlatformAnswer<List<ComparisonProcessHandle>> forProject(String projectName);
     }
 
+    /** How far EDT has got with a launch, as far as ending it is concerned. */
+    enum LaunchStage
+    {
+        /** EDT accepted the comparison and has not begun it: see {@link SlotHandback.Verdict#NOT_STARTED_YET}. */
+        ACCEPTED,
+        /** EDT is starting the comparison's projects: see {@link SlotHandback.Verdict#STILL_OPENING}. */
+        OPENING,
+        /** No project start is left, so EDT can end the comparison and release everything it built. */
+        UNDER_WAY
+    }
+
     /**
-     * Asks EDT whether it has BEGUN a comparison, as opposed to merely accepting it.
+     * Asks EDT how far it has got with a comparison, as opposed to whether it accepted it.
      * <p>
-     * The two are days apart in consequence and milliseconds apart in time, which is why this is a
+     * Accepted and begun are days apart in consequence and milliseconds apart in time, which is why this is a
      * question of its own rather than a shade of {@link LiveHandles}: EDT lists a handle from the
      * moment the launch thread registers its session, and only starts comparing when the Eclipse
      * job it scheduled gets a worker. See {@link SlotHandback.Verdict#NOT_STARTED_YET} for what
-     * ending a comparison in between costs.
+     * ending a comparison in between costs, and {@link SlotHandback.Verdict#STILL_OPENING} for the
+     * moments after that.
      */
     @FunctionalInterface
     interface LaunchProgress
     {
         /**
          * @param session the session to ask about
-         * @return {@code TRUE} once EDT reports that the comparison is under way, {@code FALSE}
-         *     when EDT answers and reports that it is not, or {@link PlatformAnswer#unavailable()}
-         *     when the question could not be asked at all - which is not the same statement
+         * @return the stage EDT answers for, or {@link PlatformAnswer#unavailable()} when the
+         *     question could not be asked at all - which is not the same statement as any stage
          */
-        PlatformAnswer<Boolean> hasBegun(ComparisonSession session);
+        PlatformAnswer<LaunchStage> stage(ComparisonSession session);
     }
 
     /**
@@ -230,6 +245,10 @@ public final class ComparisonSessionRegistry
          * comparison is gone" — see the class javadoc.
          */
         private boolean seenAliveByEdt;
+        /** This registry owns its stop, so the sweep need not wait for it to idle; set in {@code handBackOwned} only. */
+        private boolean stopOwed;
+        /** Somebody saw EDT finish, fail or cancel it; the session itself can stay open for its tree. */
+        private volatile boolean ended;
 
         ComparisonSession(String comparisonId, String projectName, ComparisonProcessHandle handle,
             CompareMergeProcessBatch batch, long nowMillis)
@@ -315,6 +334,12 @@ public final class ComparisonSessionRegistry
         {
             return seenAliveByEdt;
         }
+
+        /** Records that EDT was seen to have ended the comparison. */
+        public void markEnded()
+        {
+            ended = true;
+        }
     }
 
     /**
@@ -395,7 +420,12 @@ public final class ComparisonSessionRegistry
         }, projectName -> PlatformAnswer.of(Collections.emptyList()),
         session -> PlatformAnswer.unavailable(), millis -> {
             // nothing can be registered here, so nothing is ever waited for
+        }, delivery -> {
+            // nor is any stop ever owed
         }, false);
+
+    /** How often EDT is re-asked while a recorded stop waits for it; that wait can take minutes. */
+    private static final long DELIVERY_POLL_MILLIS = 500L;
 
     private final Map<String, ComparisonSession> sessions = new LinkedHashMap<>();
     private final ElapsedTime clock;
@@ -404,6 +434,7 @@ public final class ComparisonSessionRegistry
     private final LiveHandles liveHandles;
     private final LaunchProgress launchProgress;
     private final Pause pause;
+    private final Executor deliveries;
     private final boolean attached;
 
     /**
@@ -413,18 +444,19 @@ public final class ComparisonSessionRegistry
      * @param idleTtlMillis how long a session may sit untouched
      * @param releaser ends one comparison on the platform
      * @param liveHandles asks EDT what it currently holds
-     * @param launchProgress asks EDT whether it has BEGUN a comparison, not merely accepted it
+     * @param launchProgress asks EDT how far it has got with a launch it accepted
      * @param pause how {@link ComparisonSessionRegistry#handBack(String, SlotHandback.Ending)} waits between two of those
      *     questions
+     * @param deliveries runs the wait for a stop EDT cannot take yet, off the calling thread
      */
     ComparisonSessionRegistry(ElapsedTime.Ticker ticker, long idleTtlMillis, Releaser releaser,
-        LiveHandles liveHandles, LaunchProgress launchProgress, Pause pause)
+        LiveHandles liveHandles, LaunchProgress launchProgress, Pause pause, Executor deliveries)
     {
-        this(ticker, idleTtlMillis, releaser, liveHandles, launchProgress, pause, true);
+        this(ticker, idleTtlMillis, releaser, liveHandles, launchProgress, pause, deliveries, true);
     }
 
-    private ComparisonSessionRegistry(ElapsedTime.Ticker ticker, long idleTtlMillis, Releaser releaser,
-        LiveHandles liveHandles, LaunchProgress launchProgress, Pause pause, boolean attached)
+    private ComparisonSessionRegistry(ElapsedTime.Ticker ticker, long idleTtlMillis, Releaser releaser, // NOSONAR the seams of one constructor
+        LiveHandles liveHandles, LaunchProgress launchProgress, Pause pause, Executor deliveries, boolean attached)
     {
         this.clock = new ElapsedTime(ticker);
         this.idleTtlMillis = idleTtlMillis;
@@ -432,6 +464,7 @@ public final class ComparisonSessionRegistry
         this.liveHandles = liveHandles;
         this.launchProgress = launchProgress;
         this.pause = pause;
+        this.deliveries = deliveries;
         this.attached = attached;
     }
 
@@ -451,6 +484,12 @@ public final class ComparisonSessionRegistry
     {
         ComparisonSessionRegistry installed = ComparisonEngine.attached().map(ComparisonEngine::sessions).orElse(null);
         return installed == null ? DETACHED : installed;
+    }
+
+    /** @return whether a registered comparison has not been seen to end; asks EDT nothing */
+    synchronized boolean mayRun()
+    {
+        return sessions.values().stream().anyMatch(session -> !session.ended);
     }
 
     /**
@@ -478,7 +517,8 @@ public final class ComparisonSessionRegistry
      * accepted but not begun cannot be ended safely
      * ({@link SlotHandback.Verdict#NOT_STARTED_YET}), so rather than refuse a cancellation that
      * would have worked a moment later, this waits up to {@link Launches#PLATFORM_START_BUDGET_MILLIS} for
-     * the platform to get under way and then decides. The wait is OUTSIDE this object's monitor:
+     * the platform to get under way, and then up to {@link Launches#OPENING_BUDGET_MILLIS} for it to finish
+     * starting the comparison's projects, and then decides. The wait is OUTSIDE this object's monitor:
      * holding it would stall every other comparison call for the length of the wait, including the
      * poll of the very launch being waited for.
      *
@@ -488,7 +528,17 @@ public final class ComparisonSessionRegistry
      */
     public SlotHandback handBack(String comparisonId, SlotHandback.Ending ending)
     {
+        return handBackOwned(comparisonId, ending, handback -> false);
+    }
+
+    /**
+     * The one place that decides who owns a stop EDT did not perform, in one step with the observation: this registry
+     * when {@code takeOver} accepts it or it owned the stop already, and the caller otherwise.
+     */
+    private SlotHandback handBackOwned(String comparisonId, SlotHandback.Ending ending, Predicate<SlotHandback> takeOver)
+    {
         launches.awaitPlatformStart(comparisonId);
+        launches.awaitProjectsStarted(comparisonId);
         synchronized (this)
         {
         ComparisonSession session = comparisonId == null ? null : sessions.get(comparisonId);
@@ -496,8 +546,79 @@ public final class ComparisonSessionRegistry
         {
             return SlotHandback.of(SlotHandback.Verdict.NOT_REGISTERED, comparisonId);
         }
-        return handBackNow(session, ending);
+        SlotHandback handback = handBackNow(session, ending);
+        session.stopOwed |= takeOver.test(handback);
+        return session.stopOwed && handback.recordKept() ? handback.withStopRecorded() : handback;
         }
+    }
+
+    /**
+     * {@link #handBack} that leaves a stop EDT was not asked for ({@link SlotHandback#stopCanFollow()}) to this
+     * registry, which delivers it as soon as EDT can take it.
+     * <p>
+     * A stop EDT failed to perform ({@link SlotHandback.Verdict#NOT_FREED}) stays with a caller that can ask again.
+     * After the last party this registry owns it too: every later lookup, so also the next launch, tries again through
+     * the sweep. Retrying at once would only repeat the failure.
+     *
+     * @param comparisonId the id issued by {@link Registration#register}
+     * @param ending why it is being ended
+     * @param lastParty whether nobody comes back for this comparison after the caller
+     * @return what the hand-back observed now, saying so when the stop is recorded
+     */
+    public SlotHandback handBackWhenPossible(String comparisonId, SlotHandback.Ending ending, boolean lastParty)
+    {
+        SlotHandback handback = handBackOwned(comparisonId, ending,
+            observed -> observed.stopCanFollow() || lastParty && observed.recordKept());
+        if (handback.stopCanFollow())
+        {
+            deliveries.execute(() -> deliver(comparisonId, ending));
+        }
+        return handback;
+    }
+
+    /** Ends the comparison once EDT can take it, unless its record goes first: another hand-back or the shutdown. */
+    private void deliver(String comparisonId, SlotHandback.Ending ending)
+    {
+        try
+        {
+            while (!deliveredOrGone(comparisonId, ending))
+            {
+                pause.millis(DELIVERY_POLL_MILLIS);
+            }
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private synchronized boolean deliveredOrGone(String comparisonId, SlotHandback.Ending ending)
+    {
+        ComparisonSession session = sessions.get(comparisonId);
+        if (session == null)
+        {
+            return true;
+        }
+        if (launches.stage(session) == null)
+        {
+            // EDT's comparison service cannot be asked at the moment, so it could not take the stop either.
+            return false;
+        }
+        SlotHandback handback = handBackNow(session, ending);
+        return handback.slotIsFree() || handback.verdict() == SlotHandback.Verdict.NOT_FREED;
+    }
+
+    /**
+     * Whether a hand-back asked for now would be withheld because EDT is still starting the comparison. A
+     * reading, not a wait: {@link #handBack} decides on its own reading.
+     *
+     * @param comparisonId the id issued by {@link Registration#register}
+     * @return {@code true} while EDT answers that the comparison is not begun or its projects are starting
+     */
+    public boolean isStarting(String comparisonId)
+    {
+        LaunchStage stage = launches.stage(launches.sessionFor(comparisonId));
+        return stage == LaunchStage.ACCEPTED || stage == LaunchStage.OPENING;
     }
 
     /**
@@ -598,11 +719,12 @@ public final class ComparisonSessionRegistry
      * <p>
      * Three inputs, one answer, no room for a caller to recombine them: what EDT says about the
      * handle ({@link Liveness}, which is {@link PlatformAnswer} folded into three named cases),
-     * whether EDT has BEGUN the comparison, and whether the platform accepted the hand-back. The
+     * how far EDT has got with the launch, and whether the platform accepted the hand-back. The
      * order is load-bearing, and both questions come before the attempt for the same kind of
      * reason: asking EDT to end a handle it no longer knows is not a no-op everywhere, and asking
      * it to end one it has not started yet costs EDT its comparison support for the rest of the
-     * session ({@link SlotHandback.Verdict#NOT_STARTED_YET}).
+     * session ({@link SlotHandback.Verdict#NOT_STARTED_YET}), and ending one whose projects are still
+     * starting leaves a project behind ({@link SlotHandback.Verdict#STILL_OPENING}).
      *
      * @param session the session to end
      * @param ending which platform verb to use
@@ -618,7 +740,8 @@ public final class ComparisonSessionRegistry
             sessions.remove(comparisonId);
             return SlotHandback.of(SlotHandback.Verdict.ALREADY_FREE, comparisonId);
         }
-        if (launches.hasBegun(session) == Boolean.FALSE)
+        LaunchStage stage = launches.stage(session);
+        if (stage == LaunchStage.ACCEPTED)
         {
             // EDT holds the comparison and has NOT begun running it. Asked to end it now, EDT
             // would delete the Eclipse job it had only scheduled, and the method that gives EDT's
@@ -627,6 +750,10 @@ public final class ComparisonSessionRegistry
             // is what lets this be repeated a moment later. See
             // SlotHandback.Verdict.NOT_STARTED_YET.
             return SlotHandback.of(SlotHandback.Verdict.NOT_STARTED_YET, comparisonId);
+        }
+        if (stage == LaunchStage.OPENING)
+        {
+            return SlotHandback.of(SlotHandback.Verdict.STILL_OPENING, comparisonId);
         }
         // Attempted on BOTH remaining readings, HELD and UNKNOWN alike. "Could not ask whether EDT
         // still holds it" is not a reason to leave a comparison running: the liveness question
@@ -1290,6 +1417,12 @@ public final class ComparisonSessionRegistry
         private static final long PLATFORM_START_POLL_MILLIS = 50L;
 
         /**
+         * How long a hand-back somebody waits for gives EDT to finish starting the comparison's projects.
+         * Short, because on a large configuration that takes minutes and the caller is better told so.
+         */
+        private static final long OPENING_BUDGET_MILLIS = 3_000L;
+
+        /**
          * Gives EDT a bounded chance to BEGIN a comparison before it is asked to end one.
          * <p>
          * It returns as soon as anything is settled, and every one of those outcomes is a reason to
@@ -1303,7 +1436,18 @@ public final class ComparisonSessionRegistry
          */
         private void awaitPlatformStart(String comparisonId)
         {
-            awaitPlatformStart(comparisonId, clock.millis() + PLATFORM_START_BUDGET_MILLIS);
+            awaitPast(comparisonId, EnumSet.of(LaunchStage.ACCEPTED),
+                clock.millis() + PLATFORM_START_BUDGET_MILLIS);
+        }
+
+        /**
+         * Gives EDT a bounded chance to finish starting the comparison's projects, on the same terms.
+         *
+         * @param comparisonId the id the caller quoted
+         */
+        private void awaitProjectsStarted(String comparisonId)
+        {
+            awaitPast(comparisonId, EnumSet.of(LaunchStage.OPENING), clock.millis() + OPENING_BUDGET_MILLIS);
         }
 
         /**
@@ -1311,14 +1455,16 @@ public final class ComparisonSessionRegistry
          * to wait for spends one budget over all of them rather than one budget each.
          *
          * @param comparisonId the id the caller quoted
+         * @param stages the stages to wait out
          * @param deadline when to stop waiting, on {@link ComparisonSessionRegistry#clock}'s scale
          */
-        private void awaitPlatformStart(String comparisonId, long deadline)
+        private void awaitPast(String comparisonId, Set<LaunchStage> stages, long deadline)
         {
             while (true)
             {
                 ComparisonSession session = sessionFor(comparisonId);
-                if (session == null || hasBegun(session) != Boolean.FALSE)
+                LaunchStage stage = stage(session);
+                if (stage == null || !stages.contains(stage))
                 {
                     return;
                 }
@@ -1333,7 +1479,7 @@ public final class ComparisonSessionRegistry
                 catch (InterruptedException e)
                 {
                     // The caller is being torn down. Restore the flag and stop waiting; the hand-back
-                    // still runs and still refuses to end a comparison EDT has not begun, so an
+                    // still runs and still refuses to end a comparison EDT is starting, so an
                     // interrupt costs a retry and cannot cost EDT's comparison support.
                     Thread.currentThread().interrupt();
                     return;
@@ -1355,9 +1501,9 @@ public final class ComparisonSessionRegistry
         }
 
         /**
-         * Whether EDT has BEGUN this comparison, as three answers folded into a nullable Boolean.
+         * How far EDT has got with this comparison, or {@code null} when nothing was established.
          * <p>
-         * Only a definite {@code FALSE} withholds a hand-back, and the two readings that are not one
+         * Only a definite early stage withholds a hand-back, and the two readings that are not one
          * both answer {@code null} - "nothing was established" - on purpose:
          * <ul>
          *   <li>the session carries no handle, so there is no platform job to protect and no hand-back
@@ -1377,31 +1523,26 @@ public final class ComparisonSessionRegistry
          * restarted.
          *
          * @param session the session to ask about
-         * @return {@link Boolean#TRUE} when the comparison is under way, {@link Boolean#FALSE} when EDT
-         *     answers that it is not, or {@code null} when nothing was established
+         * @return the stage EDT answers for, or {@code null} when nothing was established
          */
-        private Boolean hasBegun(ComparisonSession session)
+        private LaunchStage stage(ComparisonSession session)
         {
             if (session == null || session.handle() == null)
             {
-                return null; // NOSONAR tri-state: null = nothing was established
+                return null;
             }
-            PlatformAnswer<Boolean> answer;
+            PlatformAnswer<LaunchStage> answer;
             try
             {
-                answer = launchProgress.hasBegun(session);
+                answer = launchProgress.stage(session);
             }
             catch (RuntimeException e)
             {
                 Log.error("Could not ask whether EDT has started comparison " //$NON-NLS-1$
                     + session.comparisonId(), e);
-                return null; // NOSONAR tri-state: null = nothing was established
+                return null;
             }
-            if (answer == null || answer.isUnavailable())
-            {
-                return null; // NOSONAR tri-state: null = nothing was established
-            }
-            return answer.orElse(null);
+            return answer == null ? null : answer.orElse(null);
         }
     }
 
@@ -1421,7 +1562,7 @@ public final class ComparisonSessionRegistry
         }
 
         /**
-         * Releases every session that has sat untouched longer than the TTL.
+         * Releases every session that has sat untouched longer than the TTL or whose stop is owed.
          * <p>
          * Public for the tests and for a caller that wants to reclaim without asking anything else;
          * production never has to call it, because every liveness-checking lookup already does.
@@ -1461,7 +1602,7 @@ public final class ComparisonSessionRegistry
             List<ComparisonSession> expired = new ArrayList<>();
             for (ComparisonSession session : sessions.values())
             {
-                if (session.leases == 0 && session.lastTouchedMillis <= deadline)
+                if (session.leases == 0 && (session.stopOwed || session.lastTouchedMillis <= deadline))
                 {
                     expired.add(session);
                 }
@@ -1556,7 +1697,7 @@ public final class ComparisonSessionRegistry
             long deadline = clock.millis() + Launches.PLATFORM_START_BUDGET_MILLIS;
             for (String comparisonId : registeredIds())
             {
-                launches.awaitPlatformStart(comparisonId, deadline);
+                launches.awaitPast(comparisonId, EnumSet.of(LaunchStage.ACCEPTED, LaunchStage.OPENING), deadline);
             }
         }
 
@@ -1642,6 +1783,11 @@ public final class ComparisonSessionRegistry
                 notice.append("EDT had accepted the launch but had not begun it, and ending a launch " //$NON-NLS-1$
                     + "EDT has only scheduled leaves EDT unable to run ANY comparison until it is " //$NON-NLS-1$
                     + "restarted - so nothing was asked of the platform. "); //$NON-NLS-1$
+            }
+            else if (handback.verdict() == SlotHandback.Verdict.STILL_OPENING)
+            {
+                notice.append("EDT was still starting the comparison's projects, and ending it then leaves one " //$NON-NLS-1$
+                    + "of them behind until EDT is restarted - so nothing was asked of the platform. "); //$NON-NLS-1$
             }
             return notice.append("Its record here is dropped because nothing will retry it, so EDT " //$NON-NLS-1$
                 + "may still hold this comparison's virtual project and its single comparison slot " //$NON-NLS-1$

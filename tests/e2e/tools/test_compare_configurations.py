@@ -122,8 +122,18 @@ def _finish(job_id):
     if not job_id:
         return
     _cancel(job_id)
-    status = call("get_job_status", {"jobId": job_id, "waitSeconds": 0})
+    status = _await_terminal(job_id)
     _release(_comparison_id(status) or _started_comparison_id(status))
+
+
+def _await_terminal(job_id, rounds=4):
+    """The job's status once it is terminal: a stop that met EDT starting the comparison is
+    delivered by the job afterwards, and only then is the slot free."""
+    for _ in range(rounds):
+        status = call("get_job_status", {"jobId": job_id, "waitSeconds": 25})
+        if "# Background job: running" not in (status.text or ""):
+            break
+    return status
 
 
 def _started_comparison_id(result):
@@ -277,6 +287,9 @@ def test_cancel_job_stops_the_comparison_and_frees_the_slot():
             "answered alreadyTerminal without stopping anything - released %s instead. "
             "What cancel_job does to a RUNNING comparison is not observable on this run."
             % live)
+
+    stopped = _await_terminal(job_id)
+    assert_contains(stopped.text, "# Background job: cancelled", "the stop must be delivered")
 
     second_job = None
     try:

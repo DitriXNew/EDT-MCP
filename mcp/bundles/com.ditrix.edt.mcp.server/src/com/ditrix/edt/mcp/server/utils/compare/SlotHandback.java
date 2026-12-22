@@ -47,11 +47,12 @@ package com.ditrix.edt.mcp.server.utils.compare;
  * Stated here rather than left to be discovered, because the boundary was declared before the work
  * started and the remainder is architecture rather than a missing branch:
  * <ol>
- *   <li><b>Nothing retries on its own.</b> {@link Verdict#UNREACHABLE} and
- *       {@link Verdict#NOT_FREED} keep the record so the hand-back CAN be retried, but the retry
- *       rides on the next call that touches the registry - there is no timer and no thread. A
- *       workbench where nobody calls a comparison tool again keeps the session until the bundle
- *       stops.</li>
+ *   <li><b>A failed hand-back is not retried on its own.</b> {@link Verdict#NOT_FREED} keeps the
+ *       record so the hand-back CAN be retried, but the retry rides on the next call that touches
+ *       the registry - there is no timer. A workbench where nobody calls a comparison tool again
+ *       keeps the session until the bundle stops. Only a stop EDT was not asked for is delivered
+ *       by itself, see
+ *       {@link ComparisonSessionRegistry#handBackWhenPossible(String, Ending, boolean)}.</li>
  *   <li><b>Liveness is a reading, not a subscription.</b> "EDT still holds this handle" is
  *       {@code getHandles} answered at one instant. Between the reading and the stop, a workbench
  *       cancellation or an EDT session restart can end the comparison; the hand-back then reports
@@ -206,6 +207,15 @@ public final class SlotHandback
          */
         NOT_STARTED_YET,
         /**
+         * EDT runs the comparison but is still starting the temporary projects it compares, so nothing was
+         * asked of the platform and the record is KEPT.
+         * <p>
+         * EDT checks the cancellation between the phases of a project's start. A start abandoned there leaves the
+         * project in EDT's project list without its operation pipeline, and nothing removes it: every XML export
+         * locks all listed projects and then fails until EDT is restarted.
+         */
+        STILL_OPENING,
+        /**
          * The hand-back was attempted and NEVER REACHED the platform: EDT's comparison service was
          * not registered at that moment. The record is KEPT, for the same two reasons as
          * {@link #NOT_FREED}.
@@ -219,13 +229,20 @@ public final class SlotHandback
         UNREACHABLE
     }
 
+    private static final String STOP_RECORDED =
+        "The stop is recorded and this server delivers it as soon as EDT can take it; until then the " //$NON-NLS-1$
+            + "comparison holds EDT's single comparison slot."; //$NON-NLS-1$
+
     private final Verdict verdict;
     private final String comparisonId;
+    /** Whether the registry owns the stop EDT did not perform; otherwise it is the caller's to ask for again. */
+    private final boolean stopRecorded;
 
-    private SlotHandback(Verdict verdict, String comparisonId)
+    private SlotHandback(Verdict verdict, String comparisonId, boolean stopRecorded)
     {
         this.verdict = verdict;
         this.comparisonId = comparisonId;
+        this.stopRecorded = stopRecorded;
     }
 
     /**
@@ -237,7 +254,13 @@ public final class SlotHandback
      */
     static SlotHandback of(Verdict verdict, String comparisonId)
     {
-        return new SlotHandback(verdict, comparisonId);
+        return new SlotHandback(verdict, comparisonId, false);
+    }
+
+    /** @return this hand-back, saying that the registry owns the stop */
+    SlotHandback withStopRecorded()
+    {
+        return new SlotHandback(verdict, comparisonId, true);
     }
 
     /**
@@ -284,12 +307,35 @@ public final class SlotHandback
      * Whether the session is still registered here, so that the hand-back can be retried and a
      * refusal can still name the comparison.
      *
-     * @return {@code true} for {@link Verdict#NOT_FREED} and {@link Verdict#UNREACHABLE}
+     * @return {@code true} for {@link Verdict#NOT_FREED}, {@link Verdict#UNREACHABLE} and the two verdicts of
+     *     {@link #withheldWhileStarting()}
      */
     public boolean recordKept()
     {
         return verdict == Verdict.NOT_FREED || verdict == Verdict.UNREACHABLE
-            || verdict == Verdict.NOT_STARTED_YET;
+            || withheldWhileStarting();
+    }
+
+    /**
+     * Whether nothing was asked of the platform because EDT is still starting the comparison: the same request
+     * succeeds once the start is over, so whoever owes the stop keeps owing it.
+     *
+     * @return {@code true} for {@link Verdict#NOT_STARTED_YET} and {@link Verdict#STILL_OPENING}
+     */
+    public boolean withheldWhileStarting()
+    {
+        return verdict == Verdict.NOT_STARTED_YET || verdict == Verdict.STILL_OPENING;
+    }
+
+    /**
+     * Whether EDT was asked for nothing and the same request can succeed by itself a moment later: it is still
+     * starting the comparison, or its comparison service was away.
+     *
+     * @return {@code true} for {@link #withheldWhileStarting()} and {@link Verdict#UNREACHABLE}
+     */
+    public boolean stopCanFollow()
+    {
+        return withheldWhileStarting() || verdict == Verdict.UNREACHABLE;
     }
 
     /**
@@ -365,21 +411,38 @@ public final class SlotHandback
                 return "EDT is not running comparison '" + comparisonId + "' YET, and ending a " //$NON-NLS-1$ //$NON-NLS-2$
                     + "comparison in that state leaves EDT unable to run ANY comparison until it " //$NON-NLS-1$
                     + "is restarted - so nothing was asked of the platform and comparison '" //$NON-NLS-1$
-                    + comparisonId + "' may still be about to start. Its record here is KEPT: " //$NON-NLS-1$
-                    + "repeat the request, or use compare_configurations with " //$NON-NLS-1$
-                    + "releaseComparisonId='" + comparisonId + "' once it is under way."; //$NON-NLS-1$ //$NON-NLS-2$
+                    + comparisonId + "' may still be about to start. " + afterWithholding(); //$NON-NLS-1$
+            case STILL_OPENING:
+                return "EDT is still starting the temporary projects of comparison '" + comparisonId //$NON-NLS-1$
+                    + "', and a comparison stopped at that moment leaves one of them behind, which makes every " //$NON-NLS-1$
+                    + "XML export fail until EDT is restarted - so nothing was asked of the platform and the " //$NON-NLS-1$
+                    + "comparison goes on. " + afterWithholding(); //$NON-NLS-1$
             case NOT_FREED:
                 return "EDT still held comparison '" + comparisonId + "' and ending it did NOT " //$NON-NLS-1$ //$NON-NLS-2$
                     + "complete - the failure is in the EDT error log. Its record here is KEPT, " //$NON-NLS-1$
-                    + "so compare_configurations with releaseComparisonId='" + comparisonId //$NON-NLS-1$
-                    + "' can retry it; do NOT assume EDT's single comparison slot is free."; //$NON-NLS-1$
+                    + (stopRecorded ? "and this server tries again at the next comparison call; " //$NON-NLS-1$
+                        : "so compare_configurations with releaseComparisonId='" + comparisonId //$NON-NLS-1$
+                            + "' can retry it; ") //$NON-NLS-1$
+                    + "do NOT assume EDT's single comparison slot is free."; //$NON-NLS-1$
             default:
                 return "EDT's comparison service could not be asked, so comparison '" //$NON-NLS-1$
                     + comparisonId + "' was NOT ended and may still hold EDT's single comparison " //$NON-NLS-1$
-                    + "slot. Its record here is KEPT, so compare_configurations with " //$NON-NLS-1$
-                    + "releaseComparisonId='" + comparisonId + "' retries it once EDT has " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "finished starting."; //$NON-NLS-1$
+                    + "slot. " + (stopRecorded ? STOP_RECORDED //$NON-NLS-1$
+                        : "Its record here is KEPT, so compare_configurations with " //$NON-NLS-1$
+                            + "releaseComparisonId='" + comparisonId + "' retries it once EDT has " //$NON-NLS-1$ //$NON-NLS-2$
+                            + "finished starting."); //$NON-NLS-1$
         }
+    }
+
+    /** Who ends the comparison after a withheld hand-back. */
+    private String afterWithholding()
+    {
+        if (stopRecorded)
+        {
+            return STOP_RECORDED;
+        }
+        return "Its record here is KEPT: repeat the request, or use compare_configurations with " //$NON-NLS-1$
+            + "releaseComparisonId='" + comparisonId + "' once it is under way."; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Override

@@ -29,7 +29,9 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CommittedCancellation;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.compare.ComparisonExportGate;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonFailures;
+import com.ditrix.edt.mcp.server.utils.compare.SideLoadWatch;
 import com.ditrix.edt.mcp.server.utils.compare.SlotClaim;
 import com.ditrix.edt.mcp.server.utils.compare.SlotHandback.Ending;
 import com.ditrix.edt.mcp.server.utils.compare.SlotHandback;
@@ -129,6 +131,37 @@ final class ComparisonJob
     Object runComparison(LaunchRequest request, ProgressReporter progress,
         Launch launch) throws Exception // NOSONAR passes on ComparisonException and InterruptedException unchanged
     {
+        try (SideLoadWatch sides = new SideLoadWatch())
+        {
+            String id = start(request, progress, launch, sides);
+            Conclusion conclusion =
+                ComparisonPolling.pollUntilConcluded(backend, pollIntervalMs, progress, launch, id);
+            return conclude(request, progress, launch, id, checkedSides(conclusion, sides.failure()));
+        }
+    }
+
+    /** A comparison with a side EDT could not load ends like any other, but the differences it found are false. */
+    private static Conclusion checkedSides(Conclusion conclusion, Throwable failure)
+    {
+        return failure == null || conclusion.kind() != Conclusion.Kind.FINISHED ? conclusion
+            : Conclusion.of(Conclusion.Kind.FAILED, "EDT could not load one of the compared sides (" //$NON-NLS-1$
+                + ComparisonFailures.describe(failure) + "), so the differences it found are not real"); //$NON-NLS-1$
+    }
+
+    private String start(LaunchRequest request, ProgressReporter progress, Launch launch, SideLoadWatch sides)
+        throws ComparisonException, InterruptedException
+    {
+        // Entered above the claim, which expires, and above the commit, so a job that waits here can be cancelled.
+        try (ComparisonExportGate.Permit permit = ComparisonExportGate.shared().enterLaunch(() -> progress.add(
+            "Waiting for a running XML export to end: EDT cannot load a comparison meanwhile."))) //$NON-NLS-1$
+        {
+            return startInTurn(request, progress, launch, sides);
+        }
+    }
+
+    private String startInTurn(LaunchRequest request, ProgressReporter progress, Launch launch, SideLoadWatch sides)
+        throws ComparisonException
+    {
         progress.add("Resolving the project and the two revisions."); //$NON-NLS-1$
         // Asked again on the job thread: the check in execute() is a fast refusal, and it cannot
         // see a comparison started between that check and this launch - a comparison opened from
@@ -164,10 +197,10 @@ final class ComparisonJob
             // budget. Here the budget covers the preparation, and the commit covers only what
             // cannot be taken back.
             Backend.Prepared prepared = backend.prepare(request, claim);
+            sides.start();
             String id = handOver(prepared, progress, launch);
             handedOver = true;
-            return conclude(request, progress, launch, id,
-                ComparisonPolling.pollUntilConcluded(backend, pollIntervalMs, progress, launch, id));
+            return id;
         }
         finally
         {
@@ -298,22 +331,28 @@ final class ComparisonJob
         // Claimed ONCE, here, before anything is decided. Atomic, and only of a duty that was
         // HANDED to the launch: a duty the handler still holds is left with the handler, which
         // can then report a verified stop of its own.
-        boolean owesStop = launch.claimHandedOverStop()
+        boolean owesStop = launch.concludeAndClaimHandedOverStop()
             || conclusion.kind() == Conclusion.Kind.HANDED_OVER_STOP;
         if (conclusion.kind() == Conclusion.Kind.FINISHED && !owesStop)
         {
             progress.add("Comparison finished; reading the tree."); //$NON-NLS-1$
             return backend.report(id, request);
         }
-        SlotHandback handback = backend.handBack(id,
-            owesStop || conclusion.kind().endsItEarly() ? Ending.CANCELLED : Ending.CLOSED);
+        Ending ending = owesStop || conclusion.kind().endsItEarly() ? Ending.CANCELLED : Ending.CLOSED;
+        // The job is the last party to this ending, so a stop EDT did not take must outlive it. The exception is a
+        // comparison that has not begun and that nobody cancelled: its answer hands the id to the caller.
+        SlotHandback handback = owesStop || conclusion.kind() != Conclusion.Kind.NEVER_STARTED
+            ? backend.handBackWhenPossible(id, ending, true) : backend.handBack(id, ending);
         if (owesStop)
         {
             String because = conclusion.kind() == Conclusion.Kind.FINISHED
                 ? "it had just finished when the cancellation was honoured, so its report was " //$NON-NLS-1$
                     + "not returned." //$NON-NLS-1$
                 : conclusion.detail();
-            throw new ComparisonException(COMPARISON + id + "' was cancelled: " + because //$NON-NLS-1$
+            // Also a progress line: a cancelled job keeps no failure text, and this is what became of the slot.
+            progress.add(handback.sentence());
+            throw new ComparisonException(COMPARISON + id
+                + (handback.recordKept() ? "' is NOT stopped yet: " : "' was cancelled: ") + because //$NON-NLS-1$ //$NON-NLS-2$
                 + ' ' + handback.sentence() + " Start " + NAME + " again when you want one."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         return describeEnding(id, launch, conclusion, handback);
@@ -447,6 +486,9 @@ final class ComparisonJob
      * without this handler. A cancellation arriving while the two git revisions are still being
      * resolved therefore ends the job outright - nothing has reached EDT, so there is nothing to
      * stop - and the claim is withdrawn by the launch as it unwinds.
+     * <p>
+     * A stop EDT cannot take because it is still starting the comparison is passed to the launch, whose poll
+     * loop delivers it once the start is over; this handler does not wait for that.
      *
      * @param launch the state shared with the launching job
      * @return what was actually stopped
@@ -467,6 +509,10 @@ final class ComparisonJob
             Thread.currentThread().interrupt();
             if (launch.handOverStop())
             {
+                if (!launch.launchOwesStop())
+                {
+                    return stopAfterTheJob(launch, launch.comparisonId.get());
+                }
                 // Out of time, and the launch is the only thing left that can reach the
                 // comparison it is starting. The promise is deliberately weak: the launch takes
                 // the duty at its next poll, and this handler cannot witness that.
@@ -488,7 +534,7 @@ final class ComparisonJob
                     + "EDT yet and the launch saw this cancellation in time, so nothing was " //$NON-NLS-1$
                     + "started at all.", null); //$NON-NLS-1$
             }
-            return CommittedCancellation.notStopped(
+            return notStopped(launch,
                 "The comparison could not be started at all, so there was nothing to stop; " //$NON-NLS-1$
                     + "the job ends by itself with its own error."); //$NON-NLS-1$
         }
@@ -499,6 +545,32 @@ final class ComparisonJob
                 + "with get_job_status.", null); //$NON-NLS-1$
         }
         SlotHandback handback = backend.handBack(id, Ending.CANCELLED);
+        if (handback.withheldWhileStarting())
+        {
+            if (!launch.passStopToLaunch())
+            {
+                return stopAfterTheJob(launch, id);
+            }
+            return CommittedCancellation.stopInitiated("The stop of comparison '" + id //$NON-NLS-1$
+                + "' is recorded and not delivered yet: EDT is still starting the comparison, and one " //$NON-NLS-1$
+                + "stopped during its start damages EDT until a restart. Nothing else is needed: the stop is " //$NON-NLS-1$
+                + "delivered as soon as EDT can take it, which on a " //$NON-NLS-1$
+                + "large configuration can take minutes. Poll get_job_status until the job is cancelled " //$NON-NLS-1$
+                + "before starting another comparison.", null); //$NON-NLS-1$
+        }
+        return cancellationOf(launch, handback);
+    }
+
+    /** Delivers a stop whose job has already concluded without it; one EDT fails to perform is the caller's again. */
+    private CommittedCancellation stopAfterTheJob(Launch launch, String id)
+    {
+        SlotHandback handback = backend.handBackWhenPossible(id, Ending.CANCELLED, false);
+        return handback.stopCanFollow() ? CommittedCancellation.stopInitiated(handback.sentence(), null)
+            : cancellationOf(launch, handback);
+    }
+
+    private static CommittedCancellation cancellationOf(Launch launch, SlotHandback handback)
+    {
         if (handback.slotIsFree())
         {
             return CommittedCancellation.stopped(handback.sentence(), null);
@@ -507,7 +579,17 @@ final class ComparisonJob
         // TERMINATED, and a caller reading TERMINATED stops looking. The hand-back's own sentence
         // is used verbatim - this site used to word the outcome itself, and worded a stop that
         // had not happened.
-        return CommittedCancellation.notStopped(handback.sentence());
+        return notStopped(launch, handback.sentence());
+    }
+
+    /**
+     * The only way to answer that nothing was stopped: it leaves the stop to the caller, so it also gives up the duty
+     * and the next cancellation finds one to take.
+     */
+    private static CommittedCancellation notStopped(Launch launch, String sentence)
+    {
+        launch.returnStop();
+        return CommittedCancellation.notStopped(sentence);
     }
 
     /**
@@ -651,11 +733,8 @@ final class ComparisonJob
      * owed by nobody, and the caller had been promised a stop that never came. A loop that claimed
      * as it looked could not fix that, because after the last tick there is no next tick.
      * <p>
-     * The remaining and stated limit is narrower but real: a hand-over that lands after
-     * {@code conclude} has made its one claim is owed by nobody, and is answered only by the job's
-     * own result - which is exactly what the handler's sentence promises, no more, when it sends
-     * the caller to {@code get_job_status}. Closing it needs the handler and the job to share one
-     * commit point, which is a change to the background-job registry rather than to this class.
+     * A duty handed over after {@code conclude} has made its one claim goes back to the handler: whoever hands one
+     * over asks {@link #launchOwesStop()} afterwards.
      */
     static final class Launch
     {
@@ -666,7 +745,7 @@ final class ComparisonJob
             NONE,
             /** A cancellation arrived and its handler is waiting for the id; the HANDLER stops it. */
             HANDLER,
-            /** The handler ran out of time and passed the duty on; the LAUNCH stops it. */
+            /** The handler ran out of time, or EDT cannot take the stop yet; the LAUNCH stops it. */
             LAUNCH,
             /** One party has taken the duty. Nobody else may, so the stop happens exactly once. */
             TAKEN
@@ -675,10 +754,15 @@ final class ComparisonJob
         private final AtomicReference<String> comparisonId = new AtomicReference<>();
         private final CountDownLatch armed = new CountDownLatch(1);
         private final AtomicReference<StopDuty> duty = new AtomicReference<>(StopDuty.NONE);
+        /** Set before the launch makes its one claim: a duty passed on later has nobody left to take it. */
+        private volatile boolean concluded;
+        /** Whether a cancellation arrived at all, whatever became of its duty. */
+        private volatile boolean stopRequested;
 
         /** Records that a cancellation arrived and that its handler intends to perform the stop. */
         void requestStop()
         {
+            stopRequested = true;
             duty.compareAndSet(StopDuty.NONE, StopDuty.HANDLER);
         }
 
@@ -715,6 +799,37 @@ final class ComparisonJob
         }
 
         /**
+         * Passes a stop the handler has taken, and EDT could not take yet, to the launch.
+         *
+         * @return {@code true} when the launch owes the stop now; {@code false} when the launch had already
+         *     concluded without it, so the stop is the handler's again
+         */
+        boolean passStopToLaunch()
+        {
+            duty.set(StopDuty.LAUNCH);
+            return launchOwesStop();
+        }
+
+        /** Whether a duty just handed to the launch is its own; {@code false} gives it back to the handler. */
+        boolean launchOwesStop()
+        {
+            return !(concluded && claimHandedOverStop());
+        }
+
+        /** Gives up a stop the handler has taken and EDT did not perform, so that it can be asked for again. */
+        void returnStop()
+        {
+            duty.set(StopDuty.NONE);
+        }
+
+        /** Announces the launch's single exit and then claims; see {@link #claimHandedOverStop()}. */
+        boolean concludeAndClaimHandedOverStop()
+        {
+            concluded = true;
+            return claimHandedOverStop();
+        }
+
+        /**
          * Whether a duty has been handed to the launch, WITHOUT taking it.
          * <p>
          * The poll loop looks with this and the single exit claims with
@@ -737,7 +852,7 @@ final class ComparisonJob
          */
         boolean stopWasRequested()
         {
-            return duty.get() != StopDuty.NONE;
+            return stopRequested;
         }
     }
 

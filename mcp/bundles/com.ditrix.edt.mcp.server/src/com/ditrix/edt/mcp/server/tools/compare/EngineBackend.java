@@ -215,6 +215,18 @@ final class EngineBackend implements Backend
     }
 
     @Override
+    public SlotHandback handBackWhenPossible(String comparisonId, Ending ending, boolean lastParty)
+    {
+        return ComparisonSessionRegistry.shared().handBackWhenPossible(comparisonId, ending, lastParty);
+    }
+
+    @Override
+    public boolean isStarting(String comparisonId)
+    {
+        return ComparisonSessionRegistry.shared().isStarting(comparisonId);
+    }
+
+    @Override
     public List<String> liveComparisonIds()
     {
         return ComparisonSessionRegistry.shared().lookup().ids();

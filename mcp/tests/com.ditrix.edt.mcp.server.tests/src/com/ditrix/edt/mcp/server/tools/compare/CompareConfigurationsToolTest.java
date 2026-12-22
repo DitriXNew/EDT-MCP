@@ -12,9 +12,15 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.nio.file.Files;
@@ -27,9 +33,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -42,6 +54,10 @@ import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 
 import org.eclipse.emf.common.util.BasicEList;
 import org.eclipse.emf.common.util.EList;
+import org.eclipse.core.runtime.IStatus;
+import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.Status;
+import org.osgi.framework.FrameworkUtil;
 
 import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.compare.core.CompareMergeProcessBatch;
@@ -51,12 +67,14 @@ import com._1c.g5.v8.dt.compare.core.ComparisonProcessStatus;
 import com._1c.g5.v8.dt.compare.core.ComparisonScope;
 import com._1c.g5.v8.dt.compare.core.IComparisonManager;
 import com._1c.g5.v8.dt.compare.core.IComparisonSession;
+import com._1c.g5.v8.dt.compare.datasource.IComparisonDataSource;
 import com._1c.g5.v8.dt.compare.matching.MatchingStrategy;
 import com._1c.g5.v8.dt.compare.model.ComparisonNode;
 import com._1c.g5.v8.dt.compare.model.ComparisonNodeStatus;
 import com._1c.g5.v8.dt.compare.model.ComparisonSide;
 import com._1c.g5.v8.dt.compare.model.RootComparisonNode;
 import com._1c.g5.v8.dt.compare.model.TopComparisonNode;
+import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
@@ -65,6 +83,7 @@ import com.ditrix.edt.mcp.server.tools.compare.CompareConfigurationsTool.Compari
 import com.ditrix.edt.mcp.server.tools.compare.ComparisonJob.Launch;
 import com.ditrix.edt.mcp.server.tools.compare.CompareConfigurationsTool.LaunchRequest;
 import com.ditrix.edt.mcp.server.tools.compare.CompareConfigurationsTool.Progress;
+import com.ditrix.edt.mcp.server.tools.impl.GetComparisonNodeTool;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationResult;
@@ -72,6 +91,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressEntry;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonEngine;
+import com.ditrix.edt.mcp.server.utils.compare.ComparisonExportGate;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonScopeBuilder;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonSessionRegistry;
 import com.ditrix.edt.mcp.server.utils.compare.ComparisonTreeReport;
@@ -3343,6 +3363,23 @@ public class CompareConfigurationsToolTest
         private final AtomicReference<Launch> requestStopDuringStart = new AtomicReference<>();
         private final AtomicReference<SlotHandback.Verdict> handBackVerdict =
             new AtomicReference<>(SlotHandback.Verdict.FREED);
+        /** While it holds, a hand-back is withheld as the registry withholds one. */
+        private volatile boolean startingProjects;
+        /** Hand-backs that reached the platform. */
+        private final AtomicInteger platformStops = new AtomicInteger();
+        private final Semaphore polls = new Semaphore(0);
+        /** The comparison finishes, and its job reports, while a withheld hand-back is being answered. */
+        private volatile boolean finishDuringWithheldHandBack;
+        /** The same for {@link #engine}: what finishes its comparison. */
+        private Runnable finishEngineDuringWithheldHandBack;
+        private final CountDownLatch reported = new CountDownLatch(1);
+        /** Hold the job while it reads the report, or while it gives up the claim of a launch that failed. */
+        private volatile CountDownLatch reportGate = new CountDownLatch(0);
+        private volatile CountDownLatch withdrawalGate = new CountDownLatch(0);
+        private final CountDownLatch withdrawalEntered = new CountDownLatch(1);
+        /** The production backend that owns {@link #enginesComparisonId}; {@code null} keeps every answer scripted. */
+        private Backend engine;
+        private String enginesComparisonId;
         private volatile List<String> liveComparisonIds = List.of();
         private final List<String> reports = new ArrayList<>();
         private volatile String report = "# Comparison: TestConfiguration"; //$NON-NLS-1$
@@ -3382,6 +3419,8 @@ public class CompareConfigurationsToolTest
         {
             withdrawnClaims.add(claim.comparisonId());
             standingClaims.remove(claim.comparisonId());
+            withdrawalEntered.countDown();
+            pass(withdrawalGate);
         }
 
         @Override
@@ -3437,7 +3476,8 @@ public class CompareConfigurationsToolTest
                 started.countDown();
                 throw new ComparisonException(failure);
             }
-            String id = "cmp-" + starts.incrementAndGet(); //$NON-NLS-1$
+            starts.incrementAndGet();
+            String id = engine != null ? enginesComparisonId : "cmp-" + starts.get(); //$NON-NLS-1$
             lastComparisonId.set(id);
             // The claim becomes the session, exactly as adoptClaim does it: from here on there is
             // nothing to withdraw, and a test that saw a withdrawal here would be seeing a record
@@ -3450,6 +3490,7 @@ public class CompareConfigurationsToolTest
         @Override
         public Progress poll(String comparisonId)
         {
+            polls.release();
             Launch handOver = handOverOnPoll.getAndSet(null);
             if (handOver != null)
             {
@@ -3459,6 +3500,10 @@ public class CompareConfigurationsToolTest
                 // hit it on purpose.
                 handOver.handOverStop();
             }
+            if (engine != null)
+            {
+                return engine.poll(comparisonId);
+            }
             Progress queued = pollAnswers.poll();
             return queued == null ? pollAnswer.get() : queued;
         }
@@ -3467,6 +3512,8 @@ public class CompareConfigurationsToolTest
         public String report(String comparisonId, LaunchRequest request)
         {
             reports.add(comparisonId);
+            reported.countDown();
+            pass(reportGate);
             return report;
         }
 
@@ -3476,7 +3523,65 @@ public class CompareConfigurationsToolTest
             lastHandedBack.set(comparisonId);
             lastEnding.set(ending);
             handBacks.incrementAndGet();
+            if (engine != null)
+            {
+                SlotHandback handback = engine.handBack(comparisonId, ending);
+                if (handback.withheldWhileStarting() && finishEngineDuringWithheldHandBack != null)
+                {
+                    finishEngineDuringWithheldHandBack.run();
+                    awaitReported();
+                }
+                return handback;
+            }
+            if (startingProjects)
+            {
+                if (finishDuringWithheldHandBack)
+                {
+                    startingProjects = false;
+                    finish();
+                    awaitReported();
+                }
+                return SlotHandbacks.of(SlotHandback.Verdict.STILL_OPENING, comparisonId);
+            }
+            platformStops.incrementAndGet();
             return SlotHandbacks.of(handBackVerdict.get(), comparisonId);
+        }
+
+        @Override
+        public SlotHandback handBackWhenPossible(String comparisonId, Ending ending, boolean lastParty)
+        {
+            return engine != null ? engine.handBackWhenPossible(comparisonId, ending, lastParty)
+                : handBack(comparisonId, ending);
+        }
+
+        @Override
+        public boolean isStarting(String comparisonId)
+        {
+            return engine != null ? engine.isStarting(comparisonId) : startingProjects;
+        }
+
+        private static void pass(CountDownLatch gate)
+        {
+            try
+            {
+                gate.await(30, TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        private void awaitReported()
+        {
+            try
+            {
+                assertTrue(reported.await(10, TimeUnit.SECONDS));
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
         }
 
         @Override
@@ -4140,6 +4245,427 @@ public class CompareConfigurationsToolTest
         }
     }
 
+    // ============ A stop is delivered only when EDT can take it ============
+
+    /**
+     * {@code cancel_job} answers at once, EDT is asked for nothing while it starts the projects, and the job
+     * delivers the stop when the start is over.
+     */
+    @Test
+    public void testACancelDuringTheStartIsDeliveredOnceTheStartIsOver() throws Exception
+    {
+        backend.keepRunning();
+        backend.startingProjects = true;
+        String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.awaitStarted());
+
+        CancellationResult result = jobs.cancel(jobId);
+
+        assertEquals(CancellationOutcome.TERMINATION_REQUESTED, result.getOutcome());
+        assertContains(result.getDetail(), "recorded and not delivered yet"); //$NON-NLS-1$
+        backend.polls.drainPermits();
+        // The second poll begins after the job has looked at the recorded stop at least once.
+        assertTrue(backend.polls.tryAcquire(2, 10, TimeUnit.SECONDS));
+        assertEquals("a comparison stopped now would leave a project behind", 0, //$NON-NLS-1$
+            backend.platformStops.get());
+        assertEquals(BackgroundJobs.Status.RUNNING, jobs.get(jobId).getStatus());
+
+        backend.startingProjects = false;
+
+        JobSnapshot ended = awaitTerminal(jobId);
+        assertEquals(BackgroundJobs.Status.CANCELLED, ended.getStatus());
+        assertEquals("the stop is delivered exactly once", 1, backend.platformStops.get()); //$NON-NLS-1$
+        assertEquals(Ending.CANCELLED, backend.lastEnding());
+        assertTrue("the job says what became of the slot", //$NON-NLS-1$
+            hasProgressLine(ended, "was ended and its temporary workspace released")); //$NON-NLS-1$
+    }
+
+    /** The comparison finishes while its stop is being withheld: nobody is left to owe it but the handler. */
+    @Test
+    public void testAStopWithheldWhileTheJobEndedIsDeliveredByTheHandler() throws Exception
+    {
+        backend.keepRunning();
+        backend.startingProjects = true;
+        backend.finishDuringWithheldHandBack = true;
+        String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.awaitStarted());
+
+        CancellationResult result = jobs.cancel(jobId);
+
+        assertEquals(result.getDetail(), 1, backend.platformStops.get());
+        assertContains(result.getDetail(), "was ended and its temporary workspace released"); //$NON-NLS-1$
+    }
+
+    /** The job runs out of its budget while EDT is still starting the projects, and its stop outlives it. */
+    @Test
+    public void testAStopOwedByAJobOutOfTimeIsDeliveredOnceTheStartIsOver() throws Exception
+    {
+        assertTheStopOutlivesTheJob(false, 0L);
+    }
+
+    /** EDT's service goes away between the hand-over of the stop and the job's own hand-back. */
+    @Test
+    public void testAStopThatMeetsAServiceGapAtTheJobsEndIsDeliveredAfterIt() throws Exception
+    {
+        assertTheStopOutlivesTheJob(true, 60_000L);
+    }
+
+    private void assertTheStopOutlivesTheJob(boolean serviceGap, long budgetMillis) throws Exception
+    {
+        Launch launch = new Launch();
+        AtomicBoolean serviceIsBack = new AtomicBoolean(!serviceGap);
+        try (OpeningComparison comparison =
+            new OpeningComparison(() -> serviceIsBack.get() || !launch.stopWasRequested()))
+        {
+            CountDownLatch stopped = new CountDownLatch(1);
+            doAnswer(invocation -> {
+                stopped.countDown();
+                return null;
+            }).when(comparison.manager).cancel(any());
+            backend.requestStopDuringStart(launch);
+            backend.handOverDuringFirstPoll(launch);
+            try
+            {
+                quickTool().job().runComparison(launchRequest(), reporter(budgetMillis), launch);
+                fail("the cancelled comparison has no report"); //$NON-NLS-1$
+            }
+            catch (ComparisonException e)
+            {
+                assertContains(e.getMessage(), "is NOT stopped yet"); //$NON-NLS-1$
+                assertContains(e.getMessage(), "The stop is recorded"); //$NON-NLS-1$
+            }
+            verify(comparison.manager, never()).cancel(any());
+
+            comparison.otherProject.set(mock(IDtProject.class));
+            serviceIsBack.set(true);
+
+            assertTrue("nobody delivered the stop the job left behind", stopped.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+            assertFalse(ComparisonSessionRegistry.shared().lookup().find(comparison.id).isPresent());
+            verify(comparison.manager, times(1)).cancel(any());
+            verify(comparison.manager, never()).stop(any());
+        }
+    }
+
+    /** A comparison EDT is still starting, behind the production registry and the production backend. */
+    private final class OpeningComparison
+        implements AutoCloseable
+    {
+        private final AtomicReference<IDtProject> otherProject = new AtomicReference<>();
+        private final AtomicReference<ComparisonProcessStatus> status =
+            new AtomicReference<>(ComparisonProcessStatus.COMPARISON_PROCESS_INITIALIZATION_STARTED);
+        private final IComparisonManager manager = managerOverTreeStatus(ComparisonNodeStatus.FINISHED);
+        private final String id;
+
+        OpeningComparison(BooleanSupplier serviceIsUp)
+        {
+            IComparisonDataSource main = mock(IComparisonDataSource.class, RETURNS_DEEP_STUBS);
+            IComparisonDataSource other = mock(IComparisonDataSource.class, RETURNS_DEEP_STUBS);
+            when(other.getDtProject()).thenAnswer(invocation -> otherProject.get());
+            IComparisonSession session = manager.getComparisonSession(comparisonHandle());
+            when(session.getDataSource(ComparisonSide.MAIN)).thenReturn(main);
+            when(session.getDataSource(ComparisonSide.OTHER)).thenReturn(other);
+            RootComparisonNode root = session.getRootNode();
+            when(session.getNode(any(), eq(ROOT_NODE_ID))).thenReturn(root);
+            when(session.getTopNodeOf(any(ComparisonNode.class))).thenReturn(root);
+            when(manager.getStatus(any())).thenAnswer(invocation -> status.get());
+            ComparisonEngine.install(() -> serviceIsUp.getAsBoolean() ? manager : null);
+            id = ComparisonSessionRegistry.shared().registration().register(comparisonHandle(),
+                new CompareMergeProcessBatch(List.of()));
+            backend.engine = new EngineBackend();
+            backend.enginesComparisonId = id;
+        }
+
+        void finish()
+        {
+            otherProject.set(mock(IDtProject.class));
+            status.set(ComparisonProcessStatus.COMPARISON_PROCESS_FINISHED);
+        }
+
+        @Override
+        public void close()
+        {
+            ComparisonEngine.uninstall();
+        }
+    }
+
+    /** A cancellation EDT did not perform is left to the caller, and the repeat is a real one. */
+    @Test
+    public void testACancelAfterOneEdtDidNotPerformIsPerformed() throws Exception
+    {
+        backend.keepRunning();
+        String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.awaitStarted());
+        backend.answerHandBackWith(SlotHandback.Verdict.NOT_FREED);
+        assertEquals(CancellationOutcome.ALREADY_COMMITTED, jobs.cancel(jobId).getOutcome());
+        backend.answerHandBackWith(SlotHandback.Verdict.UNREACHABLE);
+        assertEquals(CancellationOutcome.ALREADY_COMMITTED, jobs.cancel(jobId).getOutcome());
+        backend.answerHandBackWith(SlotHandback.Verdict.FREED);
+
+        assertEquals(CancellationOutcome.TERMINATED, jobs.cancel(jobId).getOutcome());
+
+        assertEquals(3, backend.handBacks());
+    }
+
+    /** The job has concluded and still reads its report when the handler's late hand-back fails. */
+    @Test
+    public void testACancelAfterAFailedLateHandBackIsPerformed() throws Exception
+    {
+        backend.reportGate = new CountDownLatch(1);
+        try (OpeningComparison comparison = new OpeningComparison(() -> true))
+        {
+            String jobId = cancelThatFailsAfterTheJobFinished(comparison);
+
+            CancellationResult repeated = jobs.cancel(jobId);
+
+            assertEquals(repeated.getDetail(), CancellationOutcome.TERMINATED, repeated.getOutcome());
+            verify(comparison.manager, times(2)).cancel(any());
+            assertFalse(ComparisonSessionRegistry.shared().lookup().find(comparison.id).isPresent());
+        }
+        finally
+        {
+            backend.reportGate.countDown();
+        }
+    }
+
+    /** The failed stop is the caller's, so the report the job then publishes stays readable until the caller asks. */
+    @Test
+    public void testAReportPublishedAfterAFailedLateHandBackStaysReadable() throws Exception
+    {
+        backend.reportGate = new CountDownLatch(1);
+        try (OpeningComparison comparison = new OpeningComparison(() -> true))
+        {
+            String jobId = cancelThatFailsAfterTheJobFinished(comparison);
+            backend.reportGate.countDown();
+            assertEquals(BackgroundJobs.Status.DONE, awaitTerminal(jobId).getStatus());
+
+            String node = new GetComparisonNodeTool().execute(Map.of("comparisonId", comparison.id, //$NON-NLS-1$
+                "nodeId", String.valueOf(ROOT_NODE_ID), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+            assertContains(node, "# Comparison node: "); //$NON-NLS-1$
+            verify(comparison.manager, never()).stop(any());
+            assertContains(tool.execute(Map.of("releaseComparisonId", comparison.id)), "**Released:**"); //$NON-NLS-1$ //$NON-NLS-2$
+            verify(comparison.manager, times(1)).stop(any());
+        }
+        finally
+        {
+            backend.reportGate.countDown();
+        }
+    }
+
+    /** Cancels while EDT starts the projects; the job finishes meanwhile, and EDT fails the late hand-back once. */
+    private String cancelThatFailsAfterTheJobFinished(OpeningComparison comparison) throws Exception
+    {
+        doThrow(new IllegalStateException("EDT failed to end it")).doNothing() //$NON-NLS-1$
+            .when(comparison.manager).cancel(any());
+        backend.finishEngineDuringWithheldHandBack = comparison::finish;
+        String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.awaitStarted());
+
+        CancellationResult failed = jobs.cancel(jobId);
+
+        assertEquals(failed.getDetail(), CancellationOutcome.ALREADY_COMMITTED, failed.getOutcome());
+        verify(comparison.manager, times(1)).cancel(any());
+        return jobId;
+    }
+
+    /** An export inside EDT keeps the comparison out of it, and the wait can be cancelled. */
+    @Test
+    public void testALaunchWaitingForAnExportStartsNothingWhenCancelled() throws Exception
+    {
+        try (var export = ComparisonExportGate.shared().enterExport(() -> { }))
+        {
+            String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+            awaitProgressLine(jobId, "Waiting for a running XML export"); //$NON-NLS-1$
+
+            assertEquals(CancellationOutcome.CANCELLED, jobs.cancel(jobId).getOutcome());
+
+            assertEquals(BackgroundJobs.Status.CANCELLED, awaitTerminal(jobId).getStatus());
+            assertEquals(0, backend.starts.get());
+            assertEquals("a waiting launch must not hold the slot either", 0, backend.claims()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testALaunchStartsOnceTheExportHasLeftEdt() throws Exception
+    {
+        String jobId;
+        try (var export = ComparisonExportGate.shared().enterExport(() -> { }))
+        {
+            jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+            awaitProgressLine(jobId, "Waiting for a running XML export"); //$NON-NLS-1$
+            assertEquals(0, backend.starts.get());
+        }
+
+        assertEquals(BackgroundJobs.Status.DONE, awaitTerminal(jobId).getStatus());
+        assertEquals(1, backend.starts.get());
+    }
+
+    /** The launch covers itself only until EDT has the comparison: a running one must not keep the gate. */
+    @Test
+    public void testAStartedComparisonGivesTheGateBack() throws Exception
+    {
+        backend.keepRunning();
+        jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.polls.tryAcquire(10, TimeUnit.SECONDS));
+
+        ComparisonExportGate.shared().enterLaunch(() -> fail("the launch still holds the gate")).close(); //$NON-NLS-1$
+    }
+
+    /** EDT compares on without a side it could not load, so its result must not be reported. */
+    @Test
+    public void testAComparisonWithASideEdtCouldNotLoadIsReportedAsFailed() throws Exception
+    {
+        backend.keepRunning();
+        String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.polls.tryAcquire(10, TimeUnit.SECONDS));
+        logFromEdt("onUnrelatedWork", "unrelated failure"); //$NON-NLS-1$ //$NON-NLS-2$
+        logFromEdt("startIfNecessary", "assertion failed"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        backend.finish();
+
+        JobSnapshot ended = awaitTerminal(jobId);
+        assertEquals(BackgroundJobs.Status.FAILED, ended.getStatus());
+        assertContains(ended.getErrorMessage(), "EDT could not load one of the compared sides"); //$NON-NLS-1$
+        assertContains(ended.getErrorMessage(), "assertion failed"); //$NON-NLS-1$
+        assertTrue("the report must not be read", backend.reports.isEmpty()); //$NON-NLS-1$
+        assertEquals("the comparison is closed", 1, backend.handBacks()); //$NON-NLS-1$
+    }
+
+    /** A launch that still waits for its turn does not take over what another comparison logs meanwhile. */
+    @Test
+    public void testAFailureLoggedBeforeALaunchIsAdmittedIsNotItsOwn() throws Exception
+    {
+        String jobId;
+        try (var turn = ComparisonExportGate.shared().enterExport(() -> { }))
+        {
+            jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+            awaitProgressLine(jobId, "Waiting for a running XML export"); //$NON-NLS-1$
+            logFromEdt("startIfNecessary", "assertion failed"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        JobSnapshot ended = awaitTerminal(jobId);
+
+        assertEquals(ended.getErrorMessage(), BackgroundJobs.Status.DONE, ended.getStatus());
+        assertEquals(1, backend.reports.size());
+    }
+
+    /** The production gate over the production registry, while EDT's comparison service comes and goes. */
+    @Test
+    public void testAnExportInAServiceGapWaitsForARegisteredComparisonOnlyUntilItsEndIsSeen() throws Exception
+    {
+        AtomicBoolean serviceIsUp = new AtomicBoolean();
+        ExecutorService exporter = Executors.newSingleThreadExecutor();
+        try (OpeningComparison comparison = new OpeningComparison(serviceIsUp::get))
+        {
+            CountDownLatch waiting = new CountDownLatch(1);
+            Future<?> export = exporter.submit(() -> {
+                ComparisonExportGate.shared().enterExport(waiting::countDown).close();
+                return null;
+            });
+            assertTrue("a registered comparison may be running", waiting.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+            assertFalse(export.isDone());
+
+            serviceIsUp.set(true);
+            export.get(10, TimeUnit.SECONDS);
+
+            comparison.finish();
+            assertTrue(backend.engine.poll(comparison.id).isFinished());
+            serviceIsUp.set(false);
+
+            ComparisonExportGate.shared().enterExport(() -> fail("its end was seen")).close(); //$NON-NLS-1$
+        }
+        finally
+        {
+            exporter.shutdownNow();
+        }
+    }
+
+    /** Another failure in EDT's comparison plugin does not discard a sound result. */
+    @Test
+    public void testAnUnrelatedEdtErrorKeepsTheReport() throws Exception
+    {
+        backend.keepRunning();
+        String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(backend.polls.tryAcquire(10, TimeUnit.SECONDS));
+        logFromEdt("onUnrelatedWork", "unrelated failure"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        backend.finish();
+
+        assertEquals(BackgroundJobs.Status.DONE, awaitTerminal(jobId).getStatus());
+    }
+
+    private static void logFromEdt(String method, String message)
+    {
+        IllegalStateException failure = new IllegalStateException(message);
+        failure.setStackTrace(new StackTraceElement[] {
+            new StackTraceElement("com._1c.g5.v8.dt.internal.compare.datasource.Side", method, "Side.java", 1)}); //$NON-NLS-1$ //$NON-NLS-2$
+        Platform.getLog(FrameworkUtil.getBundle(IComparisonManager.class))
+            .log(new Status(IStatus.ERROR, "com._1c.g5.v8.dt.compare", message, failure)); //$NON-NLS-1$
+    }
+
+    /** Nothing was started, so no cancellation of it may ever claim a verified stop, a repeated one included. */
+    @Test
+    public void testARepeatedCancelOfAFailedLaunchClaimsNoStopEither() throws Exception
+    {
+        backend.withdrawalGate = new CountDownLatch(1);
+        try
+        {
+            backend.failStartWith("EDT refused the launch"); //$NON-NLS-1$
+            String jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(backend.withdrawalEntered.await(10, TimeUnit.SECONDS));
+
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                CancellationResult result = jobs.cancel(jobId);
+                assertEquals(result.getDetail(), CancellationOutcome.ALREADY_COMMITTED, result.getOutcome());
+                assertContains(result.getDetail(), "could not be started at all"); //$NON-NLS-1$
+            }
+        }
+        finally
+        {
+            backend.withdrawalGate.countDown();
+        }
+    }
+
+    @Test
+    public void testAStopHandedOverAfterTheLaunchConcludedGoesBackToTheHandler()
+    {
+        Launch launch = new Launch();
+        launch.requestStop();
+        assertFalse(launch.concludeAndClaimHandedOverStop());
+
+        assertTrue(launch.handOverStop());
+
+        assertFalse("nobody is left to take it but the handler", launch.launchOwesStop()); //$NON-NLS-1$
+        assertFalse(launch.claimHandedOverStop());
+    }
+
+    @Test
+    public void testAStopPassedOnBeforeTheLaunchConcludesIsTakenByTheLaunch()
+    {
+        Launch launch = new Launch();
+        launch.requestStop();
+        assertTrue(launch.claimPendingStop());
+
+        assertTrue(launch.passStopToLaunch());
+
+        assertTrue(launch.concludeAndClaimHandedOverStop());
+        assertFalse(launch.claimHandedOverStop());
+    }
+
+    @Test
+    public void testAStopPassedOnAfterTheLaunchConcludedStaysWithTheHandler()
+    {
+        Launch launch = new Launch();
+        launch.requestStop();
+        assertTrue(launch.claimPendingStop());
+        assertFalse("nothing was passed on yet", launch.concludeAndClaimHandedOverStop()); //$NON-NLS-1$
+
+        assertFalse(launch.passStopToLaunch());
+
+        assertFalse("and nobody else can take it", launch.claimHandedOverStop()); //$NON-NLS-1$
+    }
+
     // ============ The duty to stop is never owed by nobody ============
 
     /**
@@ -4172,7 +4698,7 @@ public class CompareConfigurationsToolTest
         }
         catch (Exception e)
         {
-            assertContains(e.getMessage(), "ran out of time waiting for the launch"); //$NON-NLS-1$
+            assertContains(e.getMessage(), "arrived while EDT was still starting it"); //$NON-NLS-1$
             assertEquals(1, backend.handBacks());
             assertEquals(backend.lastComparisonId(), backend.lastHandedBack());
             assertEquals(Ending.CANCELLED, backend.lastEnding());

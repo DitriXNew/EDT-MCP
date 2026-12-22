@@ -22,11 +22,14 @@ import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
+import org.eclipse.core.runtime.IStatus;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 
+import com.ditrix.edt.mcp.server.PluginLog;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -668,6 +671,120 @@ public class ExportConfigurationToXmlStagingTest
         }
     }
 
+    @Test
+    public void aProjectEdtNeverStartedIsNamedWhenItsExportFailsAtTheLock() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000);
+            PluginLog errors = PluginLog.of(status -> status.getSeverity() == IStatus.ERROR))
+        {
+            f.seedPrevious();
+            f.unstarted = () -> List.of(LEFTOVER);
+            f.lockFailure = () -> new IllegalStateException("cannot lock"); //$NON-NLS-1$
+
+            String result = f.done(f.call());
+
+            assertBlockedByLeftover(result);
+            assertEquals(1, f.calls.get());
+            assertFalse(Files.exists(f.staging));
+            f.assertPrevious(f.output);
+            f.assertOnlyOutput();
+            assertEquals(List.of(), errors.records());
+        }
+    }
+
+    /** EDT waits by itself for a project that is starting, so the export takes that long and is never refused. */
+    @Test
+    public void aProjectThatKeepsStartingIsLeftToEdtHoweverLongItTakes() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.unstarted = () -> List.of(LEFTOVER);
+            f.holdNative = true;
+            String pending = f.call();
+            assertTrue("the export must reach EDT", f.entered.await(5, TimeUnit.SECONDS)); //$NON-NLS-1$
+
+            f.release.countDown();
+
+            String result = f.done(pending);
+            assertTrue(result, result.contains("status: success")); //$NON-NLS-1$
+        }
+    }
+
+    /** A project that comes up after the failed call was not the cause of it. */
+    @Test
+    public void aFailureWhileAProjectWasOnlyStartingIsNotPutDownToIt() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            AtomicInteger readings = new AtomicInteger();
+            f.unstarted = () -> readings.incrementAndGet() < 4 ? List.of(LEFTOVER) : List.of();
+            f.lockFailure = () -> new IllegalStateException("cannot lock"); //$NON-NLS-1$
+
+            String result = f.done(f.call());
+
+            assertTrue(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertEquals(4, readings.get());
+        }
+    }
+
+    /** Two projects that take turns starting are two healthy starts, not one abandoned one. */
+    @Test
+    public void projectsThatReplaceEachOtherAreNotALeftover() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            AtomicInteger readings = new AtomicInteger();
+            f.unstarted = () -> List.of("p" + readings.incrementAndGet()); //$NON-NLS-1$
+            f.lockFailure = () -> new IllegalStateException("cannot lock"); //$NON-NLS-1$
+
+            String result = f.done(f.call());
+
+            assertTrue(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+        }
+    }
+
+    /** The first call ran and wrote files, so a retry that fails at the lock cannot say that nothing started. */
+    @Test
+    public void aRetryThatFailsAtTheLockKeepsTheUnknownOutcomeOfTheFirstCall() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.unstarted = () -> List.of(LEFTOVER);
+            f.omitRootAndFailRetry = true;
+
+            String result = f.done(f.call());
+
+            assertEquals(2, f.calls.get());
+            assertTrue(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertFalse(result, result.contains("The export did not start")); //$NON-NLS-1$
+        }
+    }
+
+    /** The same failure with every project started is EDT's own, and is reported as before. */
+    @Test
+    public void aFailedCallWithoutALeftoverKeepsItsUnknownOutcome() throws Exception
+    {
+        try (Fixture f = new Fixture(30_000))
+        {
+            f.lockFailure = () -> new IllegalArgumentException("cannot lock"); //$NON-NLS-1$
+
+            String result = f.done(f.call());
+
+            assertTrue(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertTrue(result, result.contains("cannot lock")); //$NON-NLS-1$
+        }
+    }
+
+    private static final String LEFTOVER = "Main.virtual.4 (made for Main)"; //$NON-NLS-1$
+
+    private static void assertBlockedByLeftover(String result)
+    {
+        assertEquals(String.format(McpConstants.EXPORT_BLOCKED_BY_UNSTARTED_PROJECT, LEFTOVER, "cannot lock"), //$NON-NLS-1$
+            errorMessage(result));
+        assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+        assertFalse(result, result.contains("operationError")); //$NON-NLS-1$
+    }
+
     private static Map<String, String> snapshot(Path root) throws IOException
     {
         Map<String, String> files = new TreeMap<>();
@@ -721,6 +838,13 @@ public class ExportConfigurationToXmlStagingTest
         public void exportProject(String project, Path output) throws IOException
         {
             fixture.calls.incrementAndGet();
+            if (fixture.lockFailure != null) { throw fixture.lockFailure.get(); }
+            if (fixture.omitRootAndFailRetry)
+            {
+                if (fixture.calls.get() > 1) { throw new IllegalStateException("cannot lock"); } //$NON-NLS-1$
+                Files.writeString(output.resolve("Catalog.xml"), "child"); //$NON-NLS-1$ //$NON-NLS-2$
+                return;
+            }
             Files.writeString(output.resolve("Catalog.xml"), "child"); //$NON-NLS-1$ //$NON-NLS-2$
             fixture.entered.countDown();
             if (fixture.holdNative) { awaitIgnoringInterrupt(fixture.release); }
@@ -757,6 +881,12 @@ public class ExportConfigurationToXmlStagingTest
         boolean failCleanup;
         boolean throwCleanup;
         boolean holdCleanup;
+        /** The temporary projects EDT lists and has not started, asked for on every reading. */
+        volatile Supplier<List<String>> unstarted = List::of;
+        /** EDT's failure to lock the listed projects, thrown before anything is written. */
+        Supplier<RuntimeException> lockFailure;
+        /** The first call writes a child file without the root, the retry fails before it writes. */
+        boolean omitRootAndFailRetry;
         List<Path> guarded = List.of();
         Path home;
         String deniedAccess;
@@ -771,6 +901,7 @@ public class ExportConfigurationToXmlStagingTest
                 {
                     @Override protected boolean requireProject(String name) { return false; }
                     @Override protected Object exportApi() { return new Api(Fixture.this); }
+                    @Override protected List<String> unstartedTemporaryProjects() { return unstarted.get(); }
                     @Override protected boolean outsideWorkspace(Path path) { return false; }
                     @Override protected Path protectedOverlap(Path path) { return WorkspacePaths.protectedOverlap(path, guarded, home); }
 

@@ -39,6 +39,7 @@ The owner has a 30-minute total budget including queue/resolution (`edt.mcp.expo
 After entry, an unobserved outcome carries `mutationOutcomeUnknown: true`. Only an in-flight native invocation can continue after the owner deadline; its unpublished staging is discarded after it returns. Revoked work cannot begin another attempt or publication, though filesystem publication already in flight may finish. Wait for EDT to settle, inspect `outputPath` and the EDT Error Log, then use a fresh destination. Late completion cannot replace the retained terminal result.
 
 ## Notes
+- EDT locks every project it lists before an XML export, and waits for one that is still starting. A project left behind by a comparison stopped while it was starting blocks every export: the answer names it. Restart EDT and retry.
 - This writes to the filesystem path you give, including outside the workspace. The server is trusted-caller-only; double-check `outputPath`.
 - Requires `com._1c.g5.v8.dt.cli.api`. An unavailable API yields an actionable refusal before staging.
 - The reverse direction is `import_configuration_from_xml`.
