@@ -61,9 +61,8 @@ public enum StandaloneServerPortConflictPolicy
      * and a new token cannot be added without the description moving with it.
      */
     public static final String PARAMETER_DESCRIPTION =
-        "Answer to EDT's standalone-server port-conflict prompt: cancel (default) = fail and " //$NON-NLS-1$
-            + "name the busy ports; reassign = let EDT move the server to free ports (rewrites " //$NON-NLS-1$
-            + "its configuration)."; //$NON-NLS-1$
+        "On a standalone-server port conflict: cancel (default) = fail and name the busy ports; reassign = " //$NON-NLS-1$
+            + "move the server to free ports (rewrites its configuration)."; //$NON-NLS-1$
 
     private final String wireValue;
 

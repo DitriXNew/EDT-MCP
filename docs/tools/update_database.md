@@ -12,8 +12,8 @@ Skill: `edt-run-and-debug`: load it by name, or resources/read `skill://edt-run-
 | applicationId | — | string | Application ID from get_applications; required if launchConfigurationName is omitted. |
 | fullUpdate | — | boolean | true = full reload, false = incremental (default false). |
 | confirm | — | boolean | true = apply the update; default false = preview only (resolves the target and reports what would change WITHOUT mutating the infobase). |
-| externalInfobaseChanges | — | string | Answer to EDT's 'Infobase configuration changes' modal when the infobase was changed outside EDT (Designer, ibcmd): 'override' (default, also when omitted, so the call never blocks) overwrites the infobase with the project and DISCARDS the external changes; 'import' pulls them into the PROJECT sources; 'cancel' aborts with an error. |
-| standaloneServerPortConflict | — | string | Answer to EDT's standalone-server port-conflict prompt: cancel (default) = fail and name the busy ports; reassign = let EDT move the server to free ports (rewrites its configuration). |
+| externalInfobaseChanges | — | string | When the infobase was changed outside EDT: 'override' (default) overwrites it with the project and DISCARDS those changes; 'import' pulls them into the PROJECT sources; 'cancel' aborts with an error. |
+| standaloneServerPortConflict | — | string | On a standalone-server port conflict: cancel (default) = fail and name the busy ports; reassign = move the server to free ports (rewrites its configuration). |
 | terminateRunningClients | — | boolean | Default true: first terminates 1C clients THIS EDT launched on the infobase; false keeps them, and the update fails if one holds the infobase exclusively. |
 | checkInfobaseSessions | — | boolean | Default true: refuse while infobase_sessions finds a non-agent standalone-server session; false skips this check. |
 | ignoreBranchBinding | — | boolean | true skips the refusal of a target whose infobase is not bound to the project's current Git branch (default false). |

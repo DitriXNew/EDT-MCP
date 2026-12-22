@@ -1,6 +1,6 @@
 # sort_metadata
 
-Inspect current metadata order with mode=list, or reorder by Name, explicit order, or one sibling move. Review order-sensitive changes: register DIMENSIONS define indexes and query speed; enum values affect ORDER BY/comparisons; subsystem content affects command interface order. Web-service parameter order defines handler signatures. Other ordered collections can affect presentation or positional access. Autosort maintains governed lists; ask the user about manual order. Full parameters and examples: call get_tool_guide('sort_metadata').
+Inspect metadata order with mode=list, or reorder by Name, explicit order, or one sibling move. Order can carry meaning - register DIMENSIONS define indexes, enum values affect ORDER BY, subsystem content the command interface, web-service parameters the handler signatures - so review such changes. Autosort maintains governed lists; ask the user about manual order. Full parameters and examples: call get_tool_guide('sort_metadata').
 
 Skill: `edt-metadata-changes`: load it by name, or resources/read `skill://edt-metadata-changes/SKILL.md`.
 

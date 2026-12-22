@@ -1,6 +1,6 @@
 # compare_configurations
 
-Compare a project's working tree against two git revisions (three-way) and report which top objects differ. Read-only: it never merges and never writes the project. Returns a jobId immediately - the comparison runs in background; poll it with get_job_status and stop it with cancel_job. EDT runs ONE comparison at a time, so a second call while one is live is refused, naming the live comparison, and is never queued. Omitting scope compares the WHOLE configuration. Expand one object with get_comparison_node. A FINISHED comparison stays open and keeps the slot - cancel_job cannot end it then; free it by calling this tool with releaseComparisonId alone. Full parameters and examples: call get_tool_guide('compare_configurations').
+Compare a project's working tree against two git revisions (three-way) and report which top objects differ. Read-only: never merges, never writes the project. Returns a jobId immediately: poll get_job_status, stop with cancel_job. EDT runs ONE comparison at a time; a second call while one is live is refused and names it. A FINISHED comparison keeps the slot: free it by calling this tool with releaseComparisonId alone. Omitting scope compares the WHOLE configuration. Expand one object with get_comparison_node. Full parameters and examples: call get_tool_guide('compare_configurations').
 
 ## Parameters
 | Parameter | Required | Type | Description |

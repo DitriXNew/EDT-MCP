@@ -1,6 +1,6 @@
 # get_event_log
 
-Investigate infobase activity and errors through its event log. Reads the LEGACY text format only (ver 2.0: 1Cv8.lgf + *.lgp); an infobase on the modern SQLite .lgd log is rejected, so switch the log format in 1C or use another source. A SERVER (client/server) infobase is NOT resolvable from projectName/applicationId - its cluster srvinfo path is not model-derivable, so pass logDir instead. Returns PII and live infobase data - user names, session data and business-record references. Parameters and examples: get_tool_guide('get_event_log').
+Investigate infobase activity and errors through its event log. Reads the LEGACY text format only (1Cv8.lgf + *.lgp); a SQLite .lgd log is refused. For a SERVER (cluster) infobase pass logDir: projectName/applicationId cannot resolve it. Returns PII and live infobase data. Parameters and examples: get_tool_guide('get_event_log').
 
 ## Parameters
 | Parameter | Required | Type | Description |

@@ -9,7 +9,7 @@ Report, stop or start the EDT standalone server (ibsrv) of a wst-server applicat
 | applicationId | — | string | Application ID from get_applications; defaults to the project's default application. Must be a wst-server application. |
 | action | — | string (one of: status, stop, start, restart) | status (default) reads the server; stop and restart end its sessions; start releases the hold a stop leaves. |
 | confirm | — | boolean | For stop/restart: omit to preview what ends, true to do it. Refused on status/start. |
-| standaloneServerPortConflict | — | string | For start/restart only. Answer to EDT's standalone-server port-conflict prompt: cancel (default) = fail and name the busy ports; reassign = let EDT move the server to free ports (rewrites its configuration). |
+| standaloneServerPortConflict | — | string | For start/restart only. On a standalone-server port conflict: cancel (default) = fail and name the busy ports; reassign = move the server to free ports (rewrites its configuration). |
 
 ## Guide
 Reports, stops, starts or restarts the EDT standalone server (`ibsrv`) of a `wst-server` application - for example to release a file infobase so Designer or `ibcmd` can open it directly, and to bring the server back afterwards.

@@ -261,18 +261,11 @@ public class MergeRulesTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Read or author EDT's merge-rules file - the per-node decisions a configuration " //$NON-NLS-1$
-            + "comparison saves and re-applies when it is launched. Which container to write is " //$NON-NLS-1$
-            + "chosen by filePath: '.xml' needs NO running comparison but is read by EDT 2026.1 " //$NON-NLS-1$
-            + "only, while the '.zip' both versions read carries an entry named after the " //$NON-NLS-1$
-            + "comparison's three project names, so it needs a live comparison and is refused " //$NON-NLS-1$
-            + "without one. Validation has THREE outcomes: a comparison whose tree is FINISHED " //$NON-NLS-1$
-            + "checks every rule against what its node allows and refuses an illegal one; a " //$NON-NLS-1$
-            + "comparison that answers but whose tree cannot be read yet names a zip's entry " //$NON-NLS-1$
-            + "without checking anything, reported NOT VALIDATED - or refused outright when you " //$NON-NLS-1$
-            + "passed comparisonId; with no comparison at all the file is authored from names, " //$NON-NLS-1$
-            + "also NOT VALIDATED. Never merges anything - running the merge stays a human " //$NON-NLS-1$
-            + "action in the comparison window. Parameters and examples: " //$NON-NLS-1$
+        return "Read or author EDT's merge-rules file: the per-node decisions a configuration comparison saves and " //$NON-NLS-1$
+            + "applies at its launch. Never merges anything; running the merge stays a human action in the " //$NON-NLS-1$
+            + "comparison window. Validation has THREE outcomes: a FINISHED comparison checks every rule; one whose " //$NON-NLS-1$
+            + "tree cannot be read yet checks nothing (NOT VALIDATED, or refused outright when you passed " //$NON-NLS-1$
+            + "comparisonId); with no comparison the file is also NOT VALIDATED. Parameters and examples: " //$NON-NLS-1$
             + "get_tool_guide('merge_rules')."; //$NON-NLS-1$
     }
 
@@ -285,32 +278,18 @@ public class MergeRulesTool implements IMcpTool
                     + "into one (required).", //$NON-NLS-1$
                 true, MODE_READ, MODE_WRITE)
             .stringProperty(KEY_FILE_PATH, AllowedRoots.describe(
-                "Merge-rules file (required). read: the file to parse, " //$NON-NLS-1$
-                    + "'.xml' or the '.zip' a comparison saves - the extension's CASE does not " //$NON-NLS-1$
-                    + "matter, '.ZIP' is read. write: this is what picks the container, and here " //$NON-NLS-1$
-                    + "the extension must be spelled in LOWER CASE, because EDT's own reader " //$NON-NLS-1$
-                    + "compares it exactly and would refuse the file inside the launch. '.zip' is " //$NON-NLS-1$
-                    + "read by every supported EDT and holds an entry named after the " //$NON-NLS-1$
-                    + "comparison's three PROJECT names, so it needs a live comparison and is " //$NON-NLS-1$
-                    + "refused without one; '.xml' needs none and is read by EDT 2026.1 only. An " //$NON-NLS-1$
-                    + "existing file is OVERWRITTEN only when 'basedOn' names that SAME file, " //$NON-NLS-1$
-                    + "whose decisions are carried into the file that REPLACES it; any other " //$NON-NLS-1$
-                    + "write over an existing file is refused so decisions are never silently " //$NON-NLS-1$
-                    + "discarded."), //$NON-NLS-1$
+                "Merge-rules file (required); read: the extension's CASE does not matter; write: it picks the " //$NON-NLS-1$
+                    + "container and must be spelled in LOWER CASE. '.zip' is read by every supported EDT but needs a live " //$NON-NLS-1$
+                    + "comparison; '.xml' needs none and is read by EDT 2026.1 only. An existing file is OVERWRITTEN only " //$NON-NLS-1$
+                    + "when 'basedOn' names that SAME file; otherwise the write is refused."), //$NON-NLS-1$
                 true)
             .stringProperty(KEY_BASED_ON, AllowedRoots.describe(
-                "write: an existing rules file to start from, so its decisions and payload are " //$NON-NLS-1$
-                    + "kept and yours are merged in (optional; '.xml' or '.zip', case-" //$NON-NLS-1$
-                    + "insensitive - it is only read, never handed to EDT)")) //$NON-NLS-1$
+                "write: an existing rules file ('.xml' or '.zip') whose decisions are kept and yours merged in.")) //$NON-NLS-1$
             .property(KEY_DECISIONS,
-                "write: the decisions to record, as [{path, rule}]. 'path' is the key chain below " //$NON-NLS-1$
-                    + "the root - [] = the whole configuration, ['commonModules'] = a whole " //$NON-NLS-1$
-                    + "collection (the EMF feature name; a metadata type token in either " //$NON-NLS-1$
-                    + "language, 'Catalog' or 'Catalogs' or the Russian form, is translated to " //$NON-NLS-1$
-                    + "it), ['commonModules','Main:Main:Main'] = one " //$NON-NLS-1$
-                    + "object, keyed by its name on the main, other and ancestor sides joined by " //$NON-NLS-1$
-                    + "':' with 'NONE' for a side that has no such object. 'rule' is one of " //$NON-NLS-1$
-                    + "GetFromOther, DoNotMerge, MergePrioritizingMain, MergePrioritizingOther.", //$NON-NLS-1$
+                "write: [{path, rule}]. path = key chain below the root: [] = the whole configuration, " //$NON-NLS-1$
+                    + "['commonModules'] = a collection ('Catalog' / 'Catalogs' or the Russian form also works), " //$NON-NLS-1$
+                    + "['commonModules','Main:Main:Main'] = one object as main:other:ancestor names, 'NONE' for a side " //$NON-NLS-1$
+                    + "without it. rule = GetFromOther, DoNotMerge, MergePrioritizingMain or MergePrioritizingOther.", //$NON-NLS-1$
                 DECISIONS_SCHEMA)
             .stringProperty(KEY_COMPARISON_ID,
                 "write: validate every rule against this live comparison before writing " //$NON-NLS-1$

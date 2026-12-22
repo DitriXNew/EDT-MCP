@@ -117,12 +117,9 @@ public class CreateInfobaseTool implements IMcpTool
                 + "EDT and reported back as 'port'/'webUrl' in the result.", //$NON-NLS-1$
                 KIND_INFOBASE, KIND_STANDALONE_SERVER)
             .stringProperty(KEY_USER,
-                "Infobase connection user to store so update_database / launch can authenticate " //$NON-NLS-1$
-                + "the update agent (issue #194). Selects an EXISTING user; most useful with " //$NON-NLS-1$
-                + "mode='register' (the existing base already has users). Omit to store no credentials. " //$NON-NLS-1$
-                + "Accepted for applicationKind='infobase', and for applicationKind='standaloneServer' " //$NON-NLS-1$
-                + "with mode='register'; rejected for a newly created standalone server " //$NON-NLS-1$
-                + "(mode='create').") //$NON-NLS-1$
+                "EXISTING infobase user to store for update_database / launch. Accepted for " //$NON-NLS-1$
+                    + "applicationKind='infobase' and, with mode='register', for 'standaloneServer'; rejected for a newly " //$NON-NLS-1$
+                    + "created standalone server.") //$NON-NLS-1$
             .stringProperty("password", //$NON-NLS-1$
                 "Password for 'user'. Optional; default empty (demo bases use an empty password). " //$NON-NLS-1$
                 + "Same applicationKind/mode restriction as 'user'.") //$NON-NLS-1$

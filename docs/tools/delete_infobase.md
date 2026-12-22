@@ -9,8 +9,8 @@ Remove a project's infobase or its standalone-server registration, optionally de
 | applicationId | — | string | Application ID from get_applications. Either applicationId or infobaseName is required. |
 | infobaseName | — | string | Display name of the infobase to remove. Either applicationId or infobaseName is required. |
 | registrationId | — | string | Explicit GLOBAL launcher-entry UUID returned by create_infobase. Requires exact infobaseName, deleteRegistration=true, deleteDatabaseFiles=false and no applicationId. Clears credentials before removal; never selects a registration by name alone. Repeat this same UUID on confirm. |
-| deleteRegistration | — | boolean | true = also deregister the infobase from the global EDT infobases list (equivalent to 'Delete' in the Infobases view); default true. |
-| deleteDatabaseFiles | — | boolean | true = ALSO delete the infobase database files/directory from disk (the 1Cv8.1CD directory) — IRREVERSIBLE. Default false = keep the database files on disk (the registration is removed but the data stays). Works for both a file infobase and a standalone server (deletes the served database directory). |
+| deleteRegistration | — | boolean | Default true: also removes the infobase from EDT's global infobase list. |
+| deleteDatabaseFiles | — | boolean | true = ALSO delete the database files from disk (the 1Cv8.1CD directory, also of a standalone server): IRREVERSIBLE. Default false keeps them. |
 | confirm | — | boolean | true = perform the removal; default false = preview only (no change). |
 
 ## Guide

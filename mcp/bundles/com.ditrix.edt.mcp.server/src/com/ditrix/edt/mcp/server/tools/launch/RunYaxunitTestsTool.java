@@ -154,16 +154,11 @@ public class RunYaxunitTestsTool implements IMcpTool
             .integerProperty(KEY_TIMEOUT, "Deprecated alias of waitSeconds; a value above " //$NON-NLS-1$
                 + MAX_TIMEOUT_SECONDS + " is clamped to it. Pass waitSeconds instead.") //$NON-NLS-1$
             .booleanProperty("updateBeforeLaunch", //$NON-NLS-1$
-                "Auto-chain (default: true): recompute only the projects whose sources changed " //$NON-NLS-1$
-                    + "(the configuration is not exempt), terminate a live client and run a silent DB " //$NON-NLS-1$
-                    + "update first, so a freshly edited extension runs " //$NON-NLS-1$
-                    + "fresh (not stale), auto-answering the platform's update dialogs. This makes a " //$NON-NLS-1$
-                    + "blocking dialog unlikely, NOT impossible: a dialog EDT raises outside the tool's " //$NON-NLS-1$
-                    + "own windows still waits for a human, and the tool reports it as a Pending whose " //$NON-NLS-1$
-                    + "phase stops changing. false: legacy delegate behaviour — no client sweep, no " //$NON-NLS-1$
-                    + "auto-confirmed update dialog; platform dialogs may appear and block. Results are " //$NON-NLS-1$
-                    + "retained by jobId until registry eviction, while a new start after completion " //$NON-NLS-1$
-                    + "always executes a fresh run regardless of this flag.") //$NON-NLS-1$
+                "Default true: recompute only the projects whose sources changed (the configuration is not exempt), " //$NON-NLS-1$
+                    + "terminate a live client and update the database first, answering the platform's update dialogs, so a " //$NON-NLS-1$
+                    + "freshly edited extension runs fresh. A blocking dialog is unlikely, NOT impossible: the run then " //$NON-NLS-1$
+                    + "stays Pending with an unchanged phase. false: legacy delegate behaviour - no client sweep; platform " //$NON-NLS-1$
+                    + "dialogs may appear and block.") //$NON-NLS-1$
             .stringProperty("updateScope", UPDATE_SCOPE_DESCRIPTION) //$NON-NLS-1$
             .stringProperty("externalInfobaseChanges", //$NON-NLS-1$
                 ExternalInfobaseChangesPolicy.PARAMETER_DESCRIPTION) //$NON-NLS-1$

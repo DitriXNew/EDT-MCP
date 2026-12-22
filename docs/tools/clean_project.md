@@ -5,8 +5,8 @@ Rebuild an EDT project from the on-disk src/ files and revalidate everything. Di
 ## Parameters
 | Parameter | Required | Type | Description |
 | --- | --- | --- | --- |
-| projectName | — | string | Name of the project to clean (optional, cleans all EDT projects if not specified) |
-| timeout | — | integer | How long to wait for the clean build itself, per project, in seconds (default 120, clamped to 10..3600). On expiry the job reports a timeout error (it is not a wait that ends the call early); the clean may still be running in EDT afterwards. Does not cover the subsequent revalidation wait. All phases share a call budget of this timeout plus 180 seconds, counted from the call. |
+| projectName | — | string | Project to clean; omit to clean ALL EDT projects. |
+| timeout | — | integer | Seconds allowed for the clean build of one project (default 120, clamped to 10..3600). On expiry the job reports a timeout error while the clean may still run in EDT. The revalidation wait is separate; the whole job gets this timeout plus 180 seconds. |
 | waitSeconds | — | integer | Per-call wait, default 20, integer 0..45; expiry does not cancel the clean |
 
 ## Guide

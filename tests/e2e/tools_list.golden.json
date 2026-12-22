@@ -414,7 +414,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Compile external 1C data processors and reports into deployable files. NOT self-contained: the project needs an associated infobase AND a resolvable 1C runtime - without either the call fails with a setup error, not a compile error (see create_infobase / set_infobase_credentials). If a jobId is returned, poll get_job_status until terminal; do not repeat the build while it runs. Parameters and examples: get_tool_guide('build_external_objects').",
+    "description": "Compile external 1C data processors and reports into .epf/.erf files. The project needs an associated infobase AND an installed 1C runtime (see create_infobase / set_infobase_credentials). If a jobId is returned, poll get_job_status until terminal; do not repeat the build while it runs. Parameters and examples: get_tool_guide('build_external_objects').",
     "inputSchema": {
       "properties": {
         "objectName": {
@@ -429,7 +429,7 @@
           "type": "string"
         },
         "recordBuildTime": {
-          "description": "Optional, default true. When true, the build time is written into each built object's Comment property (\"Время сборки: <yyyy-MM-dd HH:mm:ss>\") and the .mdo is flushed to disk, so the object records when it was last built. Set false to build without modifying the object (no Comment change, no .mdo diff); the build time is still reported in the response message either way.",
+          "description": "Default true: writes the build time into each built object's Comment and flushes its .mdo to disk. false builds without changing the object.",
           "type": "boolean"
         },
         "waitSeconds": {
@@ -690,11 +690,11 @@
     "inputSchema": {
       "properties": {
         "projectName": {
-          "description": "Name of the project to clean (optional, cleans all EDT projects if not specified)",
+          "description": "Project to clean; omit to clean ALL EDT projects.",
           "type": "string"
         },
         "timeout": {
-          "description": "How long to wait for the clean build itself, per project, in seconds (default 120, clamped to 10..3600). On expiry the job reports a timeout error (it is not a wait that ends the call early); the clean may still be running in EDT afterwards. Does not cover the subsequent revalidation wait. All phases share a call budget of this timeout plus 180 seconds, counted from the call.",
+          "description": "Seconds allowed for the clean build of one project (default 120, clamped to 10..3600). On expiry the job reports a timeout error while the clean may still run in EDT. The revalidation wait is separate; the whole job gets this timeout plus 180 seconds.",
           "type": "integer"
         },
         "waitSeconds": {
@@ -1095,7 +1095,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Compare a project's working tree against two git revisions (three-way) and report which top objects differ. Read-only: it never merges and never writes the project. Returns a jobId immediately - the comparison runs in background; poll it with get_job_status and stop it with cancel_job. EDT runs ONE comparison at a time, so a second call while one is live is refused, naming the live comparison, and is never queued. Omitting scope compares the WHOLE configuration. Expand one object with get_comparison_node. A FINISHED comparison stays open and keeps the slot - cancel_job cannot end it then; free it by calling this tool with releaseComparisonId alone. Full parameters and examples: call get_tool_guide('compare_configurations').",
+    "description": "Compare a project's working tree against two git revisions (three-way) and report which top objects differ. Read-only: never merges, never writes the project. Returns a jobId immediately: poll get_job_status, stop with cancel_job. EDT runs ONE comparison at a time; a second call while one is live is refused and names it. A FINISHED comparison keeps the slot: free it by calling this tool with releaseComparisonId alone. Omitting scope compares the WHOLE configuration. Expand one object with get_comparison_node. Full parameters and examples: call get_tool_guide('compare_configurations').",
     "inputSchema": {
       "properties": {
         "ancestorRevision": {
@@ -1276,7 +1276,7 @@
           "type": "boolean"
         },
         "user": {
-          "description": "Infobase connection user to store so update_database / launch can authenticate the update agent (issue #194). Selects an EXISTING user; most useful with mode='register' (the existing base already has users). Omit to store no credentials. Accepted for applicationKind='infobase', and for applicationKind='standaloneServer' with mode='register'; rejected for a newly created standalone server (mode='create').",
+          "description": "EXISTING infobase user to store for update_database / launch. Accepted for applicationKind='infobase' and, with mode='register', for 'standaloneServer'; rejected for a newly created standalone server.",
           "type": "string"
         }
       },
@@ -2072,11 +2072,11 @@
           "type": "boolean"
         },
         "deleteDatabaseFiles": {
-          "description": "true = ALSO delete the infobase database files/directory from disk (the 1Cv8.1CD directory) — IRREVERSIBLE. Default false = keep the database files on disk (the registration is removed but the data stays). Works for both a file infobase and a standalone server (deletes the served database directory).",
+          "description": "true = ALSO delete the database files from disk (the 1Cv8.1CD directory, also of a standalone server): IRREVERSIBLE. Default false keeps them.",
           "type": "boolean"
         },
         "deleteRegistration": {
-          "description": "true = also deregister the infobase from the global EDT infobases list (equivalent to 'Delete' in the Infobases view); default true.",
+          "description": "Default true: also removes the infobase from EDT's global infobase list.",
           "type": "boolean"
         },
         "infobaseName": {
@@ -2207,7 +2207,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Delete a metadata object or member (FQN-addressed). DESTRUCTIVE and CASCADING: on the md-refactoring path EDT cleans the REFERENCES to the deleted object across forms and metadata - the referring objects themselves are NOT deleted. Two-phase: call once WITHOUT confirm to preview what will be removed, then again with confirm=true to apply. A reference EDT cannot auto-clean leaves the delete BLOCKED and lists the referring objects; an EDT platform prohibition is listed separately and also blocks. force=true overrides either block and leaves only genuine incoming references dangling, but never vendor support: a delete touching an object whose support rule forbids changes is refused. EXCEPTION - an owned FORM object, a FORM member or an XDTO package member is removed straight from its container: nothing else blocks it (force is ignored) and no cross-object cascade runs, so references from elsewhere (a button's command, an XDTO type) are left broken - re-check with get_metadata_details (find_references takes TOP-level FQNs only, not these members). Pass exactly one of fqn or operations: operations deletes members of one form atomically; preview the complete batch before confirming. confirm=true (or waitForReadySeconds) returns a jobId when not finished within waitSeconds: poll get_job_status; never repeat the delete while it runs. Parameters and examples: get_tool_guide('delete_metadata').",
+    "description": "Delete a metadata object or member (FQN-addressed). DESTRUCTIVE and CASCADING: EDT also removes the REFERENCES to it across forms and metadata; the referring objects stay. Two-phase: call once WITHOUT confirm to preview what will be removed, then again with confirm=true to apply. A reference EDT cannot clean, or an EDT prohibition, leaves the delete BLOCKED and is listed; force=true overrides both and leaves the references dangling, but never overrides vendor support. EXCEPTION: an owned FORM, a FORM member or an XDTO package member is removed straight away: nothing blocks it, and references elsewhere stay broken (only the owner's own pointers, such as its default form, are cleared); re-check with get_metadata_details. Pass exactly one of fqn or operations (members of one form, deleted atomically). May return a jobId: poll get_job_status, never repeat the delete while it runs. Parameters and examples: get_tool_guide('delete_metadata').",
     "inputSchema": {
       "properties": {
         "atomic": {
@@ -2805,7 +2805,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. After commit, cancel_job returns alreadyCommitted. Owner deadline prevents new retry/publication; an in-flight native call may continue, then its unpublished staging is discarded. Publication already in flight may complete; published output is not rolled back. An external-objects project needs a new or empty outputPath and writes one ExternalDataProcessors|ExternalReports/<Name>.xml root per object, no Configuration.xml.",
+    "description": "Export an EDT configuration into 1C XML files. If a jobId is returned, poll get_job_status until terminal; do not repeat the export while it runs. cancel_job stops it only before EDT starts the export; after that the files may still be published. An external-objects project needs a new or empty outputPath and gets one ExternalDataProcessors|ExternalReports/<Name>.xml root per object, no Configuration.xml.",
     "inputSchema": {
       "properties": {
         "outputPath": {
@@ -3273,7 +3273,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Investigate infobase activity and errors through its event log. Reads the LEGACY text format only (ver 2.0: 1Cv8.lgf + *.lgp); an infobase on the modern SQLite .lgd log is rejected, so switch the log format in 1C or use another source. A SERVER (client/server) infobase is NOT resolvable from projectName/applicationId - its cluster srvinfo path is not model-derivable, so pass logDir instead. Returns PII and live infobase data - user names, session data and business-record references. Parameters and examples: get_tool_guide('get_event_log').",
+    "description": "Investigate infobase activity and errors through its event log. Reads the LEGACY text format only (1Cv8.lgf + *.lgp); a SQLite .lgd log is refused. For a SERVER (cluster) infobase pass logDir: projectName/applicationId cannot resolve it. Returns PII and live infobase data. Parameters and examples: get_tool_guide('get_event_log').",
     "inputSchema": {
       "properties": {
         "applicationId": {
@@ -5178,7 +5178,7 @@
           "type": "integer"
         },
         "externalInfobaseChanges": {
-          "description": "Answer to EDT's 'Infobase configuration changes' modal when the infobase was changed outside EDT (Designer, ibcmd): 'override' (default, also when omitted, so the call never blocks) overwrites the infobase with the project and DISCARDS the external changes; 'import' pulls them into the PROJECT sources; 'cancel' aborts with an error.",
+          "description": "When the infobase was changed outside EDT: 'override' (default) overwrites it with the project and DISCARDS those changes; 'import' pulls them into the PROJECT sources; 'cancel' aborts with an error.",
           "type": "string"
         },
         "externalObjectName": {
@@ -5210,7 +5210,7 @@
           "type": "integer"
         },
         "standaloneServerPortConflict": {
-          "description": "Answer to EDT's standalone-server port-conflict prompt: cancel (default) = fail and name the busy ports; reassign = let EDT move the server to free ports (rewrites its configuration).",
+          "description": "On a standalone-server port conflict: cancel (default) = fail and name the busy ports; reassign = move the server to free ports (rewrites its configuration).",
           "type": "string"
         },
         "startupOption": {
@@ -5763,25 +5763,25 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Read or author EDT's merge-rules file - the per-node decisions a configuration comparison saves and re-applies when it is launched. Which container to write is chosen by filePath: '.xml' needs NO running comparison but is read by EDT 2026.1 only, while the '.zip' both versions read carries an entry named after the comparison's three project names, so it needs a live comparison and is refused without one. Validation has THREE outcomes: a comparison whose tree is FINISHED checks every rule against what its node allows and refuses an illegal one; a comparison that answers but whose tree cannot be read yet names a zip's entry without checking anything, reported NOT VALIDATED - or refused outright when you passed comparisonId; with no comparison at all the file is authored from names, also NOT VALIDATED. Never merges anything - running the merge stays a human action in the comparison window. Parameters and examples: get_tool_guide('merge_rules').",
+    "description": "Read or author EDT's merge-rules file: the per-node decisions a configuration comparison saves and applies at its launch. Never merges anything; running the merge stays a human action in the comparison window. Validation has THREE outcomes: a FINISHED comparison checks every rule; one whose tree cannot be read yet checks nothing (NOT VALIDATED, or refused outright when you passed comparisonId); with no comparison the file is also NOT VALIDATED. Parameters and examples: get_tool_guide('merge_rules').",
     "inputSchema": {
       "properties": {
         "basedOn": {
-          "description": "write: an existing rules file to start from, so its decisions and payload are kept and yours are merged in (optional; '.xml' or '.zip', case-insensitive - it is only read, never handed to EDT). As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
+          "description": "write: an existing rules file ('.xml' or '.zip') whose decisions are kept and yours merged in. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "comparisonId": {
           "type": "string"
         },
         "decisions": {
-          "description": "write: the decisions to record, as [{path, rule}]. 'path' is the key chain below the root - [] = the whole configuration, ['commonModules'] = a whole collection (the EMF feature name; a metadata type token in either language, 'Catalog' or 'Catalogs' or the Russian form, is translated to it), ['commonModules','Main:Main:Main'] = one object, keyed by its name on the main, other and ancestor sides joined by ':' with 'NONE' for a side that has no such object. 'rule' is one of GetFromOther, DoNotMerge, MergePrioritizingMain, MergePrioritizingOther.",
+          "description": "write: [{path, rule}]. path = key chain below the root: [] = the whole configuration, ['commonModules'] = a collection ('Catalog' / 'Catalogs' or the Russian form also works), ['commonModules','Main:Main:Main'] = one object as main:other:ancestor names, 'NONE' for a side without it. rule = GetFromOther, DoNotMerge, MergePrioritizingMain or MergePrioritizingOther.",
           "items": {
             "type": "object"
           },
           "type": "array"
         },
         "filePath": {
-          "description": "Merge-rules file (required). read: the file to parse, '.xml' or the '.zip' a comparison saves - the extension's CASE does not matter, '.ZIP' is read. write: this is what picks the container, and here the extension must be spelled in LOWER CASE, because EDT's own reader compares it exactly and would refuse the file inside the launch. '.zip' is read by every supported EDT and holds an entry named after the comparison's three PROJECT names, so it needs a live comparison and is refused without one; '.xml' needs none and is read by EDT 2026.1 only. An existing file is OVERWRITTEN only when 'basedOn' names that SAME file, whose decisions are carried into the file that REPLACES it; any other write over an existing file is refused so decisions are never silently discarded. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
+          "description": "Merge-rules file (required); read: the extension's CASE does not matter; write: it picks the container and must be spelled in LOWER CASE. '.zip' is read by every supported EDT but needs a live comparison; '.xml' needs none and is read by EDT 2026.1 only. An existing file is OVERWRITTEN only when 'basedOn' names that SAME file; otherwise the write is refused. As '<root>/<path>' (headless EDT: any path); root names: get_server_status.",
           "type": "string"
         },
         "limit": {
@@ -5838,7 +5838,7 @@
           "type": "string"
         },
         "properties": {
-          "description": "Properties to set, as [{name, value, language?}], e.g. {name: 'synonym', value: 'Products', language: 'en'}; 'language' defaults to the configuration's default language. In an extension project, {name, state: None|Checked|Extended|Notify} (no value, not mixed with value entries) sets the control state of an adopted property of 'Configuration' or of any adopted object, e.g. {name: 'compatibilityMode', state: 'None'}; Checked copies the base value. Required unless a Role payload (rights / templates / roleProperties) is given.",
+          "description": "Properties to set, as [{name, value, language?}], e.g. {name: 'synonym', value: 'Products', language: 'en'} or {name: 'type', value: {types: [{kind: 'String', length: 50}, {kind: 'CatalogRef', ref: 'Products'}]}}; 'language' defaults to the configuration's default language. In an extension project, {name, state: None|Checked|Extended|Notify} (no value, not mixed with value entries) sets the control state of an adopted property of 'Configuration' or of any adopted object; Checked copies the base value. Required unless a Role payload (rights / templates / roleProperties) is given.",
           "items": {
             "type": "object"
           },
@@ -6391,7 +6391,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Write the in-memory model back out to the on-disk src/ files and report model-to-disk desync; fixes 'object file does not exist' failures and dangling Configuration.mdo references, and re-saves named objects or forms (objects) from the model without changing them. Direction MODEL -> DISK, the opposite of clean_project. Dangling references are REPORTED by default, not removed. Three opt-in modes are DESTRUCTIVE: re-exporting every object or re-saving named ones overwrites on-disk edits - a value the model does not hold, such as an enum literal EDT dropped on load, is lost for good - and removing dangling references rewrites Configuration.mdo. Role-rights entries whose object no longer exists are also REPORTED by default; call once to review them, then again with cleanOrphanRoleRights=true to remove the proven-absent ones. objects also reports the re-saved objects' EDT markers. revalidate=true runs clean_project as a job: an unfinished one returns its jobId - poll get_job_status; the export is already done. Parameters and examples: get_tool_guide('resync_to_disk').",
+    "description": "Write the in-memory model back to the on-disk src/ files and report model-to-disk desync; fixes 'object file does not exist' failures and dangling Configuration.mdo references. Direction MODEL -> DISK, the opposite of clean_project. Dangling references and role-rights entries of missing objects are REPORTED by default: call once to review them, then again with cleanDanglingReferences=true / cleanOrphanRoleRights=true to remove them. fullExport and objects are DESTRUCTIVE: they overwrite on-disk edits, and a value EDT dropped on load is lost for good. revalidate=true may return a jobId: poll get_job_status; the export is already done. Parameters and examples: get_tool_guide('resync_to_disk').",
     "inputSchema": {
       "properties": {
         "cleanDanglingReferences": {
@@ -6633,7 +6633,7 @@
           "type": "array"
         },
         "externalInfobaseChanges": {
-          "description": "Answer to EDT's 'Infobase configuration changes' modal when the infobase was changed outside EDT (Designer, ibcmd): 'override' (default, also when omitted, so the call never blocks) overwrites the infobase with the project and DISCARDS the external changes; 'import' pulls them into the PROJECT sources; 'cancel' aborts with an error.",
+          "description": "When the infobase was changed outside EDT: 'override' (default) overwrites it with the project and DISCARDS those changes; 'import' pulls them into the PROJECT sources; 'cancel' aborts with an error.",
           "type": "string"
         },
         "launchConfigurationName": {
@@ -6651,7 +6651,7 @@
           "type": "string"
         },
         "standaloneServerPortConflict": {
-          "description": "Answer to EDT's standalone-server port-conflict prompt: cancel (default) = fail and name the busy ports; reassign = let EDT move the server to free ports (rewrites its configuration).",
+          "description": "On a standalone-server port conflict: cancel (default) = fail and name the busy ports; reassign = move the server to free ports (rewrites its configuration).",
           "type": "string"
         },
         "tags": {
@@ -6670,7 +6670,7 @@
           "type": "integer"
         },
         "updateBeforeLaunch": {
-          "description": "Auto-chain (default: true): recompute only the projects whose sources changed (the configuration is not exempt), terminate a live client and run a silent DB update first, so a freshly edited extension runs fresh (not stale), auto-answering the platform's update dialogs. This makes a blocking dialog unlikely, NOT impossible: a dialog EDT raises outside the tool's own windows still waits for a human, and the tool reports it as a Pending whose phase stops changing. false: legacy delegate behaviour — no client sweep, no auto-confirmed update dialog; platform dialogs may appear and block. Results are retained by jobId until registry eviction, while a new start after completion always executes a fresh run regardless of this flag.",
+          "description": "Default true: recompute only the projects whose sources changed (the configuration is not exempt), terminate a live client and update the database first, answering the platform's update dialogs, so a freshly edited extension runs fresh. A blocking dialog is unlikely, NOT impossible: the run then stays Pending with an unchanged phase. false: legacy delegate behaviour - no client sweep; platform dialogs may appear and block.",
           "type": "boolean"
         },
         "updateScope": {
@@ -7573,7 +7573,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Inspect current metadata order with mode=list, or reorder by Name, explicit order, or one sibling move. Review order-sensitive changes: register DIMENSIONS define indexes and query speed; enum values affect ORDER BY/comparisons; subsystem content affects command interface order. Web-service parameter order defines handler signatures. Other ordered collections can affect presentation or positional access. Autosort maintains governed lists; ask the user about manual order. Full parameters and examples: call get_tool_guide('sort_metadata').",
+    "description": "Inspect metadata order with mode=list, or reorder by Name, explicit order, or one sibling move. Order can carry meaning - register DIMENSIONS define indexes, enum values affect ORDER BY, subsystem content the command interface, web-service parameters the handler signatures - so review such changes. Autosort maintains governed lists; ask the user about manual order. Full parameters and examples: call get_tool_guide('sort_metadata').",
     "inputSchema": {
       "properties": {
         "after": {
@@ -7727,7 +7727,7 @@
           "type": "string"
         },
         "standaloneServerPortConflict": {
-          "description": "For start/restart only. Answer to EDT's standalone-server port-conflict prompt: cancel (default) = fail and name the busy ports; reassign = let EDT move the server to free ports (rewrites its configuration).",
+          "description": "For start/restart only. On a standalone-server port conflict: cancel (default) = fail and name the busy ports; reassign = move the server to free ports (rewrites its configuration).",
           "type": "string"
         }
       },
@@ -8265,7 +8265,7 @@
           "type": "boolean"
         },
         "externalInfobaseChanges": {
-          "description": "Answer to EDT's 'Infobase configuration changes' modal when the infobase was changed outside EDT (Designer, ibcmd): 'override' (default, also when omitted, so the call never blocks) overwrites the infobase with the project and DISCARDS the external changes; 'import' pulls them into the PROJECT sources; 'cancel' aborts with an error.",
+          "description": "When the infobase was changed outside EDT: 'override' (default) overwrites it with the project and DISCARDS those changes; 'import' pulls them into the PROJECT sources; 'cancel' aborts with an error.",
           "type": "string"
         },
         "fullUpdate": {
@@ -8282,7 +8282,7 @@
           "type": "string"
         },
         "standaloneServerPortConflict": {
-          "description": "Answer to EDT's standalone-server port-conflict prompt: cancel (default) = fail and name the busy ports; reassign = let EDT move the server to free ports (rewrites its configuration).",
+          "description": "On a standalone-server port conflict: cancel (default) = fail and name the busy ports; reassign = move the server to free ports (rewrites its configuration).",
           "type": "string"
         },
         "terminateRunningClients": {
