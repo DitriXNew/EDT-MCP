@@ -54,11 +54,13 @@ public final class FormButtonWriter
         {
             return FormCommandAdvice.buttonCommandNotFound(formModel, container, cmdName);
         }
-        return attachButton(formModel, container, command, name, titleLanguage, title, russianAutoNames, createdKind);
+        EObject item = newButton(formModel, container, command, name);
+        FormModelValues.applyTitle(item, titleLanguage, title);
+        return attachButton(formModel, container, item, russianAutoNames, createdKind);
     }
 
-    private static String attachButton(EObject formModel, EObject container, EObject command, String name,
-        String titleLanguage, String title, boolean russianAutoNames, String[] createdKind)
+    /** A new button bound to {@code command}, with the designer's defaults, not yet in {@code container}. */
+    private static EObject newButton(EObject formModel, EObject container, EObject command, String name)
     {
         EObject item = FormModelAccess.createFromClassifier(formModel, ELEM_BUTTON);
         if (item == null)
@@ -90,7 +92,12 @@ public final class FormButtonWriter
         FormEnumValues.setEnumFeature(item, "representationInContextMenu", "Auto"); //$NON-NLS-1$ //$NON-NLS-2$
         FormEnumValues.setEnumFeature(item, "locationInCommandBar", "Auto"); //$NON-NLS-1$ //$NON-NLS-2$
         FormEnumValues.setEnumFeature(item, "placementArea", "UserCmds"); //$NON-NLS-1$ //$NON-NLS-2$
-        FormModelValues.applyTitle(item, titleLanguage, title);
+        return item;
+    }
+
+    private static String attachButton(EObject formModel, EObject container, EObject item, boolean russianAutoNames,
+        String[] createdKind)
+    {
         FormModelAccess.addToList(container, FEATURE_ITEMS, item);
         // A button carries only the extended-tooltip auto-child (FormObjectFactory.newButton).
         FormItemChildren.addAutoChildren(formModel, item, false, russianAutoNames);

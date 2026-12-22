@@ -767,9 +767,11 @@ public final class WrittenObjectMarkers
                 for (Integer i : kept)
                 {
                     Marker marker = markers.get(i);
-                    MarkerRows.Row row = MarkerRows.buildIfMatches(marker, null, null, Collections.emptySet(),
-                        EdtAccess.validation().getCheckRepository(), EdtAccess.validation().getFixRepository(),
-                        new int[1], new int[1], false, MarkerRows.Row::new);
+                    MarkerRows.Row row = MarkerRows.buildIfMatches(marker,
+                        new MarkerRows.RowFilter(null, null, Collections.emptySet(), Collections.emptySet(), false),
+                        new MarkerRows.Repositories(EdtAccess.validation().getCheckRepository(),
+                            EdtAccess.validation().getFixRepository()),
+                        new int[1], new int[1], MarkerRows.Row::new);
                     String checkId = row.checkId != null && !row.checkId.isEmpty() ? row.checkId : row.checkCode;
                     built.add(new Row(owners.get(i), marker.getSeverity(), checkId, row.message,
                         row.objectPresentation, row.hasQuickFix));

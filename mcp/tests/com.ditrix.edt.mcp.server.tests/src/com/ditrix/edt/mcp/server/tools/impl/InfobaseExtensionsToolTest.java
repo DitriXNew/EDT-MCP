@@ -157,9 +157,9 @@ public class InfobaseExtensionsToolTest
         assertNull(InfobaseExtensionsTool.sessionRefusal(ReadResult.readable(List.of())));
         assertTrue(InfobaseExtensionsTool.sessionRefusal(ReadResult.unreachable("ibcmd authentication refused"))
             .contains("ibcmd authentication refused"));
-        SessionInfo designer = new SessionInfo("1", 1L, "Designer", "agent", "host", null, null, true);
+        SessionInfo designer = new SessionInfo("1", 1L, "Designer", "agent", "host", null, null, true, "1");
         assertNull(InfobaseExtensionsTool.sessionRefusal(ReadResult.readable(List.of(designer))));
-        SessionInfo client = new SessionInfo("2", 2L, "1CV8C", "user", "host", null, null, false);
+        SessionInfo client = new SessionInfo("2", 2L, "1CV8C", "user", "host", null, null, false, "2");
         String refusal = InfobaseExtensionsTool.sessionRefusal(ReadResult.readable(List.of(designer, client)));
         assertTrue(refusal, refusal.contains("active non-Designer sessions"));
         assertTrue(refusal, refusal.contains("infobase_sessions"));

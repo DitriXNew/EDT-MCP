@@ -40,7 +40,6 @@ import com._1c.g5.v8.dt.validation.marker.Marker;
 import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.impl.GetProblemSummaryTool.GroupBy;
-import com.ditrix.edt.mcp.server.tools.impl.GetProblemSummaryTool.RowFilter;
 import com.ditrix.edt.mcp.server.tools.impl.GetProblemSummaryTool.SummaryRow;
 import com.ditrix.edt.mcp.server.utils.MarkerIndexFixture;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
@@ -371,7 +370,7 @@ public class GetProblemSummaryToolTest
         markers.put(project, Arrays.asList(marker(project, MarkerSeverity.MAJOR, "SU1"), //$NON-NLS-1$
             marker(project, MarkerSeverity.MINOR, "SU2"), marker(project, MarkerSeverity.MAJOR, "SU3"))); //$NON-NLS-1$ //$NON-NLS-2$
         List<SummaryRow> rows = GetProblemSummaryTool.collectRows(markers, null,
-            new RowFilter(MarkerSeverity.MAJOR, null, Collections.<String> emptySet()), null, null, false);
+            new MarkerRows.RowFilter(MarkerSeverity.MAJOR, null, Collections.<String> emptySet(), Collections.<String> emptySet(), false), null, null, false);
         assertEquals(2, rows.size());
         String md = GetProblemSummaryTool.renderTotals(rows, "Severity filter: MAJOR"); //$NON-NLS-1$
         assertTrue(md, md.startsWith("## Problem Summary\n\nSeverity filter: MAJOR\n\n### Overall Totals")); //$NON-NLS-1$
@@ -395,9 +394,9 @@ public class GetProblemSummaryToolTest
                 MarkerRows.groupMarkersByProject(index.manager(), "P", project, severity); //$NON-NLS-1$
             assertEquals(severity.name(),
                 checkCodes(GetProblemSummaryTool.collectRows(full, null,
-                    new RowFilter(severity, null, Collections.<String> emptySet()), null, null, false)),
+                    new MarkerRows.RowFilter(severity, null, Collections.<String> emptySet(), Collections.<String> emptySet(), false), null, null, false)),
                 checkCodes(GetProblemSummaryTool.collectRows(narrowed, null,
-                    new RowFilter(severity, null, Collections.<String> emptySet()), null, null, false)));
+                    new MarkerRows.RowFilter(severity, null, Collections.<String> emptySet(), Collections.<String> emptySet(), false), null, null, false)));
         }
 
         // CRITICAL leaves nothing: the note counts the other levels of the whole walk, not of the narrowed one.
@@ -406,7 +405,7 @@ public class GetProblemSummaryToolTest
         assertTrue(critical.isEmpty());
         List<SummaryRow> unfiltered = GetProblemSummaryTool.collectRows(
             MarkerRows.otherSeveritiesScope(index.manager(), "P", project, MarkerSeverity.CRITICAL, critical), //$NON-NLS-1$
-            null, new RowFilter(null, null, Collections.<String> emptySet()), null, null, false);
+            null, new MarkerRows.RowFilter(null, null, Collections.<String> emptySet(), Collections.<String> emptySet(), false), null, null, false);
         Map<MarkerSeverity, Integer> expected = new EnumMap<>(MarkerSeverity.class);
         expected.put(MarkerSeverity.MAJOR, 2);
         expected.put(MarkerSeverity.MINOR, 1);
@@ -429,7 +428,7 @@ public class GetProblemSummaryToolTest
         Map<IProject, List<Marker>> markers = new LinkedHashMap<>();
         markers.put(project, Arrays.asList(resolved, broken));
         List<SummaryRow> rows = GetProblemSummaryTool.collectRows(markers, manager,
-            new RowFilter(null, null, Collections.<String> emptySet()), null, null, true);
+            new MarkerRows.RowFilter(null, null, Collections.<String> emptySet(), Collections.<String> emptySet(), false), null, null, true);
         assertEquals(MarkerSeverity.BLOCKER, rows.get(0).severity);
         assertFalse(rows.get(0).presentationUnresolved);
         assertEquals("Catalog.X", rows.get(0).objectPresentation); //$NON-NLS-1$
@@ -452,7 +451,7 @@ public class GetProblemSummaryToolTest
         for (IBmModelManager manager : Arrays.asList(withModel, null))
         {
             List<SummaryRow> rows = GetProblemSummaryTool.collectRows(markers, manager,
-                new RowFilter(null, null, Collections.<String> emptySet()), null, null, false);
+                new MarkerRows.RowFilter(null, null, Collections.<String> emptySet(), Collections.<String> emptySet(), false), null, null, false);
             assertEquals(1, rows.size());
             assertNull(rows.get(0).objectPresentation);
             assertFalse("not asked for, so not unresolved", rows.get(0).presentationUnresolved); //$NON-NLS-1$
@@ -472,7 +471,7 @@ public class GetProblemSummaryToolTest
         for (IBmModelManager manager : Arrays.asList(noModel, null))
         {
             List<SummaryRow> rows = GetProblemSummaryTool.collectRows(markers, manager,
-                new RowFilter(null, null, Collections.<String> emptySet()), null, null, true);
+                new MarkerRows.RowFilter(null, null, Collections.<String> emptySet(), Collections.<String> emptySet(), false), null, null, true);
             assertEquals(2, rows.size());
             for (SummaryRow row : rows)
             {

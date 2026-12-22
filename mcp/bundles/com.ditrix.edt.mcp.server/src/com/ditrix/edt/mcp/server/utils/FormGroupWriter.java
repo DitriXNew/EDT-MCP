@@ -57,8 +57,9 @@ final class FormGroupWriter
                     + FormEnumValues.enumLiteralsOf(item, FEATURE_TYPE) + "."; //$NON-NLS-1$
             }
         }
-        return attachItem(formModel, item, container, kind, name, requestedType, titleLanguage, title,
-            russianAutoNames, createdKind);
+        initItem(formModel, item, container, kind, name, requestedType);
+        FormModelValues.applyTitle(item, titleLanguage, title);
+        return attachItem(formModel, item, container, kind, russianAutoNames, createdKind);
     }
 
     private static EObject newItem(EObject formModel, Kind kind)
@@ -72,8 +73,9 @@ final class FormGroupWriter
         return item;
     }
 
-    private static String attachItem(EObject formModel, EObject item, EObject container, Kind kind, String name,
-        String requestedType, String titleLanguage, String title, boolean russianAutoNames, String[] createdKind)
+    /** Names the new item and applies the designer's defaults and its type, before its title. */
+    private static void initItem(EObject formModel, EObject item, EObject container, Kind kind, String name,
+        String requestedType)
     {
         FormModelValues.setStringFeature(item, FEATURE_NAME, name);
         FormItemChildren.applyVisibleDefaults(item);
@@ -84,7 +86,11 @@ final class FormGroupWriter
             FormModelValues.setBooleanFeature(item, KEY_AUTO_MAX_HEIGHT, true);
         }
         initManagedItem(formModel, item, kind, container, requestedType);
-        FormModelValues.applyTitle(item, titleLanguage, title);
+    }
+
+    private static String attachItem(EObject formModel, EObject item, EObject container, Kind kind,
+        boolean russianAutoNames, String[] createdKind)
+    {
         FormModelAccess.addToList(container, FEATURE_ITEMS, item);
         // The designer's auto-children: a decoration carries a context menu + an extended tooltip,
         // a group only the tooltip (FormObjectFactory.newDecoration / newFormGroup).

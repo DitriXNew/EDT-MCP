@@ -79,9 +79,9 @@ public class MarkerRowsModulePathTest
         Marker other = marker(MODULE_B);
         int[] shown = {0};
         int[] filteredOut = {0};
-        MarkerRows.Row row = MarkerRows.buildIfMatches(other, null, null, Collections.<String> emptySet(),
-            MarkerRows.modulePathKeys(Collections.singletonList(MODULE_A)), null, null, shown, filteredOut,
-            false, MarkerRows.Row::new);
+        MarkerRows.Row row = MarkerRows.buildIfMatches(other, new MarkerRows.RowFilter(null, null,
+            Collections.<String> emptySet(), MarkerRows.modulePathKeys(Collections.singletonList(MODULE_A)), false),
+            new MarkerRows.Repositories(null, null), shown, filteredOut, MarkerRows.Row::new);
         assertNull(row);
         verify(other, never()).getObjectPresentation();
         assertEquals("an excluded marker is not counted as shown", 0, shown[0]); //$NON-NLS-1$
@@ -91,18 +91,19 @@ public class MarkerRowsModulePathTest
     public void testRowBuilderExcludesAMetadataOnlyMarkerWhenModulePathsIsGiven()
     {
         Marker metadataOnly = marker(null);
-        assertNull(MarkerRows.buildIfMatches(metadataOnly, null, null, Collections.<String> emptySet(),
-            MarkerRows.modulePathKeys(Collections.singletonList(MODULE_A)), null, null, new int[1], new int[1],
-            false, MarkerRows.Row::new));
+        assertNull(MarkerRows.buildIfMatches(metadataOnly, new MarkerRows.RowFilter(null, null,
+            Collections.<String> emptySet(), MarkerRows.modulePathKeys(Collections.singletonList(MODULE_A)), false),
+            new MarkerRows.Repositories(null, null), new int[1], new int[1], MarkerRows.Row::new));
     }
 
     @Test
     public void testRowBuilderKeepsTheMarkerOfARequestedModule()
     {
         Marker mine = marker(MODULE_A);
-        MarkerRows.Row row = MarkerRows.buildIfMatches(mine, null, null, Collections.<String> emptySet(),
-            MarkerRows.modulePathKeys(Collections.singletonList("src\\commonmodules\\a\\module.bsl")), null, null, //$NON-NLS-1$
-            new int[1], new int[1], false, MarkerRows.Row::new);
+        MarkerRows.Row row = MarkerRows.buildIfMatches(mine, new MarkerRows.RowFilter(null, null,
+            Collections.<String> emptySet(),
+            MarkerRows.modulePathKeys(Collections.singletonList("src\\commonmodules\\a\\module.bsl")), false), //$NON-NLS-1$
+            new MarkerRows.Repositories(null, null), new int[1], new int[1], MarkerRows.Row::new);
         assertNotNull(row);
         assertEquals(MODULE_A, row.modulePath);
     }
@@ -113,8 +114,9 @@ public class MarkerRowsModulePathTest
         Marker mine = marker(MODULE_A);
         int[] shown = {0};
         int[] filteredOut = {0};
-        MarkerRows.Row row = MarkerRows.buildIfMatches(mine, null, null, Collections.<String> emptySet(),
-            Collections.<String> emptySet(), null, null, shown, filteredOut, false, false, MarkerRows.Row::new);
+        MarkerRows.Row row = MarkerRows.buildIfMatches(mine, new MarkerRows.RowFilter(null, null,
+            Collections.<String> emptySet(), Collections.<String> emptySet(), false),
+            new MarkerRows.Repositories(null, null), shown, filteredOut, false, MarkerRows.Row::new);
         assertNotNull(row);
         assertNull(row.objectPresentation);
         assertEquals(MODULE_A, row.modulePath);
@@ -128,8 +130,9 @@ public class MarkerRowsModulePathTest
     {
         // get_project_errors' overloads keep reading the presentation exactly as before.
         Marker mine = marker(MODULE_A);
-        MarkerRows.Row row = MarkerRows.buildIfMatches(mine, null, null, Collections.<String> emptySet(),
-            Collections.<String> emptySet(), null, null, new int[1], new int[1], false, MarkerRows.Row::new);
+        MarkerRows.Row row = MarkerRows.buildIfMatches(mine, new MarkerRows.RowFilter(null, null,
+            Collections.<String> emptySet(), Collections.<String> emptySet(), false),
+            new MarkerRows.Repositories(null, null), new int[1], new int[1], MarkerRows.Row::new);
         assertEquals("CommonModule.A.Module", row.objectPresentation); //$NON-NLS-1$
         verify(mine).getObjectPresentation();
     }
@@ -137,8 +140,9 @@ public class MarkerRowsModulePathTest
     @Test(expected = IllegalArgumentException.class)
     public void testRowBuilderRefusesAnObjectsFilterWithoutThePresentation()
     {
-        MarkerRows.buildIfMatches(marker(MODULE_A), null, null, Collections.singleton("catalog.x"), //$NON-NLS-1$
-            Collections.<String> emptySet(), null, null, new int[1], new int[1], false, false, MarkerRows.Row::new);
+        MarkerRows.buildIfMatches(marker(MODULE_A), new MarkerRows.RowFilter(null, null,
+            Collections.singleton("catalog.x"), Collections.<String> emptySet(), false), //$NON-NLS-1$
+            new MarkerRows.Repositories(null, null), new int[1], new int[1], false, MarkerRows.Row::new);
     }
 
     @Test
@@ -446,8 +450,9 @@ public class MarkerRowsModulePathTest
         Set<String> keys = MarkerRows.modulePathKeys(modulePaths);
         List<Marker> kept = new ArrayList<>();
         grouped.values().forEach(markers -> markers.stream()
-            .filter(marker -> MarkerRows.matches(marker, severity, null, Collections.<String> emptySet(), keys, null,
-                new int[1], false))
+            .filter(marker -> MarkerRows.matches(marker,
+                new MarkerRows.RowFilter(severity, null, Collections.<String> emptySet(), keys, false), null,
+                new int[1]))
             .forEach(kept::add));
         return kept;
     }

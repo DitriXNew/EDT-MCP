@@ -142,57 +142,6 @@ public final class InfobaseExtensionLifecycle
     {
     }
 
-    /** Names the predicates that actually failed, so the text never blames a flag that read back as requested. */
-    static String mismatchDetail(Request request, Extension previous, Extension actual, boolean safe, boolean protection,
-        boolean afterUnknown, boolean othersUnchanged, boolean uninstall)
-    {
-        List<String> parts = new java.util.ArrayList<>();
-        if (uninstall)
-        {
-            if (actual != null)
-            {
-                parts.add("the extension is still present");
-            }
-        }
-        else if (actual == null)
-        {
-            parts.add("the extension is absent after the operation");
-        }
-        else
-        {
-            addPresentMismatches(parts, request, previous, actual, safe, protection, afterUnknown);
-        }
-        if (!othersUnchanged)
-        {
-            parts.add("other extensions changed");
-        }
-        return parts.isEmpty() ? "" : " (" + String.join("; ", parts) + ")";
-    }
-
-    /** The failed predicates of an extension that is present after an install or update. */
-    private static void addPresentMismatches(List<String> parts, Request request, Extension previous, Extension actual,
-        boolean safe, boolean protection, boolean afterUnknown)
-    {
-        if (actual.safeMode() != safe)
-        {
-            parts.add("requested safeMode=" + safe + "; read back safeMode=" + actual.safeMode());
-        }
-        if (actual.protectionFromDangerousActions() != protection)
-        {
-            parts.add("requested protectionFromDangerousActions=" + protection
-                + "; read back protectionFromDangerousActions=" + actual.protectionFromDangerousActions());
-        }
-        if (previous != null && previous.active() != actual.active())
-        {
-            parts.add("the active state changed from " + previous.active() + " to " + actual.active());
-        }
-        if (request.expectedVersion() != null && !afterUnknown && !request.expectedVersion().equals(actual.version()))
-        {
-            parts.add("requested expectedVersion=" + request.expectedVersion() + "; read back version="
-                + actual.version());
-        }
-    }
-
     /** Refuses unsupported combinations before resolving any application or starting a session. */
     public static String validate(Request request)
     {
@@ -657,10 +606,62 @@ public final class InfobaseExtensionLifecycle
                 && (previous.safeMode() != write.safe() || previous.protectionFromDangerousActions() != write.protection());
         }
 
+        /** Names the predicates that actually failed, so the text never blames a flag that read back as requested. */
+        private String mismatchDetail()
+        {
+            List<String> parts = new java.util.ArrayList<>();
+            if (write.uninstall())
+            {
+                if (actual != null)
+                {
+                    parts.add("the extension is still present");
+                }
+            }
+            else if (actual == null)
+            {
+                parts.add("the extension is absent after the operation");
+            }
+            else
+            {
+                addPresentMismatches(parts);
+            }
+            if (!othersUnchanged)
+            {
+                parts.add("other extensions changed");
+            }
+            return parts.isEmpty() ? "" : " (" + String.join("; ", parts) + ")";
+        }
+
+        /** The failed predicates of an extension that is present after an install or update. */
+        private void addPresentMismatches(List<String> parts)
+        {
+            Request request = write.request();
+            Extension previous = write.previous();
+            boolean safe = write.safe();
+            boolean protection = write.protection();
+            if (actual.safeMode() != safe)
+            {
+                parts.add("requested safeMode=" + safe + "; read back safeMode=" + actual.safeMode());
+            }
+            if (actual.protectionFromDangerousActions() != protection)
+            {
+                parts.add("requested protectionFromDangerousActions=" + protection
+                    + "; read back protectionFromDangerousActions=" + actual.protectionFromDangerousActions());
+            }
+            if (previous != null && previous.active() != actual.active())
+            {
+                parts.add("the active state changed from " + previous.active() + " to " + actual.active());
+            }
+            if (request.expectedVersion() != null && !afterUnknown && !request.expectedVersion().equals(actual.version()))
+            {
+                parts.add("requested expectedVersion=" + request.expectedVersion() + "; read back version="
+                    + actual.version());
+            }
+        }
+
         /** The result of the completed write. */
         ToolResult result()
         {
-            Request request = write.request();
             Extension previous = write.previous();
             String flagsOnlyReason = observedTransition
                 ? FLAGS_ONLY_REASON_OBSERVED.formatted(previous.version(), actual.version()) : FLAGS_ONLY_REASON;
@@ -681,8 +682,7 @@ public final class InfobaseExtensionLifecycle
             else
             {
                 result = ToolResult.error("The Designer operation returned, but extension read-back mismatched the request" //$NON-NLS-1$
-                    + mismatchDetail(request, previous, actual, write.safe(), write.protection(), afterUnknown,
-                        othersUnchanged, write.uninstall())
+                    + mismatchDetail()
                     + ". Inspect action=list and the EDT Error Log before retrying."); //$NON-NLS-1$
             }
             return result.put("verification", verificationOf(verified, flagsOnly, matches && othersUnchanged)) //$NON-NLS-1$

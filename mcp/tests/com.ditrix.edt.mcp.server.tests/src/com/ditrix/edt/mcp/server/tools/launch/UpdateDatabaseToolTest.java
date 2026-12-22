@@ -589,7 +589,7 @@ public class UpdateDatabaseToolTest
     private static final SessionInfo DESIGNER_SESSION = new SessionInfo(
         "11111111-1111-1111-1111-111111111111", 1L, "Designer", //$NON-NLS-1$ //$NON-NLS-2$
         "agent@example.com", "private-host", //$NON-NLS-1$ //$NON-NLS-2$
-        "2026-01-01T10:00:00", "2026-01-01T10:01:00", true); //$NON-NLS-1$ //$NON-NLS-2$
+        "2026-01-01T10:00:00", "2026-01-01T10:01:00", true, "1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     @Test
     public void testName()
@@ -770,7 +770,7 @@ public class UpdateDatabaseToolTest
             .getAsJsonObject("properties"); //$NON-NLS-1$
         SessionInfo blocker = new SessionInfo(
             "22222222-2222-2222-2222-222222222222", 42L, "1CV8C", "User", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "desk", "2026-01-01T10:00:00", "2026-01-01T10:01:00", false); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "desk", "2026-01-01T10:00:00", "2026-01-01T10:01:00", false, "42"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         JsonObject blocking = JsonParser.parseString(UpdateDatabaseTool.blockingSessionsError(
             "Demo", "ServerApplication.Demo", List.of(blocker), true)).getAsJsonObject(); //$NON-NLS-1$ //$NON-NLS-2$
         JsonObject caused = JsonParser.parseString(UpdateDatabaseTool.buildApplicationErrorResult(
@@ -826,7 +826,7 @@ public class UpdateDatabaseToolTest
             applicationWithType(StandaloneServerSupport.WST_SERVER_APP_TYPE)));
         SessionInfo blocker = new SessionInfo(
             "22222222-2222-2222-2222-222222222222", 42L, "1CV8C", "User", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "desk", "2026-01-01T10:00:00", "2026-01-01T10:01:00", false); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "desk", "2026-01-01T10:00:00", "2026-01-01T10:01:00", false, "42"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         JsonObject result = JsonParser.parseString(UpdateDatabaseTool.blockingSessionsError(
             "Demo", "ServerApplication.Demo", List.of(blocker), false)).getAsJsonObject(); //$NON-NLS-1$ //$NON-NLS-2$
         JsonObject expected = JsonParser.parseString("{" //$NON-NLS-1$
@@ -867,7 +867,7 @@ public class UpdateDatabaseToolTest
             SessionInfo blocker = new SessionInfo(
                 "22222222-2222-2222-2222-222222222222", 42L, applicationKind, //$NON-NLS-1$
                 "User", "desk", "2026-01-01T10:00:00", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                "2026-01-01T10:01:00", false); //$NON-NLS-1$
+                "2026-01-01T10:01:00", false, "42"); //$NON-NLS-1$ //$NON-NLS-2$
             JsonObject result = JsonParser.parseString(UpdateDatabaseTool.blockingSessionsError(
                 "Demo", "ServerApplication.Demo", List.of(blocker), false)) //$NON-NLS-1$ //$NON-NLS-2$
                 .getAsJsonObject();
@@ -888,7 +888,7 @@ public class UpdateDatabaseToolTest
             SessionInfo blocker = new SessionInfo(
                 "22222222-2222-2222-2222-222222222222", 42L, applicationKind, //$NON-NLS-1$
                 "User", "desk", "2026-01-01T10:00:00", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                "2026-01-01T10:01:00", false); //$NON-NLS-1$
+                "2026-01-01T10:01:00", false, "42"); //$NON-NLS-1$ //$NON-NLS-2$
             JsonObject result = JsonParser.parseString(UpdateDatabaseTool.blockingSessionsError(
                 "Demo", "ServerApplication.Demo", List.of(blocker), false)) //$NON-NLS-1$ //$NON-NLS-2$
                 .getAsJsonObject();
@@ -911,7 +911,7 @@ public class UpdateDatabaseToolTest
     {
         SessionInfo blocker = new SessionInfo(
             "Ivanov", 42L, "Ivanov Ivanovich <ivanov@corp>", "User", "desk", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "started yesterday", "active whenever", false); //$NON-NLS-1$ //$NON-NLS-2$
+            "started yesterday", "active whenever", false, "42"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         JsonObject result = JsonParser.parseString(UpdateDatabaseTool.blockingSessionsError(
             "Demo", "ServerApplication.Demo", List.of(blocker), false)).getAsJsonObject(); //$NON-NLS-1$ //$NON-NLS-2$
         JsonObject session = result.getAsJsonArray("sessions").get(0).getAsJsonObject(); //$NON-NLS-1$
@@ -934,7 +934,7 @@ public class UpdateDatabaseToolTest
     {
         SessionInfo blocker = new SessionInfo(
             "Ivanov", -42L, "Ivanov Ivanovich <ivanov@corp>", "User", "desk", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "started yesterday", "active whenever", false); //$NON-NLS-1$ //$NON-NLS-2$
+            "started yesterday", "active whenever", false, "-42"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         JsonObject result = JsonParser.parseString(UpdateDatabaseTool.blockingSessionsError(
             "Demo", "ServerApplication.Demo", List.of(blocker), false)).getAsJsonObject(); //$NON-NLS-1$ //$NON-NLS-2$
         JsonObject session = result.getAsJsonArray("sessions").get(0).getAsJsonObject(); //$NON-NLS-1$
@@ -1524,7 +1524,7 @@ public class UpdateDatabaseToolTest
         com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.SessionInfo blocker =
             new com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.SessionInfo(
                 "11111111-1111-1111-1111-111111111111", 6L, //$NON-NLS-1$
-            "1CV8C", "", "", "2026-09-11T22:07:13", "2026-09-11T22:07:19", false); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            "1CV8C", "", "", "2026-09-11T22:07:13", "2026-09-11T22:07:19", false, "6"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         String swept = JsonParser.parseString(UpdateDatabaseTool.blockingSessionsError(
             "ProjectB", "app-b", List.of(blocker), true)).getAsJsonObject() //$NON-NLS-1$ //$NON-NLS-2$
             .get("error").getAsString(); //$NON-NLS-1$

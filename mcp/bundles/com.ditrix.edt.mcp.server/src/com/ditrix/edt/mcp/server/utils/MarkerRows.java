@@ -114,69 +114,76 @@ public final class MarkerRows
     }
 
     /**
-     * Applies the severity/checkId/objects filters to a single marker and, if it passes,
-     * builds its row. Returns {@code null} when the marker is filtered out.
+     * The filters a marker must pass, in this order: an exact {@code severity} ({@code null}: any), the
+     * {@code modulePathKeys} (see {@link #modulePathKeys(Collection)}; {@code null}/empty: any), a {@code checkId}
+     * substring of the short UID or the symbolic id ({@code null}/empty: any) and the {@code objects} scope
+     * ({@code null}/empty: any; {@code exactScope} selects segment-boundary vs substring matching - see
+     * {@link ObjectScopeFilter#excludes}).
+     *
+     * @param severity the severity to keep, or {@code null}
+     * @param checkId the check id substring to keep, or {@code null}
+     * @param objects the object scope to keep, or {@code null}/empty
+     * @param modulePathKeys the module-path keys to keep, or {@code null}/empty
+     * @param exactScope segment-boundary instead of substring matching of the objects filter
+     */
+    public record RowFilter(MarkerSeverity severity, String checkId, Set<String> objects, Set<String> modulePathKeys,
+        boolean exactScope)
+    {
+    }
+
+    /**
+     * The repositories a row is built with.
+     *
+     * @param checkRepository resolves the symbolic check id, may be {@code null}
+     * @param fixRepository answers whether the check has a registered fix, may be {@code null}
+     */
+    public record Repositories(ICheckRepository checkRepository, IFixRepository fixRepository)
+    {
+    }
+
+    /**
+     * Applies the {@code filter} to a single marker and, if it passes, builds its row. Returns {@code null}
+     * when the marker is filtered out.
      *
      * <p>Must be called inside a BM read transaction so that
      * {@link Marker#getObjectPresentation()} can resolve. The symbolic check id is resolved
      * exactly once here and reused for both the checkId filter and the resulting row, avoiding a
      * second {@link ICheckRepository#getUidForShortUid} call. The filter order
-     * (severity -> checkId -> objects) is preserved so the {@code unresolvedFilteredOut} counter
-     * keeps the same semantics. {@code exactScope} selects segment-boundary vs substring matching -
-     * see {@link ObjectScopeFilter#excludes}.</p>
+     * (severity -> module paths -> checkId -> objects) is preserved so the {@code unresolvedFilteredOut}
+     * counter keeps the same semantics. The module path is a map read on the marker, so that filter runs
+     * BEFORE the object presentation is resolved - an excluded marker costs no model read and is counted in
+     * neither unresolved counter.</p>
      *
      * @param <R> the row type
      * @param newRow creates the row to fill
      * @return the row, or {@code null} when filtered out
      */
-    public static <R extends Row> R buildIfMatches(Marker marker, MarkerSeverity severityFilter, String checkId,
-        Set<String> objects, ICheckRepository checkRepository, IFixRepository fixRepository,
-        int[] unresolvedShown, int[] unresolvedFilteredOut, boolean exactScope, Supplier<R> newRow)
+    public static <R extends Row> R buildIfMatches(Marker marker, RowFilter filter, Repositories repositories,
+        int[] unresolvedShown, int[] unresolvedFilteredOut, Supplier<R> newRow)
     {
-        return buildIfMatches(marker, severityFilter, checkId, objects, Collections.<String> emptySet(),
-            checkRepository, fixRepository, unresolvedShown, unresolvedFilteredOut, exactScope, newRow);
+        return buildIfMatches(marker, filter, repositories, unresolvedShown, unresolvedFilteredOut, true, newRow);
     }
 
     /**
-     * As {@link #buildIfMatches(Marker, MarkerSeverity, String, Set, ICheckRepository, IFixRepository, int[],
-     * int[], boolean, Supplier)}, plus the module filter: with non-empty
-     * {@code modulePathKeys} (see {@link #modulePathKeys(Collection)}) only a marker whose BSL module
-     * path is one of them is kept, and a marker without a module is excluded. The module path is a map
-     * read on the marker, so the filter runs BEFORE the object presentation is resolved - an excluded
-     * marker costs no model read and is counted in neither unresolved counter.
-     *
-     * @param modulePathKeys the module-path keys to keep; empty keeps every marker
-     */
-    public static <R extends Row> R buildIfMatches(Marker marker, MarkerSeverity severityFilter, String checkId,
-        Set<String> objects, Set<String> modulePathKeys, ICheckRepository checkRepository,
-        IFixRepository fixRepository, int[] unresolvedShown, int[] unresolvedFilteredOut, boolean exactScope,
-        Supplier<R> newRow)
-    {
-        return buildIfMatches(marker, severityFilter, checkId, objects, modulePathKeys, checkRepository,
-            fixRepository, unresolvedShown, unresolvedFilteredOut, exactScope, true, newRow);
-    }
-
-    /**
-     * As {@link #buildIfMatches(Marker, MarkerSeverity, String, Set, Set, ICheckRepository, IFixRepository,
-     * int[], int[], boolean, Supplier)}, with an explicit choice whether the object presentation is read.
+     * As {@link #buildIfMatches(Marker, RowFilter, Repositories, int[], int[], Supplier)}, with an explicit
+     * choice whether the object presentation is read.
      * With {@code resolvePresentation == false} {@link Marker#getObjectPresentation()} - the one model read of
      * a row - is never called: the row's {@code objectPresentation} stays {@code null} and neither unresolved
      * counter moves, so a caller that never shows the location needs no BM read boundary for it. The objects
      * filter compares against the presentation, so it cannot be combined with skipping it.
      *
      * @param resolvePresentation whether to read the object presentation
-     * @throws IllegalArgumentException when {@code resolvePresentation} is {@code false} and {@code objects}
-     *     is not empty
+     * @throws IllegalArgumentException when {@code resolvePresentation} is {@code false} and the filter's
+     *     {@code objects} is not empty
      */
-    public static <R extends Row> R buildIfMatches(Marker marker, MarkerSeverity severityFilter, String checkId,
-        Set<String> objects, Set<String> modulePathKeys, ICheckRepository checkRepository,
-        IFixRepository fixRepository, int[] unresolvedShown, int[] unresolvedFilteredOut, boolean exactScope,
-        boolean resolvePresentation, Supplier<R> newRow)
+    public static <R extends Row> R buildIfMatches(Marker marker, RowFilter filter, Repositories repositories,
+        int[] unresolvedShown, int[] unresolvedFilteredOut, boolean resolvePresentation, Supplier<R> newRow)
     {
-        Match match = match(marker, severityFilter, checkId, objects, modulePathKeys, checkRepository,
-            unresolvedFilteredOut, exactScope, resolvePresentation);
+        Match match = match(marker, filter, repositories.checkRepository(), unresolvedFilteredOut,
+            resolvePresentation);
         return match == null ? null
-            : buildRow(marker, match, checkRepository, fixRepository, unresolvedShown, resolvePresentation, newRow);
+            : buildRow(marker, match, repositories.checkRepository(), repositories.fixRepository(), unresolvedShown,
+                resolvePresentation, newRow);
     }
 
     /**
@@ -261,15 +268,12 @@ public final class MarkerRows
      * Whether one marker passes the severity / module-path / checkId / objects filters - the SAME
      * decision {@link #buildIfMatches} makes, without building the row. See {@link #matchOf}.
      *
-     * @param modulePathKeys the module-path keys to keep; empty keeps every marker
      * @return {@code true} when the marker matches every filter
      */
-    public static boolean matches(Marker marker, MarkerSeverity severityFilter, String checkId,
-        Set<String> objects, Set<String> modulePathKeys, ICheckRepository checkRepository,
-        int[] unresolvedFilteredOut, boolean exactScope)
+    public static boolean matches(Marker marker, RowFilter filter, ICheckRepository checkRepository,
+        int[] unresolvedFilteredOut)
     {
-        return matchOf(marker, severityFilter, checkId, objects, modulePathKeys, checkRepository,
-            unresolvedFilteredOut, exactScope) != null;
+        return matchOf(marker, filter, checkRepository, unresolvedFilteredOut) != null;
     }
 
     /**
@@ -280,19 +284,17 @@ public final class MarkerRows
      *
      * <p>The object presentation - the one model read of a marker - is read only when an objects
      * filter needs it; without one this is a handful of map reads. Call inside the marker's BM
-     * read boundary when {@code objects} is not empty. A marker excluded because its location
+     * read boundary when the filter's {@code objects} is not empty. A marker excluded because its location
      * could not be resolved advances {@code unresolvedFilteredOut}, as in {@link #buildIfMatches}.</p>
      *
-     * @param modulePathKeys the module-path keys to keep; empty keeps every marker
      * @return the decision, or {@code null} when the marker does not match
      */
-    public static Match matchOf(Marker marker, MarkerSeverity severityFilter, String checkId,
-        Set<String> objects, Set<String> modulePathKeys, ICheckRepository checkRepository,
-        int[] unresolvedFilteredOut, boolean exactScope)
+    public static Match matchOf(Marker marker, RowFilter filter, ICheckRepository checkRepository,
+        int[] unresolvedFilteredOut)
     {
+        Set<String> objects = filter.objects();
         boolean needsPresentation = objects != null && !objects.isEmpty();
-        return match(marker, severityFilter, checkId, objects, modulePathKeys, checkRepository,
-            unresolvedFilteredOut, exactScope, needsPresentation);
+        return match(marker, filter, checkRepository, unresolvedFilteredOut, needsPresentation);
     }
 
     /**
@@ -376,22 +378,23 @@ public final class MarkerRows
      * then module paths, then checkId, then objects - the order the {@code unresolvedFilteredOut}
      * counter depends on. Returns {@code null} when the marker is filtered out.
      */
-    private static Match match(Marker marker, MarkerSeverity severityFilter, String checkId,
-        Set<String> objects, Set<String> modulePathKeys, ICheckRepository checkRepository,
-        int[] unresolvedFilteredOut, boolean exactScope, boolean resolvePresentation)
+    private static Match match(Marker marker, RowFilter filter, ICheckRepository checkRepository,
+        int[] unresolvedFilteredOut, boolean resolvePresentation)
     {
+        Set<String> objects = filter.objects();
         if (!resolvePresentation && objects != null && !objects.isEmpty())
         {
             throw new IllegalArgumentException("The objects filter needs the object presentation"); //$NON-NLS-1$
         }
 
         // Severity filter
-        if (severityFilter != null && marker.getSeverity() != severityFilter)
+        if (filter.severity() != null && marker.getSeverity() != filter.severity())
         {
             return null;
         }
 
         // Module filter: a map read on the marker, decided before any repository or model read.
+        Set<String> modulePathKeys = filter.modulePathKeys();
         if (modulePathKeys != null && !modulePathKeys.isEmpty()
             && !moduleLocationMatches(marker, modulePathKeys))
         {
@@ -403,6 +406,7 @@ public final class MarkerRows
 
         // checkId filter: match either the short UID (e.g. "SU23") or the symbolic id
         // (e.g. "semicolon-missing"). The short UID alone is rarely what callers type.
+        String checkId = filter.checkId();
         if (checkId != null && !checkId.isEmpty() && !checkIdPasses(marker, match, checkId, checkRepository))
         {
             return null;
@@ -422,7 +426,7 @@ public final class MarkerRows
 
         // Objects filter (FQN matching against the resolved object presentation)
         if (ObjectScopeFilter.excludes(objects, match.presentationResolved, match.objectPresentation,
-            unresolvedFilteredOut, exactScope))
+            unresolvedFilteredOut, filter.exactScope()))
         {
             return null;
         }

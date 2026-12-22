@@ -26,11 +26,11 @@ public class InfobaseSessionsIntegralNumberTest
 {
     private static final SessionInfo DESIGNER = new SessionInfo(
         "11111111-1111-1111-1111-111111111111", 1L, "Designer", "agent", "host",
-        "2026-01-01T10:00:00", "2026-01-01T10:01:00", true);
+        "2026-01-01T10:00:00", "2026-01-01T10:01:00", true, "1");
 
     private static final SessionInfo CLIENT = new SessionInfo(
         "22222222-2222-2222-2222-222222222222", 42L, "1CV8C", "User", "desk",
-        "2026-01-01T10:02:00", "2026-01-01T10:03:00", false);
+        "2026-01-01T10:02:00", "2026-01-01T10:03:00", false, "42");
 
     @Test
     public void canonicalSelectorChangesOnlyWholeNumberRenderings() throws Exception

@@ -74,13 +74,14 @@ public final class FormMemberAddress
             // between Column and the name is the table path, so a nested entry (Rows.Sub.Deep) is
             // addressable too; the tail length alone tells it from a collection column (tail 4).
             return new FormMemberRef(formPath, p[rem + 2], p[p.length - 1], null, null,
-                p[rem + 1], Arrays.asList(p).subList(rem + 3, p.length - 1), tail);
+                new FormMemberRef.ColumnOwner(p[rem + 1], Arrays.asList(p).subList(rem + 3, p.length - 1)), tail);
         }
         if (tail == 4 && FormKindTokens.isColumnToken(p[rem + 2]) && FormKindTokens.kindForToken(p[rem]) == Kind.ATTRIBUTE)
         {
             // Attribute column: Attribute.AttrName.Column.ColumnName (issue #295). Only an ATTRIBUTE
             // owns columns - a Field/Table column is part of the ITEM tree and is addressed as an item.
-            return new FormMemberRef(formPath, p[rem + 2], p[rem + 3], null, null, p[rem + 1], tail);
+            return new FormMemberRef(formPath, p[rem + 2], p[rem + 3], null, null,
+                new FormMemberRef.ColumnOwner(p[rem + 1], null), tail);
         }
         return null;
     }

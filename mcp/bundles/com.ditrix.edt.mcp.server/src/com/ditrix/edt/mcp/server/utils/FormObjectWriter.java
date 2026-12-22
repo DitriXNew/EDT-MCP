@@ -66,6 +66,55 @@ public final class FormObjectWriter
     private static final String KEY_FORMS = "forms"; //$NON-NLS-1$
 
     /**
+     * The form to create.
+     *
+     * @param name the programmatic Name of the new form (already validated)
+     * @param synonyms the synonym texts keyed by resolved language CODE, or {@code null} when none
+     * @param comment the comment text to set on the MD-form, or {@code null}
+     * @param setAsDefault when {@code true}, registers the form as the owner's default form of its {@code type}
+     * @param type the form type ({@link FormType#OBJECT} for an object form)
+     */
+    public record NewForm(String name, Map<String, String> synonyms, String comment, boolean setAsDefault,
+        FormType type)
+    {
+    }
+
+    /**
+     * The model services and settings the form is built with.
+     *
+     * @param mdFactory the MD model-object factory (creates the BasicForm)
+     * @param formFactory the FORM model-object factory (creates the content Form), may be {@code null}
+     * @param fqnGenerator the top-object FQN generator (computes the content form's canonical FQN)
+     * @param version the platform version (drives the designer's version-dependent form defaults)
+     * @param russianAutoNames whether the configuration script variant is Russian (localizes the
+     *     fallback predefined command-bar name, like the designer's default-name provider)
+     */
+    public record ModelContext(IModelObjectFactory mdFactory, IModelObjectFactory formFactory,
+        ITopObjectFqnGenerator fqnGenerator, Version version, boolean russianAutoNames)
+    {
+    }
+
+    /**
+     * What the content form is seeded with.
+     *
+     * @param generateContent when {@code true}, seeds the content form with the main {@code Object}
+     *     attribute (type {@code <Type>Object.<Name>} from the owner's produced types, main + savedData)
+     *     like the designer's "New form" wizard; otherwise the content form is left empty (today's
+     *     behaviour)
+     * @param ownerEnglishType the owner's English-singular TYPE token (e.g. {@code Catalog} /
+     *     {@code Document}) - the object-form-type GATE for the seed; the value type itself is taken from
+     *     the owner's produced types, not from this token
+     * @param objectFields when {@code generateContent} is on, the owner attribute names to render as
+     *     bound input fields (dataPath {@code Object.<name>}): {@code null} -> the kind defaults
+     *     (Document -> Number/Date, Catalog -> Code/Description, other -> none); a non-empty list ->
+     *     exactly those names; an empty list -> none (only the main {@code Object} attribute). Ignored
+     *     when {@code generateContent} is off.
+     */
+    public record ContentSeed(boolean generateContent, String ownerEnglishType, List<String> objectFields)
+    {
+    }
+
+    /**
      * Creates a managed form OBJECT on {@code owner} inside an active BM write transaction: the
      * MD-form ({@link BasicForm}, added to the owner's {@code forms} collection) AND an empty,
      * renderable content {@code Form}, linked both ways, with the content form registered as a BM top
@@ -76,7 +125,8 @@ public final class FormObjectWriter
      * WYSIWYG layout generator requires - without it {@code HippoGenerator.readElement} ->
      * {@code findHGClass(null)} throws and the form never renders. As a guard against the factory not
      * resolving in this environment (or a future change), the render-critical {@code autoCommandBar}
-     * and the standard form-level flags are also applied explicitly here.
+     * and the standard form-level flags are also applied explicitly here. A non-null {@code generator}
+     * creates the content through the wizard generator instead, keeping the shared BM attachment/export path.
      * <p>
      * The content form is attached under {@code ITopObjectFqnGenerator.generateExternalPropertyFqn(
      * mdForm, BASIC_FORM__FORM)} - the SAME FQN EDT's own form infrastructure uses - so the BM
@@ -85,52 +135,25 @@ public final class FormObjectWriter
      *
      * @param tx the active BM write transaction
      * @param owner the owner metadata object, re-fetched inside {@code tx}
-     * @param formName the programmatic Name of the new form (already validated)
-     * @param synonyms the synonym texts keyed by resolved language CODE, or {@code null} when none
-     * @param comment the comment text to set on the MD-form, or {@code null}
-     * @param setAsDefault when {@code true}, registers the form as the owner's default object form
-     * @param mdFactory the MD model-object factory (creates the BasicForm)
-     * @param formFactory the FORM model-object factory (creates the content Form), may be {@code null}
-     * @param fqnGenerator the top-object FQN generator (computes the content form's canonical FQN)
-     * @param version the platform version (drives the designer's version-dependent form defaults)
-     * @param russianAutoNames whether the configuration script variant is Russian (localizes the
-     *     fallback predefined command-bar name, like the designer's default-name provider)
-     * @param generateContent when {@code true}, seeds the content form with the main {@code Object}
-     *     attribute (type {@code <Type>Object.<Name>} from the owner's produced types, main + savedData)
-     *     like the designer's "New form" wizard; otherwise the content form is left empty (today's
-     *     behaviour)
-     * @param ownerEnglishType the owner's English-singular TYPE token (e.g. {@code Catalog} /
-     *     {@code Document}) - the object-form-type GATE for the seed; the value type itself is taken from
-     *     {@code owner}'s produced types, not from this token
-     * @param objectFields when {@code generateContent} is on, the owner attribute names to render as
-     *     bound input fields (dataPath {@code Object.<name>}): {@code null} -> the kind defaults
-     *     (Document -> Number/Date, Catalog -> Code/Description, other -> none); a non-empty list ->
-     *     exactly those names; an empty list -> none (only the main {@code Object} attribute). Ignored
-     *     when {@code generateContent} is off.
+     * @param form the form to create
+     * @param model the model services and settings
+     * @param seed what the content form is seeded with
+     * @param generator the wizard content generator, or {@code null} for the factory-built content
      * @return the content form's own top-object FQN (serialized to {@code Form.form}), for force-export
      */
-    public static String createForm(IBmTransaction tx, MdObject owner, String formName, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
-        Map<String, String> synonyms, String comment, boolean setAsDefault,
-        IModelObjectFactory mdFactory, IModelObjectFactory formFactory,
-        ITopObjectFqnGenerator fqnGenerator, Version version, boolean russianAutoNames,
-        boolean generateContent, String ownerEnglishType, List<String> objectFields)
+    public static String createForm(IBmTransaction tx, MdObject owner, NewForm form, ModelContext model,
+        ContentSeed seed, BiFunction<MdObject, BasicForm, EObject> generator)
     {
-        return createForm(tx, owner, formName, synonyms, comment, setAsDefault,
-            mdFactory, formFactory, fqnGenerator, version, russianAutoNames, generateContent,
-            ownerEnglishType, objectFields, FormType.OBJECT, null);
-    }
+        String formName = form.name();
+        IModelObjectFactory mdFactory = model.mdFactory();
+        Version version = model.version();
+        boolean russianAutoNames = model.russianAutoNames();
+        boolean generateContent = seed.generateContent();
+        String ownerEnglishType = seed.ownerEnglishType();
+        FormType formType = form.type();
+        BasicForm mdForm = createMdForm(owner, formName, form.synonyms(), form.comment(), mdFactory, version);
 
-    /** Creates content through the wizard generator while retaining the shared BM attachment/export path. */
-    public static String createForm(IBmTransaction tx, MdObject owner, String formName,
-        Map<String, String> synonyms, String comment, boolean setAsDefault,
-        IModelObjectFactory mdFactory, IModelObjectFactory formFactory, ITopObjectFqnGenerator fqnGenerator,
-        Version version, boolean russianAutoNames, boolean generateContent, String ownerEnglishType,
-        List<String> objectFields, FormType formType,
-        BiFunction<MdObject, BasicForm, EObject> generator)
-    {
-        BasicForm mdForm = createMdForm(owner, formName, synonyms, comment, mdFactory, version);
-
-        List<String> resolvedFields = resolveAndValidateFields(owner, ownerEnglishType, objectFields,
+        List<String> resolvedFields = resolveAndValidateFields(owner, ownerEnglishType, seed.objectFields(),
             russianAutoNames, generateContent);
 
         // (2) The content form, built by the FORM factory so it gets EDT's default structure
@@ -140,7 +163,7 @@ public final class FormObjectWriter
         // a bound input field per resolved object field (dataPath Object.<name>).
         FormModelAccess.addToList(owner, KEY_FORMS, mdForm);
         EObject content = generator == null
-            ? FormContentWriter.createContentForm(formFactory, owner, version, russianAutoNames,
+            ? FormContentWriter.createContentForm(model.formFactory(), owner, version, russianAutoNames,
                 generateContent, ownerEnglishType, resolvedFields)
             : generator.apply(owner, mdForm);
 
@@ -149,7 +172,7 @@ public final class FormObjectWriter
         FormModelAccess.setSingleReference(content, FEATURE_MD_FORM, mdForm);
 
         // (5) Register the content form as a BM top object under the canonical external-property FQN.
-        String contentFqn = fqnGenerator.generateExternalPropertyFqn(mdForm,
+        String contentFqn = model.fqnGenerator().generateExternalPropertyFqn(mdForm,
             MdClassPackage.Literals.BASIC_FORM__FORM);
         if (contentFqn == null || contentFqn.isEmpty())
         {
@@ -168,7 +191,7 @@ public final class FormObjectWriter
         FormContentWriter.enforceAutoCommandBarIdSentinel(content);
 
         // (7) Optionally set as the owner's default object form.
-        if (setAsDefault)
+        if (form.setAsDefault())
         {
             if (formType == FormType.OBJECT)
             {
