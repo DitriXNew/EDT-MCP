@@ -275,6 +275,14 @@ public abstract class DeleteMetadataService extends AbstractMetadataWriteTool
     }
 
     /**
+     * Marks a {@link DeleteWrite} that admits the mutation itself, because it can still be refused after the consent:
+     * a refactoring waits for the workspace first.
+     */
+    interface AdmitsItself
+    {
+    }
+
+    /**
      * The tool's SINGLE authorization point: EVERY branch that can mutate - the generic mdclass
      * object / member, an owned form object, a form member, a predefined item and an XDTO package
      * member - asks here, and its write runs ONLY on ALLOW. "Did we ask before mutating?" is one
@@ -305,7 +313,10 @@ public abstract class DeleteMetadataService extends AbstractMetadataWriteTool
         }
         // The mutation boundary (I6): admitted atomically with the operation deadline, so a caller already told
         // that the delete timed out before this point is never followed by a delete that starts afterwards.
-        ToolWaitBudget.beginMutation();
+        if (!(write instanceof AdmitsItself))
+        {
+            ToolWaitBudget.beginMutation();
+        }
         return write.perform();
     }
 

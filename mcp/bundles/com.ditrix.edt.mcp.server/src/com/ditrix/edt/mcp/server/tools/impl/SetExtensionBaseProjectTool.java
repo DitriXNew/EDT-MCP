@@ -8,14 +8,16 @@ import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.tools.extension.BaseProjectChange;
+import com.ditrix.edt.mcp.server.tools.extension.BaseProjectJobs;
 
 /**
  * Changes the base configuration project of an existing extension, as EDT's project editor does: one
  * {@code IDependentProjectManager.setParent} call. EDT rewrites {@code DT-INF/PROJECT.PMF} and restarts the
  * extension; adopted objects, their UUIDs and the applications stay as they are.
  *
- * See {@link BaseProjectChange} for the preview, update and restart protocol.
+ * See {@link BaseProjectChange} for the preview, update and restart protocol and {@link BaseProjectJobs} for its job.
  */
 public class SetExtensionBaseProjectTool implements IMcpTool
 {
@@ -36,24 +38,25 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         return "Change the base configuration project of an existing extension project, as EDT's project editor " //$NON-NLS-1$
             + "does: EDT rewrites DT-INF/PROJECT.PMF and restarts the extension. Call once WITHOUT confirm to " //$NON-NLS-1$
             + "preview (adopted objects with no counterpart in the new base, which applications update_database " //$NON-NLS-1$
-            + "would then target), then again with confirm=true to apply. Nothing is adopted, removed or " //$NON-NLS-1$
+            + "would then target), then again with confirm=true to apply; an unfinished change returns a jobId - " //$NON-NLS-1$
+            + "poll get_job_status, do not call again. Nothing is adopted, removed or " //$NON-NLS-1$
             + "re-linked. Full parameters and examples: call get_tool_guide('set_extension_base_project')."; //$NON-NLS-1$
     }
 
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.waitProperty(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME, "Extension project whose base project changes.", true) //$NON-NLS-1$
             .stringProperty(KEY_BASE_PROJECT_NAME, "Open configuration project that becomes the base.", true) //$NON-NLS-1$
-            .booleanProperty(KEY_CONFIRM, "true = apply; default false = preview only (no change).") //$NON-NLS-1$
+            .booleanProperty(KEY_CONFIRM, "true = apply; default false = preview only (no change).")) //$NON-NLS-1$
             .build();
     }
 
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.jobProperties(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.ACTION, "'preview' (nothing changed), 'changed' or 'unchanged'.") //$NON-NLS-1$
             .booleanProperty("confirmationRequired", "true on a preview; absent otherwise.") //$NON-NLS-1$ //$NON-NLS-2$
@@ -70,7 +73,7 @@ public class SetExtensionBaseProjectTool implements IMcpTool
                 "before/after: {owner, ids[]} of the applications update_database would target, or unavailable (reason).") //$NON-NLS-1$
             .stringArrayProperty("warnings", "Consequences to check; only the applicable ones.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringArrayProperty("next", "Suggested follow-up calls.") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(McpKeys.MESSAGE, "Human-readable status message.") //$NON-NLS-1$
+            .stringProperty(McpKeys.MESSAGE, "Human-readable status message.")) //$NON-NLS-1$
             .build();
     }
 
@@ -92,8 +95,13 @@ public class SetExtensionBaseProjectTool implements IMcpTool
         {
             return missing;
         }
-        return BaseProjectChange.run(JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME).trim(),
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
+        if (waitSeconds == null)
+        {
+            return OperationJob.waitSecondsError(params);
+        }
+        return BaseProjectJobs.run(JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME).trim(),
             JsonUtils.extractStringArgument(params, KEY_BASE_PROJECT_NAME).trim(),
-            JsonUtils.extractBooleanArgument(params, KEY_CONFIRM, false));
+            JsonUtils.extractBooleanArgument(params, KEY_CONFIRM, false), waitSeconds.intValue());
     }
 }

@@ -34,6 +34,14 @@ public class GitToolTest
     }
 
     @Test
+    public void testAnInvalidWaitIsRefusedAndNamesTheRange()
+    {
+        String result = new GitTool().execute(java.util.Map.of("command", "status", "waitSeconds", "46")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(result, result.contains("waitSeconds") && result.contains("0 to 45")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(new GitTool().getInputSchema().contains("\"waitSeconds\"")); //$NON-NLS-1$
+    }
+
+    @Test
     public void testDescriptionPointsToGuideAndSaysDisabledByDefault()
     {
         String desc = new GitTool().getDescription();

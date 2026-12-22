@@ -99,6 +99,8 @@ import com.ditrix.edt.mcp.server.utils.XdtoWriter;
 import java.util.HashMap;
 
 import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class DeleteMetadataToolTest
 {
@@ -2702,6 +2704,75 @@ public class DeleteMetadataToolTest
         assertEquals("the container's export is queued, and queued after the refactoring performed", //$NON-NLS-1$
             java.util.Arrays.asList("perform", "submit TestConfiguration Configuration"), //$NON-NLS-1$ //$NON-NLS-2$
             recorder.calls);
+    }
+
+    @Test
+    public void testEdtAppliesTheGenericDeleteUnderTheWorkspaceRoot()
+    {
+        GenericDeleteFixture fixture =
+            genericDelete(new ExportOrderRecorder(), DestructiveConsentGate.ConsentDecision.ALLOW, null);
+        java.util.concurrent.atomic.AtomicReference<Object> held = new java.util.concurrent.atomic.AtomicReference<>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            held.set(org.eclipse.core.runtime.jobs.Job.getJobManager().currentRule());
+            return null;
+        }).when(fixture.refactoring).perform();
+
+        fixture.run("Configuration", true); //$NON-NLS-1$
+
+        assertEquals(org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot(), held.get());
+    }
+
+    /** A busy workspace refuses the delete after the consent: nothing ran, so the answer carries no mutation marker. */
+    @Test
+    public void testAGenericDeleteRefusedForABusyWorkspaceWasNeverAdmitted() throws Exception
+    {
+        ExportOrderRecorder recorder = new ExportOrderRecorder();
+        GenericDeleteFixture fixture =
+            genericDelete(recorder, DestructiveConsentGate.ConsentDecision.ALLOW, null);
+        var budget = new ConsentOperationBudget(330_000L, HostKind.WINDOWED);
+        CountDownLatch holding = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        var holder = org.eclipse.core.runtime.jobs.Job.create("Test workspace holder", monitor -> { //$NON-NLS-1$
+            holding.countDown();
+            try
+            {
+                release.await(60, TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            return org.eclipse.core.runtime.Status.OK_STATUS;
+        });
+        holder.setRule(org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot());
+        holder.schedule();
+        String json;
+        try
+        {
+            assertTrue(holding.await(30, TimeUnit.SECONDS));
+            // An interrupt ends the wait for the workspace at once, as its time limit does.
+            Thread.currentThread().interrupt();
+            json = ConsentOperationBudget.call(budget, () -> fixture.run("Configuration", true)); //$NON-NLS-1$
+        }
+        finally
+        {
+            Thread.interrupted();
+            release.countDown();
+            holder.join();
+        }
+
+        JsonObject answer = JsonParser.parseString(ConsentOperationBudget.markAfterAdmission(budget, json))
+            .getAsJsonObject();
+        assertEquals(answer.toString(), "workspaceBusy", answer.get("reason").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(answer.toString(), answer.has("mutationOutcomeUnknown")); //$NON-NLS-1$
+        assertFalse(answer.toString(), answer.has("mutationCommitted")); //$NON-NLS-1$
+        assertTrue("nothing ran", recorder.calls.isEmpty()); //$NON-NLS-1$
+
+        GenericDeleteFixture free =
+            genericDelete(recorder, DestructiveConsentGate.ConsentDecision.ALLOW, null);
+        var admitting = new ConsentOperationBudget(330_000L, HostKind.WINDOWED);
+        ConsentOperationBudget.call(admitting, () -> free.run("Configuration", true)); //$NON-NLS-1$
+        assertTrue("a delete that ran was admitted", admitting.mutationAdmitted()); //$NON-NLS-1$
     }
 
     @Test

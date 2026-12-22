@@ -6,11 +6,111 @@
 
 package com.ditrix.edt.mcp.server.tools.git;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+import com.ditrix.edt.mcp.server.utils.SecretScrubber;
+
 /** Masks userinfo and queries in Git output and defines the URL boundaries used by the preflight. */
 final class GitRedaction
 {
     private GitRedaction()
     {
+    }
+
+    /** The options whose value is an arbitrary text for the server, with the shortest prefix git takes for each. */
+    private static final List<String[]> SERVER_OPTIONS = List.of(new String[] {"--push-option", "--pu"}, //$NON-NLS-1$ //$NON-NLS-2$
+        new String[] {"--server-option", "--ser"}); //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** The subcommands where {@code -o} is the short form of one of them. */
+    private static final Set<String> SHORT_SERVER_OPTION = Set.of("push", "fetch", "pull"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    /** Their short options that take the rest of the token as a value, so an {@code o} behind one is no option. */
+    private static final String SHORT_WITH_VALUE = "SsXj"; //$NON-NLS-1$
+
+    /** A shorter value is not looked for in git's output: it would match ordinary text. */
+    private static final int MIN_OUTPUT_PAYLOAD = 4;
+
+    /**
+     * A command as answers and job records show it: no URL credential, and no text passed to the server through
+     * {@code --push-option} or {@code --server-option}, which may hold a token.
+     *
+     * @param argv the argument vector
+     * @return the command text
+     */
+    static String safeCommand(List<String> argv)
+    {
+        return redactCredentialUrls(String.join(" ", withoutServerPayloads(argv, new ArrayList<>()))); //$NON-NLS-1$
+    }
+
+    /** @return the texts the command passes to the server, in every spelling git accepts */
+    static List<String> serverPayloads(List<String> argv)
+    {
+        List<String> payloads = new ArrayList<>();
+        withoutServerPayloads(argv, payloads);
+        return payloads;
+    }
+
+    /** Git's output without the texts the command passed to the server, should the server echo them. */
+    static String redactServerPayloads(String output, List<String> argv)
+    {
+        List<String> payloads = serverPayloads(argv).stream().filter(text -> text.length() >= MIN_OUTPUT_PAYLOAD).toList();
+        return payloads.isEmpty() ? output : new SecretScrubber(payloads).scrub(output);
+    }
+
+    /** The argument vector with every server payload masked; the payloads are added to {@code payloads}. */
+    static List<String> withoutServerPayloads(List<String> argv, List<String> payloads)
+    {
+        List<String> safe = new ArrayList<>(argv);
+        // Git can take "--", or an option itself, as the value of another option: no token ends the scan or is skipped.
+        for (int i = 2; i < argv.size(); i++)
+        {
+            String token = argv.get(i);
+            int valueAt = serverPayloadAt(token, argv.get(1));
+            if (valueAt < 0)
+            {
+                continue;
+            }
+            if (valueAt < token.length())
+            {
+                payloads.add(token.substring(valueAt));
+                if (!SecretScrubber.MARKER.equals(safe.get(i)))
+                {
+                    safe.set(i, token.substring(0, valueAt) + SecretScrubber.MARKER);
+                }
+            }
+            else if (!token.endsWith("=") && i + 1 < argv.size()) //$NON-NLS-1$
+            {
+                payloads.add(argv.get(i + 1));
+                safe.set(i + 1, SecretScrubber.MARKER);
+            }
+        }
+        return safe;
+    }
+
+    /** Where the server payload starts in {@code token}, its length when the next token is it, or {@code -1}. */
+    private static int serverPayloadAt(String token, String subcommand)
+    {
+        if (token.startsWith("--")) //$NON-NLS-1$
+        {
+            int equals = token.indexOf('=');
+            String name = equals < 0 ? token : token.substring(0, equals);
+            boolean server = SERVER_OPTIONS.stream()
+                .anyMatch(option -> option[0].startsWith(name) && name.startsWith(option[1]));
+            return !server ? -1 : equals < 0 ? token.length() : equals + 1;
+        }
+        if (token.startsWith("-") && SHORT_SERVER_OPTION.contains(subcommand)) //$NON-NLS-1$
+        {
+            for (int i = 1; i < token.length() && SHORT_WITH_VALUE.indexOf(token.charAt(i)) < 0; i++)
+            {
+                if (token.charAt(i) == 'o')
+                {
+                    return i + 1;
+                }
+            }
+        }
+        return -1;
     }
 
     /** The {@code ://} that separates a URL scheme from its authority. */

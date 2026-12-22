@@ -1,6 +1,7 @@
 """Offline contracts for the attended standalone-server inventory test of infobase_extensions (#916)."""
 
 import importlib.util
+import json
 from pathlib import Path
 import types
 import unittest
@@ -90,6 +91,35 @@ class InfobaseExtensionsLiveContractTest(unittest.TestCase):
         self.assertIn("#916", str(failed.exception))
         self._run(FakeServer(inventory=[{"name": "E", "active": True, "versionReported": False},
                                         {"name": "F", "active": False, "version": "25.12"}]))
+
+    def _run_zero_wait(self, polled, zero_wait_answer=None):
+        inventory = {"success": True, "count": 1, "extensions": [{"name": "E"}]}
+        server = FakeServer()
+
+        def answer(tool, arguments):
+            if tool == "infobase_extensions" and arguments.get("waitSeconds") == 0:
+                return _result(zero_wait_answer or {"success": True, "status": "running", "jobId": "job-1"})
+            if tool == "infobase_extensions":
+                return _result(inventory)
+            if tool == "get_job_status":
+                return _result(text="# Background job: done\n\n| jobId | job-1 |\n\n## Result\n\n"
+                               + json.dumps(polled or inventory))
+            return server(tool, arguments)
+
+        with mock.patch.object(HARNESS, "LIVE_INFOBASE", True), \
+                mock.patch.object(HARNESS, "call", answer), \
+                mock.patch.object(LIVE, "call", answer), \
+                mock.patch.object(LIVE, "assert_no_diff", lambda ctx="": None):
+            LIVE.test_live_zero_wait_list_answers_a_job_with_the_same_inventory()
+
+    def test_a_zero_wait_list_passes_only_when_the_job_delivers_the_direct_answer(self):
+        self._run_zero_wait(None)
+        with self.assertRaises(AssertionError) as other:
+            self._run_zero_wait({"success": True, "count": 0, "extensions": []})
+        self.assertIn("get_job_status", str(other.exception))
+        with self.assertRaises(AssertionError) as inline:
+            self._run_zero_wait(None, {"success": True, "count": 1, "extensions": [{"name": "E"}]})
+        self.assertIn("running job", str(inline.exception))
 
 
 if __name__ == "__main__":

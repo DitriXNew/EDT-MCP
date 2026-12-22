@@ -550,6 +550,15 @@ public class ActiveToolCall
         }
     }
 
+    /** Keeps both bodies of this call out of its history row ({@link CallCapture#omitBodies}). */
+    public void omitHistoryBodies()
+    {
+        if (historyCapture != null)
+        {
+            historyCapture.omitBodies();
+        }
+    }
+
     /** Writes the call's history row; package-visible so a test can make it fail. */
     void recordResponse(String response, boolean interrupted)
     {

@@ -331,14 +331,33 @@ def test_mixed_flags_refuse_the_stale_hash_and_leave_the_seed_unchanged():
 
 
 @e2e_test(tool="rename_metadata_object", kind="write-metadata")
-def test_wait_seconds_with_confirm_is_refused_before_any_rename():
-    result = rename_call({
-        "projectName": PROJECT, "objectFqn": "CommonModule.CascadeEn", "newName": "Reckoner",
-        "confirm": True, "waitSeconds": 5,
-    })
-    error = assert_error(result, "confirm cannot have a preview polling wait")
-    assert_contains(error, "preview only", "refusal must explain which phase accepts waitSeconds")
-    assert_contains(error, "synchronously under timeout", "refusal must name confirm's actual bound")
+def test_confirm_with_wait_zero_returns_a_job_that_delivers_the_executed_report():
+    with _seed_modules():
+        _settled_preview()
+        pending = call("rename_metadata_object", {
+            "projectName": PROJECT, "objectFqn": "CommonModule." + _TARGET,
+            "newName": _RENAMED, "confirm": True, "waitSeconds": 0,
+        })
+        assert_ok(pending, "submit the confirm without waiting")
+        assert pending.text.startswith(PENDING_PREFIX + " the rename of "), pending.text
+        finished = follow_pending(pending, "retrieve the background confirm", writes=True)
+        assert_ok(finished, "the confirm job must finish successfully")
+        assert_contains(finished.text, "action: executed", "job Result must be the executed report")
+        assert_contains(finished.text, "## Validation", "job Result must carry the validation section")
+        _assert_renamed_object()
+        poll_disk_contains("src/" + _USER_PATH, _RENAMED + ".Marker()", timeout=30,
+                           ctx="the background confirm must rewrite the semantic reference")
+
+
+@e2e_test(tool="rename_metadata_object", kind="write-metadata")
+def test_confirm_wait_out_of_range_and_unknown_project_are_refused_without_a_job():
+    base = {"projectName": PROJECT, "objectFqn": "CommonModule.CascadeEn", "newName": "Reckoner",
+            "confirm": True}
+    error = assert_error(call("rename_metadata_object", dict(base, waitSeconds=46)), "waitSeconds above the range")
+    assert_contains(error, "waitSeconds", "refusal must name the parameter")
+    missing = call("rename_metadata_object", dict(base, projectName="NoSuchProject_rn_zzz", waitSeconds=0))
+    assert_contains(assert_error(missing, "unknown project"), "NoSuchProject_rn_zzz",
+                    "refusal must name the unknown project")
     assert_no_diff()
 
 

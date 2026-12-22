@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.git;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import com.ditrix.edt.mcp.server.host.Log;
@@ -33,6 +34,7 @@ final class GitProcessTree
     {
         private final List<ProcessHandle> handles = new ArrayList<>();
         private boolean killRequested;
+        private boolean hasStarted;
 
         /** Records the started process; kills it at once when a kill was already requested. */
         void started(Process process)
@@ -40,6 +42,7 @@ final class GitProcessTree
             boolean kill;
             synchronized (this)
             {
+                hasStarted = true;
                 try
                 {
                     handles.add(process.toHandle());
@@ -54,6 +57,12 @@ final class GitProcessTree
             {
                 destroyProcessQuietly(process);
             }
+        }
+
+        /** @return whether the process was started at all */
+        synchronized boolean hasStarted()
+        {
+            return hasStarted;
         }
 
         /** Records children seen while git ran. */
@@ -89,6 +98,18 @@ final class GitProcessTree
                 }
                 destroyQuietly(handle);
             }
+        }
+
+        /** Runs {@code action} once, when every recorded process has exited: at once when none is alive. */
+        void whenExited(Runnable action)
+        {
+            CompletableFuture<?>[] exits;
+            synchronized (this)
+            {
+                exits = handles.stream().filter(ProcessHandle::isAlive).map(ProcessHandle::onExit)
+                    .toArray(CompletableFuture[]::new);
+            }
+            CompletableFuture.allOf(exits).whenComplete((exited, failure) -> action.run());
         }
 
         /**

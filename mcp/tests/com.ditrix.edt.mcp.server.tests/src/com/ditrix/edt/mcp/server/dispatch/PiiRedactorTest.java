@@ -94,6 +94,45 @@ public class PiiRedactorTest
     }
 
     @Test
+    public void aRunningJobKeepsItsHandleWhileTheRestIsRedacted()
+    {
+        String jobId = "00000000-0000-4000-8000-123456789012";
+        PiiRuleSet rules = PiiRuleSet.of(valueRule("\\b\\d{12}\\b", PREFIX, true));
+        JsonObject redacted = JsonParser.parseString(PiiRedactor.apply("{\"success\":true,\"jobId\":\"" + jobId
+            + "\",\"message\":\"base 123456789012\"}", rules, SALT)).getAsJsonObject();
+        assertEquals(jobId, redacted.get("jobId").getAsString());
+        assertFalse(redacted.toString(), redacted.get("message").getAsString().contains("123456789012"));
+    }
+
+    @Test
+    public void aPolledJobsResultIsRedactedByFieldNameAsTheDirectAnswerIs()
+    {
+        PiiRuleSet rules = PiiRuleSet.of(nameRule("userName", MASK, false), valueRule(EMAIL_REGEX, PREFIX, true));
+        String answer = "{\"success\":true,\"userName\":\"Johnson\",\"mail\":\"" + EMAIL_LITERAL + "\"}";
+        String direct = PiiRedactor.apply(answer, rules, SALT);
+        assertFalse(direct, direct.contains("Johnson") || direct.contains(EMAIL_LITERAL));
+        String head = "# Background job: done\n\n| status | done |\n\n## Result\n\n";
+        assertEquals(head + direct, PiiRedactor.apply(head + answer, rules, SALT));
+
+        String clean = head + "{\"success\":true}";
+        assertSame(clean, PiiRedactor.apply(clean, rules, SALT));
+    }
+
+    @Test
+    public void aPolledReportKeepsItsJobIdUnderADigitRule()
+    {
+        PiiRuleSet rules = PiiRuleSet.of(valueRule("\\d{4,}", MASK, false));
+        String id = "12345678-1234-1234-1234-123456789012";
+        String report = "# Background job: running\n\n| Field | Value |\n| --- | --- |\n| jobId | " + id
+            + " |\n| elapsed | 1 s |\n\n## Progress\n\n- phone 5551234\n";
+        String redacted = PiiRedactor.apply(report, rules, SALT);
+        assertTrue(redacted, redacted.contains("| jobId | " + id + " |\n"));
+        assertFalse(redacted, redacted.contains("5551234"));
+        String forged = report.replace(id, "5551234");
+        assertFalse("only a job handle is kept", PiiRedactor.apply(forged, rules, SALT).contains("5551234"));
+    }
+
+    @Test
     public void noMatchReturnsSameReference()
     {
         // A number that no rule targets: the walk masks nothing, so the ORIGINAL string

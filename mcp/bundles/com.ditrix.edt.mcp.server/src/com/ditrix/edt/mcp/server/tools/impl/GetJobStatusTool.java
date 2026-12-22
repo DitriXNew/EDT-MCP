@@ -15,6 +15,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.JobOwner;
 import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
@@ -23,6 +24,7 @@ import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry;
+import com.ditrix.edt.mcp.server.utils.ExecutingToolCall;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 
 /** Read-only polling surface shared by every {@link BackgroundJobs} owner. */
@@ -102,6 +104,12 @@ public class GetJobStatusTool implements IMcpTool
     }
 
     @Override
+    public boolean returnsInfobaseData(Map<String, String> params)
+    {
+        return JobOwner.returnsInfobaseData(jobs, params, KEY_JOB_ID);
+    }
+
+    @Override
     public String execute(Map<String, String> params)
     {
         JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME); // Used by the proxy, ignored locally.
@@ -151,6 +159,7 @@ public class GetJobStatusTool implements IMcpTool
         {
             return unknownJobError(jobId);
         }
+        ExecutingToolCall.answersAboutJobOf(snapshot.getOwningTool());
         // Located in whichever registry holds it: the answer keeps what the starting call passed.
         java.util.List<String> keep = new java.util.ArrayList<>(LocationScrubber.callerValues());
         keep.addAll(snapshot.getCallerValues());

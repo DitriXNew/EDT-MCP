@@ -37,6 +37,9 @@ public class InfobaseExtensionLifecycleTest
     private static final Extension OLD = new Extension("Runtime", "1", false, false, false, "old");
     private static final Extension OTHER = new Extension("Other", "7", true, true, true, "other");
     private static final Target TARGET = new Target("Project", "application");
+    private static final String REFUSED = "refused by the user"; //$NON-NLS-1$
+
+    private final InfobaseExtensionLifecycle.Inventories inventories = new InfobaseExtensionLifecycle.Inventories();
 
     private static class Fake implements Backend
     {
@@ -143,7 +146,24 @@ public class InfobaseExtensionLifecycleTest
     private ToolResult execute(Request request, Fake backend, Predicate<ConsentPreview> consent,
         InfobaseExtensionLifecycle.WriteGuard guard, Runnable mutationEntered) throws Exception
     {
-        return InfobaseExtensionLifecycle.execute(request, TARGET, backend, consent, guard, mutationEntered, this::stagingParent);
+        return execute(request, TARGET, backend, consent, guard, mutationEntered);
+    }
+
+    /** The tool's own sequence: consent for a confirmed write, then the operation. */
+    private ToolResult execute(Request request, Target target, Fake backend, Predicate<ConsentPreview> consent,
+        InfobaseExtensionLifecycle.WriteGuard guard, Runnable mutationEntered) throws Exception
+    {
+        if (request.confirm())
+        {
+            ToolResult refusal = InfobaseExtensionLifecycle.approve(request, target, inventories,
+                preview -> consent.test(preview) ? null : REFUSED);
+            if (refusal != null)
+            {
+                return refusal;
+            }
+        }
+        return InfobaseExtensionLifecycle.execute(request, target, backend, inventories, guard, mutationEntered,
+            this::stagingParent);
     }
 
     private Path stagingParent() throws java.io.IOException
@@ -499,9 +519,9 @@ public class InfobaseExtensionLifecycleTest
         for (Target changed : List.of(new Target("OtherProject", TARGET.applicationId()),
             new Target(TARGET.projectName(), "otherApplication")))
         {
-            JsonObject result = json(InfobaseExtensionLifecycle.execute(original, changed, backend,
+            JsonObject result = json(execute(original, changed, backend,
                 consent -> { fail("changed target asked consent"); return false; },
-                () -> fail("changed target guarded a write"), () -> fail("changed target entered mutation"), this::stagingParent));
+                () -> fail("changed target guarded a write"), () -> fail("changed target entered mutation")));
             assertFalse(result.toString(), result.get("success").getAsBoolean());
         }
         // Effective true defaults and explicit true are the same approved operation.
@@ -530,7 +550,7 @@ public class InfobaseExtensionLifecycleTest
         Request update = request("update", true);
         JsonObject result = run(withExpectedHash(update, uninstall.expectedHash(), true), backend);
         assertFalse(result.toString(), result.get("success").getAsBoolean());
-        assertEquals(List.of("read"), backend.calls);
+        assertEquals("a refused hash must not open the infobase", List.of(), backend.calls);
         assertEquals(List.of(OLD), backend.states);
     }
 
@@ -588,7 +608,10 @@ public class InfobaseExtensionLifecycleTest
         backend.states = List.of();
         assertFalse(run(withExpectedHash(request("update", true), "unused", true), backend).get("success").getAsBoolean());
         assertFalse(run(withExpectedHash(request("uninstall", true), "unused", true), backend).get("success").getAsBoolean());
-        assertEquals(List.of("read", "read", "read"), backend.calls);
+        assertEquals(List.of(), backend.calls);
+        backend.states = List.of(OLD);
+        assertFalse(run(request("install", true), backend).get("success").getAsBoolean());
+        assertEquals("the preview refuses it from the live inventory", List.of("read"), backend.calls);
     }
 
     @Test public void rejectedConsentNeverWrites() throws Exception
@@ -597,7 +620,8 @@ public class InfobaseExtensionLifecycleTest
         JsonObject result = json(execute(previewed(request("install", true), backend), backend,
             preview -> false, () -> fail("rejected write"), () -> fail("rejected write")));
         assertFalse(result.get("success").getAsBoolean());
-        assertEquals(List.of("read"), backend.calls);
+        assertEquals(REFUSED, result.get("error").getAsString());
+        assertEquals("a refusal must not open the infobase", List.of(), backend.calls);
     }
 
     @Test public void changedInventoryDuringConsentRequiresFreshPreview() throws Exception
@@ -606,7 +630,7 @@ public class InfobaseExtensionLifecycleTest
         JsonObject result = json(execute(previewed(request("install", true), backend), backend,
             preview -> { backend.states = List.of(OLD); return true; }, () -> {}, () -> fail("stale write")));
         assertFalse(result.get("success").getAsBoolean());
-        assertEquals(List.of("read", "read"), backend.calls);
+        assertEquals(List.of("read"), backend.calls);
     }
 
     @Test public void changedInventoryDuringAdmissionIsRejectedBeforeMutation() throws Exception
@@ -672,21 +696,63 @@ public class InfobaseExtensionLifecycleTest
         assertEquals(List.of("read", "read", "load:Runtime", "read"), backend.calls);
     }
 
-    @Test public void freezesCfeBeforeConsentAndCleansUpItsCopy() throws Exception
+    @Test public void cfeChangedDuringConsentIsRefusedBeforeTheWrite() throws Exception
     {
         Fake backend = new Fake();
         Request request = previewed(request("install", true), backend);
         JsonObject result = json(execute(request, backend, preview -> {
-            assertTrue(preview.getSubtitle().contains("safeMode=true"));
-            assertTrue(preview.getSubtitle().contains("protectionFromDangerousActions=true"));
             try { Files.writeString(request.cfePath(), "changed during consent"); }
             catch (Exception e) { throw new IllegalStateException(e); }
             return true;
-        }, () -> {}, () -> {}));
+        }, () -> fail("changed bytes guarded a write"), () -> fail("changed bytes entered mutation")));
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertTrue(result.get("error").getAsString().contains("fresh preview"));
+        assertNull(backend.loadedPath);
+    }
+
+    @Test public void loadsAStagedCopyAndRemovesIt() throws Exception
+    {
+        Fake backend = new Fake();
+        Request request = previewed(request("install", true), backend);
+        JsonObject result = json(execute(request, backend, preview -> true, () -> {}, () -> {}));
         assertTrue(result.toString(), result.get("success").getAsBoolean());
         assertEquals("CFE fixture", backend.loadedContent);
         assertNotEquals(request.cfePath(), backend.loadedPath);
         assertFalse(Files.exists(backend.loadedPath));
+    }
+
+    @Test public void consentShowsThePreviewedStateAndTheRequestedWrite() throws Exception
+    {
+        Fake backend = new Fake();
+        backend.states = List.of(OLD, OTHER);
+        Request request = previewed(request("update", true), backend);
+        AtomicReference<ConsentPreview> asked = new AtomicReference<>();
+        execute(request, backend, preview -> { asked.set(preview); return false; }, () -> {}, () -> {});
+        assertEquals("update; extension data can be changed or permanently deleted. safeMode=false, "
+            + "protectionFromDangerousActions=false, expectedVersion=2, source=" + request.cfePath()
+            + ", installedVersion=1, active=false", asked.get().getSubtitle());
+        assertEquals(List.of("Runtime"), asked.get().getTopNames());
+    }
+
+    @Test public void anUnknownPreviewAndAPreviewSpentByAWriteAskNoConsent() throws Exception
+    {
+        Fake backend = new Fake();
+        Request never = withExpectedHash(request("install", true), "0123456789abcdef", true);
+        assertNoConsentOrRead(never, backend);
+
+        Request spent = previewed(request("install", true), backend);
+        assertTrue(json(execute(spent, backend, preview -> true, () -> {}, () -> {})).get("success").getAsBoolean());
+        backend.calls.clear();
+        assertNoConsentOrRead(spent, backend);
+    }
+
+    private void assertNoConsentOrRead(Request request, Fake backend) throws Exception
+    {
+        JsonObject result = json(execute(request, backend, preview -> { fail("asked consent"); return false; },
+            () -> fail("guarded a write"), () -> fail("entered mutation")));
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        assertTrue(result.get("error").getAsString(), result.get("error").getAsString().contains("fresh preview"));
+        assertEquals(List.of(), backend.calls);
     }
 
     @Test public void stagedBytesChangedAfterConsentAreRejectedBeforeLoad() throws Exception

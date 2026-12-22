@@ -10,6 +10,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -20,6 +22,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
+import com.ditrix.edt.mcp.server.utils.ExecutingToolCall;
 
 /**
  * Tests for {@link McpCallHistory}: the bounded ring evicts oldest-first at
@@ -41,6 +49,34 @@ public class McpCallHistoryTest
             assertEquals("{}", entry.getRequestJson());
             assertEquals("{}", entry.getResponseJson());
             assertTrue(entry.isError());
+        }
+    }
+
+    /** A poll of a sensitive tool's job carries that tool's answer, so its bodies are left out too. */
+    @Test
+    public void aCallAboutAJobOfASensitiveToolIsRecordedWithoutBodies()
+    {
+        for (String owner : List.of("create_infobase", "git", "ask_workmate", "set_infobase_credentials", "create_project"))
+        {
+            McpCallHistory history = new McpCallHistory();
+            var capture = history.beginCall("tools/call", "get_job_status", "{\"jobId\":\"1\"}", System.nanoTime());
+            var call = new ActiveToolCall(mock(ToolCallResponder.class), "get_job_status", 1, capture);
+            ServerRuntime server = mock(ServerRuntime.class);
+            when(server.getExecutingToolCall()).thenReturn(call);
+            var previous = ServerAccess.install(() -> server);
+            try
+            {
+                ExecutingToolCall.answersAboutJobOf(owner);
+            }
+            finally
+            {
+                ServerAccess.install(previous);
+            }
+            capture.recordResponse("{\"result\":\"stored for user Admin\"}", false);
+            McpCallRecord entry = history.snapshot().get(0);
+            boolean sensitive = !"create_project".equals(owner);
+            assertEquals(sensitive ? "{}" : "{\"jobId\":\"1\"}", entry.getRequestJson());
+            assertEquals(owner, !sensitive, entry.getResponseJson().contains("Admin"));
         }
     }
 

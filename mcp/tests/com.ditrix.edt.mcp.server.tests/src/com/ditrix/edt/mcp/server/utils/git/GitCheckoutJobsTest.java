@@ -16,16 +16,20 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.eclipse.core.runtime.ICoreRunnable;
+import org.eclipse.core.runtime.jobs.Job;
 import org.junit.After;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.ApplicationUpdateJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
+import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -63,7 +67,7 @@ public class GitCheckoutJobsTest
     private static String run(BackgroundJobAdmission admission, GitCheckoutJobs.Call call, int wait,
         GitCheckoutJobs.Work work)
     {
-        return GitCheckoutJobs.run(admission, call, "refreshing", wait, work, //$NON-NLS-1$
+        return GitCheckoutJobs.run(admission, call, List.of(call.projectName()), "refreshing", wait, work, //$NON-NLS-1$
             reason -> GitCheckoutJobs.nothingChanged(TOOL, reason));
     }
 
@@ -379,5 +383,70 @@ public class GitCheckoutJobsTest
         assertFalse(declined.busy());
         assertFalse(declined.timedOut());
         assertFalse(BranchBindingLock.isHeldByCurrentThread());
+    }
+
+    @Test
+    public void aCheckoutIsRefusedWhileASiblingProjectIsPublishedAndHoldsTheSiblingItself()
+    {
+        BackgroundJobs jobs = jobs();
+        CountDownLatch publish = new CountDownLatch(1);
+        CountDownLatch checkout = new CountDownLatch(1);
+        List<String> workTree = List.of("Base", "Extension"); //$NON-NLS-1$ //$NON-NLS-2$
+        GitCheckoutJobs.Call call = call("Base"); //$NON-NLS-1$
+        try
+        {
+            var update = new ApplicationUpdateJobs(jobs).start("Extension", "app", () -> { //$NON-NLS-1$ //$NON-NLS-2$
+                await(publish);
+                return "{}"; //$NON-NLS-1$
+            });
+            String asked = GitCheckoutJobs.activeJobRefusal(jobs, workTree, reason -> GitCheckoutJobs.nothingChanged(TOOL, reason));
+            assertTrue(asked, ToolResult.isErrorPayload(asked) && asked.contains(update.job().getId()));
+            String refused = GitCheckoutJobs.run(GitCheckoutJobs.admission(jobs, call, BUDGET), call, workTree,
+                "refreshing", 0, steps -> ANSWER, reason -> GitCheckoutJobs.nothingChanged(TOOL, reason)); //$NON-NLS-1$
+            assertTrue(refused, refused.contains(update.job().getId()) && refused.contains("Nothing ran.")); //$NON-NLS-1$
+
+            String pending = GitCheckoutJobs.run(GitCheckoutJobs.admission(jobs, call, BUDGET), call,
+                List.of("Base", "Sibling"), "refreshing", 0, steps -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    await(checkout);
+                    return ANSWER;
+                }, reason -> GitCheckoutJobs.nothingChanged(TOOL, reason));
+            assertEquals(json(pending).get(GitJobAnswer.KEY_JOB_ID).getAsString(),
+                BackgroundJobAdmission.activeProjectJob(jobs, "Sibling").getId()); //$NON-NLS-1$
+        }
+        finally
+        {
+            publish.countDown();
+            checkout.countDown();
+        }
+    }
+
+    @Test
+    public void aCheckoutThatOutlivesItsWaitKeepsItsProjectsUntilItEnds() throws Exception
+    {
+        BackgroundJobs jobs = jobs();
+        CountDownLatch checkout = new CountDownLatch(1);
+        GitCheckoutJobs.Call call = call("A"); //$NON-NLS-1$
+        try
+        {
+            String answer = run(GitCheckoutJobs.admission(jobs, call, BUDGET), call, 30, steps -> {
+                assertTrue(steps.beforeCheckout());
+                McpJobs.schedule(Job.createSystem("checkout", (ICoreRunnable)monitor -> { //$NON-NLS-1$
+                    await(checkout);
+                }));
+                return ANSWER;
+            });
+            assertEquals(json(answer).get(GitJobAnswer.KEY_JOB_ID).getAsString(),
+                BackgroundJobAdmission.activeProjectJob(jobs, "A").getId()); //$NON-NLS-1$
+        }
+        finally
+        {
+            checkout.countDown();
+        }
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (BackgroundJobAdmission.activeProjectJob(jobs, "A") != null) //$NON-NLS-1$
+        {
+            assertTrue("the project was never released", System.nanoTime() < end); //$NON-NLS-1$
+            Thread.sleep(10);
+        }
     }
 }

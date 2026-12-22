@@ -17,7 +17,8 @@ import com.google.gson.JsonParser;
  * The one answer shape of the git tools' background jobs ({@code git clone}, {@code switch_git_branch},
  * {@code create_git_branch} with a checkout): a running job answers {@code success}, {@code jobId},
  * {@code status: running}, the call's own identifying fields and a {@code nextStep}; an ended job answers the
- * tool's own JSON with {@code jobId} and {@code status} added.
+ * tool's own JSON with {@code jobId} and {@code status} added. {@code git fetch}, {@code pull},
+ * {@code push} and {@code merge} share only the running shape; ended, they answer their ordinary JSON.
  */
 public final class GitJobAnswer
 {

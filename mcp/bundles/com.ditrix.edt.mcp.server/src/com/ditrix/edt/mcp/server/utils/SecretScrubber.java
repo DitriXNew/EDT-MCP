@@ -212,6 +212,29 @@ public final class SecretScrubber
     }
 
     /**
+     * A failure for the log when its text may hold a credential nobody named: the types and stacks of the failure and
+     * its causes, no message.
+     *
+     * @param failure the failure
+     * @return the copy
+     */
+    public static Throwable withoutMessages(Throwable failure)
+    {
+        return withoutMessages(failure, MAX_CAUSE_DEPTH);
+    }
+
+    private static Throwable withoutMessages(Throwable failure, int depth)
+    {
+        if (failure == null || depth == 0)
+        {
+            return null;
+        }
+        Throwable copy = new Exception(failure.getClass().getName(), withoutMessages(failure.getCause(), depth - 1));
+        copy.setStackTrace(failure.getStackTrace());
+        return copy;
+    }
+
+    /**
      * The scrubbed description of a failure and its causes: type names and scrubbed messages, never the raw ones.
      *
      * @param failure the failure, or {@code null}

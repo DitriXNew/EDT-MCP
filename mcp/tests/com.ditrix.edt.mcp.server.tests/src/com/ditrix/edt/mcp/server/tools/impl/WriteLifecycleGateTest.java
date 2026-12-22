@@ -323,6 +323,12 @@ public class WriteLifecycleGateTest
             {
                 return reads.incrementAndGet() == 1 ? null : REFUSAL;
             }
+
+            @Override
+            String unknownProjectOrNull(String projectName)
+            {
+                return null;
+            }
         };
         assertRefusedBeforeRename(tool.execute(renameParams("true"))); //$NON-NLS-1$
         assertEquals("early read and re-check", 2, reads.get()); //$NON-NLS-1$

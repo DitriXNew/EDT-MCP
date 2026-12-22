@@ -35,13 +35,20 @@ import org.junit.Test;
 import org.mockito.Mockito;
 
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotationClassifier;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.ReadResult;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.SessionInfo;
+import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerPortConflictPolicy;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecoveryTest.ServerBackedApplication;
@@ -66,6 +73,9 @@ public class StandaloneServerToolTest
 
     private final StandaloneServerTool tool = new StandaloneServerTool();
     private final List<IProject> heldProjects = new ArrayList<>();
+    /** A test wait that outlasts EDT's own bound on a stop or start, so the call sees its answer. */
+    private static final int PAST_THE_EDT_BOUND = 120;
+
     private final long originalExitTimeout = StandaloneServerTool.processExitTimeoutMs;
 
     @After
@@ -97,12 +107,12 @@ public class StandaloneServerToolTest
     }
 
     @Test
-    public void testInputSchemaHasExactlyTheFiveParameters()
+    public void testInputSchemaHasExactlyTheDeclaredParameters()
     {
         JsonObject schema = JsonParser.parseString(tool.getInputSchema()).getAsJsonObject();
         Set<String> keys = new TreeSet<>(schema.getAsJsonObject("properties").keySet()); //$NON-NLS-1$
         assertEquals(new TreeSet<>(Set.of("projectName", "applicationId", "action", "confirm", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "standaloneServerPortConflict")), keys); //$NON-NLS-1$
+            "standaloneServerPortConflict", "waitSeconds")), keys); //$NON-NLS-1$ //$NON-NLS-2$
         JsonArray required = schema.getAsJsonArray("required"); //$NON-NLS-1$
         assertEquals(1, required.size());
         assertEquals("projectName", required.get(0).getAsString()); //$NON-NLS-1$
@@ -121,7 +131,7 @@ public class StandaloneServerToolTest
         for (String key : List.of("success", "action", "state", "liveLaunch", "processAlive", "pid", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
             "heldStopped", "fileInfobase", "infobaseUrl", "sessions", "clientLaunches", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             "debugTargets", "confirmationRequired", "alreadyStopped", "alreadyRunning", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "portsReassigned", "mutationCommitted", "mutationOutcomeUnknown")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "portsReassigned", "mutationCommitted", "mutationOutcomeUnknown", "jobId", "status")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         {
             assertTrue(key, properties.has(key));
         }
@@ -213,6 +223,8 @@ public class StandaloneServerToolTest
         assertError(tool.execute(params), "Allowed values: status, stop, start, restart"); //$NON-NLS-1$
         params = new HashMap<>(Map.of("projectName", "P", "action", "start", "confirm", "true")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
         assertError(tool.execute(params), "confirm applies only"); //$NON-NLS-1$
+        params = new HashMap<>(Map.of("projectName", "P", "action", "start", "waitSeconds", "46")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+        assertError(tool.execute(params), "waitSeconds must be an integer from 0 to 45"); //$NON-NLS-1$
     }
 
     @Test
@@ -578,7 +590,7 @@ public class StandaloneServerToolTest
         jobs.suspend();
         try
         {
-            result = StandaloneServerTool.run(request("stop", true), fixture.manager, //$NON-NLS-1$
+            result = StandaloneServerTool.run(request("stop", true, PAST_THE_EDT_BOUND), fixture.manager, //$NON-NLS-1$
                 fixture.project, fixture.application, fixture.env);
         }
         finally
@@ -610,7 +622,7 @@ public class StandaloneServerToolTest
         try
         {
             result = StandaloneServerTool.run(new StandaloneServerTool.Request("P", "start", false, //$NON-NLS-1$ //$NON-NLS-2$
-                StandaloneServerPortConflictPolicy.REASSIGN), fixture.manager, fixture.project,
+                StandaloneServerPortConflictPolicy.REASSIGN, PAST_THE_EDT_BOUND), fixture.manager, fixture.project,
                 fixture.application, fixture.env);
         }
         finally
@@ -623,6 +635,227 @@ public class StandaloneServerToolTest
             json.has("portsReassigned")); //$NON-NLS-1$
         assertTrue(result, json.get("error").getAsString().contains("may still move the server")); //$NON-NLS-1$ //$NON-NLS-2$
         awaitNoStartClaim(fixture);
+    }
+
+    // ==================== job mode (#1080) ====================
+
+    private static String change(Fixture fixture, BackgroundJobs jobs, String action, boolean confirm,
+        int waitSeconds)
+    {
+        return StandaloneServerTool.changeServer(request(action, confirm, waitSeconds), fixture.manager,
+            fixture.project, fixture.application, fixture.env, jobs);
+    }
+
+    private static JsonObject json(String answer)
+    {
+        return JsonParser.parseString(answer).getAsJsonObject();
+    }
+
+    /** Makes the fixture's stop wait for {@code release} once it runs. */
+    private static CountDownLatch holdCleanup(Fixture fixture, CountDownLatch release)
+    {
+        CountDownLatch entered = new CountDownLatch(1);
+        Mockito.doAnswer(invocation -> {
+            fixture.cleanups.incrementAndGet();
+            entered.countDown();
+            release.await(30, TimeUnit.SECONDS);
+            fixture.server.state = 4;
+            fixture.server.launch = null;
+            return null;
+        }).when(fixture.manager).cleanup(Mockito.same(fixture.application), Mockito.any(ExecutionContext.class),
+            Mockito.any(IProgressMonitor.class));
+        return entered;
+    }
+
+    @Test
+    public void testAnUnfinishedStopAnswersItsJobIdAndRefusesACancelAndASecondCall() throws Exception
+    {
+        Fixture fixture = new Fixture("StandaloneServerJobStopProject", 2, true); //$NON-NLS-1$
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch entered = holdCleanup(fixture, release);
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 2))
+        {
+            JsonObject pending = json(change(fixture, jobs, "stop", true, 0)); //$NON-NLS-1$
+            assertTrue(pending.toString(), pending.get("success").getAsBoolean()); //$NON-NLS-1$
+            assertEquals("running", pending.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("stop", pending.get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse("a running stop claims no result", pending.has("mutationCommitted")); //$NON-NLS-1$ //$NON-NLS-2$
+            String jobId = pending.get("jobId").getAsString(); //$NON-NLS-1$
+            assertTrue(entered.await(30, TimeUnit.SECONDS));
+
+            assertEquals(CancellationOutcome.ALREADY_COMMITTED, jobs.cancel(jobId).getOutcome());
+            JsonObject second = json(change(fixture, jobs, "stop", true, 0)); //$NON-NLS-1$
+            assertFalse(second.get("success").getAsBoolean()); //$NON-NLS-1$
+            assertEquals(jobId, second.get("blockingJobId").getAsString()); //$NON-NLS-1$
+            assertEquals("a busy server asks nobody", 1, fixture.env.consents.get()); //$NON-NLS-1$
+
+            release.countDown();
+            JobSnapshot done = jobs.await(jobId, 30_000L);
+            assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
+            JsonObject answer = json((String)done.getResult());
+            assertTrue(answer.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
+            assertEquals("STOPPED", answer.get("state").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(answer.has("jobId")); //$NON-NLS-1$
+            assertEquals(1, fixture.cleanups.get());
+            var lock = LaunchLifecycleUtils.lockFor("P", APPLICATION_ID); //$NON-NLS-1$
+            assertTrue("the ended job must release the infobase lock", lock.tryAcquire(0L, null).acquired()); //$NON-NLS-1$
+            lock.unlock();
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
+
+    @Test
+    public void testAStopAndADeletionOfTheProjectRefuseEachOtherAndAPreviewIsNotRefused() throws Exception
+    {
+        Fixture fixture = new Fixture("StandaloneServerJobDeleteProject", 2, true); //$NON-NLS-1$
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch deletion = new CountDownLatch(1);
+        CountDownLatch entered = holdCleanup(fixture, release);
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 2))
+        {
+            String deleting = OperationJob.start(jobs, DeleteProjectTool.call("P", false), steps -> { //$NON-NLS-1$
+                try
+                {
+                    deletion.await();
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+                return "{}"; //$NON-NLS-1$
+            }).getId();
+            for (String action : List.of("stop", "restart")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                assertEquals(deleting, json(change(fixture, jobs, action, true, 0)).get("blockingJobId").getAsString()); //$NON-NLS-1$
+                assertTrue("a preview changes nothing", //$NON-NLS-1$
+                    json(change(fixture, jobs, action, false, 0)).get("success").getAsBoolean()); //$NON-NLS-1$
+            }
+            assertEquals(deleting, json(change(fixture, jobs, "start", false, 0)).get("blockingJobId").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(0, fixture.env.consents.get());
+            deletion.countDown();
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (OperationJob.busyRefusal(jobs, DeleteProjectTool.call("P", false)) != null) //$NON-NLS-1$
+            {
+                assertTrue("the project was never released", System.nanoTime() < end); //$NON-NLS-1$
+                Thread.sleep(10);
+            }
+
+            String stopping = json(change(fixture, jobs, "stop", true, 0)).get("jobId").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(entered.await(30, TimeUnit.SECONDS));
+            String refusal = OperationJob.busyRefusal(jobs, DeleteProjectTool.call("P", false)); //$NON-NLS-1$
+            assertEquals(stopping, json(refusal).get("blockingJobId").getAsString()); //$NON-NLS-1$
+            assertEquals("a deletion of its infobase too", stopping, BackgroundJobAdmission.activeProjectJob(jobs, //$NON-NLS-1$
+                BackgroundJobAdmission.ProjectUse.DELETE_INFOBASE, List.of("P")).getId()); //$NON-NLS-1$
+            release.countDown();
+            jobs.await(stopping, 30_000L);
+        }
+        finally
+        {
+            deletion.countDown();
+            release.countDown();
+        }
+    }
+
+    @Test
+    public void testAStartCancelledWhileItWaitsForTheLockStartsNothing()
+    {
+        Fixture fixture = new Fixture("StandaloneServerJobCancelProject", 4, false); //$NON-NLS-1$
+        var lock = LaunchLifecycleUtils.lockFor("P", APPLICATION_ID); //$NON-NLS-1$
+        assertTrue(lock.tryAcquire(0L, null).acquired());
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 2))
+        {
+            String jobId = json(change(fixture, jobs, "start", false, 0)).get("jobId").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(CancellationOutcome.CANCELLED, jobs.cancel(jobId).getOutcome());
+            assertEquals(BackgroundJobs.Status.CANCELLED, jobs.await(jobId, 30_000L).getStatus());
+        }
+        finally
+        {
+            lock.unlock();
+        }
+        assertEquals("the server must stay stopped", 4, fixture.server.getServerState()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testACancelThatComesJustBeforeTheLockWaitEndsItToo() throws Exception
+    {
+        Fixture fixture = new Fixture("StandaloneServerJobEarlyCancelProject", 4, false); //$NON-NLS-1$
+        Thread caller = Thread.currentThread();
+        CountDownLatch beforeTheWait = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        Mockito.when(fixture.application.getId()).thenAnswer(invocation -> {
+            // The job reads the id right before it asks for the lock: the cancel's interrupt lands here.
+            if (Thread.currentThread() != caller && beforeTheWait.getCount() != 0)
+            {
+                beforeTheWait.countDown();
+                try
+                {
+                    new CountDownLatch(1).await(30, TimeUnit.SECONDS);
+                }
+                catch (InterruptedException e)
+                {
+                    interrupted.countDown();
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return APPLICATION_ID;
+        });
+        var lock = LaunchLifecycleUtils.lockFor("P", APPLICATION_ID); //$NON-NLS-1$
+        assertTrue(lock.tryAcquire(0L, null).acquired());
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 2))
+        {
+            String jobId = json(change(fixture, jobs, "start", false, 0)).get("jobId").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(beforeTheWait.await(30, TimeUnit.SECONDS));
+            assertEquals(CancellationOutcome.CANCELLED, jobs.cancel(jobId).getOutcome());
+            assertTrue(interrupted.await(30, TimeUnit.SECONDS));
+            assertEquals(BackgroundJobs.Status.CANCELLED, jobs.await(jobId, 10_000L).getStatus());
+        }
+        finally
+        {
+            lock.unlock();
+        }
+        assertEquals("the server must stay stopped", 4, fixture.server.getServerState()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testOnlyAnApprovedOperationBecomesAJobAndAFinishedOneAnswersInline()
+    {
+        Fixture fixture = new Fixture("StandaloneServerJobInlineProject", 2, true); //$NON-NLS-1$
+        // A closed registry refuses every job: whatever still answers never asked for one.
+        BackgroundJobs closed = new BackgroundJobs(10, 1);
+        closed.close();
+        assertEquals("preview", json(change(fixture, closed, "stop", false, 0)).get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        fixture.env.decision = ConsentDecision.REJECT;
+        String denied = change(fixture, closed, "restart", true, 0); //$NON-NLS-1$
+        assertEquals("restart", json(denied).get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        fixture.env.decision = ConsentDecision.ALLOW;
+        String refused = change(fixture, closed, "stop", true, 0); //$NON-NLS-1$
+        assertTrue(refused, refused.contains(McpConstants.NOTHING_RAN_RETRY_IS_SAFE));
+        assertEquals(0, fixture.cleanups.get());
+
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 1))
+        {
+            JsonObject stopped = json(change(fixture, jobs, "stop", true, 45)); //$NON-NLS-1$
+            assertTrue(stopped.toString(), stopped.get("mutationCommitted").getAsBoolean()); //$NON-NLS-1$
+            assertFalse(stopped.has("jobId")); //$NON-NLS-1$
+            assertFalse(stopped.has("status")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testAnExceptionAfterTheHandOverIsNotReportedAsNothingChanged()
+    {
+        Fixture fixture = new Fixture("StandaloneServerJobThrowsProject", 4, false); //$NON-NLS-1$
+        fixture.env.serviceFailure = new IllegalStateException("service lookup failed"); //$NON-NLS-1$
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 1))
+        {
+            JsonObject failed = json(change(fixture, jobs, "start", false, 45)); //$NON-NLS-1$
+            assertFalse(failed.get("success").getAsBoolean()); //$NON-NLS-1$
+            assertTrue(failed.get("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+            assertTrue(failed.get("error").getAsString().contains("service lookup failed")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 
     private static void awaitNoStartClaim(Fixture fixture) throws InterruptedException
@@ -640,8 +873,13 @@ public class StandaloneServerToolTest
 
     private StandaloneServerTool.Request request(String action, boolean confirm)
     {
+        return request(action, confirm, 45);
+    }
+
+    private static StandaloneServerTool.Request request(String action, boolean confirm, int waitSeconds)
+    {
         return new StandaloneServerTool.Request("P", action, confirm, //$NON-NLS-1$
-            StandaloneServerPortConflictPolicy.CANCEL);
+            StandaloneServerPortConflictPolicy.CANCEL, waitSeconds);
     }
 
     private static void assertError(String result, String text)
@@ -767,6 +1005,7 @@ public class StandaloneServerToolTest
         volatile boolean noProcess;
         volatile Runnable onConsent;
         volatile BooleanSupplier captureProbe;
+        volatile RuntimeException serviceFailure;
         volatile Boolean fileInfobase = Boolean.TRUE;
         final List<Boolean> captures = new java.util.concurrent.CopyOnWriteArrayList<>();
 
@@ -824,6 +1063,10 @@ public class StandaloneServerToolTest
         @Override
         public Object service()
         {
+            if (serviceFailure != null)
+            {
+                throw serviceFailure;
+            }
             return new FakeService(server, startedState);
         }
 

@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.function.LongFunction;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -64,6 +65,10 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
+import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.ImportClaim;
+import com.ditrix.edt.mcp.server.tools.impl.ImportConfigurationFromXmlTool.StartedImport;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
@@ -265,14 +270,15 @@ public class CreateProjectTool implements IMcpTool
     @Override
     public String getDescription()
     {
-        return "Start a new EDT configuration, extension, or external-objects project. Parameters and " //$NON-NLS-1$
-            + "examples: get_tool_guide('create_project')."; //$NON-NLS-1$
+        return "Start a new EDT configuration, extension, or external-objects project. " //$NON-NLS-1$
+            + OperationJob.DESCRIPTION
+            + "Parameters and examples: get_tool_guide('create_project')."; //$NON-NLS-1$
     }
 
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.waitProperty(JsonSchemaBuilder.object()
             .enumProperty(KEY_PROJECT_KIND,
                 "Kind of project to create (required): " //$NON-NLS-1$
                     + "'configuration' = standalone 1C configuration; " //$NON-NLS-1$
@@ -337,14 +343,14 @@ public class CreateProjectTool implements IMcpTool
                     + "Applied to all kinds only when com.e1c.v8codestyle is installed; ignored otherwise.") //$NON-NLS-1$
             .booleanProperty(PREF_COMMON_CHECKS,
                 "Enable common (project-level) BSL checks for the new project (default true). " //$NON-NLS-1$
-                    + "Applied to all kinds only when com.e1c.v8codestyle is installed; ignored otherwise.") //$NON-NLS-1$
+                    + "Applied to all kinds only when com.e1c.v8codestyle is installed; ignored otherwise.")) //$NON-NLS-1$
             .build();
     }
 
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.jobProperties(JsonSchemaBuilder.object()
             .booleanProperty("success", //$NON-NLS-1$
                 "Whether the tool returned project status instead of an immediate error; inspect action and " //$NON-NLS-1$
                     + "externalObjectConfirmed for a slow seeded create", true)
@@ -382,7 +388,7 @@ public class CreateProjectTool implements IMcpTool
                 "Present only when the synonym could not be applied (no resolvable language code).") //$NON-NLS-1$
             .stringProperty(KEY_SCRIPT_VARIANT_NOTE,
                 "Present only when a requested scriptVariant could not be applied (externalObjects).") //$NON-NLS-1$
-            .stringProperty(McpKeys.MESSAGE, "Human-readable confirmation message") //$NON-NLS-1$
+            .stringProperty(McpKeys.MESSAGE, "Human-readable confirmation message")) //$NON-NLS-1$
             .build();
     }
 
@@ -406,6 +412,11 @@ public class CreateProjectTool implements IMcpTool
         if (argErr != null)
         {
             return argErr;
+        }
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
+        if (waitSeconds == null)
+        {
+            return OperationJob.waitSecondsError(params);
         }
 
         String projectKind = JsonUtils.extractStringArgument(params, KEY_PROJECT_KIND);
@@ -496,7 +507,7 @@ public class CreateProjectTool implements IMcpTool
         // Dispatch to kind-specific handler
         CreateRequest request = new CreateRequest(configName, projectName, versionStr, baseProjectName, prefix,
             synonym, comment, purposeStr, compatModeStr, scriptVariantStr, externalObject, standardChecks,
-            commonChecks, keepMappingByIds, location);
+            commonChecks, keepMappingByIds, location, waitSeconds.intValue());
         return dispatch(request, isExtension, isConfiguration);
     }
 
@@ -876,11 +887,11 @@ public class CreateProjectTool implements IMcpTool
         ExtensionFacts facts = new ExtensionFacts(built.compatibilityMode, built.baseCompatibilityMode,
             compatMode != null, built.compatibilityNote, built.identity);
 
-        CreateJobResult jobResult = runCreateJob(createJob, finalEffectiveProjectName, KIND_EXTENSION);
         // The steps that write to the new project run only once EDT's create() has ended.
-        return afterExtensionCreate(jobResult.status, jobResult.errorJson, responseData, facts,
-            () -> concludeExtensionCreate(req, finalEffectiveProjectName, baseProjectName, createdHolder[0],
-                errorHolder[0], responseData, facts));
+        return createAsJob(req, finalEffectiveProjectName, KIND_EXTENSION, createJob,
+            jobResult -> afterExtensionCreate(jobResult.status, jobResult.errorJson, responseData, facts,
+                () -> concludeExtensionCreate(req, finalEffectiveProjectName, baseProjectName, createdHolder[0],
+                    errorHolder[0], responseData, facts)));
     }
 
     /**
@@ -1224,7 +1235,17 @@ public class CreateProjectTool implements IMcpTool
             }
         };
 
-        CreateJobResult jobResult = runCreateJob(createJob, finalEffectiveProjectName, KIND_CONFIGURATION);
+        return createAsJob(req, finalEffectiveProjectName, KIND_CONFIGURATION, createJob,
+            jobResult -> concludeConfigurationCreate(req, finalEffectiveProjectName, script.scriptVariant, finalVersion,
+                synonymApplied, jobResult, createdHolder[0], errorHolder[0]));
+    }
+
+    /** The answer of a configuration's create once {@link #runCreateJob} has told how its job ended. */
+    private static String concludeConfigurationCreate(CreateRequest req, String finalEffectiveProjectName, // NOSONAR the configuration path's state after create(), passed on as it is
+        ScriptVariant scriptVariant, Version finalVersion, boolean synonymApplied, CreateJobResult jobResult,
+        IProject created, Throwable error)
+    {
+        String configName = req.configName;
         if (jobResult.status == CreateStatus.SLOW_EXISTS)
         {
             // Creation completed past the wait window — build the full configuration response
@@ -1236,17 +1257,17 @@ public class CreateProjectTool implements IMcpTool
             return jobResult.errorJson;
         }
 
-        if (errorHolder[0] != null)
+        if (error != null)
         {
-            Log.error("create_project (configuration) failed", errorHolder[0]); //$NON-NLS-1$
+            Log.error("create_project (configuration) failed", error); //$NON-NLS-1$
             return creationFailure(finalEffectiveProjectName,
-                "Failed to create configuration project: " + errorHolder[0].getMessage()); //$NON-NLS-1$
+                "Failed to create configuration project: " + error.getMessage()); //$NON-NLS-1$
         }
 
         Log.info(LOG_PREFIX + "created configuration '" + finalEffectiveProjectName + "'"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Wait for lifecycle STARTED
-        String projectState = waitForLifecycle(finalEffectiveProjectName, createdHolder[0], KIND_CONFIGURATION);
+        String projectState = waitForLifecycle(finalEffectiveProjectName, created, KIND_CONFIGURATION);
 
         // Apply v8codestyle preferences
         Map<String, Object> codestyleMap =
@@ -1473,7 +1494,6 @@ public class CreateProjectTool implements IMcpTool
     private String executeExternalObjects(CreateRequest req)
     {
         String configName = req.configName;
-        String scriptVariantStr = req.scriptVariantStr;
 
         // Derive default EDT project name: <configName>
         String effectiveProjectName = (req.projectName != null) ? req.projectName : configName;
@@ -1541,7 +1561,18 @@ public class CreateProjectTool implements IMcpTool
             }
         };
 
-        CreateJobResult jobResult = runCreateJob(createJob, finalEffectiveProjectName, KIND_EXTERNAL_OBJECTS);
+        return createAsJob(req, finalEffectiveProjectName, KIND_EXTERNAL_OBJECTS, createJob,
+            jobResult -> concludeExternalObjectsCreate(req, extObjMgr, finalEffectiveProjectName, baseProjectName,
+                baseProject.get(), finalVersion, jobResult, createdHolder[0], errorHolder[0]));
+    }
+
+    /** The answer of an external-objects create once {@link #runCreateJob} has told how its job ended. */
+    private static String concludeExternalObjectsCreate(CreateRequest req, IExternalObjectProjectManager extObjMgr, // NOSONAR the external-objects path's state after create(), passed on as it is
+        String finalEffectiveProjectName, String baseProjectName, IProject baseProject, Version finalVersion,
+        CreateJobResult jobResult, IProject created, Throwable error)
+    {
+        String configName = req.configName;
+        String scriptVariantStr = req.scriptVariantStr;
         if (jobResult.status == CreateStatus.SLOW_EXISTS)
         {
             // Creation exceeded the wait window. A requested root needs its own read-back:
@@ -1554,18 +1585,18 @@ public class CreateProjectTool implements IMcpTool
             return jobResult.errorJson;
         }
 
-        if (errorHolder[0] != null)
+        if (error != null)
         {
-            Log.error("create_project (externalObjects) failed", errorHolder[0]); //$NON-NLS-1$
+            Log.error("create_project (externalObjects) failed", error); //$NON-NLS-1$
             return creationFailure(finalEffectiveProjectName,
-                "Failed to create external objects project: " + errorHolder[0].getMessage()); //$NON-NLS-1$
+                "Failed to create external objects project: " + error.getMessage()); //$NON-NLS-1$
         }
 
         Log.info(LOG_PREFIX + "created externalObjects '" + finalEffectiveProjectName + "'"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Wait for lifecycle STARTED
-        String projectState = waitForLifecycle(finalEffectiveProjectName, createdHolder[0], KIND_EXTERNAL_OBJECTS);
-        String unconfirmed = unconfirmedBaseError(baseProjectName, baseProject.get(), createdHolder[0],
+        String projectState = waitForLifecycle(finalEffectiveProjectName, created, KIND_EXTERNAL_OBJECTS);
+        String unconfirmed = unconfirmedBaseError(baseProjectName, baseProject, created,
             finalEffectiveProjectName);
         if (unconfirmed != null)
         {
@@ -1577,7 +1608,7 @@ public class CreateProjectTool implements IMcpTool
             applyCodestylePrefs(finalEffectiveProjectName, req.standardChecks, req.commonChecks);
 
         return buildExternalObjectsSuccessResponse(new ExternalObjectsSuccessInputs(extObjMgr,
-            finalEffectiveProjectName, configName, finalVersion, createdHolder[0], projectState,
+            finalEffectiveProjectName, configName, finalVersion, created, projectState,
             scriptVariantStr, codestyleMap, req.externalObject, baseProjectName));
     }
 
@@ -2013,6 +2044,99 @@ public class CreateProjectTool implements IMcpTool
         }
     }
 
+    /** {@link #createAsJob(BackgroundJobs, int, Creation, Function)} over the shared registry. */
+    private static String createAsJob(CreateRequest req, String projectName, String kind, Job createJob,
+        Function<CreateJobResult, String> concluded)
+    {
+        return createAsJob(BackgroundJobs.shared(), req.waitSeconds,
+            new Creation(projectName, req.location, kind, createJob, CREATE_TIMEOUT_MS), concluded);
+    }
+
+    /**
+     * One project creation. Package-visible for tests.
+     *
+     * @param projectName the project to create
+     * @param location its explicit folder, or {@code null}
+     * @param kind the project kind
+     * @param job the job that runs EDT's create
+     * @param timeoutMs how long that job is waited for
+     */
+    record Creation(String projectName, Path location, String kind, Job job, long timeoutMs)
+    {
+    }
+
+    /**
+     * Creates the project as a background job under the name claim the import tools share, and waits up to
+     * {@code waitSeconds} for it. {@code cancel_job} wins only before EDT's create is scheduled; the claim lasts until
+     * that create has ended, also past this job's own wait for it. Package-visible for tests.
+     *
+     * @param jobs the registry
+     * @param waitSeconds the validated per-call wait
+     * @param creation what to create
+     * @param concluded the answer once {@link #runCreateJob} has told how that job ended
+     * @return the answer
+     */
+    static String createAsJob(BackgroundJobs jobs, int waitSeconds, Creation creation,
+        Function<CreateJobResult, String> concluded)
+    {
+        String projectName = creation.projectName();
+        Path location = creation.location();
+        Map<String, Object> identity = new LinkedHashMap<>();
+        identity.put(McpKeys.PROJECT, projectName);
+        identity.put(KEY_PROJECT_KIND, creation.kind());
+        OperationJob.Call call = new OperationJob.Call(NAME, "the creation of project '" + projectName + "'", //$NON-NLS-1$ //$NON-NLS-2$
+            "Check list_projects for project '" + projectName + "' before creating it again.", //$NON-NLS-1$ //$NON-NLS-2$
+            OperationJob.DEFAULT_BUDGET_MS, OperationJob.Hold.project(projectName), identity);
+        StartedImport started;
+        try
+        {
+            started = ImportConfigurationFromXmlTool.startClaimedImport(projectName, location, jobs,
+                () -> OperationJob.start(jobs, call, steps -> steps.markUnproven(
+                    LocationScrubber.scrubAnswer(createClaimed(steps, creation, concluded)))));
+        }
+        catch (OperationJob.Refused e)
+        {
+            return e.answer();
+        }
+        if (started.running != null)
+        {
+            return ToolResult.error(ImportConfigurationFromXmlTool.importInProgressMessage(projectName, location,
+                started.running)).toJson();
+        }
+        return OperationJob.await(jobs, call, started.job.getId(), waitSeconds);
+    }
+
+    /**
+     * The refusal of an operation on a project that is still being created, or {@code null}.
+     *
+     * @param projectName the project
+     * @return the error JSON, or {@code null} when no create of that name runs
+     */
+    static String creationRefusal(String projectName)
+    {
+        ImportClaim claim = ImportConfigurationFromXmlTool.importClaimedAt(projectName);
+        return claim == null || !claim.isCreation() ? null
+            : ToolResult.error(ImportConfigurationFromXmlTool.importInProgressMessage(projectName, claim)).toJson();
+    }
+
+    /** The job: re-checks the name under the claim, commits, runs EDT's create and concludes it. */
+    private static String createClaimed(OperationJob.Steps steps, Creation creation,
+        Function<CreateJobResult, String> concluded)
+    {
+        String projectName = creation.projectName();
+        // An import or another create of this name may have ended between the call's check and the claim.
+        String taken = takenProjectRefusal(projectName, creation.location());
+        if (taken != null)
+        {
+            return taken;
+        }
+        if (!steps.commit("Creating project '" + projectName + "' (" + creation.kind() + "); not cancellable any more.")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            return null;
+        }
+        return concluded.apply(runCreateJob(creation));
+    }
+
     /** Status codes returned by {@link #runCreateJob}. Package-visible for tests. */
     enum CreateStatus
     {
@@ -2032,8 +2156,8 @@ public class CreateProjectTool implements IMcpTool
         INTERRUPTED
     }
 
-    /** Minimal result returned by {@link #runCreateJob}. */
-    private static final class CreateJobResult
+    /** Minimal result returned by {@link #runCreateJob}. Package-visible for tests. */
+    static final class CreateJobResult
     {
         final CreateStatus status;
         /** Non-null for {@link CreateStatus#TIMED_OUT} and {@link CreateStatus#INTERRUPTED}: ready-to-return JSON error. */
@@ -2211,11 +2335,12 @@ public class CreateProjectTool implements IMcpTool
         final boolean commonChecks;
         final boolean keepMappingByIds;
         final Path location;
+        final int waitSeconds;
 
         private CreateRequest(String configName, String projectName, String versionStr, String baseProjectName, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
             String prefix, String synonym, String comment, String purposeStr, String compatModeStr,
             String scriptVariantStr, ExternalObjectSpec externalObject, boolean standardChecks, boolean commonChecks,
-                boolean keepMappingByIds, Path location)
+                boolean keepMappingByIds, Path location, int waitSeconds)
         {
             this.configName = configName;
             this.projectName = projectName;
@@ -2232,6 +2357,7 @@ public class CreateProjectTool implements IMcpTool
             this.commonChecks = commonChecks;
             this.keepMappingByIds = keepMappingByIds;
             this.location = location;
+            this.waitSeconds = waitSeconds;
         }
     }
 
@@ -2976,7 +3102,7 @@ public class CreateProjectTool implements IMcpTool
     }
 
     /**
-     * Runs the given project-creation Job, joins with {@link #CREATE_TIMEOUT_MS}, and
+     * Runs the given project-creation Job, joins with its timeout, and
      * returns a {@link CreateJobResult} describing the outcome:
      * <ul>
      *   <li>{@link CreateStatus#OK} — job completed in time; caller checks {@code errorHolder}.</li>
@@ -2990,14 +3116,16 @@ public class CreateProjectTool implements IMcpTool
      *       to return.</li>
      * </ul>
      */
-    private CreateJobResult runCreateJob(Job createJob, String effectiveProjectName, String kindLabel)
+    private static CreateJobResult runCreateJob(Creation creation)
     {
+        Job createJob = creation.job();
+        String kindLabel = creation.kind();
         createJob.setUser(false);
         McpJobs.schedule(createJob);
 
         try
         {
-            createJob.join(CREATE_TIMEOUT_MS, new NullProgressMonitor());
+            createJob.join(creation.timeoutMs(), new NullProgressMonitor());
         }
         catch (InterruptedException e)
         {
@@ -3012,14 +3140,14 @@ public class CreateProjectTool implements IMcpTool
         {
             createJob.cancel();
             // Re-check whether the project actually exists despite the timeout
-            if (ProjectContext.of(effectiveProjectName).exists())
+            if (ProjectContext.of(creation.projectName()).exists())
             {
                 return new CreateJobResult(CreateStatus.SLOW_EXISTS, null);
             }
             return new CreateJobResult(CreateStatus.TIMED_OUT,
                 ToolResult.errorWithUnknownMutationOutcome(
                     kindLabel + " project creation timed out after " //$NON-NLS-1$
-                    + (CREATE_TIMEOUT_MS / 1000) + " seconds. The project may still appear shortly; " //$NON-NLS-1$
+                    + (creation.timeoutMs() / 1000) + " seconds. The project may still appear shortly; " //$NON-NLS-1$
                     + "if it does and is unwanted, remove it with delete_project.").toJson()); //$NON-NLS-1$
         }
         return new CreateJobResult(CreateStatus.OK, null);

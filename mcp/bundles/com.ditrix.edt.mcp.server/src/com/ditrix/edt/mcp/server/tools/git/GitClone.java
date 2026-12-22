@@ -36,12 +36,6 @@ final class GitClone
     /** The most a clone may run before its process is killed: a large repository over a slow link. */
     static final long CLONE_TIMEOUT_SECONDS = 30L * 60;
 
-    /**
-     * How long the {@code clone} call itself waits for the job before it answers with the job id: a
-     * clone that fails at once - no credentials, an unknown host - comes back in the same call.
-     */
-    static final int CLONE_CALL_WAIT_SECONDS = 20;
-
     /** Job budget on top of the clone's own limit: room to kill the process and take the partial clone back. */
     private static final long CLONE_CLEANUP_MARGIN_MILLIS = 60_000;
 
@@ -77,10 +71,11 @@ final class GitClone
      *
      * @param projectName the {@code projectName} argument, which a clone must not carry
      * @param argv the validated argument vector ({@code git clone ...})
+     * @param waitSeconds how long this call waits for the job
      * @return the result JSON: the clone's own result when it ends within
-     *         {@link #CLONE_CALL_WAIT_SECONDS}, else the job to poll
+     *         {@code waitSeconds}, else the job to poll
      */
-    String executeClone(String projectName, List<String> argv)
+    String executeClone(String projectName, List<String> argv, int waitSeconds)
     {
         if (projectName != null && !projectName.isBlank())
         {
@@ -123,7 +118,7 @@ final class GitClone
                 return ToolResult.error(again.refusal()).toJson();
             }
             return startClone(argv, clone, again, TimeUnit.SECONDS.toMillis(CLONE_TIMEOUT_SECONDS),
-                CLONE_CALL_WAIT_SECONDS);
+                waitSeconds);
         }
         catch (Exception e) // NOSONAR unattended-safety: no exception may escape the tool (CLAUDE.md #8)
         {
@@ -131,12 +126,6 @@ final class GitClone
             return ToolResult.error("Failed to run git clone. Check the repository and access permissions.").toJson(); //$NON-NLS-1$
         }
     }
-
-    /** How long a cancel waits for the clone's own rollback before answering - below the registry's 30 s handler guard. */
-    static final long CLONE_CANCEL_WAIT_MILLIS = 25_000;
-
-    /** How long the rollback waits, after the kill, for git and every child it saw to exit before deleting anything. */
-    static final long CLONE_EXIT_WAIT_MILLIS = 15_000;
 
     /** What cancel_job's preview says a cancel of a clone does. */
     static final String CLONE_CANCEL_PREVIEW = "Cancelling a running git clone kills its git process and every " //$NON-NLS-1$
@@ -327,7 +316,7 @@ final class GitClone
         boolean interrupted = Thread.interrupted();
         try
         {
-            boolean treeGone = control.watch().awaitExit(CLONE_EXIT_WAIT_MILLIS);
+            boolean treeGone = control.watch().awaitExit(GitRunControl.EXIT_WAIT_MILLIS);
             String notInstalled = null;
             if (exitedZero && treeGone && control.conclude())
             {
@@ -381,7 +370,7 @@ final class GitClone
         }
         else if (!treeGone)
         {
-            cleanup = " git (or a child process it started) had not exited " + CLONE_EXIT_WAIT_MILLIS / 1000 //$NON-NLS-1$
+            cleanup = " git (or a child process it started) had not exited " + GitRunControl.EXIT_WAIT_MILLIS / 1000 //$NON-NLS-1$
                 + " s after it was killed, so nothing was removed: delete the staging directory '" + staging.path() //$NON-NLS-1$
                 + "' by hand once it has. The target '" + directory + WAS_NOT_TOUCHED; //$NON-NLS-1$
         }
@@ -418,28 +407,16 @@ final class GitClone
     }
 
     /**
-     * The state a clone's cancellation and its worker decide over, so exactly one of them wins (#934,
-     * review round 1): either the worker CONCLUDES first - it is about to install a clone git finished,
-     * or has failed on its own - and a later cancel leaves it alone, or the cancel STOPS it first, and
-     * the worker then takes the staging directory back however git ended, an exit 0 included.
+     * A clone's cancellation state: the worker concludes when it is about to install a clone git finished, or has
+     * failed on its own; once a cancel stopped it, the worker takes the staging directory back however git ended,
+     * an exit 0 included.
      * <p>
      * The test seams of this class are plain fields: production never writes them, and a test sets them
      * before it calls the run seam on its own thread, or before the clone job starts (the job's scheduling
      * publishes them to the worker that reads them).
      */
-    static final class CloneControl
+    static final class CloneControl extends GitRunControl
     {
-        private enum State
-        {
-            RUNNING, STOPPING, CONCLUDED
-        }
-
-        private final AtomicReference<State> state = new AtomicReference<>(State.RUNNING);
-        private final GitProcessTree.ProcessWatch watch;
-
-        /** How long a cancel waits for the rollback; a test shortens it. */
-        volatile long cancelWaitMillis = CLONE_CANCEL_WAIT_MILLIS;
-
         /** The target's claim, extended to the staging directory once it exists (null in a direct test run). */
         private final AtomicReference<GitCloneTarget.Claim> claim = new AtomicReference<>();
 
@@ -460,46 +437,7 @@ final class GitClone
         /** @param watch the process watch (a test passes one whose processes do not exit) */
         CloneControl(GitProcessTree.ProcessWatch watch)
         {
-            this.watch = watch;
-        }
-        private final java.util.concurrent.CompletableFuture<String> report = new java.util.concurrent.CompletableFuture<>();
-
-        /** @return {@code true} when the worker concluded before any cancel (the cancel then leaves it alone) */
-        boolean conclude()
-        {
-            return state.compareAndSet(State.RUNNING, State.CONCLUDED) || state.get() == State.CONCLUDED;
-        }
-
-        /** @return {@code true} once a cancel has won */
-        boolean stopRequested()
-        {
-            return state.get() == State.STOPPING;
-        }
-
-        GitProcessTree.ProcessWatch watch()
-        {
-            return watch;
-        }
-
-        /** Publishes the run's final answer to a cancel waiting for it. */
-        void finished(String json)
-        {
-            report.complete(json);
-        }
-
-        /**
-         * Stops a running clone: wins the state for the cancel and kills git and every child it saw.
-         *
-         * @return {@code false} when the worker had already concluded
-         */
-        boolean requestStop()
-        {
-            if (!state.compareAndSet(State.RUNNING, State.STOPPING))
-            {
-                return false;
-            }
-            watch.killAll();
-            return true;
+            super(watch);
         }
 
         /**
@@ -508,33 +446,22 @@ final class GitClone
          */
         BackgroundJobs.CommittedCancellation cancel()
         {
-            if (!requestStop())
-            {
-                return BackgroundJobs.CommittedCancellation.notStopped("The clone had already finished (or failed on " //$NON-NLS-1$
-                    + "its own) when the cancellation arrived, so nothing was stopped or removed; the job's own " //$NON-NLS-1$
-                    + "result says where it stands."); //$NON-NLS-1$
-            }
-            try
-            {
-                String json = report.get(cancelWaitMillis, TimeUnit.MILLISECONDS);
-                JsonObject result = JsonParser.parseString(json).getAsJsonObject();
-                boolean clean = result.has(GitCommand.KEY_CLEANED_UP) && result.get(GitCommand.KEY_CLEANED_UP).getAsBoolean();
-                String message = result.has(McpKeys.ERROR) ? result.get(McpKeys.ERROR).getAsString() : "The clone was stopped."; //$NON-NLS-1$
-                return clean ? BackgroundJobs.CommittedCancellation.stopped(message, json)
-                    : BackgroundJobs.CommittedCancellation.stopInitiated(message, json);
-            }
-            catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e)
-            {
-                return BackgroundJobs.CommittedCancellation.stopInitiated("git was killed, but the clone's rollback " //$NON-NLS-1$
+            return cancel(new Wording("The clone had already finished (or failed on " //$NON-NLS-1$
+                + "its own) when the cancellation arrived, so nothing was stopped or removed; the job's own " //$NON-NLS-1$
+                + "result says where it stands.", //$NON-NLS-1$
+                "git was killed, but the clone's rollback " //$NON-NLS-1$
                     + "had not finished within " + cancelWaitMillis / 1000 + " s; poll get_job_status: the rollback " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "report becomes the job's result when it ends.", null); //$NON-NLS-1$
-            }
-            catch (InterruptedException e)
-            {
-                Thread.currentThread().interrupt();
-                return BackgroundJobs.CommittedCancellation.stopInitiated("git was killed; the wait for the clone's " //$NON-NLS-1$
-                    + "rollback was interrupted.", null); //$NON-NLS-1$
-            }
+                    + "report becomes the job's result when it ends.", //$NON-NLS-1$
+                "git was killed; the wait for the clone's rollback was interrupted."), CloneControl::rolledBack); //$NON-NLS-1$
+        }
+
+        private static BackgroundJobs.CommittedCancellation rolledBack(String json)
+        {
+            JsonObject result = JsonParser.parseString(json).getAsJsonObject();
+            boolean clean = result.has(GitCommand.KEY_CLEANED_UP) && result.get(GitCommand.KEY_CLEANED_UP).getAsBoolean();
+            String message = result.has(McpKeys.ERROR) ? result.get(McpKeys.ERROR).getAsString() : "The clone was stopped."; //$NON-NLS-1$
+            return clean ? BackgroundJobs.CommittedCancellation.stopped(message, json)
+                : BackgroundJobs.CommittedCancellation.stopInitiated(message, json);
         }
     }
 

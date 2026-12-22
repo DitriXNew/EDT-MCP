@@ -7,14 +7,22 @@
 package com.ditrix.edt.mcp.server.tools.infobase;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
+import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationContext;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
+import com.ditrix.edt.mcp.server.tools.impl.DeleteInfobaseTool;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseDeletionTarget.DeleteContext;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.InfobaseRegistration;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.PublicationScope;
 
 /** Validates a deletion request before attempting to resolve any removable target. */
 public final class InfobaseDeletion
@@ -82,10 +90,21 @@ public final class InfobaseDeletion
 
     public static String execute(Map<String, String> params)
     {
+        return execute(params, BackgroundJobs.shared());
+    }
+
+    /** {@link #execute(Map)} over a given registry; package-visible for tests. */
+    static String execute(Map<String, String> params, BackgroundJobs jobs)
+    {
         String err = JsonUtils.requireArgument(params, McpKeys.PROJECT_NAME);
         if (err != null)
         {
             return err;
+        }
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
+        if (waitSeconds == null)
+        {
+            return OperationJob.waitSecondsError(params);
         }
 
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
@@ -125,9 +144,64 @@ public final class InfobaseDeletion
         {
             return context.error;
         }
-        return new InfobaseRemoval().deleteInfobase(context, new InfobaseRemoval.DeleteRequest(projectName,
-            applicationId, infobaseName, registrationId, deleteRegistration, deleteDatabaseFiles, confirm),
+        return run(jobs, waitSeconds.intValue(), InfobaseRemoval::new, context, new InfobaseRemoval.DeleteRequest(
+            projectName, applicationId, infobaseName, registrationId, deleteRegistration, deleteDatabaseFiles, confirm),
             () -> InfobaseRegistration.currentContext(context.project));
+    }
+
+    /**
+     * A preview runs as a job that changes nothing. A confirmed deletion passes its checks and the consent in the call;
+     * its job resolves the target again and removes it only when it is still the consented one.
+     *
+     * @param jobs the registry
+     * @param waitSeconds the validated per-call wait
+     * @param removals makes the removal of each phase
+     * @param context the project and services
+     * @param request the caller's arguments
+     * @param currentContext reads the project's infobase context
+     * @return the call's answer
+     */
+    static String run(BackgroundJobs jobs, int waitSeconds, Supplier<InfobaseRemoval> removals, DeleteContext context,
+        InfobaseRemoval.DeleteRequest request, Supplier<InfobaseAssociationContext> currentContext)
+    {
+        InfobaseJob job = new InfobaseJob(jobs, waitSeconds, call(request), Set.of());
+        if (!request.confirm())
+        {
+            return job.run(steps -> removals.get().deleteInfobase(context, request, currentContext));
+        }
+        String busy = OperationJob.busyRefusal(jobs, job.call());
+        if (busy != null)
+        {
+            return busy;
+        }
+        DeletionConsent consent = new DeletionConsent();
+        InfobaseRemoval asking = removals.get();
+        String refused = asking.gatedBy(consent.ask(target -> asking.checkDestructiveConsent(target.name(),
+            target.subtitle()))).deleteInfobase(context, request, currentContext);
+        if (!consent.isGranted())
+        {
+            return refused;
+        }
+        return job.run(steps -> removals.get().gatedBy(consent.spend(() -> steps.commit("Removing " //$NON-NLS-1$
+            + targetName(request) + "; not cancellable any more."))).deleteInfobase(context, request, currentContext)); //$NON-NLS-1$
+    }
+
+    private static OperationJob.Call call(InfobaseRemoval.DeleteRequest request)
+    {
+        String project = request.projectName();
+        boolean confirm = request.confirm();
+        return new OperationJob.Call(DeleteInfobaseTool.NAME, (confirm ? "the deletion of " //$NON-NLS-1$
+            : "the deletion preview of ") + targetName(request) + " from project '" + project + "'", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            confirm ? "Check get_applications for project '" + project + "' before deleting again." : null, //$NON-NLS-1$ //$NON-NLS-2$
+            OperationJob.DEFAULT_BUDGET_MS, confirm ? new OperationJob.Hold("project '" + project + "' or its base", null, //$NON-NLS-1$ //$NON-NLS-2$
+                ProjectUse.DELETE_INFOBASE, PublicationScope.ofName(project)) : OperationJob.Hold.NOTHING,
+            Map.of(McpKeys.PROJECT, project));
+    }
+
+    private static String targetName(InfobaseRemoval.DeleteRequest request)
+    {
+        String name = request.infobaseName();
+        return "infobase '" + (name == null || name.isEmpty() ? request.applicationId() : name) + "'"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     static String registrationArgumentError(String registrationId, String applicationId, String name,

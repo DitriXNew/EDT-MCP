@@ -18,6 +18,7 @@ from harness import (
     assert_error_quality,
     assert_contains,
     assert_no_diff,
+    follow_pending,
     rooted,
     requires_live_infobase,
     e2e_test,
@@ -47,6 +48,19 @@ def _servers_and_others():
     servers = [a for a in applications if a.get("type") == WST_SERVER_TYPE and a.get("id")]
     others = [a for a in applications if a.get("type") != WST_SERVER_TYPE and a.get("id")]
     return servers, others
+
+
+def _change(arguments):
+    """A start, stop or restart followed to its own answer when it outlives waitSeconds."""
+    return follow_pending(call(TOOL, arguments), "standalone_server " + arguments["action"])
+
+
+@e2e_test(tool=TOOL, kind="action")
+def test_wait_seconds_out_of_range_is_refused():
+    r = call(TOOL, {"projectName": PROJECT, "action": "start", "waitSeconds": 46})
+    e = assert_error(r, "waitSeconds above the per-call maximum")
+    assert_error_quality(e, names=["waitSeconds"], suggests=["45"], ctx="the range is named")
+    assert_no_diff("a refused start must not touch project sources")
 
 
 @e2e_test(tool=TOOL, kind="action")
@@ -144,7 +158,7 @@ def _ensure_live_server_absent():
     servers, _ = _servers_and_others()
     for app in servers:
         if app.get("name") == _LIVE_NAME:
-            call(TOOL, {"projectName": PROJECT, "applicationId": app["id"], "action": "start"})
+            _change({"projectName": PROJECT, "applicationId": app["id"], "action": "start"})
             call("delete_infobase", {"projectName": PROJECT, "applicationId": app["id"],
                                      "deleteRegistration": True, "confirm": True})
     shutil.rmtree(_LIVE_DIR, ignore_errors=True)
@@ -173,7 +187,7 @@ def test_live_stop_holds_the_server_until_start():
         application_id = found[0]["id"]
         target = {"projectName": PROJECT, "applicationId": application_id}
 
-        started = call(TOOL, dict(target, action="start"))
+        started = _change(dict(target, action="start"))
         assert_ok(started, "first start")
         status = call(TOOL, target)
         assert_ok(status, "status after start")
@@ -181,7 +195,14 @@ def test_live_stop_holds_the_server_until_start():
             raise AssertionError("a started server must be STARTED with a pid: %r" % status.structured)
         first_pid = status.structured["pid"]
 
-        stopped = call(TOOL, dict(target, action="stop", confirm=True))
+        # waitSeconds=0 answers the running job; get_job_status then delivers the stop's own answer.
+        pending = call(TOOL, dict(target, action="stop", confirm=True, waitSeconds=0))
+        assert_ok(pending, "zero-wait stop")
+        if pending.structured.get("status") != "running" or not pending.structured.get("jobId"):
+            raise AssertionError("waitSeconds=0 must answer the running job: %r" % pending.structured)
+        if "mutationCommitted" in pending.structured or "state" in pending.structured:
+            raise AssertionError("a running stop must not claim a result: %r" % pending.structured)
+        stopped = follow_pending(pending, "zero-wait stop")
         assert_ok(stopped, "confirmed stop")
         st = stopped.structured
         if st.get("processAlive") is not False or st.get("heldStopped") is not True:
@@ -202,7 +223,7 @@ def test_live_stop_holds_the_server_until_start():
         assert_contains(e, "held stopped by standalone_server(action='stop')",
                         "the hold refuses plugin-driven starts")
 
-        restarted = call(TOOL, dict(target, action="start"))
+        restarted = _change(dict(target, action="start"))
         assert_ok(restarted, "start releases the hold")
         rs = restarted.structured
         if rs.get("state") != "STARTED" or rs.get("heldStopped") is not False:
@@ -211,7 +232,7 @@ def test_live_stop_holds_the_server_until_start():
             raise AssertionError("a restarted ibsrv must be a new process: %r" % rs)
     finally:
         if application_id:
-            call(TOOL, {"projectName": PROJECT, "applicationId": application_id, "action": "start"})
+            _change({"projectName": PROJECT, "applicationId": application_id, "action": "start"})
             call("delete_infobase", {"projectName": PROJECT, "applicationId": application_id,
                                      "deleteRegistration": True, "confirm": True})
         shutil.rmtree(_LIVE_DIR, ignore_errors=True)

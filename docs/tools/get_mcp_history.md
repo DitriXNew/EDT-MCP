@@ -48,7 +48,7 @@ By default records contain metadata: `timestampMs`, `method`, `tool`, `durationM
 
 For `set_infobase_credentials`, `create_infobase`, `git` and `ask_workmate`,
 the recorder replaces both bodies with `{}` before storing them, including for rejected
-calls. The original character counts, status and duration remain available.
+calls and for `get_job_status` / `cancel_job` calls about their jobs. The original character counts, status and duration remain available.
 
 ## Statistics (`includeStats: true`)
 Appends a `stats` block aggregated over the **filtered** set (not just the returned page):

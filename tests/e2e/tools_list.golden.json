@@ -1224,7 +1224,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Create a file infobase or register an existing file/cluster infobase and bind it to an EDT project. EDT may open a Designer connection during binding when a runtime is installed. Passing user/password/access STORES those credentials in EDT's infobase settings - the secret PERSISTS beyond this call and is reused by later connections. Parameters and examples: get_tool_guide('create_infobase').",
+    "description": "Create a file infobase or register an existing file/cluster infobase and bind it to an EDT project. EDT may open a Designer connection during binding when a runtime is installed. Passing user/password/access STORES those credentials in EDT's infobase settings - the secret PERSISTS beyond this call and is reused by later connections. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call again. Parameters and examples: get_tool_guide('create_infobase').",
     "inputSchema": {
       "properties": {
         "access": {
@@ -1278,6 +1278,11 @@
         "user": {
           "description": "EXISTING infobase user to store for update_database / launch. Accepted for applicationKind='infobase' and, with mode='register', for 'standaloneServer'; rejected for a newly created standalone server.",
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -1318,6 +1323,9 @@
         "infobaseServer": {
           "type": "string"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
         },
@@ -1328,6 +1336,9 @@
           "type": "string"
         },
         "registrationId": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {
@@ -1672,7 +1683,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Start a new EDT configuration, extension, or external-objects project. Parameters and examples: get_tool_guide('create_project').",
+    "description": "Start a new EDT configuration, extension, or external-objects project. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call again. Parameters and examples: get_tool_guide('create_project').",
     "inputSchema": {
       "properties": {
         "baseProjectName": {
@@ -1747,6 +1758,11 @@
         "version": {
           "description": "Platform version, e.g. '8.3.27'; default: the base runtime when bound, else the latest; must match the base. REJECTED for an extension (inherited from the base).",
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -1775,6 +1791,9 @@
         },
         "externalObjectConfirmed": {
           "type": "boolean"
+        },
+        "jobId": {
+          "type": "string"
         },
         "message": {
           "type": "string"
@@ -1810,6 +1829,9 @@
           "type": "string"
         },
         "state": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {
@@ -2062,7 +2084,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Remove a project's infobase or its standalone-server registration, optionally deleting the database files. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview, then again with confirm=true to apply. Parameters and examples: get_tool_guide('delete_infobase').",
+    "description": "Remove a project's infobase or its standalone-server registration, optionally deleting the database files. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview, then again with confirm=true to apply. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call again. Parameters and examples: get_tool_guide('delete_infobase').",
     "inputSchema": {
       "properties": {
         "applicationId": {
@@ -2088,6 +2110,11 @@
         "registrationId": {
           "description": "Explicit GLOBAL launcher-entry UUID returned by create_infobase. Requires exact infobaseName, deleteRegistration=true, deleteDatabaseFiles=false and no applicationId. Clears credentials before removal; never selects a registration by name alone. Repeat this same UUID on confirm.",
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -2130,6 +2157,9 @@
         "infobaseName": {
           "type": "string"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
         },
@@ -2137,6 +2167,9 @@
           "type": "string"
         },
         "registrationId": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {
@@ -2449,7 +2482,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Remove an EDT project from the workspace, optionally with its sources on disk. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview, then again with confirm=true to apply. To erase a folder OUTSIDE the workspace, also pass deleteExternalContent=true; otherwise use deleteContent=false to keep the files. Parameters and examples: get_tool_guide('delete_project').",
+    "description": "Remove an EDT project from the workspace, optionally with its sources on disk. DESTRUCTIVE and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview, then again with confirm=true to apply. To erase a folder OUTSIDE the workspace, also pass deleteExternalContent=true; otherwise use deleteContent=false to keep the files. An unfinished deletion returns a jobId - poll get_job_status, do not repeat it. Parameters and examples: get_tool_guide('delete_project').",
     "inputSchema": {
       "properties": {
         "confirm": {
@@ -2464,6 +2497,11 @@
         },
         "projectName": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -2483,6 +2521,9 @@
         "deleteContent": {
           "type": "boolean"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
         },
@@ -2490,6 +2531,9 @@
           "type": "string"
         },
         "state": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {
@@ -4915,7 +4959,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "List installed infobase extensions and install, update or uninstall .cfe files. DESTRUCTIVE: call once WITHOUT confirm to preview a write, then with confirm=true and expectedHash from the preview's contentHash; writes require user consent; update verification requires a changed expectedVersion, or a changed safeMode/protectionFromDangerousActions confirmed by read-back with no new version claimed (verifiedFlagsOnly, content not verified). Full parameters and examples: call get_tool_guide('infobase_extensions').",
+    "description": "List installed infobase extensions and install, update or uninstall .cfe files. DESTRUCTIVE: call once WITHOUT confirm to preview a write, then with confirm=true and expectedHash from the preview's contentHash; writes require user consent; update verification requires a changed expectedVersion, or a changed safeMode/protectionFromDangerousActions confirmed by read-back with no new version claimed (verifiedFlagsOnly, content not verified). An unfinished call returns a jobId for get_job_status. Full parameters and examples: call get_tool_guide('infobase_extensions').",
     "inputSchema": {
       "properties": {
         "action": {
@@ -4956,6 +5000,11 @@
           "type": "boolean"
         },
         "timeoutSeconds": {
+          "type": "integer"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -4998,6 +5047,9 @@
           },
           "type": "array"
         },
+        "jobId": {
+          "type": "string"
+        },
         "message": {
           "type": "string"
         },
@@ -5018,6 +5070,9 @@
         },
         "stateBefore": {
           "type": "object"
+        },
+        "status": {
+          "type": "string"
         },
         "success": {
           "type": "boolean"
@@ -6290,7 +6345,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Rename a metadata object or member and rewrite the references EDT RESOLVES for it. CASCADES ACROSS THE WHOLE CONFIGURATION - BSL, forms, roles, subsystems - but a reference the refactoring cannot resolve (a dynamically built name) is left pointing at the old name. Two-phase: call once WITHOUT confirm to see the edit scope, then again with confirm=true to apply. A long preview continues as a background job - poll get_job_status. Parameters and examples: get_tool_guide('rename_metadata_object').",
+    "description": "Rename a metadata object or member and rewrite the references EDT RESOLVES for it. CASCADES ACROSS THE WHOLE CONFIGURATION - BSL, forms, roles, subsystems - but a reference the refactoring cannot resolve (a dynamically built name) is left pointing at the old name. Two-phase: call once WITHOUT confirm to see the edit scope, then again with confirm=true to apply. A long call continues as a background job - poll get_job_status, never repeat a running confirm. Parameters and examples: get_tool_guide('rename_metadata_object').",
     "inputSchema": {
       "properties": {
         "awaitMarkers": {
@@ -6327,11 +6382,11 @@
           "type": "string"
         },
         "timeout": {
-          "description": "Bounds the server-side computation, not the HTTP call (default 374, clamped to 60..374 seconds); it cannot keep the call alive. waitSeconds bounds the preview call. A preview timeout produces a FAILED job naming the stage. Confirm stays synchronous and EDT may still finish the rename after its timeout; verify the model. The pre-flight index drain has a separate 60s bound inside the preview job or before confirm; confirm reserves consent separately (prompt capped at 55s, plus its probe).",
+          "description": "Bounds the server-side computation, not the HTTP call (default 374, clamped to 60..374 seconds); it cannot keep the call alive. waitSeconds bounds the call. A timeout ends in a FAILED job naming the stage; EDT may still finish a confirmed rename after it: verify the model. The pre-flight index drain has a separate 60s bound inside the job; confirm reserves consent separately (prompt capped at 55s, plus its probe).",
           "type": "integer"
         },
         "waitSeconds": {
-          "description": "Preview only: how long this call waits before returning a jobId (default 45, accepts 0..45; 0 returns immediately). Poll get_job_status for the preview and contentHash. Refused with confirm=true; confirm runs synchronously under timeout.",
+          "description": "How long this call waits before returning a jobId (default 45, accepts 0..45; 0 returns immediately). Poll get_job_status for the preview with its contentHash, or for the confirm's report.",
           "maximum": 45,
           "minimum": 0,
           "type": "integer"
@@ -7219,7 +7274,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Change the base configuration project of an existing extension project, as EDT's project editor does: EDT rewrites DT-INF/PROJECT.PMF and restarts the extension. Call once WITHOUT confirm to preview (adopted objects with no counterpart in the new base, which applications update_database would then target), then again with confirm=true to apply. Nothing is adopted, removed or re-linked. Full parameters and examples: call get_tool_guide('set_extension_base_project').",
+    "description": "Change the base configuration project of an existing extension project, as EDT's project editor does: EDT rewrites DT-INF/PROJECT.PMF and restarts the extension. Call once WITHOUT confirm to preview (adopted objects with no counterpart in the new base, which applications update_database would then target), then again with confirm=true to apply; an unfinished change returns a jobId - poll get_job_status, do not call again. Nothing is adopted, removed or re-linked. Full parameters and examples: call get_tool_guide('set_extension_base_project').",
     "inputSchema": {
       "properties": {
         "baseProjectName": {
@@ -7230,6 +7285,11 @@
         },
         "projectName": {
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -7256,6 +7316,9 @@
         "confirmationRequired": {
           "type": "boolean"
         },
+        "jobId": {
+          "type": "string"
+        },
         "keepMappingByIds": {
           "type": "boolean"
         },
@@ -7278,6 +7341,9 @@
           "type": "string"
         },
         "restart": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {
@@ -7711,7 +7777,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Report, stop or start the EDT standalone server (ibsrv) of a wst-server application. DESTRUCTIVE for stop/restart: it ends every session and client of that server - call once WITHOUT confirm to preview them, then with confirm=true. A stopped server stays held until action=start. Full parameters and examples: call get_tool_guide('standalone_server').",
+    "description": "Report, stop or start the EDT standalone server (ibsrv) of a wst-server application. DESTRUCTIVE for stop/restart: it ends every session and client of that server - call once WITHOUT confirm to preview them, then with confirm=true. A stopped server stays held until action=start. An unfinished stop, start or restart returns a jobId for get_job_status. Full parameters and examples: call get_tool_guide('standalone_server').",
     "inputSchema": {
       "properties": {
         "action": {
@@ -7738,6 +7804,11 @@
         "standaloneServerPortConflict": {
           "description": "For start/restart only. On a standalone-server port conflict: cancel (default) = fail and name the busy ports; reassign = move the server to free ports (rewrites its configuration).",
           "type": "string"
+        },
+        "waitSeconds": {
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -7784,6 +7855,9 @@
         "infobaseUrl": {
           "type": "string"
         },
+        "jobId": {
+          "type": "string"
+        },
         "liveLaunch": {
           "type": "boolean"
         },
@@ -7815,6 +7889,9 @@
           "type": "object"
         },
         "state": {
+          "type": "string"
+        },
+        "status": {
           "type": "string"
         },
         "success": {

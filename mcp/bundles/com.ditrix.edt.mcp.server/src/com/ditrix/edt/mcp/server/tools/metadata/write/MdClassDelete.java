@@ -317,6 +317,7 @@ public final class MdClassDelete
             "Delete metadata node", //$NON-NLS-1$
             subtitle, 1 + descendants.size(), deletionTargets);
         return service.deleteWithConsent(preview,
+            (DeleteMetadataService.DeleteWrite & DeleteMetadataService.AdmitsItself)
             () -> new DeleteRefactoring(service).performDeleteRefactoring(project, fqn, target.registrationFqn(),
                 target.containerFqn(), refactoring, force, problems));
     }

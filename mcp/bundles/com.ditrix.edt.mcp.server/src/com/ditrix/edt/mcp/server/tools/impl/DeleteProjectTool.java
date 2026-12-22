@@ -12,6 +12,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -20,6 +21,7 @@ import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
+import org.eclipse.core.runtime.jobs.Job;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -28,9 +30,14 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.BoundedRule;
+import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.utils.LifecycleWaiter;
@@ -62,8 +69,19 @@ public class DeleteProjectTool implements IMcpTool
     /** Bound on asynchronous EDT context release after the Eclipse resource is deleted. */
     static final long RELEASE_TIMEOUT_MS = 30_000L;
 
+    /** How long the name stays held for a release that outlived {@link #RELEASE_TIMEOUT_MS}. */
+    static final long LATE_RELEASE_MS = 10 * 60_000L;
+
+    /** How long one check of a late release waits. */
+    private static final long RELEASE_POLL_MS = 1_000L;
+
     /** Bound on the wait for the workspace root rule after consent (#1352). */
     static final long RULE_WAIT_MS = 30_000L;
+
+    /** How long a confirmed deletion may stay unstarted: the rule wait plus the wait for a free job worker. */
+    static final long JOB_BUDGET_MS = 4 * RULE_WAIT_MS;
+
+    private static final String STARTED = "The deletion started: from here it cannot be cancelled."; //$NON-NLS-1$
 
     @Override
     public String getName()
@@ -78,13 +96,14 @@ public class DeleteProjectTool implements IMcpTool
             + "and IRREVERSIBLE. Two-phase: call once WITHOUT confirm to preview, then again with " //$NON-NLS-1$
             + "confirm=true to apply. To erase a folder OUTSIDE the workspace, also pass " //$NON-NLS-1$
             + "deleteExternalContent=true; otherwise use deleteContent=false to keep the files. " //$NON-NLS-1$
+            + "An unfinished deletion returns a jobId - poll get_job_status, do not repeat it. " //$NON-NLS-1$
             + "Parameters and examples: get_tool_guide('delete_project')."; //$NON-NLS-1$
     }
 
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.waitProperty(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME, "Name of the EDT project to remove from the workspace.", true) //$NON-NLS-1$
             .booleanProperty(KEY_DELETE_CONTENT,
                 "true = also delete the project's files from disk; default false = only unregister " //$NON-NLS-1$
@@ -94,22 +113,23 @@ public class DeleteProjectTool implements IMcpTool
                 + "Ignored when files are kept or the folder is inside the workspace.") //$NON-NLS-1$
             .booleanProperty("confirm", //$NON-NLS-1$
                 "true = perform the removal; default false = preview only (what would be removed, " //$NON-NLS-1$
-                + "no change).") //$NON-NLS-1$
+                + "no change).")) //$NON-NLS-1$
             .build();
     }
 
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
-            .booleanProperty("success", "Whether the operation succeeded", true) //$NON-NLS-1$ //$NON-NLS-2$
+        return OperationJob.jobProperties(JsonSchemaBuilder.object()
+            .booleanProperty("success", "Whether the operation succeeded. On a running job (status, jobId) true " //$NON-NLS-1$ //$NON-NLS-2$
+                + "means only that the deletion was accepted.", true) //$NON-NLS-1$
             .stringProperty(McpKeys.ACTION, "Either 'preview' (nothing changed) or 'deleted' (removed).") //$NON-NLS-1$
             .booleanProperty("confirmationRequired", //$NON-NLS-1$
                 "true on a preview (no change made); absent/false once deleted.") //$NON-NLS-1$
             .stringProperty(McpKeys.PROJECT, "Name of the targeted project.") //$NON-NLS-1$
             .booleanProperty(KEY_DELETE_CONTENT, "Whether disk files were (or would be) deleted too.") //$NON-NLS-1$
             .stringProperty("state", "EDT context release: released, releasing, or unverified; absent on preview.") //$NON-NLS-1$ //$NON-NLS-2$
-            .stringProperty(McpKeys.MESSAGE, "Human-readable status message.") //$NON-NLS-1$
+            .stringProperty(McpKeys.MESSAGE, "Human-readable status message.")) //$NON-NLS-1$
             .build();
     }
 
@@ -132,17 +152,65 @@ public class DeleteProjectTool implements IMcpTool
         boolean deleteContent = JsonUtils.extractBooleanArgument(params, KEY_DELETE_CONTENT, false);
         boolean deleteExternalContent = JsonUtils.extractBooleanArgument(params, KEY_DELETE_EXTERNAL_CONTENT, false);
         boolean confirm = JsonUtils.extractBooleanArgument(params, "confirm", false); //$NON-NLS-1$
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
+        if (waitSeconds == null)
+        {
+            return OperationJob.waitSecondsError(params);
+        }
 
         ProjectContext ctx = ProjectContext.of(projectName);
         if (!ctx.exists())
         {
             return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
         }
+        String creating = CreateProjectTool.creationRefusal(projectName);
+        if (creating != null)
+        {
+            return creating;
+        }
         IProject project = ctx.project();
+        BackgroundJobs jobs = BackgroundJobs.shared();
+        String held = confirm ? OperationJob.busyRefusal(jobs, call(projectName, deleteContent)) : null;
+        if (held != null)
+        {
+            return held;
+        }
 
+        // The folder the consent prompt names: a project moved since then is not deleted.
+        IPath confirmed = project.getLocation();
         return executeForProject(project, deleteContent, deleteExternalContent, confirm,
             preview -> DestructiveConsentGate.getInstance().requireConsent(NAME, preview),
-            () -> deleteWithReleaseWait(project, projectName, deleteContent, deleteExternalContent));
+            () -> runJob(jobs, projectName, deleteContent, waitSeconds.intValue(), steps -> deleteWithReleaseWait(project,
+                deleteContent, () -> deleteProjectResources(project, deleteContent, deleteExternalContent,
+                    gate(steps), confirmed), steps)));
+    }
+
+    /**
+     * Runs the confirmed deletion as a job holding the project (#1080): the consent and the path checks are done, and
+     * the job commits under the workspace rule right before the project is deleted.
+     */
+    static String runJob(BackgroundJobs jobs, String projectName, boolean deleteContent, int waitSeconds,
+        OperationJob.Work deletion)
+    {
+        return OperationJob.run(jobs, call(projectName, deleteContent), waitSeconds, deletion);
+    }
+
+    /** What the answers say about the job of a confirmed deletion, and what it holds. */
+    static OperationJob.Call call(String projectName, boolean deleteContent)
+    {
+        return new OperationJob.Call(NAME, "the deletion of project '" + projectName + "'", //$NON-NLS-1$ //$NON-NLS-2$
+            "Check list_projects before calling again: with deleteContent=true part of the files may be gone. Until " //$NON-NLS-1$
+                + "then do not create or import a project with this name.", JOB_BUDGET_MS, //$NON-NLS-1$
+            OperationJob.Hold.project(ProjectUse.DELETE, projectName),
+            Map.of(McpKeys.PROJECT, projectName, KEY_DELETE_CONTENT, deleteContent));
+    }
+
+    /** The bound of the rule wait, closed by a cancellation too; the job commits when the gate admits the deletion. */
+    static WriteStartGate gate(OperationJob.Steps steps)
+    {
+        BoundedJob.Deadline ruleWait = new BoundedJob.Deadline(RULE_WAIT_MS);
+        return WriteStartGate.of(() -> steps.cancelled() || ruleWait.remainingMs() == 0L,
+            () -> ruleWait.admit() && steps.commit(STARTED), RULE_WAIT_MS);
     }
 
     /** The same guard/preview/consent sequence in production and headless regression tests. */
@@ -210,9 +278,10 @@ public class DeleteProjectTool implements IMcpTool
         return refusal != null ? refusal : deletion.get();
     }
 
-    private static String deleteWithReleaseWait(IProject project, String projectName, boolean deleteContent,
-        boolean deleteExternalContent)
+    private static String deleteWithReleaseWait(IProject project, boolean deleteContent, IProjectDeleter deleter,
+        OperationJob.Steps steps)
     {
+        String projectName = project.getName();
         return deleteProject(project, projectName, deleteContent,
             () -> {
                 ProjectReleaseWaiter waiter = LifecycleWaiter.prepareForRelease(project, projectName);
@@ -221,7 +290,13 @@ public class DeleteProjectTool implements IMcpTool
                     @Override
                     public boolean await(long timeoutMs)
                     {
-                        return waiter.await(timeoutMs);
+                        steps.reached("The project is deleted; waiting for EDT to release its context."); //$NON-NLS-1$
+                        boolean released = waiter.await(timeoutMs);
+                        if (!released)
+                        {
+                            awaitLateRelease(projectName, LATE_RELEASE_MS, () -> releasedNow(project, projectName));
+                        }
+                        return released;
                     }
 
                     @Override
@@ -230,7 +305,37 @@ public class DeleteProjectTool implements IMcpTool
                         waiter.cleanup();
                     }
                 };
-            }, () -> deleteProjectResources(project, deleteContent, deleteExternalContent));
+            }, deleter);
+    }
+
+    /**
+     * Goes on waiting for a release that outlived the answer, in a job of this operation: the project's name stays held
+     * until EDT has released it, or for {@code timeoutMs} when it never does.
+     */
+    static void awaitLateRelease(String projectName, long timeoutMs, BooleanSupplier released)
+    {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        Job wait = Job.createSystem(NAME + ": wait for the release of " + projectName, (ICoreRunnable)monitor -> { //$NON-NLS-1$
+            boolean over = false;
+            while (!over && !monitor.isCanceled() && System.nanoTime() < deadline)
+            {
+                over = released.getAsBoolean() || Thread.currentThread().isInterrupted();
+            }
+        });
+        try
+        {
+            McpJobs.schedule(wait);
+        }
+        catch (RuntimeException e) // NOSONAR the project is deleted already: the answer must not turn into a failure
+        {
+            Log.warning(NAME + ": could not wait for the late release of a project", e); //$NON-NLS-1$
+        }
+    }
+
+    private static boolean releasedNow(IProject project, String projectName)
+    {
+        ProjectReleaseWaiter waiter = LifecycleWaiter.prepareForRelease(project, projectName);
+        return waiter == null || waiter.await(RELEASE_POLL_MS);
     }
 
     /** Returns an error before preview, consent or mutation; no consent mode can bypass it. */
@@ -340,21 +445,16 @@ public class DeleteProjectTool implements IMcpTool
         return note.toString();
     }
 
-    /** Returns the ordinary safety refusal, or null once the resource deletion completed. */
-    static String deleteProjectResources(IProject project, boolean deleteContent, boolean deleteExternalContent)
-        throws Exception
-    {
-        return deleteProjectResources(project, deleteContent, deleteExternalContent,
-            WriteStartGate.within(RULE_WAIT_MS));
-    }
-
     /**
-     * {@link #deleteProjectResources(IProject, boolean, boolean)} with the gate that bounds the wait for the root
-     * rule (#1352): a gate that closes before {@code project.delete} is entered answers that nothing was deleted,
-     * and the deletion never starts later; once entered, every failure reaches {@link #deleteProject}'s outcome.
+     * Deletes the project under the workspace root rule. The gate bounds the wait for the rule (#1352): a gate that
+     * closes before {@code project.delete} is entered answers that nothing was deleted, and the deletion never starts
+     * later; once entered, every failure reaches {@link #deleteProject}'s outcome.
+     *
+     * @param confirmed the project folder the consent named; a content deletion of any other folder is refused
+     * @return the ordinary safety refusal, or {@code null} once the resource deletion completed
      */
     static String deleteProjectResources(IProject project, boolean deleteContent, boolean deleteExternalContent,
-        WriteStartGate gate) throws Exception
+        WriteStartGate gate, IPath confirmed) throws Exception
     {
         IWorkspace workspace = project.getWorkspace();
         ISchedulingRule rule = workspace.getRoot();
@@ -363,6 +463,12 @@ public class DeleteProjectTool implements IMcpTool
         ICoreRunnable deletion = monitor -> {
             // A move may have completed while we waited for the rule. Observe its current location here.
             refusal[0] = contentDeletionRefusal(project, deleteContent, deleteExternalContent);
+            if (refusal[0] == null && deleteContent && !project.getLocation().equals(confirmed))
+            {
+                refusal[0] = ToolResult.error("The folder of project '" + project.getName() //$NON-NLS-1$
+                    + "' changed after its deletion was confirmed. Nothing was deleted. Preview and confirm the " //$NON-NLS-1$
+                    + "deletion again.").toJson(); //$NON-NLS-1$
+            }
             if (refusal[0] == null && gate.enter())
             {
                 project.delete(deleteContent, true, monitor);

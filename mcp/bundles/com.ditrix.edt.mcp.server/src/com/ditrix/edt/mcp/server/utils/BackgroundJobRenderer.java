@@ -18,6 +18,9 @@ import com.ditrix.edt.mcp.server.utils.WorkmateGateway.WorkmateResponse;
 /** Renders the canonical Markdown snapshot shared by job starters and polling tools. */
 public final class BackgroundJobRenderer
 {
+    /** Precedes the owning tool's own answer, which ends the report. */
+    public static final String RESULT_HEADING = "\n## Result\n\n"; //$NON-NLS-1$
+
     private BackgroundJobRenderer()
     {
         // Utility class
@@ -148,7 +151,7 @@ public final class BackgroundJobRenderer
             return;
         }
 
-        target.append("\n## Result\n\n"); //$NON-NLS-1$
+        target.append(RESULT_HEADING);
         if (rawResult == null)
         {
             target.append("(no result)"); //$NON-NLS-1$

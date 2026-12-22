@@ -6,6 +6,7 @@ import java.util.function.BooleanSupplier;
 
 import com.ditrix.edt.mcp.server.execution.ServerAccess;
 import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.history.McpCallHistory;
 
 /**
  * Read-only probe of the tool call executing on the MCP server. Shared by the tools that must
@@ -43,6 +44,21 @@ public final class ExecutingToolCall
     {
         ActiveToolCall call = current();
         return () -> delivered(call);
+    }
+
+    /**
+     * Keeps the executing call's bodies out of the call history when it answers about a job of a tool whose own bodies
+     * are kept out of it ({@link McpCallHistory#sensitive}): the job's result is that tool's answer.
+     *
+     * @param owningTool the tool that owns the job
+     */
+    public static void answersAboutJobOf(String owningTool)
+    {
+        ActiveToolCall call = current();
+        if (call != null && McpCallHistory.sensitive(owningTool))
+        {
+            call.omitHistoryBodies();
+        }
     }
 
     /** @return the call executing on the calling thread, or {@code null} when none is (null-safe) */

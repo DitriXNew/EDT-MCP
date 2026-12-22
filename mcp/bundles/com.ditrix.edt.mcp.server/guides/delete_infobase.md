@@ -4,11 +4,21 @@ Removes a file or cluster infobase association from a configuration project, OR 
 
 **File/cluster infobase** (`applicationKind=infobase`): dissociating removes the target project's application. With `deleteRegistration=false`, other projects sharing the registration keep their applications. With `deleteRegistration=true` (the default), global removal also invalidates their applications and clears their matching defaults and RuntimeClient selections. The infobase **database files on disk are KEPT by default** — pass `deleteDatabaseFiles=true` to also delete a file infobase directory, or remove it manually.
 
-**Standalone server** (`applicationKind=standaloneServer`): this mirrors EDT's "Delete server" action — it **stops the server and removes the WST server registration plus its server config folder** (the `Серверы/…` runtime/session data). The **served database files at the `infobaseFile` path are KEPT by default** (`deleteServer` removes only the server config folder, never the served database) — pass `deleteDatabaseFiles=true` to also delete that directory. With `deleteRegistration=true` (the default) the orphaned entry in the standalone-server `infobases.yaml` registry is also cleaned (best-effort; it otherwise self-heals on the next EDT restart). Runs in a background Job (up to 120 s), unattended-safe (no modal).
+**Standalone server** (`applicationKind=standaloneServer`): this mirrors EDT's "Delete server" action — it **stops the server and removes the WST server registration plus its server config folder** (the `Серверы/…` runtime/session data). The **served database files at the `infobaseFile` path are KEPT by default** (`deleteServer` removes only the server config folder, never the served database) — pass `deleteDatabaseFiles=true` to also delete that directory. With `deleteRegistration=true` (the default) the orphaned entry in the standalone-server `infobases.yaml` registry is also cleaned (best-effort; it otherwise self-heals on the next EDT restart). EDT's part is bounded by 120 s and opens no modal.
 
 The tool is guarded by a two-phase workflow (mirroring `delete_project`):
 1. **Preview** (`confirm` omitted / false, the default): resolves the application and returns `action='preview'`, `confirmationRequired=true`, the target identifiers, `applicationKind` (for a server), and `deleteRegistration` — WITHOUT changing anything.
 2. **Delete** (`confirm=true`): performs the removal; returns `action='deleted'`.
+
+## Background job
+
+With `confirm=true` the call itself checks the target and asks for the consent; a refusal starts nothing. Then a job resolves the target again and removes it. If the project's context, the application or its infobase is no longer the consented one, nothing is deleted and a new preview is needed. A preview runs as a job that changes nothing.
+
+A job that ends within `waitSeconds` (0..45, default 20) gives the final answer. Otherwise the answer is `status: running` with `jobId`, `project` and a `message` that names the stage: poll `get_job_status` with the `jobId` for the same final answer, and do not call `delete_infobase` again.
+
+A confirmed deletion holds the project and, for an extension, its base: it is refused before the consent while another project job runs there - also an `update_database`, a launch job that updates first, an `infobase_extensions` write or a `standalone_server` start, stop or restart - and such a job is refused while it runs; `blockingJobId` names the running one.
+
+`cancel_job` stops the job only before the first removal. After that it answers `alreadyCommitted` and the job runs to its end; an error then carries `mutationOutcomeUnknown` - check `get_applications`.
 
 ## Parameter details
 
@@ -63,5 +73,5 @@ delete_infobase  projectName="MyProject"  applicationId="<id>"  confirm=true
 - **applicationId vs infobaseName**: prefer `applicationId` (from `get_applications`) for precision; `infobaseName` matches by display name and may be ambiguous if two applications share a name.
 - **Supported application types**: file infobases (`com.e1c.g5.dt.applications.type.infobase`) and standalone servers (`com.e1c.g5.dt.applications.type.wst-server`). Other types are rejected.
 - **Standalone-server registry orphan**: EDT's own server deletion leaves a stale entry in `infobases.yaml`; with `deleteRegistration=true` this tool cleans it (best-effort). It is harmless if not cleaned — it self-heals on the next EDT restart.
-- **Standalone-server timeout**: server deletion runs in a background Job with a 120 s budget. If it exceeds that, the tool returns an error stating the platform call **may still be completing in the background** — re-run `get_applications` to check the current state before retrying (it does not claim nothing changed).
+- **Standalone-server timeout**: EDT's server deletion is waited for up to 120 s inside the job. If it exceeds that, the tool returns an error stating the platform call **may still be completing in the background** — re-run `get_applications` to check the current state before retrying (it does not claim nothing changed). Other infobase operations are refused until EDT's deletion ends.
 - **Shared database files**: `deleteRegistration=false` keeps other projects' associations; global deregistration does not. The shared-file guard still keeps database files when another project uses the same directory (`databaseFilesKept='shared'`) or the check could not conclude (`'unknown'`). These reasons protect files, not launcher registrations. Branch on `databaseFilesKept`, not the message text.

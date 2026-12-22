@@ -19,7 +19,7 @@ public final class RenamePreflight
     {
     }
 
-    /** Derived-data settle seam, used inside a preview job and synchronously for confirm. */
+    /** Derived-data settle seam, used inside the preview and the confirm jobs. */
     @FunctionalInterface
     public interface CascadeSettler
     {

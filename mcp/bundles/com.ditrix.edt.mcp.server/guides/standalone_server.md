@@ -11,6 +11,12 @@ Only applications whose EDT type is `wst-server` are served; a file or client/se
 - `start` - starts a stopped server and releases the hold once the server is observed `STARTED`. If EDT reports the start done but the server does not read `STARTED` within the start's remaining bound (at most 5 seconds), the answer is an error (with `mutationOutcomeUnknown: true` while it still reads `STARTING`) and the hold stays. A start that does not finish within its 60-second bound, or that a suspended job manager holds without running it, answers `mutationOutcomeUnknown: true` and keeps its claim until its Job really ends (no time limit; `status` names it), so neither an observer nor a stop can act on the server meanwhile. A server already running under a live launch is left alone (`alreadyRunning: true`).
 - `restart` - stop (preview first, `confirm=true` required) followed by a start in the same call. It starts again only when the old `ibsrv` was verified gone (or the server was already stopped); when its process id could not be read, the answer is an error with `mutationCommitted: true`, the server stays held, and the start is left to an explicit `action=start` after checking `status`.
 
+## Job mode
+
+`status` and the previews answer in the call. A confirmed `stop` or `restart` obtains consent in the call; it and a `start` then run as a job. A job that ends within `waitSeconds` (default 20, 0..45) answers directly. Otherwise the answer is `status: "running"` with a `jobId`: poll `get_job_status`, which delivers the same final JSON, and do not repeat the call - a second one is refused and names that job as `blockingJobId`. A start, stop or restart and a `delete_project` or `delete_infobase` of the project refuse each other the same way. `action=status` keeps reading the server meanwhile.
+
+`cancel_job` stops the job only while it is queued or waits for the infobase lock; then nothing changed. Once EDT is asked to stop or start the server it answers `alreadyCommitted` and the job runs to its end. A job that does not get its turn within 5 minutes is dropped with nothing started.
+
 ## How the stop is verified
 
 The stop is EDT's own application cleanup, a forced stop of the WST server, run under the same per-application guard as the stale-server recovery and under the per-infobase lock that `update_database`, `run_yaxunit_tests`, `infobase_sessions`, `infobase_extensions`, `export_configuration_to_file` and `build_external_objects` (for the default application it prepares) also take (`launch` does not take it; it is refused by the hold instead). EDT reports `STOPPED` even when its own 6-second wait for the process gave up, so the tool waits up to 20 seconds for the `ibsrv` process it read under the stop's guard, right before dispatching the stop, to exit (that process, not whatever later process reuses its id):
@@ -35,6 +41,7 @@ A failed or unfinished start keeps the hold. When EDT's stop ran and failed, the
 - `action` - `status` (default), `stop`, `start` or `restart`.
 - `confirm` - for `stop`/`restart` only: omit for the preview, `true` to act. Refused on `status` and `start`.
 - `standaloneServerPortConflict` - for `start`/`restart` only: `cancel` (default) fails and names the busy ports; `reassign` lets EDT move the server to free ports and rewrites its configuration (`portsReassigned: true`). A start that has not finished (`mutationOutcomeUnknown: true`) reports no `portsReassigned`: with `reassign` it may still move the server when it runs, and the message says so.
+- `waitSeconds` - for `start`, `stop` and `restart`: how long this call waits for the job.
 
 ## Examples
 

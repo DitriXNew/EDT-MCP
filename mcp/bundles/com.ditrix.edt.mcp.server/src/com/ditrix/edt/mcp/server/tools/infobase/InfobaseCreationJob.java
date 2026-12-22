@@ -6,11 +6,13 @@
 
 package com.ditrix.edt.mcp.server.tools.infobase;
 
+import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseAssociation.createInfobaseDirectory;
 import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreationServices.resolveCreationOperation;
 
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import org.eclipse.core.runtime.jobs.Job;
@@ -19,6 +21,7 @@ import com._1c.g5.v8.dt.platform.services.core.operations.IInfobaseCreationOpera
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com._1c.g5.v8.dt.platform.services.model.ModelFactory;
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.InfobaseBindings;
 import com.ditrix.edt.mcp.server.utils.McpJobs;
@@ -35,26 +38,34 @@ final class InfobaseCreationJob
 
     /**
      * Creates a brand-new database via the platform creation operation (mode='create', step 6). Probes
-     * for a registered platform runtime first (fail fast, no hang), then runs {@code perform()} in a
+     * for a registered platform runtime first (fail fast, no hang), asks {@code commit} right before the first
+     * change ({@code false} changes nothing), creates the directory, then runs {@code perform()} in a
      * bounded background Job (never on the UI thread) — the {@code perform} side effect and the Job
      * schedule stay inline here at the SAME sequence point. Returns a ready error tool-result JSON on
      * the SAME early-return cases (no runtime / timeout / interrupted / job error) the inline code
      * produced, else {@code null}.
      */
     static String createDatabase(InfobaseReference ibRef, String platform,
-            String infobaseName, Path infobaseDir)
+            String infobaseName, Path infobaseDir, BooleanSupplier commit)
     {
         IInfobaseCreationOperation creationOp = resolveCreationOperation();
         if (creationOp == null)
         {
-            return ToolResult.error("No 1C platform runtime is registered in EDT - cannot " //$NON-NLS-1$
-                + "create a new infobase. Register a 1C:Enterprise platform installation in EDT " //$NON-NLS-1$
-                + "(Window -> Preferences -> 1C:Enterprise -> Installed Installations) and retry, " //$NON-NLS-1$
-                + "or use mode='register' for an existing infobase.").toJson(); //$NON-NLS-1$
+            return noPlatformError();
         }
 
         final IInfobaseCreationOperation.Descriptor descriptor =
             buildCreationDescriptor(ibRef, platform);
+
+        if (!commit.getAsBoolean())
+        {
+            return ToolResult.error(McpConstants.NOTHING_RAN).toJson();
+        }
+        String directoryError = createInfobaseDirectory(infobaseDir);
+        if (directoryError != null)
+        {
+            return directoryError;
+        }
 
         final IInfobaseCreationOperation finalOp = creationOp;
         final AtomicReference<Exception> jobError = new AtomicReference<>();
@@ -98,6 +109,15 @@ final class InfobaseCreationJob
 
         Log.info("create_infobase: infobase created at " + infobaseDir); //$NON-NLS-1$
         return null;
+    }
+
+    /** @return the refusal of mode='create' without a registered platform runtime */
+    static String noPlatformError()
+    {
+        return ToolResult.error("No 1C platform runtime is registered in EDT - cannot " //$NON-NLS-1$
+            + "create a new infobase. Register a 1C:Enterprise platform installation in EDT " //$NON-NLS-1$
+            + "(Window -> Preferences -> 1C:Enterprise -> Installed Installations) and retry, " //$NON-NLS-1$
+            + "or use mode='register' for an existing infobase.").toJson(); //$NON-NLS-1$
     }
 
     /**

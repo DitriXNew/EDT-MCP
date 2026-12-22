@@ -236,6 +236,7 @@ public final class BackgroundJobs implements AutoCloseable
         private final boolean cancellationHandlerInFlight;
         private final boolean committed;
         private final List<String> callerValues;
+        private final String operation;
 
         JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
             long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
@@ -261,13 +262,15 @@ public final class BackgroundJobs implements AutoCloseable
             boolean cancellationHandlerInFlight, boolean slotHeld, boolean committed)
         {
             this(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs, progress, result, errorMessage,
-                errorMarker, cancellationPreview, claimed, cancellationHandlerInFlight, slotHeld, committed, List.of());
+                errorMarker, cancellationPreview, claimed, cancellationHandlerInFlight, slotHeld, committed, List.of(),
+                owningTool);
         }
 
         JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
             long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
             String errorMarker, String cancellationPreview, boolean claimed,
-            boolean cancellationHandlerInFlight, boolean slotHeld, boolean committed, List<String> callerValues)
+            boolean cancellationHandlerInFlight, boolean slotHeld, boolean committed, List<String> callerValues,
+            String operation)
         {
             this.id = id;
             this.owningTool = owningTool;
@@ -285,6 +288,13 @@ public final class BackgroundJobs implements AutoCloseable
             this.cancellationHandlerInFlight = cancellationHandlerInFlight;
             this.committed = committed;
             this.callerValues = List.copyOf(callerValues);
+            this.operation = operation;
+        }
+
+        /** @return what the job does, without a claim about its state; the owning tool when nothing more is known */
+        public String getOperation()
+        {
+            return operation;
         }
 
         /** @return the values the call that started the job passed: a poll's answer keeps them */
@@ -997,6 +1007,19 @@ public final class BackgroundJobs implements AutoCloseable
         }
     }
 
+    /** Sets {@link JobSnapshot#getOperation()} of a job its admission has just started. */
+    void describe(String jobId, String operation)
+    {
+        synchronized (jobsLock)
+        {
+            JobRecord record = jobs.get(jobId);
+            if (record != null)
+            {
+                record.operation = operation;
+            }
+        }
+    }
+
     /** @return current job snapshot, or {@code null} when the id is unknown/evicted */
 
     public JobSnapshot get(String jobId)
@@ -1500,11 +1523,15 @@ public final class BackgroundJobs implements AutoCloseable
         /** The values the call that started the job passed: its failure text keeps them. */
         final List<String> callerValues = LocationScrubber.callerValues();
 
+        /** See {@link JobSnapshot#getOperation()}. */
+        volatile String operation;
+
         JobRecord(String id, String owningTool, String initialProgress,
             CancellationCapability cancellation)
         {
             this.id = id;
             this.owningTool = owningTool;
+            this.operation = owningTool;
             this.cancellation = cancellation;
             addProgress(initialProgress);
         }
@@ -2185,7 +2212,7 @@ public final class BackgroundJobs implements AutoCloseable
             return new JobSnapshot(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs,
                 new ArrayList<>(progress), result, errorMessage, errorMarker,
                 cancellation != null ? cancellation.previewWarning : null, isClaimed(),
-                cancellationHandlerInFlight, !slotReleased, committed, callerValues);
+                cancellationHandlerInFlight, !slotReleased, committed, callerValues, operation);
         }
 
         private boolean isClaimed()

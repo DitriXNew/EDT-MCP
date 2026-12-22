@@ -32,6 +32,7 @@ from harness import (
     clean_call,
     export_call, export_output_settled, import_xml_call,
     call,
+    follow_pending,
     assert_ok,
     assert_error,
     assert_error_quality,
@@ -195,6 +196,26 @@ def test_external_content_explicit_opt_in_previews_then_erases_only_disposable_f
         assert deleted.structured["action"] == "deleted", deleted.structured
         assert not _project_registered(name), "explicit content deletion must remove the registration"
     assert_no_diff("explicit deletion of the disposable copy must preserve committed fixtures")
+
+
+@e2e_test(tool="delete_project", kind="action")
+def test_confirm_with_wait_zero_returns_a_job_that_delivers_the_final_answer():
+    with _external_disposable_project() as (name, folder, before):
+        pending = call("delete_project", {"projectName": name, "deleteContent": False, "confirm": True,
+                                          "waitSeconds": 0})
+        assert_ok(pending, "submit the deletion without waiting")
+        answer = pending.structured
+        assert answer.get("status") == "running" and answer.get("jobId"), answer
+        assert "action" not in answer, "an unfinished deletion must not report an action: %r" % answer
+        finished = follow_pending(pending, "retrieve the background deletion")
+        assert_ok(finished, "the deletion job must finish successfully")
+        assert finished.structured["action"] == "deleted", finished.structured
+        assert finished.structured["project"] == name, finished.structured
+        assert finished.structured["state"] in ("released", "releasing", "unverified"), finished.structured
+        assert not {"jobId", "status"} & set(finished.structured), finished.structured
+        assert not _project_registered(name), "the finished job must have removed the registration"
+        _assert_external_files_kept(folder, before)
+    assert_no_diff("a background deletion must preserve committed fixtures")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

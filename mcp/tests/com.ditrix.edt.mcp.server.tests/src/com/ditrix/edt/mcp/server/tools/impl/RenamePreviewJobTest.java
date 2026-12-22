@@ -245,7 +245,7 @@ public class RenamePreviewJobTest
     }
 
     @Test
-    public void testConfirmRefusesWaitSecondsBeforeSettling() throws Exception
+    public void testConfirmRefusesAnInvalidWaitSecondsBeforeSettling() throws Exception
     {
         AtomicInteger settles = new AtomicInteger();
         RenameMetadataObjectTool tool = new RenameMetadataObjectTool((project, timeout) -> {
@@ -254,10 +254,9 @@ public class RenamePreviewJobTest
         });
         Map<String, String> params = params();
         params.put("confirm", "true");
-        params.put("waitSeconds", "5");
+        params.put("waitSeconds", "46");
         String answer = tool.execute(params);
-        assertTrue(answer, answer.contains("preview only"));
-        assertTrue(answer.contains("synchronously under timeout"));
+        assertTrue(answer, answer.contains("waitSeconds must be an integer from 0 to 45"));
         assertEquals(0, settles.get());
     }
 

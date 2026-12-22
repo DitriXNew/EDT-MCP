@@ -13,7 +13,13 @@ import org.eclipse.core.resources.IProject;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.PublicationScope;
 import com.ditrix.edt.mcp.server.utils.DebugServerTargetSupport;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
 import com.ditrix.edt.mcp.server.utils.clientwindow.ClientWindowLaunch;
@@ -55,6 +61,24 @@ final class ClientPreflight
             }
         }
         return null;
+    }
+
+    /** What an update or a launch that updates first publishes, as its refusal names it. */
+    static String publishedProject(String projectName)
+    {
+        return "project '" + projectName + "' or its base project"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The refusal of a launch that updates the infobase first while a job rewrites or deletes the project, or
+     * {@code null}. Asked before restartIfRunning stops anything.
+     */
+    static String publicationRefusal(BackgroundJobs jobs, String projectName, boolean updates)
+    {
+        JobSnapshot holder = updates ? BackgroundJobAdmission.activeProjectJob(jobs, ProjectUse.PUBLISH,
+            PublicationScope.ofName(projectName)) : null;
+        return holder == null ? null
+            : OperationJob.busy(LaunchTool.NAME, publishedProject(projectName), holder).toJson();
     }
 
     static ConfigurationResolution prepareApplication(ApplicationTarget target, LaunchOptions options)

@@ -15,6 +15,7 @@ import static com.ditrix.edt.mcp.server.tools.impl.SetExtensionBaseProjectTool.N
 
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -28,7 +29,12 @@ final class BaseProjectWrite
 {
     private BaseProjectWrite() { }
 
-    static String apply(Request request, State state, Platform platform)
+    /**
+     * Applies the change; {@code commit} is asked right before EDT is.
+     *
+     * @return the answer, or {@code null} when {@code commit} declined: nothing was changed
+     */
+    static String apply(Request request, State state, Platform platform, BooleanSupplier commit)
     {
         String extension = request.projectName();
         String base = request.baseProjectName();
@@ -51,7 +57,7 @@ final class BaseProjectWrite
             {
                 RestartWait wait = new RestartWait(restart, deadline, bases, gate,
                     new AtomicReference<>(Custody.WITH_THE_CALL));
-                return changeUnderGate(request, state, platform, before, call, wait);
+                return changeUnderGate(request, state, platform, before, call, wait, commit);
             }
         }
         catch (RuntimeException e)
@@ -61,7 +67,7 @@ final class BaseProjectWrite
     }
 
     private static String changeUnderGate(Request request, State state, Platform platform, AppsView before,
-        SetParentCall call, RestartWait wait)
+        SetParentCall call, RestartWait wait, BooleanSupplier commit)
     {
         String extension = request.projectName();
         String base = request.baseProjectName();
@@ -76,6 +82,10 @@ final class BaseProjectWrite
             return refuse(refusal);
         }
         byte[] manifestBefore = platform.projects().manifestBytes(extension);
+        if (!commit.getAsBoolean())
+        {
+            return null;
+        }
         try
         {
             switch (callSetParent(platform, extension, base, wait.bases(), gate, call))

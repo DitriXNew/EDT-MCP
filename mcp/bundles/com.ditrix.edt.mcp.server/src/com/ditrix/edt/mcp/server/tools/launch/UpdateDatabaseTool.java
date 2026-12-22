@@ -37,6 +37,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
 import com.ditrix.edt.mcp.server.utils.ApplicationUpdateJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -894,6 +895,11 @@ public class UpdateDatabaseTool implements IMcpTool
         {
             ApplicationUpdateJobs.Submission submission =
                 updates.start(projectName, applicationId, work, effectiveProjects);
+            if (submission.blockedBy() != null)
+            {
+                return OperationJob.busy(NAME, ClientPreflight.publishedProject(projectName), submission.blockedBy())
+                    .toJson();
+            }
             if (submission.reservedBy() != null)
             {
                 return ToolResult.error("A base project change is in progress (" + submission.reservedBy() //$NON-NLS-1$

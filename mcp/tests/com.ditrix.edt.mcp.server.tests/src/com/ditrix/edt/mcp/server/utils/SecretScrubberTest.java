@@ -39,6 +39,16 @@ public class SecretScrubberTest
     }
 
     @Test
+    public void aFailureWithoutMessagesKeepsItsTypesAndStacksOnly()
+    {
+        Throwable failure = new IllegalStateException("secret one", new IllegalArgumentException("secret two")); //$NON-NLS-1$ //$NON-NLS-2$
+        Throwable logged = SecretScrubber.withoutMessages(failure);
+        assertEquals("java.lang.IllegalStateException", logged.getMessage()); //$NON-NLS-1$
+        assertEquals("java.lang.IllegalArgumentException", logged.getCause().getMessage()); //$NON-NLS-1$
+        assertEquals(failure.getStackTrace()[0], logged.getStackTrace()[0]);
+    }
+
+    @Test
     public void unclosedQuoteInFourMegabytesDoesNotOverflowTheStack()
     {
         SecretScrubber scrubber = new SecretScrubber(List.of("secret-value")); //$NON-NLS-1$

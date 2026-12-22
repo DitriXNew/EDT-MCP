@@ -996,16 +996,19 @@ def call(tool, arguments):
         time.sleep(min(2 * attempt, 10))
 
 
-# A confirmed delete_metadata runs as a background job (#1080). A call that does not pass its own waitSeconds gets
+# A confirmed delete runs as a background job (#1080). A call that does not pass its own waitSeconds gets
 # the job's final answer, as a synchronous call did; a test of the pending answer itself passes waitSeconds.
-JOB_BY_DEFAULT_TOOLS = frozenset({"delete_metadata"})
+JOB_BY_DEFAULT_TOOLS = frozenset({"delete_metadata", "delete_project"})
+# These run as a job whatever they are asked, a delete_infobase preview included.
+ALWAYS_JOB_TOOLS = frozenset({"create_project", "create_infobase", "delete_infobase"})
 
 
 def _runs_as_job_by_default(tool, arguments):
-    """Only a confirmed call runs as a job by default; a preview's pending answer must reach the test as sent."""
+    """A delete preview is inline by contract: its pending answer must reach the test as sent."""
     confirm = arguments.get("confirm")
     confirmed = confirm is True or (isinstance(confirm, str) and confirm.lower() == "true")
-    return tool in JOB_BY_DEFAULT_TOOLS and confirmed and "waitSeconds" not in arguments
+    may_run_as_job = tool in ALWAYS_JOB_TOOLS or tool in JOB_BY_DEFAULT_TOOLS and confirmed
+    return may_run_as_job and "waitSeconds" not in arguments
 
 
 # ── Background-job answers: a long rename preview continues as a job (#803) ────────────
@@ -1027,14 +1030,15 @@ def _text_result(text, is_error=False):
     return Result({"result": result})
 
 
-def follow_pending(result, ctx=""):
+def follow_pending(result, ctx="", writes=False):
     """Return what the call would have answered had it not continued as a background job.
 
     A Pending or running FrontMatter answer, or a JSON answer {success: true, status: "running",
     jobId} (clean_project, update_database), names a jobId; this polls until terminal
     (bounded by MCP_CALL_TIMEOUT overall) and returns its Result as an ordinary success, or its
     Error as an ordinary error. Any other answer - an inline preview, a confirm report, a refusal -
-    is returned unchanged, so a caller can route every call of a job-capable tool through here."""
+    is returned unchanged, so a caller can route every call of a job-capable tool through here.
+    writes: a job still running at the timeout may yet write, so the run must stop as for a timed-out writer."""
     front_matter = result.text.split("---", 2)[1] if result.text.startswith("---\n") else ""
     json_pending = (not result.is_error and isinstance(result.structured, dict)
                     and result.structured.get("status") == "running"
@@ -1066,7 +1070,7 @@ def follow_pending(result, ctx=""):
             if time.monotonic() >= deadline:
                 message = "%s: background job %s still running after %gs (MCP_CALL_TIMEOUT):\n%s" % (
                     ctx or "follow_pending", job_id, CALL_TIMEOUT, status.text)
-                if owner_pending:
+                if owner_pending or writes:
                     raise E2ECallTimeout(message)
                 _fail(message)
             continue
@@ -1084,14 +1088,13 @@ def follow_pending(result, ctx=""):
             return finished
         if state == "failed" and _JOB_ERROR_MARKER in status.text:
             failed = _text_result(status.text.split(_JOB_ERROR_MARKER, 1)[1], is_error=True)
-            if json_pending:
-                try:
-                    parsed = json.loads(failed.text)
-                except ValueError:
-                    parsed = None
-                if isinstance(parsed, dict):
-                    failed.structured = parsed
-                    failed.result["structuredContent"] = parsed
+            try:
+                parsed = json.loads(failed.text)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                failed.structured = parsed
+                failed.result["structuredContent"] = parsed
             # The mutation markers live in the job's summary table, not in its Error text.
             failed.job_error_markers = _JOB_MARKER_RE.findall(status.text)
             return failed
@@ -1158,12 +1161,13 @@ def import_xml_call(arguments):
 
 
 def rename_call(arguments):
-    """call("rename_metadata_object", arguments), following a Pending preview to its Result.
+    """call("rename_metadata_object", arguments), following a Pending answer to its Result.
 
-    A preview that outlives its waitSeconds answers Pending instead of inline; every e2e that reads
-    a preview's table goes through here so a slow runner turns into a longer wait, not a red test.
-    A confirm or a refusal is never Pending, so it comes back exactly as call() returned it."""
-    return follow_pending(call("rename_metadata_object", arguments), "rename_metadata_object")
+    A preview or a confirm that outlives its waitSeconds answers Pending instead of inline; every e2e
+    goes through here so a slow runner turns into a longer wait, not a red test. A refusal comes back
+    exactly as call() returned it."""
+    return follow_pending(call("rename_metadata_object", arguments), "rename_metadata_object",
+                          writes=_confirmed(arguments))
 
 
 # ── Model-reset shortcut: don't pay for a reset when nothing was changed ──────────────

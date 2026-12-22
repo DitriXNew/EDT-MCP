@@ -45,6 +45,7 @@ import com.ditrix.edt.mcp.server.tools.impl.ResyncToDiskTool;
 import com.ditrix.edt.mcp.server.tools.impl.SearchInCodeTool;
 import com.ditrix.edt.mcp.server.tools.impl.SearchInDcsTool;
 import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 
@@ -104,6 +105,10 @@ public class SchemaExecuteParamParityTest
         "readCopySource", List.of("fromFqn", "fromModuleType"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         "readList", List.of("modules")); //$NON-NLS-1$ //$NON-NLS-2$
 
+    /** The setup tools' shared reader of {@code waitSeconds}. */
+    private static final Pattern SETUP_WAIT_READER = Pattern.compile(
+        "OperationJob\\s*\\.\\s*readWaitSeconds\\s*\\(\\s*params\\s*\\)"); //$NON-NLS-1$
+
     /** A {@code [modifier] static final String NAME = "value"} constant definition. */
     private static final Pattern STRING_CONSTANT = Pattern.compile(
         "static\\s+final\\s+String\\s+(\\w+)\\s*=\\s*\"((?:[^\"\\\\]|\\\\.)*+)\""); //$NON-NLS-1$
@@ -137,6 +142,13 @@ public class SchemaExecuteParamParityTest
             + "ModuleAddressArguments.readCopySource(params, source); ModuleAddressArguments.readList(params, ctx, n);"; //$NON-NLS-1$
         org.junit.Assert.assertEquals(Set.of("fqn", "moduleType", "fromFqn", "fromModuleType", "modules"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             readKeys(source, Map.of()));
+    }
+
+    @Test
+    public void theSetupWaitReaderReadsItsKey()
+    {
+        org.junit.Assert.assertEquals(Set.of("waitSeconds"), //$NON-NLS-1$
+            readKeys("Integer waitSeconds = OperationJob.readWaitSeconds(params);", Map.of())); //$NON-NLS-1$
     }
 
     @After
@@ -270,6 +282,10 @@ public class SchemaExecuteParamParityTest
         while (m.find())
         {
             keys.addAll(MODULE_ADDRESS_KEYS.get(m.group(1)));
+        }
+        if (SETUP_WAIT_READER.matcher(source).find())
+        {
+            keys.add(OperationJob.KEY_WAIT_SECONDS);
         }
         m = MULTI_KEY.matcher(source);
         while (m.find())

@@ -1,6 +1,6 @@
 # create_project
 
-Start a new EDT configuration, extension, or external-objects project. Parameters and examples: get_tool_guide('create_project').
+Start a new EDT configuration, extension, or external-objects project. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call again. Parameters and examples: get_tool_guide('create_project').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -22,6 +22,7 @@ Start a new EDT configuration, extension, or external-objects project. Parameter
 | keepMappingToExtendedConfigurationObjectsByIDs | — | boolean | Extension only; default true. false maps newly adopted objects by name. |
 | standardChecks | — | boolean | Enable 1C:Standards BSL checks for the new project (default true). Applied to all kinds only when com.e1c.v8codestyle is installed; ignored otherwise. |
 | commonChecks | — | boolean | Enable common (project-level) BSL checks for the new project (default true). Applied to all kinds only when com.e1c.v8codestyle is installed; ignored otherwise. |
+| waitSeconds | — | integer | Seconds this call waits before returning the job; default 20, integer 0..45; expiry does not cancel the operation |
 
 ## Guide
 Creates a new 1C project in the EDT workspace. The `projectKind` parameter selects which
@@ -47,6 +48,23 @@ a base project, or an external data processors/reports project.
 
 The `name` must not already exist as a workspace project (the tool rejects duplicates).
 
+## Background job
+
+Every refusal — a bad argument, a taken name, an unusable base project — comes from the call
+itself. The create, the wait for the project to start and the steps after it run as a job:
+
+- It ended within `waitSeconds`: the answer is the final one, as described in this guide.
+- Otherwise the answer is `status: running` with `jobId`, `project`, `projectKind` and a
+  `message` that names the stage. Poll `get_job_status` with the `jobId`: it delivers the same
+  final answer.
+
+`cancel_job` stops the job only before EDT's create starts; then nothing was created. After
+that it answers `alreadyCommitted` and the job runs to its end. An error after that point
+carries `mutationCommitted` when the project exists, otherwise `mutationOutcomeUnknown`.
+
+While EDT creates the project, its name is taken: a second create or an import of the name is
+refused and the error names the running job, and so is another project job, such as `delete_project`.
+
 ## Parameter details
 
 ### Shared parameters (all kinds)
@@ -62,6 +80,9 @@ The `name` must not already exist as a workspace project (the tool rejects dupli
   applied when `com.e1c.v8codestyle` is installed; otherwise ignored.
 - **commonChecks** (optional, default `true`): enable common project-level BSL checks.
   Same condition as `standardChecks`.
+- **waitSeconds** (optional, integer 0..45, default 20): how long this call waits for the
+  background job before it answers with the `jobId`. It does not limit the create.
+
 ### configuration kind
 
 - **version** (optional): platform version string, e.g. `'8.3.27'`. Default: `Version.LATEST`.
@@ -364,10 +385,8 @@ On success the response includes:
   have the command interface files, remove the project with `delete_project` and
   `deleteContent=true` (without it the project's directory stays on disk and
   `create_project` refuses it) and run `create_project` again.
-- **Client-side timeouts.** A create normally answers within seconds, but on a busy
-  workspace the create operation alone may take up to its 120 s limit. If your MCP client
-  times out first, the creation usually still completes server-side — re-check with
-  `list_projects` before retrying, or the retry will hit the duplicate-name guard.
+- **A create may answer with a job.** See **Background job**: poll it, do not call
+  `create_project` again. If the answer is lost, check `list_projects` before retrying.
 - **language is mandatory for configuration projects.** The tool always creates a default
   Language (Russian/`ru` or English/`en` per `scriptVariant`). This matches the EDT wizard
   behavior; passing `null` would produce a project with validation errors.

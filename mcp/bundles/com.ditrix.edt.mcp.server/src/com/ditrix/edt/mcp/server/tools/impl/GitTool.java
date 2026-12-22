@@ -15,6 +15,8 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.git.GitCommand;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.git.GitCheckoutJobs;
 
 /**
  * Runs a git command in a project's repository via the real {@code git} CLI - the non-UI equivalent of
@@ -32,8 +34,8 @@ import com.ditrix.edt.mcp.server.tools.git.GitCommand;
  * Powerful (it can run push / checkout / stash / ...), so it is placed in its own {@code git} toolset and
  * <b>disabled by default</b> - the operator opts in by checking it in the MCP Server Tools preference tab
  * (it is disabled at the TOOL level, so {@code enable_toolset}, which only affects progressive-disclosure
- * visibility, does not turn it on). Runs on a bounded (120s) external process off the
- * UI thread; a timeout kills the process tree.
+ * visibility, does not turn it on). Runs on a bounded external process off the
+ * UI thread (120 s; 30 minutes for the subcommands that run as a background job); a timeout kills the process tree.
  * <p>
  * <b>Trust boundary.</b> This is a terminal-equivalent convenience, NOT a sandbox. What it guarantees
  * is the list above: no shell, a whitelisted subcommand, consent before a write, nothing that waits
@@ -62,6 +64,8 @@ public class GitTool implements IMcpTool
 
     private static final String KEY_COMMAND = "command"; //$NON-NLS-1$
 
+    private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
     @Override
     public String getName()
     {
@@ -73,8 +77,9 @@ public class GitTool implements IMcpTool
     {
         return "Run a git command in a project's repository through the real git CLI, sent as a shell-style " //$NON-NLS-1$
             + "string. Only a whitelisted set of subcommands runs, and the write-capable ones (commit, push, " //$NON-NLS-1$
-            + "checkout, stash) change the repository. 'clone <url> <directory>' takes no projectName and runs " //$NON-NLS-1$
-            + "in background: an unfinished call returns a jobId - poll get_job_status, do not call again. " //$NON-NLS-1$
+            + "checkout, stash) change the repository. 'clone <url> <directory>' takes no projectName. clone, " //$NON-NLS-1$
+            + "fetch, pull, push and merge run in background: an unfinished call returns a jobId - poll " //$NON-NLS-1$
+            + "get_job_status, do not call again. " //$NON-NLS-1$
             + "DISABLED by default: enable it in Preferences -> MCP " //$NON-NLS-1$
             + "Server -> Tools; enable_toolset does not turn it on. Parameters, the whitelist and examples: " //$NON-NLS-1$
             + "get_tool_guide('git')."; //$NON-NLS-1$
@@ -93,6 +98,9 @@ public class GitTool implements IMcpTool
                 + "arguments (e.g. a commit message); the command is NOT run through a shell. Only a " //$NON-NLS-1$
                 + "whitelist of subcommands is accepted - anything else is rejected with an actionable error.", //$NON-NLS-1$
                 true)
+            .integerProperty(KEY_WAIT_SECONDS,
+                "Per-call wait of clone, fetch, pull, push and merge, default 20, integer 0..45; expiry does not " //$NON-NLS-1$
+                + "cancel the command. Other subcommands ignore it.", 0, GitCheckoutJobs.MAX_WAIT_SECONDS) //$NON-NLS-1$
             .build();
     }
 
@@ -100,7 +108,7 @@ public class GitTool implements IMcpTool
     public String getOutputSchema()
     {
         return JsonSchemaBuilder.object()
-            .booleanProperty("success", "Whether git exited with code 0; true for a 'clone' still running " //$NON-NLS-1$ //$NON-NLS-2$
+            .booleanProperty("success", "Whether git exited with code 0; true for a command still running " //$NON-NLS-1$ //$NON-NLS-2$
                 + "in the background (status 'running')", true) //$NON-NLS-1$
             .stringProperty("error", "Actionable message when success is false (rejected command, git " //$NON-NLS-1$ //$NON-NLS-2$
                 + "non-zero exit, timeout, or a run failure)") //$NON-NLS-1$
@@ -113,10 +121,13 @@ public class GitTool implements IMcpTool
                 + "and CR are kept as-is, and C1 (0x80-0x9F) is not touched; text that literally spells " //$NON-NLS-1$
                 + "\\x01 is indistinguishable from the byte") //$NON-NLS-1$
             .booleanProperty(GitCommand.KEY_TRUNCATED, "Present and true when 'output' was truncated to the size cap") //$NON-NLS-1$
-            .stringProperty(GitCommand.KEY_NEXT_STEP, "Present after a successful 'init' or 'clone': what is left to do " //$NON-NLS-1$
-                + "in EDT (connect the repository / import the cloned projects)") //$NON-NLS-1$
-            .stringProperty(GitCommand.KEY_JOB_ID, "'clone' only: the background job it runs in (poll get_job_status)") //$NON-NLS-1$
-            .stringProperty(GitCommand.KEY_STATUS, "'clone' only: the job's state - running, done, failed or cancelled") //$NON-NLS-1$
+            .stringProperty(GitCommand.KEY_NEXT_STEP, "Present while a job runs (how to follow it) and after a " //$NON-NLS-1$
+                + "successful 'init' or 'clone': what is left to do in EDT (connect the repository / import the cloned " //$NON-NLS-1$
+                + "projects)") //$NON-NLS-1$
+            .stringProperty(GitCommand.KEY_JOB_ID, "The background job of a command still running (poll " //$NON-NLS-1$
+                + "get_job_status), or of a 'clone'") //$NON-NLS-1$
+            .stringProperty(GitCommand.KEY_STATUS, "The job's state: running; for an ended 'clone' done, " //$NON-NLS-1$
+                + "failed or cancelled") //$NON-NLS-1$
             .stringProperty(GitCommand.KEY_DIRECTORY, "'clone' only: the directory cloned into, as '<root>/<path>'") //$NON-NLS-1$
             .stringArrayProperty(GitCommand.KEY_WARNINGS, "'clone' only: what the git integration bundled with EDT cannot " //$NON-NLS-1$
                 + "use in the new repository (a SHA-256 or partial clone), or a staging directory left behind") //$NON-NLS-1$
@@ -143,6 +154,14 @@ public class GitTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS,
+            GitCheckoutJobs.DEFAULT_WAIT_SECONDS, GitCheckoutJobs.MAX_WAIT_SECONDS);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS,
+                params.get(KEY_WAIT_SECONDS), GitCheckoutJobs.DEFAULT_WAIT_SECONDS,
+                GitCheckoutJobs.MAX_WAIT_SECONDS);
+        }
         // projectName is checked after the parse: 'clone' is the one subcommand that takes none.
         String err = JsonUtils.requireArguments(params, KEY_COMMAND);
         if (err != null)
@@ -172,6 +191,6 @@ public class GitTool implements IMcpTool
                 return err;
             }
         }
-        return invocation.execute(projectName);
+        return invocation.execute(projectName, waitSeconds.intValue());
     }
 }

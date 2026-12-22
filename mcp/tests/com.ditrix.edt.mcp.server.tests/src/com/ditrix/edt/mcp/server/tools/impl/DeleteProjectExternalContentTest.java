@@ -28,6 +28,7 @@ import org.junit.rules.TemporaryFolder;
 import com.ditrix.edt.mcp.server.utils.LocationLeakAssert;
 import com.ditrix.edt.mcp.server.protocol.InputSchemaCompactor;
 import com.ditrix.edt.mcp.server.tools.impl.DeleteProjectTool.IReleaseWait;
+import com.ditrix.edt.mcp.server.utils.WriteStartGate;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.ConsentDecision;
 import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
@@ -248,7 +249,8 @@ public class DeleteProjectExternalContentTest
             preview -> { consents.incrementAndGet(); return ConsentDecision.ALLOW; },
             () -> DeleteProjectTool.deleteProject(project, "Project", true, //$NON-NLS-1$
                 () -> { preparations.incrementAndGet(); return waiter; },
-                () -> DeleteProjectTool.deleteProjectResources(project, true, false)));
+                () -> DeleteProjectTool.deleteProjectResources(project, true, false, WriteStartGate.within(DeleteProjectTool.RULE_WAIT_MS),
+                    project.getLocation())));
 
         assertEquals(1, consents.get());
         assertEquals(1, preparations.get());
@@ -284,7 +286,8 @@ public class DeleteProjectExternalContentTest
                         assertTrue("Delete must run under the same root rule as the guard", held.get()); //$NON-NLS-1$
                         return null;
                     }).when(project).delete(eq(content), eq(true), any(IProgressMonitor.class));
-                    String result = DeleteProjectTool.deleteProjectResources(project, content, optIn);
+                    String result = DeleteProjectTool.deleteProjectResources(project, content, optIn,
+                        WriteStartGate.within(DeleteProjectTool.RULE_WAIT_MS), project.getLocation());
                     if (!inside && content && !optIn)
                     {
                         assertRefusal(result, external);
@@ -332,7 +335,8 @@ public class DeleteProjectExternalContentTest
                 String result = DeleteProjectTool.executeForProject(project, true, optIn, true,
                     preview -> ConsentDecision.ALLOW,
                     () -> DeleteProjectTool.deleteProject(project, "Project", true, () -> null, //$NON-NLS-1$
-                        () -> DeleteProjectTool.deleteProjectResources(project, true, optIn)));
+                        () -> DeleteProjectTool.deleteProjectResources(project, true, optIn,
+                            WriteStartGate.within(DeleteProjectTool.RULE_WAIT_MS), project.getLocation())));
                 JsonObject json = JsonParser.parseString(result).getAsJsonObject();
                 assertFalse(result, json.get("success").getAsBoolean()); //$NON-NLS-1$
                 assertTrue(result, result.contains("nothing was deleted")); //$NON-NLS-1$

@@ -18,6 +18,7 @@ import static com.ditrix.edt.mcp.server.tools.infobase.StandaloneEndpoint.urlToS
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.jobs.Job;
@@ -26,6 +27,8 @@ import com._1c.g5.v8.dt.common.Pair;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseReferences;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreation.CreationOptions;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreationReport.ResultContext;
@@ -74,7 +77,7 @@ final class StandaloneCreation
      * the same {@code IApplicationManager.getApplications(project)} read-back we already use.
      *
      * <p><strong>Unattended-safety:</strong> the runtime probe ({@code findRuntime}) fires BEFORE
-     * the Job so "no runtime" fails instantly; the {@code ibcmd} shell-out runs entirely inside a
+     * any job so "no runtime" fails in the call itself; the {@code ibcmd} shell-out runs entirely inside a
      * bounded background Job — never on the UI thread, no modal.
      *
      * <p>With {@code register == true} the served file infobase already exists on disk: the WST
@@ -93,9 +96,11 @@ final class StandaloneCreation
      *            the connection credentials to store against the read-back wst-server application (issue
      *            #275; non-empty only when register is {@code true} — {@link InfobaseCreation#execute}
      *            already rejects credentials with mode='create')
-     * @return the tool result JSON
+     * @param callJob the call's job, which runs everything after the refusals
+     * @return the call's answer
      */
-    static String createStandaloneServer(String projectName, Path infobaseDir, CreationOptions options)
+    static String createStandaloneServer(String projectName, Path infobaseDir, CreationOptions options,
+            InfobaseJob callJob)
     {
         // --- 1-2. Resolve project + services --- (register-path validation ran in execute() already)
         StandaloneContext sctx = InfobaseCreationServices.resolveStandaloneContext(projectName);
@@ -103,13 +108,20 @@ final class StandaloneCreation
         {
             return sctx.error;
         }
+        // --- 3. Fail-fast runtime probe ---
+        if (!StandaloneCreationApi.ssHasRuntime(sctx.serverService, orEmpty(options.platform())))
+        {
+            return ToolResult.error(noRuntimeError(options.platform())).toJson();
+        }
         IApplicationManager appManager = sctx.appManager;
-        return InfobaseBindings.capture(appManager).run(() -> createStandaloneWithBindings(sctx, projectName,
-            infobaseDir, options), projectName, options.setDefault(), false);
+        return callJob.run(steps -> InfobaseBindings.capture(appManager).run(() -> createStandaloneWithBindings(sctx,
+            projectName, infobaseDir, options, () -> steps.commit("Creating or registering the standalone server; " //$NON-NLS-1$
+                + "not cancellable any more.")), projectName, options.setDefault(), false)); //$NON-NLS-1$
     }
 
+    /** {@code commit} is asked right before the server is created; {@code false} creates nothing. */
     static String createStandaloneWithBindings(StandaloneContext sctx, String projectName, Path infobaseDir,
-            CreationOptions options)
+            CreationOptions options, BooleanSupplier commit)
     {
         String infobaseName = options.infobaseName();
         String platform = options.platform();
@@ -118,13 +130,7 @@ final class StandaloneCreation
         IApplicationManager appManager = sctx.appManager;
         Object serverService = sctx.serverService;
 
-        // --- 3. Fail-fast runtime probe (BEFORE the Job, so "no runtime" fails instantly) ---
         final String versionMask = orEmpty(platform);
-        boolean hasRuntime = StandaloneCreationApi.ssHasRuntime(serverService, versionMask);
-        if (!hasRuntime)
-        {
-            return ToolResult.error(noRuntimeError(platform)).toJson();
-        }
 
         // --- 4. Auto-generate the infobase name from the directory if omitted ---
         infobaseName = effectiveStandaloneInfobaseName(infobaseName, infobaseDir, projectName);
@@ -195,6 +201,10 @@ final class StandaloneCreation
         };
         createJob.setUser(false);
         createJob.setSystem(true);
+        if (!commit.getAsBoolean())
+        {
+            return ToolResult.error(McpConstants.NOTHING_RAN).toJson();
+        }
         McpJobs.schedule(createJob);
 
         String waitError = awaitStandaloneJob(createJob, infobaseDir, register);
@@ -237,8 +247,8 @@ final class StandaloneCreation
 
         // --- 9. Read back applications and return ---
         ResultContext rc = new ResultContext(projectName, infobaseDir, effectiveName, appManager, project);
-        return StandaloneCreationReport.buildStandaloneServerResult(rc, actualPort, webUrl, options.setDefault(),
-            register, options.credentials());
+        return MutationMarkers.markErrorAfterMutation(StandaloneCreationReport.buildStandaloneServerResult(rc,
+            actualPort, webUrl, options.setDefault(), register, options.credentials()));
     }
 
     /**

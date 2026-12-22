@@ -11,10 +11,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.NullProgressMonitor;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -22,7 +27,10 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DebugServerTargetSupport;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
@@ -33,6 +41,7 @@ import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.ReadResult;
 import com.ditrix.edt.mcp.server.utils.InfobaseSessionSupport.SessionInfo;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
+import com.ditrix.edt.mcp.server.utils.PublicationScope;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerPortConflictPolicy;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery;
@@ -97,6 +106,9 @@ public class StandaloneServerTool implements IMcpTool
     /** Bound on resolving the target application, as {@code infobase_sessions} uses. */
     static final long APPLICATION_LOOKUP_TIMEOUT_MS = 15_000L;
 
+    /** Bounds the queue and the lock wait after consent; every wait past the hand-over to EDT has its own bound. */
+    private static final long BEFORE_START_BUDGET_MS = TimeUnit.MINUTES.toMillis(5);
+
     /** Test seam for the post-stop process-exit wait; production never reassigns it. */
     static volatile long processExitTimeoutMs = StandaloneServerSupport.PROCESS_EXIT_TIMEOUT_MS;
 
@@ -112,14 +124,15 @@ public class StandaloneServerTool implements IMcpTool
         return "Report, stop or start the EDT standalone server (ibsrv) of a wst-server application. " //$NON-NLS-1$
             + "DESTRUCTIVE for stop/restart: it ends every session and client of that server - call " //$NON-NLS-1$
             + "once WITHOUT confirm to preview them, then with confirm=true. A stopped server stays " //$NON-NLS-1$
-            + "held until action=start. Full parameters and examples: call " //$NON-NLS-1$
+            + "held until action=start. An unfinished stop, start or restart returns a jobId for " //$NON-NLS-1$
+            + "get_job_status. Full parameters and examples: call " //$NON-NLS-1$
             + "get_tool_guide('standalone_server')."; //$NON-NLS-1$
     }
 
     @Override
     public String getInputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.waitProperty(JsonSchemaBuilder.object()
             .stringProperty(McpKeys.PROJECT_NAME,
                 "EDT project that owns the standalone-server application (required).", true) //$NON-NLS-1$
             .stringProperty(McpKeys.APPLICATION_ID,
@@ -132,14 +145,14 @@ public class StandaloneServerTool implements IMcpTool
             .booleanProperty(KEY_CONFIRM,
                 "For stop/restart: omit to preview what ends, true to do it. Refused on status/start.") //$NON-NLS-1$
             .stringProperty(KEY_PORT_CONFLICT,
-                "For start/restart only. " + StandaloneServerPortConflictPolicy.PARAMETER_DESCRIPTION) //$NON-NLS-1$
+                "For start/restart only. " + StandaloneServerPortConflictPolicy.PARAMETER_DESCRIPTION)) //$NON-NLS-1$
             .build();
     }
 
     @Override
     public String getOutputSchema()
     {
-        return JsonSchemaBuilder.object()
+        return OperationJob.jobProperties(JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether the tool call succeeded.", true) //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("error", "Human-readable failure message when success=false.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty(McpKeys.ACTION,
@@ -178,7 +191,7 @@ public class StandaloneServerTool implements IMcpTool
             .booleanProperty(KEY_MUTATION_COMMITTED, "true when the server was stopped or started.") //$NON-NLS-1$
             .booleanProperty(KEY_MUTATION_OUTCOME_UNKNOWN,
                 "true when a stop or start may still be running.") //$NON-NLS-1$
-            .stringProperty(McpKeys.MESSAGE, "Human-readable summary and next step.") //$NON-NLS-1$
+            .stringProperty(McpKeys.MESSAGE, "Human-readable summary and next step.")) //$NON-NLS-1$
             .build();
     }
 
@@ -217,6 +230,11 @@ public class StandaloneServerTool implements IMcpTool
         }
         StandaloneServerPortConflictPolicy portPolicy =
             StandaloneServerPortConflictPolicy.parse(rawPortPolicy);
+        Integer waitSeconds = OperationJob.readWaitSeconds(params);
+        if (waitSeconds == null)
+        {
+            return OperationJob.waitSecondsError(params);
+        }
 
         String building = ProjectStateChecker.buildingErrorOrNull(projectName);
         if (building != null)
@@ -239,17 +257,21 @@ public class StandaloneServerTool implements IMcpTool
             {
                 return resolution.errorJson();
             }
-            return run(new Request(projectName, action, confirm, portPolicy),
+            return run(new Request(projectName, action, confirm, portPolicy, waitSeconds.intValue()),
                 managerResult.manager(), managerResult.project(), resolution.application(),
                 Environment.PRODUCTION);
         }
         catch (Exception e)
         {
-            Log.error("standalone_server failed for project " + projectName, e); //$NON-NLS-1$
-            return ToolResult.error("standalone_server failed: " + PlatformFailures.describe(e) //$NON-NLS-1$
-                + ". Check the server with standalone_server(action='status') before retrying.") //$NON-NLS-1$
-                .toJson();
+            return unexpected(projectName, e);
         }
+    }
+
+    private static String unexpected(String projectName, Exception e)
+    {
+        Log.error("standalone_server failed for project " + projectName, e); //$NON-NLS-1$
+        return ToolResult.error("standalone_server failed: " + PlatformFailures.describe(e) //$NON-NLS-1$
+            + ". Check the server with standalone_server(action='status') before retrying.").toJson(); //$NON-NLS-1$
     }
 
     /**
@@ -314,7 +336,8 @@ public class StandaloneServerTool implements IMcpTool
     }
 
     /**
-     * Runs one validated request against an already-resolved application.
+     * Runs one validated request against an already-resolved application. A status and a preview answer in the
+     * call. A stop or restart is described and consented to in the call; it and a start then run as a job.
      *
      * @param request the validated request
      * @param manager the application manager
@@ -337,11 +360,80 @@ public class StandaloneServerTool implements IMcpTool
         {
             return status(request, project, application, env);
         }
+        return changeServer(request, manager, project, application, env, BackgroundJobs.shared());
+    }
+
+    /** A stop, start or restart, or the preview of one; the registry is a test seam. */
+    static String changeServer(Request request, IApplicationManager manager, IProject project,
+        IApplication application, Environment env, BackgroundJobs jobs)
+    {
+        String where = "application '" + application.getId() + "'"; //$NON-NLS-1$ //$NON-NLS-2$
+        OperationJob.Call call = new OperationJob.Call(NAME,
+            "the " + request.action + " of the standalone server of " + where, //$NON-NLS-1$ //$NON-NLS-2$
+            "Check the server with standalone_server(action='status') before retrying.", BEFORE_START_BUDGET_MS, //$NON-NLS-1$
+            new OperationJob.Hold(where + " or its project", List.of(request.projectName, application.getId()), //$NON-NLS-1$
+                // A preview changes nothing: a deletion of the project does not refuse it.
+                ProjectUse.APPLICATION, request.confirm || ACTION_START.equals(request.action)
+                    ? PublicationScope.ofName(request.projectName) : Set.of()),
+            Map.of(McpKeys.ACTION, request.action, McpKeys.PROJECT, request.projectName, McpKeys.APPLICATION_ID,
+                application.getId()));
+        String busy = OperationJob.busyRefusal(jobs, call);
+        if (busy != null)
+        {
+            return busy;
+        }
+        AtomicReference<Approval> approval = new AtomicReference<>();
+        if (!ACTION_START.equals(request.action))
+        {
+            String answer = underLock(request, application, null, () -> {
+                approval.set(approve(request, project, application, env));
+                return approval.get().answer();
+            });
+            if (answer != null)
+            {
+                return answer;
+            }
+        }
+        return OperationJob.run(jobs, call, request.waitSeconds, steps -> {
+            try
+            {
+                steps.reached("Waiting for the infobase lock."); //$NON-NLS-1$
+                // Asked during the wait: an interrupt that came before the wait would not end it.
+                IProgressMonitor cancelled = new NullProgressMonitor()
+                {
+                    @Override
+                    public boolean isCanceled()
+                    {
+                        return steps.cancelled();
+                    }
+                };
+                return underLock(request, application, cancelled, () -> {
+                    if (!steps.commit("EDT is asked to " + request.action //$NON-NLS-1$
+                        + " the server; it can no longer be cancelled.")) //$NON-NLS-1$
+                    {
+                        return null;
+                    }
+                    return ACTION_START.equals(request.action)
+                        ? start(request, manager, project, application, env, null)
+                        : stop(request, manager, project, application, env, approval.get());
+                });
+            }
+            catch (RuntimeException e)
+            {
+                return steps.markUnproven(unexpected(request.projectName, e));
+            }
+        });
+    }
+
+    /** Runs the work under the per-infobase lock, or answers why it was not acquired. */
+    private static String underLock(Request request, IApplication application, IProgressMonitor cancelled,
+        Supplier<String> work)
+    {
         String applicationId = application.getId();
         LaunchLifecycleUtils.LaunchLock lock =
             LaunchLifecycleUtils.lockFor(request.projectName, applicationId);
         LaunchLifecycleUtils.Acquisition acquisition =
-            lock.tryAcquire(LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS, null);
+            lock.tryAcquire(LaunchLifecycleUtils.SESSIONS_LOCK_TIMEOUT_MS, cancelled);
         if (!acquisition.acquired())
         {
             return ToolResult.error(LaunchLifecycleUtils.lockNotAcquiredMessage(acquisition,
@@ -352,11 +444,7 @@ public class StandaloneServerTool implements IMcpTool
         }
         try
         {
-            if (ACTION_START.equals(request.action))
-            {
-                return start(request, manager, project, application, env, null);
-            }
-            return stop(request, manager, project, application, env);
+            return work.get();
         }
         finally
         {
@@ -414,15 +502,22 @@ public class StandaloneServerTool implements IMcpTool
 
     // ==================== stop / restart ====================
 
-    private static String stop(Request request, IApplicationManager manager, IProject project,
-        IApplication application, Environment env)
+    /** What the call settled before the job of a stop or restart: its answer, or what was approved. */
+    private record Approval(String answer, Snapshot snapshot, boolean alreadyStopped)
     {
-        boolean restart = ACTION_RESTART.equals(request.action);
-        String applicationId = application.getId();
+        static Approval answered(String answer)
+        {
+            return new Approval(answer, null, false);
+        }
+    }
+
+    /** Reads what a stop or restart ends, then previews it or obtains consent for exactly that. */
+    private static Approval approve(Request request, IProject project, IApplication application, Environment env)
+    {
         Object server = StandaloneServerSupport.serverOfApplication(application);
         if (server == null)
         {
-            return unresolvedServer(request, application);
+            return Approval.answered(unresolvedServer(request, application));
         }
         Integer state = StandaloneServerStateRecovery.serverState(server);
         Boolean liveLaunch = StandaloneServerStateRecovery.hasLiveLaunch(server);
@@ -431,17 +526,28 @@ public class StandaloneServerTool implements IMcpTool
 
         if (!request.confirm)
         {
-            return preview(request, project, application, server, env, snapshot, alreadyStopped);
+            return Approval.answered(preview(request, project, application, server, env, snapshot, alreadyStopped));
         }
-        if (alreadyStopped)
+        String refused = alreadyStopped ? null
+            : stopConsentRefusal(request, application, env, snapshot, application.getId());
+        return new Approval(refused, snapshot, alreadyStopped);
+    }
+
+    /** The approved stop or restart, under the lock of the job. */
+    private static String stop(Request request, IApplicationManager manager, IProject project,
+        IApplication application, Environment env, Approval approval)
+    {
+        boolean restart = ACTION_RESTART.equals(request.action);
+        String applicationId = application.getId();
+        Snapshot snapshot = approval.snapshot();
+        Object server = StandaloneServerSupport.serverOfApplication(application);
+        if (server == null)
+        {
+            return unresolvedServer(request, application);
+        }
+        if (approval.alreadyStopped())
         {
             return confirmAlreadyStopped(request, manager, project, application, env, server, applicationId);
-        }
-
-        String refused = stopConsentRefusal(request, application, env, snapshot, applicationId);
-        if (refused != null)
-        {
-            return refused;
         }
 
         // Read again right before the stop: consent can take a person's time.
@@ -872,10 +978,12 @@ public class StandaloneServerTool implements IMcpTool
         final String action;
         final boolean confirm;
         final StandaloneServerPortConflictPolicy portPolicy;
+        final int waitSeconds;
 
         Request(String projectName, String action, boolean confirm,
-            StandaloneServerPortConflictPolicy portPolicy)
+            StandaloneServerPortConflictPolicy portPolicy, int waitSeconds)
         {
+            this.waitSeconds = waitSeconds;
             this.projectName = projectName;
             this.action = action;
             this.confirm = confirm;

@@ -8,14 +8,16 @@ package com.ditrix.edt.mcp.server.tools.infobase;
 
 import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseAssociation.associateInfobase;
 import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseAssociation.effectiveInfobaseName;
-import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseAssociation.prepareInfobaseDirectory;
 import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseAssociation.registerExistingInfobase;
+import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseAssociation.validateRegisterPath;
 import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreationCredentials.storeSafely;
 import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreationResult.buildSuccessResult;
+import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreationServices.resolveCreationOperation;
 import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseSetupContext.contextGuard;
 import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseSetupContext.resolveCreateContext;
 
 import java.nio.file.Path;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -23,6 +25,7 @@ import org.eclipse.core.resources.IProject;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAssociationContext;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.MutationMarkers;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreation.CreationOptions;
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseCreation.Credentials;
@@ -42,7 +45,19 @@ import com.google.gson.JsonParser;
 /** Registers, associates and verifies one infobase under a captured project context. */
 class InfobaseSetup
 {
-    String prepareInfobase(String projectName, InfobaseTarget target, CreationOptions options)
+    /** Asked right before the first change; {@code false} changes nothing. */
+    private BooleanSupplier commit = () -> true;
+
+    /**
+     * Refuses what the call can, then runs the rest as its job.
+     *
+     * @param projectName the project to bind to
+     * @param target the infobase
+     * @param options the creation options
+     * @param job the call's job
+     * @return the call's answer
+     */
+    static String prepareInfobase(String projectName, InfobaseTarget target, CreationOptions options, InfobaseJob job)
     {
         CreateContext context = resolveCreateContext(projectName);
         if (context.error != null)
@@ -59,15 +74,30 @@ class InfobaseSetup
             return ToolResult.error("Could not resolve the project's current infobase context: " //$NON-NLS-1$
                 + e.getClass().getSimpleName() + ". Ensure EDT platform-services are running.").toJson(); //$NON-NLS-1$
         }
-        return prepareInfobase(context, associationContext, projectName, target, options);
+        String refusal = options.register() ? registerPathError(target)
+            : resolveCreationOperation() == null ? InfobaseCreationJob.noPlatformError() : null;
+        if (refusal != null)
+        {
+            return refusal;
+        }
+        return job.run(steps -> new InfobaseSetup()
+            .committing(() -> steps.commit("Creating or registering the infobase; " //$NON-NLS-1$
+                + "not cancellable any more.")) //$NON-NLS-1$
+            .prepareInfobase(context, associationContext, projectName, target, options,
+                () -> InfobaseRegistration.currentContext(context.project)));
     }
 
-    /** Common pipeline after read-only context resolution; kept separate for regression tests. */
-    String prepareInfobase(CreateContext context, InfobaseAssociationContext associationContext,
-            String projectName, InfobaseTarget target, CreationOptions options)
+    /** @param admission asked right before the first change; {@code false} changes nothing */
+    InfobaseSetup committing(BooleanSupplier admission)
     {
-        return prepareInfobase(context, associationContext, projectName, target, options,
-            () -> InfobaseRegistration.currentContext(context.project));
+        commit = admission;
+        return this;
+    }
+
+    /** The infobase to register must exist on disk; a cluster infobase has no local directory to check. */
+    private static String registerPathError(InfobaseTarget target)
+    {
+        return target.file() == null ? null : validateRegisterPath(target.file());
     }
 
     /** The provider seam keeps branch-change regressions on the production pipeline. */
@@ -93,10 +123,10 @@ class InfobaseSetup
         boolean register = options.register();
         Runnable contextGuard = contextGuard(associationContext, currentContext);
         String infobaseName = effectiveInfobaseName(context.ibManager, projectName, options.infobaseName());
-        String prepareError = prepareInfobaseDirectory(target.file(), register);
-        if (prepareError != null)
+        String pathError = register ? registerPathError(target) : null;
+        if (pathError != null)
         {
-            return prepareError;
+            return pathError;
         }
         InfobaseReference reference = target.reference(infobaseName);
         ResultContext resultContext = new ResultContext(projectName, target.file(), infobaseName,
@@ -104,7 +134,7 @@ class InfobaseSetup
         ApplicationDefaultChange defaultChange = setDefault
             ? captureDefaultChange(context.appManager, context.project) : null;
         String databaseError = register
-            ? registerExistingInfobase(context.ibManager, reference, target.location())
+            ? registerExistingInfobase(context.ibManager, reference, target.location(), commit)
             : createNewInfobase(reference, options.platform(), infobaseName, target.file());
         if (databaseError != null)
         {
@@ -174,7 +204,8 @@ class InfobaseSetup
                         : " Default restoration could not be verified. The owned application, association, registration and database files were retained; inspect the project's default in EDT, then retry cleanup from the original branch.")); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
-        return failed.toJson();
+        // A created database is kept whatever the rollback removed.
+        return register ? failed.toJson() : MutationMarkers.markErrorAfterMutation(failed.toJson());
     }
 
     ApplicationDefaultChange captureDefaultChange(IApplicationManager manager, IProject project)
@@ -220,6 +251,6 @@ class InfobaseSetup
 
     String createNewInfobase(InfobaseReference ibRef, String platform, String infobaseName, Path infobaseDir)
     {
-        return InfobaseCreationJob.createDatabase(ibRef, platform, infobaseName, infobaseDir);
+        return InfobaseCreationJob.createDatabase(ibRef, platform, infobaseName, infobaseDir, commit);
     }
 }

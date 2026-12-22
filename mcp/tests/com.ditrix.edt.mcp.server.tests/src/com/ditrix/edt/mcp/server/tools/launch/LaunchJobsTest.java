@@ -13,6 +13,7 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -28,6 +29,8 @@ import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.launch.ClientLaunchResult.AlreadyRunningContext;
 import com.ditrix.edt.mcp.server.utils.ApplicationUpdateJobs;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission.ProjectUse;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -436,6 +439,73 @@ public class LaunchJobsTest
         {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
+        }
+    }
+
+    private String hold(ProjectUse use, CountDownLatch release)
+    {
+        return new BackgroundJobAdmission(jobs, "git", "accepted").start(null, use, List.of("P"), null, progress -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            await(release);
+            return DONE;
+        }).job().getId();
+    }
+
+    @Test
+    public void aLaunchThatUpdatesFirstIsRefusedWhileAGitJobRewritesItsProject()
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        try
+        {
+            String id = hold(ProjectUse.REWRITE, release);
+            LaunchJobs.Registries registries = new LaunchJobs.Registries(jobs, updates);
+            for (RestartTermination.State restarted : List.of(RestartTermination.State.NONE, RestartTermination.State.CONFIRMED))
+            {
+                String answer = registries.run(null, lease("P", "app"), true, restarted, "Cfg", 0, held -> { //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    throw new AssertionError("Launched while the files are being replaced"); //$NON-NLS-1$
+                });
+                JsonObject json = JsonParser.parseString(answer).getAsJsonObject();
+                assertTrue(answer, ToolResult.isErrorPayload(answer));
+                assertEquals(id, json.get("blockingJobId").getAsString()); //$NON-NLS-1$
+                assertEquals(answer, restarted == RestartTermination.State.NONE, answer.contains("Nothing was launched")); //$NON-NLS-1$
+                assertEquals(answer, restarted == RestartTermination.State.CONFIRMED,
+                    json.has(ToolResult.KEY_MUTATION_COMMITTED));
+            }
+            // The preflight refuses before restartIfRunning; a launch that updates nothing passes both.
+            assertEquals(id, JsonParser.parseString(ClientPreflight.publicationRefusal(jobs, "P", true)) //$NON-NLS-1$
+                .getAsJsonObject().get("blockingJobId").getAsString()); //$NON-NLS-1$
+            assertNull(ClientPreflight.publicationRefusal(jobs, "P", false)); //$NON-NLS-1$
+            assertNull(ClientPreflight.publicationRefusal(jobs, "Q", true)); //$NON-NLS-1$
+            assertEquals(DONE, registries.run(null, lease("P", "app"), false, RestartTermination.State.NONE, "Cfg", 10, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                held -> DONE));
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
+
+    @Test
+    public void aLaunchThatUpdatesFirstKeepsGitOffItsProjectAndAPlainLaunchDoesNot()
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        try
+        {
+            LaunchJobs.Registries registries = new LaunchJobs.Registries(jobs, updates);
+            for (boolean updating : new boolean[] {false, true})
+            {
+                String running = registries.run(null, lease("P", "app"), updating, RestartTermination.State.NONE, "Cfg", 0, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    held -> {
+                        await(release);
+                        return DONE;
+                    });
+                String id = JsonParser.parseString(running).getAsJsonObject().get("jobId").getAsString(); //$NON-NLS-1$
+                JobSnapshot holder = BackgroundJobAdmission.activeProjectJob(jobs, ProjectUse.REWRITE, List.of("P")); //$NON-NLS-1$
+                assertEquals(updating ? id : null, holder == null ? null : holder.getId());
+            }
+        }
+        finally
+        {
+            release.countDown();
         }
     }
 }

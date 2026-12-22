@@ -70,7 +70,7 @@ final class GitInit
             }
             long startedAt = System.nanoTime();
             // No branch change: init moves no branch, so it refreshes like every non-branch command (null).
-            return runInit(argv, folder, () -> GitRefresh.refreshWorkTree(folder, startedAt, null));
+            return runInit(argv, folder, () -> GitRefresh.refreshWorkTree(folder, GitRefresh.callWait(startedAt), null));
         }
         catch (Exception e) // NOSONAR unattended-safety: no exception may escape the tool (CLAUDE.md #8)
         {

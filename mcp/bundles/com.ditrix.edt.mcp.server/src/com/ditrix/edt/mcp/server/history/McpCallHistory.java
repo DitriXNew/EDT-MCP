@@ -135,7 +135,7 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
     public void record(String method, String toolName, String requestJson, String responseJson,
         long durationMs)
     {
-        append(method, toolName, requestJson, responseJson, durationMs, false, null);
+        append(method, toolName, requestJson, responseJson, durationMs, false, null, sensitive(toolName));
     }
 
     /** Omit both bodies, including rejected commands, echoes and nested arguments. */
@@ -147,7 +147,7 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
     }
 
     private McpCallRecord append(String method, String toolName, String requestJson, String responseJson,
-        long durationMs, boolean interrupted, BackgroundOutcome outcome)
+        long durationMs, boolean interrupted, BackgroundOutcome outcome, boolean withoutBodies)
     {
         try
         {
@@ -162,7 +162,7 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
             int origRequestChars = requestJson == null ? 0 : requestJson.length();
             int origResponseChars = responseJson == null ? 0 : responseJson.length();
             boolean error = interrupted || StatsAggregator.isErrorResponse(responseJson);
-            if (sensitive(toolName))
+            if (withoutBodies)
             {
                 requestJson = "{}";
                 responseJson = "{}";
@@ -207,6 +207,7 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
         private final String requestJson;
         private final long startNanos;
         private boolean recorded;
+        private boolean withoutBodies;
         private McpCallRecord entry;
         private BackgroundOutcome outcome;
 
@@ -218,6 +219,12 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
             this.startNanos = startNanos;
         }
 
+        /** Omits both bodies of this exchange: it answers about a job of a {@link #sensitive} tool. */
+        public synchronized void omitBodies()
+        {
+            withoutBodies = true;
+        }
+
         /** Records only the selected client response, never the discarded completion response. */
         public synchronized void recordResponse(String response, boolean interrupted)
         {
@@ -225,7 +232,8 @@ public final class McpCallHistory // NOSONAR intentional singleton (getInstance)
             {
                 recorded = true;
                 entry = append(method, toolName, requestJson, response,
-                    (System.nanoTime() - startNanos) / 1_000_000L, interrupted, interrupted ? outcome : null);
+                    (System.nanoTime() - startNanos) / 1_000_000L, interrupted, interrupted ? outcome : null,
+                    withoutBodies || sensitive(toolName));
             }
         }
 

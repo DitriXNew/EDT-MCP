@@ -14,7 +14,8 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.function.Predicate;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.ipc.EndpointRegistry;
@@ -295,16 +296,78 @@ public final class InfobaseExtensionLifecycle
         return null;
     }
 
-    public static ToolResult execute(Request request, Target target, Backend backend, Predicate<ConsentPreview> consent,
-        WriteGuard guard, Runnable mutationEntered) throws Exception
+    /** The inventory last read from each application, from which a confirmed write is described before it starts. */
+    public static final class Inventories
     {
-        return execute(request, target, backend, consent, guard, mutationEntered, EndpointRegistry::userDirectory);
+        private final Map<Target, List<Extension>> lastRead = new ConcurrentHashMap<>();
+
+        private void remember(Target target, List<Extension> states)
+        {
+            lastRead.put(target, states);
+        }
+
+        /** A write spends the inventory: whatever it leaves behind needs a fresh preview. */
+        private void forget(Target target)
+        {
+            lastRead.remove(target);
+        }
+
+        private List<Extension> of(Target target)
+        {
+            return lastRead.get(target);
+        }
     }
 
-    static ToolResult execute(Request request, Target target, Backend backend, Predicate<ConsentPreview> consent,
+    /**
+     * Obtains consent for a confirmed write without opening the infobase. The approved facts are those of the preview
+     * that {@code expectedHash} names: the last inventory read, the parameters and the .cfe bytes must still produce
+     * that hash. {@link #execute} recomputes it from the live inventory, so a write that differs from what was
+     * approved never starts.
+     *
+     * @param consent asks the user and answers the refusal text, or {@code null} when allowed
+     * @return the refusal, or {@code null} when the write is approved
+     */
+    public static ToolResult approve(Request request, Target target, Inventories inventories,
+        Function<ConsentPreview, String> consent) throws IOException, NoSuchAlgorithmException
+    {
+        List<Extension> before = inventories.of(target);
+        if (before == null)
+        {
+            return ToolResult.error("expectedHash names no current extension preview of this application: none was " //$NON-NLS-1$
+                + "taken since EDT started or since the last write; nothing was changed. " //$NON-NLS-1$
+                + "Request a fresh preview without confirm and retry with its contentHash."); //$NON-NLS-1$
+        }
+        Extension previous = find(before, request.extensionName());
+        boolean install = INSTALL.equals(request.action());
+        boolean uninstall = "uninstall".equals(request.action());
+        if (presenceRefusal(request, previous, install) != null)
+        {
+            // Such a request never got a preview, so its hash belongs to another one.
+            return stalePreview();
+        }
+        Write write = Write.of(request, previous, install, uninstall);
+        String artifactHash = artifactHash(uninstall ? null : request.cfePath());
+        if (!ContentHash.matches(previewContent(request, target, before, write.safe(), write.protection(),
+            artifactHash), request.expectedHash()))
+        {
+            return stalePreview();
+        }
+        String refused = consent.apply(consentPreview(write));
+        return refused == null ? null : ToolResult.error(refused);
+    }
+
+    /** Runs a list, a preview or a write that {@link #approve} approved. */
+    public static ToolResult execute(Request request, Target target, Backend backend, Inventories inventories,
+        WriteGuard guard, Runnable mutationEntered) throws Exception
+    {
+        return execute(request, target, backend, inventories, guard, mutationEntered, EndpointRegistry::userDirectory);
+    }
+
+    static ToolResult execute(Request request, Target target, Backend backend, Inventories inventories,
         WriteGuard guard, Runnable mutationEntered, StagingParent stagingParent) throws Exception
     {
         List<Extension> before = checked(backend.read());
+        inventories.remember(target, before);
         if ("list".equals(request.action()))
         {
             return ToolResult.success().put("extensions", before.stream().map(Extension::details).toList())
@@ -336,22 +399,19 @@ public final class InfobaseExtensionLifecycle
             {
                 return unconfirmed;
             }
-            if (!consent.test(consentPreview(write)))
-            {
-                return ToolResult.error("Extension operation was not approved; nothing was changed. Request consent and retry.");
-            }
             guard.check();
-            // Consent and admission checks can wait; recheck immediately before mutation.
+            // Admission checks can wait; recheck immediately before mutation.
             if (!before.equals(checked(backend.read())))
             {
-                return ToolResult.error("Installed extensions changed while awaiting consent or admission checks; request a fresh preview before retrying.");
+                return ToolResult.error("Installed extensions changed while awaiting admission checks; request a fresh preview before retrying.");
             }
             if (staged != null && !artifactHash.equals(sha256(staged)))
             {
-                return ToolResult.error("Staged .cfe bytes changed while awaiting consent or admission checks; nothing was changed. "
+                return ToolResult.error("Staged .cfe bytes changed while awaiting admission checks; nothing was changed. "
                     + "Request a fresh preview before retrying.");
             }
             // A local writer can still change bytes between this check and Designer opening the file.
+            inventories.forget(target);
             return applyAndReadBack(write, backend, guard, mutationEntered, staged, before);
         }
         finally
@@ -393,10 +453,17 @@ public final class InfobaseExtensionLifecycle
         return null;
     }
 
-    /** The content hash of the staged .cfe, {@code null} when nothing was staged. */
-    private static String artifactHash(Path staged) throws IOException, NoSuchAlgorithmException
+    /** The content hash of the .cfe, {@code null} when the action has none. */
+    private static String artifactHash(Path cfe) throws IOException, NoSuchAlgorithmException
     {
-        return staged == null ? null : sha256(staged);
+        return cfe == null ? null : sha256(cfe);
+    }
+
+    private static ToolResult stalePreview()
+    {
+        return ToolResult.error("expectedHash does not match the current extension preview. "
+            + "The target, parameters, installed extensions or .cfe bytes changed; nothing was changed. "
+            + "Request a fresh preview without confirm and retry with its up-to-date contentHash.");
     }
 
     /** The preview without confirm, the refusal of a stale expectedHash, or {@code null} to go on. */
@@ -418,9 +485,7 @@ public final class InfobaseExtensionLifecycle
         // Staleness check for an honest agent, not an authentication token.
         if (!ContentHash.matches(current, request.expectedHash()))
         {
-            return ToolResult.error("expectedHash does not match the current extension preview. "
-                + "The target, parameters, installed extensions or .cfe bytes changed; nothing was changed. "
-                + "Request a fresh preview without confirm and retry with its up-to-date contentHash.");
+            return stalePreview();
         }
         return null;
     }

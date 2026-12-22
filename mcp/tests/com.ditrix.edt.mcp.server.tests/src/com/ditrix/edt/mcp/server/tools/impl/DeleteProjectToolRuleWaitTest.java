@@ -110,7 +110,7 @@ public class DeleteProjectToolRuleWaitTest
         WriteStartGate gate = gate();
 
         String result = DeleteProjectTool.deleteProject(project, "Project", false, () -> waiter, //$NON-NLS-1$
-            () -> DeleteProjectTool.deleteProjectResources(project, false, false, gate));
+            () -> DeleteProjectTool.deleteProjectResources(project, false, false, gate, null));
 
         assertNothingDeleted(result);
         assertTrue(result, result.contains("\"reason\":\"workspaceBusy\"")); //$NON-NLS-1$
@@ -125,7 +125,7 @@ public class DeleteProjectToolRuleWaitTest
         verify(project, never()).delete(anyBoolean(), anyBoolean(), any(IProgressMonitor.class));
         // The same deletion with a new gate goes through: the rule was the only obstacle.
         now[0] = 0L;
-        assertNull(DeleteProjectTool.deleteProjectResources(project, false, false, gate()));
+        assertNull(DeleteProjectTool.deleteProjectResources(project, false, false, gate(), null));
         verify(project).delete(eq(false), eq(true), any(IProgressMonitor.class));
     }
 
@@ -137,7 +137,7 @@ public class DeleteProjectToolRuleWaitTest
         holdRootRule(polls, () -> now[0] = BOUND_MS);
         WriteStartGate gate = gate();
 
-        String result = DeleteProjectTool.deleteProjectResources(project, false, false, gate);
+        String result = DeleteProjectTool.deleteProjectResources(project, false, false, gate, null);
 
         assertNothingDeleted(result);
         verify(project, never()).delete(anyBoolean(), anyBoolean(), any(IProgressMonitor.class));
@@ -152,7 +152,7 @@ public class DeleteProjectToolRuleWaitTest
             any(IProgressMonitor.class));
 
         String result = DeleteProjectTool.deleteProject(project, "Project", false, () -> null, //$NON-NLS-1$
-            () -> DeleteProjectTool.deleteProjectResources(project, false, false, gate()));
+            () -> DeleteProjectTool.deleteProjectResources(project, false, false, gate(), null));
 
         JsonObject json = JsonParser.parseString(result).getAsJsonObject();
         assertFalse(result, json.get("success").getAsBoolean()); //$NON-NLS-1$
@@ -167,7 +167,7 @@ public class DeleteProjectToolRuleWaitTest
         holdRootRule(polls, () -> { });
         WriteStartGate gate = gate();
 
-        assertNull(DeleteProjectTool.deleteProjectResources(project, false, false, gate));
+        assertNull(DeleteProjectTool.deleteProjectResources(project, false, false, gate, null));
 
         assertTrue(gate.entered());
         verify(project).delete(eq(false), eq(true), any(IProgressMonitor.class));

@@ -74,6 +74,20 @@ KEPT_PREVIEW_VALUES = ("notRequested", "noDirectory", "shared", "unknown")
 
 
 @e2e_test(tool="delete_infobase", kind="action")
+def test_zero_wait_does_not_defer_the_checks_of_a_confirmed_deletion():
+    """A confirmed deletion passes its checks in the call: a wrong target or waitSeconds starts no job. The jobs
+    themselves are covered by test_create_infobase's zero-wait round trip."""
+    params = {"projectName": PROJECT, "infobaseName": NONEXISTENT_IB_NAME, "confirm": True}
+    refused = call("delete_infobase", dict(params, waitSeconds=0))
+    assert_error_quality(assert_error(refused, "a wrong target needs no job"), names=[NONEXISTENT_IB_NAME],
+                         suggests=["get_applications"])
+    assert "jobId" not in (refused.structured or {}), refused.structured
+    out_of_range = assert_error(call("delete_infobase", dict(params, waitSeconds=46)), "an out-of-range waitSeconds")
+    assert_error_quality(out_of_range, names=["waitSeconds", "46"], suggests=["0 to 45"])
+    assert_no_diff()
+
+
+@e2e_test(tool="delete_infobase", kind="action")
 def test_cluster_launcher_cleanup_does_not_require_a_visible_application():
     probe = "McpRegistrationProbe_" + os.urandom(8).hex()
     name = "McpServerRegistration_" + probe

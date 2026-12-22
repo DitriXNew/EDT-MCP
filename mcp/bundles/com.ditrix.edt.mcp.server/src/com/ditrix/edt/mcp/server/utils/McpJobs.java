@@ -44,7 +44,8 @@ public final class McpJobs
      * ended, and the call keeps its execution permit until the job has ended - whether or not the tool waits
      * that long. A job that never ends keeps that permit; that is why the tools that end or inspect a job
      * ({@code ServerTiming.CONTROL_TOOLS}) have slots of their own. A job scheduled from any other thread - a job's
-     * own thread, a listener of a job's end - belongs to no call and keeps no permit.
+     * own thread, a listener of a job's end - belongs to no call and keeps no permit. What a background operation
+     * holds is kept for all of them ({@link WorkHold}).
      *
      * @param job the job to schedule (never {@code null})
      * @throws java.util.concurrent.RejectedExecutionException when the headless host is draining and admits no
@@ -61,10 +62,13 @@ public final class McpJobs
         // execution permit stays taken - until the job has ended, also when the tool stops waiting for it.
         var call = ExecutingToolCall.current();
         Runnable endOfWork = call == null ? null : call.retainExecution();
-        if (lease == null && endOfWork == null) { job.schedule(); return; }
+        WorkHold operation = WorkHold.current();
+        Runnable endOfHold = operation == null ? null : operation.retain(job);
+        if (lease == null && endOfWork == null && endOfHold == null) { job.schedule(); return; }
         // A lease that fails to close - its drained step throws - must not keep the call's permit.
         Runnable finished = Runnables.once(Runnables.inOrder(() -> HeadlessLifetime.Lease.release(lease),
-            () -> { if (endOfWork != null) { endOfWork.run(); } }));
+            Runnables.inOrder(() -> { if (endOfWork != null) { endOfWork.run(); } },
+                () -> { if (endOfHold != null) { endOfHold.run(); } })));
         var taken = new java.util.concurrent.atomic.AtomicBoolean();
         var listener = new JobChangeAdapter() {
             @Override public void scheduled(IJobChangeEvent event) { taken.set(true); }

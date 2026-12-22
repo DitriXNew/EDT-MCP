@@ -28,6 +28,8 @@ import com.ditrix.edt.mcp.server.settings.PiiRedactionSettings;
 import com.ditrix.edt.mcp.server.settings.PiiRuleSettings;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 
 /**
@@ -80,6 +82,13 @@ public final class PiiRedactor
     /** DTO field: original length before truncation. */
     private static final String KEY_FULL_LENGTH = "fullLength"; //$NON-NLS-1$
 
+    /** The top-level field of a running job's answer that names the job. */
+    private static final String KEY_JOB_ID = BackgroundJobPolling.KEY_JOB_ID;
+
+    /** The row of a job report that names the job: the server's own handle, as {@link #KEY_JOB_ID} is in JSON. */
+    private static final Pattern JOB_ID_ROW = Pattern.compile(
+        "(?m)^\\| " + KEY_JOB_ID + " \\| [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12} \\|$"); //$NON-NLS-1$ //$NON-NLS-2$
+
     /** Fallback tool name for the audit line when a tool reports none. */
     private static final String UNKNOWN_TOOL = "<unknown>"; //$NON-NLS-1$
 
@@ -99,19 +108,18 @@ public final class PiiRedactor
      * the next tool result.
      *
      * @param tool the tool that produced the result (may be {@code null})
-     * @param params the tool call parameters (reserved for the deferred per-infobase PII
-     *            flag; unused in v1)
+     * @param params the tool call parameters
      * @param result the tool's serialized result (may be {@code null})
      * @return the redacted JSON or text, or the original {@code result} reference when nothing
      *         is redacted
      */
-    public static String redactIfEnabled(IMcpTool tool, Map<String, String> params, String result) // NOSONAR params is reserved for the deferred per-infobase PII flag; the wire contract passes it
+    public static String redactIfEnabled(IMcpTool tool, Map<String, String> params, String result)
     {
         if (result == null || !PiiRedactionSettings.isEnabled())
         {
             return result;
         }
-        if (tool == null || !tool.returnsInfobaseData())
+        if (tool == null || !tool.returnsInfobaseData(params))
         {
             return result;
         }
@@ -167,6 +175,15 @@ public final class PiiRedactor
         {
             return new Outcome(result, 0);
         }
+        // A polled job's report ends with its tool's own answer: that part is redacted as the direct answer is.
+        int answer = result.indexOf(BackgroundJobRenderer.RESULT_HEADING);
+        if (answer >= 0)
+        {
+            int start = answer + BackgroundJobRenderer.RESULT_HEADING.length();
+            Outcome head = redactText(result.substring(0, start), ruleSet, salt);
+            Outcome tail = runPass(result.substring(start), ruleSet, salt);
+            return new Outcome(head.count + tail.count == 0 ? result : head.text + tail.text, head.count + tail.count);
+        }
         JsonElement root;
         try
         {
@@ -187,9 +204,15 @@ public final class PiiRedactor
             }
             return new Outcome(result, 0);
         }
+        // The server's own job handle, not infobase data: a digit rule must not make it unusable.
+        JsonElement jobId = root.isJsonObject() ? root.getAsJsonObject().remove(KEY_JOB_ID) : null;
         RuleEngine engine = new RuleEngine(ruleSet, new Pseudonymizer(salt));
         JsonPass pass = new JsonPass(engine);
         pass.redactElement(root, null);
+        if (jobId != null)
+        {
+            root.getAsJsonObject().add(KEY_JOB_ID, jobId);
+        }
         if (pass.count == 0)
         {
             // Nothing masked: return the ORIGINAL string so a zero-PII result stays
@@ -206,8 +229,16 @@ public final class PiiRedactor
     private static Outcome redactText(String result, PiiRuleSet ruleSet, String salt)
     {
         RuleEngine engine = new RuleEngine(ruleSet, new Pseudonymizer(salt));
-        SpanResult spans = engine.redactValueSpans(result, MarkdownUtils::escapeForTable);
-        return new Outcome(spans.count == 0 ? result : spans.text, spans.count);
+        Matcher handle = JOB_ID_ROW.matcher(result);
+        if (!handle.find())
+        {
+            SpanResult spans = engine.redactValueSpans(result, MarkdownUtils::escapeForTable);
+            return new Outcome(spans.count == 0 ? result : spans.text, spans.count);
+        }
+        SpanResult before = engine.redactValueSpans(result.substring(0, handle.start()), MarkdownUtils::escapeForTable);
+        SpanResult after = engine.redactValueSpans(result.substring(handle.end()), MarkdownUtils::escapeForTable);
+        int count = before.count + after.count;
+        return new Outcome(count == 0 ? result : before.text + handle.group() + after.text, count);
     }
 
     /**

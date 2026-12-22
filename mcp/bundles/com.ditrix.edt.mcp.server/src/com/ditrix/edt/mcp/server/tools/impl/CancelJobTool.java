@@ -15,12 +15,14 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.tools.base.JobOwner;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.SemanticJobs;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.QueryValidationJobs;
 import com.ditrix.edt.mcp.server.utils.DedicatedJobRegistry;
+import com.ditrix.edt.mcp.server.utils.ExecutingToolCall;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
@@ -103,6 +105,12 @@ public class CancelJobTool implements IMcpTool
     }
 
     @Override
+    public boolean returnsInfobaseData(Map<String, String> params)
+    {
+        return JobOwner.returnsInfobaseData(jobs, params, KEY_JOB_ID);
+    }
+
+    @Override
     public String execute(Map<String, String> params)
     {
         JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME); // Used by the proxy, ignored locally.
@@ -157,6 +165,7 @@ public class CancelJobTool implements IMcpTool
         {
             return unknownJobError(jobId);
         }
+        ExecutingToolCall.answersAboutJobOf(snapshot.getOwningTool());
         String capabilityWarning = snapshot.getCancellationPreview();
         String destructivePreview = capabilityWarning == null ? "" //$NON-NLS-1$
             : "\n\n**Destructive committed-run cancellation:** " //$NON-NLS-1$
@@ -221,6 +230,7 @@ public class CancelJobTool implements IMcpTool
     private static String renderOutcome(CancellationResult cancellation, boolean semantic)
     {
         JobSnapshot snapshot = cancellation.getSnapshot();
+        ExecutingToolCall.answersAboutJobOf(snapshot.getOwningTool());
         CancellationOutcome outcome = cancellation.getOutcome();
         String message;
         if (outcome == CancellationOutcome.CANCELLED)

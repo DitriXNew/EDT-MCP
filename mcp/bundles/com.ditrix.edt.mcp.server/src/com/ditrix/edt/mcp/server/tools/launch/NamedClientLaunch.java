@@ -22,6 +22,7 @@ import com.ditrix.edt.mcp.server.utils.LaunchOverrides;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.ditrix.edt.mcp.server.utils.clientwindow.ClientWindowLaunch;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils.LaunchOperation;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.tools.launch.LaunchRequest.LaunchOptions;
 
@@ -123,6 +124,9 @@ final class NamedClientLaunch
             {
                 return ToolResult.error(operation.error()).toJson();
             }
+            String busy = ClientPreflight.publicationRefusal(BackgroundJobs.shared(), target.project(),
+                !target.attach() && options.updateBeforeLaunch());
+            if (busy != null) { return busy; }
             String existing = existingNamedSession(target, options);
             if (existing != null) { return existing; }
             String preflight = ClientPreflight.runUpdatePreflight(target.attach(), options.updateBeforeLaunch(),

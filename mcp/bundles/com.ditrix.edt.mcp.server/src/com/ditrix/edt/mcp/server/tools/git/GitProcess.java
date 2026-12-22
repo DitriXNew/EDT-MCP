@@ -61,10 +61,9 @@ final class GitProcess
         long timeoutSeconds = TimeUnit.MILLISECONDS.toSeconds(timeoutMillis);
         ProcessBuilder builder = GitEnvironment.processFor(argv, workTree);
 
-        String shellForm = String.join(" ", argv); //$NON-NLS-1$
         // Echoed back in every result and error: redacted like the output, so a credential that
         // reached argv through a spelling the parser allows cannot ride the 'command' field out.
-        String safeCommand = GitRedaction.redactCredentialUrls(shellForm);
+        String safeCommand = GitRedaction.safeCommand(argv);
         Process process = null;
         Thread drain = null;
         // Snapshotted WHILE git runs: once the parent exits its children are re-parented and
@@ -118,7 +117,8 @@ final class GitProcess
         {
             Log.error(GitFailureLog.typesOnly("git: process failed", e), null); //$NON-NLS-1$
             return ToolResult.error("Failed to run git. Check the git installation and repository access.") //$NON-NLS-1$
-                .put(GitCommand.KEY_COMMAND, safeCommand).put(GitCommand.KEY_OUTPUT, GitOutput.snapshot(out)).toJson();
+                .put(GitCommand.KEY_COMMAND, safeCommand).put(GitCommand.KEY_OUTPUT,
+                    GitRedaction.redactServerPayloads(GitOutput.snapshot(out), argv)).toJson();
         }
         catch (InterruptedException e)
         {
@@ -143,7 +143,7 @@ final class GitProcess
         List<String> argv, File workTree)
     {
         result.put(GitCommand.KEY_COMMAND, safeCommand).put(GitCommand.KEY_OUTPUT,
-            withoutLocations(captured.text, argv, workTree));
+            withoutLocations(GitRedaction.redactServerPayloads(captured.text, argv), argv, workTree));
         if (captured.truncated)
         {
             result.put(GitCommand.KEY_TRUNCATED, true);

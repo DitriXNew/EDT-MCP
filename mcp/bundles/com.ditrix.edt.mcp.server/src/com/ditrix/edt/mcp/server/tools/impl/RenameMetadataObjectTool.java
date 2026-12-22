@@ -14,6 +14,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename.IRenameAction;
+import com.ditrix.edt.mcp.server.tools.rename.RenameConfirmJobs;
 import com.ditrix.edt.mcp.server.tools.rename.RenameOperation;
 import com.ditrix.edt.mcp.server.tools.rename.RenameOptions;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight.CascadeSettler;
@@ -24,6 +25,7 @@ import com.ditrix.edt.mcp.server.tools.rename.RenameReports;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.FormHandlerHints;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 
 /**
@@ -44,7 +46,7 @@ import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
  * Routes rename requests to {@link RenameOperation} and the metadata rename service. The thread boundary follows EDT's own rename (issue
  * #975): a preview is computed on a background job thread, as EDT's rename computes its refactoring
  * on a forked worker, so EDT's UI thread stays free and the deadline can cancel the passes that poll
- * their monitor; a confirm still applies on the UI thread, where EDT's wizard performs it.
+ * their monitor; a confirm is a job too (#1080) and still applies on the UI thread, where EDT's wizard performs it.
  */
 public class RenameMetadataObjectTool implements IMcpTool
 {
@@ -78,7 +80,8 @@ public class RenameMetadataObjectTool implements IMcpTool
     {
         reports = new RenameReports(handlerNote);
         previews = new RenamePreviewJobs(cascadeSettler, jobs);
-        operation = new RenameOperation(cascadeSettler, markerEnvironment, reports, this::lifecycleRefusalOrNull,
+        RenameConfirmJobs confirms = new RenameConfirmJobs(cascadeSettler, jobs, this::unknownProjectOrNull);
+        operation = new RenameOperation(confirms, markerEnvironment, reports, this::lifecycleRefusalOrNull,
             this::registeredBeforeHandOffOrNull, this::uiThreadLifecycleRefusalOrNull, this::startOrAttachJob);
     }
 
@@ -95,8 +98,8 @@ public class RenameMetadataObjectTool implements IMcpTool
             + "CASCADES ACROSS THE WHOLE CONFIGURATION - BSL, forms, roles, subsystems - but a reference " //$NON-NLS-1$
             + "the refactoring cannot resolve (a dynamically built name) is left pointing at the old " //$NON-NLS-1$
             + "name. Two-phase: call once WITHOUT confirm to " //$NON-NLS-1$
-            + "see the edit scope, then again with confirm=true to apply. A long preview continues " //$NON-NLS-1$
-            + "as a background job - poll get_job_status. Parameters and examples: " //$NON-NLS-1$
+            + "see the edit scope, then again with confirm=true to apply. A long call continues " //$NON-NLS-1$
+            + "as a background job - poll get_job_status, never repeat a running confirm. Parameters and examples: " //$NON-NLS-1$
             + "get_tool_guide('rename_metadata_object')."; //$NON-NLS-1$
     }
 
@@ -135,10 +138,10 @@ public class RenameMetadataObjectTool implements IMcpTool
             .integerProperty("maxResults", //$NON-NLS-1$
                 "Max change points shown in the preview (default 20; 0 = no limit).") //$NON-NLS-1$
             .integerProperty(RenameOptions.KEY_WAIT_SECONDS,
-                "Preview only: how long this call waits before returning a jobId (default " //$NON-NLS-1$
+                "How long this call waits before returning a jobId (default " //$NON-NLS-1$
                 + RenameOptions.DEFAULT_WAIT_SECONDS + ", accepts 0.." + RenameOptions.MAX_WAIT_SECONDS //$NON-NLS-1$
-                + "; 0 returns immediately). Poll get_job_status for the preview and contentHash. " //$NON-NLS-1$
-                + "Refused with confirm=true; confirm runs synchronously under timeout.", 0, RenameOptions.MAX_WAIT_SECONDS) //$NON-NLS-1$
+                + "; 0 returns immediately). Poll get_job_status for the preview with its contentHash, or for " //$NON-NLS-1$
+                + "the confirm's report.", 0, RenameOptions.MAX_WAIT_SECONDS) //$NON-NLS-1$
             .enumProperty(RenameOptions.KEY_TEXT_OCCURRENCES,
                 "include (default) keeps EDT's whole-word text matches enabled; exclude disables " //$NON-NLS-1$
                 + "module-file text leaves in both preview and confirm. Use the same value for " //$NON-NLS-1$
@@ -147,10 +150,9 @@ public class RenameMetadataObjectTool implements IMcpTool
                 "Bounds the server-side computation, not the HTTP call (default " //$NON-NLS-1$
                 + RenameOptions.DEFAULT_RENAME_TIMEOUT_SECONDS + ", clamped to " + RenameOptions.MIN_RENAME_TIMEOUT_SECONDS //$NON-NLS-1$
                 + ".." + RenameOptions.MAX_RENAME_TIMEOUT_SECONDS + " seconds); it cannot keep the call alive. " //$NON-NLS-1$ //$NON-NLS-2$
-                + "waitSeconds bounds the preview call. A preview timeout produces a FAILED job " //$NON-NLS-1$
-                + "naming the stage. Confirm stays synchronous and EDT may still finish the rename " //$NON-NLS-1$
-                + "after its timeout; verify the model. The pre-flight index drain has a separate " //$NON-NLS-1$
-                + "60s bound inside the preview job or before confirm; confirm reserves consent " //$NON-NLS-1$
+                + "waitSeconds bounds the call. A timeout ends in a FAILED job naming the stage; EDT may " //$NON-NLS-1$
+                + "still finish a confirmed rename after it: verify the model. The pre-flight index " //$NON-NLS-1$
+                + "drain has a separate 60s bound inside the job; confirm reserves consent " //$NON-NLS-1$
                 + "separately (prompt capped at 55s, plus its probe).") //$NON-NLS-1$
             .build();
     }
@@ -182,6 +184,12 @@ public class RenameMetadataObjectTool implements IMcpTool
     String lifecycleRefusalOrNull(String projectName)
     {
         return ProjectLifecycle.writeRefusalOrNull(projectName, NAME);
+    }
+
+    /** The refusal of a confirm for a project the workspace does not have. Package-visible test seam. */
+    String unknownProjectOrNull(String projectName)
+    {
+        return ProjectContext.of(projectName).exists() ? null : ProjectContext.notFoundMessage(projectName);
     }
 
     /** Whether EDT holds the project, read off the UI thread before the late re-check. Package-visible test seam. */

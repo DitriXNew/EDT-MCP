@@ -31,6 +31,7 @@ public class InfobaseExtensionUnreportedVersionTest
 {
     @Rule public TemporaryFolder folder = new TemporaryFolder();
     private static final Target TARGET = new Target("Project", "application");
+    private final InfobaseExtensionLifecycle.Inventories inventories = new InfobaseExtensionLifecycle.Inventories();
     private static final Extension ACTIVE = new Extension("Runtime", null, true, false, false, "old");
     private static final Extension OTHER = new Extension("Other", null, false, true, true, "other");
 
@@ -321,8 +322,12 @@ public class InfobaseExtensionUnreportedVersionTest
 
     private JsonObject execute(Request request, UnreportedVersions backend) throws Exception
     {
+        if (request.confirm())
+        {
+            assertNull(InfobaseExtensionLifecycle.approve(request, TARGET, inventories, preview -> null));
+        }
         return JsonParser.parseString(InfobaseExtensionLifecycle.execute(request, TARGET, backend,
-            preview -> true, () -> {}, () -> {},
+            inventories, () -> {}, () -> {},
             () -> com.ditrix.edt.mcp.server.ipc.PrivatePaths.directory(folder.getRoot().toPath().resolve("staging")))
             .toJson()).getAsJsonObject();
     }

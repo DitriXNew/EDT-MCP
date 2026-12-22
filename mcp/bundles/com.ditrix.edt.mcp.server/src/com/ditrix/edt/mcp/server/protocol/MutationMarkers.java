@@ -86,6 +86,27 @@ public final class MutationMarkers
         }
     }
 
+    /**
+     * The marker an error answer carries, for a job failure that keeps it.
+     *
+     * @param errorJson the error answer
+     * @return the marker's key, or {@code null} when the answer is not an error or carries none
+     */
+    public static String markerOf(String errorJson)
+    {
+        JsonObject object = ToolResult.explicitError(errorJson);
+        if (object == null)
+        {
+            return null;
+        }
+        if (isTrue(object.get(ToolResult.KEY_MUTATION_COMMITTED)))
+        {
+            return ToolResult.KEY_MUTATION_COMMITTED;
+        }
+        return isTrue(object.get(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN)) ? ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN
+            : null;
+    }
+
     private static boolean isTrue(JsonElement element)
     {
         return element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isBoolean()

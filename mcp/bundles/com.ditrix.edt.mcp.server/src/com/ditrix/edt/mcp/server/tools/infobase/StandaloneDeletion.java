@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.infobase;
 
+import static com.ditrix.edt.mcp.server.tools.infobase.ApplicationRemovalCheck.COUNT_UNKNOWN;
 import static com.ditrix.edt.mcp.server.tools.infobase.ApplicationRemovalCheck.confirmApplicationRemoved;
 import static com.ditrix.edt.mcp.server.tools.infobase.ApplicationRemovalCheck.countAppsWithId;
 import static com.ditrix.edt.mcp.server.tools.infobase.InfobaseDeletion.CONSENT_DELETE_FILES_SUFFIX;
@@ -14,6 +15,7 @@ import static com.ditrix.edt.mcp.server.tools.infobase.StandaloneDeletionReport.
 import static com.ditrix.edt.mcp.server.tools.infobase.StandaloneDeletionTarget.resolveDeletionContext;
 
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -29,6 +31,7 @@ import com.ditrix.edt.mcp.server.tools.infobase.DatabaseFileOutcome.DbFileOutcom
 import com.ditrix.edt.mcp.server.tools.infobase.InfobaseDeletionReport.IbIdentity;
 import com.ditrix.edt.mcp.server.tools.infobase.SharedDatabaseCheck.SharedDatabase;
 import com.ditrix.edt.mcp.server.tools.infobase.StandaloneDeletionTarget.DeletionContext;
+import com.ditrix.edt.mcp.server.utils.InfobaseBindings;
 import com.ditrix.edt.mcp.server.utils.McpJobs;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerSupport;
 import com.e1c.g5.dt.applications.IApplication;
@@ -73,7 +76,7 @@ final class StandaloneDeletion
         // directory (read-only: acquires services and reads paths; deletes nothing). On a
         // missing service/server it carries an error payload the caller returns as-is.
         DeletionContext deletionCtx = resolveDeletionContext(targetApp, appManager, project,
-            resolvedName, resolvedId, deleteDatabaseFiles);
+            resolvedName, resolvedId, deleteDatabaseFiles && (!options.confirm() || owner.gate().measures()));
         if (deletionCtx.error != null)
         {
             return deletionCtx.error;
@@ -92,20 +95,20 @@ final class StandaloneDeletion
             return preview;
         }
 
-        // Destructive-operation consent gate: the LAST check before the standalone server is stopped /
-        // removed (run on the request thread, before the deletion Job is scheduled). On REJECT nothing
-        // is mutated.
-        String declined = owner.checkDestructiveConsent(resolvedName, "This deletes standalone server '" //$NON-NLS-1$
+        // Capture how many applications currently carry this id, so the read-back can confirm THIS
+        // deletion via a count decrease even when a same-named twin shares the id (a degenerate case).
+        final int beforeCount = owner.gate().measures() ? countAppsWithId(appManager, project, resolvedId)
+            : COUNT_UNKNOWN;
+
+        // The consent gate: the LAST check before the standalone server is stopped / removed.
+        String declined = owner.gate().pass(new DeletionConsent.Target(resolvedName, "This deletes standalone server '" //$NON-NLS-1$
             + resolvedName + "' (stops it, removes the WST server and its config folder)" //$NON-NLS-1$
-            + (deleteDatabaseFiles ? CONSENT_DELETE_FILES_SUFFIX : ".")); //$NON-NLS-1$
+            + (deleteDatabaseFiles ? CONSENT_DELETE_FILES_SUFFIX : "."), //$NON-NLS-1$
+            Arrays.asList(resolvedId, infobaseId, dbDir)));
         if (declined != null)
         {
             return declined;
         }
-
-        // Capture how many applications currently carry this id, so the read-back can confirm THIS
-        // deletion via a count decrease even when a same-named twin shares the id (a degenerate case).
-        final int beforeCount = countAppsWithId(appManager, project, resolvedId);
 
         // --- Perform deletion + registry cleanup in ONE bounded background Job. deleteServer is
         // non-modal/monitor-driven; keeping the yaml cleanup in the same Job bounds it by one timeout
@@ -127,15 +130,19 @@ final class StandaloneDeletion
             {
                 try
                 {
-                    IStatus s = StandaloneServerSupport.deleteServer(finalService, finalServer, monitor);
-                    jobStatus.set(s);
-                    // Only clean the registry once the server is actually gone — a null/non-OK status
-                    // means deleteServer did not run/succeed, so the server still exists.
-                    if (s != null && s.isOK() && doRegistry)
-                    {
-                        jobCleanup.set(StandaloneServerSupport.removeFromInfobaseRegistry(finalModule,
-                            finalInfobaseId, monitor));
-                    }
+                    // Held until EDT's delete has ended, also past the wait below: no other infobase operation
+                    // may snapshot or change the registrations meanwhile.
+                    InfobaseBindings.mutate(monitor, nativeMonitor -> {
+                        IStatus s = StandaloneServerSupport.deleteServer(finalService, finalServer, nativeMonitor);
+                        jobStatus.set(s);
+                        // Only clean the registry once the server is actually gone — a null/non-OK status
+                        // means deleteServer did not run/succeed, so the server still exists.
+                        if (s != null && s.isOK() && doRegistry)
+                        {
+                            jobCleanup.set(StandaloneServerSupport.removeFromInfobaseRegistry(finalModule,
+                                finalInfobaseId, nativeMonitor));
+                        }
+                    });
                 }
                 catch (Exception e)
                 {

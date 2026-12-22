@@ -75,6 +75,7 @@ from harness import (
     rooted,
     requires_live_infobase,
     e2e_test,
+    follow_pending,
     PROJECT,
     LIVE_INFOBASE,
     snapshot_application_bindings,
@@ -415,6 +416,69 @@ def _server_registration_roundtrip(set_default):
         assert apps.structured["defaultApplication"] == "none", apps.structured
         assert "defaultApplicationId" not in apps.structured, apps.structured
     assert_no_diff("cluster registration must not write source files")
+
+
+@e2e_test(tool="create_infobase", kind="action")
+def test_zero_wait_registration_and_deletion_end_with_the_direct_answers():
+    """waitSeconds 0 hands create_infobase and delete_infobase to jobs: each answer is the finished one or a running
+    job, get_job_status brings the same final answer, and get_applications shows what really happened."""
+    probe = "McpRegistrationProbe_" + os.urandom(8).hex()
+    name = "McpServerRegistration_" + probe
+    registration_id = None
+    try:
+        started = call("create_infobase", _cluster_params(infobaseName=name, infobaseRef=probe, waitSeconds=0))
+        assert_ok(started, "zero-wait registration")
+        _assert_pending_or_final(started, "create_infobase", "registered")
+        created = follow_pending(started, "zero-wait registration")
+        registration_id = (created.structured or {}).get("registrationId")
+        assert_ok(created, "the registration job must end in success")
+        assert created.structured["action"] == "registered", created.structured
+        assert created.structured["infobaseRef"] == probe, created.structured
+        assert created.structured["boundToProject"] is True, created.structured
+        assert "jobId" not in created.structured, created.structured
+        application_id = created.structured["applicationId"]
+        apps = call("get_applications", {"projectName": PROJECT})
+        assert any(app.get("id") == application_id for app in apps.structured["applications"]), apps.structured
+
+        target = {"projectName": PROJECT, "applicationId": application_id, "waitSeconds": 0}
+        previewing = call("delete_infobase", target)
+        _assert_pending_or_final(previewing, "delete_infobase", "preview")
+        preview = follow_pending(previewing, "zero-wait deletion preview")
+        assert preview.structured["action"] == "preview", preview.structured
+        assert preview.structured["confirmationRequired"] is True, preview.structured
+        deleting = call("delete_infobase", dict(target, confirm=True))
+        assert_ok(deleting, "zero-wait deletion")
+        _assert_pending_or_final(deleting, "delete_infobase", "deleted")
+        deleted = follow_pending(deleting, "zero-wait deletion")
+        assert_ok(deleted, "the deletion job must end in success")
+        assert deleted.structured["action"] == "deleted", deleted.structured
+        assert deleted.structured["applicationId"] == application_id, deleted.structured
+        registration_id = None
+        apps = call("get_applications", {"projectName": PROJECT})
+        assert not any(app.get("id") == application_id for app in apps.structured["applications"]), apps.structured
+    finally:
+        assert cleanup_cluster_registration_probe(name, "localhost:1541", probe, registration_id) == 0 \
+            or registration_id, "the deletion job left its launcher registration"
+    assert_no_diff("jobs of infobase registrations must not write source files")
+
+
+def _assert_pending_or_final(result, tool, action):
+    data = result.structured
+    if data.get("status") != "running":
+        assert data["action"] == action, data
+        return
+    assert data["jobId"] and data["project"] == PROJECT, data
+    assert "action" not in data, data
+    outcome = "it changes nothing" if action == "preview" else "get_applications"
+    for text in ("get_job_status", "do not call %s again" % tool, "cancel_job", outcome):
+        assert text in data["message"], data
+
+
+@e2e_test(tool="create_infobase", kind="action")
+def test_out_of_range_wait_seconds_is_refused_before_a_job():
+    error = assert_error(call("create_infobase", _cluster_params(waitSeconds=46)), "an out-of-range waitSeconds")
+    assert_error_quality(error, names=["waitSeconds", "46"], suggests=["0 to 45"])
+    assert_no_diff()
 
 
 # LIVE ROUND-TRIP (Tier-2 — gated behind EDT_MCP_LIVE_INFOBASE=1)

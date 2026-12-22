@@ -1,4 +1,4 @@
-"""A confirmed delete_metadata runs as a job (#1080): call() hands back its final answer unless the test sets waitSeconds."""
+"""A confirmed delete runs as a job (#1080): call() hands back its final answer unless the test sets waitSeconds."""
 import importlib.util
 import json
 import os
@@ -42,6 +42,17 @@ class DeleteJobFollowTest(unittest.TestCase):
         self.assertEqual(["delete_metadata", "get_job_status", "get_job_status"],
                          [item.args[1]["name"] for item in posts.call_args_list])
 
+    def test_a_pending_project_deletion_is_followed_but_its_preview_is_not(self):
+        done = {"success": True, "action": "deleted", "project": "P", "state": "released"}
+        replies = [raw(PENDING), status("done", "\n## Result\n\n" + json.dumps(done))]
+        with mock.patch.object(H, "_post", side_effect=replies):
+            result = H.call("delete_project", {"projectName": "P", "confirm": True})
+        self.assertEqual(done, result.structured)
+        for args in ({"projectName": "P"}, {"projectName": "P", "confirm": True, "waitSeconds": 0}):
+            with mock.patch.object(H, "_post", return_value=raw(PENDING)) as posts:
+                self.assertEqual(PENDING, H.call("delete_project", args).structured, args)
+            self.assertEqual(1, posts.call_count, args)
+
     def test_a_call_with_its_own_wait_seconds_gets_the_pending_answer(self):
         with mock.patch.object(H, "_post", return_value=raw(PENDING)) as posts:
             result = H.call("delete_metadata", {"projectName": "P", "fqn": "Catalog.C", "confirm": True,
@@ -58,6 +69,17 @@ class DeleteJobFollowTest(unittest.TestCase):
                 result = H.call("delete_metadata", args)
             self.assertEqual(PENDING, result.structured, args)
             self.assertEqual(1, posts.call_count, args)
+
+    def test_the_project_and_infobase_tools_are_followed_whatever_they_are_asked(self):
+        # Creation has no confirm, and a delete_infobase preview is a job too.
+        for tool in ("create_project", "create_infobase", "delete_infobase"):
+            replies = [raw(PENDING), status("done", "\n## Result\n\n" + json.dumps(DONE))]
+            with mock.patch.object(H, "_post", side_effect=replies) as posts:
+                self.assertEqual(DONE, H.call(tool, {"projectName": "P"}).structured, tool)
+            self.assertEqual(2, posts.call_count, tool)
+            with mock.patch.object(H, "_post", return_value=raw(PENDING)) as posts:
+                self.assertEqual(PENDING, H.call(tool, {"projectName": "P", "waitSeconds": 0}).structured, tool)
+            self.assertEqual(1, posts.call_count, tool)
 
     def test_a_confirmed_batch_given_as_text_is_followed(self):
         replies = [raw(PENDING), status("done", "\n## Result\n\n" + json.dumps(DONE))]

@@ -1,6 +1,6 @@
 # create_infobase
 
-Create a file infobase or register an existing file/cluster infobase and bind it to an EDT project. EDT may open a Designer connection during binding when a runtime is installed. Passing user/password/access STORES those credentials in EDT's infobase settings - the secret PERSISTS beyond this call and is reused by later connections. Parameters and examples: get_tool_guide('create_infobase').
+Create a file infobase or register an existing file/cluster infobase and bind it to an EDT project. EDT may open a Designer connection during binding when a runtime is installed. Passing user/password/access STORES those credentials in EDT's infobase settings - the secret PERSISTS beyond this call and is reused by later connections. Runs in background: an unfinished call returns a jobId - poll get_job_status, do not call again. Parameters and examples: get_tool_guide('create_infobase').
 
 ## Parameters
 | Parameter | Required | Type | Description |
@@ -17,6 +17,7 @@ Create a file infobase or register an existing file/cluster infobase and bind it
 | user | — | string | EXISTING infobase user to store for update_database / launch. Accepted for applicationKind='infobase' and, with mode='register', for 'standaloneServer'; rejected for a newly created standalone server. |
 | password | — | string | Password for 'user'. Optional; default empty (demo bases use an empty password). Same applicationKind/mode restriction as 'user'. |
 | access | — | string (one of: INFOBASE, OS) | Authentication kind for the stored credentials: 'INFOBASE' (default, 1C user auth) or 'OS'. Credentials are stored when ANY of user/password/access is given; access='OS' on its own stores OS-authentication settings (no 1C user/password). Applies to applicationKind='infobase' (a file infobase), and to applicationKind='standaloneServer' with mode='register'; rejected for a newly created standalone server (mode='create'). |
+| waitSeconds | — | integer | Seconds this call waits before returning the job; default 20, integer 0..45; expiry does not cancel the operation |
 
 ## Guide
 Creates a new file infobase (1C:Enterprise database) or registers an existing file/cluster infobase, and binds it to a configuration project so it appears in `get_applications` as an application of type `com.e1c.g5.dt.applications.type.infobase`. This mirrors the two choices of the EDT "new infobase" dialog: make a new database, or use a database that already exists on disk.
@@ -43,7 +44,7 @@ File/cluster results include the fresh global launcher UUID as `registrationId`,
 `applicationKind` selects what is created:
 
 - **`applicationKind='infobase'` (default)** — a plain file infobase via the 1C configurator, exactly as described above (this is the original behaviour; omitting `applicationKind` is byte-identical to before). Surfaces as `com.e1c.g5.dt.applications.type.infobase`.
-- **`applicationKind='standaloneServer'`** — an **autonomous (standalone) server** that creates *and serves* a new file infobase, binds it to the project, and exposes a **web URL for HTTP testing**. It goes through the EDT WST standalone-server layer (shelling out to `ibcmd`, not `1cv8`) and surfaces as a `com.e1c.g5.dt.applications.type.wst-server` application (its id is `"ServerApplication.<name>"`, not a UUID). It runs in a background Job (up to 120 s); `get_applications` works unchanged on the resulting application. **To load the configuration into a standalone server, prefer the coordinated launch flow** — `launch` or `run_yaxunit_tests` with `updateBeforeLaunch=true`, which updates the server application as part of a managed launch. A **bare `update_database` on a standalone-server application starts it in RUN mode** (see the `update_database` guide), so avoid it for server apps.
+- **`applicationKind='standaloneServer'`** — an **autonomous (standalone) server** that creates *and serves* a new file infobase, binds it to the project, and exposes a **web URL for HTTP testing**. It goes through the EDT WST standalone-server layer (shelling out to `ibcmd`, not `1cv8`) and surfaces as a `com.e1c.g5.dt.applications.type.wst-server` application (its id is `"ServerApplication.<name>"`, not a UUID). EDT's part is bounded by 120 s; `get_applications` works unchanged on the resulting application. **To load the configuration into a standalone server, prefer the coordinated launch flow** — `launch` or `run_yaxunit_tests` with `updateBeforeLaunch=true`, which updates the server application as part of a managed launch. A **bare `update_database` on a standalone-server application starts it in RUN mode** (see the `update_database` guide), so avoid it for server apps.
 
 No port/publication parameters are accepted: for a file-backed standalone server EDT **auto-allocates** the web port (a requested port is ignored) and the publication base is fixed. The **actual** port and the web URL are reported back in the result (`port`, `webUrl`).
 
@@ -89,11 +90,21 @@ Credentials for a registered standalone server are stored against the **applicat
    launch  projectName="MyProject"  applicationId=<id from step 1>  updateBeforeLaunch=true
 ```
 
+## Background job
+
+The arguments, the project, the existing database (`register`) and the registered platform or standalone-server runtime are checked in the call itself. The rest runs as a job. If it ends within `waitSeconds` (0..45, default 20), the answer is the final one described below. Otherwise the answer is `status: running` with `jobId`, `project` and a `message` that names the stage; poll `get_job_status` with the `jobId` for the same final answer, and do not call `create_infobase` again.
+
+`cancel_job` stops the job only before the first change (the database directory, the launcher registration or the server). After that it answers `alreadyCommitted` and the job runs to its end. An error after the first change carries `mutationCommitted` when a database or a server was left behind, otherwise `mutationOutcomeUnknown`, and names what was created and what the rollback removed.
+
+The job holds the project: a `delete_project` or another project job on it is refused meanwhile, and `create_infobase` is refused while such a job runs; `blockingJobId` names the running one.
+
+The user and password are not kept with the job, and the call history omits the bodies of this call and of the polls of its job.
+
 ## What it does
 
 1. Resolves and validates the project and the `mode`.
 2. For `create`: probes for an available 1C platform runtime (fails fast when absent) and creates the target directory if it does not exist. For `register`: verifies the directory already contains a file infobase.
-3. For `create`: runs `IInfobaseCreationOperation.perform(...)` in a **background Eclipse Job** (up to 120 s) — it shells out to `1cv8`, never on the UI thread. For `register`: adds the reference directly via `IInfobaseManager.add(...)` (no platform launch, no Job).
+3. For `create`: runs `IInfobaseCreationOperation.perform(...)` in a background Eclipse Job, waited for up to 120 s — it shells out to `1cv8`, never on the UI thread. For `register`: adds the reference directly via `IInfobaseManager.add(...)` (no platform launch, no Job).
 4. Associates the infobase with the project via `IInfobaseAssociationManager.associate(...)`.
 5. **Reads the project's applications back** (a short bounded re-poll — the application surfaces asynchronously) and **reports what that read-back established**, not what was requested. Only a read-back that actually found the application reports the infobase as bound.
 6. Returns the resulting application id — whenever the platform gave the application one — so you can chain directly into `update_database`.
@@ -148,7 +159,7 @@ Existing project defaults and RuntimeClient application selections are verified 
 - **Platform required for `create`**: if no 1C platform runtime is registered, `mode='create'` returns an actionable error. Use `mode='register'` for an existing infobase (no platform needed) or register a platform in EDT preferences.
 - **`register` needs an existing infobase**: the path must contain a `1Cv8.1CD`; otherwise the tool errors and points you to `mode='create'`.
 - **No server creation / web registration**: do not put a server/web connection string in `infobaseFile`. Register an existing cluster infobase with `infobaseServer` + `infobaseRef`; create its database separately.
-- **Timeout**: the background Job waits up to 120 seconds. The tool reports an honest timeout, not a fake success.
+- **Timeout**: EDT's create is waited for up to 120 seconds inside the job. The tool reports an honest timeout, not a fake success.
 - **Credential read-back timeout**: optional credential storage/read-back has its own 30-second bound. If that bound expires, the result still reports the infobase as created/registered, marks the credential state as undetermined, and tells you to run `set_infobase_credentials`; it never claims that credentials were stored.
 - **Created is not bound**: if the application never appears, the call is an ERROR even though the database was written (see "The three binding outcomes"). Branch on `boundToProject`, not on the message.
 - **Cleanup**: use `delete_infobase` to remove an infobase from the project and the EDT infobases list.
