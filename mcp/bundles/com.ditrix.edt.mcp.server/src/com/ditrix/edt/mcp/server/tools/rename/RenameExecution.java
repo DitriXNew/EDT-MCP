@@ -114,7 +114,7 @@ final class RenameExecution
         }
 
         AtomicReference<String> answer = new AtomicReference<>();
-        String busy = RefactoringApply.run("rename_metadata_object", //$NON-NLS-1$
+        String busy = RefactoringApply.run("rename_metadata_object", project, planningProjects, //$NON-NLS-1$
             () -> answer.set(apply(project, objectFqn, newName, run, new Applied(refactorings, textOccurrencesSkipped))));
         return busy != null ? busy : answer.get();
     }

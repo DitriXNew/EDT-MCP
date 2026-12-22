@@ -11,6 +11,7 @@ import static com.ditrix.edt.mcp.server.tools.metadata.write.DeleteRegistration.
 import static com.ditrix.edt.mcp.server.tools.metadata.write.DeleteRegistration.registeringFilePath;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
@@ -22,6 +23,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.metadata.write.DeleteProblems.RefactoringProblems;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.RefactoringApply;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
@@ -64,7 +66,8 @@ final class DeleteRefactoring
             // EDT's refactoring API does not expose rollback/partial-apply state if perform()
             // throws. Record that opacity before entering it; a normal return is upgraded to the
             // known write below, while a throw makes the base finalizer emit outcome-unknown.
-            String busy = RefactoringApply.run(DeleteMetadataService.TOOL_NAME, () -> {
+            List<IProject> extensions = ProjectStateChecker.cascadeParticipants(project);
+            String busy = RefactoringApply.run(DeleteMetadataService.TOOL_NAME, project, extensions, () -> {
                 // The mutation boundary (I6): a delete refused for a busy workspace was never admitted.
                 ToolWaitBudget.beginMutation();
                 admitted.set(true);
