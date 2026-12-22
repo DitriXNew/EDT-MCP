@@ -6,7 +6,9 @@ import static org.mockito.Mockito.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.core.runtime.ILogListener;
 import org.eclipse.core.runtime.IStatus;
@@ -14,6 +16,7 @@ import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Platform;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.xtext.diagnostics.Severity;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.util.CancelIndicator;
@@ -24,17 +27,20 @@ import org.junit.Before;
 import org.junit.Test;
 import org.osgi.framework.FrameworkUtil;
 
+import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProject;
 import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.metadata.dbview.DbViewFactory;
 import com._1c.g5.v8.dt.metadata.dbview.DbViewFieldFieldDef;
+import com._1c.g5.v8.dt.metadata.dbview.Table;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdtype.MdTypeFactory;
 import com._1c.g5.v8.dt.ql.dcs.resource.QlDcsResource;
 import com._1c.g5.v8.dt.ql.model.MultiPartCommonExpression;
 import com._1c.g5.v8.dt.ql.model.QlFactory;
+import com._1c.g5.v8.dt.ql.typesystem.DbViewElementSource;
 import com._1c.g5.v8.dt.ql.typesystem.IExpressionTypeChecker;
 import com._1c.g5.v8.dt.ql.typesystem.TypeDescriptionSource;
 
@@ -107,9 +113,7 @@ public class ProjectedReferenceRetryTest
         when(miss.getSeverity()).thenReturn(Severity.ERROR);
         when(miss.getCode()).thenReturn("Field not found");
         when(miss.getMessage()).thenReturn("localized diagnostic");
-        var inferred = new IExpressionTypeChecker.CheckResult();
-        inferred.expressionTypeResult = new TypeDescriptionSource(ref.getType());
-        when(checker.checkType(prefix, false)).thenReturn(inferred);
+        infer(prefix, ref);
     }
 
     private List<Issue> retry(CancelIndicator budget)
@@ -145,16 +149,20 @@ public class ProjectedReferenceRetryTest
         verifyNoMoreInteractions(checker, computer, validator);
     }
 
+    private void infer(MultiPartCommonExpression expression, DbViewFieldFieldDef... owners)
+    {
+        var types = McoreFactory.eINSTANCE.createTypeDescription();
+        for (var owner : owners) types.getTypes().addAll(owner.getType().getTypes());
+        var inferred = new IExpressionTypeChecker.CheckResult();
+        inferred.expressionTypeResult = new TypeDescriptionSource(types);
+        doReturn(inferred).when(checker).checkType(expression, false);
+    }
+
     @Test
     public void compositeTriesBothOwnersAndKeepsTheSecondNativeVerdict()
     {
         var other = catalogRef();
-        var types = McoreFactory.eINSTANCE.createTypeDescription();
-        types.getTypes().addAll(other.getType().getTypes());
-        types.getTypes().addAll(ref.getType().getTypes());
-        var inferred = new IExpressionTypeChecker.CheckResult();
-        inferred.expressionTypeResult = new TypeDescriptionSource(types);
-        when(checker.checkType(prefix, false)).thenReturn(inferred);
+        infer(prefix, other, ref);
         var old = member.getComputeDbView();
         when(computer.computeDbView(member)).thenAnswer(call -> {
             assertNull(member.getComputeDbView());
@@ -186,6 +194,98 @@ public class ProjectedReferenceRetryTest
     }
 
     @Test
+    public void bothOwnerOrdersMergeUnlimitedStringsWithoutChangingSharedFields()
+    {
+        var other = catalogRef();
+        var limited = stringField(100);
+        var unlimited = stringField(0);
+        var table = (Table)ref.eContainer();
+        table.getFields().add(limited);
+        var metadata = MdClassFactory.eINSTANCE.createCatalog();
+        limited.setMdObject(metadata);
+        unlimited.setMdObject(metadata);
+        var limitedType = limited.getType();
+        var unlimitedType = unlimited.getType();
+        when(computer.computeDbView(member)).thenAnswer(call ->
+            prefix.getComputeDbView() == ref ? limited : unlimited);
+        when(validator.validate(any(), any(), any())).thenAnswer(call -> {
+            var merged = (DbViewFieldFieldDef)member.getComputeDbView();
+            assertNotSame(limited, merged);
+            assertNotSame(unlimited, merged);
+            assertNull(merged.eContainer());
+            assertNull(merged.eResource());
+            assertEquals(IBmObject.BM_NULL_ID, ((IBmObject)merged).bmGetId());
+            assertEquals("Attribute", merged.getName());
+            assertSame(metadata, merged.getMdObject());
+            assertEquals("original", ((IBmObject)merged).bmGetProperty(DbViewElementSource.ORIGINAL_ELEMENT_PATH));
+            assertEquals(1, merged.getType().getTypes().size());
+            assertEquals(0, merged.getType().getStringQualifiers().getLength());
+            return List.of();
+        });
+        infer(prefix, ref, other);
+        assertTrue(retry(CancelIndicator.NullImpl).isEmpty());
+        infer(prefix, other, ref);
+        assertTrue(retry(CancelIndicator.NullImpl).isEmpty());
+        verify(computer, times(4)).computeDbView(member);
+        assertSame(table, limited.eContainer());
+        assertSame(limitedType, limited.getType());
+        assertSame(unlimitedType, unlimited.getType());
+        assertEquals(100, limitedType.getStringQualifiers().getLength());
+        assertEquals(0, unlimitedType.getStringQualifiers().getLength());
+    }
+
+    private static DbViewFieldFieldDef stringField(int length)
+    {
+        var field = DbViewFactory.eINSTANCE.createDbViewFieldFieldDef();
+        field.setName("Attribute");
+        var string = McoreFactory.eINSTANCE.createType();
+        string.setName("String");
+        field.setType(McoreFactory.eINSTANCE.createTypeDescription());
+        field.getType().getTypes().add(string);
+        field.getType().setStringQualifiers(McoreFactory.eINSTANCE.createStringQualifiers());
+        field.getType().getStringQualifiers().setLength(length);
+        ((IBmObject)field).bmSetProperty(DbViewElementSource.ORIGINAL_ELEMENT_PATH, "original");
+        return field;
+    }
+
+    @Test
+    public void repairedReferenceAlsoMergesEveryMatchingOwner()
+    {
+        var other = catalogRef();
+        var left = catalogRef();
+        var right = catalogRef();
+        left.getType().getTypes().get(0).setName("CatalogRef.Left");
+        right.getType().getTypes().get(0).setName("CatalogRef.Right");
+        var leftField = EcoreUtil.copy(left);
+        var rightField = EcoreUtil.copy(right);
+        leftField.setName("Attribute");
+        rightField.setName("Attribute");
+        infer(prefix, ref, other);
+        outer.setContent("Attribute");
+        outer.setComputeDbView(member.getComputeDbView());
+        when(miss.getUriToProblem()).thenReturn(resource.getURI().appendFragment("outer"));
+        when(computer.computeDbView(member)).thenAnswer(call ->
+            prefix.getComputeDbView() == ref ? leftField : rightField);
+        when(checker.checkType(member, false)).thenAnswer(call -> {
+            var inferred = new IExpressionTypeChecker.CheckResult();
+            inferred.expressionTypeResult = new TypeDescriptionSource(
+                ((DbViewFieldFieldDef)member.getComputeDbView()).getType());
+            return inferred;
+        });
+        var limited = stringField(100);
+        var unlimited = stringField(0);
+        when(computer.computeDbView(outer)).thenAnswer(call ->
+            member.getComputeDbView() == right ? unlimited : limited);
+        when(validator.validate(any(), any(), any())).thenAnswer(call -> {
+            assertEquals(2, ((DbViewFieldFieldDef)member.getComputeDbView()).getType().getTypes().size());
+            assertEquals(0, ((DbViewFieldFieldDef)outer.getComputeDbView()).getType().getStringQualifiers().getLength());
+            return List.of();
+        });
+        assertTrue(retry(CancelIndicator.NullImpl).isEmpty());
+        verify(computer, times(2)).computeDbView(outer);
+    }
+
+    @Test
     public void outerMissResolvesInsideOutAndRevalidatesOnce()
     {
         var old = member.getComputeDbView();
@@ -194,6 +294,7 @@ public class ProjectedReferenceRetryTest
         when(miss.getUriToProblem()).thenReturn(resource.getURI().appendFragment("outer"));
         var description = DbViewFactory.eINSTANCE.createDbViewFieldFieldDef();
         description.setName("Description");
+        infer(member);
         when(computer.computeDbView(member)).thenReturn(attribute);
         when(computer.computeDbView(outer)).thenAnswer(call -> {
             assertSame(attribute, member.getComputeDbView());
@@ -278,6 +379,57 @@ public class ProjectedReferenceRetryTest
         assertNull(entries.get(0).getException());
         assertSame(old, member.getComputeDbView());
         assertSame(projection, prefix.getComputeDbView());
+    }
+
+    @Test
+    public void deadlineDuringResolutionKeepsCompletedFirstDiagnostics()
+    {
+        var clock = new AtomicLong();
+        var budget = timedBudget(clock, CancelIndicator.NullImpl);
+        when(miss.getLineNumber()).thenReturn(8);
+        when(miss.getColumn()).thenReturn(12);
+        when(validator.validate(any(), any(), any())).thenReturn(first);
+        when(computer.computeDbView(member)).thenAnswer(call -> {
+            clock.set(TimeUnit.SECONDS.toNanos(31));
+            throw new OperationCanceledException();
+        });
+        var result = budget.finish(QueryValidationService.inspect(resource, validator, computer, false, budget), false);
+        verify(computer).computeDbView(member);
+        verify(validator).validate(resource, CheckMode.ALL, budget);
+        assertTrue(result.available());
+        assertEquals(QueryValidationService.State.INVALID, result.state());
+        assertTrue(result.toJson().contains("localized diagnostic"));
+        assertTrue(result.toJson().contains("\"line\":8"));
+        assertTrue(result.toJson().contains("\"column\":12"));
+    }
+
+    @Test
+    public void deadlineDiscardsPartialSecondPassButCallerCancellationStillWins()
+    {
+        var clock = new AtomicLong();
+        var canceled = new AtomicBoolean();
+        var budget = timedBudget(clock, canceled::get);
+        when(computer.computeDbView(member)).thenReturn(attribute);
+        when(validator.validate(any(), any(), any())).thenReturn(first).thenAnswer(call -> {
+            clock.set(TimeUnit.SECONDS.toNanos(31));
+            return List.of();
+        });
+        var result = QueryValidationService.inspect(resource, validator, computer, true, budget);
+        verify(validator, times(2)).validate(resource, CheckMode.ALL, budget);
+        assertTrue(budget.finish(result, true).available());
+        assertEquals(QueryValidationService.State.INVALID, result.state());
+        assertTrue(result.toJson().contains("localized diagnostic"));
+        canceled.set(true);
+        assertFalse(budget.finish(result, true).available());
+    }
+
+    private static QueryValidationService.Budget timedBudget(AtomicLong clock, CancelIndicator cancellation)
+    {
+        var service = new QueryValidationService()
+        {
+            @Override protected long nanoTime() { return clock.get(); }
+        };
+        return service.new Budget(cancellation);
     }
 
     @Test

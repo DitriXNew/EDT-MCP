@@ -22,6 +22,7 @@ import org.eclipse.xtext.validation.CheckMode;
 import org.eclipse.xtext.validation.IResourceValidator;
 import org.eclipse.xtext.validation.Issue;
 
+import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.mcore.Type;
 import com._1c.g5.v8.dt.mcore.TypeItem;
@@ -38,7 +39,9 @@ import com._1c.g5.v8.dt.ql.model.DbViewFieldFieldDefFromQuery;
 import com._1c.g5.v8.dt.ql.model.MultiPartCommonExpression;
 import com._1c.g5.v8.dt.ql.model.QuerySchemaSelectQuery;
 import com._1c.g5.v8.dt.ql.model.UnresolvedDbView;
+import com._1c.g5.v8.dt.ql.typesystem.DbViewElementSource;
 import com._1c.g5.v8.dt.ql.typesystem.IExpressionTypeChecker;
+import com._1c.g5.v8.dt.ql.typesystem.TypeDescriptionSource;
 import com.ditrix.edt.mcp.server.host.Log;
 
 /** EDT tests the stored type for parent enrichment. A projection has only an inferred type. */
@@ -151,7 +154,7 @@ final class ProjectedReferenceRetry
     {
         CommonExpression prefix = member.getSourceTable();
         if (!(prefix.getComputeDbView() instanceof DbViewFieldFieldDef field) || field.eIsProxy()) return;
-        if (original.containsKey(prefix) && compute(member, field)) return;
+        List<DbViewFieldFieldDef> matches = new ArrayList<>();
         for (TypeItem item : checker.checkType(prefix, false).expressionTypeResult.getTypes())
         {
             checkCanceled();
@@ -161,20 +164,54 @@ final class ProjectedReferenceRetry
                 for (Type type : set.types(prefix))
                 {
                     checkCanceled();
-                    if (resolveType(member, EcoreUtil.resolve(type, prefix))) return;
+                    resolveType(member, EcoreUtil.resolve(type, prefix), matches);
                 }
             }
-            else if (resolved instanceof Type && resolveType(member, resolved)) return;
+            else if (resolved instanceof Type) resolveType(member, resolved, matches);
         }
+        // A repaired field can also expose members without a stored Ref on their owner.
+        if (matches.isEmpty() && original.containsKey(prefix)) compute(member, field, matches);
+        if (matches.isEmpty()) return;
+        DbViewFieldFieldDef result = matches.size() == 1 ? matches.get(0) : merge(matches);
+        original.put(member, member.getComputeDbView());
+        cache(member, result);
     }
 
-    private boolean resolveType(MultiPartCommonExpression member, EObject type)
+    private DbViewFieldFieldDef merge(List<DbViewFieldFieldDef> matches)
     {
-        if (type.eIsProxy()) return false;
+        TypeDescriptionSource type = null;
+        for (var match : matches)
+        {
+            checkCanceled();
+            var next = match.getType();
+            if (next != null) type = type == null ? new TypeDescriptionSource(next) : type.merge(next);
+        }
+        var first = matches.get(0);
+        if (type == null) return first;
+
+        // Even a detached field may be shared. Preserve EDT's original BM path for chained lookups.
+        var copier = new EcoreUtil.Copier(false, true);
+        var copy = (DbViewFieldFieldDef)copier.copy(first);
+        copier.copyReferences();
+        var target = (IBmObject)copy;
+        if (copy == first || copy.eContainer() != null || copy.eResource() != null
+            || target.bmGetId() != IBmObject.BM_NULL_ID)
+            throw new IllegalStateException("Expected a private DBView field"); //$NON-NLS-1$
+        var source = (IBmObject)first;
+        String path = source.bmGetId() == IBmObject.BM_NULL_ID
+            ? source.bmGetProperty(DbViewElementSource.ORIGINAL_ELEMENT_PATH) : source.bmGetUri().fragment();
+        if (path != null) target.bmSetProperty(DbViewElementSource.ORIGINAL_ELEMENT_PATH, path);
+        copy.setType(type.toTypeDescription());
+        return copy;
+    }
+
+    private void resolveType(MultiPartCommonExpression member, EObject type, List<DbViewFieldFieldDef> matches)
+    {
+        if (type.eIsProxy()) return;
         var owner = EcoreUtil2.getContainerOfType(type, MdObject.class);
-        if (owner == null) return false;
+        if (owner == null) return;
         if (!(EcoreUtil.getObjectByType(owner.eContents(), DbViewPackage.Literals.BASIC_DB_VIEW_DEFS)
-            instanceof BasicDbViewDefs defs)) return false;
+            instanceof BasicDbViewDefs defs)) return;
         for (EObject child : defs.eContents())
         {
             checkCanceled();
@@ -185,13 +222,15 @@ final class ProjectedReferenceRetry
                 if (field instanceof DbViewFieldFieldDef ref && "Ref".equals(ref.getName()) //$NON-NLS-1$
                     && ref.getType() != null && ref.getType().getTypes().size() == 1
                     && EcoreUtil.resolve(ref.getType().getTypes().get(0), member) == type)
-                    return compute(member, ref);
+                {
+                    compute(member, ref, matches);
+                    return;
+                }
             }
         }
-        return false;
     }
 
-    private boolean compute(MultiPartCommonExpression member, DbViewElement receiver)
+    private void compute(MultiPartCommonExpression member, DbViewElement receiver, List<DbViewFieldFieldDef> matches)
     {
         CommonExpression prefix = member.getSourceTable();
         DbViewElement previous = prefix.getComputeDbView();
@@ -207,12 +246,9 @@ final class ProjectedReferenceRetry
             checkCanceled();
             DbViewElement result = computer.computeDbView(member);
             String name = member.getContent();
-            if (!(result instanceof DbViewFieldFieldDef) || result.eIsProxy() || name == null
-                || !(name.equalsIgnoreCase(result.getName()) || name.equalsIgnoreCase(result.getNameRu())))
-                return false;
-            original.put(member, miss);
-            cache(member, result);
-            return true;
+            if (result instanceof DbViewFieldFieldDef field && !field.eIsProxy() && name != null
+                && (name.equalsIgnoreCase(field.getName()) || name.equalsIgnoreCase(field.getNameRu())))
+                matches.add(field);
         }
         finally
         {
@@ -220,7 +256,7 @@ final class ProjectedReferenceRetry
             try
             {
                 prefix.setComputeDbView(previous);
-                if (!original.containsKey(member)) cache(member, miss);
+                cache(member, miss);
             }
             finally
             {

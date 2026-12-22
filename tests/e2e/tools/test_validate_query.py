@@ -1,10 +1,10 @@
 """
-e2e tests for validate_query (kind: read).
+e2e tests for validate_query.
 
 validate_query parses 1C:Enterprise query (QL) text in the context of a real
 EDT project and reports syntax/semantic issues. It is a READ tool: it loads a
 throwaway in-memory Xtext resource, validates, and unloads it — it must NEVER
-mutate the project on disk, so every test ends with assert_no_diff().
+mutate the project on disk. Tests that seed metadata use write-metadata isolation.
 
 Response type is JSON (ValidateQueryTool.getResponseType() == JSON), so the
 semantic payload lands in Result.structured ({valid, dcsMode, errorCount,
@@ -18,6 +18,8 @@ DIRTY — that contrast is what proves the tool actually parses rather than
 rubber-stamping.
 """
 
+import xml.etree.ElementTree as ET
+
 from harness import (
     module_address,
     rewrite_module,
@@ -25,6 +27,7 @@ from harness import (
     call, assert_ok, assert_error, assert_error_quality,
     assert_contains, assert_no_diff, assert_no_diff_rel, FIXTURE_REL_BY_PROJECT,
     e2e_test, PROJECT, TESTS_PROJECT, assert_diff_contains, read_disk, time,
+    calls_aborted, follow_pending, read_fixture_file, restore_extension_fixture, settle_or_fail,
 )
 
 
@@ -205,6 +208,89 @@ def test_extension_projected_reference_members_in_both_modes():
             assert "T.R." + wrong in errors[0]["message"], result
     assert_no_diff()
     assert_no_diff_rel(FIXTURE_REL_BY_PROJECT[TESTS_PROJECT])
+
+
+def _seed_projected_catalog(name, length):
+    owner = "Catalog." + name
+    path = f"src/Catalogs/{name}/{name}.mdo"
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": owner}), owner)
+    assert ET.fromstring(read_disk(path)).findtext("name") == name, owner
+    settle_or_fail("creating attributes on " + owner)
+    for attr, spec in (("NextItem", {"kind": "CatalogRef", "ref": name}),
+                       ("Note", {"kind": "String", "length": length})):
+        fqn = owner + ".Attribute." + attr
+        selector = f"attributes[name='{attr}']"
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), fqn)
+        assert ET.fromstring(read_disk(path)).find(selector) is not None, fqn
+        settle_or_fail("setting the type of " + fqn)
+        assert_ok(call("modify_metadata", {
+            "projectName": PROJECT, "fqn": fqn,
+            "properties": [{"name": "type", "value": {"types": [spec]}}],
+        }), fqn)
+        stored = ET.fromstring(read_disk(path)).find(selector + "/type")
+        assert stored is not None, fqn
+        if attr == "NextItem":
+            assert stored.findtext("types") == "CatalogRef." + name, fqn
+        else:
+            assert stored.findtext("types") == "String", fqn
+            assert stored.find("stringQualifiers") is not None, fqn
+            assert int(stored.findtext("stringQualifiers/length", "0")) == length, fqn
+        settle_or_fail("recomputing fields after typing " + fqn)
+
+    adoption = call("adopt_metadata_object", {
+        "projectName": PROJECT, "extensionProjectName": TESTS_PROJECT, "fqn": owner,
+    })
+    assert_ok(adoption, owner)
+    adopted = ET.fromstring(read_fixture_file(FIXTURE_REL_BY_PROJECT[TESTS_PROJECT], path))
+    assert adopted.findtext("name") == name and adopted.findtext("objectBelonging") == "Adopted", owner
+    assert adopted.findall("attributes") == [], owner
+    assert adoption.structured["action"] == "adopted", adoption.structured
+    settle_or_fail("reading the adopted " + owner)
+    details = call("get_metadata_details", {"projectName": TESTS_PROJECT, "objectFqns": [owner]})
+    assert_ok(details, owner)
+    assert_contains(details.text, "**Origin:** core (adopted)", owner)
+
+
+def _projected_verdict(project, mode, query):
+    response = follow_pending(call("validate_query", {
+        "projectName": project, "queryText": query, "dcsMode": mode,
+    }), query)
+    assert_ok(response, query)
+    data = response.structured
+    assert isinstance(data, dict) and data["dcsMode"] is mode, (project, query, data)
+    assert data["validationComplete"] is True and data["sources"], (project, query, data)
+    assert data["unresolvedSources"] == [], (project, query, data)
+    return data["validationState"], sorted((i["severity"], i["code"]) for i in data["issues"])
+
+
+@e2e_test(tool="validate_query", kind="write-metadata")
+def test_extension_inherited_reference_chain_and_composite_qualifiers():
+    short, unlimited = "E2EShort1444", "E2ELong1444"
+    try:
+        _seed_projected_catalog(short, 100)
+        _seed_projected_catalog(unlimited, 0)
+        # Both EDT releases spell the native DISTINCT code this way.
+        distinct = ("INVALID", [("ERROR", "Unlimitid type with distinct")])
+        cases = (
+            ("SELECT T.R.NextItem.Note FROM T AS T", ("VALID", [])),
+            ("SELECT T.R.NextItem AS P INTO T2 FROM T AS T;\nSELECT T2.P.Note FROM T2 AS T2", ("VALID", [])),
+            ("SELECT DISTINCT T.R.Note FROM T AS T", distinct),
+            ("SELECT DISTINCT T.R.NextItem.Note FROM T AS T", distinct),
+        )
+        for mode in (False, True):
+            for first, second in ((short, unlimited), (unlimited, short)):
+                union = (f"SELECT A.Ref AS R INTO T FROM Catalog.{first} AS A "
+                         f"UNION ALL SELECT B.Ref FROM Catalog.{second} AS B;\n")
+                for suffix, expected in cases:
+                    query = union + suffix
+                    base = _projected_verdict(PROJECT, mode, query)
+                    assert base == expected, (mode, query, base)
+                    extension = _projected_verdict(TESTS_PROJECT, mode, query)
+                    assert extension == base, (mode, query, extension, base)
+    finally:
+        # The runner resets the base and handles outstanding calls on timeout.
+        if not calls_aborted():
+            restore_extension_fixture("projected catalog reference validation")
 
 
 @e2e_test(tool="validate_query", kind="read")
