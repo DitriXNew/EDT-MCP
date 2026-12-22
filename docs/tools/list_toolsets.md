@@ -20,6 +20,7 @@ JSON: `progressiveDisclosure` (on/off), `count`, and `toolsets` - each with `id`
 
 ## Notes & gotchas
 - When progressive disclosure is **off** (the default) every toolset reports `visible: true` because the full tool list is already exposed - `enable_toolset` then has nothing to do.
+- The optional `workmate` toolset is the exception: `workmateStatus` says whether it is available, and an empty one reports `visible: false`. Its `tools` include names the user has turned off; `tools/list` shows only the enabled ones.
 - The `core` toolset is always visible and cannot be hidden.
 - Pair with `enable_toolset` (reveal/hide) and re-request `tools/list` afterwards.
 

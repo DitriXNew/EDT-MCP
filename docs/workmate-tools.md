@@ -20,10 +20,11 @@ For questions to Workmate's chat (`ask_workmate`) and the bridge that lets Workm
 ## The short version
 
 - The group is **off by default**. It appears only on 1C:EDT 2027.1 or later with Workmate installed.
-- One checkbox turns on every Workmate tool and turns off the 39 built-in tools they replace, or does the reverse.
-- Keep the built-in tools if you need checked arguments, answers without disk paths, and a write that is confirmed on
-  disk. Workmate's tools do not give these guarantees.
-- Turning both sets on is the most expensive choice: the client pays for both lists on every request.
+- One checkbox selects every Workmate tool and turns off the 39 built-in tools they replace, or does the reverse.
+- Keep the built-in tools if you need checked arguments, protection of disk locations, and an answer that says whether
+  a change has reached the disk. Workmate's tools do not give this.
+- Turning both sets on is the most expensive choice for a client that sends the whole tool list with every request.
+- Once on, the group is available to **every** client connected to this EDT.
 
 ### Versions
 
@@ -33,8 +34,8 @@ For questions to Workmate's chat (`ask_workmate`) and the bridge that lets Workm
 | Workmate bundles `com.e1c.edt.ai*` | 1.1.0.v202612031343 |
 | Previous Workmate, used for "new" marks | 1.0.7.v202609241153, shipped with 1C:EDT 2026.2.2 |
 
-Everything about Workmate on this page describes these versions. A later Workmate may add tools or fix the problems
-listed here.
+Everything about Workmate on this page comes from examining these versions and, where the page says so, from live runs.
+A later Workmate may add tools or fix the problems listed here.
 
 ## The switch
 
@@ -46,24 +47,28 @@ Open **Window → Preferences → MCP Server → Tools**.
 | --- | --- | --- | --- |
 | Checked | All on | All off | Not changed |
 | Cleared | All off | All on | Not changed |
-| Mixed | Some on, some off, or both sets on | | |
+| Mixed | Any other combination, including both sets on or both off | | |
 
-It has no setting of its own. It only checks and unchecks individual tools, and you can change any of them before you
-press **Apply**. Clicking a mixed checkbox selects Workmate. **Clearing the checkbox turns on all 39 built-in tools,
-including any you had turned off yourself.**
+The checkbox has no setting of its own: it changes the group and the individual tools, and you can still change any of
+them before you press **Apply**. Clicking a mixed checkbox selects Workmate. **Clearing the checkbox turns on all 39
+built-in tools, including any you had turned off yourself.**
 
-You can also check the **Workmate (files and metadata)** group alone. That adds Workmate's tools without turning off the
-duplicates.
+You can also check the **Workmate (files and metadata)** group alone. That adds all of Workmate's tools without turning
+off the duplicates. To add one tool, expand the group and check only that tool.
+
+**When the built-in tools stay on.** The choice in the **Tools** tab does not turn off built-in tools in a headless EDT,
+or in an EDT started with the `all-tools` launch preset. There, both sets are available at once.
 
 If Workmate is missing, too old or not ready yet, the group is empty and both controls are disabled with the reason.
-The same reason is in `workmateStatus` in the answers of `get_server_status` and `list_toolsets`.
+`workmateStatus` in the answers of `get_server_status` and `list_toolsets` gives the reason only when the group is
+turned on; before that it says that the group is disabled.
 
 | Other ways to control the group | Effect |
 | --- | --- |
 | `EDT_MCP_WORKMATE_TOOLS=1` or `0` on the EDT process | Overrides the saved group switch. Individual exclusions still apply |
 | Preference `mcpWorkmateTools` | The saved group switch |
 | Preference `mcpDisabledTools` | Individual exclusions, for example `workmate_Glob` |
-| A preset chosen in the **Tools** tab | Turns the group off |
+| A preset chosen in the **Tools** tab, except Custom | Turns the group off and forgets which tools you had excluded. If `EDT_MCP_WORKMATE_TOOLS=1` is set, check your exclusions again |
 | A launch preset other than `all-tools` and `custom` | Keeps the group off |
 
 With progressive disclosure on, call `enable_toolset({"toolsets":["workmate"]})` and read `tools/list` again. This only
@@ -110,6 +115,8 @@ Workmate 1.1.0 registers 35 tools. EDT-MCP forwards 29 of them under the prefix 
 
 Workmate edits metadata with one tool: `operation` names the action, and the other parameters depend on it. Version 1.1.0
 has 137 operations; 1.0.7 had 75 and none were removed. Several changes can go in one call as an `operations` array.
+Almost all operations change EDT's model inside a transaction, not the text of the `.mdo` files; `createConfiguration` is
+an exception (problem 4 below).
 
 | Area | Operations |
 | --- | --- |
@@ -144,7 +151,8 @@ A built-in tool counts as a duplicate when a Workmate tool can do its main job. 
 | `GetMarkers`, `GetProfilingHistory` | `get_project_errors`, `get_markers`, `get_profiling_results` |
 
 A duplicate is not an exact copy. With the switch on you also lose what only the built-in tool does: for example, the
-preview of `apply_metadata_changes`, the content hashes of `write_module_source`, or cloning into another project.
+preview of `apply_metadata_changes` or the content hashes of `write_module_source`. Copying an object into another
+project remains possible with `clone_metadata_set`.
 
 **Overlapping tools that stay on**, because Workmate covers only a part of them:
 
@@ -171,18 +179,23 @@ preview of `apply_metadata_changes`, the content hashes of `write_module_source`
 - the fields available in data composition settings;
 - more kinds of generated forms, the `ChangeAndValidate` form event, integration service channels;
 - italic, underline and font name in a spreadsheet cell;
-- general file, archive, marker, local history and SVG tools.
+- general file and archive tools, creating and removing markers, local and navigation history, SVG;
+- copying any kind of top-level object: `clone_metadata_object` supports a fixed list of kinds;
+- correcting some mistakes in arguments, and advice after repeated failures.
 
 **Only EDT-MCP:**
 
 - cloning into another project and cloning sets of objects;
 - a batch of metadata changes with a preview and an explicit result for every step;
-- planning the state of adopted properties, mapping extension objects by UUID;
+- control of adopted property states, relinking adopted objects to the base objects with the same names;
 - BSL-aware references, edits of one method protected by a content hash;
 - form model validation, layout bounds, form and template screenshots;
 - semantic search, query validation, quick fixes;
 - starting and stopping profiling, infobase sessions, the standalone server;
 - three-way configuration comparison and translation tools.
+
+Workmate has no MCP server or MCP client of its own, so an MCP client can reach its tools only through a server such as
+this one.
 
 ## Problems found in Workmate
 
@@ -195,12 +208,12 @@ not been reproduced, so treat them as things to check, not as proven defects.
 | 2 | The changed object is not exported explicitly; saving is left to the background export | The file may change some time after the answer | Wait before committing or closing EDT |
 | 3 | Validation errors can come together with `success: true`, and the change is kept | A broken object can look like a completed task | Check `marker_count.errors` and `required_next_step` in the answer |
 | 4 | `createConfiguration` writes `Configuration.mdo` as text, although the tool says it never does | The usual checks of a model edit do not cover this step | Use `create_project` |
-| 5 | `findUsages`, `inspectObjectAccess`, `inspectCommandInterface` and `exportConfigurationXml` are refused on a read-only project | You cannot inspect such a project with them | Use `find_references`, `export_configuration_to_xml` |
+| 5 | `findUsages`, `inspectObjectAccess`, `inspectCommandInterface` and `exportConfigurationXml` are refused on a read-only project | You cannot inspect such a project with them | Use `find_references` for references and `export_configuration_to_xml` for the export. For the other two there is no full replacement |
 | 6 | The descriptions of `addObjectCommand` and `setTemplateCalculatedField` mention a `type` parameter that the operations reject | A call written from the description fails | Read `help` for the operation and omit `type` |
 | 7 | The check that a form opens waits without a time limit and depends on internal details of EDT | A stuck job can hold the call; an EDT update can turn the check off | Treat a long call as unfinished, inspect the form, do not repeat it |
-| 8 | The structure check covers only the command interface of forms | Damage to other command interfaces is not reported | Run `revalidate_objects` and read the errors |
+| 8 | The structure check covers only the command interface of forms | Damage to other command interfaces is not reported | Run `revalidate_objects` (if it returns a `jobId`, wait with `get_job_status`), then read `get_problem_summary` |
 | 9 | Repeated failures are counted without the project name | Failures on objects with the same name in two projects are counted together, and the advice may be wrong | Ignore such advice if the projects differ |
-| 10 | `createObjectForm` answers with the error `No implementation for IConfigurationDataProvider was bound`, although the form is created. 18 of 18 calls that reached this step | An agent repeats the call or reports a failure. In a batch, the later operations do not run | Check with `inspectForm` before repeating |
+| 10 | `createObjectForm` answers with the error `No implementation for IConfigurationDataProvider was bound`, although the form is created. 18 of 18 calls that reached this step, on one computer | An agent repeats the call or reports a failure. In a batch, the later operations do not run | Check with `inspectForm` before repeating |
 | 11 | `setTemplateCellFormat` with `bold` fails with `NoSuchMethodError`. 6 of 6 sessions | A cell cannot be made bold; earlier operations of the batch stay applied | Use `template_content` |
 
 **Problems 1–3 matter most.** An answer that says "done" is not proof that the configuration on disk changed or that the
@@ -208,23 +221,34 @@ change is valid.
 
 ## Risks and what this server does
 
-A forwarded call belongs to Workmate: this server passes the arguments and the answer without changing them. That
-removes guarantees which hold for the built-in tools.
+A forwarded call belongs to Workmate: this server passes on the arguments as they are and returns Workmate's text. That
+removes protections which the built-in tools have.
 
 | Risk | Built-in tools | Workmate tools | What this server does |
 | --- | --- | --- | --- |
-| Reading and writing files outside the project rules | Objects are addressed by project and name; locations outside a project need Allowed roots, see [Security](security.md) | File tools accept absolute paths; Allowed roots are not checked | The group is off by default; every tool can be turned off separately |
-| Disk locations, secrets or personal data in answers | Removed or masked | Returned as is | The call history does not store the arguments and answers of these calls. The client still receives everything |
-| A change without the user knowing | Consent for destructive tools | The server cannot tell a read from a write | Every call is treated as destructive and asks for consent under its own name. A headless EDT always allows it |
-| Starting programs, running Java, network access | Not offered | `Execute`, `JShell*`, `Fetch` | Never forwarded, whatever the settings |
-| Very large answers | Limited | Not limited | Nothing; ask for less, for example with `first_line` and `lines_number` in `Read` |
+| Reading and writing files outside the project rules | Objects are addressed by project and name. In a windowed EDT, locations outside a project need Allowed roots, see [Security](security.md) | File tools accept absolute paths; Allowed roots are not checked | The group is off by default; every tool can be turned off separately |
+| Disk locations, secrets or personal data in answers | Disk locations are hidden; infobase data can be masked by a setting. Source code and other project data can still contain secrets | Returned as is, without either protection | The call history does not store the arguments and answers of these calls. The client still receives everything, and Workmate may keep its own logs |
+| A change without the user knowing | Consent for destructive tools | The server cannot tell a read from a write | Every call goes through [consent](#consent), reads included |
+| Starting programs, running Java, network access | Only through specific tools with their own rules: `launch`, `git`, debugging, `ask_workmate` | `Execute`, `JShell*`, `Fetch` do it without such rules | These three are never forwarded, whatever the settings |
+| Very large answers | Text is limited to 100,000 characters | This limit does not apply; over stdio an answer is still limited to 16 MiB | Nothing; ask for less, for example with `first_line` and `lines_number` in `Read` |
 | Wrong arguments | Checked against the schema before the call | Checked by Workmate | The schema is passed on in full, with all parameter descriptions |
-| A write that did not reach the disk | The export is awaited and reported | See problems 1–3 | The short description of `1C_EditMetadata` tells the agent to look at errors and at the next required step |
+| A write that did not reach the disk | The export is awaited and its result reported: check `persisted` or `persistenceState` | See problems 1–3 | The short description of `1C_EditMetadata` tells the agent to look at errors and at the next required step |
 | New tools after a Workmate update | Reviewed before a release | Appear automatically while the group is on | Tools whose names start with `JShell` stay blocked. Other new tools are forwarded with their own descriptions |
 | An error reported as success | One error format | Workmate's format | A result that Workmate marks as an error is returned as an error |
 
-**Turn the group on only for clients you trust with your files.** Turning off one tool does not block the same action
-through another: `Write` and `ZipExtract` can both create files.
+**Turn the group on only if you trust every client of this EDT with your files.** The group cannot be enabled for one
+client only. Turning off one tool does not block the same action through another: `Write` and `ZipExtract` can both
+create files.
+
+### Consent
+
+In a windowed EDT with the default policy, a dialog asks before a call. It shows the tool's name and the length of the
+arguments, not what will change. The approval covers the whole tool: allowing `workmate_1C_EditMetadata` allows all its
+operations, deletion included. A saved approval, an approval for the session or the **Allow all without asking** policy skips the dialog. A
+headless EDT always allows the call.
+
+To allow one tool without a question each time, choose **Ask, except allowed tools** in the **General** tab, select the
+tool in the **Tools** tab and check **Allow this destructive operation without consent**.
 
 ### Tools that are never forwarded
 
@@ -232,13 +256,14 @@ through another: `Write` and `ZipExtract` can both create files.
 machine where EDT runs. `JGit` is left out because this server has its own git tools with their own permission rules.
 They are not listed, a call by the prefixed name is refused as an unknown tool, and no setting turns them on.
 
-`ask_workmate` is separate: its direct calls can still run Workmate's own tools, including these. It is off by default;
-keep it off if clients must not have such access. See [Security](security.md).
+`ask_workmate` is separate: its direct calls can still run Workmate's own tools, including these. In a windowed EDT it is
+off by default; keep it off if clients must not have such access. A headless EDT ignores that setting and does not ask
+for consent, so give it only to clients you fully trust. See [Security](security.md).
 
 ### Descriptions
 
 Workmate's own descriptions take more than 80 KB, and a client pays for them on every request. The tool list therefore
-carries one or two sentences for each tool this server knows. They also name the traps that agents fell into during the
+carries a short description of each tool this server knows. These descriptions also name the traps that agents fell into during the
 test: which operations reject `language_code`, and checking for the form after a failed `createObjectForm`.
 
 The full text is returned by `get_tool_guide({"toolName":"workmate_1C_EditMetadata"})`. A tool added by a later Workmate
@@ -250,7 +275,8 @@ The same tasks were given to the same model with different sets of tools. Succes
 not against the agent's report.
 
 **Setup:** Claude Sonnet 5.6, a small test configuration, no shell and no file tools of its own. Input tokens add up
-every request of a task; 89–97% of them came from the prompt cache.
+every request of a task; 89–97% of them came from the prompt cache. Failed calls do not include requests for tools that
+do not exist and refusals while EDT was building the project.
 
 **Ten simple tasks** (a catalog, a document, a register, a form with a command, a report, a rename and similar), 20 runs
 per row:
@@ -276,17 +302,20 @@ finding a bug, a delete with references, an object under vendor support), 14 run
 - Workmate's tools alone need fewer tokens, but could not finish the print template because of problem 11.
 - With the switch on, the remaining EDT-MCP tools filled that gap: every task was solved.
 - Short descriptions cut Workmate's input tokens by 19–28% and cost extra calls.
+- Removing all parameter descriptions from EDT-MCP's own tools shortens the first request from 50k to 34k tokens, but
+  failed calls grow from 2 to 22 on the simple tasks and from 4 to 9 on the hard ones. The descriptions stay.
 - An earlier version of the switch turned off only 7 duplicates and kept Workmate's long descriptions. It needed 701k
   tokens per simple task and 756k per hard task, which is why the switch now covers all 39 duplicates.
 
 **Limits of the test:** one model, a small configuration, two runs per task. Differences of a few percent mean nothing.
-Several agents used the same EDT at once, so the seconds are approximate. The full tables are in the
+Three agents used the same EDT at once, so the seconds are approximate. The full tables are in the
 [discussion](https://github.com/DitriXNew/EDT-MCP/discussions/1454).
 
 ## Calling the tools
 
-The name is `workmate_` plus Workmate's exact name. Parameters use snake_case. Name the project in every call: the
-forwarded call carries no chat history from which Workmate could infer it.
+The name is `workmate_` plus Workmate's exact name. Use the parameter names from the tool's schema; many are in
+snake_case. Name the project whenever the operation accepts it: the forwarded call carries no chat history from which
+Workmate could infer it. The answer comes as text, even when it contains JSON.
 
 1. List the operations: `workmate_1C_EditMetadata` with `{"operation":"help"}`.
 2. Read one of them: `{"operation":"help","topic":"createObject"}`.
@@ -295,11 +324,8 @@ forwarded call carries no chat history from which Workmate could infer it.
 4. Look at `success`, `changed`, `target` and `marker_count` in the answer.
 5. Confirm that the object exists: `get_metadata_details` when the built-in tools are on, or `{"operation":"inspectObject",...}`.
 
-A call can take up to 300 seconds. If it times out after Workmate has started the work, inspect the project before
-repeating it: the change may still be applied.
+After consent, Workmate has 300 seconds for a call; your client may stop waiting earlier. Neither a timeout nor a
+cancellation undoes work that has started, so inspect the project before repeating the call.
 
 The tools run without Workmate's chat and without signing in to it; creating, renaming and removing a catalog was
 checked this way. Some tools can still contact outside services by their own rules.
-
-To allow one tool without a question each time, choose **Ask, except allowed tools** in the **General** tab, select the
-tool in the **Tools** tab and check **Allow this destructive operation without consent**.

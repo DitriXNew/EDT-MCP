@@ -59,7 +59,8 @@ These functions would give clients access to the host's privileges or network. `
 forwarded either: the git tools own repository access. The group omits all of them from discovery
 and treats their prefixed names as unknown, regardless of settings or case.
 The independent `ask_workmate` direct call can still request these names with its own authorization
-and consent. Disable it separately when clients must have no such access.
+and consent. On windowed EDT, disable it separately when clients must have no such access. The explicit headless host
+ignores that setting and always allows, so only fully trusted clients may use it.
 
 The registry can change after an upgrade. File and archive operations bypass server path controls.
 Sources and credentials may leave the machine.
