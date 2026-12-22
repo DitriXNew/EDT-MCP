@@ -17,8 +17,8 @@ import org.eclipse.core.runtime.Platform;
  * Notices that EDT failed to load one side of a comparison.
  * <p>
  * EDT catches such a failure, logs it and compares without the side's content; neither the session, its status nor
- * the data source tells. The log entry is the only evidence. It belongs to the comparison this server runs meanwhile,
- * because EDT runs one comparison at a time.
+ * the data source tells. The log entry is the only evidence. EDT runs one comparison at a time, so an entry belongs to
+ * this launch when the watch starts after the launch was admitted and before EDT gets it.
  */
 public final class SideLoadWatch
     implements AutoCloseable
@@ -30,17 +30,10 @@ public final class SideLoadWatch
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
     private final ILogListener listener = (status, plugin) -> logged(status);
 
-    private SideLoadWatch()
+    /** Watches EDT's log from here until {@link #close()}. */
+    public void start()
     {
-        // Opened through open()
-    }
-
-    /** @return a watch over EDT's log until it is closed */
-    public static SideLoadWatch open()
-    {
-        SideLoadWatch watch = new SideLoadWatch();
-        Platform.addLogListener(watch.listener);
-        return watch;
+        Platform.addLogListener(listener);
     }
 
     /** @return the first failure to load a side, or {@code null} */

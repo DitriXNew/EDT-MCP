@@ -247,6 +247,8 @@ public final class ComparisonSessionRegistry
         private boolean seenAliveByEdt;
         /** This registry owns its stop, so the sweep need not wait for it to idle; set in {@code handBackOwned} only. */
         private boolean stopOwed;
+        /** Somebody saw EDT finish, fail or cancel it; the session itself can stay open for its tree. */
+        private volatile boolean ended;
 
         ComparisonSession(String comparisonId, String projectName, ComparisonProcessHandle handle,
             CompareMergeProcessBatch batch, long nowMillis)
@@ -331,6 +333,12 @@ public final class ComparisonSessionRegistry
         public boolean seenAliveByEdt()
         {
             return seenAliveByEdt;
+        }
+
+        /** Records that EDT was seen to have ended the comparison. */
+        public void markEnded()
+        {
+            ended = true;
         }
     }
 
@@ -476,6 +484,12 @@ public final class ComparisonSessionRegistry
     {
         ComparisonSessionRegistry installed = ComparisonEngine.attached().map(ComparisonEngine::sessions).orElse(null);
         return installed == null ? DETACHED : installed;
+    }
+
+    /** @return whether a registered comparison has not been seen to end; asks EDT nothing */
+    synchronized boolean mayRun()
+    {
+        return sessions.values().stream().anyMatch(session -> !session.ended);
     }
 
     /**

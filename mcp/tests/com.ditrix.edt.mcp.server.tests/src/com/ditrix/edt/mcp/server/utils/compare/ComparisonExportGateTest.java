@@ -16,6 +16,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -29,7 +30,12 @@ import com.ditrix.edt.mcp.server.utils.compare.ComparisonExportGate.Permit;
 public class ComparisonExportGateTest
 {
     private final AtomicBoolean edtCompares = new AtomicBoolean();
-    private final ComparisonExportGate gate = new ComparisonExportGate(edtCompares::get, 5L);
+    private final AtomicBoolean serviceIsUp = new AtomicBoolean(true);
+    private final AtomicBoolean serviceThrows = new AtomicBoolean();
+    private final AtomicBoolean ownMayRun = new AtomicBoolean();
+    /** One permit for each time EDT was asked and could not answer. */
+    private final Semaphore readingsInTheGap = new Semaphore(0);
+    private final ComparisonExportGate gate = new ComparisonExportGate(this::askEdt, ownMayRun::get, 5L);
     private final ExecutorService other = Executors.newSingleThreadExecutor();
     private final CountDownLatch waiting = new CountDownLatch(1);
 
@@ -136,6 +142,103 @@ public class ComparisonExportGateTest
 
         gate.enterLaunch(this::mustNotWait).close();
         gate.enterExport(this::mustNotWait).close();
+    }
+
+    /** A gap in EDT's service says nothing about the comparison EDT reported before it. */
+    @Test
+    public void testAnExportStaysOutWhileTheServiceIsAwayDuringAComparison() throws Exception
+    {
+        edtCompares.set(true);
+        Future<Permit> export = other.submit(() -> gate.enterExport(waiting::countDown));
+        assertTrue(waiting.await(5, TimeUnit.SECONDS));
+
+        serviceIsUp.set(false);
+        assertTrue(readingsInTheGap.tryAcquire(2, 5, TimeUnit.SECONDS));
+        assertFalse("the comparison is not known to be over", export.isDone()); //$NON-NLS-1$
+
+        edtCompares.set(false);
+        serviceIsUp.set(true);
+
+        export.get(5, TimeUnit.SECONDS).close();
+    }
+
+    /** The service fails right after the hand-over, before any export has asked: the registered comparison counts. */
+    @Test
+    public void testAnExportWaitsInAGapForAComparisonOfThisServerUntilItIsSeenToEnd() throws Exception
+    {
+        gate.enterLaunch(this::mustNotWait).close();
+        ownMayRun.set(true);
+        serviceThrows.set(true);
+        Future<Permit> export = other.submit(() -> gate.enterExport(waiting::countDown));
+        assertTrue(waiting.await(5, TimeUnit.SECONDS));
+        assertTrue(readingsInTheGap.tryAcquire(2, 5, TimeUnit.SECONDS));
+        assertFalse(export.isDone());
+
+        ownMayRun.set(false);
+
+        export.get(5, TimeUnit.SECONDS).close();
+    }
+
+    @Test
+    public void testAnExportEntersAtOnceWhereTheServiceNeverWasAndNothingIsKnown() throws Exception
+    {
+        serviceIsUp.set(false);
+
+        gate.enterExport(this::mustNotWait).close();
+    }
+
+    /** A comparison EDT has reported as over is no reason to wait in a later gap. */
+    @Test
+    public void testAnExportEntersInAGapAfterEdtReportedIdle() throws Exception
+    {
+        edtCompares.set(true);
+        Future<Permit> export = other.submit(() -> gate.enterExport(waiting::countDown));
+        assertTrue(waiting.await(5, TimeUnit.SECONDS));
+        edtCompares.set(false);
+        export.get(5, TimeUnit.SECONDS).close();
+
+        serviceIsUp.set(false);
+
+        gate.enterExport(this::mustNotWait).close();
+    }
+
+    @Test
+    public void testAnExportWaitingInAGapCanBeCancelled() throws Exception
+    {
+        ownMayRun.set(true);
+        serviceIsUp.set(false);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        Future<?> export = other.submit(() -> {
+            try
+            {
+                gate.enterExport(waiting::countDown);
+            }
+            catch (InterruptedException e)
+            {
+                interrupted.countDown();
+            }
+        });
+        assertTrue(waiting.await(5, TimeUnit.SECONDS));
+
+        export.cancel(true);
+
+        assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+        gate.enterLaunch(this::mustNotWait).close();
+    }
+
+    private PlatformAnswer<Boolean> askEdt()
+    {
+        if (serviceThrows.get())
+        {
+            readingsInTheGap.release();
+            throw new IllegalStateException("the service is being replaced"); //$NON-NLS-1$
+        }
+        if (!serviceIsUp.get())
+        {
+            readingsInTheGap.release();
+            return PlatformAnswer.unavailable();
+        }
+        return PlatformAnswer.of(Boolean.valueOf(edtCompares.get()));
     }
 
     private void mustNotWait()

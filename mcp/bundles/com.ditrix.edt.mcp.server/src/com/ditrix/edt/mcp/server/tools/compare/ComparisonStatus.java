@@ -64,6 +64,10 @@ final class ComparisonStatus
         // enum has no failed literal, so a failed comparison keeps whatever status it last
         // reached and a poll that read only the status would call it "running" forever.
         ComparisonEngine.Progress progress = engine.get().inspection().progress(batch, handle);
+        if (progress.isTerminal())
+        {
+            session.markEnded();
+        }
         return classify(progress, session);
     }
 

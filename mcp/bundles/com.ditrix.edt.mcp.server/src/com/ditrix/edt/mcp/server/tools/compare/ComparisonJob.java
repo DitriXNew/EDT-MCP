@@ -131,9 +131,9 @@ final class ComparisonJob
     Object runComparison(LaunchRequest request, ProgressReporter progress,
         Launch launch) throws Exception // NOSONAR passes on ComparisonException and InterruptedException unchanged
     {
-        try (SideLoadWatch sides = SideLoadWatch.open())
+        try (SideLoadWatch sides = new SideLoadWatch())
         {
-            String id = start(request, progress, launch);
+            String id = start(request, progress, launch, sides);
             Conclusion conclusion =
                 ComparisonPolling.pollUntilConcluded(backend, pollIntervalMs, progress, launch, id);
             return conclude(request, progress, launch, id, checkedSides(conclusion, sides.failure()));
@@ -148,18 +148,18 @@ final class ComparisonJob
                 + ComparisonFailures.describe(failure) + "), so the differences it found are not real"); //$NON-NLS-1$
     }
 
-    private String start(LaunchRequest request, ProgressReporter progress, Launch launch)
+    private String start(LaunchRequest request, ProgressReporter progress, Launch launch, SideLoadWatch sides)
         throws ComparisonException, InterruptedException
     {
         // Entered above the claim, which expires, and above the commit, so a job that waits here can be cancelled.
         try (ComparisonExportGate.Permit permit = ComparisonExportGate.shared().enterLaunch(() -> progress.add(
             "Waiting for a running XML export to end: EDT cannot load a comparison meanwhile."))) //$NON-NLS-1$
         {
-            return startInTurn(request, progress, launch);
+            return startInTurn(request, progress, launch, sides);
         }
     }
 
-    private String startInTurn(LaunchRequest request, ProgressReporter progress, Launch launch)
+    private String startInTurn(LaunchRequest request, ProgressReporter progress, Launch launch, SideLoadWatch sides)
         throws ComparisonException
     {
         progress.add("Resolving the project and the two revisions."); //$NON-NLS-1$
@@ -197,6 +197,7 @@ final class ComparisonJob
             // budget. Here the budget covers the preparation, and the commit covers only what
             // cannot be taken back.
             Backend.Prepared prepared = backend.prepare(request, claim);
+            sides.start();
             String id = handOver(prepared, progress, launch);
             handedOver = true;
             return id;

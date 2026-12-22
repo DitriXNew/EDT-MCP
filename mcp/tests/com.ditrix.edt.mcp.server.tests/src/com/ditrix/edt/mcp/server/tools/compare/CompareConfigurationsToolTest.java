@@ -33,6 +33,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -4526,6 +4529,55 @@ public class CompareConfigurationsToolTest
         assertContains(ended.getErrorMessage(), "assertion failed"); //$NON-NLS-1$
         assertTrue("the report must not be read", backend.reports.isEmpty()); //$NON-NLS-1$
         assertEquals("the comparison is closed", 1, backend.handBacks()); //$NON-NLS-1$
+    }
+
+    /** A launch that still waits for its turn does not take over what another comparison logs meanwhile. */
+    @Test
+    public void testAFailureLoggedBeforeALaunchIsAdmittedIsNotItsOwn() throws Exception
+    {
+        String jobId;
+        try (var turn = ComparisonExportGate.shared().enterExport(() -> { }))
+        {
+            jobId = jobId(quickTool().execute(request(Map.of("waitSeconds", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+            awaitProgressLine(jobId, "Waiting for a running XML export"); //$NON-NLS-1$
+            logFromEdt("startIfNecessary", "assertion failed"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+
+        JobSnapshot ended = awaitTerminal(jobId);
+
+        assertEquals(ended.getErrorMessage(), BackgroundJobs.Status.DONE, ended.getStatus());
+        assertEquals(1, backend.reports.size());
+    }
+
+    /** The production gate over the production registry, while EDT's comparison service comes and goes. */
+    @Test
+    public void testAnExportInAServiceGapWaitsForARegisteredComparisonOnlyUntilItsEndIsSeen() throws Exception
+    {
+        AtomicBoolean serviceIsUp = new AtomicBoolean();
+        ExecutorService exporter = Executors.newSingleThreadExecutor();
+        try (OpeningComparison comparison = new OpeningComparison(serviceIsUp::get))
+        {
+            CountDownLatch waiting = new CountDownLatch(1);
+            Future<?> export = exporter.submit(() -> {
+                ComparisonExportGate.shared().enterExport(waiting::countDown).close();
+                return null;
+            });
+            assertTrue("a registered comparison may be running", waiting.await(10, TimeUnit.SECONDS)); //$NON-NLS-1$
+            assertFalse(export.isDone());
+
+            serviceIsUp.set(true);
+            export.get(10, TimeUnit.SECONDS);
+
+            comparison.finish();
+            assertTrue(backend.engine.poll(comparison.id).isFinished());
+            serviceIsUp.set(false);
+
+            ComparisonExportGate.shared().enterExport(() -> fail("its end was seen")).close(); //$NON-NLS-1$
+        }
+        finally
+        {
+            exporter.shutdownNow();
+        }
     }
 
     /** Another failure in EDT's comparison plugin does not discard a sound result. */

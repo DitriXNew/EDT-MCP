@@ -8,6 +8,9 @@ package com.ditrix.edt.mcp.server.utils.compare;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+
+import com.ditrix.edt.mcp.server.host.Log;
 
 /**
  * Keeps an XML export and a comparison out of EDT at the same time.
@@ -16,25 +19,39 @@ import java.util.function.BooleanSupplier;
  * that asks for its import meanwhile is refused, EDT logs that and compares without the side's content.
  * <p>
  * Both sides pass one monitor. A comparison is covered by its {@link #enterLaunch} permit until EDT has taken the
- * batch, and by EDT's own answer after that, which also covers a comparison started from EDT's interface. What is
- * left uncovered is a comparison started from EDT's interface while an export is already running.
+ * batch, and by EDT's own answer after that, which also covers a comparison started from EDT's interface. While EDT
+ * cannot be asked, a comparison known to exist is taken to go on, and nothing else holds an export back.
+ * <p>
+ * What is left uncovered is a comparison started from EDT's interface while an export is already running, or one this
+ * gate has never seen because EDT could not be asked since.
  */
 public final class ComparisonExportGate
 {
     /** EDT announces the end of a comparison to nobody here, so a waiting export asks again. */
     private static final long POLL_MILLIS = 500L;
 
-    private static final ComparisonExportGate SHARED = new ComparisonExportGate(ComparisonExportGate::edtCompares,
-        POLL_MILLIS);
+    private static final ComparisonExportGate SHARED = new ComparisonExportGate(ComparisonExportGate::askEdt,
+        () -> ComparisonSessionRegistry.shared().mayRun(), POLL_MILLIS);
 
-    private final BooleanSupplier comparisonActive;
+    private final Supplier<PlatformAnswer<Boolean>> comparisonActive;
+    private final BooleanSupplier ownMayRun;
     private final long pollMillis;
     private int exports;
     private boolean launching;
+    /** What EDT said when it could last be asked. */
+    private boolean activeAtLastReading;
+    private boolean readingFailed;
 
-    ComparisonExportGate(BooleanSupplier comparisonActive, long pollMillis)
+    /**
+     * @param comparisonActive EDT's answer, unavailable when it cannot be asked
+     * @param ownMayRun whether a comparison of this server is registered and not seen to have ended
+     * @param pollMillis how often a waiting side looks again
+     */
+    ComparisonExportGate(Supplier<PlatformAnswer<Boolean>> comparisonActive, BooleanSupplier ownMayRun,
+        long pollMillis)
     {
         this.comparisonActive = comparisonActive;
+        this.ownMayRun = ownMayRun;
         this.pollMillis = pollMillis;
     }
 
@@ -45,7 +62,7 @@ public final class ComparisonExportGate
     }
 
     /**
-     * Waits until EDT runs no comparison and none is being handed to it.
+     * Waits until EDT runs no comparison, as far as is known, and none is being handed to it.
      *
      * @param onWait told once, before the first wait
      * @return held until the export has left EDT
@@ -53,7 +70,7 @@ public final class ComparisonExportGate
      */
     public Permit enterExport(Runnable onWait) throws InterruptedException
     {
-        return enter(() -> !launching && !comparisonActive.getAsBoolean(), () -> exports++, () -> exports--, onWait);
+        return enter(() -> !launching && !comparing(), () -> exports++, () -> exports--, onWait);
     }
 
     /**
@@ -96,12 +113,42 @@ public final class ComparisonExportGate
         notifyAll();
     }
 
-    /** A comparison service that is not there runs nothing. */
-    private static boolean edtCompares()
+    private boolean comparing()
     {
-        return ComparisonEngine.get()
-            .map(engine -> engine.inspection().hasActiveComparison().orElse(Boolean.FALSE)).orElse(Boolean.FALSE)
-            .booleanValue();
+        PlatformAnswer<Boolean> answer = ask();
+        if (answer.isUnavailable())
+        {
+            return activeAtLastReading || ownMayRun.getAsBoolean();
+        }
+        activeAtLastReading = Boolean.TRUE.equals(answer.orElse(null));
+        return activeAtLastReading;
+    }
+
+    /** A question that threw was not answered; logged once per gap, because a waiting export repeats it. */
+    private PlatformAnswer<Boolean> ask()
+    {
+        try
+        {
+            PlatformAnswer<Boolean> answer = comparisonActive.get();
+            readingFailed = false;
+            return answer;
+        }
+        catch (RuntimeException e)
+        {
+            if (!readingFailed)
+            {
+                Log.error("Could not ask EDT whether a comparison is running", e); //$NON-NLS-1$
+            }
+            readingFailed = true;
+            return PlatformAnswer.unavailable();
+        }
+    }
+
+    /** The attached facade, because {@link ComparisonEngine#get()} answers a gap in EDT's service with nothing. */
+    private static PlatformAnswer<Boolean> askEdt()
+    {
+        return ComparisonEngine.attached().map(engine -> engine.inspection().hasActiveComparison())
+            .orElseGet(PlatformAnswer::unavailable);
     }
 
     /** One side's stay; closing it twice is harmless. */
