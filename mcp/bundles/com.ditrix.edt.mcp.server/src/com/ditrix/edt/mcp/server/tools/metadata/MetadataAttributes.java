@@ -8,13 +8,17 @@ package com.ditrix.edt.mcp.server.tools.metadata;
 
 import java.util.Collection;
 
+import org.eclipse.emf.ecore.EStructuralFeature;
+
 import com._1c.g5.v8.dt.metadata.mdclass.BasicFeature;
-import com._1c.g5.v8.dt.metadata.mdclass.DbObjectAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 
 /** Renders attribute types, flags and origin in compact or detailed tables. */
 final class MetadataAttributes
 {
+    private static final String INDEXING = "indexing"; //$NON-NLS-1$
+    private static final String FULL_TEXT_SEARCH = "fullTextSearch"; //$NON-NLS-1$
+
     private final UniversalMetadataFormatter formatter;
 
     MetadataAttributes(UniversalMetadataFormatter formatter)
@@ -71,22 +75,12 @@ final class MetadataAttributes
             {
                 BasicFeature attr = (BasicFeature) item;
 
-                // Get indexing if it's DbObjectAttribute
-                String indexing = AbstractMetadataFormatter.DASH;
-                if (attr instanceof DbObjectAttribute)
-                {
-                    indexing = MetadataScalarValues.formatEnum(((DbObjectAttribute) attr).getIndexing());
-                }
+                String indexing = enumFeature(attr, INDEXING);
 
                 String passwordMode = MetadataScalarValues.formatBoolean(attr.isPasswordMode()); //$NON-NLS-1$
                 String multiLine = MetadataScalarValues.formatBoolean(attr.isMultiLine()); //$NON-NLS-1$
 
-                // Get fullTextSearch if it's DbObjectAttribute
-                String fullTextSearch = AbstractMetadataFormatter.DASH;
-                if (attr instanceof DbObjectAttribute)
-                {
-                    fullTextSearch = MetadataScalarValues.formatEnum(((DbObjectAttribute) attr).getFullTextSearch());
-                }
+                String fullTextSearch = enumFeature(attr, FULL_TEXT_SEARCH);
 
                 java.util.List<String> cells = new java.util.ArrayList<>(java.util.Arrays.asList(
                     attr.getName(),
@@ -109,6 +103,17 @@ final class MetadataAttributes
     }
 
 /**
+     * The value of an enum feature the member may declare, or a dash when it has none. Not only an object's
+     * attribute ({@code DbObjectAttribute}) declares {@code indexing} and {@code fullTextSearch}: a tabular
+     * section's attribute, a register's dimension and attribute and an addressing attribute declare their own.
+     */
+    static String enumFeature(BasicFeature attr, String featureName)
+    {
+        EStructuralFeature feature = attr.eClass().getEStructuralFeature(featureName);
+        return feature == null ? AbstractMetadataFormatter.DASH : MetadataScalarValues.formatEnum(attr.eGet(feature));
+    }
+
+    /**
      * Renders the compact (full=false) attribute table: Name, Synonym, Type (plus an Origin column
      * when {@code showOrigin}). Output matches the original inline code exactly.
      */
