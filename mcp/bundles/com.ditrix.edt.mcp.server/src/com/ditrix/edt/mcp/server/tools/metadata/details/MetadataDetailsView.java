@@ -9,8 +9,6 @@ package com.ditrix.edt.mcp.server.tools.metadata.details;
 import java.util.List;
 import java.util.Objects;
 
-import org.eclipse.core.resources.IProject;
-
 import com._1c.g5.v8.dt.metadata.mdclass.BasicFeature;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
@@ -301,7 +299,7 @@ final class MetadataDetailsView
         {
             // An adopted copy holds only what the extension adopted or added, yet renders like a whole
             // object: say so, and where the rest is read.
-            sb.append(adoptedCopyNote(baseProjectName(ctx.project)));
+            sb.append(adoptedCopyNote(ExtensionOriginUtils.baseProjectName(ctx.project)));
         }
         sb.append("\n"); //$NON-NLS-1$
         // Present only for an object vendor support locks, so an agent sees it before writing (#642).
@@ -321,12 +319,5 @@ final class MetadataDetailsView
             + "read the object in the base project " //$NON-NLS-1$
             + (baseProjectName != null ? "'" + baseProjectName + "' " : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "for the rest."; //$NON-NLS-1$
-    }
-
-    /** The linked base project's name, else the one the extension's manifest declares, else {@code null}. */
-    private static String baseProjectName(IProject extensionProject)
-    {
-        IProject base = ExtensionOriginUtils.resolveBaseProject(extensionProject);
-        return base != null ? base.getName() : ExtensionOriginUtils.declaredBaseProjectName(extensionProject);
     }
 }

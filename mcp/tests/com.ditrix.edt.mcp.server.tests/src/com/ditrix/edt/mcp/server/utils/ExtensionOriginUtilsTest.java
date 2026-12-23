@@ -382,6 +382,16 @@ public class ExtensionOriginUtilsTest
         assertFalse(ExtensionOriginUtils.isDependentProject(null));
     }
 
+    @Test
+    public void testBaseProjectNameFallsBackToTheDeclaredBaseWhenNoParentIsLinked() throws Exception
+    {
+        assertEquals("Trade", ExtensionOriginUtils.baseProjectName( //$NON-NLS-1$
+            projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.5.1\nBase-Project: Trade\n"))); //$NON-NLS-1$
+        assertNull("no linked parent and no declared base names nothing", ExtensionOriginUtils.baseProjectName( //$NON-NLS-1$
+            projectWithManifest("Manifest-Version: 1.0\nRuntime-Version: 8.5.1\n"))); //$NON-NLS-1$
+        assertNull(ExtensionOriginUtils.baseProjectName(null));
+    }
+
     private static IProject projectWithManifest(String content) throws Exception
     {
         IProject project = mock(IProject.class);

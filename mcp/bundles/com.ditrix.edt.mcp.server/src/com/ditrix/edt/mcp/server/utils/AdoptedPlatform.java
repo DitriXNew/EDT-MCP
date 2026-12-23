@@ -155,8 +155,7 @@ final class AdoptedPlatform
         @Override
         public String baseProjectName(IProject extensionProject)
         {
-            IProject base = ExtensionOriginUtils.resolveBaseProject(extensionProject);
-            return base != null ? base.getName() : ExtensionOriginUtils.declaredBaseProjectName(extensionProject);
+            return ExtensionOriginUtils.baseProjectName(extensionProject);
         }
     };
 }
