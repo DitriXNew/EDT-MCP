@@ -164,8 +164,8 @@ public final class EventLogQuery
     /**
      * Normalises a user-facing severity ({@code "Error"}, {@code "warning"}, {@code "I"},
      * or the localized Russian word) to the one-letter code stored in the raw records.
-     * An unrecognised value is passed through unchanged so the matcher simply fails to
-     * match it (fail-closed).
+     * An unrecognised value is passed through unchanged and matches no record; callers that
+     * take user input check it with {@link #isKnownSeverity(String)} first.
      *
      * @param s the raw severity input
      * @return the one-letter code, or the trimmed input if unrecognised
@@ -178,6 +178,15 @@ public final class EventLogQuery
         }
         String trimmed = s.trim();
         return SEVERITY_CODES.getOrDefault(trimmed.toLowerCase(Locale.ROOT), trimmed);
+    }
+
+    /**
+     * @param s the raw severity input
+     * @return whether {@link #canonicalSeverity(String)} maps {@code s} to a one-letter code
+     */
+    public static boolean isKnownSeverity(String s)
+    {
+        return s != null && SEVERITY_CODES.containsKey(s.trim().toLowerCase(Locale.ROOT));
     }
 
     private static Set<String> normalise(List<String> vals, UnaryOperator<String> tx)

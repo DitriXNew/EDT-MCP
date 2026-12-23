@@ -90,6 +90,19 @@ def test_invalid_order_is_rejected_actionably():
 
 
 @e2e_test(tool="get_event_log", kind="read")
+def test_unknown_severity_is_refused_instead_of_matching_nothing():
+    """A plural severity used to match no record and read as an empty log; it is refused up front,
+    echoing the value and naming the accepted words."""
+    missing = rooted(os.path.join(tempfile.gettempdir(), "no_such_1cv8log_e2e"))
+    r = call("get_event_log", {"logDir": missing, "severity": ["Error", "Warnings"]})
+    err = assert_error(r, "unknown severity")
+    assert_error_quality(err, names=["Invalid severity: 'Warnings'"],
+                         suggests=["Information/Warning/Error/Note"],
+                         ctx="unknown severity echoes the value and lists the accepted words")
+    assert_no_diff("a rejected call must not touch the fixture")
+
+
+@e2e_test(tool="get_event_log", kind="read")
 def test_missing_rooted_logdir_is_named_by_its_root():
     """A logDir inside a root that does not exist: the refusal names it in root form, never the folder."""
     folder = os.path.realpath(os.path.join(tempfile.gettempdir(), "no_such_1cv8log_rooted_e2e"))

@@ -420,7 +420,7 @@ public class GetEventLogTool implements IMcpTool
      * (headless) without touching EDT or the filesystem.
      *
      * @param params the raw tool arguments
-     * @return the assembled query, or a ready error for an invalid order/session/period value
+     * @return the assembled query, or a ready error for an invalid order/session/severity/period value
      */
     private static ParsedQuery parseQuery(Map<String, String> params)
     {
@@ -450,6 +450,23 @@ public class GetEventLogTool implements IMcpTool
             sessionFilter = List.of(session);
         }
 
+        // An unknown severity (a plural such as Errors) would match no record and the answer would
+        // be an empty page that looks like "no such events", so it is refused instead.
+        List<String> severities = JsonArrayArguments.extractArrayArgument(params, KEY_SEVERITY);
+        if (severities != null)
+        {
+            for (String severity : severities)
+            {
+                if (severity != null && !EventLogQuery.isKnownSeverity(severity))
+                {
+                    return new ParsedQuery(null,
+                        ToolResult.error("Invalid severity: '" + severity //$NON-NLS-1$
+                            + "'. Use I/W/E/N, the English words Information/Warning/Error/Note " //$NON-NLS-1$
+                            + "or their Russian equivalents, in the singular.").toJson()); //$NON-NLS-1$
+                }
+            }
+        }
+
         int limit = Pagination.clampLimit(
             JsonUtils.extractIntArgument(params, McpKeys.LIMIT, Pagination.DEFAULT_LIMIT),
             Pagination.MAX_LIMIT);
@@ -459,7 +476,7 @@ public class GetEventLogTool implements IMcpTool
         EventLogQuery query = new EventLogQuery()
             .user(JsonArrayArguments.extractArrayArgument(params, KEY_USER))
             .event(eventRaw == null || eventRaw.isBlank() ? null : List.of(eventRaw))
-            .severity(JsonArrayArguments.extractArrayArgument(params, KEY_SEVERITY))
+            .severity(severities)
             .session(sessionFilter);
         query.eventContains = JsonUtils.extractStringArgument(params, KEY_EVENT_CONTAINS);
         query.commentContains = JsonUtils.extractStringArgument(params, KEY_COMMENT_CONTAINS);
