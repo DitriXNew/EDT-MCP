@@ -240,13 +240,22 @@ final class YaxunitRun
         // narrow window between workingCopy.launch() and registerOwnedLaunch
         // where a concurrent call could otherwise terminate this launch before
         // it's registered. Different (project, applicationId) pairs are unaffected.
-        return runClient(req, state, deadlineMs, execution, launchManager, context, runKey, reportDir, launch);
+        return runClient(req, state, deadlineMs, execution, launchManager, context,
+            new ClientRun(runKey, reportDir, launch));
+    }
+
+    /** The run key, its stable report directory, and the launch reused for it ({@code null} to spawn one). */
+    private record ClientRun(String runKey, Path reportDir, ILaunch reusedLaunch)
+    {
     }
 
     private static String runClient(RunRequest req, CallState state, long deadlineMs, JobExecution execution,
-        ILaunchManager launchManager, LaunchContext context, String runKey, Path reportDir, ILaunch launch)
+        ILaunchManager launchManager, LaunchContext context, ClientRun run)
         throws Exception // NOSONAR passes on CoreException, IOException and InterruptedException unchanged
     {
+        String runKey = run.runKey();
+        Path reportDir = run.reportDir();
+        ILaunch launch = run.reusedLaunch();
         String projectName = context.projectName;
         String applicationId = context.applicationId;
         PreLaunchResult preLaunch = null;

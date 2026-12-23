@@ -279,23 +279,29 @@ public final class ProjectStateChecker
         EdtAccess.Projects activator = open ? EdtAccess.projects() : null;
         IDtProjectManager manager = activator == null ? null : activator.getDtProjectManager();
         IDtProject dtProject = manager == null ? null : manager.getDtProject(project);
-        return classifyContext(exists, open, manager != null, dtProject != null,
+        return classifyContext(new ProjectPresence(exists, open, manager != null, dtProject != null),
             () -> hasBmModelProjectNature(project), () -> readStarted(activator, project),
             RestartJobFailureSignal::anyRestartJobPending, () -> checkDtProjectState(dtProject));
     }
 
+    /** Snapshot facts: the project exists, is open, a DT project manager is there, a DT project is registered. */
+    record ProjectPresence(boolean exists, boolean isOpen, boolean managerAvailable, boolean dtProjectPresent)
+    {
+    }
+
     /** Snapshot classification; expensive platform facts are consulted only where needed. */
-    static ProjectStateResult classifyContext(boolean exists, boolean isOpen,
-        boolean managerAvailable, boolean dtProjectPresent, Supplier<Boolean> bmNature,
+    static ProjectStateResult classifyContext(ProjectPresence presence, Supplier<Boolean> bmNature,
         Supplier<Boolean> started, BooleanSupplier restartJobPending, // NOSONAR tri-state: null means unreadable
         Supplier<ProjectStateResult> derivedData)
     {
-        if (!exists)
+        boolean managerAvailable = presence.managerAvailable();
+        boolean dtProjectPresent = presence.dtProjectPresent();
+        if (!presence.exists())
         {
             return new ProjectStateResult(ProjectState.NOT_AVAILABLE, NotReadyReason.MISSING,
                 "Project does not exist"); //$NON-NLS-1$
         }
-        if (!isOpen)
+        if (!presence.isOpen())
         {
             return new ProjectStateResult(ProjectState.NOT_AVAILABLE, NotReadyReason.CLOSED,
                 "Project is closed"); //$NON-NLS-1$

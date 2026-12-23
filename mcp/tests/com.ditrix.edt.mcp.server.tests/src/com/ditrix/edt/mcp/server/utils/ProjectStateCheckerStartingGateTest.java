@@ -34,6 +34,7 @@ import com._1c.g5.v8.dt.core.platform.IWorkspaceOrchestrator;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.CascadeEnvironment;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.NotReadyReason;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectPresence;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
@@ -319,7 +320,7 @@ public class ProjectStateCheckerStartingGateTest
 
     private static ProjectStateResult startingContext(ProjectStateResult derivedVerdict)
     {
-        return ProjectStateChecker.classifyContext(true, true, true, true,
+        return ProjectStateChecker.classifyContext(new ProjectPresence(true, true, true, true),
             () -> { throw new AssertionError("No nature lookup for a registered context"); },
             () -> false, () -> false, () -> derivedVerdict);
     }
