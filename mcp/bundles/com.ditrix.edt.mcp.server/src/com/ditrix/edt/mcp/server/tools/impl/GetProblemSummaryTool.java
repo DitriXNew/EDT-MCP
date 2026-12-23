@@ -229,6 +229,10 @@ public class GetProblemSummaryTool implements IMcpTool
                 {
                     return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
                 }
+                if (!ctx.isOpen())
+                {
+                    return ToolResult.error(ProjectContext.closedMessage(projectName)).toJson();
+                }
                 project = ctx.project();
             }
             ProblemModules.Outcome named = ProblemModules.read(params, projectName);
@@ -667,6 +671,10 @@ public class GetProblemSummaryTool implements IMcpTool
                 if (!ctx.exists())
                 {
                     return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
+                }
+                if (!ctx.isOpen())
+                {
+                    return ToolResult.error(ProjectContext.closedMessage(projectName)).toJson();
                 }
                 indexProject = ctx.project();
             }

@@ -132,6 +132,11 @@ public final class ProjectProblems
             {
                 return projectNotFound;
             }
+            // A closed project has no indexed markers: answering would read as "No Errors Found".
+            if (projectName != null && !projectName.isEmpty() && !ProjectContext.of(projectName).isOpen())
+            {
+                return ToolResult.error(ProjectContext.closedMessage(projectName)).toJson();
+            }
 
             final Set<String> finalObjects = ObjectScopeFilter.variants(objects, exactScope);
 

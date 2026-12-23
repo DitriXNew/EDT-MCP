@@ -37,8 +37,8 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
  * (names the value AND points at {@code list_projects}) that tools use instead of
  * inlining {@code "Project not found: " + name}, so the not-found error reads the
  * same everywhere. A tool still chooses WHICH checks to apply ({@link #exists()}
- * vs {@link #isOpen()}) and its own wording for the distinct "project is closed"
- * case; only the not-found message and the lookup-and-check boilerplate are shared.
+ * vs {@link #isOpen()}). {@link #closedMessage(String)} is the shared wording for
+ * the distinct "project is closed" case; older tools still inline their own.
  * <p>
  * Beyond {@link IProject} resolution this also resolves the live
  * {@link Configuration} via {@link #resolveConfiguration()} /
@@ -289,6 +289,18 @@ public final class ProjectContext
     {
         return "Project not found: " + projectName //$NON-NLS-1$
             + ". Use list_projects to see available projects."; //$NON-NLS-1$
+    }
+
+    /**
+     * The standard message for a {@code projectName} that exists but is closed: nothing
+     * can be read from it, so it is refused rather than answered as empty.
+     *
+     * @param projectName the closed project's name (the value the caller passed)
+     * @return the message naming the value and telling the caller to open it
+     */
+    public static String closedMessage(String projectName)
+    {
+        return "Project is closed: " + projectName + ". Open it in EDT and retry."; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

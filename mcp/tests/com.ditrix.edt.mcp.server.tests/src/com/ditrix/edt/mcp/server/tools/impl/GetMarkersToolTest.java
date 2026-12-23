@@ -15,9 +15,14 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
+import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.NullProgressMonitor;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -454,5 +459,24 @@ public class GetMarkersToolTest
         assertTrue("markerKind error must win", result.contains("Invalid markerKind")); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("priority error must not be reached", //$NON-NLS-1$
             result.contains("Invalid priority")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnExplicitClosedProjectIsRefusedRatherThanReportedEmpty() throws Exception
+    {
+        // A closed project was skipped by the scan, so the answer read "**Found:** 0 markers".
+        IProject closed = ResourcesPlugin.getWorkspace().getRoot().getProject("ClosedMarkers" + UUID.randomUUID()); //$NON-NLS-1$
+        closed.create(new NullProgressMonitor()); // created and never opened: it exists, closed
+        try
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", closed.getName()); //$NON-NLS-1$
+            assertEquals(ToolResult.error("Project is closed: " + closed.getName() + ". Open it in EDT and retry.").toJson(), //$NON-NLS-1$ //$NON-NLS-2$
+                new GetMarkersTool().execute(params));
+        }
+        finally
+        {
+            closed.delete(true, true, new NullProgressMonitor());
+        }
     }
 }

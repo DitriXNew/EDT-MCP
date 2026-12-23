@@ -149,10 +149,12 @@ public class GetProjectErrorsTool implements IMcpTool
                 + String.join(", ", ProblemFields.SEVERITY_VALUES)).toJson(); //$NON-NLS-1$
         }
 
-        // Refuse only the transient BUILDING state (buildingErrorOrNull skips a
-        // null/empty name itself); a missing/closed project falls through to the
-        // value-naming "Project not found: <name>" in getProjectErrors instead of a
-        // misleading "Project does not exist. Please wait and retry."
+        // Refuse only the transient BUILDING state here (buildingErrorOrNull skips a
+        // null/empty name itself). A missing project falls through to the value-naming
+        // "Project not found: <name>" instead of a misleading "Project does not exist.
+        // Please wait and retry."; a closed one to "Project is closed: <name>" in
+        // getProjectErrors (the objectFqns path keeps its own "no project in scope could
+        // answer" refusal).
         String building = ProjectStateChecker.buildingErrorOrNull(projectName);
         if (building != null)
         {

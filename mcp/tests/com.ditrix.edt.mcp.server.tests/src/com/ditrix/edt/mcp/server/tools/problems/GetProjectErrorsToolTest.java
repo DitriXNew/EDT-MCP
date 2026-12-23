@@ -9,6 +9,9 @@ package com.ditrix.edt.mcp.server.tools.problems;
 import com.ditrix.edt.mcp.server.utils.ObjectScopeFilter;
 import com.ditrix.edt.mcp.server.tools.impl.GetProjectErrorsTool;
 import com.ditrix.edt.mcp.server.utils.MarkerRows;
+import com.ditrix.edt.mcp.server.utils.MarkerIndexFixture;
+import com.ditrix.edt.mcp.server.ActivatorSwap;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 import com.ditrix.edt.mcp.server.utils.MarkerCheckIds;
 
@@ -33,10 +36,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
+import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EClass;
@@ -1597,6 +1603,26 @@ public class GetProjectErrorsToolTest
         assertNotNull("a closed project makes the absence claim unprovable", r.error); //$NON-NLS-1$
         assertTrue(r.error.contains("Catalog.Nope")); //$NON-NLS-1$
         assertTrue("nothing may be declared missing", r.notFound.isEmpty()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testAnExplicitClosedProjectIsRefusedRatherThanReportedClean() throws Exception
+    {
+        // A closed project has no indexed markers, so the scan came back as "# No Errors Found".
+        IProject closed = ResourcesPlugin.getWorkspace().getRoot().getProject("ClosedErrors" + UUID.randomUUID()); //$NON-NLS-1$
+        closed.create(new NullProgressMonitor()); // created and never opened: it exists, closed
+        MarkerIndexFixture index = new MarkerIndexFixture();
+        try (ActivatorSwap swap = ActivatorSwap.install(a -> when(a.getMarkerManager()).thenReturn(index.manager())))
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("projectName", closed.getName()); //$NON-NLS-1$
+            assertEquals(ToolResult.error("Project is closed: " + closed.getName() + ". Open it in EDT and retry.").toJson(), //$NON-NLS-1$ //$NON-NLS-2$
+                new GetProjectErrorsTool().execute(params));
+        }
+        finally
+        {
+            closed.delete(true, true, new NullProgressMonitor());
+        }
     }
 
     @Test

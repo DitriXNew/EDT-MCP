@@ -214,6 +214,10 @@ public class GetMarkersTool implements IMcpTool
                 {
                     return ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
                 }
+                if (!ctx.isOpen())
+                {
+                    return ToolResult.error(ProjectContext.closedMessage(projectName)).toJson();
+                }
                 projects = new IProject[] { ctx.project() };
             }
             else
