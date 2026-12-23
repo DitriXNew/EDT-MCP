@@ -91,4 +91,19 @@ final class FormEventCallType
         Object value = ctFeat != null ? handler.eGet(ctFeat) : null;
         return value instanceof Enumerator ? ((Enumerator)value).getName() : null;
     }
+
+    /**
+     * The call type of an extension handler as the tools spell it - Before | After | Instead, the
+     * literal {@code Override} read as the 1C label "Instead" it stands for - or {@code null} for a
+     * handler whose class declares no {@code callType} (a base handler).
+     */
+    static String callTypeLabelOf(EObject handler)
+    {
+        String name = callTypeNameOf(handler);
+        if (name == null || name.isEmpty())
+        {
+            return null;
+        }
+        return CALL_TYPE_LITERAL_OVERRIDE.equalsIgnoreCase(name) ? CALL_TYPE_UI_INSTEAD : name;
+    }
 }

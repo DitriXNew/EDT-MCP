@@ -638,7 +638,7 @@ public final class FormStructureReader
                 continue;
             }
             sb.append(MarkdownUtils.tableRow(nameOf(command), titleOf(command, language),
-                MarkdownUtils.cappedList(actionHandlerNames(command))));
+                MarkdownUtils.cappedList(actionHandlerCells(command))));
         }
         if (shown < commands.size())
         {
@@ -1188,7 +1188,8 @@ public final class FormStructureReader
     }
 
     /**
-     * The text of the Commands table's "Action handler" column. Package-visible so
+     * The procedure names of the Commands table's "Action handler" column, without the call types
+     * that column appends to an extension's handlers. Package-visible so
      * {@link FormCommandAction}'s refusal of a second command action names the bound procedure in
      * exactly this text (issue #628).
      *
@@ -1208,6 +1209,36 @@ public final class FormStructureReader
      */
     static List<String> actionHandlerNames(EObject command)
     {
+        List<String> names = new ArrayList<>();
+        for (EObject handler : actionHandlers(command))
+        {
+            names.add(stringValue(getValue(handler, FEATURE_NAME)));
+        }
+        return names;
+    }
+
+    /**
+     * The Commands table's "Action handler" cell entries: the names {@link #actionHandlerNames}
+     * returns, each with the call type its {@code CommandHandlerExtension} carries appended - the
+     * same {@link #handlerCell} the Event handlers table uses.
+     */
+    private static List<String> actionHandlerCells(EObject command)
+    {
+        List<String> cells = new ArrayList<>();
+        for (EObject handler : actionHandlers(command))
+        {
+            cells.add(handlerCell(stringValue(getValue(handler, FEATURE_NAME)),
+                FormEventCallType.callTypeLabelOf(handler)));
+        }
+        return cells;
+    }
+
+    /**
+     * The handlers a command's action is bound to: its single {@code handler}, else the NAMED entries
+     * of a {@code handlers} list (an extension's interception action).
+     */
+    private static List<EObject> actionHandlers(EObject command)
+    {
         EObject action = getSingleReference(command, FEATURE_ACTION);
         if (action == null)
         {
@@ -1216,18 +1247,35 @@ public final class FormStructureReader
         EObject single = getSingleReference(action, FEATURE_HANDLER);
         if (single != null)
         {
-            return List.of(stringValue(getValue(single, FEATURE_NAME)));
+            return List.of(single);
         }
-        List<String> names = new ArrayList<>();
+        List<EObject> named = new ArrayList<>();
         for (EObject handler : getReferenceList(action, FEATURE_HANDLERS))
         {
-            String name = stringValue(getValue(handler, FEATURE_NAME));
-            if (!name.isEmpty())
+            if (!stringValue(getValue(handler, FEATURE_NAME)).isEmpty())
             {
-                names.add(name);
+                named.add(handler);
             }
         }
-        return names;
+        return named;
+    }
+
+    /**
+     * One handler cell of the Event handlers and Commands tables: the procedure name, followed by
+     * the call type of an extension handler ({@code ext_OnOpen (Instead)}); a base handler's cell is
+     * its bare name. Package-visible for the unit test.
+     *
+     * @param procName the BSL procedure name
+     * @param callType Before | After | Instead, or {@code null}/empty for a base handler
+     * @return the cell text
+     */
+    static String handlerCell(String procName, String callType)
+    {
+        if (callType == null || callType.isEmpty())
+        {
+            return procName;
+        }
+        return procName + " (" + callType + ")"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -1739,7 +1787,8 @@ public final class FormStructureReader
          *
          * @param owner the Element-column label
          * @param event the event name
-         * @param handler the BSL procedure name
+         * @param handler the handler cell: the BSL procedure name, with an extension handler's call
+         *            type appended (see {@link FormStructureReader#handlerCell})
          */
         void add(String owner, String event, String handler)
         {
@@ -1856,7 +1905,8 @@ public final class FormStructureReader
             }
             String procName = stringValue(getValue(handler, FEATURE_NAME));
             String eventName = eventNameOf(getSingleReference(handler, FEATURE_EVENT), language);
-            rows.add(ownerLabel, eventName, procName);
+            rows.add(ownerLabel, eventName,
+                handlerCell(procName, FormEventCallType.callTypeLabelOf(handler)));
         }
         return false;
     }
