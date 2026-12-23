@@ -607,4 +607,27 @@ public class InfobaseBindingsTest
     {
         return JsonParser.parseString(result).getAsJsonObject();
     }
+
+    @Test
+    public void anInterruptedCallerStillGetsTheBindingsOfItsOperationRestored() throws Exception
+    {
+        var state = new State();
+        var snapshot = state.snapshot();
+        try
+        {
+            var result = parse(snapshot.run(() -> {
+                state.reset();
+                Thread.currentThread().interrupt();
+                return ToolResult.success().toJson();
+            }, "project", false, false));
+            assertTrue(result.toString(), result.get("success").getAsBoolean());
+            assertEquals("prior", state.defaultId.get());
+            assertEquals("prior", state.launchId.get());
+            assertTrue("the caller keeps its interrupt", Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+    }
 }

@@ -23,6 +23,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService;
+import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.Scope;
 import com.ditrix.edt.mcp.server.utils.ReferenceSearchBound;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
@@ -52,7 +53,7 @@ public class FindReferencesTool implements IMcpTool
     /** The bounded reference search itself; production is {@link MetadataReferenceService#findReferences}. */
     interface ReferenceSearch
     {
-        String find(String projectName, String objectFqn, ReferenceSearchBound bound);
+        String find(String projectName, String objectFqn, ReferenceSearchBound bound, Scope scope);
     }
 
     private final SearchScopeSettler searchScopeSettler;
@@ -73,8 +74,8 @@ public class FindReferencesTool implements IMcpTool
         BooleanSupplier onUiThread)
     {
         this(searchScopeSettler, uiRunner, onUiThread,
-            (projectName, objectFqn, bound) -> new MetadataReferenceService().findReferences(projectName,
-                objectFqn, bound),
+            (projectName, objectFqn, bound, scope) -> new MetadataReferenceService().findReferences(projectName,
+                objectFqn, bound, scope),
             System::nanoTime);
     }
 
@@ -103,6 +104,9 @@ public class FindReferencesTool implements IMcpTool
     /** Input param: FQN of the metadata object to find references to. */
     private static final String KEY_OBJECT_FQN = "objectFqn"; //$NON-NLS-1$
 
+    /** Input param: which part of the references to search for. */
+    private static final String KEY_SCOPE = "scope"; //$NON-NLS-1$
+
     @Override
     public String getName()
     {
@@ -128,6 +132,9 @@ public class FindReferencesTool implements IMcpTool
             .integerProperty("limit", //$NON-NLS-1$
                 "Max references to collect (default 100, max 500), overall, not per category; " //$NON-NLS-1$
                 + "the search itself stops one past it and says that more exist.") //$NON-NLS-1$
+            .enumProperty(KEY_SCOPE,
+                "What to search: all (default), metadata (no BSL code, fast), code (BSL code only)", //$NON-NLS-1$
+                Scope.ALL.value(), Scope.METADATA.value(), Scope.CODE.value())
             .build();
     }
 
@@ -167,6 +174,13 @@ public class FindReferencesTool implements IMcpTool
 
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String objectFqn = JsonUtils.extractStringArgument(params, KEY_OBJECT_FQN);
+        String scopeValue = JsonUtils.extractStringArgument(params, KEY_SCOPE);
+        Scope scope = Scope.of(scopeValue);
+        if (scope == null)
+        {
+            return ToolResult.error("scope must be one of 'all', 'metadata', 'code', but was '" + scopeValue //$NON-NLS-1$
+                + "'. Omit it to search both metadata and BSL code.").toJson(); //$NON-NLS-1$
+        }
 
         // Shared typed accessor (handles the "42.0" form and invalid/missing -> default), clamped to
         // [1, 500]. The limit bounds the search itself (issue #931): the scan stops one reference past
@@ -195,8 +209,8 @@ public class FindReferencesTool implements IMcpTool
             {
                 String result = com.ditrix.edt.mcp.server.host.HostKind.current() == com.ditrix.edt.mcp.server.host.HostKind.HEADLESS
                     ? ReadToolExecution.read(projectName, NAME,
-                        () -> referenceSearch.find(projectName, objectFqn, bound))
-                    : referenceSearch.find(projectName, objectFqn, bound);
+                        () -> referenceSearch.find(projectName, objectFqn, bound, scope))
+                    : referenceSearch.find(projectName, objectFqn, bound, scope);
                 resultRef.set(result);
             }
             catch (Exception e)

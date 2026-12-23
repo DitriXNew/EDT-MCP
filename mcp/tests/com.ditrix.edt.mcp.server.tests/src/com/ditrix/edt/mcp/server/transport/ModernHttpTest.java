@@ -386,11 +386,14 @@ public class ModernHttpTest
         {
             request.start();
             assertTrue(ready.await(MockedExchange.WAIT_S, java.util.concurrent.TimeUnit.SECONDS));
+            // A new subscription is told of an earlier change, here one of the tests before this one.
+            registry.notifyToolsListChanged(null);
+            long earlier = request.body().lines().filter(line -> line.contains("list_changed")).count();
             assertEquals(0, registry.broadcast("{\"method\":\"notifications/message\"}"));
-            assertEquals(tools ? 1 : 0, registry.notifyToolsListChanged());
+            assertEquals(tools ? 1 : 0, registry.notifyToolsListChanged(null));
             var frames = request.body().lines().filter(line -> line.startsWith("data: "))
                 .map(line -> JsonParser.parseString(line.substring(6)).getAsJsonObject()).toList();
-            assertEquals(tools ? 2 : 1, frames.size());
+            assertEquals(tools ? earlier + 2 : 1, frames.size());
             assertEquals("notifications/subscriptions/acknowledged", frames.get(0).get("method").getAsString());
             assertEquals(tools ? "{\"toolsListChanged\":true}" : "{}",
                 frames.get(0).getAsJsonObject("params").get("notifications").toString());

@@ -2894,6 +2894,14 @@
         },
         "projectName": {
           "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "all",
+            "metadata",
+            "code"
+          ],
+          "type": "string"
         }
       },
       "required": [

@@ -22,6 +22,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
+import com.ditrix.edt.mcp.server.utils.PendingInterrupt;
 import com.ditrix.edt.mcp.server.utils.git.GitCloneStaging;
 import com.ditrix.edt.mcp.server.utils.git.GitCloneTarget;
 import com.ditrix.edt.mcp.server.utils.git.GitFailureLog;
@@ -304,56 +305,46 @@ final class GitClone
             : GitProcess.runGitProcess(run, staging.path().getParent().toFile(), timeoutMillis, result -> exitedZero.set(true),
                 control.watch());
         control.afterGit.run();
-        return finishClone(target, staging, control, safeCommand, json, exitedZero.get());
+        // A registry shutdown interrupts this thread; the rollback must still wait and pause.
+        String output = json;
+        return PendingInterrupt.setAside(
+            () -> finishClone(target, staging, control, safeCommand, output, exitedZero.get()));
     }
 
     private static CloneRun finishClone(GitCloneTarget.Checked target, GitCloneStaging.Staging staging,
         CloneControl control, String safeCommand, String json, boolean exitedZero)
     {
         Path directory = target.real();
-        // A registry shutdown interrupts this thread; the rollback must still wait and pause, and the flag
-        // goes back afterwards.
-        boolean interrupted = Thread.interrupted();
-        try
+        boolean treeGone = control.watch().awaitExit(GitRunControl.EXIT_WAIT_MILLIS);
+        String notInstalled = null;
+        if (exitedZero && treeGone && control.conclude())
         {
-            boolean treeGone = control.watch().awaitExit(GitRunControl.EXIT_WAIT_MILLIS);
-            String notInstalled = null;
-            if (exitedZero && treeGone && control.conclude())
+            control.beforeInstall.accept(staging);
+            GitCloneStaging.Installed installed = GitCloneStaging.install(staging, target);
+            notInstalled = installed.refusal();
+            if (installed.ok())
             {
-                control.beforeInstall.accept(staging);
-                GitCloneStaging.Installed installed = GitCloneStaging.install(staging, target);
-                notInstalled = installed.refusal();
-                if (installed.ok())
+                JsonObject result = JsonParser.parseString(json).getAsJsonObject();
+                result.addProperty(GitCommand.KEY_COMMAND, safeCommand);
+                result.addProperty(GitCommand.KEY_DIRECTORY, directory.toString());
+                result.addProperty(GitCommand.KEY_NEXT_STEP, GitCloneResult.cloneNextStep(directory));
+                List<String> warnings = new ArrayList<>(GitCloneTarget.formatWarnings(directory));
+                if (installed.stagingLeftover() != null)
                 {
-                    JsonObject result = JsonParser.parseString(json).getAsJsonObject();
-                    result.addProperty(GitCommand.KEY_COMMAND, safeCommand);
-                    result.addProperty(GitCommand.KEY_DIRECTORY, directory.toString());
-                    result.addProperty(GitCommand.KEY_NEXT_STEP, GitCloneResult.cloneNextStep(directory));
-                    List<String> warnings = new ArrayList<>(GitCloneTarget.formatWarnings(directory));
-                    if (installed.stagingLeftover() != null)
-                    {
-                        // The clone is in place; only its emptied staging directory could not be removed.
-                        warnings.add("The clone is in place, but its emptied staging directory '" //$NON-NLS-1$
-                            + installed.stagingLeftover() + "' could not be removed: delete it by hand."); //$NON-NLS-1$
-                    }
-                    if (!warnings.isEmpty())
-                    {
-                        result.add(GitCommand.KEY_WARNINGS, GsonProvider.get().toJsonTree(warnings));
-                    }
-                    String success = GsonProvider.toJson(result);
-                    control.finished(success);
-                    return new CloneRun(true, success, null);
+                    // The clone is in place; only its emptied staging directory could not be removed.
+                    warnings.add("The clone is in place, but its emptied staging directory '" //$NON-NLS-1$
+                        + installed.stagingLeftover() + "' could not be removed: delete it by hand."); //$NON-NLS-1$
                 }
+                if (!warnings.isEmpty())
+                {
+                    result.add(GitCommand.KEY_WARNINGS, GsonProvider.get().toJsonTree(warnings));
+                }
+                String success = GsonProvider.toJson(result);
+                control.finished(success);
+                return new CloneRun(true, success, null);
             }
-            return rollBack(json, notInstalled, staging, directory, safeCommand, treeGone, control);
         }
-        finally
-        {
-            if (interrupted)
-            {
-                Thread.currentThread().interrupt();
-            }
-        }
+        return rollBack(json, notInstalled, staging, directory, safeCommand, treeGone, control);
     }
 
     /** Concludes the clone (unless a cancel won: then it reports a cancel), takes its staging back, builds the failure. */

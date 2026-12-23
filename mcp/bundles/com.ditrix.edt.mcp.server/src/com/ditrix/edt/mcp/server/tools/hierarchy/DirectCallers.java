@@ -22,6 +22,7 @@ import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.CallerNode;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.TransitiveContext;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerLocations.CallerInfo;
+import com.ditrix.edt.mcp.server.tools.hierarchy.CallerLocations.UnresolvedCall;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CandidateModules.CandidateScan;
 import com.ditrix.edt.mcp.server.utils.BslCallPreparation;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver.Match;
@@ -57,12 +58,13 @@ final class DirectCallers
         search.cutShort = scan.cutShort;
         scanSingleHopCandidates(ctx, scan.files, search, callers, diag);
         List<String> reasons = CallerReport.searchGapReasons(diag, search.cutShort);
-        if (search.unresolved > 0)
+        if (!search.unresolved.isEmpty())
         {
-            reasons.add(CallerReport.semanticGapReason(search.unresolved));
+            reasons.add(CallerReport.semanticGapReason(search.unresolved.size()));
         }
         return CallerReport.formatCallersOutput(root.modulePath, root.methodName, callers, search.totalReferences,
-            String.join("; ", reasons), search.stoppedAtLimit); //$NON-NLS-1$
+            String.join("; ", reasons), search.stoppedAtLimit) //$NON-NLS-1$
+            + CallerReport.gapTables(search.unresolved, ctx.unverified);
     }
 
     /** Each chunk releases both its heavy-parse slot and the BM read boundary before the next. */
@@ -125,7 +127,7 @@ final class DirectCallers
                 continue;
             }
             search.totalReferences += result.total();
-            search.unresolved += result.unresolved();
+            search.unresolved.addAll(result.unresolved());
             int remaining = Math.max(0, search.limit - callers.size());
             callers.addAll(result.callers().subList(0, Math.min(remaining, result.callers().size())));
         }
@@ -212,7 +214,7 @@ final class DirectCallers
         List<CallerInfo> matches = new ArrayList<>();
         int count = scanCandidateInvocations(module, local,
             path.equalsIgnoreCase(search.target.modulePath()), path, matches);
-        results.put(file, new CandidateCallers(count, local.unresolved, List.copyOf(matches)));
+        results.put(file, new CandidateCallers(count, List.copyOf(local.unresolved), List.copyOf(matches)));
         boolean provisional = !local.cutShort && deferred != null && ctx.preparation.hasPending(module);
         if (provisional)
         {
@@ -228,7 +230,7 @@ final class DirectCallers
         return provisional ? Candidate.UNCOUNTED : Candidate.COUNTED;
     }
 
-    private record CandidateCallers(int total, int unresolved, List<CallerInfo> callers) { }
+    private record CandidateCallers(int total, List<UnresolvedCall> unresolved, List<CallerInfo> callers) { }
 
     /**
      * Scans a single candidate module for invocations that resolve to the target method, appending a
@@ -294,7 +296,7 @@ final class DirectCallers
     {
         if (match == Match.UNRESOLVED)
         {
-            search.unresolved++;
+            search.unresolved.add(CallerLocations.unresolvedCall(inv, relToSrc, List.of(search.target)));
         }
         if (match != Match.MATCH)
         {
@@ -315,7 +317,7 @@ final class DirectCallers
         final BslCallTargetResolver.Target target;
         final int limit;
         final BooleanSupplier expired;
-        int unresolved;
+        final List<UnresolvedCall> unresolved = new ArrayList<>();
         int totalReferences;
         boolean cutShort;
         BslCallPreparation preparation;

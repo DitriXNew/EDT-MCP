@@ -771,4 +771,43 @@ public class AbstractMetadataWriteToolTest
             AbstractMetadataWriteTool.unwrapCauseMessage(after));
         assertEquals(refusal, AbstractMetadataWriteTool.unwrapCauseMessage(after));
     }
+
+    @Test
+    public void anInterruptBeforeTheExportDoesNotCostACommittedWriteItsFollowUp()
+    {
+        String previous = System.getProperty("eclipse.application"); //$NON-NLS-1$
+        List<Boolean> interruptedInTheFollowUp = new ArrayList<>();
+        try
+        {
+            System.setProperty("eclipse.application", HostKind.APPLICATION_ID); //$NON-NLS-1$
+            StubTool tool = new StubTool(new RecordingEnvironment(DiskExportState.DRAINED))
+            {
+                @Override
+                protected String executeOnUiThread(Map<String, String> params)
+                {
+                    Thread.currentThread().interrupt();
+                    return successJson();
+                }
+
+                @Override
+                protected String refreshAfterExportAwait(Map<String, String> params, String result,
+                    boolean drainEstablished)
+                {
+                    interruptedInTheFollowUp.add(Thread.currentThread().isInterrupted());
+                    return result;
+                }
+            };
+
+            assertEquals(successJson(), tool.execute(Map.of()));
+
+            assertEquals(List.of(Boolean.FALSE), interruptedInTheFollowUp);
+            assertTrue("the caller keeps its interrupt", Thread.currentThread().isInterrupted()); //$NON-NLS-1$
+        }
+        finally
+        {
+            Thread.interrupted();
+            if (previous == null) System.clearProperty("eclipse.application"); //$NON-NLS-1$
+            else System.setProperty("eclipse.application", previous); //$NON-NLS-1$
+        }
+    }
 }

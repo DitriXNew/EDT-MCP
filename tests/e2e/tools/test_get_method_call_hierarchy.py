@@ -1310,7 +1310,66 @@ EndProcedure
     assert_contains(transitive, "**Complete through depth 2:** no - 1 same-name call(s) could not be resolved",
                     "semantic gap reaches the transitive header")
     assert_not_contains(transitive, "No static callers found.", "incomplete empty graph has no negative claim")
+    for text in (single, transitive):
+        assert_contains(text, "| CommonModule.OK | Module | Unknown1094 | 2 | - |", "the unresolved call is named")
     _unchanged1094(snapshot, {OK_MODULE: source, OBJECT_1094: probe})
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="write-metadata")
+def test_module_obtained_by_name_1487_is_listed_with_its_literal_not_as_a_caller():
+    """The accessor returns whatever Eval gives, so its call stays unresolved: named, hinted, never a caller row."""
+    source = """Function CommonModule1487(Name) Export
+    Return Eval(Name);
+EndFunction
+
+Procedure ByName1487(Flag) Export
+    Module = Undefined;
+    If Flag Then
+        Module = OK.CommonModule1487("Calc");
+    EndIf;
+    Module.Add(1, 2);
+EndProcedure
+"""
+    _replace1094(OK_MODULE, source, "ByName1487")
+    snapshot = diff()
+    path = "CommonModules/Calc/Module.bsl"
+    row = "| CommonModule.OK | Module | ByName1487 | %s | OK.CommonModule1487(\"Calc\") |" % _line1094(source, "Module.Add")
+    single = _hierarchy1094(path, "Add")
+    assert {site[1] for site in _sites1094(single)} == {"Test"}, single
+    transitive = _hierarchy1094(path, "Add", depth=2)
+    assert {r["method"] for r in _transitive_rows(transitive)} == {"Test"}, transitive
+    for text in (single, transitive):
+        assert_contains(text, "no - 1 same-name call(s) could not be resolved", "the gap is counted")
+        assert_contains(text, row, "the gap is named with the literal of its receiver")
+    _unchanged1094(snapshot, {OK_MODULE: source})
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="write-metadata")
+def test_syntax_error_module_1487_is_named_and_an_omitted_last_semicolon_is_not_one():
+    accepted = """Procedure Tail1487() Export
+    #Region Body
+    Calc.Add(1, 2)
+    #EndRegion
+EndProcedure
+"""
+    _replace1094(OK_MODULE, accepted, "Tail1487")
+    clean = _hierarchy1094("CommonModules/Calc/Module.bsl", "Add")
+    assert {site[1] for site in _sites1094(clean)} == {"Test", "Tail1487"}, clean
+    assert_not_contains(clean, "**Complete:** no", "EDT accepts a last statement without a semicolon")
+
+    broken = accepted + """
+Procedure Broken1487() Export
+    A = = 1;
+EndProcedure
+"""
+    assert_ok(rewrite_module(_module_args(OK_MODULE), broken, skipSyntaxCheck=True), "write a syntax error")
+    wait_for_project_ready()
+    for depth in (1, 2):
+        text = _hierarchy1094("CommonModules/Calc/Module.bsl", "Add", depth=depth)
+        assert_contains(text, "1 module(s) have a syntax error", "the cause is a syntax error")
+        assert_not_contains(text, "no parse result", "the other cause is not claimed")
+        assert_contains(text, "| CommonModule.OK | Module | syntax error at line %s |" % _line1094(broken, "A = = 1"),
+                        "the module is named with the line of its first error")
 
 
 @e2e_test(tool="get_method_call_hierarchy", kind="write-metadata")

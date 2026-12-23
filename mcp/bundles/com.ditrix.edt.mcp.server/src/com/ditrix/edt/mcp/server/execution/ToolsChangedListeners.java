@@ -7,6 +7,9 @@ package com.ditrix.edt.mcp.server.execution;
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+
+import com.ditrix.edt.mcp.server.protocol.McpSession;
 
 /**
  * Transport adapters subscribe without retaining a mutable last-client sink. A listener only hands the change to its
@@ -16,17 +19,24 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class ToolsChangedListeners
 {
-    private static final Set<Runnable> LISTENERS = ConcurrentHashMap.newKeySet();
+    private static final Set<Consumer<McpSession>> LISTENERS = ConcurrentHashMap.newKeySet();
     private ToolsChangedListeners() { }
-    /** @param listener hands a change to its client's path without waiting for the client; one that throws is taken off */
-    public static void add(Runnable listener) { LISTENERS.add(listener); }
-    public static void remove(Runnable listener) { LISTENERS.remove(listener); }
-    /** Tells every listener that the tool list changed, on the caller's thread. */
-    public static void notifyChanged()
+    /**
+     * @param listener hands a change to its client's path without waiting for the client, if the change concerns it: it
+     *            is given what {@link #notifyChanged} was; one that throws is taken off
+     */
+    public static void add(Consumer<McpSession> listener) { LISTENERS.add(listener); }
+    public static void remove(Consumer<McpSession> listener) { LISTENERS.remove(listener); }
+    /**
+     * Tells every listener that a tool list changed, on the caller's thread.
+     *
+     * @param changed the client whose list changed, {@code null} for every client's
+     */
+    public static void notifyChanged(McpSession changed)
     {
-        for (Runnable listener : LISTENERS)
+        for (Consumer<McpSession> listener : LISTENERS)
         {
-            try { listener.run(); } catch (RuntimeException e) { LISTENERS.remove(listener); }
+            try { listener.accept(changed); } catch (RuntimeException e) { LISTENERS.remove(listener); }
         }
     }
 }

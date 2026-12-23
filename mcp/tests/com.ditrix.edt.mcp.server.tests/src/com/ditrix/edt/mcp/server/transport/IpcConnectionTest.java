@@ -540,7 +540,7 @@ public class IpcConnectionTest extends StdioTestSupport
             assertFalse(ar.getAsJsonObject("result").has("structuredContent"));
             assertTrue(br.getAsJsonObject("result").has("structuredContent"));
             // The notice is written on the connection's own delivery thread.
-            first.toolsChanged(); Poller.waitUntil("the first client is told", () -> a.size() == 3);
+            first.toolsChanged(null); Poller.waitUntil("the first client is told", () -> a.size() == 3);
             assertEquals(3, a.size()); assertEquals(2, b.size());
             assertEquals(McpConstants.METHOD_TOOLS_LIST_CHANGED, JsonParser.parseString(a.get(2)).getAsJsonObject().get("method").getAsString());
         }
@@ -817,7 +817,7 @@ public class IpcConnectionTest extends StdioTestSupport
             socket.write(TestFrames.initialized());
             socket.write(TestFrames.toolsList("102"));
             assertEquals(102, JsonParser.parseString(socket.read()).getAsJsonObject().get("id").getAsInt());
-            ToolsChangedListeners.notifyChanged();
+            ToolsChangedListeners.notifyChanged(null);
             ExecutorService reader = Executors.newSingleThreadExecutor();
             try
             {

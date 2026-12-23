@@ -21,11 +21,12 @@ import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.ToolsetState;
 import com.ditrix.edt.mcp.server.tools.Toolsets.Toolset;
 import com.ditrix.edt.mcp.server.tools.Toolsets;
+import com.ditrix.edt.mcp.server.utils.CurrentSession;
 
 /**
- * Reveals (or hides) tool groups for progressive tool disclosure. When the visible
- * set changes the server pushes {@code notifications/tools/list_changed} to any open
- * SSE stream (capability {@code tools.listChanged}); a client without an open stream
+ * Reveals (or hides) tool groups of the calling client for progressive tool disclosure. When its
+ * visible set changes the server pushes {@code notifications/tools/list_changed} to that client's open
+ * streams (capability {@code tools.listChanged}); a client without an open stream
  * re-requests {@code tools/list} to see the newly revealed tools.
  * <p>
  * Pass {@code toolsets} (one or more toolset ids from {@code list_toolsets}); set
@@ -99,7 +100,7 @@ public class EnableToolsetTool implements IMcpTool
             }
 
             boolean disable = JsonUtils.extractBooleanArgument(params, "disable", false); //$NON-NLS-1$
-            ToolsetState state = ToolsetState.getInstance();
+            ToolsetState state = ToolsetState.current();
 
             List<String> applied = new ArrayList<>();
             List<String> invalid = new ArrayList<>();
@@ -139,12 +140,12 @@ public class EnableToolsetTool implements IMcpTool
                     + "takes effect only if the user turns it on: Window → Preferences → MCP Server → Tools " //$NON-NLS-1$
                     + "→ Progressive disclosure."); //$NON-NLS-1$
 
-            // The visible tool set changed under progressive disclosure -> push
-            // notifications/tools/list_changed to any open SSE stream. Clients without
-            // an open stream rely on the pull path (the note tells them to re-list).
+            // The visible tool set of this client changed under progressive disclosure -> push
+            // notifications/tools/list_changed to its streams. A client without an open
+            // stream relies on the pull path (the note tells it to re-list).
             if (pd && !applied.isEmpty())
             {
-                SseStreamRegistry.getInstance().notifyToolsListChanged();
+                SseStreamRegistry.getInstance().notifyToolsListChanged(CurrentSession.get());
             }
 
             return result.toJson();

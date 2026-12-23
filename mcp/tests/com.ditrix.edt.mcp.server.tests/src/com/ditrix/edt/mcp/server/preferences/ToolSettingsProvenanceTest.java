@@ -23,6 +23,7 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.SseSink;
 import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 
 /**
@@ -138,7 +139,7 @@ public class ToolSettingsProvenanceTest
         store.setValue(PreferenceConstants.PREF_DISABLED_TOOLS,
             ToolSettingsService.serializeDisabledTools(ToolPreset.CODE_REVIEW.getDisabledTools()));
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(sink);
+        SseStreamRegistry.SseStream stream = SseSink.open(sink);
         try
         {
             service.setDisabledTools(new HashSet<>(ToolPreset.CODE_REVIEW.getDisabledTools()));
@@ -165,7 +166,7 @@ public class ToolSettingsProvenanceTest
         service.applyPreset(ToolPreset.CODE_REVIEW);
         service.applyPreset(ToolPreset.CUSTOM);
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(sink);
+        SseStreamRegistry.SseStream stream = SseSink.open(sink);
         try
         {
             service.applyPreset(ToolPreset.CODE_REVIEW);

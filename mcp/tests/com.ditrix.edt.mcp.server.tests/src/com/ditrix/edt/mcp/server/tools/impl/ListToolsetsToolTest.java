@@ -30,7 +30,7 @@ public class ListToolsetsToolTest
     @After
     public void tearDown()
     {
-        ToolsetState.getInstance().reset();
+        ToolsetState.current().reset();
     }
 
     @Test

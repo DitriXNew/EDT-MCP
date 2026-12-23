@@ -37,6 +37,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
+import com.ditrix.edt.mcp.server.Poller;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -44,6 +45,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.ConfigurationFileExportSupport.PublishedFile;
 import com.ditrix.edt.mcp.server.utils.ConfigurationFileExportSupport.SyncReading;
 import com.ditrix.edt.mcp.server.utils.ConfigurationFileExportSupport.SyncState;
+import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils;
 import com.e1c.g5.dt.applications.IApplication;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -543,5 +545,60 @@ public class ExportConfigurationToFileToolTest
     {
         assertTrue("expected an error payload, got: " + result, //$NON-NLS-1$
             result.contains("\"success\":false")); //$NON-NLS-1$
+    }
+
+    /** The stop's interrupt came before the wait for the infobase, which takes it: the wait must ask for the stop. */
+    @Test
+    public void aCancelledExportDoesNotWaitForABusyInfobase() throws Exception
+    {
+        LaunchLifecycleUtils.LaunchLock lock = LaunchLifecycleUtils.lockFor("CancelledExport", "app"); //$NON-NLS-1$ //$NON-NLS-2$
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread holder = new Thread(() -> {
+            assertTrue(lock.tryAcquire(0L, null).acquired());
+            held.countDown();
+            Poller.quietly(release);
+            lock.unlock();
+        }, "test: infobase holder"); //$NON-NLS-1$
+        holder.start();
+        IProject project = mock(IProject.class);
+        when(project.getName()).thenReturn("CancelledExport"); //$NON-NLS-1$
+        try
+        {
+            assertTrue(held.await(5, TimeUnit.SECONDS));
+            Thread.currentThread().interrupt();
+            org.junit.Assert.assertThrows(InterruptedException.class,
+                () -> FileExport.acquire(lock, project, "app", cancelledWithinTwoSeconds())); //$NON-NLS-1$
+        }
+        finally
+        {
+            Thread.interrupted();
+            release.countDown();
+            holder.join(5_000L);
+        }
+    }
+
+    private static BackgroundJobs.ProgressReporter cancelledWithinTwoSeconds()
+    {
+        return new BackgroundJobs.ProgressReporter()
+        {
+            @Override
+            public void add(String message)
+            {
+                // Not recorded.
+            }
+
+            @Override
+            public boolean isCancellationRequested()
+            {
+                return true;
+            }
+
+            @Override
+            public long remainingMillis()
+            {
+                return 2_000L;
+            }
+        };
     }
 }

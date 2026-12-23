@@ -602,4 +602,45 @@ public class CreateInfobaseRegistrationTest
         }).when(manager).delete(any());
         return manager;
     }
+
+    @Test
+    public void anInterruptedCallerStillRollsItsFailedRegistrationBack() throws Exception
+    {
+        var project = mock(IProject.class);
+        var applications = mock(IApplicationManager.class);
+        var infobases = recordingInfobases();
+        var associations = mock(IInfobaseAssociationManager.class);
+        when(applications.getApplications(project)).thenReturn(List.of());
+        Thread caller = Thread.currentThread();
+        doAnswer(call -> {
+            caller.interrupt();
+            throw new IllegalStateException("refused"); //$NON-NLS-1$
+        }).when(associations).associate(any(), any(), any());
+        var context = BranchContexts.toContext("feat/test"); //$NON-NLS-1$
+        Boolean[] interruptedInRollback = {null};
+        var tool = new InfobaseSetup()
+        {
+            @Override
+            void clearRegistrationCredentials(InfobaseReference ref,
+                    com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport.CredentialWriteGuard guard) throws Exception
+            {
+                guard.run(current -> interruptedInRollback[0] = caller.isInterrupted());
+            }
+        };
+        try
+        {
+            var result = JsonParser.parseString(tool.prepareInfobase(
+                InfobaseSetupContext.CreateContext.of(project, applications, infobases, associations),
+                context, "project", new InfobaseTarget(null, new ServerInfobaseTarget("host", "base")), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                new InfobaseCreation.CreationOptions("test", null, false, true, new InfobaseCreation.Credentials(null, null, null)), //$NON-NLS-1$
+                () -> context)).getAsJsonObject();
+            assertTrue(result.toString(), result.get("rollbackCompleted").getAsBoolean()); //$NON-NLS-1$
+            assertEquals(Boolean.FALSE, interruptedInRollback[0]);
+            assertTrue("the caller keeps its interrupt", caller.isInterrupted()); //$NON-NLS-1$
+        }
+        finally
+        {
+            Thread.interrupted();
+        }
+    }
 }

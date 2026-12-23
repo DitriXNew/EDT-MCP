@@ -51,8 +51,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
 import com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob;
 import com._1c.g5.v8.dt.metadata.mdclass.util.MdClassUtil;
-import com._1c.g5.v8.dt.metadata.mdtype.MdType;
-import com._1c.g5.v8.dt.metadata.mdtype.MdTypeSet;
 import com._1c.g5.v8.dt.metadata.mdtype.MdTypes;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
@@ -65,7 +63,47 @@ import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesRes
 public class MetadataReferenceService
 {
     private static final String SRC = "/src/"; //$NON-NLS-1$
+    private static final String LINE_NOT_RESOLVED = "line not resolved"; //$NON-NLS-1$
     private static final String UNKNOWN = "<unknown>"; //$NON-NLS-1$
+
+    /** Which part of the references a {@code find_references} search looks for. */
+    public enum Scope
+    {
+        ALL("all"), //$NON-NLS-1$
+        /** The metadata steps only: the code index is not searched. */
+        METADATA("metadata"), //$NON-NLS-1$
+        /** The code index only. */
+        CODE("code"); //$NON-NLS-1$
+
+        private final String value;
+
+        Scope(String value)
+        {
+            this.value = value;
+        }
+
+        public String value()
+        {
+            return value;
+        }
+
+        /** @return the scope of that value, {@link #ALL} for an absent one, {@code null} for an unknown one */
+        public static Scope of(String value)
+        {
+            if (value == null || value.isBlank())
+            {
+                return ALL;
+            }
+            for (Scope scope : values())
+            {
+                if (scope.value.equals(value))
+                {
+                    return scope;
+                }
+            }
+            return null;
+        }
+    }
 
     /**
      * Finds the references to the metadata object identified by {@code objectFqn}, within {@code
@@ -73,7 +111,7 @@ public class MetadataReferenceService
      * budget runs out, and the report then says so instead of claiming a total (issue #931).
      * Must be invoked on the UI thread (see {@code FindReferencesTool}).
      */
-    public String findReferences(String projectName, String objectFqn, ReferenceSearchBound bound)
+    public String findReferences(String projectName, String objectFqn, ReferenceSearchBound bound, Scope scope)
     {
         // Normalize Russian metadata type names: "Справочник.Номенклатура" -> "Catalog.Номенклатура"
         objectFqn = MetadataTypeUtils.normalizeFqn(objectFqn);
@@ -116,9 +154,10 @@ public class MetadataReferenceService
         }
         MdObject targetObject = resolvedTarget.object();
         ReferenceCollector collector = resolvedTarget.collector();
+        collector.scope = scope;
         try
         {
-            IProject baseProject = resolvedTarget.base();
+            IProject baseProject = scope == Scope.METADATA ? null : resolvedTarget.base();
             IBmModel baseModel = baseProject == null ? null
                 : BmModelResolver.resolve(baseProject, bmModelManager).getModel();
             collector.bslFromBase = baseModel != null;
@@ -382,20 +421,114 @@ public class MetadataReferenceService
         {
             note = note == null ? adoption : note + "\n\n" + adoption; //$NON-NLS-1$
         }
+        return formatReferences(objectFqn, collector, note) + typeSetSubscriptionsSection(
+            collector.typeSetSubscriptions, collector.sourceProject == null ? null : collector.sourceProject.getName());
+    }
+
+    private static String formatReferences(String objectFqn, ReferenceCollector collector, String note)
+    {
         ReferenceSearchBound bound = collector.bound;
         List<ReferenceInfo> refs = collector.getAllReferences();
+        String notes = joinNotes(collector.linesOutOfTime ? unresolvedLinesNote(bound.budgetMillis()) : null,
+            joinNotes(scopeNote(collector.scope), note));
+        boolean codeSearched = collector.scope != Scope.METADATA;
         if (bound.stopReason() == ReferenceSearchBound.StopReason.LIMIT)
         {
             // The reference past the limit was collected only to prove that more exist.
             return renderStoppedReport(objectFqn, refs.subList(0, Math.min(refs.size(), bound.limit())),
-                limitCountNotice(bound.limit()), limitStopNote(bound.limit()), note);
+                limitCountNotice(bound.limit()), limitStopNote(bound.limit()), notes, codeSearched);
         }
         if (bound.stopReason() == ReferenceSearchBound.StopReason.TIME_BUDGET)
         {
             return renderStoppedReport(objectFqn, refs, "", //$NON-NLS-1$
-                timeBudgetStopNote(bound.budgetMillis(), refs.size()), note);
+                timeBudgetStopNote(bound.budgetMillis(), refs.size()), notes, codeSearched);
         }
-        return renderReport(objectFqn, refs, note);
+        if (collector.linesOutOfTime)
+        {
+            // A module without lines is one row however many references it holds, so the rows are no total.
+            return renderStoppedReport(objectFqn, refs, "", null, notes, codeSearched); //$NON-NLS-1$
+        }
+        return switch (collector.scope)
+        {
+            case ALL -> renderReport(objectFqn, refs, notes);
+            case METADATA -> renderReport(objectFqn, refs, "**Metadata references found:** " + refs.size(), notes, //$NON-NLS-1$
+                "No metadata references found; BSL code was not searched.\n", false); //$NON-NLS-1$
+            case CODE -> renderReport(objectFqn, refs, "**Code references found:** " + refs.size(), notes, //$NON-NLS-1$
+                "No code references found; metadata was not searched.\n", true); //$NON-NLS-1$
+        };
+    }
+
+    private static String joinNotes(String first, String second)
+    {
+        if (first == null || second == null)
+        {
+            return first == null ? second : first;
+        }
+        return first + "\n\n" + second; //$NON-NLS-1$
+    }
+
+    /** Says what a narrowed search left out; {@code null} for a full one. */
+    static String scopeNote(Scope scope)
+    {
+        if (scope == Scope.ALL)
+        {
+            return null;
+        }
+        return "**Partial search:** scope=" + scope.value() + ", so " //$NON-NLS-1$ //$NON-NLS-2$
+            + (scope == Scope.METADATA ? "BSL code was" : "metadata objects and event subscriptions were") //$NON-NLS-1$ //$NON-NLS-2$
+            + " not searched and other references may exist. Use scope=all before renaming or deleting the object."; //$NON-NLS-1$
+    }
+
+    /** The code search found these modules, but the budget ended before their lines were read. */
+    static String unresolvedLinesNote(long budgetMillis)
+    {
+        return "**Lines not resolved:** the " + budgetText(budgetMillis) + " time budget ran out before every line " //$NON-NLS-1$ //$NON-NLS-2$
+            + "was read. A module marked '" + LINE_NOT_RESOLVED + "' refers to the object, possibly more than once, " //$NON-NLS-1$ //$NON-NLS-2$
+            + "so the number of references is unknown."; //$NON-NLS-1$
+    }
+
+    private static String budgetText(long budgetMillis)
+    {
+        return budgetMillis >= 1000 ? (budgetMillis / 1000) + " s" : budgetMillis + " ms"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The section on event subscriptions that fire for the object without naming it, kept apart from the
+     * references; empty when there is nothing to say.
+     */
+    static String typeSetSubscriptionsSection(TypeSetSubscriptions.Result result, String projectName)
+    {
+        if (result.subscriptions().isEmpty() && result.complete())
+        {
+            return ""; //$NON-NLS-1$
+        }
+        StringBuilder sb = new StringBuilder("\n### Event subscriptions that cover this object by a type set\n\n") //$NON-NLS-1$
+            .append("Not references and not counted above: the source holds a type set that includes this object, ") //$NON-NLS-1$
+            .append("not the object itself. The subscription fires for this object, and renaming or deleting ") //$NON-NLS-1$
+            .append("the object does not break it. Only subscriptions of project ").append(projectName) //$NON-NLS-1$
+            .append(" are checked.\n"); //$NON-NLS-1$
+        if (!result.complete())
+        {
+            sb.append("\n**List incomplete:** the time budget ran out or a source could not be read, so more ") //$NON-NLS-1$
+                .append("subscriptions may cover this object.\n"); //$NON-NLS-1$
+        }
+        if (!result.subscriptions().isEmpty())
+        {
+            sb.append('\n');
+        }
+        for (TypeSetSubscriptions.Covering subscription : result.subscriptions())
+        {
+            sb.append("- EventSubscription.").append(subscription.name()) //$NON-NLS-1$
+                .append(" - source ").append(String.join(", ", subscription.typeSets())) //$NON-NLS-1$ //$NON-NLS-2$
+                .append(" - event ").append(orNotSet(subscription.event())) //$NON-NLS-1$
+                .append(" - handler ").append(orNotSet(subscription.handler())).append('\n'); //$NON-NLS-1$
+        }
+        return sb.toString();
+    }
+
+    private static String orNotSet(String value)
+    {
+        return value == null || value.isBlank() ? "(not set)" : value; //$NON-NLS-1$
     }
 
     /**
@@ -433,39 +566,32 @@ public class MetadataReferenceService
      */
     static String timeBudgetStopNote(long budgetMillis, int shown)
     {
-        String budget = budgetMillis >= 1000 ? (budgetMillis / 1000) + " s" : budgetMillis + " ms"; //$NON-NLS-1$ //$NON-NLS-2$
-        return "**Search stopped early:** the " + budget + " time budget ran out after " + shown //$NON-NLS-1$ //$NON-NLS-2$
-            + " reference(s), so more may exist and the total is unknown. Each BSL reference costs a parse " //$NON-NLS-1$
-            + "of its module, so a smaller limit answers sooner; if list_projects shows a project that is " //$NON-NLS-1$
+        return "**Search stopped early:** the " + budgetText(budgetMillis) + " time budget ran out after " + shown //$NON-NLS-1$ //$NON-NLS-2$
+            + " reference(s), so more may exist and the total is unknown. A smaller limit or scope=metadata " //$NON-NLS-1$
+            + "(no code search) answers sooner; if list_projects shows a project that is " //$NON-NLS-1$
             + "not 'ready', the search covered the whole workspace - retry once every project is ready."; //$NON-NLS-1$
     }
 
     /** Pure report assembly, including the caveat even when no references were collected. */
     static String renderReport(String objectFqn, List<ReferenceInfo> refs, String note)
     {
-        return renderReport(objectFqn, refs, "**Total references found:** " + refs.size(), note); //$NON-NLS-1$
+        return renderReport(objectFqn, refs, "**Total references found:** " + refs.size(), note, //$NON-NLS-1$
+            "No references found.\n", true); //$NON-NLS-1$
     }
 
     /**
-     * Report of a search the bound stopped: the count line names what is SHOWN, never a total, and the
-     * stop paragraph comes before any scan-gap note.
+     * Report of a search the bound cut short: the count line names what is SHOWN, never a total, and the
+     * stop paragraph, if the walk itself stopped, comes before any other note.
      */
     private static String renderStoppedReport(String objectFqn, List<ReferenceInfo> refs, String countNotice,
-        String stopNote, String scanNote)
+        String stopNote, String otherNotes, boolean codeSearched)
     {
-        String note = scanNote == null ? stopNote : stopNote + "\n\n" + scanNote; //$NON-NLS-1$
-        return renderReport(objectFqn, refs, "**References shown:** " + refs.size() + countNotice, note, //$NON-NLS-1$
-            "No references found before the search stopped.\n"); //$NON-NLS-1$
+        return renderReport(objectFqn, refs, "**References shown:** " + refs.size() + countNotice, //$NON-NLS-1$
+            joinNotes(stopNote, otherNotes), "No references found before the search stopped.\n", codeSearched); //$NON-NLS-1$
     }
 
     private static String renderReport(String objectFqn, List<ReferenceInfo> refs, String countLine,
-        String note)
-    {
-        return renderReport(objectFqn, refs, countLine, note, "No references found.\n"); //$NON-NLS-1$
-    }
-
-    private static String renderReport(String objectFqn, List<ReferenceInfo> refs, String countLine,
-        String note, String emptyLine)
+        String note, String emptyLine, boolean codeSearched)
     {
         StringBuilder sb = new StringBuilder();
 
@@ -479,7 +605,10 @@ public class MetadataReferenceService
             sb.append(note).append("\n\n"); //$NON-NLS-1$
         }
 
-        sb.append(indexCoverageNote()).append("\n\n"); //$NON-NLS-1$
+        if (codeSearched)
+        {
+            sb.append(indexCoverageNote()).append("\n\n"); //$NON-NLS-1$
+        }
 
         if (totalCount == 0)
         {
@@ -773,7 +902,7 @@ public class MetadataReferenceService
 
     /**
      * Appends a module's line numbers as {@code [Line X; Line Y; ...]} to {@code sb}, or nothing
-     * when the list is empty. Pure helper extracted from {@link #formatOutput}.
+     * when the list is empty; an unknown line (0) is named as such. Pure helper extracted from {@link #formatOutput}.
      */
     private static void appendBslLines(StringBuilder sb, List<Integer> lines)
     {
@@ -788,7 +917,8 @@ public class MetadataReferenceService
             {
                 sb.append("; "); //$NON-NLS-1$
             }
-            sb.append("Line ").append(lines.get(i)); //$NON-NLS-1$
+            int line = lines.get(i);
+            sb.append(line == 0 ? LINE_NOT_RESOLVED : "Line " + line); //$NON-NLS-1$
         }
         sb.append("]"); //$NON-NLS-1$
     }
@@ -935,6 +1065,8 @@ public class MetadataReferenceService
         private String adoptedFromBase;
         /** Extensions holding an adopted copy whose BSL references the scan included. */
         private final java.util.Set<String> adopters = new java.util.LinkedHashSet<>();
+        /** The part of the references to look for; only a find_references search narrows it. */
+        Scope scope = Scope.ALL;
         /** Whether {@link #collect} leaves the BSL step to {@link #collectBslReferencesFromBase}. */
         boolean bslFromBase;
         private final IBmModel bmModel;
@@ -943,12 +1075,18 @@ public class MetadataReferenceService
         private final MdObject targetAsMdObject;
         /** The selected project's configuration, used for string-valued metadata references. */
         private final Configuration sourceConfiguration;
+        /** Subscriptions that cover the target by a type set; only a find_references search fills it. */
+        private TypeSetSubscriptions.Result typeSetSubscriptions = TypeSetSubscriptions.Result.NONE;
         private final int limit;
         /** Bounds the walk of a {@code find_references} search; unbounded for a strict scan. */
         final ReferenceSearchBound bound;
         private final List<ReferenceInfo> references = new ArrayList<>();
         /** Set to track unique references (category:path:feature) to avoid duplicates */
         private final java.util.Set<String> seenReferences = new java.util.HashSet<>();
+        /** Referring modules a bounded search found in the index and has no lines for yet, in the order found. */
+        private final Map<String, ReferringModule> pendingModules = new LinkedHashMap<>();
+        /** Whether the time budget ran out before the lines of every found module were read. */
+        private boolean linesOutOfTime;
         /** Reused across references so each .bsl is parsed at most once for line resolution. */
         private org.eclipse.emf.ecore.resource.ResourceSet lineResolveResourceSet;
         /**
@@ -1053,7 +1191,7 @@ public class MetadataReferenceService
          */
         private boolean capReached()
         {
-            return bound.isBounded() ? bound.shouldStop(references.size()) : references.size() >= limit * 10;
+            return bound.isBounded() ? bound.shouldStop(collected()) : references.size() >= limit * 10;
         }
 
         /** Whether an unbounded collection kept as many rows as its cap allows, so later rows may be missing. */
@@ -1065,7 +1203,13 @@ public class MetadataReferenceService
         /** Whether a bounded search must not do any more work at all; never true when unbounded. */
         private boolean stopped()
         {
-            return bound.isBounded() && bound.shouldStop(references.size());
+            return bound.isBounded() && bound.shouldStop(collected());
+        }
+
+        /** The rows the search holds at least: every module still without lines yields one row or more. */
+        private int collected()
+        {
+            return references.size() + pendingModules.size();
         }
 
         /**
@@ -1119,6 +1263,22 @@ public class MetadataReferenceService
         void collect(Supplier<BslReferenceSearch> searchLookup,
             Function<IProject, SearchDependenciesResult> searchScopeLookup)
         {
+            if (scope != Scope.CODE)
+            {
+                collectOutsideCode();
+            }
+
+            // 6. Collect BSL code references - applies to ANY IBmObject. MdObject targets add their
+            // produced types; MdObject and PredefinedItem targets can add adopted-extension copies.
+            if (scope != Scope.METADATA && !stopped() && !bslFromBase)
+            {
+                collectBslReferences(target, searchLookup, searchScopeLookup);
+            }
+        }
+
+        /** Steps 1-5 and the subscriptions that cover the object: everything but the code index. */
+        private void collectOutsideCode()
+        {
             IBmEngine engine = bmModel.getEngine();
 
             // 1. Collect direct back references - applies to ANY IBmObject. Checked like every later
@@ -1141,11 +1301,11 @@ public class MetadataReferenceService
                 collectStringMethodBindings(module);
             }
 
-            // 6. Collect BSL code references - applies to ANY IBmObject. MdObject targets add their
-            // produced types; MdObject and PredefinedItem targets can add adopted-extension copies.
-            if (!stopped() && !bslFromBase)
+            // Not a reference step: a limit that already stopped the references does not skip it.
+            if (sourceConfiguration != null && targetAsMdObject != null)
             {
-                collectBslReferences(target, searchLookup, searchScopeLookup);
+                typeSetSubscriptions = TypeSetSubscriptions.covering(targetAsMdObject,
+                    sourceConfiguration.getEventSubscriptions(), bound::timeLeft);
             }
         }
 
@@ -1291,7 +1451,7 @@ public class MetadataReferenceService
                 {
                     return;
                 }
-                TypeItem typeItem = getTypeItem(type);
+                TypeItem typeItem = TypeSetSubscriptions.typeItem(type);
                 if (typeItem instanceof IBmObject)
                 {
                     collectTypeItemBackReferences(engine, (IBmObject) typeItem);
@@ -1326,19 +1486,6 @@ public class MetadataReferenceService
 
                 addReference(new ReferenceInfo(category, sourcePath, feature, sourceObject));
             }
-        }
-
-        private TypeItem getTypeItem(EObject type)
-        {
-            if (type instanceof MdType)
-            {
-                return ((MdType) type).getType();
-            }
-            if (type instanceof MdTypeSet)
-            {
-                return ((MdTypeSet) type).getTypeSet();
-            }
-            return null;
         }
 
         private void collectPredefinedItemsReferences(IBmEngine engine, MdObject target)
@@ -1513,8 +1660,15 @@ public class MetadataReferenceService
                         + adoptedTargets.getFailureReason() + "); continuing with resolved targets."); //$NON-NLS-1$
                 }
 
-                searchAndCheckStability(search, target, targetURIs, searchDependencies, searchScopeLookup,
-                    adoptedTargets);
+                try
+                {
+                    searchAndCheckStability(search, target, targetURIs, searchDependencies, searchScopeLookup,
+                        adoptedTargets);
+                }
+                finally
+                {
+                    addPendingModules(search.provider());
+                }
             }
             catch (Exception e)
             {
@@ -1574,7 +1728,7 @@ public class MetadataReferenceService
                     throw e;
                 }
                 Log.info("BSL reference scan for project '" + safeProjectName(bslScope) //$NON-NLS-1$
-                    + "' stopped early (" + bound.stopReason() + ") after " + references.size() //$NON-NLS-1$ //$NON-NLS-2$
+                    + "' stopped early (" + bound.stopReason() + ") after " + collected() //$NON-NLS-1$ //$NON-NLS-2$
                     + " reference(s)."); //$NON-NLS-1$
                 return;
             }
@@ -1603,13 +1757,13 @@ public class MetadataReferenceService
             // says stop: Xtext polls it per candidate resource, so the INDEX WALK ends there,
             // not just the collection. An unbounded scan gets a monitor that never cancels.
             boolean dependencySnapshotStable = search.findReferences(bslScope, targetURIs,
-                this::collectBslReferenceDescription, bound.monitor(references::size),
+                this::collectBslReferenceDescription, bound.monitor(this::collected),
                 searchDependencies);
             if (target instanceof BasicRegister)
             {
                 boolean recordsComplete = BslRegisterRecordReferences.findReferences(
                     search.provider(), searchDependencies, targetURIs,
-                    this::collectBslReferenceDescription, bound.monitor(references::size));
+                    this::collectBslReferenceDescription, bound.monitor(this::collected));
                 if (!recordsComplete || !searchDependencies.hasSameSnapshot(
                     searchScopeLookup.apply(bslScope)))
                 {
@@ -1638,7 +1792,8 @@ public class MetadataReferenceService
 
         private void collectBslReferenceDescription(IReferenceDescription refDesc)
         {
-            if (capReached())
+            // A bounded search keeps what the index gave it even when the budget has just run out.
+            if (bound.isBounded() ? bound.stopReason() == ReferenceSearchBound.StopReason.LIMIT : capReached())
             {
                 return;
             }
@@ -1666,12 +1821,79 @@ public class MetadataReferenceService
             String modulePath = qualifyWithProject(extractModulePath(path), extractProjectName(path),
                 sourceProject == null ? null : sourceProject.getName());
 
-            // Extract line number - we need to load the EObject and use NodeModelUtils. This parse is
-            // the per-reference cost a bounded search caps (capReached above runs first).
-            int line = resolveLine(sourceUri);
+            if (bound.isBounded())
+            {
+                // The lines are read after the index walk, so the time they cost hides no module.
+                pendingModules.computeIfAbsent(path,
+                    key -> new ReferringModule(modulePath, key, new java.util.LinkedHashSet<>())).sources().add(sourceUri);
+                bound.recordCollected(collected());
+                return;
+            }
 
             // Use addReference for deduplication
+            addBslReference(modulePath, resolveLine(sourceUri), path);
+        }
+
+        private void addBslReference(String modulePath, int line, String path)
+        {
             addReference(new ReferenceInfo("BSL modules", modulePath, line, path)); //$NON-NLS-1$
+        }
+
+        /** A module the index names, with the places in it that refer to the target. */
+        private record ReferringModule(String modulePath, String path, java.util.Set<URI> sources)
+        {
+        }
+
+        /**
+         * Adds the rows of the modules the index walk found, with their lines while the time budget lasts and
+         * as one row without a line after that.
+         */
+        private void addPendingModules(IResourceServiceProvider provider)
+        {
+            List<ReferringModule> modules = new ArrayList<>(pendingModules.values());
+            pendingModules.clear();
+            for (ReferringModule module : modules)
+            {
+                Map<URI, Integer> lines = bound.timeLeft() ? readLines(provider, module.sources()) : Map.of();
+                for (URI source : module.sources())
+                {
+                    if (references.size() > bound.limit())
+                    {
+                        return;
+                    }
+                    Integer line = lines.get(source);
+                    if (line == null && bound.timeLeft())
+                    {
+                        line = resolveLine(source);
+                    }
+                    // The row past the limit is not shown, so its line is not missed.
+                    linesOutOfTime |= line == null && references.size() < bound.limit();
+                    addBslReference(module.modulePath(), line == null ? 0 : line, module.path());
+                }
+            }
+        }
+
+        /** The lines the module's text gives without loading the module; the rest need {@link #resolveLine}. */
+        Map<URI, Integer> readLines(IResourceServiceProvider provider, java.util.Set<URI> sources)
+        {
+            URI source = sources.iterator().next();
+            org.eclipse.xtext.parser.IParser parser = provider == null ? null
+                : provider.get(org.eclipse.xtext.parser.IParser.class);
+            if (parser == null || !source.isPlatformResource())
+            {
+                return Map.of();
+            }
+            try
+            {
+                var file = ProjectContext.workspaceFile(
+                    new org.eclipse.core.runtime.Path(source.trimFragment().toPlatformString(true)));
+                return BslReferenceLines.find(parser, BslModuleText.readFileText(file), sources);
+            }
+            catch (Exception e)
+            {
+                Log.warning("Cannot read reference lines from the text of " + source.trimFragment(), e); //$NON-NLS-1$
+                return Map.of();
+            }
         }
 
         private String extractModulePath(String path)
@@ -1700,8 +1922,8 @@ public class MetadataReferenceService
         }
 
         /**
-         * The line of one BSL reference. Package-visible so a headless test can count these calls: in
-         * production each one loads and parses the referring module (once per module per search).
+         * The line of one BSL reference, from the referring module loaded as a resource (once per module per
+         * search); 0 when it has none. Package-visible so a headless test can count these calls.
          */
         int resolveLine(URI sourceUri)
         {

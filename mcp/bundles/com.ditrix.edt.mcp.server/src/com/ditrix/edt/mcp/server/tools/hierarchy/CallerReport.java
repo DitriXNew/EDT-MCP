@@ -7,7 +7,12 @@
 package com.ditrix.edt.mcp.server.tools.hierarchy;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Stream;
 
 import org.eclipse.core.resources.IFile;
 
@@ -15,6 +20,7 @@ import com._1c.g5.v8.dt.bsl.model.Module;
 
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.CallerNode;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerLocations.CallerInfo;
+import com.ditrix.edt.mcp.server.tools.hierarchy.CallerLocations.UnresolvedCall;
 import com.ditrix.edt.mcp.server.tools.hierarchy.HierarchyRequest.RequestArgs;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.BslModuleAddress;
@@ -278,11 +284,15 @@ public final class CallerReport
         {
             reasons.add(diag.getUnloadableModules() + " module(s) could not be parsed"); //$NON-NLS-1$
         }
-        if (diag.getUnverifiedModules() > 0)
+        if (diag.getSyntaxErrorModules() > 0)
         {
-            reasons.add(diag.getUnverifiedModules()
-                + " module(s) could not be confirmed to have parsed cleanly, so a call inside them" //$NON-NLS-1$
-                + " may never have reached the syntax tree this search walks"); //$NON-NLS-1$
+            reasons.add(diag.getSyntaxErrorModules() + " module(s) have a syntax error, so a call inside them" //$NON-NLS-1$
+                + " may be missing from the syntax tree this search walks (listed below)"); //$NON-NLS-1$
+        }
+        if (diag.getUnparsedModules() > 0)
+        {
+            reasons.add(diag.getUnparsedModules() + " module(s) have no parse result, so it is unknown whether" //$NON-NLS-1$
+                + " all their calls were searched (listed below)"); //$NON-NLS-1$
         }
         if (diag.getUnresolvedCalls() > 0)
         {
@@ -344,7 +354,59 @@ public final class CallerReport
 
     public static String semanticGapReason(int count)
     {
-        return count + " same-name call(s) could not be resolved; static callers may be missing"; //$NON-NLS-1$
+        return count + " same-name call(s) could not be resolved; static callers may be missing (listed below)"; //$NON-NLS-1$
+    }
+
+    /** The most rows {@link #gapTables} prints per table; the rest is counted. */
+    static final int GAP_ROWS = 20;
+
+    /**
+     * The tables naming what a caller search could not settle, after the callers at every depth.
+     *
+     * @param unresolved the same-name calls without a proven target
+     * @param unverified the source-relative path of each module without a verified parse, and why
+     * @return the tables, or an empty string when there is nothing to name
+     */
+    static String gapTables(Collection<UnresolvedCall> unresolved, Map<String, BslMethodRecovery.ParseGap> unverified)
+    {
+        StringBuilder sb = new StringBuilder();
+        if (!unresolved.isEmpty())
+        {
+            sb.append("\n**Unresolved same-name calls:** any of these may be a caller. 'Receiver set by' is what the " //$NON-NLS-1$
+                + "method's text assigns to the receiver: a hint, not a resolved target.\n\n"); //$NON-NLS-1$
+            sb.append(MarkdownUtils.tableHeader("fqn", "moduleType", "Method", "Line", "Receiver set by")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            // Likely callers first, so that the cap does not hide them.
+            appendGapRows(sb, unresolved.stream().sorted(Comparator.comparing(call -> !call.namesTarget())).toList(),
+                call -> gapRow(call.modulePath(), call.methodName() == null ? "(module level)" : call.methodName(), //$NON-NLS-1$
+                    call.line() > 0 ? String.valueOf(call.line()) : "-", //$NON-NLS-1$
+                    call.receiver() == null ? "-" : call.receiver())); //$NON-NLS-1$
+        }
+        if (!unverified.isEmpty())
+        {
+            sb.append("\n**Modules that may hold unseen calls:**\n\n"); //$NON-NLS-1$
+            sb.append(MarkdownUtils.tableHeader("fqn", "moduleType", "Cause")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            appendGapRows(sb, List.copyOf(unverified.entrySet()), entry -> {
+                BslMethodRecovery.SyntaxIssue syntax = entry.getValue().syntax();
+                return gapRow(entry.getKey(), syntax == null ? "no parse result" //$NON-NLS-1$
+                    : "syntax error at line " + syntax.line()); //$NON-NLS-1$
+            });
+        }
+        return sb.toString();
+    }
+
+    private static <T> void appendGapRows(StringBuilder sb, List<T> rows, Function<T, String> row)
+    {
+        rows.stream().limit(GAP_ROWS).map(row).forEach(sb::append);
+        if (rows.size() > GAP_ROWS)
+        {
+            sb.append("\nand ").append(rows.size() - GAP_ROWS).append(" more\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    private static String gapRow(String modulePath, String... cells)
+    {
+        return MarkdownUtils.tableRow(Stream.concat(Stream.of(moduleAnswer(modulePath).markdownCells()),
+            Stream.of(cells)).toArray(String[]::new));
     }
 
     static String formatCallersOutput(String modulePath, String methodName,

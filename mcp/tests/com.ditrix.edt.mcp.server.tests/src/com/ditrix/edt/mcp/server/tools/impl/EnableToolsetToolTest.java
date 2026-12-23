@@ -26,7 +26,8 @@ import com.ditrix.edt.mcp.server.tools.ToolsetState;
 /**
  * Tests for {@link EnableToolsetTool}. The mutation targets only the in-memory
  * {@code ToolsetState} + the static catalogue, so {@code execute()} runs without
- * EDT services. {@code ToolsetState} is a singleton, so it is reset around each test.
+ * EDT services. No session is bound here, so the calls change the shared state, which is reset around
+ * each test.
  */
 public class EnableToolsetToolTest
 {
@@ -34,7 +35,7 @@ public class EnableToolsetToolTest
     @After
     public void reset()
     {
-        ToolsetState.getInstance().reset();
+        ToolsetState.current().reset();
     }
 
     @Test
@@ -93,7 +94,7 @@ public class EnableToolsetToolTest
         assertTrue(json.contains("\"applied\"")); //$NON-NLS-1$
         assertTrue(json.contains(Toolsets.CODE));
         // The runtime state changed regardless of the disclosure preference.
-        assertTrue(ToolsetState.getInstance().isVisible(Toolsets.CODE));
+        assertTrue(ToolsetState.current().isVisible(Toolsets.CODE));
     }
 
     @Test
@@ -111,13 +112,13 @@ public class EnableToolsetToolTest
     @Test
     public void testDisableFlagHidesToolset()
     {
-        ToolsetState.getInstance().enable(Toolsets.DEBUG);
+        ToolsetState.current().enable(Toolsets.DEBUG);
         Map<String, String> params = new HashMap<>();
         params.put("toolsets", Toolsets.DEBUG); //$NON-NLS-1$
         params.put("disable", "true"); //$NON-NLS-1$ //$NON-NLS-2$
         String json = new EnableToolsetTool().execute(params);
         assertTrue(json.contains("\"success\":true")); //$NON-NLS-1$
         assertTrue(json.contains("\"action\":\"disabled\"")); //$NON-NLS-1$
-        assertFalse(ToolsetState.getInstance().isVisible(Toolsets.DEBUG));
+        assertFalse(ToolsetState.current().isVisible(Toolsets.DEBUG));
     }
 }

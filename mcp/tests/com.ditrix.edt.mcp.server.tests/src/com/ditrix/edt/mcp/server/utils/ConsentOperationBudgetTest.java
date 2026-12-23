@@ -7,7 +7,6 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.*;
 
-import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.JobWaitInterrupt;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.McpServer;
 
@@ -302,13 +302,7 @@ public class ConsentOperationBudgetTest
         try
         {
             assertTrue(asking.await(5, TimeUnit.SECONDS));
-            // Eclipse swallows an interrupt that arrives while the caller is still scheduling the job.
-            while (!isWaitingForTheJob(caller))
-            {
-                assertTrue("the caller must get to its wait", caller.isAlive()); //$NON-NLS-1$
-                Thread.sleep(5);
-            }
-            caller.interrupt();
+            JobWaitInterrupt.interruptOnceWaiting(caller);
             assertEquals(BoundedJob.Outcome.INTERRUPTED, answer.get(5, TimeUnit.SECONDS).getOutcome());
             caller.join(5_000L);
             assertFalse(caller.isAlive());
@@ -322,11 +316,5 @@ public class ConsentOperationBudgetTest
             caller.join(5_000L);
         }
         assertFalse(mutated.get());
-    }
-
-    private static boolean isWaitingForTheJob(Thread caller)
-    {
-        return Arrays.stream(caller.getStackTrace()).anyMatch(
-            frame -> BoundedJob.Deadline.class.getName().equals(frame.getClassName()) && "await".equals(frame.getMethodName())); //$NON-NLS-1$
     }
 }

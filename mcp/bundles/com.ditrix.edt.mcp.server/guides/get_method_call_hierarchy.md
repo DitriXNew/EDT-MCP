@@ -32,7 +32,7 @@ The `Call Code` snippet is deliberately absent here: at a hundred rows the snipp
 
 ### Reading the header
 - `Complete through depth N: yes` means nothing was missed **within the depth you asked for and among static invocations**. Rows flagged `depth-limit` are the boundary of that answer, not a gap in it - that is why reaching the depth limit does not make the result incomplete.
-- `Complete through depth N: no` names the gaps: node/time budget, unreadable files, unloadable or unverified parses, or same-name calls without resolved targets. The true caller count is then unknown. A clean depth boundary is complete; a semantic gap is not. At `depth=1`, a search gap adds `Complete: no` above the table; an empty partial answer never claims "No static callers found."
+- `Complete through depth N: no` names the gaps: node/time budget, unreadable files, unloadable modules, modules with a syntax error or no parse result, or same-name calls without resolved targets. The true caller count is then unknown. A clean depth boundary is complete; a semantic gap is not. At `depth=1`, a search gap adds `Complete: no` above the table; an empty partial answer never claims "No static callers found."
 - `Repeat edges collapsed: N` counts edges that pointed at an already-listed caller. It is graph re-convergence (which includes recursion), and nothing was lost.
 
 ### Cost
@@ -46,6 +46,8 @@ The tool prefilters `.bsl` sources by method name, then resolves each candidate 
 
 If semantics gives no answer, shape fallback accepts unqualified calls in the defining module, qualified common-module calls, and `Documents.X.M()` / `Документы.X.M()` (also other bilingual manager collections) for exported manager targets, including SettingsStorages and Constants' `ValueManagerModule.bsl`. A known different semantic target wins over shape. Programmatic object Names are required; synonyms and shadowed qualifiers do not identify managers. Variables can hold objects or managers; without semantic identity, either target remains unresolved. Remaining same-name calls with unknown targets make the answer incomplete at every depth.
 
+A call on a module obtained by name (`Module = Common.CommonModule("Prices")`) is resolved only when EDT infers the module: the function's result for a name is not known statically, so otherwise the call is listed as unresolved, not as a caller. That table shows as a hint what the method assigns to the receiver, and lists the calls whose hint names the searched module first; read those methods to confirm.
+
 ## How outgoing calls are aggregated
 `outgoing` walks the AST of the chosen scope (a single method's body when `methodName` is given, otherwise the whole module) and groups every invocation by its `qualifier.method` pair. The qualifier token is derived from the call shape:
 - an unqualified local call (`DoWork(...)`) -> `(local)`;
@@ -58,6 +60,7 @@ Each distinct pair reports the number of call sites (`Count`) and the smallest s
 Markdown table.
 - Callers, `depth=1` (default): # / fqn / moduleType / Method / Line / Call Code.
 - Callers, `depth>1`: # / Level / fqn / moduleType / Method / Line / Via # / Flags (one row per unique caller) - see "Transitive callers" above.
+- Callers at any depth, when the search has such gaps (up to 20 rows each, then `and N more`): `Unresolved same-name calls` - fqn / moduleType / Method / Line / Receiver set by; `Modules that may hold unseen calls` - fqn / moduleType / Cause (`syntax error at line N`, whose message `get_module_structure` gives, or `no parse result`).
 - Callees: # / Called Method / Line / Call Code. Long or multi-line call expressions are compacted (comment lines stripped, body collapsed to `Name(...)`).
 - Outgoing: Qualifier / Method / Count / First line / ExtAPI (one row per distinct target, first-seen order).
 
@@ -76,5 +79,5 @@ Markdown table.
 - For `callers`/`callees`, `fqn` + `moduleType` must name the module that DEFINES the method; if the method is not found there the tool returns a not-found response listing the module's methods. The same applies to a scoped `outgoing` call (with `methodName`).
 - `callees` and `outgoing` list raw invocation names from the scanned body and do not resolve each target to its defining module.
 - `extApiPrefix` matching is literal on the call qualifier text (e.g. `ПрограммныйИнтерфейсСервисаТовары` starts with the default prefix); it does not resolve or open the qualifying module.
-- Caller searches at every depth have a shared 45s budget, including root retries and native type inference, and release the UI/BM read boundary between batches. A parse already started can overrun that deadline. Search gaps (including unreadable/unloadable/unverified modules) make the answer incomplete. A missing root AST returns an error pointing at the EDT Error Log.
+- Caller searches at every depth have a shared 45s budget, including root retries and native type inference, and release the UI/BM read boundary between batches. A parse already started can overrun that deadline. Search gaps (including unreadable or unloadable modules) make the answer incomplete. A missing root AST returns an error pointing at the EDT Error Log.
 - The `outgoing` mode is a clean-room implementation inspired by the idea behind edt-bridge's `edt_outgoing_calls` tool (Apache-2.0); no source was copied.

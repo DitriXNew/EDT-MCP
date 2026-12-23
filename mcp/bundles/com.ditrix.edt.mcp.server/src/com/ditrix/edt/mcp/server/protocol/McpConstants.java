@@ -66,6 +66,9 @@ public final class McpConstants
     /** Server name */
     public static final String SERVER_NAME = "edt-mcp-server"; //$NON-NLS-1$
     
+    /** The {@code clientInfo.name} the Multi-EDT proxy initializes each of its sessions with. */
+    public static final String PROXY_CLIENT_NAME = "edt-mcp-proxy"; //$NON-NLS-1$
+
     /** Plugin author */
     public static final String AUTHOR = "DitriX, Diversus23, Jimmo910"; //$NON-NLS-1$
     
@@ -116,6 +119,9 @@ public final class McpConstants
     /** MCP Protocol Version header */
     public static final String HEADER_PROTOCOL_VERSION = "MCP-Protocol-Version"; //$NON-NLS-1$
     
+    /** The id of the last event an SSE client received, sent when it opens the stream again */
+    public static final String HEADER_LAST_EVENT_ID = "Last-Event-ID"; //$NON-NLS-1$
+
     /** MCP Session ID header */
     public static final String HEADER_SESSION_ID = "MCP-Session-Id"; //$NON-NLS-1$
     

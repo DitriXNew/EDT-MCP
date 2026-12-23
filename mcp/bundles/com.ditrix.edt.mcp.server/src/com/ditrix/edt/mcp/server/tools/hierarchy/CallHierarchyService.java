@@ -264,7 +264,8 @@ public final class CallHierarchyService
                 request.limit, expired,
                 (frontier, remainingBudget, stillRunning) -> CallerExpansion.expandCallers(context, frontier, stillRunning));
 
-            return CallerReport.formatTransitiveCallersOutput(sourcePathOf(moduleFile), root.methodName, request, result);
+            return CallerReport.formatTransitiveCallersOutput(sourcePathOf(moduleFile), root.methodName, request, result)
+                + CallerReport.gapTables(context.unresolved.values(), context.unverified);
         }
         catch (Exception e)
         {

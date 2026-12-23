@@ -636,6 +636,71 @@ public class BoundedJobTest
         }));
     }
 
+    /** The plugin stop interrupts a committed job only after its grace, here in the middle of schedule(). */
+    @Test
+    public void aPluginStopLostWhileACommittedJobSchedulesEndsTheWait() throws Exception
+    {
+        assertEquals(Outcome.INTERRUPTED, outcomeInAJob(true, (jobs, id) -> { }, (jobs, id) -> {
+            Thread closer = new Thread(jobs::close, "test: plugin stop"); //$NON-NLS-1$
+            closer.setDaemon(true);
+            closer.start();
+            spinUntil("the plugin stop interrupts the worker", Thread::interrupted); //$NON-NLS-1$
+        }));
+    }
+
+    /** A caller of no background job: its interrupt came before the call, and Job.schedule() swallows it. */
+    @Test
+    public void aCallerThatArrivesInterruptedGetsInterruptedAndKeepsItsInterrupt()
+    {
+        CountDownLatch release = new CountDownLatch(1);
+        Thread.currentThread().interrupt();
+        try
+        {
+            BoundedJob.Result result = BoundedJob.run("test: interrupted caller", GENEROUS_TIMEOUT_MS, //$NON-NLS-1$
+                monitor -> release.await(SHORT_TIMEOUT_MS, TimeUnit.MILLISECONDS));
+
+            assertEquals(Outcome.INTERRUPTED, result.getOutcome());
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Thread.interrupted();
+            release.countDown();
+        }
+    }
+
+    /** The cancel of a job that never started tells the listeners, and that drops a pending interrupt. */
+    @Test
+    public void anInterruptRaisedBeforeTheDeadlineCancelsTheJobIsKept()
+    {
+        String jobName = "test: interrupted at the deadline " + System.nanoTime(); //$NON-NLS-1$
+        IJobChangeListener sleeper = new JobChangeAdapter()
+        {
+            @Override
+            public void aboutToRun(IJobChangeEvent event)
+            {
+                if (jobName.equals(event.getJob().getName()))
+                {
+                    event.getJob().sleep();
+                }
+            }
+        };
+        Job.getJobManager().addJobChangeListener(sleeper);
+        try
+        {
+            BoundedJob.Result result = BoundedJob.runWithCancellation(jobName, 100L, monitor -> { },
+                () -> Thread.currentThread().interrupt());
+
+            assertEquals(Outcome.TIMED_OUT_BEFORE_START, result.getOutcome());
+            assertTrue(Thread.currentThread().isInterrupted());
+        }
+        finally
+        {
+            Job.getJobManager().removeJobChangeListener(sleeper);
+            Thread.interrupted();
+        }
+    }
+
     private static Thread stopFromAnotherThread(BackgroundJobs jobs, String id)
     {
         Thread stopper = new Thread(() -> jobs.cancel(id), "test: stopper"); //$NON-NLS-1$
@@ -704,6 +769,12 @@ public class BoundedJobTest
      */
     private static Outcome outcomeInAJob(JobStep beforeCall, JobStep whileScheduling) throws Exception
     {
+        return outcomeInAJob(false, beforeCall, whileScheduling);
+    }
+
+    private static Outcome outcomeInAJob(boolean committed, JobStep beforeCall, JobStep whileScheduling)
+        throws Exception
+    {
         AtomicReference<Outcome> outcome = new AtomicReference<>();
         AtomicReference<Throwable> failure = new AtomicReference<>();
         CountDownLatch started = new CountDownLatch(1);
@@ -717,12 +788,15 @@ public class BoundedJobTest
                     // start() is out of the record's monitor: a stop can only be held by the worker's own check.
                     started.await();
                     String id = progress.jobId();
+                    assertTrue(!committed || progress.tryCommit());
                     beforeCall.run(jobs, id);
                     outcome.set(BoundedJob.run("test: bounded call of a job", GENEROUS_TIMEOUT_MS, //$NON-NLS-1$
-                        monitor -> release.await(SHORT_TIMEOUT_MS, TimeUnit.MILLISECONDS), null, job -> {
-                            job.schedule();
+                        monitor -> release.await(SHORT_TIMEOUT_MS, TimeUnit.MILLISECONDS), null,
+                        job -> McpJobs.schedule(job, scheduled -> {
+                            // First, so that the work is still running when the wait begins.
                             whileScheduling.run(jobs, id);
-                        }).getOutcome());
+                            scheduled.schedule();
+                        })).getOutcome());
                 }
                 catch (Throwable e) // NOSONAR reported on the test thread
                 {

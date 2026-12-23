@@ -6,12 +6,13 @@ getResponseType() == MARKDOWN, so the payload is in r.text (NOT r.structured).
 It walks the project's src/ tree, matches each line against a compiled Pattern,
 and renders markdown. outputMode selects the shape:
   - "full"  (default): "## Search Results for \"<q>\"" + "**Total:** N matching lines in M files"
-            + per-file "### <fqn> <moduleType>" sections with "**Line K:**" + ```bsl``` context blocks.
+            + per-file "### <fqn> <moduleType>" sections with "**Line K [<method>]:**" + ```bsl``` context blocks.
   - "count":           "## Search Count for \"<q>\"" + "**Total matching lines:** N in **M** files".
-  - "files":           "## Search Files for \"<q>\"" + a "| fqn | moduleType | Matching lines |" table.
+  - "files":           "## Search Files for \"<q>\"" + a "| fqn | moduleType | Matching lines | Methods |" table.
   - "lines":           "## Search Lines for \"<q>\"" + the "**Total:**" line of full mode + ONE
-            ```text``` fence of "<fqn> <moduleType>:<line>: <matched line verbatim>" rows (no per-file
+            ```text``` fence of "<fqn> <moduleType>:<line> [<method>]: <matched line verbatim>" rows (no per-file
             headings, no context: contextLines is ignored; limit caps the rows as in full).
+<method> is "Function X", "Procedure X" or "module body"; it is left out where the text does not delimit it.
 A query with no hits renders the literal sentinel "No matches found.".
 
 Read-only scenarios end with assert_no_diff(). Metadata-seeded scenarios compare a
@@ -98,6 +99,8 @@ def test_full_mode_finds_literal_token_in_real_file():
     # fence). A no-op tool that returns an empty result cannot produce this.
     assert_contains(r.text, "// TEST DEBUG",
                     "the matched source line must appear in the context block")
+    # The comment stands directly above OnStart, so it belongs to that method.
+    assert_contains(r.text, "**Line 5 [Procedure OnStart]:**", "the match heading names the enclosing method")
     # The fixture's only other files (Error, empty OK) do NOT contain this comment;
     # exactly one match in one file is the precise, broken-proof signal.
     assert_contains(r.text, "**Total:** 1 matching lines in 1 files",
@@ -143,9 +146,10 @@ def test_files_mode_lists_matching_file_with_count():
     assert_contains(r.text, 'Search Files for "Error"',
                     "files mode must use the files header")
     # The table row must name the file that contains the token, with its count.
-    assert_contains(r.text, "| fqn | moduleType | Matching lines |", "the address pair columns")
-    assert_contains(r.text, "| CommonModule.Error | Module | 1 |",
-                    "files mode must list the module that contains the token")
+    assert_contains(r.text, "| fqn | moduleType | Matching lines | Methods |",
+                    "the address pair, count and methods columns")
+    assert_contains(r.text, "| CommonModule.Error | Module | 1 | module body |",
+                    "files mode must list the module that contains the token, outside any method")
     # The OK module is empty -> it can never appear as a matching file.
     assert_not_contains(r.text, "CommonModule.OK",
                         "the empty OK module must never be reported as a match")
@@ -165,12 +169,12 @@ def test_files_mode_limit_and_alias_fetch_the_complete_tail():
                         "all pages keep the scan totals")
     assert first.text == alias.text, "maxResults remains an alias for limit"
     assert_contains(first.text, "next page: offset=1", "the first page offers an exact offset")
-    assert_contains(first.text, "| CommonModule.Calc | Module | 1 |", "first module")
+    assert_contains(first.text, "| CommonModule.Calc | Module | 1 | Add |", "first module and its Russian method")
     assert_not_contains(first.text, "CommonModule.DrySignal", "limit=1")
     assert_not_contains(first.text, "| Configuration |", "limit=1")
     assert_not_contains(tail.text, "CommonModule.Calc", "the previous module was skipped")
     assert_contains(tail.text, "| CommonModule.DrySignal | Module | 1 |", "second module")
-    assert_contains(tail.text, "| Configuration | ManagedApplicationModule | 1 |", "last module")
+    assert_contains(tail.text, "| Configuration | ManagedApplicationModule | 1 | OnStart |", "last module")
     assert_not_contains(tail.text, "next page", "the final page has no continuation")
     assert_no_diff("paging must not touch the project on disk")
 
@@ -255,7 +259,7 @@ def _lines_block(text):
 
 @e2e_test(tool="search_in_code", kind="read")
 def test_lines_mode_prints_address_line_text_without_file_headings():
-    """lines mode renders ONE fence of "<fqn> <moduleType>:<line>: <matched line verbatim>" rows.
+    """lines mode renders ONE fence of "<fqn> <moduleType>:<line> [<method>]: <matched line verbatim>" rows.
     The literal "A + B" is on line 2 of the CommonModule.Calc module, written with a leading
     TAB ("\\tВозврат A + B;"): the row must carry that tab byte-for-byte. No "### " file
     heading and no "**Line" block may appear - those are the full-mode shape."""
@@ -265,8 +269,8 @@ def test_lines_mode_prints_address_line_text_without_file_headings():
 
     assert_contains(r.text, 'Search Lines for "A + B"', "lines mode must use the lines header")
     rows = _lines_block(r.text)
-    assert "CommonModule.Calc Module:2: \tВозврат A + B;" in rows, \
-        "the Calc row must be fqn moduleType:line: + the verbatim source line:\n" + r.text
+    assert "CommonModule.Calc Module:2 [Function Add]: \tВозврат A + B;" in rows, \
+        "the Calc row must be fqn moduleType:line [method]: + the verbatim source line:\n" + r.text
     assert_contains(r.text, "**Total:** %d matching lines in %d files" % (len(rows), len(rows)),
                     "every match of this one-per-file literal is a row (no limit reached)")
     assert_not_contains(r.text, "### ", "lines mode has no per-file headings")
@@ -284,8 +288,8 @@ def test_lines_mode_ignores_context_lines():
                 {"projectName": PROJECT, "query": "EndProcedure", "outputMode": "lines",
                  "contextLines": 5})
     assert_ok(wide, "lines mode with contextLines=5")
-    assert _lines_block(wide.text) == [MANAGED_APP + ":4: EndProcedure",
-                                      MANAGED_APP + ":11: EndProcedure"], wide.text
+    assert _lines_block(wide.text) == [MANAGED_APP + ":4 [Procedure BeforeStart]: EndProcedure",
+                                      MANAGED_APP + ":11 [Procedure OnStart]: EndProcedure"], wide.text
     assert_not_contains(wide.text, "TODO", "a context neighbour must not leak into lines mode")
 
     narrow = call("search_in_code",
@@ -306,7 +310,7 @@ def test_lines_mode_respects_limit_and_prints_the_showing_notice():
     assert_ok(r, "lines mode capped at 1")
     assert_contains(r.text, "**Total:** 2 matching lines in 1 files (showing 1 of 2)",
                     "the truncation notice names the exact total")
-    assert _lines_block(r.text) == [MANAGED_APP + ":4: EndProcedure"], r.text
+    assert _lines_block(r.text) == [MANAGED_APP + ":4 [Procedure BeforeStart]: EndProcedure"], r.text
     assert_no_diff("a read tool must not touch the project on disk")
 
 

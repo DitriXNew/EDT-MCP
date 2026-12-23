@@ -30,7 +30,7 @@ public class McpToolRegistryVisibilityTest
     public void tearDown()
     {
         McpToolRegistry.getInstance().clear();
-        ToolsetState.getInstance().reset();
+        ToolsetState.current().reset();
     }
 
     @Test
@@ -41,7 +41,7 @@ public class McpToolRegistryVisibilityTest
 
         // Even with a toolset "revealed", disclosure is OFF headless, so the filter
         // is bypassed and the visible set is the full enabled set.
-        ToolsetState.getInstance().enable(Toolsets.DEBUG);
+        ToolsetState.current().enable(Toolsets.DEBUG);
 
         Set<String> enabled = names(registry.getEnabledTools());
         Set<String> visible = names(registry.getVisibleTools());

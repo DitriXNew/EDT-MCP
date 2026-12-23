@@ -38,6 +38,7 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.JobWaitInterrupt;
 import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
@@ -755,8 +756,7 @@ public class ImportConfigurationFromXmlToolTest
                 job -> job.schedule(60_000L))), "import-647-interrupted-queued"); //$NON-NLS-1$
         caller.setDaemon(true);
         caller.start();
-        Thread.sleep(300);
-        caller.interrupt();
+        JobWaitInterrupt.interruptOnceWaiting(caller);
         caller.join(SANE_WAIT_MS);
 
         assertFalse("the interrupted wait must return", caller.isAlive()); //$NON-NLS-1$
@@ -788,7 +788,7 @@ public class ImportConfigurationFromXmlToolTest
         {
             assertTrue("the body must be inside the refresh before the interrupt", //$NON-NLS-1$
                 lifecycle.awaitRefreshPolls(1, SANE_WAIT_MS));
-            caller.interrupt();
+            JobWaitInterrupt.interruptOnceWaiting(caller);
             caller.join(SANE_WAIT_MS);
 
             assertFalse("the interrupted wait must return", caller.isAlive()); //$NON-NLS-1$

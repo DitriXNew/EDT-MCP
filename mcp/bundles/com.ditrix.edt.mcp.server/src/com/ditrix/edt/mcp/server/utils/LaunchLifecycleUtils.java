@@ -410,8 +410,8 @@ public final class LaunchLifecycleUtils
          * the lock at all, and before the hold count that makes a re-entrant acquisition free — so
          * a pending flag would refuse in ~0 ms and the caller would report a contender that does
          * not exist AND skip its guarded work. The flag is therefore taken here and restored in the
-         * {@code finally}, the same dance {@code ApplicationSupport.readBounded} does one file over
-         * and for the same reason.
+         * {@code finally}, together with one that arrives during the wait. A caller whose cancellation
+         * may precede the wait passes a {@code monitor} that reports it.
          *
          * <p>With a {@code monitor} the wait is sliced into
          * {@link LaunchLifecycleUtils#LOCK_WAIT_SLICE_MS} pieces against a monotonic

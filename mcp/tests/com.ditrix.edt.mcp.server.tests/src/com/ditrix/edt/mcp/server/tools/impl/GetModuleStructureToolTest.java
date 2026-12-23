@@ -48,6 +48,7 @@ public class GetModuleStructureToolTest
             "\tValue = 2", "\t#EndIf", "EndProcedure");
         Module module = parseModule(source);
         assertNull(BslMethodRecovery.firstSyntaxIssue(module.eResource()));
+        assertFalse(BslMethodRecovery.isParseUnverified(module.eResource()));
 
         String result = new GetModuleStructureTool().formatStructure("CommonModule.Calc Module", module, source, false, false, false);
         assertFalse(result, result.contains("Incomplete EDT parse"));

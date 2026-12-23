@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -26,6 +27,9 @@ import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
  * {@code "No matches found."} sentinel is replaced by a line that says the scan is incomplete, so
  * an absence is never claimed on files that were never read.
  * <p>
+ * When the search names methods ({@link ResourceTextSearch#namingMethods}), {@code full} and {@code lines} print the
+ * enclosing method in brackets after the line number and {@code files} lists the methods of each module.
+ * <p>
  * Every rendering adds a warning line when the scope rejected every file
  * ({@link ResourceTextSearch#scopeMatchedNoFile()}): then nothing was searched, and a bare zero
  * would read as "the text is absent".
@@ -33,6 +37,14 @@ import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 public final class SearchResultFormatter
 {
     private static final String MATCHES = "Matching lines"; //$NON-NLS-1$
+
+    private static final String METHODS = "Methods"; //$NON-NLS-1$
+
+    /** Stands in a file row for matches whose method the module text does not tell. */
+    private static final String METHOD_UNKNOWN = "not determined"; //$NON-NLS-1$
+
+    /** How many methods a file row names; the rest are counted. */
+    private static final int METHODS_SHOWN = 10;
 
     /** The source kind of a text-template hit. */
     private static final String TEXT_TEMPLATE = "text template"; //$NON-NLS-1$
@@ -233,9 +245,16 @@ public final class SearchResultFormatter
         if (modules)
         {
             String[] pair = SearchHit.headers();
-            return search.getTextTemplates() == null
-                ? MarkdownUtils.tableHeader(pair[0], pair[1], MATCHES)
-                : MarkdownUtils.tableHeader(pair[0], pair[1], MATCHES, "Source"); //$NON-NLS-1$
+            List<String> headers = new ArrayList<>(List.of(pair[0], pair[1], MATCHES));
+            if (search.getTextTemplates() != null)
+            {
+                headers.add("Source"); //$NON-NLS-1$
+            }
+            if (search.namesMethods())
+            {
+                headers.add(METHODS);
+            }
+            return MarkdownUtils.tableHeader(headers.toArray(String[]::new));
         }
         return MarkdownUtils.tableHeader(SearchHit.headers()[0], MATCHES);
     }
@@ -288,13 +307,40 @@ public final class SearchResultFormatter
         {
             return MarkdownUtils.tableRow(hit.label(), count);
         }
-        String[] cells = hit.cells();
+        String[] pair = hit.cells();
+        List<String> cells = new ArrayList<>(List.of(pair[0], pair[1], count));
         if (search.getTextTemplates() != null)
         {
-            return MarkdownUtils.tableRow(cells[0], cells[1], count,
-                hit.isTemplate() ? TEXT_TEMPLATE : "BSL module"); //$NON-NLS-1$
+            cells.add(hit.isTemplate() ? TEXT_TEMPLATE : "BSL module"); //$NON-NLS-1$
         }
-        return MarkdownUtils.tableRow(cells[0], cells[1], count);
+        if (search.namesMethods())
+        {
+            cells.add(methodsCell(search.getMethodsByFile().get(entry.getKey())));
+        }
+        return MarkdownUtils.tableRow(cells.toArray(String[]::new));
+    }
+
+    /** The distinct methods of a file's matches, and that some match's method is not known; empty for a template. */
+    private static String methodsCell(ResourceTextSearch.FileMethods methods)
+    {
+        if (methods == null)
+        {
+            return ""; //$NON-NLS-1$
+        }
+        List<String> names = methods.names();
+        int shown = Math.min(names.size(), METHODS_SHOWN);
+        String text = String.join(", ", names.subList(0, shown)) + andMore(names.size() - shown); //$NON-NLS-1$
+        if (methods.complete())
+        {
+            return text;
+        }
+        return text.isEmpty() ? METHOD_UNKNOWN : text + ", " + METHOD_UNKNOWN; //$NON-NLS-1$
+    }
+
+    /** The bracketed method after a hit's line number, or nothing when it is not known. */
+    private static String methodSuffix(ResourceTextSearch.Match match)
+    {
+        return match.getMethod() == null ? "" : " [" + match.getMethod() + ']'; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private String formatFull(String query, ResourceTextSearch search)
@@ -324,7 +370,8 @@ public final class SearchResultFormatter
                         .append(fence).append("\n\n"); //$NON-NLS-1$
                     continue;
                 }
-                sb.append("**Line ").append(match.getLineNumber()).append(":**\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                sb.append("**Line ").append(match.getLineNumber()).append(methodSuffix(match)) //$NON-NLS-1$
+                    .append(":**\n"); //$NON-NLS-1$
                 sb.append("```").append(fenceLanguage).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
                 for (String contextLine : match.getContextLines())
                 {
@@ -339,7 +386,7 @@ public final class SearchResultFormatter
 
     /**
      * The compact rendering: the {@code full} totals and warnings, then ONE fence holding a
-     * {@code <name>:<line>: <matched line>} row per detailed match ({@link SearchHit#label()}). The line
+     * {@code <name>:<line> [<method>]: <matched line>} row per detailed match ({@link SearchHit#label()}). The line
      * is the file's own text ({@link ResourceTextSearch.Match#getLineText()}), never cut back out
      * of the numbered context; the context window is not printed. The fence is the {@code text}
      * language and is lengthened past the longest backtick run of the rows, so no source line can
@@ -368,6 +415,7 @@ public final class SearchResultFormatter
                 {
                     rows.append(':').append(match.getColumn()).append(" [").append(TEXT_TEMPLATE).append(']'); //$NON-NLS-1$
                 }
+                rows.append(methodSuffix(match));
                 rows.append(": ").append(match.getLineText()).append('\n'); //$NON-NLS-1$
             }
         }
@@ -423,11 +471,12 @@ public final class SearchResultFormatter
         {
             sb.append(sb.length() == 0 ? "" : ", ").append('`').append(path).append('`'); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        if (total > named.size())
-        {
-            sb.append(" and ").append(total - named.size()).append(" more"); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return sb.toString();
+        return sb.append(andMore(total - named.size())).toString();
+    }
+
+    private static String andMore(int unnamed)
+    {
+        return unnamed > 0 ? " and " + unnamed + " more" : ""; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**

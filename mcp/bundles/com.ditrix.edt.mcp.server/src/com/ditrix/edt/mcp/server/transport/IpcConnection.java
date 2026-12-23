@@ -28,6 +28,7 @@ import com.ditrix.edt.mcp.server.ipc.Handshake;
 import com.ditrix.edt.mcp.server.ipc.StdioBootstrap;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.McpSession;
 import com.ditrix.edt.mcp.server.dispatch.McpRequestRouter;
 import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
@@ -37,6 +38,7 @@ import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.host.DaemonThreads;
+import com.ditrix.edt.mcp.server.utils.CurrentSession;
 
 /** One authenticated UDS peer with private capabilities, response waiters and notification sink. */
 public final class IpcConnection implements AutoCloseable
@@ -94,6 +96,8 @@ public final class IpcConnection implements AutoCloseable
     private volatile boolean closed;
     private ClientCapabilities capabilities = ClientCapabilities.ABSENT;
     private final Handshake handshake = new Handshake();
+    /** This connection is the client's session. */
+    private final McpSession session = new McpSession();
 
     public IpcConnection(ServerRuntime server, McpProtocolHandler dispatcher, Consumer<String> sink)
     { this(server, dispatcher, sink, null); }
@@ -138,7 +142,11 @@ public final class IpcConnection implements AutoCloseable
             if (admission.answer() != null) { send(admission.answer()); }
             return;
         }
-        dispatch(frame, start, request);
+        // A stateless request belongs to no session, on this transport as on HTTP.
+        try (var bound = CurrentSession.bind(request.stateless() ? McpSession.SHARED : session))
+        {
+            dispatch(frame, start, request);
+        }
     }
 
     private void dispatch(String frame, long start, JsonRpcRequest request) throws IOException
@@ -330,10 +338,14 @@ public final class IpcConnection implements AutoCloseable
      * Tells this client that the tool list changed, without waiting for it: the notice is written by
      * {@link #deliveries}, in turn with this connection's outcomes. A notice handed over and not yet being written
      * says what a later change would, so a change made meanwhile hands over none: no more than one waits. A write the
-     * socket refuses closes this connection, as a call's answer does. Nothing is said before the handshake ends.
+     * socket refuses closes this connection, as a call's answer does. Nothing is said before the handshake ends, nor of
+     * a change of another client's list.
+     *
+     * @param changed the client whose list changed, {@code null} for every client's
      */
-    public void toolsChanged()
+    public void toolsChanged(McpSession changed)
     {
+        if (changed != null && changed != session) { return; }
         if (closed || !handshake.initialized() || !toolsChangedWaiting.compareAndSet(false, true)) { return; }
         try
         {

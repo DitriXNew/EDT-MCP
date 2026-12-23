@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -108,6 +109,9 @@ public class MetadataReferenceServiceBoundTest
     private static final class CountingCollector extends ReferenceCollector
     {
         final AtomicInteger parsed = new AtomicInteger();
+        /** The lines the text gives; the real reading finds nothing here. */
+        Map<URI, Integer> textLines = Map.of();
+        Runnable perParse = () -> { };
 
         CountingCollector(IBmModel model, int limit, ReferenceSearchBound bound)
         {
@@ -115,9 +119,16 @@ public class MetadataReferenceServiceBoundTest
         }
 
         @Override
+        Map<URI, Integer> readLines(IResourceServiceProvider provider, Set<URI> sources)
+        {
+            return textLines;
+        }
+
+        @Override
         int resolveLine(URI sourceUri)
         {
             parsed.incrementAndGet();
+            perParse.run();
             return 7;
         }
     }
@@ -295,6 +306,134 @@ public class MetadataReferenceServiceBoundTest
         assertTrue(report, report.contains("**References shown:** 3 (")); //$NON-NLS-1$
         assertTrue(report, report.contains("- Document.D2\n")); //$NON-NLS-1$
         assertFalse(report, report.contains("- Document.D3\n")); //$NON-NLS-1$
+    }
+
+    // ==================== lines are read after the walk ====================
+
+    private static URI module(int i)
+    {
+        return URI.createPlatformResourceURI("/Shop/src/CommonModules/M" + i + "/Module.bsl", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .appendFragment("/0"); //$NON-NLS-1$
+    }
+
+    /** A module is loaded only for a place its text did not give. */
+    @Test
+    public void aLineReadFromTheTextLoadsNoModule() throws Exception
+    {
+        ReferenceSearchBound bound = ReferenceSearchBound.of(10, 60_000L, System::nanoTime);
+        CountingCollector collector = new CountingCollector(mock(IBmModel.class), 10, bound);
+        collector.textLines = Map.of(module(0), 21, module(2), 23);
+        SearchDependenciesResult scope = readyScope();
+
+        collector.collectBslReferences(target(), () -> search(new CountingFinder(() -> { }, 3)), project -> scope);
+
+        assertEquals(1, collector.parsed.get());
+        String report = MetadataReferenceService.formatOutput(FQN, collector);
+        assertTrue(report, report.contains("**Total references found:** 3\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.M0 Module [Line 21]\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.M1 Module [Line 7]\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.M2 Module [Line 23]\n")); //$NON-NLS-1$
+    }
+
+    /** Every module the index named is in the answer, also when the budget ends while their lines are read. */
+    @Test
+    public void aBudgetSpentOnLinesListsTheRemainingModulesWithoutALine() throws Exception
+    {
+        AtomicLong now = new AtomicLong();
+        ReferenceSearchBound bound = ReferenceSearchBound.of(100, 35L, now::get);
+        CountingCollector collector = new CountingCollector(mock(IBmModel.class), 100, bound);
+        collector.perParse = () -> now.addAndGet(20_000_000L);
+        SearchDependenciesResult scope = readyScope();
+
+        collector.collectBslReferences(target(), () -> search(new CountingFinder(() -> { }, 5)), project -> scope);
+
+        assertEquals(2, collector.parsed.get());
+        String report = MetadataReferenceService.formatOutput(FQN, collector);
+        assertTrue(report, report.contains("**References shown:** 5\n\n**Lines not resolved:** the 35 ms time budget")); //$NON-NLS-1$
+        assertFalse(report, report.contains("**Total references found:**")); //$NON-NLS-1$
+        assertFalse(report, report.contains("**Search stopped early:**")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.M1 Module [Line 7]\n")); //$NON-NLS-1$
+        for (int i = 2; i < 5; i++)
+        {
+            assertTrue(report, report.contains("- CommonModule.M" + i + " Module [line not resolved]\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
+    public void aBudgetSpentOnTheWalkListsTheModulesFoundUntilThen() throws Exception
+    {
+        AtomicLong now = new AtomicLong();
+        CountingFinder finder = new CountingFinder(() -> now.addAndGet(10_000_000L));
+        ReferenceSearchBound bound = ReferenceSearchBound.of(100, 35L, now::get);
+        CountingCollector collector = new CountingCollector(mock(IBmModel.class), 100, bound);
+        SearchDependenciesResult scope = readyScope();
+
+        collector.collectBslReferences(target(), () -> search(finder), project -> scope);
+
+        assertEquals(0, collector.parsed.get());
+        String report = MetadataReferenceService.formatOutput(FQN, collector);
+        assertTrue(report, report.contains("**References shown:** " + finder.visited.get() + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(report, report.contains("**Search stopped early:** the 35 ms time budget")); //$NON-NLS-1$
+        assertTrue(report, report.contains("**Lines not resolved:**")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.M" + (finder.visited.get() - 1) //$NON-NLS-1$
+            + " Module [line not resolved]\n")); //$NON-NLS-1$
+    }
+
+    // ==================== a narrowed scope ====================
+
+    private static CountingCollector collect(MetadataReferenceService.Scope scope, int metadataRefs, int codeRefs)
+        throws Exception
+    {
+        ReferenceSearchBound bound = ReferenceSearchBound.of(10, 60_000L, System::nanoTime);
+        CountingCollector collector =
+            new CountingCollector(modelWithBackReferences(metadataRefs, new AtomicInteger()), 10, bound);
+        collector.scope = scope;
+        SearchDependenciesResult ready = readyScope();
+        collector.collect(() -> search(new CountingFinder(() -> { }, codeRefs)), project -> ready);
+        return collector;
+    }
+
+    @Test
+    public void aMetadataSearchSkipsTheCodeAndSaysSo() throws Exception
+    {
+        String report = MetadataReferenceService.formatOutput(FQN,
+            collect(MetadataReferenceService.Scope.METADATA, 2, 3));
+
+        assertTrue(report, report.contains("**Metadata references found:** 2\n\n**Partial search:** scope=metadata, " //$NON-NLS-1$
+            + "so BSL code was not searched and other references may exist.")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- Document.D1\n")); //$NON-NLS-1$
+        assertFalse(report, report.contains("### BSL Modules")); //$NON-NLS-1$
+        assertFalse(report, report.contains("**Total references found:**")); //$NON-NLS-1$
+        assertFalse(report, report.contains("**Index coverage:**")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aCodeSearchSkipsTheMetadataAndSaysSo() throws Exception
+    {
+        String report = MetadataReferenceService.formatOutput(FQN, collect(MetadataReferenceService.Scope.CODE, 2, 3));
+
+        assertTrue(report, report.contains("**Code references found:** 3\n\n**Partial search:** scope=code, " //$NON-NLS-1$
+            + "so metadata objects and event subscriptions were not searched")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- CommonModule.M2 Module [Line 7]\n")); //$NON-NLS-1$
+        assertFalse(report, report.contains("Document.D")); //$NON-NLS-1$
+        assertTrue(report, report.contains("**Index coverage:**")); //$NON-NLS-1$
+    }
+
+    /** Nothing found in one part never reads as an object without references. */
+    @Test
+    public void anEmptyNarrowedSearchDoesNotReadAsNoReferences() throws Exception
+    {
+        String metadata = MetadataReferenceService.formatOutput(FQN,
+            collect(MetadataReferenceService.Scope.METADATA, 0, 3));
+        assertTrue(metadata, metadata.endsWith("No metadata references found; BSL code was not searched.\n")); //$NON-NLS-1$
+
+        String code = MetadataReferenceService.formatOutput(FQN, collect(MetadataReferenceService.Scope.CODE, 2, 0));
+        assertTrue(code, code.endsWith("No code references found; metadata was not searched.\n")); //$NON-NLS-1$
+        for (String report : List.of(metadata, code))
+        {
+            assertFalse(report, report.contains("No references found.")); //$NON-NLS-1$
+            assertTrue(report, report.contains("Use scope=all before renaming or deleting the object.")); //$NON-NLS-1$
+        }
     }
 
     // ==================== strict scans stay unbounded ====================

@@ -15,10 +15,8 @@ import com.ditrix.edt.mcp.server.tools.hierarchy.HierarchyRequest;
 import java.lang.reflect.Constructor;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -68,6 +66,12 @@ public class GetMethodCallHierarchyResolutionTest
         var field = object.getClass().getDeclaredField(name); field.setAccessible(true); field.set(object, value);
     }
 
+    /** How many same-name calls the search left unresolved. */
+    private static int gaps(Object search) throws Exception
+    {
+        return ((List<?>)field(search, "unresolved")).size(); //$NON-NLS-1$
+    }
+
     /** A walk context whose initial resources are what the set holds now, as the root read lists them. */
     private static Object context(Object project, String projectName,
         org.eclipse.emf.ecore.resource.ResourceSet resources, Object host, Object resolver) throws Exception
@@ -107,7 +111,7 @@ public class GetMethodCallHierarchyResolutionTest
         method.setAccessible(true); return method.invoke(method.getDeclaringClass() == direct.getClass() ? direct : service, args);
     }
 
-    /** scanForTargets takes the level's diagnostics and its counted invocation URIs as one SemanticGaps. */
+    /** scanForTargets takes the level's diagnostics and its counted calls as one SemanticGaps. */
     private static Object[] withSemanticGaps(Object[] args) throws Exception
     {
         Class<?> owner = Class.forName("com.ditrix.edt.mcp.server.tools.hierarchy.CallerMatching"); //$NON-NLS-1$
@@ -142,13 +146,13 @@ public class GetMethodCallHierarchyResolutionTest
                 int count = path.equals(OBJECT) ? 1 : 0;
                 assertEquals(count, invoke(tool, "scanCandidateInvocations", module, search, //$NON-NLS-1$
                     false, CALLER, new ArrayList<>()));
-                assertEquals(0, field(search, "unresolved")); //$NON-NLS-1$
+                assertEquals(0, gaps(search));
             }
             var diag = new CallGraphTraversal.Diagnostics();
             Map<String, Object> found = new HashMap<>();
             assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, //$NON-NLS-1$
                 Map.of(CandidateModules.foldCase(NAME), List.of(target(OBJECT), target(MANAGER))),
-                found, diag, new HashSet<URI>(), (BooleanSupplier)() -> false, preparation));
+                found, diag, new HashMap<URI, Object>(), (BooleanSupplier)() -> false, preparation));
             assertEquals(1, found.size()); assertEquals(0, diag.getUnresolvedCalls());
             var parent = (CallGraphTraversal.Node)field(found.values().iterator().next(), "parent"); //$NON-NLS-1$
             assertEquals(identity(OBJECT).uri().toString(), parent.getKey());
@@ -191,7 +195,7 @@ public class GetMethodCallHierarchyResolutionTest
                     var target = construct("Target", payload, node); //$NON-NLS-1$
                     invoke(tool, "scanForTargets", module, CALLER, //$NON-NLS-1$
                         Map.of(BslCallTargetResolver.foldCase("i"), List.of(target)), new HashMap<>(), //$NON-NLS-1$
-                        new CallGraphTraversal.Diagnostics(), new HashSet<>(),
+                        new CallGraphTraversal.Diagnostics(), new HashMap<>(),
                         (BooleanSupplier)() -> false, preparation);
                 }
                 else
@@ -249,7 +253,7 @@ public class GetMethodCallHierarchyResolutionTest
                 List<Object> found = new ArrayList<>();
                 invoke(tool, "scanSingleHopCandidates", ctx, List.of(file), search, found, diag); //$NON-NLS-1$
                 assertEquals(1, found.size()); assertEquals(1, field(search, "totalReferences")); //$NON-NLS-1$
-                assertEquals(0, field(search, "unresolved")); //$NON-NLS-1$
+                assertEquals(0, gaps(search));
             }
             assertEquals(1, lookups.get()); assertEquals(1, slices.get());
             assertFalse(((BslCallPreparation)field(ctx, "preparation")).hasPending(module)); //$NON-NLS-1$
@@ -319,7 +323,7 @@ public class GetMethodCallHierarchyResolutionTest
                 assertEquals(1, found.size()); assertEquals(3, field(search, "totalReferences")); //$NON-NLS-1$
                 assertEquals("CommonModules/Mixed/Module.bsl", //$NON-NLS-1$
                     field(found.get(0), "modulePath")); //$NON-NLS-1$
-                assertEquals(0, field(search, "unresolved")); //$NON-NLS-1$
+                assertEquals(0, gaps(search));
             }
             assertEquals(Integer.valueOf(1), lookups.get(resolved.getMethodAccess()));
             assertEquals(Integer.valueOf(2), lookups.get(unresolved.getMethodAccess()));
@@ -473,7 +477,7 @@ public class GetMethodCallHierarchyResolutionTest
                         assertSame(failure, thrown.getCause());
                         assertEquals(1, resolutions.get() - before);
                         assertEquals(0,
-                            transitive ? diag.getUnresolvedCalls() : field(search, "unresolved")); //$NON-NLS-1$
+                            transitive ? diag.getUnresolvedCalls() : gaps(search));
                         String error = ProjectRestartEvidence.withReadScope(
                             "Ext", "Base", () -> (String)invokeUnchecked( //$NON-NLS-1$ //$NON-NLS-2$
                                 tool, "callerSearchFailure", "Ext", failure)); //$NON-NLS-1$ //$NON-NLS-2$
@@ -485,7 +489,7 @@ public class GetMethodCallHierarchyResolutionTest
                         future.get(5, java.util.concurrent.TimeUnit.SECONDS);
                         assertEquals(26, resolutions.get() - before);
                         assertEquals(26,
-                            transitive ? diag.getUnresolvedCalls() : field(search, "unresolved")); //$NON-NLS-1$
+                            transitive ? diag.getUnresolvedCalls() : gaps(search));
                     }
                     assertTrue(direct.isEmpty());
                     assertTrue(found.isEmpty());
@@ -533,12 +537,12 @@ public class GetMethodCallHierarchyResolutionTest
             var search = construct("CallerSearch", identity(MANAGER), 100, (BooleanSupplier)() -> false);
             List<Object> found = new ArrayList<>();
             assertEquals(1, invoke(tool, "scanCandidateInvocations", module, search, false, CALLER, found));
-            assertEquals(1, found.size()); assertEquals(0, field(search, "unresolved"));
+            assertEquals(1, found.size()); assertEquals(0, gaps(search));
             assertEquals(CALLER, field(found.get(0), "modulePath"));
             assertEquals("Caller", field(found.get(0), "callerMethodName"));
             var other = construct("CallerSearch", identity(OBJECT), 100, (BooleanSupplier)() -> false);
             assertEquals(0, invoke(tool, "scanCandidateInvocations", module, other, false, CALLER, new ArrayList<>()));
-            assertEquals(0, field(other, "unresolved"));
+            assertEquals(0, gaps(other));
         }
     }
 
@@ -556,7 +560,7 @@ public class GetMethodCallHierarchyResolutionTest
                 assertEquals(0, invoke(tool, "scanCandidateInvocations", module, search, false, CALLER, found));
                 assertTrue(found.isEmpty());
                 int gaps = 1;
-                assertEquals(gaps, field(search, "unresolved"));
+                assertEquals(gaps, gaps(search));
                 String output = (String)invoke(tool, "formatCallersOutput", path, NAME, found, 0,
                     CallerReport.semanticGapReason(gaps));
                 assertTrue(output, output.contains("**Complete:** no"));
@@ -579,7 +583,7 @@ public class GetMethodCallHierarchyResolutionTest
                 var diag = new CallGraphTraversal.Diagnostics();
                 Map<String, Object> found = new HashMap<>();
                 assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, targets, found,
-                    diag, new HashSet<URI>(), (BooleanSupplier)() -> false));
+                    diag, new HashMap<URI, Object>(), (BooleanSupplier)() -> false));
                 assertTrue(found.isEmpty());
                 assertEquals(1, diag.getUnresolvedCalls());
                 var root = new CallGraphTraversal.Node("root", null, true);
@@ -601,7 +605,7 @@ public class GetMethodCallHierarchyResolutionTest
         var search = construct("CallerSearch", identity(OBJECT), 100, (BooleanSupplier)() -> false);
         List<Object> found = new ArrayList<>();
         assertEquals(0, invoke(tool, "scanCandidateInvocations", module, search, false, CALLER, found));
-        assertEquals(1, field(search, "unresolved"));
+        assertEquals(1, gaps(search));
         String output = (String)invoke(tool, "formatCallersOutput", OBJECT, NAME, found, 0,
             CallerReport.semanticGapReason(1));
         assertTrue(output, output.contains("**Complete:** no - 1 same-name call(s) could not be resolved"));
@@ -673,7 +677,7 @@ public class GetMethodCallHierarchyResolutionTest
         Map<String, Object> found = new HashMap<>();
         var diag = new CallGraphTraversal.Diagnostics();
         assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, targets, found,
-            diag, new HashSet<URI>(), (BooleanSupplier)() -> false));
+            diag, new HashMap<URI, Object>(), (BooleanSupplier)() -> false));
         assertEquals(1, calls.get()); assertEquals(1, found.size()); assertFalse(diag.hasFailures());
         Object discovered = found.values().iterator().next();
         var parent = (CallGraphTraversal.Node)field(discovered, "parent");
@@ -688,7 +692,7 @@ public class GetMethodCallHierarchyResolutionTest
         Map<String, List<Object>> targets = Map.of(CandidateModules.foldCase(NAME),
             List.of(target(MANAGER), target(OBJECT)));
         var diag = new CallGraphTraversal.Diagnostics();
-        Set<URI> gaps = new HashSet<>();
+        Map<URI, Object> gaps = new HashMap<>();
         for (int level = 0; level < 2; level++)
         {
             assertEquals(false, invoke(tool, "scanForTargets", module, CALLER, targets, new HashMap<>(),
@@ -718,7 +722,7 @@ public class GetMethodCallHierarchyResolutionTest
         var diag = new CallGraphTraversal.Diagnostics();
         assertEquals(true, invoke(tool(resolver), "scanForTargets", module, CALLER,
             Map.of(CandidateModules.foldCase(NAME), List.of(target(MANAGER))), found, diag,
-            new HashSet<URI>(), (BooleanSupplier)expired::get));
+            new HashMap<URI, Object>(), (BooleanSupplier)expired::get));
         assertTrue(found.isEmpty()); assertEquals(0, diag.getUnresolvedCalls());
         assertFalse(((DynamicFeatureAccess)call.getMethodAccess()).isSetFeatureEntries());
     }
@@ -739,7 +743,7 @@ public class GetMethodCallHierarchyResolutionTest
             moduleWithCall(managerCall("Documents", "QueryOrder", NAME)), search, false, CALLER, found));
         assertTrue(found.isEmpty());
         assertEquals(true, field(search, "cutShort"));
-        assertEquals(0, field(search, "unresolved"));
+        assertEquals(0, gaps(search));
         String output = (String)invoke(tool, "formatCallersOutput", MANAGER, NAME, found, 0,
             "the 45s time budget cut the search, so the true number of callers is unknown");
         assertTrue(output, output.contains("**Complete:** no - the 45s time budget"));
@@ -765,7 +769,7 @@ public class GetMethodCallHierarchyResolutionTest
                 var diag = new CallGraphTraversal.Diagnostics();
                 assertEquals(true, invoke(tool, "scanForTargets", module, CALLER, //$NON-NLS-1$
                     Map.of(CandidateModules.foldCase(NAME), List.of(target(MANAGER))), found, diag,
-                    new HashSet<URI>(), (BooleanSupplier)expired::get));
+                    new HashMap<URI, Object>(), (BooleanSupplier)expired::get));
                 assertTrue(found.isEmpty());
                 assertEquals(0, diag.getUnresolvedCalls());
             }
@@ -778,7 +782,7 @@ public class GetMethodCallHierarchyResolutionTest
                     search, false, CALLER, found));
                 assertTrue(found.isEmpty());
                 assertEquals(true, field(search, "cutShort")); //$NON-NLS-1$
-                assertEquals(0, field(search, "unresolved")); //$NON-NLS-1$
+                assertEquals(0, gaps(search));
                 String output = (String)invoke(tool, "formatCallersOutput", MANAGER, NAME, found, 0, //$NON-NLS-1$
                     "the 45s time budget cut the search, so the true number of callers is unknown"); //$NON-NLS-1$
                 assertTrue(output, output.contains("**Complete:** no - the 45s time budget")); //$NON-NLS-1$
@@ -842,7 +846,7 @@ public class GetMethodCallHierarchyResolutionTest
                 moduleWithCall(managerCall("Documents", "QueryOrder", NAME)), search, false,
                 CALLER, new ArrayList<>()));
         assertTrue(failure.getCause() instanceof org.eclipse.core.runtime.OperationCanceledException);
-        assertEquals(0, field(search, "unresolved"));
+        assertEquals(0, gaps(search));
         assertEquals(false, field(search, "cutShort"));
     }
 

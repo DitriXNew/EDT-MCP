@@ -92,9 +92,9 @@ public abstract class ToolPresetSessionTestSupport
         }
         configureLaunch(null);
         previousTools = registry.getAllTools();
-        previousToolsets = ToolsetState.getInstance().getEnabledToolsetIds();
+        previousToolsets = ToolsetState.current().getEnabledToolsetIds();
         BuiltInToolRegistrar.registerAll(registry);
-        ToolsetState.getInstance().reset();
+        ToolsetState.current().reset();
         assertFalse("these tests require full disclosure", Toolsets.isProgressiveDisclosureEnabled());
         log = Platform.getLog(FrameworkUtil.getBundle(ToolSettingsService.class));
         log.addLogListener(listener);
@@ -121,8 +121,8 @@ public abstract class ToolPresetSessionTestSupport
         }
         if (previousToolsets != null)
         {
-            ToolsetState.getInstance().reset();
-            previousToolsets.forEach(ToolsetState.getInstance()::enable);
+            ToolsetState.current().reset();
+            previousToolsets.forEach(ToolsetState.current()::enable);
         }
         if (plugin != null)
         {

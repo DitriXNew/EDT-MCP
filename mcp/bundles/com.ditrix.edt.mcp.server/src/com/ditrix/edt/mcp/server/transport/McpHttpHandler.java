@@ -8,8 +8,10 @@ package com.ditrix.edt.mcp.server.transport;
 
 import java.io.IOException;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.ditrix.edt.mcp.server.utils.ServerTiming;
@@ -21,12 +23,15 @@ import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.dispatch.McpRequestRouter;
 import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.protocol.McpSession;
 import com.ditrix.edt.mcp.server.protocol.McpSessionRegistry;
 import com.ditrix.edt.mcp.server.protocol.ServerResponses;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
+import com.ditrix.edt.mcp.server.utils.CurrentSession;
 import com.ditrix.edt.mcp.server.utils.EdtVersion;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
@@ -49,7 +54,7 @@ import com.sun.net.httpserver.HttpHandler;
  * {@code DELETE /mcp} closes it. A message that is not a valid request is refused first ({@code -32700}
  * or {@code -32600}), before its session is looked at. The
  * session also carries the capabilities ITS client declared, so two clients cannot format each
- * other's responses.
+ * other's responses, and the {@link McpSession} every request of it runs under.
  *
  * <p>The SSE GET stream is deliberately outside that rule: it carries no JSON-RPC method, runs no
  * tool and only receives server notifications, and clients such as LM Studio open it BEFORE they
@@ -97,6 +102,25 @@ public class McpHttpHandler implements HttpHandler
             return OTHER;
         }
     }
+
+    /** How often an SSE stream says that it is alive. */
+    private static final long HEARTBEAT_MS = 5_000L;
+
+    /** Package-visible so a test can advance the time instead of waiting for it. */
+    StreamClock streamClock = new StreamClock()
+    {
+        @Override
+        public long millis()
+        {
+            return TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
+        }
+
+        @Override
+        public void pause(long millis) throws InterruptedException
+        {
+            Thread.sleep(millis);
+        }
+    };
 
     /** Event ID counter for SSE - AtomicLong for thread safety across concurrent SSE streams */
     private final AtomicLong eventIdCounter = new AtomicLong(0);
@@ -447,6 +471,7 @@ public class McpHttpHandler implements HttpHandler
             Route route = Route.of(request);
             ClientCapabilities sessionCapabilities = null;
             String presentedSessionId = null;
+            McpSession client = McpSession.SHARED;
             if (request != null && request.stateless())
             {
                 sessionCapabilities = McpRequestRouter.parseClientCapabilities(request).withPlainTextMode(plainTextMode);
@@ -464,9 +489,15 @@ public class McpHttpHandler implements HttpHandler
                     return false;
                 }
                 sessionCapabilities = sessionCapabilities.withPlainTextMode(plainTextMode);
+                client = sessions.clientOf(presentedSessionId);
+                if (client == null)
+                {
+                    // A DELETE closed it since: what this request changes goes with the session.
+                    client = new McpSession();
+                }
             }
 
-            try
+            try (var bound = CurrentSession.bind(client))
             {
                 return route(exchange, requestBody, request, startNanos, route, sessionCapabilities, presentedSessionId);
             }
@@ -555,7 +586,8 @@ public class McpHttpHandler implements HttpHandler
                 // wrong in both directions: it tells a client whose initialize failed that it may
                 // proceed, and it spends a slot toward MAX_SESSIONS - so a stream of malformed
                 // initialize requests could exhaust the registry without ever completing a handshake.
-                issuedSessionId = sessions.create(McpRequestRouter.parseClientCapabilities(request));
+                issuedSessionId = sessions.create(McpRequestRouter.parseClientCapabilities(request),
+                    isProxy(request) ? McpSession.SHARED : new McpSession());
                 if (issuedSessionId == null)
                 {
                     response = JsonRpcResponse.errorEnvelope(request.getId(), McpConstants.ERROR_INTERNAL,
@@ -569,6 +601,17 @@ public class McpHttpHandler implements HttpHandler
             }
             responder(exchange, request).send(response);
             return false;
+        }
+
+        /**
+         * Whether the Multi-EDT proxy opens this session. It reads {@code tools/list} for all its clients under one
+         * session and sends each client's calls under another, so a state per session would never reach its clients.
+         */
+        private static boolean isProxy(JsonRpcRequest initialize)
+        {
+            return initialize.getParams() != null
+                && initialize.getParams().get("clientInfo") instanceof Map<?, ?> info //$NON-NLS-1$
+                && McpConstants.PROXY_CLIENT_NAME.equals(info.get(McpKeys.NAME));
         }
 
         /**
@@ -663,10 +706,12 @@ public class McpHttpHandler implements HttpHandler
      * Handles GET request for SSE stream.
      * As per MCP Streamable HTTP spec: supports SSE GET for clients like LM Studio
      * that require an established SSE stream before sending POST requests.
-     * The server keeps the connection alive with periodic heartbeats.
+     * The server keeps the connection alive with periodic heartbeats, and ends the stream itself
+     * before the JDK would cut it ({@link ServerTiming#SSE_STREAM_LIFETIME_MS}).
      */
     private void handleSseStream(HttpExchange exchange, JsonRpcRequest subscription, boolean tools) throws IOException
     {
+        long openedAt = streamClock.millis();
         if (acceptsSse(exchange))
         {
             Log.info("SSE GET request received - opening SSE stream"); //$NON-NLS-1$
@@ -679,28 +724,13 @@ public class McpHttpHandler implements HttpHandler
             // SseStream, which serializes them so frames never interleave.
             java.io.OutputStream os = exchange.getResponseBody();
             SseStreamRegistry registry = SseStreamRegistry.getInstance();
-            SseStreamRegistry.SseStream stream = subscription == null ? registry.register(os)
+            SseStreamRegistry.SseStream stream = subscription == null
+                ? registry.register(os, sessions.clientOf(exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID)),
+                    exchange.getRequestHeaders().getFirst(McpConstants.HEADER_LAST_EVENT_ID))
                 : registry.subscribe(os, subscription.idToken(), tools);
             try
             {
-                while (!Thread.currentThread().isInterrupted()) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
-                {
-                    try
-                    {
-                        stream.write(ToolCallResponder.Http.HEARTBEAT); //$NON-NLS-1$
-                        Thread.sleep(5000);
-                    }
-                    catch (InterruptedException e)
-                    {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                    catch (IOException e)
-                    {
-                        // Client disconnected
-                        break;
-                    }
-                }
+                keepAlive(stream, openedAt);
             }
             finally
             {
@@ -726,5 +756,41 @@ public class McpHttpHandler implements HttpHandler
                 McpConstants.PROTOCOL_VERSION);
             responder(exchange, null).sendImmediate(response);
         }
+    }
+
+    /** Beats until the client leaves, the server stops, or the stream's time is over: then it is ended in good order. */
+    private void keepAlive(SseStreamRegistry.SseStream stream, long openedAt)
+    {
+        try
+        {
+            while (!Thread.currentThread().isInterrupted())
+            {
+                long left = ServerTiming.SSE_STREAM_LIFETIME_MS - (streamClock.millis() - openedAt);
+                if (left <= 0)
+                {
+                    stream.end();
+                    return;
+                }
+                stream.write(ToolCallResponder.Http.HEARTBEAT);
+                streamClock.pause(Math.min(HEARTBEAT_MS, left));
+            }
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+        catch (IOException e)
+        {
+            // Client disconnected
+        }
+    }
+
+    /** The time SSE streams live by. */
+    interface StreamClock
+    {
+        /** @return a monotonic time in ms */
+        long millis();
+
+        void pause(long millis) throws InterruptedException;
     }
 }

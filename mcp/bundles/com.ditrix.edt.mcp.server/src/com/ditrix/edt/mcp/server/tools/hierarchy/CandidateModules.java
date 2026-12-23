@@ -370,7 +370,8 @@ public final class CandidateModules
                 }
                 return null;
             }
-            if (BslMethodRecovery.isParseUnverified(res) && ctx.unverified.add(relToSrc))
+            BslMethodRecovery.ParseGap gap = BslMethodRecovery.parseGap(res);
+            if (gap != null && ctx.unverified.putIfAbsent(relToSrc, gap) == null)
             {
                 // Xtext recovers from a syntax error and still hands back a Module - a PARTIAL one.
                 // An invocation swallowed by that recovery is invisible to any AST walk, so this
@@ -380,7 +381,14 @@ public final class CandidateModules
                 // Counted once per MODULE, not once per scan: the same module is re-scanned at
                 // every level, and reporting "5 modules parsed with errors" for one broken module
                 // would be a number about our own loop rather than about the project.
-                diag.addUnverifiedModule();
+                if (gap.syntax() == null)
+                {
+                    diag.addUnparsedModule();
+                }
+                else
+                {
+                    diag.addSyntaxErrorModule();
+                }
             }
             return (Module)res.getContents().get(0);
         }

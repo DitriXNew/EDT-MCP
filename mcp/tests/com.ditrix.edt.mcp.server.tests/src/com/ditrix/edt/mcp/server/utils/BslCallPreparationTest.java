@@ -494,6 +494,18 @@ public class BslCallPreparationTest
         assertSame(CancelIndicator.NullImpl, resource.getGlobalResourceOperationCancelIndicator());
     }
 
+    /** The raw grammar flags every method whose last statement has no semicolon; EDT keeps no error for it. */
+    @Test
+    public void aModuleEdtAcceptsIsPreparedAlthoughTheRawGrammarFlagsIt()
+    {
+        var resource = new RecordingResource(module(call("DocObject"))); //$NON-NLS-1$
+        resource.rawSyntaxErrors = true;
+        var snapshot = BslCallPreparation.snapshot(module(call("DocObject"))); //$NON-NLS-1$
+        assertEquals(1, new BslCallPreparation(empty)
+            .prepareResource(snapshot, resourceSet(resource), () -> false).size());
+        assertEquals(1, resource.links);
+    }
+
     private static ResourceSetImpl resourceSet(RecordingResource resource)
     {
         return new ResourceSetImpl()
@@ -536,6 +548,7 @@ public class BslCallPreparationTest
         Runnable afterLoad = () -> { };
         Runnable beforeLink = () -> { };
         RuntimeException linkFailure;
+        boolean rawSyntaxErrors;
 
         RecordingResource(Module module) { this.module = module; }
 
@@ -549,7 +562,7 @@ public class BslCallPreparationTest
 
         @Override public IParseResult getParseResult()
         {
-            return new ParseResult(module, NodeModelUtils.getNode(module).getRootNode(), false);
+            return new ParseResult(module, NodeModelUtils.getNode(module).getRootNode(), rawSyntaxErrors);
         }
 
         @Override public void resolveLazyCrossReferences(CancelIndicator cancel)

@@ -114,10 +114,18 @@ two management tools) appears in `tools/list`. To use more tools:
 2. Call **`enable_toolset`** with `toolsets=[ids]` (e.g. `["code","debug"]`).
 3. **Re-request `tools/list`** — the revealed tools now appear.
 
+The revealed toolsets belong to one MCP session (over stdio, one connection): a new session starts
+from `core`, and other sessions do not see the change. Stateless requests (MCP 2026-07-28), clients
+behind the [Multi-EDT proxy](../proxy/README.md) and the in-process bridge have no session of their
+own there and share one set until EDT restarts.
+
 The server pushes `notifications/tools/list_changed` whenever that surface changes —
-after `enable_toolset` reveals a toolset, and after the **Tools** tab enables or
-disables tools — through an open SSE stream or an attached stdio connection. A client without one
-must re-list after enabling (the `enable_toolset` response says so). A hidden tool is
+to the session's own streams after `enable_toolset` reveals a toolset, and to every client after the
+**Tools** tab enables or disables tools — through an open SSE stream or an attached stdio connection. A client without one
+must re-list after enabling (the `enable_toolset` response says so). The server ends an SSE stream
+after about ten minutes and expects the client to open it again: a `GET` stream ends with a `retry:`
+field, a `subscriptions/listen` one with the answer to its request. A change made in between is told as
+the next stream opens; a client that sends `Last-Event-ID` is not told twice. A hidden tool is
 only hidden from `tools/list`; it remains callable by name. These progressive-disclosure
 toolsets are distinct from the **Tool Groups** above (which the Tools tab uses to
 enable/disable tools persistently).

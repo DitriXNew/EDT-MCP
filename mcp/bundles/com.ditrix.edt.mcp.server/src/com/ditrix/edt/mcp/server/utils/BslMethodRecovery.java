@@ -22,6 +22,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.xtext.nodemodel.ICompositeNode;
+import org.eclipse.xtext.nodemodel.INode;
 import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
 import org.eclipse.xtext.parser.IParseResult;
 import org.eclipse.xtext.resource.XtextResource;
@@ -47,8 +48,7 @@ public final class BslMethodRecovery
     /** Checks syntax only. Linking and validation diagnostics do not imply a partial tree. */
     public static boolean isParseUnverified(Resource resource)
     {
-        IParseResult parse = parseResult(resource);
-        return parse == null || parse.hasSyntaxErrors();
+        return parseGap(resource) != null;
     }
 
     public record SyntaxIssue(int line, String message)
@@ -56,8 +56,42 @@ public final class BslMethodRecovery
     }
 
     /**
+     * Why a module's tree may be partial.
+     *
+     * @param syntax the first syntax error, or {@code null} when there is no parse result
+     */
+    public record ParseGap(SyntaxIssue syntax)
+    {
+    }
+
+    /**
+     * Why the tree of a module may be partial, or {@code null} when it is whole. The raw grammar's error flag alone
+     * is not a gap: it is also set where EDT accepts the text ({@link #firstSyntaxIssue}), and nothing is lost there.
+     */
+    public static ParseGap parseGap(Resource resource)
+    {
+        IParseResult parse = parseResult(resource);
+        if (parse == null)
+        {
+            return new ParseGap(null);
+        }
+        if (!parse.hasSyntaxErrors())
+        {
+            return null;
+        }
+        SyntaxIssue issue = firstSyntaxIssue(resource);
+        if (issue == null && ((XtextResource)resource).isValidationDisabled())
+        {
+            // Such a resource keeps no diagnostics, so their absence accepts nothing.
+            INode error = parse.getSyntaxErrors().iterator().next();
+            issue = new SyntaxIssue(error.getStartLine(), error.getSyntaxErrorMessage().getMessage());
+        }
+        return issue == null ? null : new ParseGap(issue);
+    }
+
+    /**
      * The first syntax diagnostic EDT keeps on the resource. Not the raw grammar's errors: EDT drops
-     * the "expected ';'" before a preprocessor end (#EndRegion, #EndIf), as the platform does.
+     * the "expected ';'" before a method end or a preprocessor end (#EndRegion, #EndIf), as the platform does.
      */
     public static SyntaxIssue firstSyntaxIssue(Resource resource)
     {

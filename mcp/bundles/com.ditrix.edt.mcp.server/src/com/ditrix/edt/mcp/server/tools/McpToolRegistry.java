@@ -220,7 +220,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
      * When progressive tool disclosure is off (the default) this is exactly
      * {@link #getEnabledTools()} — no behavior change. When it is on, the result is
      * further narrowed to tools whose {@link Toolsets toolset} is currently visible
-     * ({@link Toolsets#CORE} plus the toolsets revealed via {@code enable_toolset},
+     * ({@link Toolsets#CORE} plus the toolsets the calling client revealed via {@code enable_toolset},
      * see {@link ToolsetState}), shrinking the always-loaded surface. Visibility
      * never affects callability: a hidden tool is still registered and can be called
      * by name (the protocol handler gates calls on {@link #isToolEnabled} only).
@@ -236,7 +236,7 @@ public class McpToolRegistry // NOSONAR intentional singleton (Eclipse service /
         {
             return enabled;
         }
-        ToolsetState state = ToolsetState.getInstance();
+        ToolsetState state = ToolsetState.current();
         return enabled.stream()
             .filter(tool -> state.isVisible(Toolsets.toolsetOf(tool.getName())))
             .collect(Collectors.toUnmodifiableList());

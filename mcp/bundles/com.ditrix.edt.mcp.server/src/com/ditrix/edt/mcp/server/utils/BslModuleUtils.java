@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import static com.ditrix.edt.mcp.server.utils.BslDeclarationChecks.declarationIssue;
 import static com.ditrix.edt.mcp.server.utils.BslDeclarationChecks.layoutIssue;
 import static com.ditrix.edt.mcp.server.utils.BslDeclarationShape.declarationShapeAt;
+import static com.ditrix.edt.mcp.server.utils.BslDeclarationShape.mentionsMethodKeyword;
 import static com.ditrix.edt.mcp.server.utils.BslPreamble.findMethodPreambleStartLine;
 import static com.ditrix.edt.mcp.server.utils.BslTerminators.findTerminatorLine;
 import static com.ditrix.edt.mcp.server.utils.BslTerminators.previousMeaningfulLineEndsWithMemberDot;
@@ -190,6 +191,10 @@ public final class BslModuleUtils
         List<MethodSpan> spans = new ArrayList<>();
         for (int declarationLine = 0; declarationLine < scan.size(); declarationLine++)
         {
+            if (!mentionsMethodKeyword(scan.get(declarationLine)))
+            {
+                continue;
+            }
             Matcher startMatcher = METHOD_START_PATTERN.matcher(scan.get(declarationLine));
             // Not a declaration at all when the line above left a dangling member dot: newlines
             // are hidden, so "X = Object." and "Function And (Condition);" is the single
@@ -311,7 +316,7 @@ public final class BslModuleUtils
             // The same exemption the span scan makes: a reserved member reached across a line
             // break is not a declaration, and taking it for one shortens the search window and
             // leaves the real method looking unterminated.
-            if (METHOD_START_PATTERN.matcher(lines.get(i)).find()
+            if (mentionsMethodKeyword(lines.get(i)) && METHOD_START_PATTERN.matcher(lines.get(i)).find()
                 && !previousMeaningfulLineEndsWithMemberDot(lines, i))
             {
                 return i;
@@ -382,6 +387,11 @@ public final class BslModuleUtils
         for (int i = 0; i < scan.size(); i++)
         {
             String line = scan.get(i);
+            // Every rule below needs a method keyword or a pragma on the line.
+            if (line.indexOf('&') < 0 && !mentionsMethodKeyword(line))
+            {
+                continue;
+            }
             // NONE of the rules below apply when the line above left a dangling member dot: the
             // newline is hidden, so this line continues an expression - "Value = Object." then
             // "EndFunction(Arg);" is one member call, and "Function And" is one member name. Each

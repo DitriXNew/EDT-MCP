@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.hierarchy;
 
+import java.util.Collection;
 import java.util.Map;
 
 import org.eclipse.emf.common.util.URI;
@@ -18,6 +19,7 @@ import com._1c.g5.v8.dt.bsl.model.Invocation;
 import com._1c.g5.v8.dt.bsl.model.Method;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.Discovered;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.Target;
+import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 
 /** Maps invocations to direct caller locations and unique traversal edges. */
@@ -124,7 +126,28 @@ final class CallerLocations
             container instanceof Method method && method.isExport()));
     }
 
-    private static EObject enclosingMethod(Invocation inv)
+    /**
+     * A same-name call without a proven target.
+     *
+     * @param methodName the enclosing method, or {@code null} in a module body
+     * @param receiver the call that gave the receiver its value, or {@code null}
+     * @param namesTarget whether that call was given the name of a searched module
+     */
+    record UnresolvedCall(String modulePath, String methodName, int line, String receiver, boolean namesTarget)
+    {
+    }
+
+    static UnresolvedCall unresolvedCall(Invocation inv, String modulePath,
+        Collection<BslCallTargetResolver.Target> targets)
+    {
+        ReceiverHint hint = ReceiverHint.of(inv);
+        boolean namesTarget = hint != null && targets.stream()
+            .anyMatch(target -> hint.name().equalsIgnoreCase(InvocationText.extractModuleName(target.modulePath())));
+        return new UnresolvedCall(modulePath, enclosingMethod(inv) instanceof Method method ? method.getName() : null,
+            BslSourceLocations.getStartLine(inv), hint == null ? null : hint.text(), namesTarget);
+    }
+
+    static EObject enclosingMethod(Invocation inv)
     {
         EObject container = inv.eContainer();
         while (container != null && !(container instanceof Method))

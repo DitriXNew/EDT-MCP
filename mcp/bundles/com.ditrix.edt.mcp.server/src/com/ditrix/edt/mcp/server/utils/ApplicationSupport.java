@@ -341,7 +341,8 @@ public final class ApplicationSupport
      * <p>The caller's interrupt status is preserved: a thread that was already interrupted runs
      * the read exactly as the unbounded call did and comes back still interrupted, and a thread
      * interrupted while WAITING gets {@link BoundedJob.Outcome#INTERRUPTED} — which
-     * {@link BoundedRead#interrupted()} separates from an expired deadline.
+     * {@link BoundedRead#interrupted()} separates from an expired deadline. A background job stopped
+     * before its commit gets it too when it arrives interrupted: nobody wants its read any more.
      *
      * <p>A {@code timeoutMs} of zero or less does not reach the job manager at all: it returns a
      * non-concluded read straight away. Scheduling one would be a mutating read abandoned a
@@ -365,10 +366,8 @@ public final class ApplicationSupport
      *
      * <p>{@code runWhenInterrupted=true} is what the tool entry points want: their callers do not
      * check the flag before the read, so consuming it here and letting the platform abort would
-     * silently skip the work. A caller that was ALREADY written against the raw
-     * {@code BoundedJob.run} — one that handles {@link BoundedJob.Outcome#INTERRUPTED} itself —
-     * passes {@code false} and keeps exactly the behaviour it had, whatever the runtime's
-     * {@code LockListener} makes of a pending interrupt.
+     * silently skip the work. A caller that handles {@link BoundedJob.Outcome#INTERRUPTED} itself
+     * passes {@code false} and gets it for an interrupt that came before the read as well.
      *
      * @param <T> what the read returns
      * @param jobName the job name shown in EDT's progress UI
@@ -376,7 +375,8 @@ public final class ApplicationSupport
      * @param timeoutMs how long the CALLER waits
      * @param read the manager read to run
      * @param runWhenInterrupted {@code true} to take and restore a pending interrupt so the read
-     *     still runs; {@code false} to let it surface as {@link BoundedJob.Outcome#INTERRUPTED}
+     *     still runs, except in a background job stopped before its commit; {@code false} to let it
+     *     surface as {@link BoundedJob.Outcome#INTERRUPTED}
      * @return the bounded read, never {@code null}
      */
     public static <T> BoundedRead<T> readBounded(String jobName, String target, long timeoutMs,
@@ -459,52 +459,41 @@ public final class ApplicationSupport
             return new BoundedRead<>(null, null, BoundedJob.Outcome.NOT_RUN,
                 exhaustedBudgetFailure(target));
         }
-        // A caller that arrives ALREADY interrupted must still RUN the read and leave still
-        // interrupted. Read off org.eclipse.core.jobs 3.15.700 as shipped with EDT 2026.2:
-        // Semaphore.acquire(long) first throws InterruptedException whenever Thread.interrupted
-        // reports a pending interrupt, and JobManager.join rethrows that only when
-        // LockManager.canBlock() — with a UILockListener installed that is true on every thread
-        // but the UI one, while a runtime whose listener answers false (the headless test runtime
-        // is one) swallows it and waits out the deadline instead, because the semaphore has by
-        // then CLEARED the flag. So what the flag decides is platform-dependent; what is NOT is
-        // that taking it here guarantees the read runs and the finally guarantees the caller's own
-        // interruption checks stay armed.
-        boolean interruptedOnEntry = runWhenInterrupted && Thread.interrupted();
+        Supplier<BoundedRead<T>> scheduled =
+            () -> scheduleRead(jobName, target, timeoutMs, read, scheduler, completion);
+        // Only one that is pending already: a stop that arrives from here on must still end the wait.
+        return runWhenInterrupted && Thread.currentThread().isInterrupted()
+            && !BackgroundJobs.stoppedBeforeCommit() ? PendingInterrupt.setAside(scheduled) : scheduled.get();
+    }
+
+    private static <T> BoundedRead<T> scheduleRead(String jobName, String target, long timeoutMs,
+        IApplicationRead<T> read, BoundedJob.IJobScheduler scheduler, Runnable completion)
+    {
+        AtomicReference<T> value = new AtomicReference<>();
+        BoundedJob.Result result;
         try
         {
-            AtomicReference<T> value = new AtomicReference<>();
-            BoundedJob.Result result;
-            try
-            {
-                result = BoundedJob.run(jobName, timeoutMs, monitor -> value.set(read.read()),
-                    completion, scheduler);
-            }
-            catch (IllegalStateException e)
-            {
-                // JobManager.scheduleInternal refuses every schedule once the job manager has been
-                // shut down, and BoundedJob rethrows it. Before the read moved onto a Job this
-                // call simply worked, so it must not now come out as an unhandled throw from a
-                // shutting-down EDT: it is one more read that did not conclude, with its own
-                // sentence, because no retry can help until EDT is running again.
-                Log.error("Bounded application read could not be scheduled: " + jobName, e); //$NON-NLS-1$
-                return new BoundedRead<>(null, null, BoundedJob.Outcome.NOT_RUN,
-                    jobManagerUnavailableFailure(target));
-            }
-            if (result.getOutcome() != BoundedJob.Outcome.COMPLETED)
-            {
-                // NOT_RUN lands here too: a read that never entered the work measured nothing.
-                return new BoundedRead<>(null, null, result.getOutcome(),
-                    lookupDeadlineFailure(target, timeoutMs, result));
-            }
-            return new BoundedRead<>(value.get(), result.getFailure(), result.getOutcome(), null);
+            result = BoundedJob.run(jobName, timeoutMs, monitor -> value.set(read.read()),
+                completion, scheduler);
         }
-        finally
+        catch (IllegalStateException e)
         {
-            if (interruptedOnEntry)
-            {
-                Thread.currentThread().interrupt();
-            }
+            // JobManager.scheduleInternal refuses every schedule once the job manager has been
+            // shut down, and BoundedJob rethrows it. Before the read moved onto a Job this
+            // call simply worked, so it must not now come out as an unhandled throw from a
+            // shutting-down EDT: it is one more read that did not conclude, with its own
+            // sentence, because no retry can help until EDT is running again.
+            Log.error("Bounded application read could not be scheduled: " + jobName, e); //$NON-NLS-1$
+            return new BoundedRead<>(null, null, BoundedJob.Outcome.NOT_RUN,
+                jobManagerUnavailableFailure(target));
         }
+        if (result.getOutcome() != BoundedJob.Outcome.COMPLETED)
+        {
+            // NOT_RUN lands here too: a read that never entered the work measured nothing.
+            return new BoundedRead<>(null, null, result.getOutcome(),
+                lookupDeadlineFailure(target, timeoutMs, result));
+        }
+        return new BoundedRead<>(value.get(), result.getFailure(), result.getOutcome(), null);
     }
 
     /**

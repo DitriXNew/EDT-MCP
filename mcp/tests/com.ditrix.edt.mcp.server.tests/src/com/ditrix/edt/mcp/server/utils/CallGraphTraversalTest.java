@@ -296,7 +296,8 @@ public class CallGraphTraversalTest
         // syntax tree, and a resource with no parse evidence hands back one nobody can vouch for.
         // Either way a call may be missing from the tree the search walks: "loaded" is not
         // "searched", and absence of evidence is not evidence of a clean parse.
-        assertFalse(withDiagnostics(diag -> diag.addUnverifiedModule()).isComplete());
+        assertFalse(withDiagnostics(diag -> diag.addSyntaxErrorModule()).isComplete());
+        assertFalse(withDiagnostics(diag -> diag.addUnparsedModule()).isComplete());
     }
 
     @Test
@@ -328,7 +329,8 @@ public class CallGraphTraversalTest
         Diagnostics diag = new Diagnostics();
         diag.addUnreadableFile();
         diag.addUnloadableModule();
-        diag.addUnverifiedModule();
+        diag.addSyntaxErrorModule();
+        diag.addUnparsedModule();
         diag.markEnumerationFailed();
 
         Diagnostics folded = new Diagnostics();
@@ -337,7 +339,8 @@ public class CallGraphTraversalTest
 
         assertEquals(2, folded.getUnreadableFiles());
         assertEquals(2, folded.getUnloadableModules());
-        assertEquals(2, folded.getUnverifiedModules());
+        assertEquals(2, folded.getSyntaxErrorModules());
+        assertEquals(2, folded.getUnparsedModules());
         assertTrue(folded.isEnumerationFailed());
         assertTrue(folded.hasFailures());
     }

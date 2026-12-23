@@ -21,11 +21,13 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.SseSink;
 import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 
 /**
@@ -914,7 +916,7 @@ public class ToolSettingsServiceTest
     private static String disclosureAndCapture(PreferenceStore store, boolean enabled)
     {
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(sink);
+        SseStreamRegistry.SseStream stream = SseSink.open(sink);
         try
         {
             boolean changed = ToolSettingsService.getInstance().applyProgressiveDisclosure(store, enabled);
@@ -933,11 +935,16 @@ public class ToolSettingsServiceTest
     {
         // A client that stopped draining blocks the socket write; Apply (the UI thread) must not.
         CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean stops = new AtomicBoolean();
         OutputStream stalled = new OutputStream()
         {
             @Override
             public void write(int b) throws java.io.IOException
             {
+                if (!stops.get())
+                {
+                    return;
+                }
                 try
                 {
                     release.await(30, TimeUnit.SECONDS);
@@ -948,7 +955,8 @@ public class ToolSettingsServiceTest
                 }
             }
         };
-        SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(stalled);
+        SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(stalled, null, null);
+        stops.set(true);
         try
         {
             PreferenceStore store = storedDisabledTools(Set.of("git"), //$NON-NLS-1$
@@ -978,7 +986,7 @@ public class ToolSettingsServiceTest
     private static String applyAndCapture(PreferenceStore store, Set<String> disabled)
     {
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(sink);
+        SseStreamRegistry.SseStream stream = SseSink.open(sink);
         try
         {
             boolean changed = ToolSettingsService.getInstance().applyDisabledTools(store, disabled);

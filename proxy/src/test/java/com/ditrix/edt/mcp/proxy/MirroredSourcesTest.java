@@ -242,6 +242,7 @@ public class MirroredSourcesTest
         { PROXY_WIRE, "KEY_REQUEST_ID", PLUGIN_REQUEST, "PARAM_REQUEST_ID" }, //$NON-NLS-1$ //$NON-NLS-2$
         { PROXY_MAIN.resolve("McpRequests.java"), "KEY_REASON", PLUGIN_REQUEST, "PARAM_REASON" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("McpRequests.java"), "MAX_RELAYED_REASON_CHARS", PLUGIN_CONSTANTS, "MAX_RELAYED_REASON_CHARS" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        { PROXY_MAIN.resolve("Backend.java"), "CLIENT_NAME", PLUGIN_CONSTANTS, "PROXY_CLIENT_NAME" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("Backend.java"), "PROTOCOL_VERSION", PLUGIN_CONSTANTS, "PROTOCOL_VERSION" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("Backend.java"), "HEADER_PROTOCOL_VERSION", PLUGIN_CONSTANTS, "HEADER_PROTOCOL_VERSION" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         { PROXY_MAIN.resolve("Backend.java"), "HEALTH_KEY_STATUS", PLUGIN_SERVER_RESPONSES, "KEY_STATUS" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

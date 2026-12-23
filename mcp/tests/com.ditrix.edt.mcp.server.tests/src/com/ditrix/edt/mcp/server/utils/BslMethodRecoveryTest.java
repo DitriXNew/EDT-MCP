@@ -229,6 +229,23 @@ public class BslMethodRecoveryTest
     }
 
     @Test
+    public void theLastStatementNeedsNoSemicolonButAResourceWithoutDiagnosticsProvesNothing() throws Exception
+    {
+        List<String> english = List.of("Procedure Target()", "\tX = 1", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (List<String> lines : List.of(english, russian(english)))
+        {
+            var resource = (org.eclipse.xtext.resource.XtextResource)BslTestModules.parse(lines).eResource();
+            assertTrue(resource.getParseResult().hasSyntaxErrors());
+            assertNull(BslMethodRecovery.parseGap(resource));
+
+            resource.setValidationDisabled(true);
+            resource.reparse(String.join("\n", lines)); //$NON-NLS-1$
+            assertEquals(3, BslMethodRecovery.parseGap(resource).syntax().line());
+        }
+        assertNull(BslMethodRecovery.parseGap(new org.eclipse.emf.ecore.resource.impl.ResourceImpl()).syntax());
+    }
+
+    @Test
     public void aMethodWithoutItsTerminatorStaysIncomplete()
     {
         for (List<String> lines : List.of(

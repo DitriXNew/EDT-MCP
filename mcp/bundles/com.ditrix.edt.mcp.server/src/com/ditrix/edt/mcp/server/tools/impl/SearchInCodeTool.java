@@ -168,7 +168,7 @@ public class SearchInCodeTool implements IMcpTool
                 "Seconds to wait inline before returning a jobId (0-" + MAX_WAIT_SECONDS //$NON-NLS-1$
                 + ", default " + DEFAULT_WAIT_SECONDS + ")", 0, MAX_WAIT_SECONDS) //$NON-NLS-1$ //$NON-NLS-2$
             .enumProperty("outputMode", //$NON-NLS-1$
-                "Output mode: 'full' (matches with context, default), 'lines' (one 'name:line: text' " //$NON-NLS-1$
+                "Output mode: 'full' (matches with context, default), 'lines' (one 'name:line [method]: text' " //$NON-NLS-1$
                 + "row per match, no context), 'count', or 'files'", //$NON-NLS-1$
                 "full", SearchResultFormatter.MODE_LINES, MODE_COUNT, MODE_FILES) //$NON-NLS-1$
             .build();
@@ -306,6 +306,11 @@ public class SearchInCodeTool implements IMcpTool
                 maxResults, contextLines, collectDetails, path -> templateValidator.test(ctx, path))
             : new ResourceTextSearch(pattern, ".bsl", scope.scope(), //$NON-NLS-1$
                 metadataFolderPrefix, maxResults, contextLines, collectDetails);
+
+        if (!MODE_COUNT.equals(outputMode))
+        {
+            search.namingMethods(offset, maxResults);
+        }
 
         String finalOutputMode = outputMode;
         int finalMaxResults = maxResults;

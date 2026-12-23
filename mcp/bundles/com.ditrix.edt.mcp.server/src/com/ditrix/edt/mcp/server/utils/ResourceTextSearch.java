@@ -10,8 +10,10 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -26,6 +28,7 @@ import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.OperationCanceledException;
 
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.EnclosingMethods.Place;
 
 /**
  * The one line-by-line text scanner over a project's {@code src/} tree, shared by the
@@ -76,18 +79,34 @@ public final class ResourceTextSearch implements IResourceVisitor
         private final String lineText;
         private final List<String> contextLines;
         private final int column;
+        private final String method;
 
-        Match(int lineNumber, String lineText, List<String> contextLines)
+        Match(int lineNumber, String lineText, List<String> contextLines, String method)
         {
-            this(lineNumber, lineText, contextLines, 0);
+            this(lineNumber, lineText, contextLines, 0, method);
         }
 
         Match(int lineNumber, String lineText, List<String> contextLines, int column)
+        {
+            this(lineNumber, lineText, contextLines, column, null);
+        }
+
+        private Match(int lineNumber, String lineText, List<String> contextLines, int column, String method)
         {
             this.lineNumber = lineNumber;
             this.lineText = lineText;
             this.contextLines = Collections.unmodifiableList(contextLines);
             this.column = column;
+            this.method = method;
+        }
+
+        /**
+         * @return the method that holds the line ({@code Function CalcPrice}) or {@code module body}; {@code null} when
+         *     the search names no methods, for a template, or when the module text does not tell it
+         */
+        public String getMethod()
+        {
+            return method;
         }
 
         /** @return the 1-based template match column, or zero for a legacy line match */
@@ -147,6 +166,38 @@ public final class ResourceTextSearch implements IResourceVisitor
     private String firstLabelOfExtension;
     private TextTemplateSearch textTemplates;
     private Predicate<String> templateValidator;
+
+    /** Whether the module hits name their enclosing method. */
+    private boolean namesMethods;
+    /** Without details: the matched files, in path order, whose methods are kept. */
+    private long firstNamedFile;
+    private long namedFilesEnd;
+    private final Map<String, FileMethods> methodsByFile = new LinkedHashMap<>();
+    /** Set by the merging caller, read on the pool: whether the next hits need their method, or none does any more. */
+    private volatile boolean methodsWanted;
+    private volatile boolean methodsDone = true;
+
+    /**
+     * The methods that hold a file's matches.
+     *
+     * @param names the distinct method names in line order; {@code module body} for matches outside any method
+     * @param complete whether the method of every match is known
+     */
+    public record FileMethods(List<String> names, boolean complete)
+    {
+        private static FileMethods of(List<Place> places)
+        {
+            Map<String, String> names = new LinkedHashMap<>();
+            for (Place place : places)
+            {
+                if (place != null)
+                {
+                    names.putIfAbsent(place.name().toLowerCase(Locale.ROOT), place.name());
+                }
+            }
+            return new FileMethods(List.copyOf(names.values()), !places.contains(null));
+        }
+    }
 
     /**
      * Creates the opt-in BSL + literal text-template scan. The validator checks project metadata
@@ -247,6 +298,33 @@ public final class ResourceTextSearch implements IResourceVisitor
         return resource.getType() == IResource.FILE && !path.isEmpty() ? SearchHit.ofPath(path).label() : path;
     }
 
+    /**
+     * Makes the module hits name their enclosing method: each detailed match ({@link Match#getMethod()}), or without
+     * details the matched files of one page in path order ({@link #getMethodsByFile()}). Only those modules are
+     * scanned for methods, and never parsed.
+     *
+     * @param offset how many matched files precede the page
+     * @param limit how many files the page holds
+     * @return this search
+     */
+    public ResourceTextSearch namingMethods(int offset, int limit)
+    {
+        namesMethods = true;
+        firstNamedFile = offset;
+        namedFilesEnd = (long)offset + limit;
+        methodsDone = false;
+        updateMethodsWanted();
+        return this;
+    }
+
+    /** Caller side: whether the next merged file's hits are shown, so that the pool names their methods. */
+    private void updateMethodsWanted()
+    {
+        methodsDone = !namesMethods
+            || (collectDetails ? collectedMatches >= maxResults : totalMatchedFiles >= namedFilesEnd);
+        methodsWanted = !methodsDone && (collectDetails || totalMatchedFiles >= firstNamedFile);
+    }
+
     /** Test seam: the monotonic clock of the per-line regex deadline. */
     ResourceTextSearch regexClock(java.util.function.LongSupplier nanoTime)
     {
@@ -267,22 +345,24 @@ public final class ResourceTextSearch implements IResourceVisitor
     }
 
     /**
-     * One file read and matched on a pool thread: the matched line indexes, and the lines when details may be
-     * needed. A template is not read there ({@link #TEMPLATE}): its budget is shared and counted in walk order.
+     * One file read and matched on a pool thread: the matched line indexes, the lines when details or methods may be
+     * needed, and the places of the matched lines when they were wanted at that moment. A template is not read
+     * there ({@link #TEMPLATE}): its budget is shared and counted in merge order.
      */
-    private record FileScan(List<String> lines, int[] matchedLines, Exception failure)
+    private record FileScan(List<String> lines, int[] matchedLines, List<Place> places, Exception failure)
     {
         @Override
         public boolean equals(Object other)
         {
             return other instanceof FileScan that && Objects.equals(lines, that.lines)
-                && Arrays.equals(matchedLines, that.matchedLines) && Objects.equals(failure, that.failure);
+                && Arrays.equals(matchedLines, that.matchedLines) && Objects.equals(places, that.places)
+                && Objects.equals(failure, that.failure);
         }
 
         @Override
         public int hashCode()
         {
-            return 31 * (31 * Objects.hashCode(lines) + Arrays.hashCode(matchedLines)) + Objects.hashCode(failure);
+            return 31 * Objects.hash(lines, places, failure) + Arrays.hashCode(matchedLines);
         }
 
         /** Names only sizes: the lines are a whole file's text. */
@@ -294,7 +374,7 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
     }
 
-    private static final FileScan TEMPLATE = new FileScan(null, null, null);
+    private static final FileScan TEMPLATE = new FileScan(null, null, null, null);
 
     /**
      * Walks {@code folder}, then reads and matches the picked files on the pool and merges them in walk order. A
@@ -316,6 +396,11 @@ public final class ResourceTextSearch implements IResourceVisitor
      */
     public void finish()
     {
+        if (namesMethods && !collectDetails)
+        {
+            // The page of files is cut in path order, so the merge must meet them in it.
+            candidates.sort(Comparator.comparing(Candidate::path));
+        }
         List<Candidate> picked = List.copyOf(candidates);
         candidates.clear();
         if (interrupted || picked.isEmpty())
@@ -453,7 +538,7 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
         catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
         {
-            return new FileScan(null, null, e);
+            return new FileScan(null, null, null, e);
         }
         // Per thread and per line, so reading a large project's files never counts as matching (#1267).
         RegexBudget budget = regexBudget();
@@ -466,8 +551,9 @@ public final class ResourceTextSearch implements IResourceVisitor
                 matched[count++] = i;
             }
         }
-        return new FileScan(count > 0 && collectDetails ? lines : null, java.util.Arrays.copyOf(matched, count),
-            null);
+        matched = Arrays.copyOf(matched, count);
+        List<Place> places = count > 0 && methodsWanted ? EnclosingMethods.of(lines, matched) : null;
+        return new FileScan(count > 0 && (collectDetails || !methodsDone) ? lines : null, matched, places, null);
     }
 
     /** @return a per-line budget for a regex, or {@code null} for a literal search */
@@ -516,10 +602,12 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
         int[] matched = scanned.matchedLines();
         List<String> lines = scanned.lines();
-        for (int i : matched)
+        List<Place> places = matched.length > 0 && methodsWanted ? placesOf(scanned) : null;
+        for (int n = 0; n < matched.length; n++)
         {
+            int i = matched[n];
             totalMatches++;
-            if (lines != null && collectedMatches < maxResults)
+            if (collectDetails && collectedMatches < maxResults)
             {
                 int from = Math.max(0, i - contextLines);
                 int to = Math.min(lines.size() - 1, i + contextLines);
@@ -529,7 +617,7 @@ public final class ResourceTextSearch implements IResourceVisitor
                     context.add((j + 1) + ": " + lines.get(j)); //$NON-NLS-1$
                 }
                 matchesByFile.computeIfAbsent(candidate.path(), k -> new ArrayList<>())
-                    .add(new Match(i + 1, lines.get(i), context));
+                    .add(new Match(i + 1, lines.get(i), context, methodAt(places, n)));
                 collectedMatches++;
             }
         }
@@ -537,7 +625,25 @@ public final class ResourceTextSearch implements IResourceVisitor
         {
             totalMatchedFiles++;
             matchCountByFile.put(candidate.path(), matched.length);
+            if (places != null && !collectDetails)
+            {
+                methodsByFile.put(candidate.path(), FileMethods.of(places));
+            }
+            updateMethodsWanted();
         }
+    }
+
+    /** The places of a module's matched lines: from the pool, or found here when it ran before they were wanted. */
+    private static List<Place> placesOf(FileScan scanned)
+    {
+        return scanned.places() != null ? scanned.places()
+            : EnclosingMethods.of(scanned.lines(), scanned.matchedLines());
+    }
+
+    private static String methodAt(List<Place> places, int index)
+    {
+        Place place = places == null ? null : places.get(index);
+        return place == null ? null : place.label();
     }
 
     private void searchTemplate(IFile file, String path) throws IOException
@@ -574,6 +680,7 @@ public final class ResourceTextSearch implements IResourceVisitor
         {
             totalMatchedFiles++;
             matchCountByFile.put(path, fileMatches);
+            updateMethodsWanted();
         }
     }
 
@@ -587,6 +694,18 @@ public final class ResourceTextSearch implements IResourceVisitor
     public Map<String, Integer> getMatchCountByFile()
     {
         return Collections.unmodifiableMap(matchCountByFile);
+    }
+
+    /** @return whether the search was asked to name the methods of its module hits */
+    public boolean namesMethods()
+    {
+        return namesMethods;
+    }
+
+    /** @return the methods that hold the matches of the page's modules by project-relative path, without details only */
+    public Map<String, FileMethods> getMethodsByFile()
+    {
+        return Collections.unmodifiableMap(methodsByFile);
     }
 
     /** @return the exact number of matched lines across every scanned file */
