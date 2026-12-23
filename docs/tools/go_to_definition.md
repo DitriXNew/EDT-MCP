@@ -21,12 +21,13 @@ Resolves a symbol to where it is DEFINED (the inverse of find_references): inste
 - You have a call like `Foo.Bar()` or a method name and want to jump to its definition.
 - You have a metadata reference like `Catalog.Products` and want its type plus the BSL modules attached to that object.
 - For the reverse direction (who calls/uses a symbol), use `find_references` instead.
+- You know a method's name but not its module: call `semantic_search` with the name - methods whose name matches exactly come first, with their module. It needs EDT 2026.2+ semantic search and a built index; by default it covers exported methods outside forms, and `visibility: "all"` / `moduleKinds` widen that within what the index holds. Without it, a regex over method headers in `search_in_code` is the fallback.
 
 ## Parameter details
 
 - `projectName` (required): EDT project name.
 - `symbol` (required): one of three forms (see Modes below).
-- `fqn` + `moduleType` (conditional): the module that declares a bare method, e.g. `fqn: "Document.SalesOrder", moduleType: "ObjectModule"` (omit `moduleType` when the owner has one module). `fqn` is REQUIRED when `symbol` is a bare method name (no dot) - there is no way to locate an unqualified method without its module. Ignored for the qualified-method and metadata-FQN forms.
+- `fqn` + `moduleType` (conditional): the module that declares a bare method, e.g. `fqn: "Document.SalesOrder", moduleType: "ObjectModule"` (omit `moduleType` when the owner has one module). `fqn` is REQUIRED when `symbol` is a bare method name (no dot). When you do not know the module, find it with `semantic_search` first (see When to use). Ignored for the qualified-method and metadata-FQN forms.
 - `includeSource` (optional, default true): when true, the method body (plus any adjacent doc-comment block) is included in a fenced `bsl` block; pass false for just the frontmatter location.
 
 ## Modes (the three symbol forms)
