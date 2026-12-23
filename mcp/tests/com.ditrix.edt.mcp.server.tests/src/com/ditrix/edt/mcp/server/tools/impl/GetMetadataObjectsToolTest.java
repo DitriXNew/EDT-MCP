@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertFalse;
 
@@ -17,10 +18,21 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.emf.common.util.URI;
+import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.InternalEObject;
+import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.impl.ResourceImpl;
+import org.eclipse.emf.ecore.resource.impl.ResourceSetImpl;
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.bsl.model.BslFactory;
+import com._1c.g5.v8.dt.bsl.model.Module;
+import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.ExternalDataProcessor;
+import com._1c.g5.v8.dt.metadata.mdclass.ExternalReport;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
@@ -401,6 +413,69 @@ public class GetMetadataObjectsToolTest
         assertTrue("an object whose only synonym is the one the column shows must be findable "
             + "by that text", new GetMetadataObjectsTool().matches(object, "\u043A\u043E\u0440\u0440\u0435\u043A\u0442",
                 GetMetadataObjectsTool.FilterMode.TEXT, "en")); //$NON-NLS-1$
+    }
+
+    /** Resolving a module only to print Yes failed the listing while EDT rebuilt its BSL index. */
+    @Test
+    public void testModuleColumnsDoNotLoadTheModule()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        Catalog withModules = failingOnLoad(MdClassFactory.eINSTANCE.createCatalog());
+        withModules.setObjectModule(moduleProxy());
+        withModules.setManagerModule(moduleProxy());
+        assertThrows(AssertionError.class, withModules::getObjectModule);
+        assertThrows(AssertionError.class, withModules::getManagerModule);
+        config.getCatalogs().add(withModules);
+        config.getCatalogs().add(MdClassFactory.eINSTANCE.createCatalog());
+        List<GetMetadataObjectsTool.MetadataInfo> rows = new ArrayList<>();
+
+        new GetMetadataObjectsTool().collectMetadataObjects(config, MetadataTypeUtils.resolve("Catalog"), //$NON-NLS-1$
+            rows, null, GetMetadataObjectsTool.FilterMode.NAME, 10, "en"); //$NON-NLS-1$
+
+        assertEquals(2, rows.size());
+        assertTrue(rows.get(0).hasObjectModule);
+        assertTrue(rows.get(0).hasManagerModule);
+        assertFalse(rows.get(1).hasObjectModule);
+        assertFalse(rows.get(1).hasManagerModule);
+    }
+
+    @Test
+    public void testExternalObjectRowsDoNotLoadTheModule()
+    {
+        GetMetadataObjectsTool tool = new GetMetadataObjectsTool();
+        ExternalDataProcessor processor = failingOnLoad(MdClassFactory.eINSTANCE.createExternalDataProcessor());
+        processor.setObjectModule(moduleProxy());
+        ExternalReport report = failingOnLoad(MdClassFactory.eINSTANCE.createExternalReport());
+        report.setObjectModule(moduleProxy());
+        assertThrows(AssertionError.class, processor::getObjectModule);
+        assertThrows(AssertionError.class, report::getObjectModule);
+
+        assertTrue(tool.externalRow(processor, "ExternalDataProcessor").hasObjectModule); //$NON-NLS-1$
+        assertTrue(tool.externalRow(report, "ExternalReport").hasObjectModule); //$NON-NLS-1$
+        assertFalse(tool.externalRow(MdClassFactory.eINSTANCE.createExternalReport(), "ExternalReport").hasObjectModule); //$NON-NLS-1$
+    }
+
+    private static Module moduleProxy()
+    {
+        Module proxy = BslFactory.eINSTANCE.createModule();
+        ((InternalEObject)proxy).eSetProxyURI(URI.createURI("platform:/resource/P/src/Module.bsl#/0")); //$NON-NLS-1$
+        return proxy;
+    }
+
+    /** Puts the object where resolving any proxy it holds fails. An Error: EMF ignores a RuntimeException here. */
+    private static <T extends EObject> T failingOnLoad(T object)
+    {
+        Resource resource = new ResourceImpl(URI.createURI("test:/objects")); //$NON-NLS-1$
+        new ResourceSetImpl()
+        {
+            @Override
+            public EObject getEObject(URI uri, boolean loadOnDemand)
+            {
+                throw new AssertionError("the module was loaded"); //$NON-NLS-1$
+            }
+        }.getResources().add(resource);
+        resource.getContents().add(object);
+        return object;
     }
 
     private static CommonModule metadataObject(String name, String englishSynonym,
