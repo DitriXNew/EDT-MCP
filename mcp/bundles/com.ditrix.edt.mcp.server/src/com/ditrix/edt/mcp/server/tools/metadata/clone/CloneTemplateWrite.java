@@ -203,7 +203,7 @@ final class CloneTemplateWrite
         Set<String> owners, Set<String> exports)
     {
         NativeMetadataClone copier = NativeMetadataClone.create(tx, s.model(), destination,
-            member.source, member.source.getName(), attached -> { });
+            member.source, member.source.getName(), ignored -> { });
         rollback.copiers.add(copier);
         MdObject clone = (MdObject)copier.copy(member.source, member.owner, member.feature);
         if (!(clone instanceof IBmObject) || s.model().getEngine().getCurrentTransaction() != tx
@@ -218,9 +218,9 @@ final class CloneTemplateWrite
         owners.add(member.ownerFqn);
         exports.add(member.ownerFqn);
         exports.addAll(copier.attachedTopFqns());
-        for (String attached : copier.attachedTopFqns())
+        for (String attachedFqn : copier.attachedTopFqns())
         {
-            CloneResources.addModelResource(resources, tx.getTopObjectByFqn(attached), s.targetFs());
+            CloneResources.addModelResource(resources, tx.getTopObjectByFqn(attachedFqn), s.targetFs());
         }
     }
 
