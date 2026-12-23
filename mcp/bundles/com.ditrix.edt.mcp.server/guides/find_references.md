@@ -10,11 +10,12 @@ subscriptions and scheduled jobs bound to a module's method), predefined-item us
 ## Parameter details
 - `projectName` (required) - EDT project name.
 - `objectFqn` (required) - fully qualified name `Type.Name` of the object to find references for. The `Name` part is the object's programmatic name (never its synonym). Only the leading TYPE token is bilingual: `Catalog.Products` and `Справочник.Products` resolve to the same object (the Russian type spelling is normalized internally). Examples: `Catalog.Products`, `Document.SalesOrder`, `CommonModule.Common`, `InformationRegister.Prices`.
-- `limit` - the most references the search collects and shows; default 100, clamped to 1..500. It is an OVERALL count, NOT per category (metadata references are collected first, then BSL), and it bounds the SEARCH itself: one reference past it proves that more exist, the search stops there and the report says so. Each BSL reference costs a parse of its module, so a smaller limit also answers sooner on a large project.
+- `limit` - the most references the search collects and shows; default 100, clamped to 1..500. It is an OVERALL count, NOT per category (metadata references are collected first, then BSL), and it bounds the SEARCH itself: one reference past it proves that more exist, the search stops there and the report says so.
+- `scope` - `all` (default), `metadata` or `code`. `metadata` skips the BSL code search, the slow part on a large project; `code` skips metadata and event subscriptions. A narrowed answer counts `**Metadata references found:** N` or `**Code references found:** N` and says in `**Partial search:**` what it left out: it never proves that the object is unused.
 
 ## Result categories
 References are grouped by where they were found, e.g.:
-- `BSL Modules` - code references, each naming its module (`CommonModule.Calc Module`; `(project P)` for another project) and line numbers.
+- `BSL Modules` - code references, each naming its module (`CommonModule.Calc Module`; `(project P)` for another project) and line numbers. `line not resolved` marks a module that refers to the object, but whose line could not be read.
 - Metadata features - objects that type-reference, contain or bind the object.
 - `Predefined items` - usages of the object's predefined values.
 - `Field references` - field-level usages.
@@ -27,6 +28,7 @@ source that names the object itself is an ordinary reference. Only the searched 
 ## Examples
 - English FQN: `{projectName, objectFqn: "Catalog.Products"}`.
 - Wider budget: `{projectName, objectFqn: "Document.SalesOrder", limit: 500}`.
+- Metadata only: `{projectName, objectFqn: "Catalog.Products", scope: "metadata"}`.
 
 ## Notes & gotchas
 - BSL results reflect the available semantic index. A stable project snapshot and a completed finder call do not
@@ -37,5 +39,5 @@ source that names the object itself is an ordinary reference. Only the searched 
 - An unknown or malformed `objectFqn` (no `Type.Name`, or a type/name that does not exist) returns an error - check the type token and the programmatic name.
 - Resolution is by the object's `Name`, NOT by its synonym; passing a synonym will not match.
 - An extension's adopted object (`**Adopted object:**`) is searched from its base project; base rows carry its prefix. A base object names its adopting extensions (`**Adopted copies:**`).
-- The search has a 45 s time budget counted from the start of the call (the readiness wait above included). When `limit` or the budget stops it, the count line reads `**References shown:** N` instead of `**Total references found:** N` and a `**Search stopped early:**` paragraph says which bound stopped it: the total is then unknown, so treat the rows as a lower bound, never as the full set - raise `limit` (up to 500) for more, or for the budget, pass a smaller `limit` and make sure `list_projects` shows every project `ready` (a project that is not ready makes the search cover the whole workspace).
+- The search has a 45 s time budget counted from the start of the call (the readiness wait above included). When `limit` or the budget stops it, the count line reads `**References shown:** N` instead of `**Total references found:** N` and a `**Search stopped early:**` paragraph says which bound stopped it: the total is then unknown, so treat the rows as a lower bound, never as the full set - raise `limit` (up to 500) for more, or for the budget, pass a smaller `limit` or `scope=metadata` and make sure `list_projects` shows every project `ready` (a project that is not ready makes the search cover the whole workspace). Lines are read last: when the budget ends then, the modules already found are still listed, `line not resolved`, under a `**Lines not resolved:**` paragraph; such a row may stand for several references.
 - For a literal text search (comments, raw strings) use `search_in_code`; for a method's call graph use `get_method_call_hierarchy`.

@@ -568,6 +568,47 @@ def test_scheduled_job_method_name_is_a_reference_to_its_common_module():
     assert_not_contains(r.text, idle_job, "a job with no method name references nothing")
 
 
+@e2e_test(tool="find_references", kind="read")
+def test_scope_narrows_the_search_and_never_claims_a_total():
+    """CommonModule.Calc has two metadata references and one BSL usage: scope=metadata lists only the two,
+    scope=code only the one, and each says what it did not search. scope=all is the default search."""
+    calc = {"projectName": PROJECT, "objectFqn": "CommonModule.Calc"}
+    usage = "- CommonModule.tests_SampleTests Module (project TestConfiguration.tests) [Line "
+
+    metadata = call("find_references", dict(calc, scope="metadata"))
+    assert_ok(metadata, "find_references scope=metadata")
+    assert_contains(metadata.text, "**Metadata references found:** 2\n", "only the metadata references")
+    assert_contains(metadata.text, "**Partial search:** scope=metadata, so BSL code was not searched",
+                    "the answer says that the code was not searched")
+    assert_contains(metadata.text, "Configuration - Common modules - commonModules", "a metadata reference")
+    assert_not_contains(metadata.text, "### BSL Modules", "the code step is skipped")
+
+    code = call("find_references", dict(calc, scope="code"))
+    assert_ok(code, "find_references scope=code")
+    assert_contains(code.text, "**Code references found:** 1\n", "only the BSL usage")
+    assert_contains(code.text, "**Partial search:** scope=code, so metadata objects and event subscriptions "
+                    "were not searched", "the answer says that the metadata was not searched")
+    assert_contains(code.text, usage, "the BSL usage keeps its line")
+    assert_not_contains(code.text, "Configuration - Common modules", "the metadata steps are skipped")
+    for narrowed in (metadata, code):
+        assert_not_contains(narrowed.text, "**Total references found:**", "a part is not the total")
+
+    full = call("find_references", dict(calc, scope="all"))
+    assert_ok(full, "find_references scope=all")
+    assert_contains(full.text, "**Total references found:** 3", "scope=all is the full search")
+    assert_not_contains(full.text, "**Partial search:**", "a full search leaves nothing out")
+    assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="find_references", kind="read")
+def test_unknown_scope_is_refused():
+    r = call("find_references", {"projectName": PROJECT, "objectFqn": "Catalog.Catalog", "scope": "bsl"})
+    e = assert_error(r, "unknown scope")
+    assert_error_quality(e, names=["scope", "bsl"], suggests=["all", "metadata", "code"],
+                         ctx="an unknown scope names the value and the allowed ones")
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
 SUBSCRIPTIONS_SECTION = "### Event subscriptions that cover this object by a type set\n"
 
 

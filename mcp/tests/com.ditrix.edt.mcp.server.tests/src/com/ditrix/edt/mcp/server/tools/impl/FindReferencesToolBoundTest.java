@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.utils.MetadataReferenceService;
 import com.ditrix.edt.mcp.server.utils.ReferenceSearchBound;
 
 /**
@@ -33,15 +34,19 @@ public class FindReferencesToolBoundTest
     private static final class Probe
     {
         final List<ReferenceSearchBound> bounds = new ArrayList<>();
+        final List<MetadataReferenceService.Scope> scopes = new ArrayList<>();
+        int settles;
         final AtomicLong now = new AtomicLong(TimeUnit.SECONDS.toNanos(1000));
 
         FindReferencesTool tool()
         {
             return new FindReferencesTool((name, budget) -> {
+                settles++;
                 now.addAndGet(SETTLE_NANOS);
                 return null;
-            }, Runnable::run, () -> false, (projectName, objectFqn, bound) -> {
+            }, Runnable::run, () -> false, (projectName, objectFqn, bound, scope) -> {
                 bounds.add(bound);
+                scopes.add(scope);
                 return "ok"; //$NON-NLS-1$
             }, now::get);
         }
@@ -58,6 +63,29 @@ public class FindReferencesToolBoundTest
             assertEquals("ok", tool().execute(params)); //$NON-NLS-1$
             return bounds.get(bounds.size() - 1);
         }
+    }
+
+    /** The scope reaches the search; a value outside the enum is refused before any wait or search. */
+    @Test
+    public void theScopeReachesTheSearchAndAnUnknownOneIsRefused()
+    {
+        Map<String, String> params = new HashMap<>(Map.of("projectName", "P", "objectFqn", "Catalog.X")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        Probe probe = new Probe();
+        for (String value : new String[] {null, "all", "metadata", "code"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            params.put("scope", value); //$NON-NLS-1$
+            assertEquals("ok", probe.tool().execute(params)); //$NON-NLS-1$
+        }
+        assertEquals(List.of(MetadataReferenceService.Scope.ALL, MetadataReferenceService.Scope.ALL,
+            MetadataReferenceService.Scope.METADATA, MetadataReferenceService.Scope.CODE), probe.scopes);
+
+        params.put("scope", "bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        String refused = probe.tool().execute(params);
+
+        assertTrue(refused, refused.contains("scope must be one of 'all', 'metadata', 'code', but was 'bsl'")); //$NON-NLS-1$
+        assertEquals(4, probe.scopes.size());
+        assertEquals(4, probe.settles);
+        assertTrue(new FindReferencesTool().getInputSchema().contains("[\"all\",\"metadata\",\"code\"]")); //$NON-NLS-1$
     }
 
     @Test

@@ -193,6 +193,17 @@ public class TypeSetSubscriptionsTest
         assertTrue(report, report.contains("EventSubscription.OnAnyWrite - source CatalogObject")); //$NON-NLS-1$
     }
 
+    /** A code-only search looks at no subscription and says so. */
+    @Test
+    public void aCodeOnlySearchListsNoSubscriptions()
+    {
+        String report = report(products, plenty(), MetadataReferenceService.Scope.CODE,
+            subscription("OnAnyWrite", HANDLER, covering("CatalogObject", object))); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertFalse(report, report.contains("OnAnyWrite")); //$NON-NLS-1$
+        assertTrue(report, report.contains("event subscriptions were not searched")); //$NON-NLS-1$
+    }
+
     @Test
     public void noCoveringSubscriptionAddsNoSection()
     {
@@ -222,6 +233,12 @@ public class TypeSetSubscriptionsTest
     /** Runs the production collection; a limit of 1 meets two back references. */
     private static String report(Catalog target, ReferenceSearchBound bound, EventSubscription... subscriptions)
     {
+        return report(target, bound, MetadataReferenceService.Scope.ALL, subscriptions);
+    }
+
+    private static String report(Catalog target, ReferenceSearchBound bound, MetadataReferenceService.Scope scope,
+        EventSubscription... subscriptions)
+    {
         Configuration config = mock(Configuration.class);
         when(config.getEventSubscriptions()).thenReturn(new BasicEList<>(List.of(subscriptions)));
         IBmEngine engine = mock(IBmEngine.class);
@@ -235,6 +252,7 @@ public class TypeSetSubscriptionsTest
         ReferenceCollector collector =
             new ReferenceCollector(project, model, (IBmObject)target, bound.limit(), bound, config);
         collector.bslFromBase = true;
+        collector.scope = scope;
         collector.collect(() -> null, any -> null);
         return MetadataReferenceService.formatOutput(FQN, collector);
     }
