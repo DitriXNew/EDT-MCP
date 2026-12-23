@@ -133,7 +133,7 @@ public final class ProfilingReport
                 line.getLineNo(), line.getFrequency(), times.values().stream().mapToDouble(Double::doubleValue).sum(),
                 pureTimes.values().stream().mapToDouble(Double::doubleValue).sum(), line.getPercentage(),
                 line.getPurePercentage(), line.getServerCallSignal(), text(line.getDebugTargetType()),
-                times, pureTimes, unresolved ? "n/a" : resolvedText(line.getLine()), unresolved));
+                times, pureTimes, unresolved ? NA : resolvedText(line.getLine()), unresolved));
         }
         return rows;
     }
@@ -144,14 +144,14 @@ public final class ProfilingReport
         return value == null || value.isBlank() || (value.startsWith("<") && value.endsWith(">"));
     }
 
-    private static String resolvedText(String value) { return missingLabel(value) ? "n/a" : value; }
+    private static String resolvedText(String value) { return missingLabel(value) ? NA : value; }
 
     private static String moduleName(String name, BSLModuleIdInternal id, IProject project)
     {
         if (!missingLabel(name)) { return name; }
-        return "project=" + (project == null ? "n/a" : project.getName()) + "; objectId="
-            + (id == null ? "n/a" : text(id.getObjectID())) + "; propertyId="
-            + (id == null ? "n/a" : text(id.getPropertyID()));
+        return "project=" + (project == null ? NA : project.getName()) + "; objectId="
+            + (id == null ? NA : text(id.getObjectID())) + "; propertyId="
+            + (id == null ? NA : text(id.getPropertyID()));
     }
 
     /** Project, then fqn and moduleType; a module without an address keeps EDT's label and n/a. */
@@ -415,7 +415,7 @@ public final class ProfilingReport
             : header("Line", TARGET, CALLS, "Time ms", PURE_MS, "Avg pure/call ms", "Server call"));
         for (Row row : rows)
         {
-            String average = row.calls() == 0 ? "n/a" : number(row.pure() / row.calls());
+            String average = row.calls() == 0 ? NA : number(row.pure() / row.calls());
             out.append(detailed
                 ? row(row.moduleCells(), row.method(), text(row.line()), row.target(), text(row.calls()),
                     number(row.time()), number(row.pure()), average, percentage(row.percent()), percentage(row.purePercent()),
@@ -672,12 +672,12 @@ public final class ProfilingReport
         for (ILineCompareResult line : shown)
         {
             String[] moduleName = compareModule(line, line.getProject(), modules);
-            String methodName = missingLabel(line.getModuleName()) ? "n/a" : resolvedText(line.getMethodName());
-            String code = missingLabel(line.getModuleName()) ? "n/a" : source(resolvedText(line.getLine()));
+            String methodName = missingLabel(line.getModuleName()) ? NA : resolvedText(line.getMethodName());
+            String code = missingLabel(line.getModuleName()) ? NA : source(resolvedText(line.getLine()));
             if (line instanceof IUnmatchedCompareResult)
             {
                 out.append(row(moduleName, methodName, text(line.getLineNo()),
-                    "unmatched", "unmatched", "n/a", "n/a", "n/a", code));
+                    "unmatched", "unmatched", NA, NA, NA, code));
                 continue;
             }
             double b = line.getPureTime(CompareSide.BASE) / 1_000_000.0;
