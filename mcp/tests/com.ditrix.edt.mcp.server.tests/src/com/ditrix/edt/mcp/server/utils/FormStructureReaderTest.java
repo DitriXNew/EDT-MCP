@@ -83,9 +83,39 @@ public class FormStructureReaderTest
         form.getFormCommands().add(command);
         String md = FormStructureReader.render("CommonForm.F", form, "en");
         String commands = md.substring(md.indexOf("## Commands"), md.indexOf("## Event handlers"));
-        assertTrue(commands.contains("Handler10 \u2026 (+3 more)"));
+        // A CommandHandlerExtension always holds a call type (its model default when none was set),
+        // and the cell shows it after the name.
+        String tenth = FormStructureReader.handlerCell("Handler10",
+            FormEventCallType.callTypeLabelOf(action.getHandlers().get(9)));
+        assertTrue(commands, commands.contains(tenth + " \u2026 (+3 more)"));
         assertFalse(commands.contains("Handler11"));
         assertTrue(FormStructureReader.actionHandlerOf(command).endsWith("Handler12, Handler13"));
+    }
+
+    /**
+     * An extension command's action handler bound Instead says so in the Commands table, while the
+     * refusal text ({@code actionHandlerOf}) keeps naming the bare procedure.
+     */
+    @Test
+    public void testExtensionCommandHandlerCellShowsItsCallType()
+    {
+        var factory = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE;
+        var form = factory.createForm();
+        var command = factory.createFormCommand();
+        command.setName("Print");
+        var action = factory.createFormExtensionCommandHandlerContainer();
+        var handler = factory.createCommandHandlerExtension();
+        handler.setName("ext_Print");
+        handler.eSet(handler.eClass().getEStructuralFeature("callType"), //$NON-NLS-1$
+            FormEventCallType.resolveEventCallType(handler.eClass(), "Instead").getInstance()); //$NON-NLS-1$
+        action.getHandlers().add(handler);
+        command.setAction(action);
+        form.getFormCommands().add(command);
+
+        String md = FormStructureReader.render("CommonForm.F", form, "en");
+        String commands = md.substring(md.indexOf("## Commands"), md.indexOf("## Event handlers"));
+        assertTrue(commands, commands.contains("| ext_Print (Instead) |"));
+        assertEquals("ext_Print", FormStructureReader.actionHandlerOf(command));
     }
 
     @Test
@@ -542,6 +572,60 @@ public class FormStructureReaderTest
         assertTrue(md.contains("## Event handlers")); //$NON-NLS-1$
         assertTrue(md.contains("| Element | Event | Handler |")); //$NON-NLS-1$
         assertTrue(md.contains("| (form) | OnOpen | FormOnOpen |")); //$NON-NLS-1$
+    }
+
+    /**
+     * An extension handler bound Instead shows its call type next to the procedure, so a reader does
+     * not take the base handler of the same event for one that still runs; the base handler's row
+     * beside it keeps its bare name.
+     */
+    @Test
+    public void testExtensionEventHandlerRowShowsItsCallType()
+    {
+        EObject form = newForm();
+        addHandler(form, "OnOpen", null, "FormOnOpen"); //$NON-NLS-1$ //$NON-NLS-2$
+        addExtensionHandler(form, "OnOpen", "ext_OnOpen", "Instead"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertTrue(md, md.contains("| Element | Event | Handler |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| (form) | OnOpen | FormOnOpen |\n")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| (form) | OnOpen | ext_OnOpen (Instead) |\n")); //$NON-NLS-1$
+    }
+
+    /**
+     * Appends an extension handler: the model's {@code EventHandler} extended by the {@code callType}
+     * EEnum the form metamodel's {@code EventHandlerExtension} adds (literal == name, as there), set to
+     * the literal {@code callType} resolves to - {@code Instead} is stored as {@code Override}.
+     */
+    private static void addExtensionHandler(EObject element, String eventName, String procName,
+        String callType)
+    {
+        EcoreFactory f = EcoreFactory.eINSTANCE;
+        EEnum callTypeEnum = FormLikeModel.enumOf(f, "ExtendedMethodCallType", //$NON-NLS-1$
+            "Before", "After", "Override", "ChangeAndValidate"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        EAttribute callTypeAttribute = f.createEAttribute();
+        callTypeAttribute.setName("callType"); //$NON-NLS-1$
+        callTypeAttribute.setEType(callTypeEnum);
+        EClass extensionType = f.createEClass();
+        extensionType.setName("EventHandlerExtension"); //$NON-NLS-1$
+        extensionType.getESuperTypes().add(MODEL.eventHandler);
+        extensionType.getEStructuralFeatures().add(callTypeAttribute);
+        EPackage pkg = f.createEPackage();
+        pkg.setName("form"); //$NON-NLS-1$
+        pkg.setNsURI("http://g5.1c.ru/v8/dt/form/extensionhandlertest"); //$NON-NLS-1$
+        pkg.setNsPrefix("form"); //$NON-NLS-1$
+        pkg.getEClassifiers().add(callTypeEnum);
+        pkg.getEClassifiers().add(extensionType);
+
+        EObject handler = new DynamicEObjectImpl(extensionType);
+        handler.eSet(extensionType.getEStructuralFeature("name"), procName); //$NON-NLS-1$
+        EObject event = new DynamicEObjectImpl(MODEL.event);
+        event.eSet(MODEL.event.getEStructuralFeature("name"), eventName); //$NON-NLS-1$
+        handler.eSet(extensionType.getEStructuralFeature("event"), event); //$NON-NLS-1$
+        handler.eSet(callTypeAttribute,
+            FormEventCallType.resolveEventCallType(extensionType, callType).getInstance());
+        addTo(element, "handlers", handler); //$NON-NLS-1$
     }
 
     @Test
