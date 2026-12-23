@@ -778,18 +778,7 @@ public class UpdateDatabaseTool implements IMcpTool
         // (see effectiveApplicationId for the unbound case).
         if (hasName)
         {
-            ILaunchManager launchManager = DebugPlugin.getDefault().getLaunchManager();
-            if (launchManager == null)
-            {
-                return ToolResult.error("Launch manager is not available").toJson(); //$NON-NLS-1$
-            }
-            ILaunchConfiguration cfg = LaunchConfigUtils.findLaunchConfigByName(launchManager, configName);
-            if (cfg == null)
-            {
-                return ToolResult.error("Launch configuration not found: '" + configName //$NON-NLS-1$
-                    + "'. Use list_configurations to see what's available.").toJson(); //$NON-NLS-1$
-            }
-            LaunchTarget target = resolveLaunchConfigTarget(cfg, applicationId);
+            LaunchTarget target = namedLaunchConfigTarget(configName, applicationId);
             if (target.errorJson != null)
             {
                 return target.errorJson;
@@ -835,33 +824,15 @@ public class UpdateDatabaseTool implements IMcpTool
             // is only as trustworthy as that list. Guarded like updateDatabase's own body: an
             // unchecked failure from the platform must come back as this tool's JSON error, not
             // escape execute() (the protocol handler treats that as a contract violation).
-            try
+            ApplicationFallback fallback = deriveSoleApplication(projectName, configName);
+            if (fallback.errorJson != null)
             {
-                ApplicationSupport.ManagerResult mr = ApplicationSupport.resolveManager(projectName);
-                if (!mr.ok())
-                {
-                    return mr.errorJson();
-                }
-                ApplicationFallback fallback =
-                    resolveSoleApplicationId(mr.project(), mr.manager(), projectName, configName);
-                if (fallback.errorJson != null)
-                {
-                    return fallback.errorJson;
-                }
-                applicationId = fallback.applicationId;
-                // Derived, not named: the same "exactly one application" rule runs again after every wait.
-                String owningProject = projectName;
-                derivedSelection = () -> soleApplicationIdOrNull(owningProject, configName);
+                return fallback.errorJson;
             }
-            catch (Exception e)
-            {
-                Log.error("Error deriving the update target for launch configuration " //$NON-NLS-1$
-                    + configName, e);
-                return ToolResult.error("Could not derive the update target of launch " //$NON-NLS-1$
-                    + "configuration '" + configName + "': " + e //$NON-NLS-1$ //$NON-NLS-2$
-                    + ". Pass projectName + applicationId explicitly (get_applications lists the " //$NON-NLS-1$
-                    + "application ids).").toJson(); //$NON-NLS-1$
-            }
+            applicationId = fallback.applicationId;
+            // Derived, not named: the same "exactly one application" rule runs again after every wait.
+            String owningProject = projectName;
+            derivedSelection = () -> soleApplicationIdOrNull(owningProject, configName);
         }
 
         redirect.application(applicationId, derivedSelection);
@@ -880,6 +851,49 @@ public class UpdateDatabaseTool implements IMcpTool
         return StrayModuleFiles.annotate(updateDatabase(projectName, applicationId, fullUpdate, false,
             terminateRunningClients, checkInfobaseSessions, ignoreBranchBinding, externalChanges,
             portPolicy, redirect), involved);
+    }
+
+    /** Resolves the target a named launch configuration fixes; the target carries the error JSON when it cannot. */
+    private static LaunchTarget namedLaunchConfigTarget(String configName, String applicationId)
+    {
+        ILaunchManager launchManager = DebugPlugin.getDefault().getLaunchManager();
+        if (launchManager == null)
+        {
+            return LaunchTarget.error("Launch manager is not available"); //$NON-NLS-1$
+        }
+        ILaunchConfiguration cfg = LaunchConfigUtils.findLaunchConfigByName(launchManager, configName);
+        if (cfg == null)
+        {
+            return LaunchTarget.error("Launch configuration not found: '" + configName //$NON-NLS-1$
+                + "'. Use list_configurations to see what's available."); //$NON-NLS-1$
+        }
+        return resolveLaunchConfigTarget(cfg, applicationId);
+    }
+
+    /**
+     * Derives the sole application of the project a launch configuration resolved to; the fallback carries the
+     * error JSON when the project has no application manager, not exactly one application, or the lookup threw.
+     */
+    private static ApplicationFallback deriveSoleApplication(String projectName, String configName)
+    {
+        try
+        {
+            ApplicationSupport.ManagerResult mr = ApplicationSupport.resolveManager(projectName);
+            if (!mr.ok())
+            {
+                return new ApplicationFallback(null, mr.errorJson());
+            }
+            return resolveSoleApplicationId(mr.project(), mr.manager(), projectName, configName);
+        }
+        catch (Exception e)
+        {
+            Log.error("Error deriving the update target for launch configuration " //$NON-NLS-1$
+                + configName, e);
+            return ApplicationFallback.error("Could not derive the update target of launch " //$NON-NLS-1$
+                + "configuration '" + configName + "': " + e //$NON-NLS-1$ //$NON-NLS-2$
+                + ". Pass projectName + applicationId explicitly (get_applications lists the " //$NON-NLS-1$
+                + "application ids)."); //$NON-NLS-1$
+        }
     }
 
     String startUpdateJob(String projectName, String applicationId, int waitSeconds,

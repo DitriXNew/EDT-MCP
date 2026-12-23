@@ -820,20 +820,7 @@ public final class ModuleMarkers
             }
             else
             {
-                int passes = 0;
-                do
-                {
-                    passes++;
-                    outcome = closingPass(deadlineAtMs);
-                }
-                while (outcome == Pass.MOVED && passes < MAX_CLOSING_PASSES
-                    && deadlineAtMs - nowMs() >= MIN_USEFUL_WAIT_MS);
-                if ((outcome == Pass.MOVED || outcome == Pass.PENDING) && failedBuildStands())
-                {
-                    // The passes or the budget ran out while something else kept moving, but a build that failed
-                    // is not coming back by itself: more time would not have made this list complete.
-                    outcome = Pass.UNOBSERVABLE;
-                }
+                outcome = closingPasses(deadlineAtMs);
             }
             Reading reading = closingRead;
             // A read that timed out: the model is busy, the list is not known, not "empty". Builds that kept
@@ -868,6 +855,30 @@ public final class ModuleMarkers
                 + " marker(s) (budget " + budgetMs + "ms)"); //$NON-NLS-1$ //$NON-NLS-2$
             return new Report(modulePath, reason, sorted(reading.entries), added == null ? null : sorted(added),
                 budgetMs, skippedChecks);
+        }
+
+        /**
+         * Runs the closing passes - repeated while a build job moved around the read, at most
+         * {@code MAX_CLOSING_PASSES} times and only while the budget lasts - and returns the last outcome.
+         */
+        private Pass closingPasses(long deadlineAtMs)
+        {
+            Pass outcome;
+            int passes = 0;
+            do
+            {
+                passes++;
+                outcome = closingPass(deadlineAtMs);
+            }
+            while (outcome == Pass.MOVED && passes < MAX_CLOSING_PASSES
+                && deadlineAtMs - nowMs() >= MIN_USEFUL_WAIT_MS);
+            if ((outcome == Pass.MOVED || outcome == Pass.PENDING) && failedBuildStands())
+            {
+                // The passes or the budget ran out while something else kept moving, but a build that failed
+                // is not coming back by itself: more time would not have made this list complete.
+                outcome = Pass.UNOBSERVABLE;
+            }
+            return outcome;
         }
 
         /**

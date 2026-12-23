@@ -83,24 +83,13 @@ public class GetProfilingResultsTool implements IMcpTool
             String comparedId = JsonUtils.extractStringArgument(params, "comparedId");
             String response = choice(JsonUtils.extractStringArgument(params, RESPONSE_FORMAT), RESPONSE_FORMAT, CONCISE, CONCISE, DETAILED);
             String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
-            if (mode.equals(COMPARE) && (baseId == null || baseId.isBlank()))
-            {
-                throw new IllegalArgumentException("baseId is required for compare. Use mode=list to choose a measurement UUID.");
-            }
-            if (mode.equals(CALLERS) && (method == null || method.isBlank()))
-            {
-                throw new IllegalArgumentException("methodFilter is required for callers: pass the name of the called "
-                    + "method, e.g. FillCheckProcessing.");
-            }
+            requireModeArguments(mode, baseId, method);
             IProfilingService service = profilingService();
             List<IProfilingResult> results = ProfilingSupport.newest(service.getResults());
-            String state = "profilingActive: " + (applicationId == null || applicationId.isBlank()
-                ? ProfilingSessionRegistry.isAnyProfilingActive() : ProfilingSessionRegistry.isProfilingActive(applicationId)) + ".\n\n";
+            String state = profilingState(applicationId);
             if (mode.equals("list"))
             {
-                if (measurementId != null) { ProfilingSupport.select(results, measurementId); }
-                return (measurementId == null ? "" : ProfilingReport.identity(ProfilingSupport.select(results, measurementId)))
-                    + ProfilingReport.measurements(results, offset, limit) + state;
+                return measurementList(results, measurementId, offset, limit) + state;
             }
             if (results.isEmpty() && measurementId == null && !mode.equals(COMPARE))
             {
@@ -136,6 +125,37 @@ public class GetProfilingResultsTool implements IMcpTool
             return ToolResult.error("Cannot get profiling results: " + PlatformFailures.describe(e)
                 + " Use mode=list to verify IDs and check the requested mode.").toJson();
         }
+    }
+
+    /** Refuses a compare without baseId and a callers lookup without methodFilter. */
+    private static void requireModeArguments(String mode, String baseId, String method)
+    {
+        if (mode.equals(COMPARE) && (baseId == null || baseId.isBlank()))
+        {
+            throw new IllegalArgumentException(
+                "baseId is required for compare. Use mode=list to choose a measurement UUID.");
+        }
+        if (mode.equals(CALLERS) && (method == null || method.isBlank()))
+        {
+            throw new IllegalArgumentException("methodFilter is required for callers: pass the name of the called "
+                + "method, e.g. FillCheckProcessing.");
+        }
+    }
+
+    /** The profilingActive line: for the named application, or for any application when none is named. */
+    private static String profilingState(String applicationId)
+    {
+        return "profilingActive: " + (applicationId == null || applicationId.isBlank()
+            ? ProfilingSessionRegistry.isAnyProfilingActive()
+            : ProfilingSessionRegistry.isProfilingActive(applicationId)) + ".\n\n";
+    }
+
+    /** mode=list: the selected measurement's identity when measurementId is given, then the page of measurements. */
+    private static String measurementList(List<IProfilingResult> results, String measurementId, int offset, int limit)
+    {
+        if (measurementId != null) { ProfilingSupport.select(results, measurementId); }
+        return (measurementId == null ? "" : ProfilingReport.identity(ProfilingSupport.select(results, measurementId)))
+            + ProfilingReport.measurements(results, offset, limit);
     }
 
     protected IProfilingService profilingService() { return ProfilingSupport.service(); }

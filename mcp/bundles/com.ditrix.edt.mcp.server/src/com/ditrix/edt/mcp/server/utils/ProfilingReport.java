@@ -133,7 +133,7 @@ public final class ProfilingReport
                 line.getLineNo(), line.getFrequency(), times.values().stream().mapToDouble(Double::doubleValue).sum(),
                 pureTimes.values().stream().mapToDouble(Double::doubleValue).sum(), line.getPercentage(),
                 line.getPurePercentage(), line.getServerCallSignal(), text(line.getDebugTargetType()),
-                times, pureTimes, unresolved ? "n/a" : resolvedText(line.getLine()), unresolved));
+                times, pureTimes, unresolved ? NA : resolvedText(line.getLine()), unresolved));
         }
         return rows;
     }
@@ -144,14 +144,14 @@ public final class ProfilingReport
         return value == null || value.isBlank() || (value.startsWith("<") && value.endsWith(">"));
     }
 
-    private static String resolvedText(String value) { return missingLabel(value) ? "n/a" : value; }
+    private static String resolvedText(String value) { return missingLabel(value) ? NA : value; }
 
     private static String moduleName(String name, BSLModuleIdInternal id, IProject project)
     {
         if (!missingLabel(name)) { return name; }
-        return "project=" + (project == null ? "n/a" : project.getName()) + "; objectId="
-            + (id == null ? "n/a" : text(id.getObjectID())) + "; propertyId="
-            + (id == null ? "n/a" : text(id.getPropertyID()));
+        return "project=" + (project == null ? NA : project.getName()) + "; objectId="
+            + (id == null ? NA : text(id.getObjectID())) + "; propertyId="
+            + (id == null ? NA : text(id.getPropertyID()));
     }
 
     /** Project, then fqn and moduleType; a module without an address keeps EDT's label and n/a. */
@@ -430,7 +430,7 @@ public final class ProfilingReport
             : header("Line", TARGET, CALLS, "Time ms", PURE_MS, "Avg pure/call ms", "Server call"));
         for (Row row : rows)
         {
-            String average = row.calls() == 0 ? "n/a" : number(row.pure() / row.calls());
+            String average = row.calls() == 0 ? NA : number(row.pure() / row.calls());
             out.append(detailed
                 ? row(row.moduleCells(), row.method(), text(row.line()), row.target(), text(row.calls()),
                     number(row.time()), number(row.pure()), average, percentage(row.percent()), percentage(row.purePercent()),
@@ -583,7 +583,6 @@ public final class ProfilingReport
     {
         String module = filter.module();
         String method = filter.method();
-        int frequency = filter.frequency();
         ProfilingModules.Resolver modules = filter.modules();
         List<Row> baseRows = rows(base);
         List<Row> comparedRows = rows(compared);
@@ -591,14 +590,7 @@ public final class ProfilingReport
             .append(identity(compared)).append(unresolvedNotice(comparedRows))
             .append("Total time sums inclusive line times; pure time is own time.\n\n")
             .append(MarkdownUtils.tableHeader("Scope", "Base total ms", "Compared total ms", CHANGE, BASE_PURE_MS, COMPARED_PURE_MS, "Pure change"));
-        for (String scope : List.of(ALL_TARGETS, CLIENT, SERVER, OTHER))
-        {
-            double bt = scope.equals(ALL_TARGETS) ? baseRows.stream().mapToDouble(Row::time).sum() : sideTime(baseRows, scope, false);
-            double ct = scope.equals(ALL_TARGETS) ? comparedRows.stream().mapToDouble(Row::time).sum() : sideTime(comparedRows, scope, false);
-            double bp = scope.equals(ALL_TARGETS) ? baseRows.stream().mapToDouble(Row::pure).sum() : sideTime(baseRows, scope, true);
-            double cp = scope.equals(ALL_TARGETS) ? comparedRows.stream().mapToDouble(Row::pure).sum() : sideTime(comparedRows, scope, true);
-            out.append(MarkdownUtils.tableRow(scope, number(bt), number(ct), change(bt, ct), number(bp), number(cp), change(bp, cp)));
-        }
+        appendScopeTotals(out, baseRows, comparedRows);
         out.append('\n');
         List<IMethodCompareResult> methods = comparison.getMethodsCompareResults();
         List<IMethodCompareResult> matched = methods.stream().filter(m -> !(m instanceof IUnmatchedCompareResult))
@@ -606,21 +598,7 @@ public final class ProfilingReport
         ToDoubleFunction<IMethodCompareResult> delta = m -> (m.getPureTime(CompareSide.COMPARED) - (double)m.getPureTime(CompareSide.BASE)) / 1_000_000;
         for (boolean slowed : List.of(true, false))
         {
-            List<IMethodCompareResult> ranked = matched.stream().filter(m -> slowed ? delta.applyAsDouble(m) > 0 : delta.applyAsDouble(m) < 0)
-                .sorted(slowed ? Comparator.comparingDouble(delta).reversed() : Comparator.comparingDouble(delta)).toList();
-            out.append("\n## Top ").append(slowed ? "slowed-down" : "sped-up").append(" methods by absolute own-time change")
-                .append(count(Math.min(top, ranked.size()), ranked.size(), "Increase top, narrow filters, or compare exported measurements."))
-                .append(header(METHOD, BASE_PURE_MS, COMPARED_PURE_MS, CHANGE));
-            for (IMethodCompareResult item : page(ranked, 0, top))
-            {
-                double b = item.getPureTime(CompareSide.BASE) / 1_000_000.0;
-                double c = item.getPureTime(CompareSide.COMPARED) / 1_000_000.0;
-                out.append(row(compareModule(item, item.getProject(), modules),
-                    missingLabel(item.getModuleName()) ? NA : resolvedText(item.getMethodName()), number(b), number(c), change(b, c)));
-            }
-            out.append('\n');
-            if (page(ranked, 0, top).stream().anyMatch(m -> missingLabel(m.getModuleName()) || missingLabel(m.getMethodName())))
-                out.append(NA_NOTICE);
+            appendTopMethods(out, matched, delta, slowed, top, modules);
         }
         List<ILineCompareResult> allLines = methods.stream().flatMap(m -> m.getLinesCompareResults().stream()).toList();
         out.append("\nUnmatched elements: modules=").append(comparison.getModulesCompareResults().stream().filter(IUnmatchedCompareResult.class::isInstance).count())
@@ -629,33 +607,106 @@ public final class ProfilingReport
             .append(". Unmatched elements are excluded from rankings.\n\nMethods match by name; lines match by number and trimmed text, so edits can shift lines and leave them unmatched.\n\n");
         if (module != null || method != null)
         {
-            List<ILineCompareResult> selected = allLines.stream().filter(l -> matches(compareLabel(l, l.getProject(), modules), module)
-                && matches(resolvedText(l.getMethodName()), method)).filter(l -> l instanceof IUnmatchedCompareResult
-                    || Math.max(l.getFrequency(CompareSide.BASE), l.getFrequency(CompareSide.COMPARED)) >= frequency)
-                .sorted(Comparator.comparingInt(ILineCompareResult::getLineNo).thenComparing(l -> text(l.getModuleName()))).toList();
-            List<ILineCompareResult> shown = page(selected, offset, limit);
-            out.append("## Compared lines\n\n").append(pageCount(offset, shown.size(), selected.size()))
-                .append(header(METHOD, "Line", "Base calls", "Compared calls", BASE_PURE_MS, COMPARED_PURE_MS, CHANGE, SOURCE_SHORTENED));
-            for (ILineCompareResult line : shown)
-            {
-                String[] moduleName = compareModule(line, line.getProject(), modules);
-                String methodName = missingLabel(line.getModuleName()) ? "n/a" : resolvedText(line.getMethodName());
-                String code = missingLabel(line.getModuleName()) ? "n/a" : source(resolvedText(line.getLine()));
-                if (line instanceof IUnmatchedCompareResult)
-                {
-                    out.append(row(moduleName, methodName, text(line.getLineNo()),
-                        "unmatched", "unmatched", "n/a", "n/a", "n/a", code));
-                    continue;
-                }
-                double b = line.getPureTime(CompareSide.BASE) / 1_000_000.0;
-                double c = line.getPureTime(CompareSide.COMPARED) / 1_000_000.0;
-                out.append(row(moduleName, methodName, text(line.getLineNo()),
-                    text(line.getFrequency(CompareSide.BASE)), text(line.getFrequency(CompareSide.COMPARED)), number(b), number(c), change(b, c), code));
-            }
-            out.append('\n');
-            if (shown.stream().anyMatch(l -> missingLabel(l.getModuleName()) || missingLabel(l.getMethodName()) || missingLabel(l.getLine())))
-                out.append(NA_NOTICE);
+            appendComparedLines(out, allLines, filter, offset, limit);
         }
         return out.append('\n').toString();
+    }
+
+    /** Appends one row per scope (all targets, client, server, other): total and pure time, base and compared. */
+    private static void appendScopeTotals(StringBuilder out, List<Row> baseRows, List<Row> comparedRows)
+    {
+        for (String scope : List.of(ALL_TARGETS, CLIENT, SERVER, OTHER))
+        {
+            double bt = scopeTime(baseRows, scope, false);
+            double ct = scopeTime(comparedRows, scope, false);
+            double bp = scopeTime(baseRows, scope, true);
+            double cp = scopeTime(comparedRows, scope, true);
+            out.append(MarkdownUtils.tableRow(scope, number(bt), number(ct), change(bt, ct), number(bp), number(cp),
+                change(bp, cp)));
+        }
+    }
+
+    /** The total ({@code pure} false) or own time of the rows of one scope; all targets sum every row. */
+    private static double scopeTime(List<Row> rows, String scope, boolean pure)
+    {
+        if (!scope.equals(ALL_TARGETS))
+        {
+            return sideTime(rows, scope, pure);
+        }
+        return pure ? rows.stream().mapToDouble(Row::pure).sum() : rows.stream().mapToDouble(Row::time).sum();
+    }
+
+    /** Appends the top slowed-down ({@code slowed} true) or sped-up matched methods by own-time change. */
+    private static void appendTopMethods(StringBuilder out, List<IMethodCompareResult> matched,
+        ToDoubleFunction<IMethodCompareResult> delta, boolean slowed, int top, ProfilingModules.Resolver modules)
+    {
+        List<IMethodCompareResult> ranked = matched.stream()
+            .filter(m -> slowed ? delta.applyAsDouble(m) > 0 : delta.applyAsDouble(m) < 0)
+            .sorted(slowed ? Comparator.comparingDouble(delta).reversed() : Comparator.comparingDouble(delta)).toList();
+        out.append("\n## Top ").append(slowed ? "slowed-down" : "sped-up")
+            .append(" methods by absolute own-time change")
+            .append(count(Math.min(top, ranked.size()), ranked.size(),
+                "Increase top, narrow filters, or compare exported measurements."))
+            .append(header(METHOD, BASE_PURE_MS, COMPARED_PURE_MS, CHANGE));
+        for (IMethodCompareResult item : page(ranked, 0, top))
+        {
+            double b = item.getPureTime(CompareSide.BASE) / 1_000_000.0;
+            double c = item.getPureTime(CompareSide.COMPARED) / 1_000_000.0;
+            out.append(row(compareModule(item, item.getProject(), modules),
+                missingLabel(item.getModuleName()) ? NA : resolvedText(item.getMethodName()), number(b), number(c),
+                change(b, c)));
+        }
+        out.append('\n');
+        if (page(ranked, 0, top).stream()
+            .anyMatch(m -> missingLabel(m.getModuleName()) || missingLabel(m.getMethodName())))
+        {
+            out.append(NA_NOTICE);
+        }
+    }
+
+    /** Appends the page of compared lines that pass the module, method and call-count filters. */
+    private static void appendComparedLines(StringBuilder out, List<ILineCompareResult> allLines, LineFilter filter,
+        int offset, int limit)
+    {
+        String module = filter.module();
+        String method = filter.method();
+        int frequency = filter.frequency();
+        ProfilingModules.Resolver modules = filter.modules();
+        List<ILineCompareResult> selected = allLines.stream()
+            .filter(l -> matches(compareLabel(l, l.getProject(), modules), module)
+                && matches(resolvedText(l.getMethodName()), method))
+            .filter(l -> l instanceof IUnmatchedCompareResult
+                || Math.max(l.getFrequency(CompareSide.BASE), l.getFrequency(CompareSide.COMPARED)) >= frequency)
+            .sorted(Comparator.comparingInt(ILineCompareResult::getLineNo)
+                .thenComparing(l -> text(l.getModuleName())))
+            .toList();
+        List<ILineCompareResult> shown = page(selected, offset, limit);
+        out.append("## Compared lines\n\n").append(pageCount(offset, shown.size(), selected.size()))
+            .append(header(METHOD, "Line", "Base calls", "Compared calls", BASE_PURE_MS, COMPARED_PURE_MS, CHANGE,
+                SOURCE_SHORTENED));
+        for (ILineCompareResult line : shown)
+        {
+            String[] moduleName = compareModule(line, line.getProject(), modules);
+            String methodName = missingLabel(line.getModuleName()) ? NA : resolvedText(line.getMethodName());
+            String code = missingLabel(line.getModuleName()) ? NA : source(resolvedText(line.getLine()));
+            if (line instanceof IUnmatchedCompareResult)
+            {
+                out.append(row(moduleName, methodName, text(line.getLineNo()),
+                    "unmatched", "unmatched", NA, NA, NA, code));
+                continue;
+            }
+            double b = line.getPureTime(CompareSide.BASE) / 1_000_000.0;
+            double c = line.getPureTime(CompareSide.COMPARED) / 1_000_000.0;
+            out.append(row(moduleName, methodName, text(line.getLineNo()),
+                text(line.getFrequency(CompareSide.BASE)), text(line.getFrequency(CompareSide.COMPARED)), number(b),
+                number(c), change(b, c), code));
+        }
+        out.append('\n');
+        if (shown.stream()
+            .anyMatch(l -> missingLabel(l.getModuleName()) || missingLabel(l.getMethodName())
+                || missingLabel(l.getLine())))
+        {
+            out.append(NA_NOTICE);
+        }
     }
 }
