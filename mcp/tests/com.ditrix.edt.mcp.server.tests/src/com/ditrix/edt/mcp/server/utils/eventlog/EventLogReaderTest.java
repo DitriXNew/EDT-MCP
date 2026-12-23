@@ -775,6 +775,27 @@ public class EventLogReaderTest
         assertEquals("2026-06-08T12:34:56", LgpParser.toIso(raw));
         assertEquals(raw, LgpParser.fromIso("2026-06-08T12:34:56"));
         assertEquals(20260608000000L, LgpParser.fromIso("2026-06-08"));
+        assertEquals(raw, LgpParser.fromIso("2026-06-08 12:34:56"));
+    }
+
+    @Test
+    public void isoBoundThatTheLogCannotCompareIsRefused()
+    {
+        // Cut by position, each of these became 20260401090000 (or 20261345999999) and was compared
+        // with the log's local time as if nothing had been dropped.
+        for (String iso : new String[] { "2026-04-01T09:00:00Z", "2026-04-01T09:00:00+03:00", //$NON-NLS-1$ //$NON-NLS-2$
+            "2026-04-01T09:00:00.500", "2026-13-45T99:99:99", "2026-02-30", "2026-04-01T09:00" }) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            try
+            {
+                long packed = LgpParser.fromIso(iso);
+                fail(iso + " must be refused, got " + packed); //$NON-NLS-1$
+            }
+            catch (java.time.format.DateTimeParseException expected)
+            {
+                // refused
+            }
+        }
     }
 
     @Test

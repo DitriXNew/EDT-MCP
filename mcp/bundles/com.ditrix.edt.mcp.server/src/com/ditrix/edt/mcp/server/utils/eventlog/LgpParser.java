@@ -14,6 +14,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
 import java.util.List;
 import java.util.function.Predicate;
 
@@ -54,6 +57,10 @@ public final class LgpParser
 {
     /** The minimum positional field count of a decodable record. */
     private static final int MIN_FIELDS = 17;
+
+    /** A period bound in the log's local time; STRICT rejects 2026-02-30 and 25:00:00. */
+    private static final DateTimeFormatter LOCAL_SECONDS =
+        DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss").withResolverStyle(ResolverStyle.STRICT); //$NON-NLS-1$
 
     /** Receives decoded events; return {@code false} to stop iteration early. */
     @FunctionalInterface
@@ -310,10 +317,15 @@ public final class LgpParser
 
     /**
      * Encodes an ISO datetime back to {@code YYYYMMDDhhmmss}. Accepts a bare date
-     * {@code YYYY-MM-DD} (treated as midnight) or a full {@code YYYY-MM-DDThh:mm:ss}.
+     * {@code YYYY-MM-DD} (treated as midnight) or a full {@code YYYY-MM-DDThh:mm:ss}
+     * (a space in place of the {@code T} is accepted too). The log keeps local time to the
+     * second, so a zone suffix ({@code Z}, {@code +03:00}) or a fraction of a second is
+     * refused rather than cut off, as is a date or time that does not exist.
      *
      * @param iso the ISO datetime (or date)
      * @return the packed {@code YYYYMMDDhhmmss} value
+     * @throws java.time.format.DateTimeParseException when {@code iso} is not one of the
+     *         accepted forms or names an impossible date or time
      */
     public static long fromIso(String iso)
     {
@@ -322,17 +334,16 @@ public final class LgpParser
         {
             s = s + "T00:00:00";
         }
-        int yyyy = Integer.parseInt(s.substring(0, 4));
-        int mm = Integer.parseInt(s.substring(5, 7));
-        int dd = Integer.parseInt(s.substring(8, 10));
-        int hh = Integer.parseInt(s.substring(11, 13));
-        int mi = Integer.parseInt(s.substring(14, 16));
-        int ss = Integer.parseInt(s.substring(17, 19));
-        return yyyy * 10000000000L
-            + mm * 100000000L
-            + dd * 1000000L
-            + hh * 10000L
-            + mi * 100L
-            + ss;
+        else if (s.length() == 19 && s.charAt(10) == ' ')
+        {
+            s = s.substring(0, 10) + 'T' + s.substring(11);
+        }
+        LocalDateTime t = LocalDateTime.parse(s, LOCAL_SECONDS);
+        return t.getYear() * 10000000000L
+            + t.getMonthValue() * 100000000L
+            + t.getDayOfMonth() * 1000000L
+            + t.getHour() * 10000L
+            + t.getMinute() * 100L
+            + t.getSecond();
     }
 }

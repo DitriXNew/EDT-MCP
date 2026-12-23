@@ -498,8 +498,8 @@ public class GetEventLogTool implements IMcpTool
      *
      * @param query the query to bound
      * @param params the raw tool arguments
-     * @return a ready error JSON for a malformed bound, or {@code null} when both bounds were
-     *         applied or omitted cleanly
+     * @return a ready error JSON for a malformed bound or a {@code from} after {@code to}, or
+     *         {@code null} when both bounds were applied or omitted cleanly
      */
     private static String applyPeriodBounds(EventLogQuery query, Map<String, String> params)
     {
@@ -529,6 +529,12 @@ public class GetEventLogTool implements IMcpTool
             {
                 return badPeriod(KEY_TO, toRaw);
             }
+        }
+        // A reversed period matches nothing, and the empty page would read as a quiet log.
+        if (query.dateFromRaw > query.dateToRaw)
+        {
+            return ToolResult.error("Invalid period: from '" + fromRaw + "' is after to '" + toRaw //$NON-NLS-1$ //$NON-NLS-2$
+                + "'. Swap the bounds.").toJson(); //$NON-NLS-1$
         }
         return null;
     }
@@ -567,7 +573,8 @@ public class GetEventLogTool implements IMcpTool
     {
         return ToolResult.error("Invalid " + which + ": '" + value //$NON-NLS-1$ //$NON-NLS-2$
             + "'. Use ISO-8601: YYYY-MM-DD (e.g. 2026-04-01) or YYYY-MM-DDThh:mm:ss " //$NON-NLS-1$
-            + "(e.g. 2026-04-01T09:00:00).").toJson(); //$NON-NLS-1$
+            + "(e.g. 2026-04-01T09:00:00), a real date and time in the log's local time, " //$NON-NLS-1$
+            + "without a zone suffix or fractions of a second.").toJson(); //$NON-NLS-1$
     }
 
     /**
