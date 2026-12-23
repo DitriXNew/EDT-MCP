@@ -102,6 +102,22 @@ def test_missing_rooted_logdir_is_named_by_its_root():
 
 
 @e2e_test(tool="get_event_log", kind="read")
+def test_zone_suffix_and_reversed_period_are_refused():
+    """A UTC bound used to be compared with the log's local time and a reversed period read as an
+    empty log; both are refused up front, before the log is located."""
+    missing = rooted(os.path.join(tempfile.gettempdir(), "no_such_1cv8log_e2e"))
+    r = call("get_event_log", {"logDir": missing, "from": "2026-04-01T09:00:00Z"})
+    err = assert_error(r, "zone suffix in from")
+    assert_error_quality(err, names=["Invalid from: '2026-04-01T09:00:00Z'"], suggests=["local time"],
+                         ctx="a zone suffix is refused and the expected form is named")
+    r = call("get_event_log", {"logDir": missing, "from": "2026-04-02", "to": "2026-04-01"})
+    err = assert_error(r, "from after to")
+    assert_error_quality(err, names=["from '2026-04-02' is after to '2026-04-01'"], suggests=["Swap"],
+                         ctx="a reversed period is refused")
+    assert_no_diff("a rejected call must not touch the fixture")
+
+
+@e2e_test(tool="get_event_log", kind="read")
 def test_nonexistent_project_errors_with_hint():
     """A non-existent project cannot resolve a log directory -> a 'not found' error that names
     the bad value and points at list_projects (the reflective locator uses ProjectContext)."""

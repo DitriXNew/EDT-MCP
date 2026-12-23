@@ -198,6 +198,30 @@ public class GetEventLogToolTest
     }
 
     @Test
+    public void zoneSuffixAndReversedPeriodAreRefused()
+    {
+        // A UTC bound used to be compared with the log's local time, and a reversed period gave an
+        // empty page; both are refused before the locator, so the throwaway logDir is enough.
+        Map<String, String> params = new HashMap<>();
+        params.put("logDir", "/tmp/no_such_1cv8log"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("from", "2026-04-01T09:00:00Z"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new GetEventLogTool().execute(params);
+        assertTrue("a zone suffix must be refused: " + result, //$NON-NLS-1$
+            result.contains("Invalid from: '2026-04-01T09:00:00Z'")); //$NON-NLS-1$
+        assertTrue("the refusal must say the bound is local time", result.contains("local time")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        params.put("from", "2026-04-02"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("to", "2026-04-01"); //$NON-NLS-1$ //$NON-NLS-2$
+        result = new GetEventLogTool().execute(params);
+        assertTrue("from after to must be refused: " + result, //$NON-NLS-1$
+            result.contains("Invalid period: from '2026-04-02' is after to '2026-04-01'")); //$NON-NLS-1$
+
+        params.put("from", "2026-04-01"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("a one-day period is not reversed", //$NON-NLS-1$
+            new GetEventLogTool().execute(params).contains("Invalid period")); //$NON-NLS-1$
+    }
+
+    @Test
     public void testOmittedPeriodDoesNotThrow()
     {
         // The most common call - a logDir and NO from/to - must not NPE on a null period bound. It
