@@ -21,13 +21,16 @@ from harness import (
     call,
     close_raw_session,
     e2e_test,
+    follow_pending,
     has_result,
     open_raw_session,
     poll_disk_contains,
     quietly,
     raw_tool_call,
     reset_model,
+    running_calls,
     settle_or_fail,
+    wait_until,
 )
 
 
@@ -51,6 +54,12 @@ _SHORT_FLOOR_SECONDS = 0.5
 _UI_ANSWER_SECONDS = 1.0
 
 
+def _seed(tool, arguments, what):
+    """One seed write, followed to its outcome: a write that outlives the inline wait goes on as a job."""
+    result = follow_pending(call(tool, {"projectName": PROJECT, **arguments}), what, writes=True)
+    assert_ok(result, what)
+
+
 def _procedure(number):
     statements = "".join("    X%d = X%d + %d;\n" % (i % 50, (i + 1) % 50, i)
                          for i in range(_LINES_PER_PROCEDURE))
@@ -66,14 +75,13 @@ def _part(index):
 def _seed_big_module():
     """A disposable common module of a few MB, restored by the harness afterwards."""
     try:
-        assert_ok(call("create_metadata", {
-            "projectName": PROJECT, "fqn": "CommonModule." + _BIG, "commonModuleKind": "Server",
-        }), "create the disposable large module")
+        _seed("create_metadata", {"fqn": "CommonModule." + _BIG, "commonModuleKind": "Server"},
+              "create the disposable large module")
         settle_or_fail("write the disposable large module")
         for index in range(_PARTS):
-            write = {"projectName": PROJECT, **module_address(_BIG_PATH), "source": _part(index)}
-            write.update({"mode": "create"} if index == 0 else {"mode": "append"})
-            assert_ok(call("write_module_source", write), "seed part %d of the large module" % index)
+            _seed("write_module_source", {**module_address(_BIG_PATH), "source": _part(index),
+                                          "mode": "create" if index == 0 else "append"},
+                  "seed part %d of the large module" % index)
         last = "P%04d" % (_PARTS * _PROCEDURES_PER_PART - 1)
         poll_disk_contains("src/" + _BIG_PATH, last, timeout=120,
                            ctx="the large module must be exported before it is parsed")
@@ -114,39 +122,42 @@ def _ui_probe():
     return seconds
 
 
+def _large_parses():
+    """The large parses the server is running now, each by its start time. The short reads of this test run on its own
+    thread and have answered by then, so every get_module_structure listed is session B's."""
+    return {entry.get("startedAtMs") for entry in running_calls("get_module_structure", PROJECT)}
+
+
 @contextmanager
 def _parsing_in_another_session():
-    """Session B parses the large module in _PARSERS loops; yields busy(), true while a B call runs."""
+    """Session B parses the large module in _PARSERS loops; entered once the server runs such a parse."""
     stop = threading.Event()
-    lock = threading.Lock()
-    in_flight = [0]
     failures = []
     sessions = []
+    workers = []
 
     def parse_loop(session):
         while not stop.is_set():
-            with lock:
-                in_flight[0] += 1
             try:
                 answer = raw_tool_call("e2e-1225-big-" + uuid.uuid4().hex, "get_module_structure",
                                        {"projectName": PROJECT, **module_address(_BIG_PATH)}, session=session)
-            finally:
-                with lock:
-                    in_flight[0] -= 1
+            except Exception as e:  # noqa: BLE001 - reported by the test thread
+                failures.append(repr(e))
+                return
             if answer.status != 200 or not has_result(answer):
                 failures.append("%s %r" % (answer.status, answer.text[:300]))
                 return
 
-    workers = []
-    for n in range(_PARSERS):
-        session = open_raw_session("e2e-1225-parser-%d" % n, opened=sessions)
-        worker = threading.Thread(target=parse_loop, args=(session,), name="e2e-1225-parser-%d" % n,
-                                  daemon=True)
-        worker.start()
-        workers.append(worker)
     try:
-        time.sleep(0.5)
-        yield lambda: in_flight[0] > 0
+        for n in range(_PARSERS):
+            session = open_raw_session("e2e-1225-parser-%d" % n, opened=sessions)
+            worker = threading.Thread(target=parse_loop, args=(session,), name="e2e-1225-parser-%d" % n,
+                                      daemon=True)
+            worker.start()
+            workers.append(worker)
+        wait_until("a large parse of session B to run on the server", lambda: failures or _large_parses(), 60)
+        assert not failures, "the large-module parse of session B failed: %s" % failures
+        yield
     finally:
         stop.set()
         for worker in workers:
@@ -156,14 +167,20 @@ def _parsing_in_another_session():
     assert not failures, "the large-module parse of session B failed: %s" % failures
 
 
-def _overlapped(probe, busy, count, seconds):
+def _overlapped(probe, limit, count, seconds):
+    """The seconds of the probes a large parse ran beside: one the server listed before the probe and still lists after
+    it. A probe over the limit counts without the second look: it may have waited for that parse to end, which is
+    the very defect this test looks for."""
     taken = []
     deadline = time.monotonic() + seconds
     while len(taken) < count and time.monotonic() < deadline:
-        if not busy():
+        before = _large_parses()
+        if not before:
             time.sleep(0.05)
             continue
-        taken.append(probe())
+        spent = probe()
+        if spent > limit or before & _large_parses():
+            taken.append(spent)
     return taken
 
 
@@ -180,11 +197,11 @@ def test_short_reads_and_the_ui_thread_answer_while_another_session_parses_a_lar
         _short_reads()  # warm-up: the first read of a module also loads EDT's caches
         solo = statistics.median(_short_reads() for _ in range(_PROBES))
         limit = max(2.0 * solo, _SHORT_FLOOR_SECONDS)
-        with _parsing_in_another_session() as busy:
-            reads = _overlapped(_short_reads, busy, _PROBES, 120)
-            ui = _overlapped(_ui_probe, busy, _PROBES, 60)
+        with _parsing_in_another_session():
+            reads = _overlapped(_short_reads, limit, _PROBES, 120)
+            ui = _overlapped(_ui_probe, _UI_ANSWER_SECONDS, _PROBES, 60)
         assert len(reads) >= 3 and len(ui) >= 3, (
-            "only %d short reads and %d UI probes overlapped the parses of session B"
+            "only %d short reads and %d UI probes ran wholly beside a parse of session B"
             % (len(reads), len(ui)))
         concurrent = statistics.median(reads)
         assert concurrent <= limit, (
