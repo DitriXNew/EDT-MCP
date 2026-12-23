@@ -1338,18 +1338,12 @@ public final class EditorScreenshotHelper
             // The form model the representation renders (the same field rebuildInternal would read).
             Object form = ReflectionUtils.getFieldValue(representation, REPRESENTATION_FORM_FIELD);
             Object controller = ReflectionUtils.getFieldValue(representation, REPRESENTATION_CONTROLLER_FIELD);
-            Method rebuildInternal = findMethodByNameAndArity(representation.getClass(),
-                REBUILD_INTERNAL_METHOD, 4);
-            if (rebuildInternal == null && selectedIds == null)
-                rebuildInternal = findMethodByNameAndArity(representation.getClass(), REBUILD_INTERNAL_METHOD, 2);
+            Method rebuildInternal = findRebuildInternal(representation.getClass(), selectedIds);
             Method getMappingRoot = controller == null ? null
                 : ReflectionUtils.findMethod(controller.getClass(), GET_MAPPING_ROOT_METHOD, Class.class);
             if (controller == null || rebuildInternal == null || getMappingRoot == null)
             {
-                if (rebuildInternal == null && selectedIds == null)
-                    warnMissingRenderMember(REBUILD_INTERNAL_METHOD);
-                if (controller != null && getMappingRoot == null)
-                    warnMissingRenderMember(GET_MAPPING_ROOT_METHOD);
+                warnMissingRenderHooks(rebuildInternal, selectedIds, controller, getMappingRoot);
                 return SyncRender.of(RenderOutcome.UNREACHABLE);
             }
             // The platform classes come from rebuildInternal's OWN parameter types — resolved by the
@@ -1386,19 +1380,11 @@ public final class EditorScreenshotHelper
             if (paramTypes.length == 2)
             {
                 invoked = true;
-                rebuildInternal.invoke(representation, form, cmiMapping);
-                Object session = getHippoSession(representation);
-                return SyncRender.of(session != null && session != sessionBefore
-                    ? RenderOutcome.RENDERED : RenderOutcome.NOT_READY);
+                return renderWithoutEvent(rebuildInternal, representation, form, cmiMapping, sessionBefore);
             }
 
             Class<?> nativeRenderEventClass = paramTypes[2];
-            // NativeRenderEvent.buildUpdateEvent() — the same event rebuild(boolean) constructs — or the
-            // select-by-id event the editor sends when an element is selected.
-            Object event = selectedIds == null
-                ? nativeRenderEventClass.getMethod(BUILD_UPDATE_EVENT_METHOD).invoke(null)
-                : nativeRenderEventClass.getMethod(BUILD_SELECT_BY_ID_EVENT_METHOD, long.class, int[].class)
-                    .invoke(null, 0L, selectedIds);
+            Object event = renderEvent(nativeRenderEventClass, selectedIds);
 
             invoked = true;
             rebuildInternal.invoke(representation, form, cmiMapping, event, Boolean.valueOf(updateOnly));
@@ -1417,6 +1403,60 @@ public final class EditorScreenshotHelper
             // A throw from inside rebuildInternal may have left a partial render behind.
             return SyncRender.of(invoked ? RenderOutcome.FAILED : RenderOutcome.UNREACHABLE);
         }
+    }
+
+    /**
+     * The representation's {@code rebuildInternal}: the 4-argument one, or — for a plain update render only —
+     * the 2-argument one when the 4-argument one is absent; {@code null} when neither applies.
+     */
+    private static Method findRebuildInternal(Class<?> representationClass, int[] selectedIds)
+    {
+        Method rebuildInternal = findMethodByNameAndArity(representationClass, REBUILD_INTERNAL_METHOD, 4);
+        if (rebuildInternal == null && selectedIds == null)
+        {
+            rebuildInternal = findMethodByNameAndArity(representationClass, REBUILD_INTERNAL_METHOD, 2);
+        }
+        return rebuildInternal;
+    }
+
+    /** Warns about the render members that are missing when the synchronous render hooks are unreachable. */
+    private static void warnMissingRenderHooks(Method rebuildInternal, int[] selectedIds, Object controller,
+        Method getMappingRoot)
+    {
+        if (rebuildInternal == null && selectedIds == null)
+        {
+            warnMissingRenderMember(REBUILD_INTERNAL_METHOD);
+        }
+        if (controller != null && getMappingRoot == null)
+        {
+            warnMissingRenderMember(GET_MAPPING_ROOT_METHOD);
+        }
+    }
+
+    /**
+     * Runs the 2-argument {@code rebuildInternal(Form, CommandInterfaceMapping)}; rendered when the
+     * representation's session was replaced.
+     */
+    private static SyncRender renderWithoutEvent(Method rebuildInternal, Object representation, Object form,
+        Object cmiMapping, Object sessionBefore) throws ReflectiveOperationException
+    {
+        rebuildInternal.invoke(representation, form, cmiMapping);
+        Object session = getHippoSession(representation);
+        return SyncRender.of(session != null && session != sessionBefore
+            ? RenderOutcome.RENDERED : RenderOutcome.NOT_READY);
+    }
+
+    /**
+     * {@code NativeRenderEvent.buildUpdateEvent()} — the same event rebuild(boolean) constructs — or the
+     * select-by-id event the editor sends when an element is selected.
+     */
+    private static Object renderEvent(Class<?> nativeRenderEventClass, int[] selectedIds)
+        throws ReflectiveOperationException
+    {
+        return selectedIds == null
+            ? nativeRenderEventClass.getMethod(BUILD_UPDATE_EVENT_METHOD).invoke(null)
+            : nativeRenderEventClass.getMethod(BUILD_SELECT_BY_ID_EVENT_METHOD, long.class, int[].class)
+                .invoke(null, 0L, selectedIds);
     }
 
     /** The representation's {@code hippoSession}, replaced by every render; {@code null} if unreadable. */

@@ -190,14 +190,11 @@ public class FormLayoutSnapshotService
 
             boolean modern = NativeRenderModeProbe.hasRenderingPreferences();
             // Before the refresh: an unknown name or a mode where the element can have no bounds fails fast.
-            if (showRequested)
+            String showError = showRequested
+                ? checkShowElement(representation, showElement, renderMode(representation, modern), modern) : null;
+            if (showError != null)
             {
-                String showError = checkShowElement(representation, showElement,
-                    renderMode(representation, modern), modern);
-                if (showError != null)
-                {
-                    return errorYaml(showError);
-                }
+                return errorYaml(showError);
             }
 
             if (refresh)
@@ -227,18 +224,13 @@ public class FormLayoutSnapshotService
                 shownElement = findElementWithBounds(elements, showElement);
                 if (shownElement == null)
                 {
-                    return errorYaml(modern && modeNow != NativeRenderMode.OFF
-                        ? modernDiagnosis(modeNow) : noBoundsForShownElement(showElement, modeNow));
+                    return errorYaml(shownElementDiagnosis(showElement, modern, modeNow));
                 }
             }
 
             int elementCount = countElements(elements);
             int elementsWithBounds = countElementsWithBounds(elements);
-            if (elementsWithBounds == 0)
-            {
-                warnings.add(modern && modeNow != NativeRenderMode.OFF
-                    ? modernDiagnosis(modeNow) : buildNoBoundsWarning(elementsWithBounds, modeNow));
-            }
+            addNoBoundsWarning(warnings, elementsWithBounds, modern, modeNow);
 
             Map<String, Object> formSize = modern ? null : getFormSize(wysiwygViewer, representation, refresh);
 
@@ -264,6 +256,24 @@ public class FormLayoutSnapshotService
         {
             Log.error("Failed to capture form layout snapshot", e); //$NON-NLS-1$
             return errorYaml("Failed to capture form layout snapshot: " + e.getMessage()); //$NON-NLS-1$
+        }
+    }
+
+    /** Why the element to show has no bounds: the modern render diagnosis, or the classic no-bounds message. */
+    private static String shownElementDiagnosis(String showElement, boolean modern, NativeRenderMode modeNow)
+    {
+        return modern && modeNow != NativeRenderMode.OFF
+            ? modernDiagnosis(modeNow) : noBoundsForShownElement(showElement, modeNow);
+    }
+
+    /** Warns when no element of the snapshot has calculated bounds. */
+    private static void addNoBoundsWarning(List<String> warnings, int elementsWithBounds, boolean modern,
+        NativeRenderMode modeNow)
+    {
+        if (elementsWithBounds == 0)
+        {
+            warnings.add(modern && modeNow != NativeRenderMode.OFF
+                ? modernDiagnosis(modeNow) : buildNoBoundsWarning(elementsWithBounds, modeNow));
         }
     }
 

@@ -755,30 +755,8 @@ public final class StandaloneServerSupport
         boolean autoConfirmerArmed = LaunchUpdateDialogAutoConfirmer.arm(false, false, false, null,
             infobaseName, portPolicy, serverName);
         InfobaseAuthDialogSuppressor.markActivityStart();
-        Runnable guardsCleanup = () -> {
-            try
-            {
-                if (autoConfirmerArmed)
-                {
-                    LaunchUpdateDialogAutoConfirmer.disarm(false, false, false, null, infobaseName,
-                        portPolicy, serverName);
-                }
-            }
-            finally
-            {
-                try
-                {
-                    if (conflicts != null)
-                    {
-                        conflicts.close();
-                    }
-                }
-                finally
-                {
-                    InfobaseAuthDialogSuppressor.markActivityEnd();
-                }
-            }
-        };
+        Runnable guardsCleanup = () -> releaseStartGuards(autoConfirmerArmed, infobaseName, portPolicy, serverName,
+            conflicts);
         boolean separateOperation = claim.untilJobFinished() && operationCleanup != null;
         Runnable cleanup = operationCleanup == null || separateOperation ? guardsCleanup : () -> {
             try
@@ -804,19 +782,7 @@ public final class StandaloneServerSupport
             }
             bounded = BoundedJob.run(operationName, timeoutMs,
                 monitor -> status[0] = startServer(service, server, launchMode, monitor),
-                () -> {
-                    try
-                    {
-                        deferredCleanup.jobFinished();
-                    }
-                    finally
-                    {
-                        if (operationOwnership != null)
-                        {
-                            operationOwnership.jobFinished();
-                        }
-                    }
-                });
+                () -> startJobFinished(deferredCleanup, operationOwnership));
             // For a job-bound start (explicit), a start a suspended Job manager still holds
             // (NOT_RUN) may still run and rewrite the ports, so its port outcome is unknown too;
             // the capped callers keep their established classification.
@@ -838,25 +804,78 @@ public final class StandaloneServerSupport
         }
         finally
         {
-            // BoundedJob rethrows Error only after its Job has already terminated. Otherwise its
-            // concrete outcome is the sole authority on whether the guards may be released now.
-            boolean ended = bounded == null || !BoundedJob.isInconclusive(bounded.getOutcome());
+            releaseAfterBoundedWait(bounded, separateOperation, deferredCleanup, operationOwnership);
+        }
+    }
+
+    /** Releases a start's guards: disarms the auto-confirmer, closes the conflict watch, ends the activity. */
+    private static void releaseStartGuards(boolean autoConfirmerArmed, String infobaseName,
+        StandaloneServerPortConflictPolicy portPolicy, String serverName,
+        LaunchUpdateDialogAutoConfirmer.ConflictWatch conflicts)
+    {
+        try
+        {
+            if (autoConfirmerArmed)
+            {
+                LaunchUpdateDialogAutoConfirmer.disarm(false, false, false, null, infobaseName,
+                    portPolicy, serverName);
+            }
+        }
+        finally
+        {
             try
             {
-                // A job-bound (explicit) start's guards follow its claim: a start a suspended Job
-                // manager still holds (NOT_RUN) runs after the resume and must find its port and
-                // auth-dialog answers armed. They keep their safety cap (see the caller), because
-                // a globally armed dialog suppressor must not outlive a start that never runs.
-                deferredCleanup.afterBoundedWait(separateOperation
-                    ? BoundedJob.provablyEnded(bounded) : ended);
+                if (conflicts != null)
+                {
+                    conflicts.close();
+                }
             }
             finally
             {
-                if (operationOwnership != null)
-                {
-                    // Job-bound ownership is released early only for a run that provably ended.
-                    operationOwnership.afterBoundedWait(BoundedJob.provablyEnded(bounded));
-                }
+                InfobaseAuthDialogSuppressor.markActivityEnd();
+            }
+        }
+    }
+
+    /** The start Job's terminal notification: hands it to the guards' cleanup, then to the operation claim. */
+    private static void startJobFinished(BoundedJob.DeferredCleanup deferredCleanup,
+        BoundedJob.DeferredCleanup operationOwnership)
+    {
+        try
+        {
+            deferredCleanup.jobFinished();
+        }
+        finally
+        {
+            if (operationOwnership != null)
+            {
+                operationOwnership.jobFinished();
+            }
+        }
+    }
+
+    /** After the bounded wait: tells the guards' cleanup, then the operation claim, whether the start has ended. */
+    private static void releaseAfterBoundedWait(BoundedJob.Result bounded, boolean separateOperation,
+        BoundedJob.DeferredCleanup deferredCleanup, BoundedJob.DeferredCleanup operationOwnership)
+    {
+        // BoundedJob rethrows Error only after its Job has already terminated. Otherwise its
+        // concrete outcome is the sole authority on whether the guards may be released now.
+        boolean ended = bounded == null || !BoundedJob.isInconclusive(bounded.getOutcome());
+        try
+        {
+            // A job-bound (explicit) start's guards follow its claim: a start a suspended Job
+            // manager still holds (NOT_RUN) runs after the resume and must find its port and
+            // auth-dialog answers armed. They keep their safety cap (see the caller), because
+            // a globally armed dialog suppressor must not outlive a start that never runs.
+            deferredCleanup.afterBoundedWait(separateOperation
+                ? BoundedJob.provablyEnded(bounded) : ended);
+        }
+        finally
+        {
+            if (operationOwnership != null)
+            {
+                // Job-bound ownership is released early only for a run that provably ended.
+                operationOwnership.afterBoundedWait(BoundedJob.provablyEnded(bounded));
             }
         }
     }
