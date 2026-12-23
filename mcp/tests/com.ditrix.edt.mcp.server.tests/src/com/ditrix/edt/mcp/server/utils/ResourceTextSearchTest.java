@@ -189,6 +189,48 @@ public class ResourceTextSearchTest
         assertEquals("<query>SELECT NEEDLE</query>", match.getLineText()); //$NON-NLS-1$
     }
 
+    /** Module {@code M<nn>} holds one match in its method {@code Do<nn>}. */
+    private void numberedModules(int count) throws CoreException
+    {
+        for (int i = 10; i < 10 + count; i++)
+        {
+            fixture.file("src/CommonModules/M" + i + "/Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$
+                "Procedure Do" + i + "()\n    marker();\nEndProcedure\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
+    public void testAPageOfFilesNamesItsOwnMethodsOnly() throws CoreException
+    {
+        numberedModules(6);
+        ResourceTextSearch search = new ResourceTextSearch(literal("marker", false), ".bsl", null, null, 100, 0, false) //$NON-NLS-1$ //$NON-NLS-2$
+            .namingMethods(2, 3);
+        search.scan(fixture.project().findMember("src")); //$NON-NLS-1$
+
+        assertEquals("the page is cut in path order, whatever the pool did ahead of the merge", //$NON-NLS-1$
+            Map.of("src/CommonModules/M12/Module.bsl", new ResourceTextSearch.FileMethods(List.of("Do12"), true), //$NON-NLS-1$ //$NON-NLS-2$
+                "src/CommonModules/M13/Module.bsl", new ResourceTextSearch.FileMethods(List.of("Do13"), true), //$NON-NLS-1$ //$NON-NLS-2$
+                "src/CommonModules/M14/Module.bsl", new ResourceTextSearch.FileMethods(List.of("Do14"), true)), //$NON-NLS-1$ //$NON-NLS-2$
+            search.getMethodsByFile());
+        assertEquals(6, search.getTotalMatches());
+    }
+
+    @Test
+    public void testDetailsNameMethodsOnlyWhenAsked() throws CoreException
+    {
+        numberedModules(3);
+        ResourceTextSearch plain = scan(literal("marker", false), ".bsl", null, null, 100, 0, true, null); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(plain.getMatchesByFile().values().stream().flatMap(List::stream).allMatch(m -> m.getMethod() == null));
+
+        ResourceTextSearch named = new ResourceTextSearch(literal("marker", false), ".bsl", null, null, 2, 0, true) //$NON-NLS-1$ //$NON-NLS-2$
+            .namingMethods(0, 2);
+        named.scan(fixture.project().findMember("src")); //$NON-NLS-1$
+        assertEquals("the limit caps the details as before", 2, named.getShownMatches()); //$NON-NLS-1$
+        assertEquals(3, named.getTotalMatches());
+        named.getMatchesByFile().forEach((path, matches) -> assertEquals(
+            "Procedure Do" + path.replaceAll("\\D", ""), matches.get(0).getMethod())); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
     @Test
     public void testTheLimitCapsDetailsButNeverTheCounts() throws CoreException
     {

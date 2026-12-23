@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static com.ditrix.edt.mcp.server.utils.BslDeclarationShape.isBslSpace;
 import static com.ditrix.edt.mcp.server.utils.BslDeclarationShape.isIdentifierCharacter;
+import static com.ditrix.edt.mcp.server.utils.BslDeclarationShape.mentionsMethodKeyword;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.INLINE_TERMINATOR_PATTERN;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.isMethodTerminatorLine;
 
@@ -26,6 +27,10 @@ final class BslTerminators
     {
         for (int i = from; i <= to; i++)
         {
+            if (!mentionsMethodKeyword(lines.get(i)))
+            {
+                continue;
+            }
             // A reserved word is a legal MEMBER name (grammar rule ExtName), and the newline
             // after the dot is hidden, so "Object." on one line and "EndProcedure" on the next is
             // one expression rather than a method end. Skipping it here fails SAFE, unlike the

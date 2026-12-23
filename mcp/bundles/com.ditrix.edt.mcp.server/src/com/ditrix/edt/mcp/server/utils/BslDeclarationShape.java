@@ -22,6 +22,45 @@ final class BslDeclarationShape
     }
 
     /**
+     * Whether the line holds a method keyword or a word containing one, terminators included. A cheap test that
+     * spares a line without one the declaration and terminator patterns; it folds case as those patterns do.
+     */
+    static boolean mentionsMethodKeyword(String line)
+    {
+        for (int i = 0; i < line.length(); i++)
+        {
+            String keyword = keywordStartingWith(line.charAt(i));
+            if (keyword != null && line.regionMatches(true, i, keyword, 0, keyword.length()))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The part of the keyword its declaration and its terminator share, by first letter; {@code null} for none. */
+    private static String keywordStartingWith(char first)
+    {
+        switch (first)
+        {
+            case 'P':
+            case 'p':
+                return "procedure"; //$NON-NLS-1$
+            case 'F':
+            case 'f':
+                return "function"; //$NON-NLS-1$
+            case '\u041F':
+            case '\u043F':
+                return "\u043F\u0440\u043E\u0446\u0435\u0434\u0443\u0440"; //$NON-NLS-1$
+            case '\u0424':
+            case '\u0444':
+                return "\u0444\u0443\u043D\u043A\u0446\u0438"; //$NON-NLS-1$
+            default:
+                return null;
+        }
+    }
+
+    /**
      * Where a real method DECLARATION begins at or after {@code from}, or -1.
      * <p>
      * The regex answers the shape; this answers whether the keyword is a keyword at all, by the

@@ -21,7 +21,7 @@ Skill: `edt-bsl-code`: load it by name, or resources/read `skill://edt-bsl-code/
 | objectFqns | — | array | EXACT model addresses; a file matches when its object is the address or under it. Mutually exclusive with objects; unknown addresses are reported as objectsNotFound. |
 | moduleTypes | — | array | Only modules of these kinds, e.g. ['ManagerModule']; text templates are excluded. One of Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule, ManagedApplicationModule, OrdinaryApplicationModule, SessionModule, ExternalConnectionModule; Russian names accepted. |
 | waitSeconds | — | integer | Seconds to wait inline before returning a jobId (0-25, default 20) |
-| outputMode | — | string (one of: full, lines, count, files) | Output mode: 'full' (matches with context, default), 'lines' (one 'name:line: text' row per match, no context), 'count', or 'files' |
+| outputMode | — | string (one of: full, lines, count, files) | Output mode: 'full' (matches with context, default), 'lines' (one 'name:line [method]: text' row per match, no context), 'count', or 'files' |
 
 ## Guide
 Literal or regex full-text search across every BSL module (`*.bsl`) under `src/`. Opt in to saved text templates with `includeTextTemplates=true` (literal search only). Returns context, compact locations, counts or file pages. Every hit is named by its module address: the owner `fqn` plus the `moduleType` (`CommonModule.Calc Module`, `Document.SalesOrder.Form.Main Module`).
@@ -54,13 +54,14 @@ Matching is **purely textual and NOT dialect-aware**. A query in one BSL languag
 - `waitSeconds` - seconds to wait for the search inside this call, 0-25; default 20 (0 returns at once). The first search after EDT starts reads every module from a cold disk and can take tens of seconds on a large configuration. A search that finishes in time answers as usual. Otherwise the call returns `**Pending:**` followed by `# Background job: running` and a `jobId`: poll `get_job_status` until it is done (its `Result` is the usual answer), do not repeat the search; `cancel_job` stops it and changes nothing. At most 2 searches scan at once; a new search is queued and still returns its `jobId` within `waitSeconds`. A search unfinished after 10 minutes ends `failed` with a hint to narrow it. Input errors are always returned at once.
 
 ## Output modes (`outputMode`)
-- `full` (default) - matches grouped under a `### <fqn> <moduleType>` heading with `contextLines` of context, capped at `limit`.
-- `lines` - the `full` totals, then ONE fenced block with a `<fqn> <moduleType>:<line>: <matched line>` row per match (the line exactly as in the file), capped at `limit`.
+- `full` (default) - matches grouped under a `### <fqn> <moduleType>` heading, each as `**Line <line> [<method>]:**` with `contextLines` of context, capped at `limit`.
+- `lines` - the `full` totals, then ONE fenced block with a `<fqn> <moduleType>:<line> [<method>]: <matched line>` row per match (the line exactly as in the file), capped at `limit`.
 - `count` - only the total match and file counts.
-- `files` - a page of `| fqn | moduleType | Matching lines |` rows.
+- `files` - a page of `| fqn | moduleType | Matching lines | Methods |` rows; `Methods` names the distinct methods that hold the hits, at most 10 `and N more`.
   If more files match, repeat the same search with the reported `next page: offset=N`.
   A page can hold fewer rows than `limit` to stay within the output size cap.
   Each page recomputes the scan; keep the query and filters unchanged, and restart at `offset=0` if files changed or the scan was incomplete.
+- `<method>` is the enclosing method: `Function CalcPrice`, `Procedure Post`, or `module body` outside any method. The comments and annotations (`&Before(...)`) directly above a declaration belong to it. It is read from the text; where the text does not delimit the method (a missing terminator, a declaration split across lines), the brackets are left out and `Methods` says `not determined`.
 - A file outside the metadata tree is named by its project-relative path marked `(outsideMetadata)`.
 
 ## Examples
@@ -68,7 +69,7 @@ Matching is **purely textual and NOT dialect-aware**. A query in one BSL languag
 - Regex, case-sensitive: `{projectName, query: "Sum\\d+", isRegex: true, caseSensitive: true}`.
 - Manager modules only: `{projectName, query: "Export", moduleTypes: ["ManagerModule"], outputMode: "count"}`.
 - One object: `{projectName, query: "Post", objectFqns: ["Document.SalesOrder"]}`.
-- Hit list: `{projectName, query: "FixedDate", outputMode: "lines"}` -> rows like `CommonModule.X Module:12: <the matched line>`.
+- Hit list: `{projectName, query: "FixedDate", outputMode: "lines"}` -> rows like `CommonModule.X Module:12 [Function Calc]: <the matched line>`.
 - Stored query: `{projectName, query: "TempTotals", includeTextTemplates: true, objects: [".Template."]}`.
 
 ## Text templates

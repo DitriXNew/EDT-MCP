@@ -114,12 +114,12 @@ public class SearchScopeToolTest
         assertNoPath(full);
 
         String lines = code("outputMode", "lines"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(lines, lines.contains("CommonModule." + MY_MODULE + " Module:2: needle\n")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(lines, lines.contains("Catalog." + GOODS + " ManagerModule:2: needle\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(lines, lines.contains("CommonModule." + MY_MODULE + " Module:2 [module body]: needle\n")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(lines, lines.contains("Catalog." + GOODS + " ManagerModule:2 [module body]: needle\n")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNoPath(lines);
 
         String files = code("outputMode", "files"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(files, files.contains("| fqn | moduleType | Matching lines |")); //$NON-NLS-1$
+        assertTrue(files, files.contains("| fqn | moduleType | Matching lines | Methods |")); //$NON-NLS-1$
         assertTrue(files, files.contains("| CommonModule.Alpha | Module | 1 |")); //$NON-NLS-1$
         assertTrue(files, files.contains("| Catalog." + GOODS + " | ManagerModule | 1 |")); //$NON-NLS-1$ //$NON-NLS-2$
         assertNoPath(files);
@@ -132,7 +132,7 @@ public class SearchScopeToolTest
         String files = code("outputMode", "files"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(files, files.contains("| src/Stray/Loose.bsl | outsideMetadata | 1 |")); //$NON-NLS-1$
         String lines = code("outputMode", "lines"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(lines, lines.contains("src/Stray/Loose.bsl (outsideMetadata):1: needle\n")); //$NON-NLS-1$
+        assertTrue(lines, lines.contains("src/Stray/Loose.bsl (outsideMetadata):1 [module body]: needle\n")); //$NON-NLS-1$
         assertTrue("a file outside the tree passes no object filter", //$NON-NLS-1$
             count("objects", "[\"Stray\"]").startsWith(countText(0, 0))); //$NON-NLS-1$ //$NON-NLS-2$
     }
