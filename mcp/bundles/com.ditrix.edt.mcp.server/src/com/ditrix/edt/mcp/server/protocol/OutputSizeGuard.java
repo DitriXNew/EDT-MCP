@@ -143,12 +143,7 @@ public final class OutputSizeGuard
         {
             return text.substring(0, lineEnd > 0 && text.charAt(lineEnd - 1) == '\r' ? lineEnd - 1 : lineEnd);
         }
-        int end = keep;
-        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1)))
-        {
-            end--;
-        }
-        return text.substring(0, end);
+        return text.substring(0, Utf16Boundaries.safeEndAtOrBefore(text, 0, keep));
     }
 
     /**
