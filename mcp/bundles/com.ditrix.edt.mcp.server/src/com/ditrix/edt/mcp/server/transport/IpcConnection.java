@@ -38,6 +38,7 @@ import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.host.DaemonThreads;
+import com.ditrix.edt.mcp.server.utils.CurrentSession;
 
 /** One authenticated UDS peer with private capabilities, response waiters and notification sink. */
 public final class IpcConnection implements AutoCloseable
@@ -142,7 +143,7 @@ public final class IpcConnection implements AutoCloseable
             return;
         }
         // A stateless request belongs to no session, on this transport as on HTTP.
-        try (var bound = (request.stateless() ? McpSession.SHARED : session).bind())
+        try (var bound = CurrentSession.bind(request.stateless() ? McpSession.SHARED : session))
         {
             dispatch(frame, start, request);
         }

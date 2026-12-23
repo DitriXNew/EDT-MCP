@@ -15,13 +15,13 @@ import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
-import com.ditrix.edt.mcp.server.protocol.McpSession;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.McpToolRegistry;
 import com.ditrix.edt.mcp.server.tools.ToolsetState;
 import com.ditrix.edt.mcp.server.tools.Toolsets.Toolset;
 import com.ditrix.edt.mcp.server.tools.Toolsets;
+import com.ditrix.edt.mcp.server.utils.CurrentSession;
 
 /**
  * Reveals (or hides) tool groups of the calling client for progressive tool disclosure. When its
@@ -145,7 +145,7 @@ public class EnableToolsetTool implements IMcpTool
             // stream relies on the pull path (the note tells it to re-list).
             if (pd && !applied.isEmpty())
             {
-                SseStreamRegistry.getInstance().notifyToolsListChanged(McpSession.current());
+                SseStreamRegistry.getInstance().notifyToolsListChanged(CurrentSession.get());
             }
 
             return result.toJson();

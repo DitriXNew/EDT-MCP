@@ -388,7 +388,7 @@ public final class CallerReport
             appendGapRows(sb, List.copyOf(unverified.entrySet()), entry -> {
                 BslMethodRecovery.SyntaxIssue syntax = entry.getValue().syntax();
                 return gapRow(entry.getKey(), syntax == null ? "no parse result" //$NON-NLS-1$
-                    : "line " + syntax.line() + ": " + syntax.message()); //$NON-NLS-1$ //$NON-NLS-2$
+                    : "syntax error at line " + syntax.line()); //$NON-NLS-1$
             });
         }
         return sb.toString();

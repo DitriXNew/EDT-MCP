@@ -80,7 +80,7 @@ Each distinct pair reports the number of call sites (`Count`) and the smallest s
 Markdown table.
 - Callers, `depth=1` (default): # / fqn / moduleType / Method / Line / Call Code.
 - Callers, `depth>1`: # / Level / fqn / moduleType / Method / Line / Via # / Flags (one row per unique caller) - see "Transitive callers" above.
-- Callers at any depth, when the search has such gaps (up to 20 rows each, then `and N more`): `Unresolved same-name calls` - fqn / moduleType / Method / Line / Receiver set by; `Modules that may hold unseen calls` - fqn / moduleType / Cause (the first syntax error with its line, or `no parse result`).
+- Callers at any depth, when the search has such gaps (up to 20 rows each, then `and N more`): `Unresolved same-name calls` - fqn / moduleType / Method / Line / Receiver set by; `Modules that may hold unseen calls` - fqn / moduleType / Cause (`syntax error at line N`, whose message `get_module_structure` gives, or `no parse result`).
 - Callees: # / Called Method / Line / Call Code. Long or multi-line call expressions are compacted (comment lines stripped, body collapsed to `Name(...)`).
 - Outgoing: Qualifier / Method / Count / First line / ExtAPI (one row per distinct target, first-seen order).
 

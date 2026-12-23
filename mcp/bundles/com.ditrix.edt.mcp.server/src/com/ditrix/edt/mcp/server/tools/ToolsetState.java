@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 import com.ditrix.edt.mcp.server.protocol.McpSession;
+import com.ditrix.edt.mcp.server.utils.CurrentSession;
 
 /**
  * Which toolsets one client revealed for progressive tool disclosure: a view of its
@@ -35,7 +36,7 @@ public final class ToolsetState
     /** @return the state of the client the current thread serves; callers without a session share one */
     public static ToolsetState current()
     {
-        return new ToolsetState(McpSession.current().toolsets());
+        return new ToolsetState(CurrentSession.get().toolsets());
     }
 
     /**

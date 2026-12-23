@@ -37,6 +37,7 @@ import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.host.DaemonThreads;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.host.Runnables;
+import com.ditrix.edt.mcp.server.utils.CurrentSession;
 
 /**
  * Starts a {@code tools/call} on its own worker thread and returns at once; the call's
@@ -222,7 +223,7 @@ public class InterruptibleToolExecutor
     {
         private final Start start;
         /** The client the handing-off thread serves; the operation runs for it on a thread of its own. */
-        private final McpSession client = McpSession.current();
+        private final McpSession client = CurrentSession.get();
         private final Object requestId;
         private final String toolName;
         private final CallCapture capture;
@@ -560,7 +561,7 @@ public class InterruptibleToolExecutor
                     return;
                 }
                 String response;
-                try (var bound = client.bind())
+                try (var bound = CurrentSession.bind(client))
                 {
                     server.bindToolCall(call);
                     response = start.execution() == null

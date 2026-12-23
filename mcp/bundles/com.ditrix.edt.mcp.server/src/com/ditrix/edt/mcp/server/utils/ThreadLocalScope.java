@@ -5,7 +5,7 @@ package com.ditrix.edt.mcp.server.utils;
 import java.util.function.Supplier;
 
 /** Restores a nested binding and removes the outer binding, including on exceptional exits. */
-final class ThreadLocalScope<T> implements AutoCloseable
+public final class ThreadLocalScope<T> implements AutoCloseable
 {
     /**
      * A per-thread value that can be bound ONLY by opening a {@link ThreadLocalScope}: it exposes

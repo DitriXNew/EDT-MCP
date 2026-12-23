@@ -1368,7 +1368,7 @@ EndProcedure
         text = _hierarchy1094("CommonModules/Calc/Module.bsl", "Add", depth=depth)
         assert_contains(text, "1 module(s) have a syntax error", "the cause is a syntax error")
         assert_not_contains(text, "no parse result", "the other cause is not claimed")
-        assert_contains(text, "| CommonModule.OK | Module | line %s: " % _line1094(broken, "A = = 1"),
+        assert_contains(text, "| CommonModule.OK | Module | syntax error at line %s |" % _line1094(broken, "A = = 1"),
                         "the module is named with the line of its first error")
 
 

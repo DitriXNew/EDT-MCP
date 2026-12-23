@@ -31,6 +31,7 @@ import com.ditrix.edt.mcp.server.protocol.McpSessionRegistry;
 import com.ditrix.edt.mcp.server.protocol.ServerResponses;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
+import com.ditrix.edt.mcp.server.utils.CurrentSession;
 import com.ditrix.edt.mcp.server.utils.EdtVersion;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
@@ -496,7 +497,7 @@ public class McpHttpHandler implements HttpHandler
                 }
             }
 
-            try (var bound = client.bind())
+            try (var bound = CurrentSession.bind(client))
             {
                 return route(exchange, requestBody, request, startNanos, route, sessionCapabilities, presentedSessionId);
             }

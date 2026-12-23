@@ -173,13 +173,14 @@ public class CallerGapsTest
         // The last statement of a method and of a region needs no semicolon.
         sources.put("Accepted", List.of("Procedure Run() Export", "\t#Region Body", "\tPrices.Price(1)", "\t#EndRegion", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
             "EndProcedure", "Function Last() Export", "\tReturn Prices.Price(2)", "EndFunction")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        sources.put("Broken", List.of("Procedure Run() Export", "\tPrices.Price(1);", "\tA = = 1;", "EndProcedure")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        sources.put("Broken", List.of("Procedure Run() Export", "\tPrices.Price(1);", "\tA = = \"private-token\";", "EndProcedure")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         for (String answer : answers("Prices", "Price", sources)) //$NON-NLS-1$ //$NON-NLS-2$
         {
             assertContains(answer, "no - 1 module(s) have a syntax error"); //$NON-NLS-1$
             assertFalse(answer, answer.contains("no parse result")); //$NON-NLS-1$
-            assertContains(answer, "| fqn | moduleType | Cause |\n| --- | --- | --- |\n| CommonModule.Broken | Module | line 3: "); //$NON-NLS-1$
-            assertFalse(answer, answer.contains("| CommonModule.Accepted | Module | line")); //$NON-NLS-1$
+            assertContains(answer, "| fqn | moduleType | Cause |\n| --- | --- | --- |\n| CommonModule.Broken | Module | syntax error at line 3 |\n"); //$NON-NLS-1$
+            assertFalse("the parser's message may quote the source", answer.contains("private-token")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(answer, answer.contains("| CommonModule.Accepted | Module | syntax error")); //$NON-NLS-1$
             assertContains(answer, "| CommonModule.Accepted | Module | Last | 7 |"); //$NON-NLS-1$
         }
         sources.remove("Broken"); //$NON-NLS-1$
