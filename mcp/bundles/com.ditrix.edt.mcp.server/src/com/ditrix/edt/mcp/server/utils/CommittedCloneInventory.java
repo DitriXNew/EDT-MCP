@@ -18,6 +18,7 @@ import com.google.gson.JsonParser;
 /** Immutable, detached facts captured once at commit; no later response can overwrite this inventory. */
 public final class CommittedCloneInventory
 {
+    private static final String KEY_OBJECTS = "objects"; //$NON-NLS-1$
     private static final String KEY_RESOURCES = "resources";
     private static final String KEY_WARNING = "warning";
     private static final String VERIFIED = "verified";
@@ -32,7 +33,7 @@ public final class CommittedCloneInventory
     {
         fqn = committed.has("fqn") ? committed.get("fqn").getAsString() : null;
         fqns = fqn != null ? List.of(fqn) : setFqns(committed);
-        objects = fqn == null ? GsonProvider.toJson(committed.getAsJsonArray("objects")) : null;
+        objects = fqn == null ? GsonProvider.toJson(committed.getAsJsonArray(KEY_OBJECTS)) : null;
         resources = GsonProvider.toJson(committed.getAsJsonArray(KEY_RESOURCES));
         warning = committed.has(KEY_WARNING) ? committed.get(KEY_WARNING).getAsString() : null;
     }
@@ -45,7 +46,7 @@ public final class CommittedCloneInventory
             return List.copyOf(committed.getAsJsonObject("cloneModelHashes").keySet());
         }
         List<String> names = new ArrayList<>();
-        committed.getAsJsonArray("objects").forEach(entry -> names.add(entry.getAsJsonObject().get("fqn").getAsString()));
+        committed.getAsJsonArray(KEY_OBJECTS).forEach(entry -> names.add(entry.getAsJsonObject().get("fqn").getAsString()));
         return List.copyOf(names);
     }
 
@@ -72,7 +73,7 @@ public final class CommittedCloneInventory
         }
         else
         {
-            result.add("objects", JsonParser.parseString(objects));
+            result.add(KEY_OBJECTS, JsonParser.parseString(objects));
         }
         JsonArray manifest = JsonParser.parseString(resources).getAsJsonArray();
         if (!error && result.has(KEY_RESOURCES) && result.get(KEY_RESOURCES).isJsonArray())

@@ -19,6 +19,7 @@ import com.ditrix.edt.mcp.server.host.Log;
  */
 public final class NativeRenderModeProbe
 {
+    private static final String NATIVE_RENDER_SERVICE = "NativeRenderService"; //$NON-NLS-1$
     private static final String SERVICE = "com._1c.g5.v8.dt.form.layout.service.";
     public static final String NATIVE = "nativeFormLayoutRender";
     public static final String BUFFERED = "nativeFormBufferedLayoutRender";
@@ -93,7 +94,7 @@ public final class NativeRenderModeProbe
 
     public static boolean hasRenderingPreferences()
     {
-        return hasRenderingPreferences(service("NativeRenderService"));
+        return hasRenderingPreferences(service(NATIVE_RENDER_SERVICE));
     }
 
     static Modes probe(Class<?> render, Class<?> transform)
@@ -108,7 +109,7 @@ public final class NativeRenderModeProbe
 
     private static Modes modes()
     {
-        Class<?> render = service("NativeRenderService");
+        Class<?> render = service(NATIVE_RENDER_SERVICE);
         return probe(render, hasRenderingPreferences(render) ? service("TransformatorServiceProvider") : null);
     }
 
@@ -131,12 +132,12 @@ public final class NativeRenderModeProbe
 
     public static NativeRenderMode getNativeRenderMode()
     {
-        return read(service("NativeRenderService"), "isNativeRender");
+        return read(service(NATIVE_RENDER_SERVICE), "isNativeRender");
     }
 
     public static NativeRenderMode getBufferedRenderMode()
     {
-        Class<?> type = service("NativeRenderService");
+        Class<?> type = service(NATIVE_RENDER_SERVICE);
         return hasRenderingPreferences(type) ? NativeRenderMode.ABSENT : read(type, "isBufferedRender");
     }
 

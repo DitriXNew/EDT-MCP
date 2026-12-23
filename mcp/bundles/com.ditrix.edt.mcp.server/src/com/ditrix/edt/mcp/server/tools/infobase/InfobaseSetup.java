@@ -75,8 +75,15 @@ class InfobaseSetup
             return ToolResult.error("Could not resolve the project's current infobase context: " //$NON-NLS-1$
                 + e.getClass().getSimpleName() + ". Ensure EDT platform-services are running.").toJson(); //$NON-NLS-1$
         }
-        String refusal = options.register() ? registerPathError(target)
-            : resolveCreationOperation() == null ? InfobaseCreationJob.noPlatformError() : null;
+        String refusal;
+        if (options.register())
+        {
+            refusal = registerPathError(target);
+        }
+        else
+        {
+            refusal = resolveCreationOperation() == null ? InfobaseCreationJob.noPlatformError() : null;
+        }
         if (refusal != null)
         {
             return refusal;

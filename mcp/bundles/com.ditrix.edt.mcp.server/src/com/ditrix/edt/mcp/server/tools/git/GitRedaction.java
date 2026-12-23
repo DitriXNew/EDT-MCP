@@ -94,20 +94,37 @@ final class GitRedaction
     {
         if (token.startsWith("--")) //$NON-NLS-1$
         {
-            int equals = token.indexOf('=');
-            String name = equals < 0 ? token : token.substring(0, equals);
-            boolean server = SERVER_OPTIONS.stream()
-                .anyMatch(option -> option[0].startsWith(name) && name.startsWith(option[1]));
-            return !server ? -1 : equals < 0 ? token.length() : equals + 1;
+            return longServerPayloadAt(token);
         }
         if (token.startsWith("-") && SHORT_SERVER_OPTION.contains(subcommand)) //$NON-NLS-1$
         {
-            for (int i = 1; i < token.length() && SHORT_WITH_VALUE.indexOf(token.charAt(i)) < 0; i++)
+            return shortServerPayloadAt(token);
+        }
+        return -1;
+    }
+
+    /** {@link #serverPayloadAt} of a long option: {@code --name=value}, or {@code --name} with the value next. */
+    private static int longServerPayloadAt(String token)
+    {
+        int equals = token.indexOf('=');
+        String name = equals < 0 ? token : token.substring(0, equals);
+        boolean server = SERVER_OPTIONS.stream()
+            .anyMatch(option -> option[0].startsWith(name) && name.startsWith(option[1]));
+        if (!server)
+        {
+            return -1;
+        }
+        return equals < 0 ? token.length() : equals + 1;
+    }
+
+    /** {@link #serverPayloadAt} of a cluster of short flags: the value follows its {@code o}. */
+    private static int shortServerPayloadAt(String token)
+    {
+        for (int i = 1; i < token.length() && SHORT_WITH_VALUE.indexOf(token.charAt(i)) < 0; i++)
+        {
+            if (token.charAt(i) == 'o')
             {
-                if (token.charAt(i) == 'o')
-                {
-                    return i + 1;
-                }
+                return i + 1;
             }
         }
         return -1;

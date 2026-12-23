@@ -53,6 +53,8 @@ import com.google.gson.JsonObject;
  */
 public final class InputSchemaCompactor
 {
+    private static final String OBJECT_FQNS = "objectFqns"; //$NON-NLS-1$
+    private static final String OBJECTS = "objects"; //$NON-NLS-1$
     private static final String OFFSET = "offset"; //$NON-NLS-1$
     private static final String RESPONSE_FORMAT = "responseFormat"; //$NON-NLS-1$
     private static final String EXPECTED_HASH = "expectedHash"; //$NON-NLS-1$
@@ -168,9 +170,9 @@ public final class InputSchemaCompactor
         keep.put("semantic_search", asSet("projects", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "top", McpKeys.LIMIT));
         keep.put("semantic_index", asSet("action"));
         // Opt-in scope, regex exclusion and byte-limit incompleteness are not structural.
-        keep.put("search_in_code", asSet("includeTextTemplates", "objects", "objectFqns", "moduleTypes")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        keep.put("search_in_code", asSet("includeTextTemplates", OBJECTS, OBJECT_FQNS, "moduleTypes")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // Loose versus exact object scope is not structural.
-        keep.put("search_in_dcs", asSet("objects", "objectFqns")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        keep.put("search_in_dcs", asSet(OBJECTS, OBJECT_FQNS)); //$NON-NLS-1$
         // This opt-in is conditionally required; a bare optional boolean cannot express that.
         keep.put("delete_project", asSet("deleteExternalContent")); //$NON-NLS-1$ //$NON-NLS-2$
         // Successful XML publication replaces the whole destination, including obsolete files.
@@ -191,10 +193,10 @@ public final class InputSchemaCompactor
         // priority sub-filters the TASK family only - a bookmark has no priority, and the
         // combination is rejected. The enum lists high|normal|low with nothing saying that.
         // objects/objectFqns: mutually exclusive, and they differ in matching semantics.
-        keep.put("get_markers", asSet("markerKind", "priority", "objects", "objectFqns")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        keep.put("get_markers", asSet("markerKind", "priority", OBJECTS, OBJECT_FQNS)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // Two filters that are mutually exclusive and differ in matching semantics; modules says when its
         // items may leave moduleType out, which the item schema cannot state.
-        keep.put("get_project_errors", asSet("objects", "objectFqns", "modules")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        keep.put("get_project_errors", asSet(OBJECTS, OBJECT_FQNS, "modules")); //$NON-NLS-1$ //$NON-NLS-2$
         // Name-only compatibility filter vs Name-or-localized-Synonym discovery filter.
         keep.put("get_metadata_objects", asSet("nameFilter", "textFilter")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // 'callers' vs 'callees' - the enum values alone do not say which way they point.
@@ -252,7 +254,7 @@ public final class InputSchemaCompactor
             asSet("deleteRegistration", "deleteDatabaseFiles", "registrationId")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // objects: its value shape (an FQN array, a form address) and its exclusion with the other
         // write modes are stated nowhere else, and it too needs overwriteDiskEdits.
-        keep.put("resync_to_disk", asSet("overwriteDiskEdits", "objects")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        keep.put("resync_to_disk", asSet("overwriteDiskEdits", OBJECTS)); //$NON-NLS-1$ //$NON-NLS-2$
         // The one parameter of the three-way comparison family whose prose warns about an effect
         // of THAT parameter: in write mode the named file is REPLACED at the same path, and only when
         // 'basedOn' names that same file - any other write over an existing file is refused. A
@@ -429,7 +431,7 @@ public final class InputSchemaCompactor
         // Omitting this token authorizes the current form-attribute scope, not the earlier preview.
         // Omission covers the entire extension; confirmation requires the full-plan token.
         keep.put("set_extension_object_mapping", //$NON-NLS-1$
-            asSet("objectFqns", CONFIRM, EXPECTED_HASH, //$NON-NLS-1$
+            asSet(OBJECT_FQNS, CONFIRM, EXPECTED_HASH,
                 OFFSET, McpKeys.LIMIT));
         keep.put("delete_metadata", asSet(EXPECTED_HASH)); //$NON-NLS-1$
         // An OPTIONAL parameter whose omission widens the blast radius to the whole

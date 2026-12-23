@@ -173,8 +173,13 @@ class InfobaseRemoval
     /** What a launcher registration points at: its UUID and its address. */
     private static List<Object> registrationKey(InfobaseReference reference)
     {
-        return reference == null ? List.of() : Arrays.asList(reference.getUuid(),
-            reference.getConnectionString() == null ? null : reference.getConnectionString().asConnectionString());
+        if (reference == null)
+        {
+            return List.of();
+        }
+        String address =
+            reference.getConnectionString() == null ? null : reference.getConnectionString().asConnectionString();
+        return Arrays.asList(reference.getUuid(), address);
     }
 
     /** The UUID is an explicit global target, not an application ID or a project-ownership claim. */

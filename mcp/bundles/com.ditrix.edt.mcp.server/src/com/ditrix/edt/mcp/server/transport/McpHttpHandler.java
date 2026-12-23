@@ -63,6 +63,8 @@ import com.sun.net.httpserver.HttpHandler;
  */
 public class McpHttpHandler implements HttpHandler
 {
+    private static final String TOOLS_LIST_CHANGED = "toolsListChanged"; //$NON-NLS-1$
+
     /** What a request from an origin this endpoint does not serve is refused with: 403. */
     static final String REFUSAL_INVALID_ORIGIN = "Invalid Origin"; //$NON-NLS-1$
 
@@ -533,13 +535,13 @@ public class McpHttpHandler implements HttpHandler
                 && request.answerBeforeDispatch() == null)
             {
                 if (!acceptsSse(exchange) || !(request.getParams().get("notifications") instanceof java.util.Map<?, ?> filter)
-                    || filter.containsKey("toolsListChanged") && !(filter.get("toolsListChanged") instanceof Boolean))
+                    || filter.containsKey(TOOLS_LIST_CHANGED) && !(filter.get(TOOLS_LIST_CHANGED) instanceof Boolean))
                 {
                     HttpRevision.send(exchange, 400, JsonRpcResponse.errorEnvelope(request.idToken(),
                         McpConstants.ERROR_INVALID_PARAMS, "Accept text/event-stream and provide a notifications filter."));
                     return false;
                 }
-                handleSseInDedicatedPool(exchange, request, Boolean.TRUE.equals(filter.get("toolsListChanged")));
+                handleSseInDedicatedPool(exchange, request, Boolean.TRUE.equals(filter.get(TOOLS_LIST_CHANGED)));
                 return true;
             }
             if (isToolCall)

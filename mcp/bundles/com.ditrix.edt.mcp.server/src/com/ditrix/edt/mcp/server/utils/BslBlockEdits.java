@@ -81,9 +81,11 @@ public final class BslBlockEdits
     /** A place of the module as read, for a message: 1-based lines. */
     static String where(int start, int end)
     {
-        return start == end ? "an insertion after line " + start //$NON-NLS-1$
-            : start + 1 == end ? "line " + end //$NON-NLS-1$
-            : "lines " + (start + 1) + '-' + end; //$NON-NLS-1$
+        if (start == end)
+        {
+            return "an insertion after line " + start; //$NON-NLS-1$
+        }
+        return start + 1 == end ? "line " + end : "lines " + (start + 1) + '-' + end; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**

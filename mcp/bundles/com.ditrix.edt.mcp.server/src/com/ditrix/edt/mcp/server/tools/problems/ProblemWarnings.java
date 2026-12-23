@@ -15,6 +15,8 @@ import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 /** Renders scope and presentation warnings for project problem reports. */
 public final class ProblemWarnings
 {
+    private static final String WARNING_LINE = "\n> ⚠️ "; //$NON-NLS-1$
+
     private ProblemWarnings()
     {
     }
@@ -24,7 +26,7 @@ public final class ProblemWarnings
     {
         if (skipped.any())
         {
-            md.append("\n> ⚠️ ").append(skipped.problemsNote()); //$NON-NLS-1$
+            md.append(WARNING_LINE).append(skipped.problemsNote());
         }
     }
 
@@ -120,13 +122,13 @@ public final class ProblemWarnings
     {
         if (unresolvedShown[0] > 0)
         {
-            md.append("\n> ⚠️ ").append(unresolvedShown[0]) //$NON-NLS-1$
+            md.append(WARNING_LINE).append(unresolvedShown[0])
               .append(" marker(s) could not be resolved and are shown with a placeholder location. ") //$NON-NLS-1$
               .append("Run clean_project / revalidate_objects to refresh them."); //$NON-NLS-1$
         }
         if (unresolvedFilteredOut[0] > 0)
         {
-            md.append("\n> ⚠️ ").append(unresolvedFilteredOut[0]) //$NON-NLS-1$
+            md.append(WARNING_LINE).append(unresolvedFilteredOut[0])
               .append(" marker(s) were excluded from the object filter because their location could not be resolved. ") //$NON-NLS-1$
               .append("Run clean_project / revalidate_objects, or drop the object filter, to include them."); //$NON-NLS-1$
         }

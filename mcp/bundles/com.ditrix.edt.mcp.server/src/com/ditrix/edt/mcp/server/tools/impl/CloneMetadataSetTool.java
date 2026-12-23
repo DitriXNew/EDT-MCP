@@ -39,6 +39,7 @@ import com.google.gson.JsonParser;
  */
 public class CloneMetadataSetTool extends AbstractMetadataCloneTool
 {
+    private static final String KEY_PERSISTED = "persisted"; //$NON-NLS-1$
     private static final String CONFIRM = "confirm"; //$NON-NLS-1$
     private static final String EXPECTED_HASH = "expectedHash"; //$NON-NLS-1$
 
@@ -107,7 +108,7 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
             .stringArrayProperty("missingReferences", "On a refusal: objects the destination lacks")
             .stringArrayProperty("addToSet", "On a refusal: source objects with the prefix to add to fqns")
             .objectArrayProperty("resources", "Destination files with expected hashes after cloning")
-            .booleanProperty("persisted", "True only after export drain and resource verification")
+            .booleanProperty(KEY_PERSISTED, "True only after export drain and resource verification")
             .stringProperty("warning", "Limits of the clone and partial-result recovery advice")
             .stringArrayProperty(WriteScope.RESULT_MEMBER, WriteScope.OUTPUT_SCHEMA_DESCRIPTION)
             .build();
@@ -214,7 +215,7 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
         }
         response.remove("cloneModelHashes");
         response.remove("configurationFile");
-        response.addProperty("persisted", true);
+        response.addProperty(KEY_PERSISTED, true);
         return GsonProvider.toJson(response);
     }
 
@@ -232,7 +233,7 @@ public class CloneMetadataSetTool extends AbstractMetadataCloneTool
         }
         response.remove(CloneTemplateSet.TEMPLATE_OWNERS);
         response.remove(CloneVerification.REGISTRATIONS);
-        response.addProperty("persisted", true);
+        response.addProperty(KEY_PERSISTED, true);
         return GsonProvider.toJson(response);
     }
 
