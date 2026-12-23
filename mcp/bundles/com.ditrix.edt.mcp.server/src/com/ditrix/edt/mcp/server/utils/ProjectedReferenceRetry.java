@@ -69,12 +69,7 @@ final class ProjectedReferenceRetry
         {
             if (budget.isCanceled() || !ql.isParentScopeAware() || !ql.getErrors().isEmpty()) return first;
             List<Issue> misses = new ArrayList<>();
-            for (Issue issue : first)
-            {
-                if (budget.isCanceled() || issue.isSyntaxError()) return first;
-                if ("Field not found".equals(issue.getCode()) && issue.getUriToProblem() != null) //$NON-NLS-1$
-                    misses.add(issue);
-            }
+            if (!collectFieldMisses(first, budget, misses)) return first;
             if (misses.isEmpty() || !(ql.getV8Project() instanceof IExtensionProject extension)
                 || extension.getParent() == null)
                 return first;
@@ -101,6 +96,22 @@ final class ProjectedReferenceRetry
                 + e.getClass().getSimpleName() + ")"); //$NON-NLS-1$
             return first;
         }
+    }
+
+    /**
+     * Adds the "Field not found" issues of {@code first} to {@code misses}.
+     *
+     * @return {@code false} when the first result must stand: the budget ran out or a syntax error was found
+     */
+    private static boolean collectFieldMisses(List<Issue> first, CancelIndicator budget, List<Issue> misses)
+    {
+        for (Issue issue : first)
+        {
+            if (budget.isCanceled() || issue.isSyntaxError()) return false;
+            if ("Field not found".equals(issue.getCode()) && issue.getUriToProblem() != null) //$NON-NLS-1$
+                misses.add(issue);
+        }
+        return true;
     }
 
     private void resolve(List<Issue> misses)
@@ -136,7 +147,7 @@ final class ProjectedReferenceRetry
         {
             checkCanceled();
             CommonExpression prefix = member.getSourceTable();
-            if (prefix == null || prefix.eResource() != resource) break;
+            if (prefix == null || prefix.eResource() != resource) return;
             if (member.getComputeDbView() instanceof UnresolvedDbView) chain.push(member);
             if (prefix.getComputeDbView() instanceof DbViewFieldFieldDefFromQuery field)
             {
@@ -144,7 +155,7 @@ final class ProjectedReferenceRetry
                 var query = EcoreUtil2.getContainerOfType(member, QuerySchemaSelectQuery.class);
                 if (!field.eIsProxy() && (query == null || field.eContainer() != query.getDbViewByThis()))
                     members.addAll(chain);
-                break;
+                return;
             }
             node = prefix;
         }

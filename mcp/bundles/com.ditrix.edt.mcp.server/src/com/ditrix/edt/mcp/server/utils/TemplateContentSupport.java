@@ -631,22 +631,24 @@ public final class TemplateContentSupport
                 + "expectedSource from get_metadata_details, or overwrite=true to force. Nothing was written.") //$NON-NLS-1$
                 .toJson();
         }
-        if (SEARCH_REPLACE.equals(mode))
+        return SEARCH_REPLACE.equals(mode) ? oldTextMatchError(current, spec.get(OLD_TEXT).getAsString()) : null;
+    }
+
+    /** The refusal of a searchReplace whose oldText does not occur exactly once in the template, or {@code null}. */
+    private static String oldTextMatchError(String current, String old)
+    {
+        int count = 0;
+        for (int at = current.indexOf(old); at >= 0; at = current.indexOf(old, at + 1))
         {
-            String old = spec.get(OLD_TEXT).getAsString();
-            int count = 0;
-            for (int at = current.indexOf(old); at >= 0; at = current.indexOf(old, at + 1))
-            {
-                count++;
-            }
-            if (count != 1)
-            {
-                return ToolResult.error("template.oldText has " + count + " literal matches; searchReplace requires " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "exactly one. Nothing was written. Read get_metadata_details and choose a unique oldText.") //$NON-NLS-1$
-                    .toJson();
-            }
+            count++;
         }
-        return null;
+        if (count == 1)
+        {
+            return null;
+        }
+        return ToolResult.error("template.oldText has " + count + " literal matches; searchReplace requires " //$NON-NLS-1$ //$NON-NLS-2$
+            + "exactly one. Nothing was written. Read get_metadata_details and choose a unique oldText.") //$NON-NLS-1$
+            .toJson();
     }
 
     private static String editedText(String current, JsonObject spec)

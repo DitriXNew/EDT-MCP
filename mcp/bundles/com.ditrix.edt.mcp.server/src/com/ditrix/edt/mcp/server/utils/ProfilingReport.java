@@ -216,27 +216,13 @@ public final class ProfilingReport
         Map<List<String>, Rollup> sums = new LinkedHashMap<>();
         for (Row row : rows)
         {
-            List<String> key = List.of(row.moduleKey(), methods ? row.method() : "");
+            List<String> key = rollupKey(row, methods);
             Rollup old = sums.getOrDefault(key, new Rollup(row.project(), row.module(), row.moduleType(),
                 methods ? row.method() : "", 0, 0, 0, 0));
             sums.put(key, new Rollup(old.project(), old.module(), old.moduleType(), old.method(), old.time() + row.time(),
                 old.pure() + row.pure(), old.lineCalls() + row.calls(), 0));
         }
-        Map<List<String>, Integer> firstLines = new LinkedHashMap<>();
-        for (Row row : all)
-        {
-            firstLines.merge(List.of(row.moduleKey(), methods ? row.method() : ""), row.line(), Math::min);
-        }
-        // A method's first statement runs once per invocation, so its line's calls count the invocations.
-        Map<List<String>, Long> entries = new LinkedHashMap<>();
-        for (Row row : all)
-        {
-            List<String> key = List.of(row.moduleKey(), methods ? row.method() : "");
-            if (row.line() == firstLines.get(key))
-            {
-                entries.merge(key, row.calls(), Long::sum);
-            }
-        }
+        Map<List<String>, Long> entries = invocations(all, methods);
         List<Rollup> result = new ArrayList<>();
         for (Map.Entry<List<String>, Rollup> sum : sums.entrySet())
         {
@@ -248,6 +234,35 @@ public final class ProfilingReport
         return result.stream().sorted(Comparator.comparingDouble(Rollup::pure).reversed()
             .thenComparing(Rollup::project).thenComparing(Rollup::module).thenComparing(Rollup::moduleType)
             .thenComparing(Rollup::method)).toList();
+    }
+
+    /**
+     * The invocation estimate of each rollup key in {@code all}: a method's first statement runs once per invocation,
+     * so its line's calls count the invocations.
+     */
+    private static Map<List<String>, Long> invocations(List<Row> all, boolean methods)
+    {
+        Map<List<String>, Integer> firstLines = new LinkedHashMap<>();
+        for (Row row : all)
+        {
+            firstLines.merge(rollupKey(row, methods), row.line(), Math::min);
+        }
+        Map<List<String>, Long> entries = new LinkedHashMap<>();
+        for (Row row : all)
+        {
+            List<String> key = rollupKey(row, methods);
+            if (row.line() == firstLines.get(key))
+            {
+                entries.merge(key, row.calls(), Long::sum);
+            }
+        }
+        return entries;
+    }
+
+    /** The module, and the method when rolling up by method. */
+    private static List<String> rollupKey(Row row, boolean methods)
+    {
+        return List.of(row.moduleKey(), methods ? row.method() : ""); //$NON-NLS-1$
     }
 
     /** The name a method signature declares, e.g. {@code Post} for {@code Post(Cancel) Export}. */
