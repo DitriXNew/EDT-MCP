@@ -66,6 +66,9 @@ public final class McpConstants
     /** Server name */
     public static final String SERVER_NAME = "edt-mcp-server"; //$NON-NLS-1$
     
+    /** The {@code clientInfo.name} the Multi-EDT proxy initializes each of its sessions with. */
+    public static final String PROXY_CLIENT_NAME = "edt-mcp-proxy"; //$NON-NLS-1$
+
     /** Plugin author */
     public static final String AUTHOR = "DitriX, Diversus23, Jimmo910"; //$NON-NLS-1$
     

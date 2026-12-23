@@ -28,6 +28,7 @@ import com.ditrix.edt.mcp.server.history.McpCallHistory;
 import com.ditrix.edt.mcp.server.history.McpCallHistory.CallCapture;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.McpSession;
 import com.ditrix.edt.mcp.server.dispatch.ToolInvocation;
 import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
@@ -220,6 +221,8 @@ public class InterruptibleToolExecutor
     private final class CallAdmission
     {
         private final Start start;
+        /** The client the handing-off thread serves; the operation runs for it on a thread of its own. */
+        private final McpSession client = McpSession.current();
         private final Object requestId;
         private final String toolName;
         private final CallCapture capture;
@@ -557,7 +560,7 @@ public class InterruptibleToolExecutor
                     return;
                 }
                 String response;
-                try
+                try (var bound = client.bind())
                 {
                     server.bindToolCall(call);
                     response = start.execution() == null

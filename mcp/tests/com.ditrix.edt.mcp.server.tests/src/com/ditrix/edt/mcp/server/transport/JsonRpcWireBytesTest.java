@@ -306,7 +306,7 @@ public class JsonRpcWireBytesTest extends StdioTestSupport
             // An initialize whose params name nothing - no version, no capabilities - still completes the handshake.
             connection.accept(TestFrames.request("1", McpConstants.METHOD_INITIALIZE, "{}"));
             connection.accept(TestFrames.initialized());
-            connection.toolsChanged();
+            connection.toolsChanged(null);
             // The notice is written on the connection's own delivery thread, the receipt below on this one.
             com.ditrix.edt.mcp.server.Poller.waitUntil("the notice written", () -> frames.size() >= 2);
             // No shutdown channel is armed on this server: the request is refused, and the receipt says so.

@@ -1014,7 +1014,7 @@ public final class ToolSettingsService implements ToolPolicy // NOSONAR intentio
      */
     static void notifyToolsListChangedBounded(long waitMs)
     {
-        Thread sender = new Thread(() -> SseStreamRegistry.getInstance().notifyToolsListChanged(),
+        Thread sender = new Thread(() -> SseStreamRegistry.getInstance().notifyToolsListChanged(null),
             "MCP tools/list_changed"); //$NON-NLS-1$
         sender.setDaemon(true);
         sender.start();

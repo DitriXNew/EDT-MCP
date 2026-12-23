@@ -9,33 +9,33 @@ package com.ditrix.edt.mcp.server.tools;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
-import java.util.concurrent.CopyOnWriteArraySet;
+
+import com.ditrix.edt.mcp.server.protocol.McpSession;
 
 /**
- * Runtime state of which toolsets are currently revealed for progressive tool
- * disclosure. Server-scoped (this EDT MCP server serves one client at a time) and
- * in-memory (resets on restart): the client drives it through {@code enable_toolset}.
+ * Which toolsets one client revealed for progressive tool disclosure: a view of its
+ * {@link McpSession}, so it starts from the core set and goes away with the session. The
+ * client drives it through {@code enable_toolset}.
  * <p>
  * The {@link Toolsets#CORE} toolset is ALWAYS visible and is not stored here; this
  * set holds only the non-core toolsets the client has revealed. When progressive
  * disclosure is off the whole mechanism is bypassed (see
  * {@code McpToolRegistry.getVisibleTools}), so this state is irrelevant then.
  */
-public final class ToolsetState // NOSONAR intentional singleton (Eclipse service / getInstance); a single instance is by design
+public final class ToolsetState
 {
-    private static final ToolsetState INSTANCE = new ToolsetState();
-
     /** Non-core toolset ids the client has revealed. Thread-safe (transport threads). */
-    private final Set<String> enabled = new CopyOnWriteArraySet<>();
+    private final Set<String> enabled;
 
-    private ToolsetState()
+    private ToolsetState(Set<String> enabled)
     {
-        // Singleton
+        this.enabled = enabled;
     }
 
-    public static ToolsetState getInstance()
+    /** @return the state of the client the current thread serves; callers without a session share one */
+    public static ToolsetState current()
     {
-        return INSTANCE;
+        return new ToolsetState(McpSession.current().toolsets());
     }
 
     /**
@@ -92,8 +92,7 @@ public final class ToolsetState // NOSONAR intentional singleton (Eclipse servic
     }
 
     /**
-     * Clears all revealed toolsets (back to core-only). Used by tests and on a fresh
-     * disclosure session.
+     * Clears all revealed toolsets (back to core-only). Used by tests.
      */
     public void reset()
     {

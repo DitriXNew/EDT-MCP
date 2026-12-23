@@ -13,8 +13,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import org.junit.Test;
+
+import com.ditrix.edt.mcp.server.protocol.McpSession;
 
 /**
  * Tests the server-initiated SSE broadcast mechanism (the channel that delivers
@@ -30,10 +33,10 @@ public class SseStreamRegistryTest
     {
         SseStreamRegistry reg = SseStreamRegistry.getInstance();
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        SseStreamRegistry.SseStream stream = reg.register(sink);
+        SseStreamRegistry.SseStream stream = reg.register(sink, null);
         try
         {
-            int delivered = reg.notifyToolsListChanged();
+            int delivered = reg.notifyToolsListChanged(null);
             assertTrue("at least the registered stream is notified", delivered >= 1); //$NON-NLS-1$
 
             String frame = sink.toString(StandardCharsets.UTF_8);
@@ -51,6 +54,39 @@ public class SseStreamRegistryTest
     }
 
     @Test
+    public void aClientsOwnChangeReachesOnlyItsStreamsAndTheUnnamedOnes()
+    {
+        SseStreamRegistry reg = SseStreamRegistry.getInstance();
+        McpSession one = new McpSession();
+        ByteArrayOutputStream ofOne = new ByteArrayOutputStream();
+        ByteArrayOutputStream ofOther = new ByteArrayOutputStream();
+        ByteArrayOutputStream unnamed = new ByteArrayOutputStream();
+        List<SseStreamRegistry.SseStream> open = List.of(reg.register(ofOne, one),
+            reg.register(ofOther, new McpSession()), reg.register(unnamed, null));
+        try
+        {
+            reg.notifyToolsListChanged(one);
+            assertEquals("the client that changed its list", 1, notices(ofOne)); //$NON-NLS-1$
+            assertEquals("another client", 0, notices(ofOther)); //$NON-NLS-1$
+            assertEquals("a stream opened before its client had a session", 1, notices(unnamed)); //$NON-NLS-1$
+
+            reg.notifyToolsListChanged(null);
+            assertEquals(2, notices(ofOne));
+            assertEquals("a change for everybody", 1, notices(ofOther)); //$NON-NLS-1$
+            assertEquals(2, notices(unnamed));
+        }
+        finally
+        {
+            open.forEach(reg::unregister);
+        }
+    }
+
+    private static int notices(ByteArrayOutputStream stream)
+    {
+        return stream.toString(StandardCharsets.UTF_8).split("notifications/tools/list_changed", -1).length - 1; //$NON-NLS-1$
+    }
+
+    @Test
     public void deadStreamIsDroppedOnBroadcastFailure()
     {
         SseStreamRegistry reg = SseStreamRegistry.getInstance();
@@ -62,7 +98,7 @@ public class SseStreamRegistryTest
                 throw new IOException("client gone"); //$NON-NLS-1$
             }
         };
-        SseStreamRegistry.SseStream stream = reg.register(throwing);
+        SseStreamRegistry.SseStream stream = reg.register(throwing, null);
         int before = reg.activeStreamCount();
         try
         {

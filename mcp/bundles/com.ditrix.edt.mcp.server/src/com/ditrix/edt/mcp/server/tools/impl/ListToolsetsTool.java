@@ -77,7 +77,7 @@ public class ListToolsetsTool implements IMcpTool
         try
         {
             boolean pd = Toolsets.isProgressiveDisclosureEnabled();
-            ToolsetState state = ToolsetState.getInstance();
+            ToolsetState state = ToolsetState.current();
 
             ToolResult result = ToolResult.success();
             var workmate = McpToolRegistry.getInstance().workmate();

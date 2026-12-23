@@ -21,6 +21,7 @@ import com.ditrix.edt.mcp.server.McpServer;
 import com.ditrix.edt.mcp.server.Poller;
 import com.ditrix.edt.mcp.server.TestFrames;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.McpSession;
 import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
 
 /**
@@ -47,23 +48,23 @@ public class ToolsChangedListenersTest extends StdioTestSupport
             });
             IpcConnection other = initialized(server, reading::add))
         {
-            Runnable blockedListener = blocked::toolsChanged;
-            Runnable otherListener = other::toolsChanged;
+            Consumer<McpSession> blockedListener = blocked::toolsChanged;
+            Consumer<McpSession> otherListener = other::toolsChanged;
             ToolsChangedListeners.add(blockedListener);
             ToolsChangedListeners.add(otherListener);
             try
             {
-                ToolsChangedListeners.notifyChanged();
+                ToolsChangedListeners.notifyChanged(null);
                 assertTrue("the notification to the client that does not read is being written",
                     Poller.quietly(writing));
                 int toldBefore = told(reading);
-                ToolsChangedListeners.notifyChanged();
+                ToolsChangedListeners.notifyChanged(null);
                 Poller.waitUntil("the other client is told of the change while the first one does not read",
                     () -> told(reading) > toldBefore);
 
                 for (int change = 0; change < 5; change++)
                 {
-                    ToolsChangedListeners.notifyChanged();
+                    ToolsChangedListeners.notifyChanged(null);
                 }
                 release.countDown();
                 // The connection's deliveries run in turn: once this one has run, every notification before it has.

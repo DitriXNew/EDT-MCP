@@ -65,6 +65,27 @@ public class McpSessionRegistryTest
     }
 
     @Test
+    public void testWhatAClientChangedForItselfGoesAwayWithItsSession()
+    {
+        McpSessionRegistry registry = new McpSessionRegistry();
+        String first = registry.create(ClientCapabilities.ABSENT);
+        String second = registry.create(ClientCapabilities.ABSENT);
+        registry.clientOf(first).toolsets().add("debug"); //$NON-NLS-1$
+
+        assertEquals("its next request sees it", Set.of("debug"), registry.clientOf(first).toolsets()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("another client does not", Set.of(), registry.clientOf(second).toolsets()); //$NON-NLS-1$
+        registry.close(first);
+        assertNull("closed by its client", registry.clientOf(first)); //$NON-NLS-1$
+        while (registry.activeCount() < McpSessionRegistry.MAX_SESSIONS)
+        {
+            registry.create(ClientCapabilities.ABSENT);
+        }
+        registry.create(ClientCapabilities.ABSENT);
+        assertNull("closed to make room", registry.clientOf(second)); //$NON-NLS-1$
+        assertNull(registry.clientOf(null));
+    }
+
+    @Test
     public void testNullCapabilitiesAreStoredAsThePermissiveDefault()
     {
         McpSessionRegistry registry = new McpSessionRegistry();

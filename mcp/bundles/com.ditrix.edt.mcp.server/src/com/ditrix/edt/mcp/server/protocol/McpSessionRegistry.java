@@ -27,7 +27,8 @@ import java.util.function.Predicate;
  * capabilities are per client and the server can hold more than one at a time (an IDE plus an
  * agent, or two editor windows). Keeping them in one server-wide slot meant the last
  * {@code initialize} decided how everyone else's {@code tools/call} was formatted - structured
- * content sent to a client that opted out of it, and the reverse.</p>
+ * content sent to a client that opted out of it, and the reverse. The {@link McpSession} is kept here for the
+ * same reason, and goes away with the session.</p>
  *
  * <p>Deliberately the same shape as the proxy's {@code SessionManager}, down to the session cap
  * and the "unknown session is permissive" rule for capabilities: the two components implement the
@@ -45,8 +46,16 @@ public final class McpSessionRegistry
      */
     public static final int MAX_SESSIONS = 10_000;
 
-    /** Session id -> the capabilities its client declared at initialize; least recently used first. */
-    private final Map<String, ClientCapabilities> sessions = new LinkedHashMap<>(16, 0.75f, true);
+    /**
+     * One open session.
+     *
+     * @param capabilities what its client declared at initialize
+     * @param client what its client changed for itself since
+     */
+    private record Open(ClientCapabilities capabilities, McpSession client) { }
+
+    /** Session id -> the open session; least recently used first. */
+    private final Map<String, Open> sessions = new LinkedHashMap<>(16, 0.75f, true);
 
     /** Session id -> how many of its requests are being dispatched; absent at zero. */
     private final Map<String, Integer> entered = new HashMap<>();
@@ -79,14 +88,26 @@ public final class McpSessionRegistry
      * @return the freshly issued random UUID session id, or {@code null} when {@link #MAX_SESSIONS}
      *         sessions are already open and each has a call under way
      */
-    public synchronized String create(ClientCapabilities capabilities)
+    public String create(ClientCapabilities capabilities)
+    {
+        return create(capabilities, new McpSession());
+    }
+
+    /**
+     * As {@link #create(ClientCapabilities)}, for a client whose own changes are kept in {@code client}.
+     *
+     * @param capabilities the capabilities the client declared
+     * @param client a new one, or {@link McpSession#SHARED} for a client that uses several sessions as one
+     * @return the freshly issued session id, or {@code null} when there is no room
+     */
+    public synchronized String create(ClientCapabilities capabilities, McpSession client)
     {
         if (sessions.size() >= MAX_SESSIONS && !closeLeastRecentlyUsed())
         {
             return null;
         }
         String sessionId = UUID.randomUUID().toString();
-        sessions.put(sessionId, capabilities == null ? ClientCapabilities.ABSENT : capabilities);
+        sessions.put(sessionId, new Open(capabilities == null ? ClientCapabilities.ABSENT : capabilities, client));
         return sessionId;
     }
 
@@ -120,11 +141,20 @@ public final class McpSessionRegistry
      */
     public synchronized ClientCapabilities capabilitiesOf(String sessionId)
     {
-        if (sessionId == null)
-        {
-            return null;
-        }
-        return sessions.get(sessionId);
+        Open open = sessionId == null ? null : sessions.get(sessionId);
+        return open == null ? null : open.capabilities();
+    }
+
+    /**
+     * What the client of an open session changed for itself. Counts as a use of the session.
+     *
+     * @param sessionId the id from the {@code Mcp-Session-Id} header (may be {@code null})
+     * @return that client's session, or {@code null} when the id is absent or unknown
+     */
+    public synchronized McpSession clientOf(String sessionId)
+    {
+        Open open = sessionId == null ? null : sessions.get(sessionId);
+        return open == null ? null : open.client();
     }
 
     /**

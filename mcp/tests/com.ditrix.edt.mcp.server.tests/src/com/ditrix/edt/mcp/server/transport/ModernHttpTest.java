@@ -387,7 +387,7 @@ public class ModernHttpTest
             request.start();
             assertTrue(ready.await(MockedExchange.WAIT_S, java.util.concurrent.TimeUnit.SECONDS));
             assertEquals(0, registry.broadcast("{\"method\":\"notifications/message\"}"));
-            assertEquals(tools ? 1 : 0, registry.notifyToolsListChanged());
+            assertEquals(tools ? 1 : 0, registry.notifyToolsListChanged(null));
             var frames = request.body().lines().filter(line -> line.startsWith("data: "))
                 .map(line -> JsonParser.parseString(line.substring(6)).getAsJsonObject()).toList();
             assertEquals(tools ? 2 : 1, frames.size());

@@ -24,13 +24,13 @@ public class ToolsetStateTest
     @After
     public void reset()
     {
-        ToolsetState.getInstance().reset();
+        ToolsetState.current().reset();
     }
 
     @Test
     public void coreIsAlwaysVisibleAndCannotBeToggled()
     {
-        ToolsetState state = ToolsetState.getInstance();
+        ToolsetState state = ToolsetState.current();
         assertTrue(state.isVisible(Toolsets.CORE));
         assertFalse("enabling core is a no-op", state.enable(Toolsets.CORE)); //$NON-NLS-1$
         assertFalse("disabling core is a no-op", state.disable(Toolsets.CORE)); //$NON-NLS-1$
@@ -40,7 +40,7 @@ public class ToolsetStateTest
     @Test
     public void nonCoreToolsetHiddenUntilEnabled()
     {
-        ToolsetState state = ToolsetState.getInstance();
+        ToolsetState state = ToolsetState.current();
         assertFalse(state.isVisible(Toolsets.DEBUG));
         assertTrue("first enable changes the set", state.enable(Toolsets.DEBUG)); //$NON-NLS-1$
         assertTrue(state.isVisible(Toolsets.DEBUG));
@@ -50,7 +50,7 @@ public class ToolsetStateTest
     @Test
     public void disableHidesAgain()
     {
-        ToolsetState state = ToolsetState.getInstance();
+        ToolsetState state = ToolsetState.current();
         state.enable(Toolsets.CODE);
         assertTrue(state.isVisible(Toolsets.CODE));
         assertTrue("disable changes the set", state.disable(Toolsets.CODE)); //$NON-NLS-1$
@@ -61,7 +61,7 @@ public class ToolsetStateTest
     @Test
     public void unknownIdIsIgnored()
     {
-        ToolsetState state = ToolsetState.getInstance();
+        ToolsetState state = ToolsetState.current();
         assertFalse(state.enable("no_such_toolset_zzz")); //$NON-NLS-1$
         assertFalse(state.isVisible("no_such_toolset_zzz")); //$NON-NLS-1$
     }
@@ -69,7 +69,7 @@ public class ToolsetStateTest
     @Test
     public void resetClearsRevealedToolsets()
     {
-        ToolsetState state = ToolsetState.getInstance();
+        ToolsetState state = ToolsetState.current();
         state.enable(Toolsets.METADATA);
         state.enable(Toolsets.TAGS);
         assertFalse(state.getEnabledToolsetIds().isEmpty());

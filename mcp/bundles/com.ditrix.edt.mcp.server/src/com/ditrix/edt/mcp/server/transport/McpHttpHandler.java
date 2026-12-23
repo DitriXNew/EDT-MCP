@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.transport;
 
 import java.io.IOException;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -21,8 +22,10 @@ import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 import com.ditrix.edt.mcp.server.protocol.ClientCapabilities;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
+import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.dispatch.McpRequestRouter;
 import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.protocol.McpSession;
 import com.ditrix.edt.mcp.server.protocol.McpSessionRegistry;
 import com.ditrix.edt.mcp.server.protocol.ServerResponses;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
@@ -49,7 +52,7 @@ import com.sun.net.httpserver.HttpHandler;
  * {@code DELETE /mcp} closes it. A message that is not a valid request is refused first ({@code -32700}
  * or {@code -32600}), before its session is looked at. The
  * session also carries the capabilities ITS client declared, so two clients cannot format each
- * other's responses.
+ * other's responses, and the {@link McpSession} every request of it runs under.
  *
  * <p>The SSE GET stream is deliberately outside that rule: it carries no JSON-RPC method, runs no
  * tool and only receives server notifications, and clients such as LM Studio open it BEFORE they
@@ -447,6 +450,7 @@ public class McpHttpHandler implements HttpHandler
             Route route = Route.of(request);
             ClientCapabilities sessionCapabilities = null;
             String presentedSessionId = null;
+            McpSession client = McpSession.SHARED;
             if (request != null && request.stateless())
             {
                 sessionCapabilities = McpRequestRouter.parseClientCapabilities(request).withPlainTextMode(plainTextMode);
@@ -464,9 +468,15 @@ public class McpHttpHandler implements HttpHandler
                     return false;
                 }
                 sessionCapabilities = sessionCapabilities.withPlainTextMode(plainTextMode);
+                client = sessions.clientOf(presentedSessionId);
+                if (client == null)
+                {
+                    // A DELETE closed it since: what this request changes goes with the session.
+                    client = new McpSession();
+                }
             }
 
-            try
+            try (var bound = client.bind())
             {
                 return route(exchange, requestBody, request, startNanos, route, sessionCapabilities, presentedSessionId);
             }
@@ -555,7 +565,8 @@ public class McpHttpHandler implements HttpHandler
                 // wrong in both directions: it tells a client whose initialize failed that it may
                 // proceed, and it spends a slot toward MAX_SESSIONS - so a stream of malformed
                 // initialize requests could exhaust the registry without ever completing a handshake.
-                issuedSessionId = sessions.create(McpRequestRouter.parseClientCapabilities(request));
+                issuedSessionId = sessions.create(McpRequestRouter.parseClientCapabilities(request),
+                    isProxy(request) ? McpSession.SHARED : new McpSession());
                 if (issuedSessionId == null)
                 {
                     response = JsonRpcResponse.errorEnvelope(request.getId(), McpConstants.ERROR_INTERNAL,
@@ -569,6 +580,17 @@ public class McpHttpHandler implements HttpHandler
             }
             responder(exchange, request).send(response);
             return false;
+        }
+
+        /**
+         * Whether the Multi-EDT proxy opens this session. It reads {@code tools/list} for all its clients under one
+         * session and sends each client's calls under another, so a state per session would never reach its clients.
+         */
+        private static boolean isProxy(JsonRpcRequest initialize)
+        {
+            return initialize.getParams() != null
+                && initialize.getParams().get("clientInfo") instanceof Map<?, ?> info //$NON-NLS-1$
+                && McpConstants.PROXY_CLIENT_NAME.equals(info.get(McpKeys.NAME));
         }
 
         /**
@@ -679,7 +701,8 @@ public class McpHttpHandler implements HttpHandler
             // SseStream, which serializes them so frames never interleave.
             java.io.OutputStream os = exchange.getResponseBody();
             SseStreamRegistry registry = SseStreamRegistry.getInstance();
-            SseStreamRegistry.SseStream stream = subscription == null ? registry.register(os)
+            SseStreamRegistry.SseStream stream = subscription == null
+                ? registry.register(os, sessions.clientOf(exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID)))
                 : registry.subscribe(os, subscription.idToken(), tools);
             try
             {

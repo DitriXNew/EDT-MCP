@@ -26,6 +26,7 @@ import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.settings.PreferenceConstants;
+import com.ditrix.edt.mcp.server.SseSink;
 import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 
 /**
@@ -914,7 +915,7 @@ public class ToolSettingsServiceTest
     private static String disclosureAndCapture(PreferenceStore store, boolean enabled)
     {
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(sink);
+        SseStreamRegistry.SseStream stream = SseSink.open(sink);
         try
         {
             boolean changed = ToolSettingsService.getInstance().applyProgressiveDisclosure(store, enabled);
@@ -948,7 +949,7 @@ public class ToolSettingsServiceTest
                 }
             }
         };
-        SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(stalled);
+        SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(stalled, null);
         try
         {
             PreferenceStore store = storedDisabledTools(Set.of("git"), //$NON-NLS-1$
@@ -978,7 +979,7 @@ public class ToolSettingsServiceTest
     private static String applyAndCapture(PreferenceStore store, Set<String> disabled)
     {
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(sink);
+        SseStreamRegistry.SseStream stream = SseSink.open(sink);
         try
         {
             boolean changed = ToolSettingsService.getInstance().applyDisabledTools(store, disabled);

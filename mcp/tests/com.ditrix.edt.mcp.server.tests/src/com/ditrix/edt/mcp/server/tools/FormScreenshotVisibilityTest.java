@@ -40,7 +40,7 @@ public class FormScreenshotVisibilityTest
         plugin.setAccessible(true);
         previousPlugin = plugin.get(null);
         plugin.set(null, activator);
-        ToolsetState.getInstance().reset();
+        ToolsetState.current().reset();
         BuiltInToolRegistrar.registerAll(registry);
     }
 
@@ -50,7 +50,7 @@ public class FormScreenshotVisibilityTest
         try
         {
             registry.clear();
-            ToolsetState.getInstance().reset();
+            ToolsetState.current().reset();
         }
         finally
         {

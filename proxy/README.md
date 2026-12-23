@@ -420,6 +420,8 @@ Discovery): then the call needs `workspace`.
   the next eligible backend is tried, then the last cached descriptors. With no cache
   and no eligible donor, authentication failures remain explicit in the response. A session that
   opted out of `structuredContent` gets the descriptors without `outputSchema`, as from the plugin.
+  All clients get this one list, so the toolsets a client reveals with `enable_toolset` are revealed
+  to every client of the proxy, and stay so until EDT restarts.
 - `notifications/*` — accepted with `202`, mirroring the plugin; never shed by the overload check.
   Which of them take effect, and how a message that cannot be dispatched is answered, is EDT's rule,
   stated once in [request ids, cancellation and refusals](../docs/clients.md#request-timeouts): the

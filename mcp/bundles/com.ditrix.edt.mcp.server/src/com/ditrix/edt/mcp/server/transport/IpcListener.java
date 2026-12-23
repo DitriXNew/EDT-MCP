@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import com.ditrix.edt.mcp.server.execution.ToolsChangedListeners;
 import com.ditrix.edt.mcp.server.execution.ServerAccess;
@@ -30,6 +31,7 @@ import com.ditrix.edt.mcp.server.ipc.EndpointRegistry;
 import com.ditrix.edt.mcp.server.ipc.IpcHandshake;
 import com.ditrix.edt.mcp.server.ipc.JsonFrames;
 import com.ditrix.edt.mcp.server.dispatch.McpProtocolHandler;
+import com.ditrix.edt.mcp.server.protocol.McpSession;
 import com.ditrix.edt.mcp.server.host.DaemonThreads;
 
 /** Independently owned plugin-side listener. Starting/stopping HTTP cannot stop IPC. */
@@ -104,7 +106,7 @@ public final class IpcListener implements AutoCloseable
 
     private void serve(JsonFrames.Socket peer)
     {
-        Runnable notification = null;
+        Consumer<McpSession> notification = null;
         var timeout = deadlines.schedule(() -> closePeer(peer), 3, TimeUnit.SECONDS);
         try (peer)
         {
