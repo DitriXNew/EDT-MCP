@@ -45,8 +45,8 @@ import com.ditrix.edt.mcp.server.utils.eventlog.EventRecord;
  * transaction, no session, no UI — a pure file read.
  *
  * <p><b>PII:</b> the event log CONTAINS personal data (user names, data presentations).
- * This is a {@code returnsInfobaseData} tool for the future PII-redactor (#242); it does
- * NOT redact here.
+ * It is flagged {@code returnsInfobaseData}, so with PII redaction on its result passes through the
+ * redactor.
  *
  * <h2>Seam contract (this tool is the shell over two collaborators)</h2>
  * <ul>
@@ -282,6 +282,13 @@ public class GetEventLogTool implements IMcpTool
     public ResponseType getResponseType()
     {
         return ResponseType.JSON;
+    }
+
+    @Override
+    public boolean returnsInfobaseData()
+    {
+        // Event records carry user names, computer names and data presentations from the infobase.
+        return true;
     }
 
     @Override

@@ -3,8 +3,8 @@ e2e tests for the 152-FZ PII redactor (issue #242) — the OFF-path (CI-safe) ga
 
 The redactor is cross-cutting infra, NOT an MCP tool: it runs at the SINGLE
 wire-serialization choke point (McpProtocolHandler.handleToolCall) on the response
-of every tool flagged `returnsInfobaseData` — in v1 that set is get_variables,
-evaluate_expression and wait_for_break (get_event_log joins it when #243 merges).
+of every tool flagged `returnsInfobaseData` — among them get_variables,
+evaluate_expression, set_variable, wait_for_break and get_event_log.
 It is toggled in Preferences (Window -> Preferences -> MCP Server) and defaults
 **OFF**; a bidirectional env override `EDT_MCP_PII_REDACTION` set at the EDT/CI launch
 wins over the preference (mirrors EDT_MCP_DESTRUCTIVE_CONSENT) — on/true/1/yes/enabled
