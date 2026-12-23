@@ -10,11 +10,15 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpSession;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.InitializeResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -42,8 +46,22 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
 {
     private static final SseStreamRegistry INSTANCE = new SseStreamRegistry();
 
+    private static final String TOOLS_CHANGED =
+        JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, null);
+
     private final Set<SseStream> streams = ConcurrentHashMap.newKeySet();
-    private final AtomicLong eventId = new AtomicLong(0);
+
+    /** Numbers the events sent on the GET streams. */
+    private final AtomicLong events = new AtomicLong(0);
+
+    /** Tells the event ids of this run from those of an earlier one, which a client may still present. */
+    private final String run = UUID.randomUUID().toString().substring(0, 8);
+
+    /** The number of the last announced change of every client's list; {@code 0} for none. */
+    private final AtomicLong lastChangeForAll = new AtomicLong(0);
+
+    /** The number of the last announced change of any list; {@code 0} for none. */
+    private final AtomicLong lastChange = new AtomicLong(0);
 
     private SseStreamRegistry()
     {
@@ -56,19 +74,72 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
     }
 
     /**
-     * Registers an open SSE stream's output. The transport calls this when a GET SSE
-     * stream opens and {@link #unregister} when it closes.
+     * Registers the output of a GET stream that opens; the transport calls {@link #unregister} when it closes. A
+     * change of the client's tool list that it may have missed is told at once: every change says the same, so one
+     * notification stands for all of them.
      *
      * @param out the SSE stream's output stream
      * @param client the client that opened it, or {@code null} when the request named no open session: whose stream
      *            it is cannot be told then, and it gets the changes of every client
+     * @param lastEventId the {@code Last-Event-ID} the client sent, or {@code null}: only the id of the last change
+     *            proves that the client missed none
      * @return the registered handle (used for heartbeat writes and unregister)
+     * @throws IOException if the client has disconnected; the stream is not registered then
      */
-    public SseStream register(OutputStream out, McpSession client)
+    public SseStream register(OutputStream out, McpSession client, String lastEventId) throws IOException
     {
-        SseStream stream = new SseStream(out, client, null);
-        streams.add(stream);
+        return open(new SseStream(out, client, null, ToolCallResponder.Http.RECONNECT), null, lastEventId);
+    }
+
+    private SseStream open(SseStream stream, String greeting, String lastEventId) throws IOException
+    {
+        // Under the lock, so that a change announced meanwhile is written behind the greeting.
+        synchronized (stream.lock)
+        {
+            // Registered first and the last change read after that, while notifyToolsListChanged records a change before
+            // it goes through the streams: a change made right now is sent there or found here, never missed by both.
+            streams.add(stream);
+            try
+            {
+                if (greeting != null)
+                {
+                    stream.write(greeting);
+                }
+                long change = lastChangeOf(stream.client);
+                String frame = change == 0 || eventId(change).equals(lastEventId) ? null
+                    : toolsChangedFrame(stream, change);
+                if (frame != null)
+                {
+                    stream.write(frame);
+                }
+            }
+            catch (IOException | RuntimeException e)
+            {
+                unregister(stream);
+                throw e;
+            }
+        }
         return stream;
+    }
+
+    private long lastChangeOf(McpSession client)
+    {
+        return client == null ? lastChange.get() : Math.max(lastChangeForAll.get(), client.toolsChange());
+    }
+
+    private String eventId(long number)
+    {
+        return run + '-' + number;
+    }
+
+    /** @return the notification as this stream takes it, or {@code null} when its client did not ask for it */
+    private String toolsChangedFrame(SseStream stream, long change)
+    {
+        if (stream.subscription == null)
+        {
+            return ToolCallResponder.Http.sseEvent(eventId(change), TOOLS_CHANGED);
+        }
+        return stream.subscription.isEmpty() ? null : ToolCallResponder.Http.sseEvent(stream.subscription);
     }
 
     /**
@@ -84,35 +155,37 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
         }
     }
 
+    /**
+     * Registers the response stream of a {@code subscriptions/listen} request and acknowledges it. The revision of that
+     * request has no event ids and no resumption, so whether the client missed a change cannot be told: once there was
+     * one, a new subscription to it is told so right behind the acknowledgement.
+     *
+     * @param out the SSE stream's output stream
+     * @param id the id of the request
+     * @param tools whether it asks for {@code notifications/tools/list_changed}
+     * @return the registered handle
+     * @throws IOException if the client has disconnected; the stream is not registered then
+     */
     public SseStream subscribe(OutputStream out, JsonElement id, boolean tools) throws IOException
     {
         JsonObject meta = new JsonObject();
         meta.add(McpRevision.NS + "subscriptionId", id);
+        JsonObject completed = new JsonObject();
+        completed.add(McpRevision.META, meta.deepCopy());
+        McpRevision.complete(completed, "subscriptions/listen", GsonProvider.get().toJsonTree(InitializeResult.identity()));
         JsonObject params = new JsonObject();
         params.add(McpRevision.META, meta);
         String changed = JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, params);
-        var stream = new SseStream(out, McpSession.SHARED, tools ? changed : "");
+        var stream = new SseStream(out, McpSession.SHARED, tools ? changed : "",
+            ToolCallResponder.Http.sseEvent(JsonRpcResponse.resultEnvelope(id, completed)));
         JsonObject accepted = new JsonObject();
         if (tools)
         {
             accepted.addProperty("toolsListChanged", true);
         }
         params.add("notifications", accepted);
-        synchronized (stream.lock)
-        {
-            streams.add(stream);
-            try
-            {
-                stream.write(ToolCallResponder.Http.sseEvent(
-                    JsonRpcResponse.notification("notifications/subscriptions/acknowledged", params)));
-            }
-            catch (IOException | RuntimeException e)
-            {
-                unregister(stream);
-                throw e;
-            }
-        }
-        return stream;
+        return open(stream, ToolCallResponder.Http.sseEvent(
+            JsonRpcResponse.notification("notifications/subscriptions/acknowledged", params)), null);
     }
 
     /** Number of currently-open server-initiated SSE streams. */
@@ -122,7 +195,7 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
     }
 
     /**
-     * Pushes a JSON-RPC message to every open SSE stream as an {@code event: message}
+     * Pushes a JSON-RPC message to every open GET stream as an {@code event: message}
      * frame. Streams that fail to accept the write (client gone) are dropped. Returns
      * how many streams received it.
      *
@@ -131,41 +204,28 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
      */
     public int broadcast(String jsonRpcMessage)
     {
-        return broadcast(jsonRpcMessage, false, null);
-    }
-
-    private int broadcast(String jsonRpcMessage, boolean toolsChanged, McpSession concerned)
-    {
-        if (jsonRpcMessage == null || streams.isEmpty())
+        if (jsonRpcMessage == null)
         {
             return 0;
         }
-        String frame = null;
+        String frame = ToolCallResponder.Http.sseEvent(eventId(events.incrementAndGet()), jsonRpcMessage);
+        return send(stream -> stream.subscription == null ? frame : null);
+    }
+
+    /** Writes to every stream its frame; {@code null} from {@code frames} passes the stream over. */
+    private int send(Function<SseStream, String> frames)
+    {
         int delivered = 0;
         for (SseStream stream : streams)
         {
-            if (concerned != null && stream.client != null && stream.client != concerned)
+            String frame = frames.apply(stream);
+            if (frame == null)
             {
                 continue;
             }
             try
             {
-                if (stream.subscription != null)
-                {
-                    if (!toolsChanged || stream.subscription.isEmpty())
-                    {
-                        continue;
-                    }
-                    stream.write(ToolCallResponder.Http.sseEvent(stream.subscription));
-                }
-                else
-                {
-                    if (frame == null)
-                    {
-                        frame = ToolCallResponder.Http.sseEvent(eventId.incrementAndGet(), jsonRpcMessage);
-                    }
-                    stream.write(frame);
-                }
+                stream.write(frame);
                 delivered++;
             }
             catch (IOException e)
@@ -179,15 +239,28 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
     }
 
     /**
-     * Pushes {@code notifications/tools/list_changed} to the clients whose {@code tools/list} surface changed.
+     * Pushes {@code notifications/tools/list_changed} to the clients whose {@code tools/list} surface changed. A client
+     * between two streams is told when it opens the next one ({@link #register}).
      *
      * @param changed the client whose list changed (it revealed a toolset), {@code null} for every client's
      * @return the number of SSE streams notified
      */
     public int notifyToolsListChanged(McpSession changed)
     {
+        long change = events.incrementAndGet();
+        // Recorded before it is sent: see open.
+        if (changed == null)
+        {
+            lastChangeForAll.accumulateAndGet(change, Math::max);
+        }
+        else
+        {
+            changed.toolsChanged(change);
+        }
+        lastChange.accumulateAndGet(change, Math::max);
         ToolsChangedListeners.notifyChanged(changed);
-        return broadcast(JsonRpcResponse.notification(McpConstants.METHOD_TOOLS_LIST_CHANGED, null), true, changed);
+        return send(stream -> changed == null || stream.client == null || stream.client == changed
+            ? toolsChangedFrame(stream, change) : null);
     }
 
     /**
@@ -202,12 +275,17 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
         /** Whose stream it is; {@code null} when that cannot be told. */
         private final McpSession client;
 
+        /** The notification of a {@code subscriptions/listen} stream, empty when not asked for; {@code null} for a GET. */
         private final String subscription;
 
-        private SseStream(OutputStream out, McpSession client, String subscription)
+        /** What {@link #end} writes. */
+        private final String lastFrame;
+
+        private SseStream(OutputStream out, McpSession client, String subscription, String lastFrame)
         {
             this.client = client;
             this.subscription = subscription;
+            this.lastFrame = lastFrame;
             this.out = out;
         }
 
@@ -225,6 +303,23 @@ public final class SseStreamRegistry // NOSONAR intentional singleton (Eclipse s
             {
                 out.write(bytes);
                 out.flush();
+            }
+        }
+
+        /**
+         * Ends the stream in good order: its client is told what to do next, and the response is complete. A
+         * notification written concurrently comes before that or fails, and then the next stream tells it.
+         *
+         * @throws IOException if the client has disconnected
+         */
+        public void end() throws IOException
+        {
+            synchronized (lock)
+            {
+                try (out)
+                {
+                    write(lastFrame);
+                }
             }
         }
     }

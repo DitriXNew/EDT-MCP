@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.Test;
 
@@ -29,11 +30,11 @@ import com.ditrix.edt.mcp.server.protocol.McpSession;
 public class SseStreamRegistryTest
 {
     @Test
-    public void notifyWritesToolsListChangedAsAnSseEventFrame()
+    public void notifyWritesToolsListChangedAsAnSseEventFrame() throws IOException
     {
         SseStreamRegistry reg = SseStreamRegistry.getInstance();
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        SseStreamRegistry.SseStream stream = reg.register(sink, null);
+        SseStreamRegistry.SseStream stream = reg.register(sink, null, null);
         try
         {
             int delivered = reg.notifyToolsListChanged(null);
@@ -54,15 +55,19 @@ public class SseStreamRegistryTest
     }
 
     @Test
-    public void aClientsOwnChangeReachesOnlyItsStreamsAndTheUnnamedOnes()
+    public void aClientsOwnChangeReachesOnlyItsStreamsAndTheUnnamedOnes() throws IOException
     {
         SseStreamRegistry reg = SseStreamRegistry.getInstance();
         McpSession one = new McpSession();
         ByteArrayOutputStream ofOne = new ByteArrayOutputStream();
         ByteArrayOutputStream ofOther = new ByteArrayOutputStream();
         ByteArrayOutputStream unnamed = new ByteArrayOutputStream();
-        List<SseStreamRegistry.SseStream> open = List.of(reg.register(ofOne, one),
-            reg.register(ofOther, new McpSession()), reg.register(unnamed, null));
+        List<SseStreamRegistry.SseStream> open = List.of(reg.register(ofOne, one, null),
+            reg.register(ofOther, new McpSession(), null), reg.register(unnamed, null, null));
+        // What each was told when it opened depends on the changes the tests before this one announced.
+        ofOne.reset();
+        ofOther.reset();
+        unnamed.reset();
         try
         {
             reg.notifyToolsListChanged(one);
@@ -87,18 +92,23 @@ public class SseStreamRegistryTest
     }
 
     @Test
-    public void deadStreamIsDroppedOnBroadcastFailure()
+    public void deadStreamIsDroppedOnBroadcastFailure() throws IOException
     {
         SseStreamRegistry reg = SseStreamRegistry.getInstance();
+        AtomicBoolean gone = new AtomicBoolean();
         OutputStream throwing = new OutputStream()
         {
             @Override
             public void write(int b) throws IOException
             {
-                throw new IOException("client gone"); //$NON-NLS-1$
+                if (gone.get())
+                {
+                    throw new IOException("client gone"); //$NON-NLS-1$
+                }
             }
         };
-        SseStreamRegistry.SseStream stream = reg.register(throwing, null);
+        SseStreamRegistry.SseStream stream = reg.register(throwing, null, null);
+        gone.set(true);
         int before = reg.activeStreamCount();
         try
         {

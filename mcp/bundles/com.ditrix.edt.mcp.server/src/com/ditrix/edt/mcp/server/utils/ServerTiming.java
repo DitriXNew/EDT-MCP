@@ -16,6 +16,11 @@ public final class ServerTiming
     public static final long IDLE_DELIVERY_THREAD_S = 5L;
     public static final long RESPONSE_TIMEOUT_S = 600L;
     public static final long DEFERRED_RESPONSE_DEADLINE_MS = (RESPONSE_TIMEOUT_S - 30L) * 1000L;
+    /**
+     * How long an SSE stream stays open: past {@link #RESPONSE_TIMEOUT_S} the JDK cuts its connection, however much is
+     * written to it, so the server ends the stream itself before that.
+     */
+    public static final long SSE_STREAM_LIFETIME_MS = DEFERRED_RESPONSE_DEADLINE_MS;
     public static final long TOOL_DELIVERY_RESERVE_MS = 30_000L;
     public static final long TOOL_CANCELLATION_RESERVE_MS = 4 * BoundedJob.NOT_STARTED_GRACE_MS;
     public static final int MAX_TOOL_WAIT_SECONDS =

@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.jface.preference.PreferenceStore;
 import org.junit.Test;
@@ -934,11 +935,16 @@ public class ToolSettingsServiceTest
     {
         // A client that stopped draining blocks the socket write; Apply (the UI thread) must not.
         CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean stops = new AtomicBoolean();
         OutputStream stalled = new OutputStream()
         {
             @Override
             public void write(int b) throws java.io.IOException
             {
+                if (!stops.get())
+                {
+                    return;
+                }
                 try
                 {
                     release.await(30, TimeUnit.SECONDS);
@@ -949,7 +955,8 @@ public class ToolSettingsServiceTest
                 }
             }
         };
-        SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(stalled, null);
+        SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(stalled, null, null);
+        stops.set(true);
         try
         {
             PreferenceStore store = storedDisabledTools(Set.of("git"), //$NON-NLS-1$

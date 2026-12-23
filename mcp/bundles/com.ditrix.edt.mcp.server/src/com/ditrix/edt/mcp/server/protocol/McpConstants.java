@@ -119,6 +119,9 @@ public final class McpConstants
     /** MCP Protocol Version header */
     public static final String HEADER_PROTOCOL_VERSION = "MCP-Protocol-Version"; //$NON-NLS-1$
     
+    /** The id of the last event an SSE client received, sent when it opens the stream again */
+    public static final String HEADER_LAST_EVENT_ID = "Last-Event-ID"; //$NON-NLS-1$
+
     /** MCP Session ID header */
     public static final String HEADER_SESSION_ID = "MCP-Session-Id"; //$NON-NLS-1$
     

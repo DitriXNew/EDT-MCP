@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.protocol;
 
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * What one MCP client changed for itself only: the toolsets it revealed. The transport that serves the client owns the
@@ -28,6 +29,9 @@ public final class McpSession
     /** The ids of the revealed toolsets; request threads of the same client share it. */
     private final Set<String> toolsets = new CopyOnWriteArraySet<>();
 
+    /** See {@link #toolsChange}. */
+    private final AtomicLong toolsChange = new AtomicLong();
+
     /** @return the session the current thread serves, {@link #SHARED} when no transport bound one */
     public static McpSession current()
     {
@@ -39,6 +43,18 @@ public final class McpSession
     public Set<String> toolsets()
     {
         return toolsets;
+    }
+
+    /** @return the number of the last announced change of this client's own {@code tools/list}; {@code 0} for none */
+    public long toolsChange()
+    {
+        return toolsChange.get();
+    }
+
+    /** @param number the number of an announced change of this client's own {@code tools/list}; numbers only grow */
+    public void toolsChanged(long number)
+    {
+        toolsChange.accumulateAndGet(number, Math::max);
     }
 
     /**

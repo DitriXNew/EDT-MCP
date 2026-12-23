@@ -69,6 +69,9 @@ public interface ToolCallResponder extends AutoCloseable
         /** The headers of an SSE response: an event stream, never cached, kept open. */
         public static final String HEARTBEAT = ": keep-alive\n\n";
 
+        /** Ends a GET stream: open it again after so many ms, which leaves the thread of this one time to come free. */
+        public static final String RECONNECT = "retry: 500\n\n";
+
         public static void openStream(HttpExchange exchange, boolean stateless) throws IOException
         {
             streamHeaders(exchange);
@@ -123,6 +126,11 @@ public interface ToolCallResponder extends AutoCloseable
         }
 
         public static String sseEvent(long eventId, String response)
+        {
+            return sseEvent(Long.toString(eventId), response);
+        }
+
+        public static String sseEvent(String eventId, String response)
         {
             return "event: message\nid: " + eventId + "\ndata: " + response + "\n\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }

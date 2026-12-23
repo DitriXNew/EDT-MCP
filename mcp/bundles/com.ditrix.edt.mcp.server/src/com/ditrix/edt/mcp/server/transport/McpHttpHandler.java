@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.ditrix.edt.mcp.server.utils.ServerTiming;
@@ -100,6 +101,25 @@ public class McpHttpHandler implements HttpHandler
             return OTHER;
         }
     }
+
+    /** How often an SSE stream says that it is alive. */
+    private static final long HEARTBEAT_MS = 5_000L;
+
+    /** Package-visible so a test can advance the time instead of waiting for it. */
+    StreamClock streamClock = new StreamClock()
+    {
+        @Override
+        public long millis()
+        {
+            return TimeUnit.NANOSECONDS.toMillis(System.nanoTime());
+        }
+
+        @Override
+        public void pause(long millis) throws InterruptedException
+        {
+            Thread.sleep(millis);
+        }
+    };
 
     /** Event ID counter for SSE - AtomicLong for thread safety across concurrent SSE streams */
     private final AtomicLong eventIdCounter = new AtomicLong(0);
@@ -685,10 +705,12 @@ public class McpHttpHandler implements HttpHandler
      * Handles GET request for SSE stream.
      * As per MCP Streamable HTTP spec: supports SSE GET for clients like LM Studio
      * that require an established SSE stream before sending POST requests.
-     * The server keeps the connection alive with periodic heartbeats.
+     * The server keeps the connection alive with periodic heartbeats, and ends the stream itself
+     * before the JDK would cut it ({@link ServerTiming#SSE_STREAM_LIFETIME_MS}).
      */
     private void handleSseStream(HttpExchange exchange, JsonRpcRequest subscription, boolean tools) throws IOException
     {
+        long openedAt = streamClock.millis();
         if (acceptsSse(exchange))
         {
             Log.info("SSE GET request received - opening SSE stream"); //$NON-NLS-1$
@@ -702,28 +724,12 @@ public class McpHttpHandler implements HttpHandler
             java.io.OutputStream os = exchange.getResponseBody();
             SseStreamRegistry registry = SseStreamRegistry.getInstance();
             SseStreamRegistry.SseStream stream = subscription == null
-                ? registry.register(os, sessions.clientOf(exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID)))
+                ? registry.register(os, sessions.clientOf(exchange.getRequestHeaders().getFirst(McpConstants.HEADER_SESSION_ID)),
+                    exchange.getRequestHeaders().getFirst(McpConstants.HEADER_LAST_EVENT_ID))
                 : registry.subscribe(os, subscription.idToken(), tools);
             try
             {
-                while (!Thread.currentThread().isInterrupted()) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
-                {
-                    try
-                    {
-                        stream.write(ToolCallResponder.Http.HEARTBEAT); //$NON-NLS-1$
-                        Thread.sleep(5000);
-                    }
-                    catch (InterruptedException e)
-                    {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                    catch (IOException e)
-                    {
-                        // Client disconnected
-                        break;
-                    }
-                }
+                keepAlive(stream, openedAt);
             }
             finally
             {
@@ -749,5 +755,41 @@ public class McpHttpHandler implements HttpHandler
                 McpConstants.PROTOCOL_VERSION);
             responder(exchange, null).sendImmediate(response);
         }
+    }
+
+    /** Beats until the client leaves, the server stops, or the stream's time is over: then it is ended in good order. */
+    private void keepAlive(SseStreamRegistry.SseStream stream, long openedAt)
+    {
+        try
+        {
+            while (!Thread.currentThread().isInterrupted())
+            {
+                long left = ServerTiming.SSE_STREAM_LIFETIME_MS - (streamClock.millis() - openedAt);
+                if (left <= 0)
+                {
+                    stream.end();
+                    return;
+                }
+                stream.write(ToolCallResponder.Http.HEARTBEAT);
+                streamClock.pause(Math.min(HEARTBEAT_MS, left));
+            }
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+        catch (IOException e)
+        {
+            // Client disconnected
+        }
+    }
+
+    /** The time SSE streams live by. */
+    interface StreamClock
+    {
+        /** @return a monotonic time in ms */
+        long millis();
+
+        void pause(long millis) throws InterruptedException;
     }
 }

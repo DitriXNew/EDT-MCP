@@ -122,7 +122,10 @@ own there and share one set until EDT restarts.
 The server pushes `notifications/tools/list_changed` whenever that surface changes —
 to the session's own streams after `enable_toolset` reveals a toolset, and to every client after the
 **Tools** tab enables or disables tools — through an open SSE stream or an attached stdio connection. A client without one
-must re-list after enabling (the `enable_toolset` response says so). A hidden tool is
+must re-list after enabling (the `enable_toolset` response says so). The server ends an SSE stream
+after about ten minutes and expects the client to open it again: a `GET` stream ends with a `retry:`
+field, a `subscriptions/listen` one with the answer to its request. A change made in between is told as
+the next stream opens; a client that sends `Last-Event-ID` is not told twice. A hidden tool is
 only hidden from `tools/list`; it remains callable by name. These progressive-disclosure
 toolsets are distinct from the **Tool Groups** above (which the Tools tab uses to
 enable/disable tools persistently).

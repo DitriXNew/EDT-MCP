@@ -6,6 +6,8 @@
 package com.ditrix.edt.mcp.server;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 
 import com.ditrix.edt.mcp.server.execution.SseStreamRegistry;
 
@@ -23,6 +25,16 @@ public final class SseSink
      */
     public static SseStreamRegistry.SseStream open(ByteArrayOutputStream sink)
     {
-        return SseStreamRegistry.getInstance().register(sink, null);
+        try
+        {
+            SseStreamRegistry.SseStream stream = SseStreamRegistry.getInstance().register(sink, null, null);
+            // What it was told as it opened depends on the changes earlier tests announced.
+            sink.reset();
+            return stream;
+        }
+        catch (IOException e)
+        {
+            throw new UncheckedIOException(e);
+        }
     }
 }
