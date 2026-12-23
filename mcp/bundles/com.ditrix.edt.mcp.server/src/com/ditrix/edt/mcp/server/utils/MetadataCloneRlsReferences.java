@@ -147,10 +147,10 @@ public final class MetadataCloneRlsReferences
                 pending.add(row);
             }
         }
-    }
 
-    private static boolean condition(List<String> path)
-    {
-        return path.equals(List.of(RIGHTS, OBJECT, "right", "restrictionByCondition", "condition"));
+        private static boolean condition(List<String> path)
+        {
+            return path.equals(List.of(RIGHTS, OBJECT, "right", "restrictionByCondition", "condition"));
+        }
     }
 }

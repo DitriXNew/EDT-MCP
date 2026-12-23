@@ -427,18 +427,60 @@ public final class InfobaseBindings
                 if (!keepObservedNewerBinding(failed, preserved)) { unrestored.add(failed); }
             }
         }
-    }
 
-    /** The guarded write that restores a project's default application. */
-    private BindingWrite defaultRestoreWrite(IProject project, boolean explicit, IApplication application)
-    {
-        return () -> {
-            if (!project.isOpen()) { throw new IllegalStateException("Project closed before restoration"); } //$NON-NLS-1$
-            if (explicit || defaultId.apply(project) == null)
+        /** The guarded write that restores a project's default application. */
+        private BindingWrite defaultRestoreWrite(IProject project, boolean explicit, IApplication application)
+        {
+            return () -> {
+                if (!project.isOpen()) { throw new IllegalStateException("Project closed before restoration"); } //$NON-NLS-1$
+                if (explicit || defaultId.apply(project) == null)
+                {
+                    manager.setDefaultApplication(project, application);
+                }
+            };
+        }
+
+        private String clearDeletedDefault(IProject project, String deletedId, CredentialWriteControl admission)
+                throws Exception
+        {
+            if (deletedId.equals(defaultId.apply(project)))
             {
-                manager.setDefaultApplication(project, application);
+                write(admission, () -> {
+                    if (deletedId.equals(defaultId.apply(project)))
+                    {
+                        if (!project.isOpen())
+                        {
+                            throw new IllegalStateException("Project closed before deletion cleanup"); //$NON-NLS-1$
+                        }
+                        manager.setDefaultApplication(project, null);
+                    }
+                });
             }
-        };
+            return verifiedDeletionBinding(defaultId.apply(project), deletedId);
+        }
+
+        private String clearDeletedLaunch(ILaunchConfiguration configuration, LaunchBinding before,
+                CredentialWriteControl admission) throws Exception
+        {
+            if (!configuration.exists()) { return null; }
+            if (!Objects.equals(before.project(), configuration.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null)))
+            {
+                throw new IllegalStateException("Launch configuration moved to another project before deletion cleanup"); //$NON-NLS-1$
+            }
+            if (before.applicationId().equals(configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null)))
+            {
+                var copy = configuration.getWorkingCopy();
+                write(admission, launchClearWrite(configuration, before, copy));
+            }
+            return configuration.exists() ? verifiedDeletionBinding(
+                configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null), before.applicationId()) : null;
+        }
+
+        private IProject project(String name)
+        {
+            return defaults.keySet().stream().filter(project -> Objects.equals(name, project.getName()))
+                .findFirst().orElseThrow(() -> new IllegalStateException("Binding project is unavailable: " + name)); //$NON-NLS-1$
+        }
     }
 
     /** The guarded write that restores a launch configuration's application binding through {@code copy}. */
@@ -460,42 +502,6 @@ public final class InfobaseBindings
             copy.setAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, before.applicationId());
             copy.doSave();
         };
-    }
-
-    private String clearDeletedDefault(IProject project, String deletedId, CredentialWriteControl admission)
-            throws Exception
-    {
-        if (deletedId.equals(defaultId.apply(project)))
-        {
-            write(admission, () -> {
-                if (deletedId.equals(defaultId.apply(project)))
-                {
-                    if (!project.isOpen())
-                    {
-                        throw new IllegalStateException("Project closed before deletion cleanup"); //$NON-NLS-1$
-                    }
-                    manager.setDefaultApplication(project, null);
-                }
-            });
-        }
-        return verifiedDeletionBinding(defaultId.apply(project), deletedId);
-    }
-
-    private String clearDeletedLaunch(ILaunchConfiguration configuration, LaunchBinding before,
-            CredentialWriteControl admission) throws Exception
-    {
-        if (!configuration.exists()) { return null; }
-        if (!Objects.equals(before.project(), configuration.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, (String)null)))
-        {
-            throw new IllegalStateException("Launch configuration moved to another project before deletion cleanup"); //$NON-NLS-1$
-        }
-        if (before.applicationId().equals(configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null)))
-        {
-            var copy = configuration.getWorkingCopy();
-            write(admission, launchClearWrite(configuration, before, copy));
-        }
-        return configuration.exists() ? verifiedDeletionBinding(
-            configuration.getAttribute(LaunchConfigUtils.ATTR_APPLICATION_ID, (String)null), before.applicationId()) : null;
     }
 
     /** The guarded write that clears a deleted application's launch binding through {@code copy}. */
@@ -560,12 +566,6 @@ public final class InfobaseBindings
             return true;
         }
         return false;
-    }
-
-    private IProject project(String name)
-    {
-        return defaults.keySet().stream().filter(project -> Objects.equals(name, project.getName()))
-            .findFirst().orElseThrow(() -> new IllegalStateException("Binding project is unavailable: " + name)); //$NON-NLS-1$
     }
 
     /** {@code holder} names the binding and its fix, so a stale reference is actionable. */

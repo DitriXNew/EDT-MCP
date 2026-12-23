@@ -345,10 +345,10 @@ public final class BslLiteralScanner
             }
             visitor.character(input, value, state.insideString, comment || date || state.insideString);
         }
-    }
 
-    private static boolean removable(Cursor input)
-    {
-        return input.peek() == '\u00ad' && input.supplied();
+        private static boolean removable(Cursor input)
+        {
+            return input.peek() == '\u00ad' && input.supplied();
+        }
     }
 }

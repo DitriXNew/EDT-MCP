@@ -1587,90 +1587,121 @@ public final class ProjectStateChecker
             }
             return null;
         }
-    }
 
-    private static boolean waitBeforeAnotherSettlePass(long deadline, CascadeEnvironment env)
-    {
-        long remaining = deadline - System.currentTimeMillis();
-        if (remaining <= 0)
-        {
-            return false;
-        }
-        return env.waitBeforeModelRetry(Math.min(MODEL_REGISTRATION_POLL_MS, remaining));
-    }
-
-    private static String waitForRefactoringModels(IProject project, long deadline,
-        CascadeEnvironment env, String operationName, String stateStatement)
-    {
-        BmModelResolver.Resolution resolution = env.resolveModelsForRefactoring(project);
-        while (!resolution.isAvailable())
+        private static boolean waitBeforeAnotherSettlePass(long deadline, CascadeEnvironment env)
         {
             long remaining = deadline - System.currentTimeMillis();
             if (remaining <= 0)
             {
-                return resolution.actionableError(operationName, stateStatement);
+                return false;
             }
-            long waitMs = Math.min(MODEL_REGISTRATION_POLL_MS, remaining);
-            if (!env.waitBeforeModelRetry(waitMs))
-            {
-                return resolution.actionableError(operationName, stateStatement);
-            }
-            resolution = env.resolveModelsForRefactoring(project);
+            return env.waitBeforeModelRetry(Math.min(MODEL_REGISTRATION_POLL_MS, remaining));
         }
-        return null;
-    }
 
-    /**
-     * Waits for the PARTICIPATING open EDT projects' derived data, until the shared
-     * {@code deadline}, then verifies them unconditionally.
-     * <p>
-     * The supplied projects are the participating extensions discovered for the cascade's base:
-     * the rename builds a refactoring for each of them, so one that is still building is the
-     * collision this whole pre-flight exists to prevent. An unrelated open project is never
-     * supplied here and cannot consume the shared deadline or cause a refusal.
-     *
-     * @param participants the currently visible participating extension projects
-     * @param deadline absolute time (ms) the whole drain must not exceed
-     * @param env the seam over the workspace/derived-data services
-     * @return the first PARTICIPATING extension that is still building, or {@code null} when every
-     *         participant settled
-     */
-    private static IProject drainParticipants(List<IProject> participants, long deadline,
-        CascadeEnvironment env,
-        Set<String> settledParticipantNames)
-    {
-        for (IProject participant : findUnsettledParticipants(participants,
-            settledParticipantNames))
+        private static String waitForRefactoringModels(IProject project, long deadline,
+            CascadeEnvironment env, String operationName, String stateStatement)
         {
-            long remaining = deadline - System.currentTimeMillis();
-            if (remaining > 0)
+            BmModelResolver.Resolution resolution = env.resolveModelsForRefactoring(project);
+            while (!resolution.isAvailable())
             {
-                env.waitForDerivedData(participant, remaining);
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0)
+                {
+                    return resolution.actionableError(operationName, stateStatement);
+                }
+                long waitMs = Math.min(MODEL_REGISTRATION_POLL_MS, remaining);
+                if (!env.waitBeforeModelRetry(waitMs))
+                {
+                    return resolution.actionableError(operationName, stateStatement);
+                }
+                resolution = env.resolveModelsForRefactoring(project);
             }
-            // Checked after the drain attempt and REGARDLESS of the remaining time: running out of
-            // deadline is not a reason to stop asking whether a participant is ready - it only
-            // prevents another wait.
-            if (env.isBuilding(participant))
-            {
-                return participant;
-            }
-            settledParticipantNames.add(participant.getName());
+            return null;
         }
-        return null;
-    }
 
-    private static IProject rememberNewParticipants(List<IProject> participants,
-        Set<String> discoveredParticipantNames)
-    {
-        IProject lastNewParticipant = null;
-        for (IProject participant : participants)
+        /**
+         * Waits for the PARTICIPATING open EDT projects' derived data, until the shared
+         * {@code deadline}, then verifies them unconditionally.
+         * <p>
+         * The supplied projects are the participating extensions discovered for the cascade's base:
+         * the rename builds a refactoring for each of them, so one that is still building is the
+         * collision this whole pre-flight exists to prevent. An unrelated open project is never
+         * supplied here and cannot consume the shared deadline or cause a refusal.
+         *
+         * @param participants the currently visible participating extension projects
+         * @param deadline absolute time (ms) the whole drain must not exceed
+         * @param env the seam over the workspace/derived-data services
+         * @return the first PARTICIPATING extension that is still building, or {@code null} when every
+         *         participant settled
+         */
+        private static IProject drainParticipants(List<IProject> participants, long deadline,
+            CascadeEnvironment env,
+            Set<String> settledParticipantNames)
         {
-            if (discoveredParticipantNames.add(participant.getName()))
+            for (IProject participant : findUnsettledParticipants(participants,
+                settledParticipantNames))
             {
-                lastNewParticipant = participant;
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining > 0)
+                {
+                    env.waitForDerivedData(participant, remaining);
+                }
+                // Checked after the drain attempt and REGARDLESS of the remaining time: running out of
+                // deadline is not a reason to stop asking whether a participant is ready - it only
+                // prevents another wait.
+                if (env.isBuilding(participant))
+                {
+                    return participant;
+                }
+                settledParticipantNames.add(participant.getName());
             }
+            return null;
         }
-        return lastNewParticipant;
+
+        private static IProject rememberNewParticipants(List<IProject> participants,
+            Set<String> discoveredParticipantNames)
+        {
+            IProject lastNewParticipant = null;
+            for (IProject participant : participants)
+            {
+                if (discoveredParticipantNames.add(participant.getName()))
+                {
+                    lastNewParticipant = participant;
+                }
+            }
+            return lastNewParticipant;
+        }
+
+        /**
+         * The checkout-reload refusal for the first cascade participant this server just switched, or {@code null}: the
+         * refactoring writes into every participant, so each must have taken in its checkout (#922).
+         */
+        private static String participantReloadError(List<IProject> participants, CascadeEnvironment env)
+        {
+            for (IProject participant : participants)
+            {
+                String reload = env.checkoutReloadErrorOrNull(participant);
+                if (reload != null)
+                {
+                    return PROJECT_2 + participant.getName() + "' takes part in this cascade. " + reload; //$NON-NLS-1$
+                }
+            }
+            return null;
+        }
+
+        private static String participantBuildingError(IProject base, IProject participant)
+        {
+            return PROJECT_2 + participant.getName() + "' extends '" + base.getName() //$NON-NLS-1$
+                + "' and is still building, so it takes part in this cascade with an " //$NON-NLS-1$
+                + "incomplete index. Please wait and retry."; //$NON-NLS-1$
+        }
+
+        private static String participantDiscoveryError(IProject base, IProject participant)
+        {
+            return PROJECT_2 + participant.getName() + "' newly appeared as a cascade participant of '" //$NON-NLS-1$
+                + base.getName() + "' while EDT project contexts were still changing. The participant " //$NON-NLS-1$
+                + "set did not stabilize, so no cascade was started. Please wait and retry."; //$NON-NLS-1$
+        }
     }
 
     private static List<IProject> findUnsettledParticipants(List<IProject> discoveredParticipants,
@@ -2202,23 +2233,6 @@ public final class ProjectStateChecker
         }
     }
 
-    /**
-     * The checkout-reload refusal for the first cascade participant this server just switched, or {@code null}: the
-     * refactoring writes into every participant, so each must have taken in its checkout (#922).
-     */
-    private static String participantReloadError(List<IProject> participants, CascadeEnvironment env)
-    {
-        for (IProject participant : participants)
-        {
-            String reload = env.checkoutReloadErrorOrNull(participant);
-            if (reload != null)
-            {
-                return PROJECT_2 + participant.getName() + "' takes part in this cascade. " + reload; //$NON-NLS-1$
-            }
-        }
-        return null;
-    }
-
     private static List<IProject> findParticipants(IProject base, CascadeEnvironment env)
     {
         List<IProject> participants = new ArrayList<>();
@@ -2248,20 +2262,6 @@ public final class ProjectStateChecker
             throw new IllegalStateException("Project enumeration contained an unnamed project"); //$NON-NLS-1$
         }
         return name;
-    }
-
-    private static String participantBuildingError(IProject base, IProject participant)
-    {
-        return PROJECT_2 + participant.getName() + "' extends '" + base.getName() //$NON-NLS-1$
-            + "' and is still building, so it takes part in this cascade with an " //$NON-NLS-1$
-            + "incomplete index. Please wait and retry."; //$NON-NLS-1$
-    }
-
-    private static String participantDiscoveryError(IProject base, IProject participant)
-    {
-        return PROJECT_2 + participant.getName() + "' newly appeared as a cascade participant of '" //$NON-NLS-1$
-            + base.getName() + "' while EDT project contexts were still changing. The participant " //$NON-NLS-1$
-            + "set did not stabilize, so no cascade was started. Please wait and retry."; //$NON-NLS-1$
     }
 
     /**
