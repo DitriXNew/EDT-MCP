@@ -682,6 +682,42 @@ public class MetadataClonePlanTest
     }
 
     @Test
+    public void postconditionFingerprintIgnoresOnlyTheOrderOfMetadataObjects()
+    {
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        for (String name : new String[] { "Zulu", "Alpha" })
+        {
+            Catalog catalog = MdClassFactory.eINSTANCE.createCatalog();
+            catalog.setName(name);
+            org.eclipse.emf.ecore.resource.Resource resource = new org.eclipse.emf.ecore.resource.impl.ResourceImpl(
+                org.eclipse.emf.common.util.URI.createURI("bm://P/Catalog." + name));
+            resource.getContents().add(catalog);
+            for (String attribute : new String[] { "Second", "First" })
+            {
+                var member = MdClassFactory.eINSTANCE.createCatalogAttribute();
+                member.setName(attribute);
+                catalog.getAttributes().add(member);
+            }
+            config.getCatalogs().add(catalog);
+        }
+        Catalog catalog = config.getCatalogs().get(0);
+        String listed = MetadataClonePlan.postconditionFingerprint(config);
+        String members = MetadataClonePlan.postconditionFingerprint(catalog);
+        String ordered = MetadataClonePlan.modelFingerprint(config);
+
+        config.getCatalogs().move(0, 1);
+        catalog.getAttributes().move(0, 1);
+        assertEquals("autosort moved a top object", listed, MetadataClonePlan.postconditionFingerprint(config));
+        assertEquals("autosort moved a member", members, MetadataClonePlan.postconditionFingerprint(catalog));
+        assertNotEquals("the preview's own hash keeps the order", ordered, MetadataClonePlan.modelFingerprint(config));
+
+        catalog.getAttributes().get(0).setComment("changed");
+        assertNotEquals("a member's content", members, MetadataClonePlan.postconditionFingerprint(catalog));
+        config.getCatalogs().remove(0);
+        assertNotEquals("a lost registration", listed, MetadataClonePlan.postconditionFingerprint(config));
+    }
+
+    @Test
     public void previewFingerprintTracksSourceModelFilesDestinationAndRequestedName() throws Exception
     {
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();

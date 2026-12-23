@@ -154,7 +154,7 @@ record CrossClone(IProject source, IProject target, String projectName, String t
         return ClonePreview.answer(preview, newName).put("action", "cloned").put("fqn", created)
             .put(TARGET_PROJECT_NAME, targetName).put("selectedTransfers", List.of())
             .put("notCopied", preview.incoming)
-            .put("cloneModelHash", ContentHash.of(MetadataClonePlan.modelFingerprint(clone)))
+            .put("cloneModelHash", ContentHash.of(MetadataClonePlan.postconditionFingerprint(clone)))
             .put("configurationFile", targetFs.getFile(config).getProjectRelativePath().toPortableString())
             .put("collection", MetadataClonePlan.collection(config, object).getName())
             .put("resources", resources).put("transferred", List.of()).put("persisted", false)

@@ -140,7 +140,7 @@ record LocalClone(IProject project, String projectName, String fqn, String newNa
         return ClonePreview.answer(preview, newName).put("action", "cloned").put("fqn", created)
             .put("selectedTransfers", transfer)
             .put("notCopied", ClonePreview.notCopied(preview.incoming, transfer))
-            .put("cloneModelHash", ContentHash.of(MetadataClonePlan.modelFingerprint(clone)))
+            .put("cloneModelHash", ContentHash.of(MetadataClonePlan.postconditionFingerprint(clone)))
             .put("configurationFile", fs.getFile(config).getProjectRelativePath().toPortableString())
             .put("collection", MetadataClonePlan.collection(config, source).getName())
             .put("resources", resources).put("transferred", transfer).put("persisted", false)

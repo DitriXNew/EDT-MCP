@@ -1016,32 +1016,48 @@ public final class MetadataClonePlan
         return text.toString();
     }
 
+    /**
+     * As {@link #modelFingerprint(EObject)}, but the order of metadata objects in their lists does not count:
+     * EDT's autosort may reorder them right after a write commits, and that loses nothing the write put there.
+     */
+    public static String postconditionFingerprint(EObject object)
+    {
+        Map<String, EObject> nodes = new LinkedHashMap<>();
+        walk(object, "", nodes, Collections.newSetFromMap(new IdentityHashMap<>()), true);
+        StringBuilder text = new StringBuilder();
+        appendModel(text, new TreeMap<>(nodes), true);
+        return text.toString();
+    }
+
     /** Persisted containment plus EDT-annotated external models; never follows ordinary references. */
     public static Map<String, EObject> graph(EObject root)
     {
         Map<String, EObject> nodes = new LinkedHashMap<>();
-        walk(root, "", nodes, Collections.newSetFromMap(new IdentityHashMap<>()));
+        walk(root, "", nodes, Collections.newSetFromMap(new IdentityHashMap<>()), false);
         return nodes;
     }
 
-    private static void walk(EObject object, String path, Map<String, EObject> nodes, Set<EObject> seen)
+    private static void walk(EObject object, String path, Map<String, EObject> nodes, Set<EObject> seen,
+        boolean byName)
     {
         if (object == null || object.eIsProxy() || !seen.add(object))
         {
             return;
         }
         nodes.put(path, object);
-        walkContents(object, path, nodes, seen);
+        walkContents(object, path, nodes, seen, byName);
         for (EReference ref : object.eClass().getEAllReferences())
         {
             if (external(ref) && !ref.isContainment() && !ref.isDerived() && modeledExternal(object, ref))
             {
-                walkExternal(object.eGet(ref), ref, path, nodes, seen);
+                walkExternal(object.eGet(ref), ref, path, nodes, seen, byName);
             }
         }
     }
 
-    private static void walkContents(EObject object, String path, Map<String, EObject> nodes, Set<EObject> seen)
+    /** With {@code byName} a metadata object's path names it instead of its position in the list. */
+    private static void walkContents(EObject object, String path, Map<String, EObject> nodes, Set<EObject> seen,
+        boolean byName)
     {
         Map<String, Integer> indexes = new java.util.HashMap<>();
         for (EObject child : PersistedContents.of(object))
@@ -1051,13 +1067,15 @@ public final class MetadataClonePlan
             {
                 continue;
             }
-            int index = indexes.merge(feature.getName(), 1, Integer::sum) - 1;
-            walk(child, path + "/" + feature.getName() + (feature.isMany() ? "/" + index : ""), nodes, seen);
+            String key = feature.getName()
+                + (byName && feature.isMany() && child instanceof MdObject named ? "/" + named.getName() : "");
+            int index = indexes.merge(key, 1, Integer::sum) - 1;
+            walk(child, path + "/" + key + (feature.isMany() ? "/" + index : ""), nodes, seen, byName);
         }
     }
 
     private static void walkExternal(Object value, EReference ref, String path, Map<String, EObject> nodes,
-        Set<EObject> seen)
+        Set<EObject> seen, boolean byName)
     {
         if (value instanceof Collection<?>)
         {
@@ -1066,13 +1084,13 @@ public final class MetadataClonePlan
             {
                 if (child instanceof EObject)
                 {
-                    walk((EObject)child, path + "/" + ref.getName() + "/" + index++, nodes, seen);
+                    walk((EObject)child, path + "/" + ref.getName() + "/" + index++, nodes, seen, byName);
                 }
             }
         }
         else if (value instanceof EObject)
         {
-            walk((EObject)value, path + "/" + ref.getName(), nodes, seen);
+            walk((EObject)value, path + "/" + ref.getName(), nodes, seen, byName);
         }
     }
 
@@ -1096,6 +1114,11 @@ public final class MetadataClonePlan
 
     static void appendModel(StringBuilder text, Map<String, EObject> graph)
     {
+        appendModel(text, graph, false);
+    }
+
+    private static void appendModel(StringBuilder text, Map<String, EObject> graph, boolean anyObjectOrder)
+    {
         for (Map.Entry<String, EObject> entry : graph.entrySet())
         {
             EObject object = entry.getValue();
@@ -1109,11 +1132,25 @@ public final class MetadataClonePlan
                     continue;
                 }
                 text.append(feature.getName()).append('=');
-                appendValue(text, object.eGet(feature, false));
+                Object value = object.eGet(feature, false);
+                appendValue(text, anyObjectOrder ? inStableOrder(value) : value);
                 text.append(';');
             }
             text.append("}\n");
         }
+    }
+
+    /** A list of metadata objects ordered by their addresses; any other value as it is. */
+    private static Object inStableOrder(Object value)
+    {
+        if (!(value instanceof Collection<?> items) || items.isEmpty()
+            || !items.stream().allMatch(MdObject.class::isInstance))
+        {
+            return value;
+        }
+        List<Object> ordered = new ArrayList<>(items);
+        ordered.sort(java.util.Comparator.comparing(item -> String.valueOf(EcoreUtil.getURI((EObject)item))));
+        return ordered;
     }
 
     private static void appendValue(StringBuilder text, Object value)

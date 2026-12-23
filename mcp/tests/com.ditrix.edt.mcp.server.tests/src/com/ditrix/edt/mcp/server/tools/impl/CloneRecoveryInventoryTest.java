@@ -98,8 +98,8 @@ public class CloneRecoveryInventoryTest
             applied.addProperty("sourceFqn", "Catalog.Source");
             JsonObject hashes = new JsonObject();
             hashes.addProperty("Catalog.Copy", exit == Exit.CLONE_HASH_CHANGED ? "stale hash"
-                : ContentHash.of(MetadataClonePlan.modelFingerprint(clone)));
-            hashes.addProperty("Role.Copy", ContentHash.of(MetadataClonePlan.modelFingerprint(role)));
+                : ContentHash.of(MetadataClonePlan.postconditionFingerprint(clone)));
+            hashes.addProperty("Role.Copy", ContentHash.of(MetadataClonePlan.postconditionFingerprint(role)));
             if (set)
             {
                 applied.add("cloneModelHashes", hashes);
@@ -136,7 +136,7 @@ public class CloneRecoveryInventoryTest
             JsonObject modelResource = resource(resources, "Role.mdo", "<Role/>", true);
             modelResource.addProperty("modelFqn", "Role.Copy");
             modelResource.addProperty("modelHash", exit == Exit.RESOURCE_MODEL_CHANGED ? "stale hash"
-                : ContentHash.of(MetadataClonePlan.modelFingerprint(roleRoot)));
+                : ContentHash.of(MetadataClonePlan.postconditionFingerprint(roleRoot)));
             resource(resources, "Picture.zip", "PK\u0003\u0004binary", false).addProperty("pictureContent", true);
             resource(resources, "Configuration.mdo", "<Configuration/>", false);
             applied.add("resources", resources);

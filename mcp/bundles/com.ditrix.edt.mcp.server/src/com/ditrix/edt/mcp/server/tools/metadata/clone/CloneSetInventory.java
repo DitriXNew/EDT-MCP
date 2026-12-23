@@ -74,7 +74,7 @@ final class CloneSetInventory
         exports.addAll(copier.attachedTopFqns());
         exports.add(item.newFqn);
         exports.addAll(MetadataClonePlan.collectTopFqns(MetadataClonePlan.graph(clone)));
-        cloneHashes.put(item.newFqn, ContentHash.of(MetadataClonePlan.modelFingerprint(clone)));
+        cloneHashes.put(item.newFqn, ContentHash.of(MetadataClonePlan.postconditionFingerprint(clone)));
         JsonObject entry = new JsonObject();
         entry.addProperty("sourceFqn", item.sourceFqn);
         entry.addProperty("fqn", item.newFqn);
