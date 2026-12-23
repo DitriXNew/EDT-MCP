@@ -5,6 +5,7 @@ Literal or regex full-text search across every BSL module (`*.bsl`) under `src/`
 - Scope a query to objects (`objects`, `objectFqns`), module kinds (`moduleTypes`) or one metadata family (`metadataType`).
 - Use `outputMode='count'` or `'files'` first for a cheap overview before pulling full context; `'lines'` lists hits as one `name:line: text` row when you need locations, not context.
 - Open a hit with `read_module_source` / `read_method_source`, passing its `fqn` and `moduleType`.
+- Finding where a method is defined when its module is unknown: try `semantic_search` with the method name first, it lists exact-name matches first. A regex over method headers here is the route when semantic search is unavailable, the method is outside its indexed scope, or it finds no exact-name match.
 
 ## When NOT to use (ru/en dialect trap)
 Matching is **purely textual and NOT dialect-aware**. A query in one BSL language will not match its other-language spelling: searching the English `Procedure` will NOT find a module written with the Russian keyword `Процедура`, and vice versa. To locate an identifier (method, variable, object) regardless of ru/en spelling, use `get_symbol_info`, `find_references` or `get_method_call_hierarchy` instead.
