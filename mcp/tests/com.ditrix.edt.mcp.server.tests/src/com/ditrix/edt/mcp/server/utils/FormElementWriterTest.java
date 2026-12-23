@@ -1407,10 +1407,12 @@ public class FormElementWriterTest
     public void testASecondActionNamesTheBoundProcedureAndTheRebindRoute()
     {
         EObject command = newPrintCommand();
-        assertNull(FormHandlerWriter.createHandler(command, "Action", "PrintNow", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(FormHandlerWriter.createHandler(command,
+            new FormHandlerWriter.HandlerSpec("Action", "PrintNow", null), null, "en", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             new String[1], PRINT_ACTION_FQN));
 
-        String dup = FormHandlerWriter.createHandler(command, "Action", "PrintLater", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String dup = FormHandlerWriter.createHandler(command,
+            new FormHandlerWriter.HandlerSpec("Action", "PrintLater", null), null, "en", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             new String[1], PRINT_ACTION_FQN);
 
         assertNotNull(dup);
@@ -1470,7 +1472,8 @@ public class FormElementWriterTest
     public void testTheRouteTheRefusalNamesRebindsTheCommandAction()
     {
         EObject command = newPrintCommand();
-        assertNull(FormHandlerWriter.createHandler(command, "Action", "PrintNow", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertNull(FormHandlerWriter.createHandler(command,
+            new FormHandlerWriter.HandlerSpec("Action", "PrintNow", null), null, "en", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             new String[1], PRINT_ACTION_FQN));
 
         assertNull(FormEventBinding.rebindHandler(command, "Action", "PrintLater")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -1511,7 +1514,8 @@ public class FormElementWriterTest
         EObject command = newPrintCommand();
         EObject action = interceptAction(command, "BeforePrint", "AfterPrint"); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String dup = FormHandlerWriter.createHandler(command, "Action", null, null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$
+        String dup = FormHandlerWriter.createHandler(command,
+            new FormHandlerWriter.HandlerSpec("Action", null, null), null, "en", //$NON-NLS-1$ //$NON-NLS-2$
             new String[1], PRINT_ACTION_FQN);
 
         assertNotNull(dup);
@@ -1582,7 +1586,8 @@ public class FormElementWriterTest
         command.eSet(feature(command, "action"), //$NON-NLS-1$
             newObject(modelClass("FormCommandHandlerContainer"))); //$NON-NLS-1$
 
-        String dup = FormHandlerWriter.createHandler(command, "Action", "PrintNow", null, "en", null, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String dup = FormHandlerWriter.createHandler(command,
+            new FormHandlerWriter.HandlerSpec("Action", "PrintNow", null), null, "en", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             new String[1], PRINT_ACTION_FQN);
 
         assertNotNull(dup);
@@ -1615,8 +1620,8 @@ public class FormElementWriterTest
             assertSame(action, FormEventBinding.findFormHandler(command, "Action")); //$NON-NLS-1$
             FormDataPathUsage.removeFormMember(command.eContainer(), action);
             assertNull("the action is gone", command.eGet(feature(command, "action"))); //$NON-NLS-1$ //$NON-NLS-2$
-            assertNull(FormHandlerWriter.createHandler(command, "Action", "PrintAgain", null, "en", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                null, new String[1], PRINT_ACTION_FQN));
+            assertNull(FormHandlerWriter.createHandler(command, new FormHandlerWriter.HandlerSpec("Action", //$NON-NLS-1$
+                "PrintAgain", null), null, "en", new String[1], PRINT_ACTION_FQN)); //$NON-NLS-1$ //$NON-NLS-2$
             assertEquals("PrintAgain", actionProcedureOf(command)); //$NON-NLS-1$
         }
     }
@@ -1632,10 +1637,10 @@ public class FormElementWriterTest
         HandlerModel m = newHandlerModel(false);
         String fqn = "Catalog.C.Form.F.Field.Price.Handler.OnChange"; //$NON-NLS-1$
         assertNull(FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
-            "OnChange", "PriceOnChange", null, new String[1], fqn)); //$NON-NLS-1$ //$NON-NLS-2$
+            new FormHandlerWriter.HandlerSpec("OnChange", "PriceOnChange", null), new String[1], fqn)); //$NON-NLS-1$ //$NON-NLS-2$
 
         String dup = FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
-            "OnChange", "Other", null, new String[1], fqn); //$NON-NLS-1$ //$NON-NLS-2$
+            new FormHandlerWriter.HandlerSpec("OnChange", "Other", null), new String[1], fqn); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertNotNull(dup);
         assertTrue(dup, dup.contains("An event handler for 'OnChange' already exists on this element")); //$NON-NLS-1$
@@ -1672,7 +1677,7 @@ public class FormElementWriterTest
             FormEventBinding.findFormHandler(m.container, "OnChange")); //$NON-NLS-1$
 
         String dup = FormEventHandlerBinding.bindEventHandler(m.container, m.handlersFeat, m.event,
-            "OnChange", "Other", null, new String[1], "Catalog.C.Form.F.Field.Price.Handler.OnChange"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new FormHandlerWriter.HandlerSpec("OnChange", "Other", null), new String[1], "Catalog.C.Form.F.Field.Price.Handler.OnChange"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
         assertNotNull(dup);
         assertTrue(dup, dup.contains("it is bound to procedure 'BaseOnChange'")); //$NON-NLS-1$
@@ -9025,10 +9030,10 @@ public class FormElementWriterTest
         FormRootExtInfo.syncFormExtInfo(m.form);
         String fqn = "InformationRegister.MyRegister.Form.RecordForm.Handler.BeforeWriteAtServer"; //$NON-NLS-1$
         assertNull(FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
-            "BeforeWriteAtServer", "ExtBeforeWrite", null, new String[1], fqn)); //$NON-NLS-1$ //$NON-NLS-2$
+            new FormHandlerWriter.HandlerSpec("BeforeWriteAtServer", "ExtBeforeWrite", null), new String[1], fqn)); //$NON-NLS-1$ //$NON-NLS-2$
 
         String routed = FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(), m.event,
-            "BeforeWriteAtServer", "Other", null, new String[1], fqn); //$NON-NLS-1$ //$NON-NLS-2$
+            new FormHandlerWriter.HandlerSpec("BeforeWriteAtServer", "Other", null), new String[1], fqn); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(routed);
         assertTrue(routed, routed.contains("it is bound to procedure 'ExtBeforeWrite'")); //$NON-NLS-1$
         assertTrue(routed, routed.contains("call modify_metadata on '" + fqn //$NON-NLS-1$
@@ -9046,7 +9051,7 @@ public class FormElementWriterTest
             FormEventBinding.findFormHandler(m.form, "BeforeWriteAtServer")); //$NON-NLS-1$
 
         String unrouted = FormEventHandlerBinding.bindEventHandler(m.extInfo(), m.extInfoHandlers(),
-            m.event, "BeforeWriteAtServer", "Other", null, new String[1], fqn); //$NON-NLS-1$ //$NON-NLS-2$
+            m.event, new FormHandlerWriter.HandlerSpec("BeforeWriteAtServer", "Other", null), new String[1], fqn); //$NON-NLS-1$ //$NON-NLS-2$
         assertNotNull(unrouted);
         assertTrue(unrouted, unrouted.contains("it is bound to procedure 'ExtBeforeWrite'")); //$NON-NLS-1$
         assertFalse(unrouted, unrouted.contains("modify_metadata")); //$NON-NLS-1$

@@ -1392,9 +1392,10 @@ public final class ModuleMarkers
             // module indexed under another object. Outside a transaction; the object presentation (the only
             // model read of a row) is not requested.
             markerManager.markers(MarkerFilter.createProjectFilter(context.project())).forEach(marker -> {
-                MarkerRows.Row row = MarkerRows.buildIfMatches(marker, null, null, Collections.<String> emptySet(),
-                    moduleKeys, EdtAccess.validation().getCheckRepository(), null, new int[1], new int[1], false,
-                    false, MarkerRows.Row::new);
+                MarkerRows.Row row = MarkerRows.buildIfMatches(marker,
+                    new MarkerRows.RowFilter(null, null, Collections.<String> emptySet(), moduleKeys, false),
+                    new MarkerRows.Repositories(EdtAccess.validation().getCheckRepository(), null), new int[1],
+                    new int[1], false, MarkerRows.Row::new);
                 if (row != null)
                 {
                     String checkId = row.checkId != null && !row.checkId.isEmpty() ? row.checkId : row.checkCode;
@@ -1428,9 +1429,11 @@ public final class ModuleMarkers
             List<Entry> entries = new ArrayList<>();
             // One complete pass, no module filter: outside a transaction, the object presentation is not read.
             markerManager.markers(MarkerFilter.createProjectFilter(context.project())).forEach(marker -> {
-                MarkerRows.Row row = MarkerRows.buildIfMatches(marker, null, null, Collections.<String> emptySet(),
-                    Collections.<String> emptySet(), EdtAccess.validation().getCheckRepository(), null, new int[1],
-                    new int[1], false, false, MarkerRows.Row::new);
+                MarkerRows.Row row = MarkerRows.buildIfMatches(marker,
+                    new MarkerRows.RowFilter(null, null, Collections.<String> emptySet(), Collections.<String> emptySet(),
+                        false),
+                    new MarkerRows.Repositories(EdtAccess.validation().getCheckRepository(), null), new int[1],
+                    new int[1], false, MarkerRows.Row::new);
                 if (row != null)
                 {
                     String checkId = row.checkId != null && !row.checkId.isEmpty() ? row.checkId : row.checkCode;
@@ -1475,10 +1478,12 @@ public final class ModuleMarkers
                         described.add(entry);
                         continue;
                     }
-                    MarkerRows.Row row = MarkerRows.buildIfMatches((Marker) entry.handle, null, null,
-                        Collections.<String> emptySet(), EdtAccess.validation().getCheckRepository(),
-                        EdtAccess.validation().getFixRepository(), new int[1], new int[1], false,
-                        MarkerRows.Row::new);
+                    MarkerRows.Row row = MarkerRows.buildIfMatches((Marker) entry.handle,
+                        new MarkerRows.RowFilter(null, null, Collections.<String> emptySet(),
+                            Collections.<String> emptySet(), false),
+                        new MarkerRows.Repositories(EdtAccess.validation().getCheckRepository(),
+                            EdtAccess.validation().getFixRepository()),
+                        new int[1], new int[1], MarkerRows.Row::new);
                     described.add(row == null ? entry : entry.withLocation(row.objectPresentation));
                 }
                 return described;

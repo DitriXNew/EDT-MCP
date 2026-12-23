@@ -266,11 +266,13 @@ final class CreateOwnedForm
             EReference destination = (EReference)txOwner.eClass().getEStructuralFeature("forms");
             MetadataOrdering.validateInsertPosition(insertPosition,
                 MetadataOrdering.members(txOwner, destination).size());
-            String contentFqn = FormObjectWriter.createForm(tx, (MdObject)txOwner, formName, synonyms,
-                request.props.comment, request.setAsDefault, svc.mdFactory, svc.formFactory, svc.fqnGenerator,
-                svc.version, russianAutoNames,
-                request.generateContent && !nestedOwner && formType == FormType.OBJECT,
-                ownerEnglishType, request.objectFields, formType,
+            String contentFqn = FormObjectWriter.createForm(tx, (MdObject)txOwner,
+                new FormObjectWriter.NewForm(formName, synonyms, request.props.comment, request.setAsDefault,
+                    formType),
+                new FormObjectWriter.ModelContext(svc.mdFactory, svc.formFactory, svc.fqnGenerator, svc.version,
+                    russianAutoNames),
+                new FormObjectWriter.ContentSeed(request.generateContent && !nestedOwner && formType == FormType.OBJECT,
+                    ownerEnglishType, request.objectFields),
                 wizardContent
                     ? (formOwner, mdForm) -> FormGenerationSupport.generate(formOwner, mdForm, formType,
                         svc.v8Project, generationLanguage(ctx)) : null);

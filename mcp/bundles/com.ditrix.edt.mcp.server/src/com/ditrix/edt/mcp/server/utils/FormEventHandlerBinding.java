@@ -32,15 +32,15 @@ final class FormEventHandlerBinding
     private static final String ECLASS_EVENT_HANDLER_EXTENSION = "EventHandlerExtension"; //$NON-NLS-1$
 
     /**
-     * {@link #bindEventHandler(EObject, EStructuralFeature, EObject, String, String, String, String[], String)}
+     * {@link #bindEventHandler(EObject, EStructuralFeature, EObject, FormHandlerWriter.HandlerSpec, String[], String)}
      * without the handler's FQN: a refused duplicate then names "this same handler FQN" as the
      * address of its route. Package-visible for the headless unit test.
      */
     static String bindEventHandler(EObject container, EStructuralFeature handlersFeat, EObject matched, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
         String eventName, String procName, String callType, String[] createdKind)
     {
-        return bindEventHandler(container, handlersFeat, matched, eventName, procName, callType,
-            createdKind, null);
+        return bindEventHandler(container, handlersFeat, matched,
+            new FormHandlerWriter.HandlerSpec(eventName, procName, callType), createdKind, null);
     }
 
     /**
@@ -54,13 +54,16 @@ final class FormEventHandlerBinding
      * {@code com._1c.g5.v8.dt.form.model} import. Package-visible for the headless unit test (the
      * model-dependent event resolution above is exercised by the e2e suite / live verification).
      *
+     * @param handler the event name, the procedure name ({@code null}/empty: the event name) and the call type
      * @param handlerFqn the handler FQN the caller addressed, or {@code null}: a refused base
      *     duplicate names it as the address of the route that changes the binding (issue #628)
      * @return {@code null} on success, or a human-readable error message
      */
     static String bindEventHandler(EObject container, EStructuralFeature handlersFeat, EObject matched,
-        String eventName, String procName, String callType, String[] createdKind, String handlerFqn)
+        FormHandlerWriter.HandlerSpec handler, String[] createdKind, String handlerFqn)
     {
+        String eventName = handler.eventName();
+        String callType = handler.callType();
         final boolean extension = callType != null && !callType.trim().isEmpty();
         EClass baseEhType = ((EReference)handlersFeat).getEReferenceType();
         if (baseEhType == null || baseEhType.getEPackage() == null)
@@ -93,7 +96,7 @@ final class FormEventHandlerBinding
         {
             return duplicate;
         }
-        return attachHandler(container, matched, ehType, eventName, procName, extension, callTypeLiteral, createdKind);
+        return attachHandler(container, matched, ehType, handler, extension, callTypeLiteral, createdKind);
     }
 
     private static String duplicateError(EObject container, EObject matched, String eventName,
@@ -129,11 +132,12 @@ final class FormEventHandlerBinding
         return null;
     }
 
-    private static String attachHandler(EObject container, EObject matched, EClass ehType, String eventName, String procName,
-        boolean extension, EEnumLiteral callTypeLiteral, String[] createdKind)
+    private static String attachHandler(EObject container, EObject matched, EClass ehType,
+        FormHandlerWriter.HandlerSpec spec, boolean extension, EEnumLiteral callTypeLiteral, String[] createdKind)
     {
+        String procName = spec.procName();
         EObject handler = ehType.getEPackage().getEFactoryInstance().create(ehType);
-        FormModelValues.setStringFeature(handler, FEATURE_NAME, (procName == null || procName.isEmpty()) ? eventName : procName);
+        FormModelValues.setStringFeature(handler, FEATURE_NAME, (procName == null || procName.isEmpty()) ? spec.eventName() : procName);
         EStructuralFeature eventFeat = ehType.getEStructuralFeature(FEATURE_EVENT);
         if (eventFeat != null)
         {

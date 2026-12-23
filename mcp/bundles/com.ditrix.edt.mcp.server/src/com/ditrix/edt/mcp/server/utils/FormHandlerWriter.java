@@ -29,6 +29,14 @@ public final class FormHandlerWriter
     }
 
     /**
+     * The handler to bind: the event name, the BSL procedure name ({@code null}/blank: the event name) and the
+     * extension call type ({@code null}/blank: a base handler; otherwise Before | After | Instead).
+     */
+    public record HandlerSpec(String eventName, String procName, String callType)
+    {
+    }
+
+    /**
      * Convenience overload binding a BASE event {@code Handler} (no call type). Equivalent to
      * {@link #createHandler(EObject, String, String, Version, String, String, String[])} with a
      * {@code null} call type. Preserved for the existing callers/tests that bind plain handlers.
@@ -40,24 +48,24 @@ public final class FormHandlerWriter
     }
 
     /**
-     * {@link #createHandler(EObject, String, String, Version, String, String, String[], String)} for a
+     * {@link #createHandler(EObject, HandlerSpec, Version, String, String[], String)} for a
      * caller that does not know the handler's FQN: a refused duplicate then names "this same handler
      * FQN" as the address of the route that changes the existing binding.
      */
     public static String createHandler(EObject container, String eventName, String procName, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
         Version version, String langCode, String callType, String[] createdKind)
     {
-        return createHandler(container, eventName, procName, version, langCode, callType, createdKind,
-            null);
+        return createHandler(container, new HandlerSpec(eventName, procName, callType), version, langCode,
+            createdKind, null);
     }
 
     /**
      * Binds an event {@code Handler} to {@code container} (the form itself or a form item): resolves
-     * the requested {@code eventName} against the element's AVAILABLE events; on no match returns an
+     * the requested {@code handler.eventName()} against the element's AVAILABLE events; on no match returns an
      * error LISTING the available events localized to {@code langCode} (the user-required advisory).
-     * The {@code procName} is the BSL handler procedure name (defaults to the event name when blank).
+     * The {@code handler.procName()} is the BSL handler procedure name (defaults to the event name when blank).
      *
-     * <p>When {@code callType} is non-blank this binds an EXTENSION handler ({@code
+     * <p>When {@code handler.callType()} is non-blank this binds an EXTENSION handler ({@code
      * form:EventHandlerExtension} with a {@code <callType>}) instead of a base {@code EventHandler} -
      * how a configuration EXTENSION intercepts a base element's event Before / After / Instead (the 1C
      * UI label "Instead" / "Вместо" is the EMF enum literal {@code Override}). The extension handler
@@ -73,15 +81,18 @@ public final class FormHandlerWriter
      * <p>This writes only the {@code .form} model; the BSL handler procedure itself (like the base
      * path) is left to {@code write_module_source}.
      *
+     * @param handler the event, the procedure and the call type ({@code null}/blank for a base handler;
+     *     otherwise Before | After | Instead)
      * @param version the platform version (to resolve the element's platform Type and its events)
-     * @param callType {@code null}/blank for a base handler; otherwise Before | After | Instead
      * @param handlerFqn the handler FQN the caller addressed, or {@code null} when unknown (a duplicate
      *     then names "this same handler FQN")
      * @return {@code null} on success, or a human-readable error message
      */
-    public static String createHandler(EObject container, String eventName, String procName,
-        Version version, String langCode, String callType, String[] createdKind, String handlerFqn)
+    public static String createHandler(EObject container, HandlerSpec handler, Version version, String langCode,
+        String[] createdKind, String handlerFqn)
     {
+        String eventName = handler.eventName();
+        String callType = handler.callType();
         final boolean extension = callType != null && !callType.trim().isEmpty();
         if (ECLASS_FORM_COMMAND.equals(container.eClass().getName()))
         {
@@ -90,7 +101,8 @@ public final class FormHandlerWriter
                 return "Call-type interception is not supported for a form command action; " //$NON-NLS-1$
                     + "callType applies to a form ITEM event."; //$NON-NLS-1$
             }
-            return FormCommandAction.createCommandAction(container, eventName, procName, createdKind, handlerFqn);
+            return FormCommandAction.createCommandAction(container, eventName, handler.procName(), createdKind,
+                handlerFqn);
         }
         String error = handlerContainerError(container);
         if (error != null)
@@ -119,8 +131,8 @@ public final class FormHandlerWriter
         // is the handler container (a record form's write/read events, #592).
         EStructuralFeature ownerHandlersFeat =
             matched.owner.eClass().getEStructuralFeature(KEY_HANDLERS);
-        return FormEventHandlerBinding.bindEventHandler(matched.owner, ownerHandlersFeat, matched.event, eventName, procName,
-            callType, createdKind, handlerFqn);
+        return FormEventHandlerBinding.bindEventHandler(matched.owner, ownerHandlersFeat, matched.event, handler,
+            createdKind, handlerFqn);
     }
 
     private static String handlerContainerError(EObject container)

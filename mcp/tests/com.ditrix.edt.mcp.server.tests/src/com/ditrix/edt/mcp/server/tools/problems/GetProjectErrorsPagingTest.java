@@ -352,12 +352,12 @@ public class GetProjectErrorsPagingTest
     public void testMatchesMakesTheSameDecisionAsTheRowBuilder()
     {
         Marker minor = marker(MarkerSeverity.MINOR, "SU1"); //$NON-NLS-1$
-        assertFalse(MarkerRows.matches(minor, MarkerSeverity.MAJOR, null, Collections.<String> emptySet(),
-            Collections.<String> emptySet(), null, new int[1], false));
-        assertTrue(MarkerRows.matches(minor, MarkerSeverity.MINOR, "su", Collections.<String> emptySet(), //$NON-NLS-1$
-            Collections.<String> emptySet(), null, new int[1], false));
-        assertFalse(MarkerRows.matches(minor, null, "nope", Collections.<String> emptySet(), //$NON-NLS-1$
-            Collections.<String> emptySet(), null, new int[1], false));
+        assertFalse(MarkerRows.matches(minor, new MarkerRows.RowFilter(MarkerSeverity.MAJOR, null,
+            Collections.<String> emptySet(), Collections.<String> emptySet(), false), null, new int[1]));
+        assertTrue(MarkerRows.matches(minor, new MarkerRows.RowFilter(MarkerSeverity.MINOR, "su", //$NON-NLS-1$
+            Collections.<String> emptySet(), Collections.<String> emptySet(), false), null, new int[1]));
+        assertFalse(MarkerRows.matches(minor, new MarkerRows.RowFilter(null, "nope", //$NON-NLS-1$
+            Collections.<String> emptySet(), Collections.<String> emptySet(), false), null, new int[1]));
     }
 
     // ========== review of #924: a counted marker keeps its page position; one row stays bounded ==========

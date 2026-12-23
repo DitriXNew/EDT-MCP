@@ -372,9 +372,10 @@ public class FormGenerationSupportTest
         when(naming.generateExternalPropertyFqn(descriptor, MdClassPackage.Literals.BASIC_FORM__FORM))
             .thenReturn(fqn);
         IBmTransaction tx = mock(IBmTransaction.class);
-        assertEquals(fqn, FormObjectWriter.createForm(tx, owner, "ФормаСписка", Map.of("en", "Prices"), null,
-            true, mdFactory, null, naming, Version.V8_3_27, true, false, "InformationRegister", null,
-            FormType.LIST, (actualOwner, actualForm) -> {
+        assertEquals(fqn, FormObjectWriter.createForm(tx, owner,
+            new FormObjectWriter.NewForm("ФормаСписка", Map.of("en", "Prices"), null, true, FormType.LIST),
+            new FormObjectWriter.ModelContext(mdFactory, null, naming, Version.V8_3_27, true),
+            new FormObjectWriter.ContentSeed(false, "InformationRegister", null), (actualOwner, actualForm) -> {
                 assertSame(owner, actualOwner);
                 assertSame(descriptor, actualForm);
                 assertTrue(owner.getForms().contains(actualForm));

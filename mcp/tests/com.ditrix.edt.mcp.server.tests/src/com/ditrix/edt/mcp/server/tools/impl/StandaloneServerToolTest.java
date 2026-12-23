@@ -1031,9 +1031,9 @@ public class StandaloneServerToolTest
         {
             return ReadResult.readable(List.of(
                 new SessionInfo("11111111-1111-1111-1111-111111111111", 1L, "Designer", "agent", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    "host", null, null, true), //$NON-NLS-1$
+                    "host", null, null, true, "1"), //$NON-NLS-1$ //$NON-NLS-2$
                 new SessionInfo("22222222-2222-2222-2222-222222222222", 2L, "1CV8C", "alice", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    "host", null, null, false))); //$NON-NLS-1$
+                    "host", null, null, false, "2"))); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
         @Override

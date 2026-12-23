@@ -56,12 +56,13 @@ final class ProblemMarkers
         // Past the page a marker is only MATCHED (no row is built, and the object presentation - the one
         // model read - is read only when an objects filter needs it), so counting stays cheap.
         forEachScopedProject(markersByProject, bmModelManager, context, (projectObjects, projectMarkers) -> {
+            MarkerRows.RowFilter filter = new MarkerRows.RowFilter(context.severityFilter, context.checkId,
+                projectObjects, context.modulePathKeys, context.exactScope);
             for (Marker marker : projectMarkers)
             {
                 // The modulePaths filter is part of the match, so it narrows the stream BEFORE the page.
-                MarkerRows.Match match = MarkerRows.matchOf(marker, context.severityFilter, context.checkId,
-                    projectObjects, context.modulePathKeys, context.checkRepository, context.unresolvedFilteredOut,
-                    context.exactScope);
+                MarkerRows.Match match = MarkerRows.matchOf(marker, filter, context.checkRepository,
+                    context.unresolvedFilteredOut);
                 if (match == null)
                 {
                     continue;
@@ -149,12 +150,13 @@ final class ProblemMarkers
         // Scratch counter: this second look must not double the unresolved-location warning of the scan.
         int[] scratch = new int[1];
         forEachScopedProject(markersByProject, bmModelManager, context, (projectObjects, projectMarkers) -> {
+            MarkerRows.RowFilter anySeverity = new MarkerRows.RowFilter(null, context.checkId, projectObjects,
+                context.modulePathKeys, context.exactScope);
             for (Marker marker : projectMarkers)
             {
                 MarkerSeverity severity = marker.getSeverity() != null ? marker.getSeverity() : MarkerSeverity.NONE;
                 if (severity != context.severityFilter
-                    && MarkerRows.matches(marker, null, context.checkId, projectObjects, context.modulePathKeys,
-                        context.checkRepository, scratch, context.exactScope))
+                    && MarkerRows.matches(marker, anySeverity, context.checkRepository, scratch))
                 {
                     counts.merge(severity, 1, Integer::sum);
                 }
@@ -302,9 +304,11 @@ final class ProblemMarkers
     static ErrorInfo buildIfMatches(Marker marker, ProblemFilter filter, ICheckRepository checkRepository,
         IFixRepository fixRepository, int[] unresolvedShown, int[] unresolvedFilteredOut)
     {
-        return MarkerRows.buildIfMatches(marker, filter.severity(), filter.checkId(), filter.objects(),
-            filter.modulePathKeys(), checkRepository, fixRepository, unresolvedShown, unresolvedFilteredOut,
-            filter.exactScope(), ErrorInfo::new);
+        return MarkerRows.buildIfMatches(marker,
+            new MarkerRows.RowFilter(filter.severity(), filter.checkId(), filter.objects(), filter.modulePathKeys(),
+                filter.exactScope()),
+            new MarkerRows.Repositories(checkRepository, fixRepository), unresolvedShown, unresolvedFilteredOut,
+            ErrorInfo::new);
     }
 
     /**

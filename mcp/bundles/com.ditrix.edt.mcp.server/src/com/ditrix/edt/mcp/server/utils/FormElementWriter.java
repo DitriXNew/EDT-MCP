@@ -86,6 +86,14 @@ public final class FormElementWriter
          */
         public final int tailSegments;
 
+        /**
+         * The owner of an attribute-COLUMN address: the form attribute's name and, for an additional column,
+         * its table segments ({@code null} for a collection column).
+         */
+        record ColumnOwner(String attributeName, List<String> tablePathSegments)
+        {
+        }
+
         FormMemberRef(String formPath, String kindToken, String name, String itemKindToken,
             String itemName, int tailSegments)
         {
@@ -93,22 +101,17 @@ public final class FormElementWriter
         }
 
         FormMemberRef(String formPath, String kindToken, String name, String itemKindToken,
-            String itemName, String ownerAttributeName, int tailSegments)
-        {
-            this(formPath, kindToken, name, itemKindToken, itemName, ownerAttributeName, null, tailSegments);
-        }
-
-        FormMemberRef(String formPath, String kindToken, String name, String itemKindToken,
-            String itemName, String ownerAttributeName, List<String> tablePathSegments, int tailSegments)
+            String itemName, ColumnOwner column, int tailSegments)
         {
             this.formPath = formPath;
             this.kindToken = kindToken;
             this.name = name;
             this.itemKindToken = itemKindToken;
             this.itemName = itemName;
-            this.ownerAttributeName = ownerAttributeName;
-            this.tablePathSegments = tablePathSegments == null ? null
-                : Collections.unmodifiableList(new ArrayList<>(tablePathSegments));
+            this.ownerAttributeName = column == null ? null : column.attributeName();
+            List<String> segments = column == null ? null : column.tablePathSegments();
+            this.tablePathSegments = segments == null ? null
+                : Collections.unmodifiableList(new ArrayList<>(segments));
             this.tailSegments = tailSegments;
         }
 

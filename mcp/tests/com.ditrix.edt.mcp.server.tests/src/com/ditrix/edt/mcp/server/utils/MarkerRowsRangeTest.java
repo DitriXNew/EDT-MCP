@@ -122,8 +122,9 @@ public class MarkerRowsRangeTest
         when(marker.getCheckId()).thenReturn("SU23");
         ICheckRepository repository = mock(ICheckRepository.class);
         when(repository.getUidForShortUid("SU23", project)).thenReturn(new CheckUid("probe-check", "probe.plugin"));
-        MarkerRows.Row row = MarkerRows.buildIfMatches(marker, null, null, Collections.emptySet(),
-            repository, null, new int[] {0}, new int[] {0}, false, MarkerRows.Row::new);
+        MarkerRows.Row row = MarkerRows.buildIfMatches(marker,
+            new MarkerRows.RowFilter(null, null, Collections.emptySet(), Collections.emptySet(), false),
+            new MarkerRows.Repositories(repository, null), new int[] {0}, new int[] {0}, MarkerRows.Row::new);
         assertEquals("ProbeProject", row.project);
         assertEquals("probe-check", row.checkId);
         assertEquals("probe.plugin", row.contributorId);
@@ -134,8 +135,9 @@ public class MarkerRowsRangeTest
     {
         Marker marker = mock(Marker.class);
         when(marker.getExtraInfo()).thenReturn(info);
-        return MarkerRows.buildIfMatches(marker, null, null, Collections.emptySet(), null, null,
-            new int[] {0}, new int[] {0}, false, MarkerRows.Row::new);
+        return MarkerRows.buildIfMatches(marker,
+            new MarkerRows.RowFilter(null, null, Collections.emptySet(), Collections.emptySet(), false),
+            new MarkerRows.Repositories(null, null), new int[] {0}, new int[] {0}, MarkerRows.Row::new);
     }
 
     private static ExtraInfo info(Integer offset, Integer length)

@@ -211,8 +211,9 @@ final class CreateFormHandler
         }
         // The address the caller sent rides along: a refused DUPLICATE names it as the route that
         // changes the existing binding (issue #628).
-        String err = FormHandlerWriter.createHandler(container, spec.eventName, spec.procName,
-            spec.version, spec.langCode, spec.callType, spec.createdKind, normFqn);
+        String err = FormHandlerWriter.createHandler(container,
+            new FormHandlerWriter.HandlerSpec(spec.eventName, spec.procName, spec.callType), spec.version,
+            spec.langCode, spec.createdKind, normFqn);
         if (err != null)
         {
             // A refusal: createHandler RAISES a model/platform failure (modelLacks) and only

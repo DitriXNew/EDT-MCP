@@ -46,15 +46,15 @@ public class InfobaseSessionsToolTest
 {
     private static final SessionInfo DESIGNER = new SessionInfo(
         "11111111-1111-1111-1111-111111111111", 1L, "Designer", "agent", "host", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        "2026-01-01T10:00:00", "2026-01-01T10:01:00", true); //$NON-NLS-1$ //$NON-NLS-2$
+        "2026-01-01T10:00:00", "2026-01-01T10:01:00", true, "1"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     private static final SessionInfo CLIENT = new SessionInfo(
         "22222222-2222-2222-2222-222222222222", 42L, "1CV8C", "User", "desk", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        "2026-01-01T10:02:00", "2026-01-01T10:03:00", false); //$NON-NLS-1$ //$NON-NLS-2$
+        "2026-01-01T10:02:00", "2026-01-01T10:03:00", false, "42"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     private static final SessionInfo SECOND_CLIENT = new SessionInfo(
         "33333333-3333-3333-3333-333333333333", 43L, "1CV8C", "Other", "desk2", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-        "2026-01-01T10:04:00", "2026-01-01T10:05:00", false); //$NON-NLS-1$ //$NON-NLS-2$
+        "2026-01-01T10:04:00", "2026-01-01T10:05:00", false, "43"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     @Test
     public void metadataDeclaresJsonInfobaseDataTool()
@@ -197,7 +197,7 @@ public class InfobaseSessionsToolTest
     {
         SessionInfo upperCase = new SessionInfo(
             "024CDB6E-D089-45D5-B9EC-9ACB561CD9F1", 10L, "1CV8C", "User", "desk", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "2026-01-01T10:02:00", "2026-01-01T10:03:00", false); //$NON-NLS-1$ //$NON-NLS-2$
+            "2026-01-01T10:02:00", "2026-01-01T10:03:00", false, "10"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue("a UUID differing only in case is the SAME live session", //$NON-NLS-1$
             InfobaseSessionsTool.containsSessionId(List.of(upperCase),
                 "024cdb6e-d089-45d5-b9ec-9acb561cd9f1")); //$NON-NLS-1$
@@ -257,10 +257,10 @@ public class InfobaseSessionsToolTest
     {
         SessionInfo partlyInvalid = new SessionInfo(
             "Ivanov", 42L, "Ivanov Ivanovich <ivanov@corp>", "User", "desk", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "started yesterday", "active whenever", false); //$NON-NLS-1$ //$NON-NLS-2$
+            "started yesterday", "active whenever", false, "42"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         SessionInfo entirelyInvalid = new SessionInfo(
             "Petrov", -7L, "Petrov Petr <petrov@corp>", "User", "desk", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "unknown", "unknown", false); //$NON-NLS-1$ //$NON-NLS-2$
+            "unknown", "unknown", false, "-7"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         InfobaseSessionsTool.Selection selection = InfobaseSessionsTool.selectSessions(
             List.of(partlyInvalid, entirelyInvalid), "99", false); //$NON-NLS-1$
 
