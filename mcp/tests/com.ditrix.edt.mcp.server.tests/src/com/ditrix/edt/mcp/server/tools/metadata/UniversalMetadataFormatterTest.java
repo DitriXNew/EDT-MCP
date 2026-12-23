@@ -254,7 +254,7 @@ public class UniversalMetadataFormatterTest
         Catalog cat = MdClassFactory.eINSTANCE.createCatalog();
         cat.setName("Products"); //$NON-NLS-1$
         cat.setObjectBelonging(ObjectBelonging.ADOPTED);
-        cat.getAttributes().add(newAttribute("ext_Channel", "Channel", "String")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        cat.getAttributes().add(newAttribute("ext_Channel", "Channel", "Number")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         CatalogForm form = MdClassFactory.eINSTANCE.createCatalogForm();
         form.setName("ext_ItemForm"); //$NON-NLS-1$
         form.getSynonym().put(EN, "Item"); //$NON-NLS-1$
@@ -263,7 +263,7 @@ public class UniversalMetadataFormatterTest
 
         String md = f.format(cat, false, EN);
         assertTrue(md, md.contains("| Name | Synonym | Type | Origin |")); //$NON-NLS-1$
-        assertTrue(md, md.contains("| ext_Channel | Channel | String | extension |")); //$NON-NLS-1$
+        assertTrue(md, md.contains("| ext_Channel | Channel | Number | extension |")); //$NON-NLS-1$
         assertTrue(md, md.contains("| Name | Synonym | Form Type | Origin |")); //$NON-NLS-1$
         assertTrue(md, md.contains("| ext_ItemForm | Item | Managed | extension |")); //$NON-NLS-1$
     }
