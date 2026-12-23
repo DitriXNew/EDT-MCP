@@ -100,8 +100,9 @@ public final class McpJobs
             }
         };
         job.addJobChangeListener(listener);
-        try { platform.schedule(job); }
-        catch (RuntimeException | Error e) { job.removeJobChangeListener(listener); finished.run(); throw e; }
+        boolean scheduled = false;
+        try { platform.schedule(job); scheduled = true; }
+        finally { if (!scheduled) { job.removeJobChangeListener(listener); finished.run(); } }
         // The job manager tells the listeners that it took a job before schedule() returns. Without that the
         // job declined to be scheduled, or the manager refused it: no event of it will ever come, so nothing
         // may be kept for one. (Its state says nothing here: a job that ran already is idle again.)

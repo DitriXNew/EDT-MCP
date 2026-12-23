@@ -715,10 +715,10 @@ final class VectorCache {
                 sweepCompactionTemps(id);
             }
         }
-        List<Path> registered;
-        try { registered = workspaces(); }
+        List<Path> workspaces;
+        try { workspaces = workspaces(); }
         catch (IOException e) { lastPruneSkipped.incrementAndGet(); return null; }
-        return new PruneSnapshot(registered, entries(), stampValue());
+        return new PruneSnapshot(workspaces, entries(), stampValue());
     }
 
     // Writes the retained entries of a pack to tmp; the compacted pack when that removed or shrank anything, else null.

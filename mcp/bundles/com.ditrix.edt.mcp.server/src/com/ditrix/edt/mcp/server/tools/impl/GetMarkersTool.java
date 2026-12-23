@@ -420,7 +420,7 @@ public class GetMarkersTool implements IMcpTool
      * Collects task markers of a specific type from a project into {@code rows}.
      * <p>
      * The {@code seen} set is shared across the calls for the different task
-     * marker types so that a task surfacing under both (e.g. a BSL TODO that
+     * marker types so that a task surfacing under both (e.g. a BSL task comment that
      * matches both the base task marker and the Xtext task marker subtype) is
      * added once, while any task unique to either type is preserved.
      */

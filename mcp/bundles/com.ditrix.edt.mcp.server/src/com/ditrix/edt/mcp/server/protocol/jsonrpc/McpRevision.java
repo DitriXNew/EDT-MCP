@@ -1,6 +1,7 @@
 package com.ditrix.edt.mcp.server.protocol.jsonrpc;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -30,10 +31,16 @@ public final class McpRevision
         return versions;
     }
 
-    public static Map<?, ?> metadata(JsonRpcRequest request)
+    /** The request's {@code params._meta}, keyed by name; empty when there is none. */
+    public static Map<String, Object> metadata(JsonRpcRequest request)
     {
-        return request.getParams() != null && request.getParams().get(META) instanceof Map<?, ?> fields
-            ? fields : Map.of();
+        if (request.getParams() == null || !(request.getParams().get(META) instanceof Map<?, ?> fields))
+        {
+            return Map.of();
+        }
+        Map<String, Object> named = new LinkedHashMap<>();
+        fields.forEach((key, value) -> named.put(String.valueOf(key), value));
+        return named;
     }
 
     /** Returns the refusal, or admits this message after any transport-specific mirror check. */
@@ -59,7 +66,7 @@ public final class McpRevision
                 "Unsupported protocol version. Retry with a supported version.", data);
         }
         if (request.hasIdMember() && (request.getId() == null
-            || request.getId() instanceof Number number && !number.toString().matches("-?[0-9]+")))
+            || request.getId() instanceof Number number && !number.toString().matches("-?\\d+")))
         {
             return JsonRpcErrors.invalidRequest(id);
         }

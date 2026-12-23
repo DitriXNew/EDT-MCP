@@ -335,7 +335,7 @@ public final class InputSchemaCompactor
         // and structure - and cannot tell that the signatures were dropped rather than
         // absent. includeComments=true does not bring them back.
         keep.put("get_module_structure", asSet(RESPONSE_FORMAT)); //$NON-NLS-1$
-        // The module is resolved in projectName, so a breakpoint by coordinates is refused without it;
+        // The module is resolved in projectName, so a breakpoint by coordinates is refused without it, and
         // remove_breakpoint cannot mark it required.
         keep.put("set_breakpoint", asSet(McpKeys.PROJECT_NAME));
         keep.put("remove_breakpoint", asSet(McpKeys.PROJECT_NAME));

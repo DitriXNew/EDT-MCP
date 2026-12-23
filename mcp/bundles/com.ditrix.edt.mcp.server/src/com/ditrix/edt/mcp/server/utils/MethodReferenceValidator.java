@@ -237,7 +237,7 @@ public final class MethodReferenceValidator
         for (int i = declLine; i <= found.endLine && i < lines.size(); i++)
         {
             // Mask string literals and strip a trailing inline comment BEFORE matching: neither a
-            // signature comment (`Procedure Foo() // TODO: Export`) nor a parameter default carrying
+            // signature comment (`Procedure Foo() // see Export`) nor a parameter default carrying
             // the word (`Procedure Foo(P = "Export")`) may count as the Export modifier.
             String line = maskStringsAndStripComment(lines.get(i));
             if (EXPORT_KEYWORD_PATTERN.matcher(line).find())

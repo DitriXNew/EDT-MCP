@@ -20,6 +20,9 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.*;
 import static com.ditrix.edt.mcp.server.semantic.UiMessages.text;
 
 final class SemanticUi {
+    private SemanticUi() {
+    }
+
     private static final String TITLE = "title";
     private static final String DOWNLOAD_TITLE = "downloadTitle";
     private static final String PREVIEW_UNAVAILABLE = "previewUnavailable";

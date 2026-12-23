@@ -153,7 +153,7 @@ public final class AdoptedUpdate
     }
 
     /** The answer of {@code action='status'}. */
-    public static String status(IProject base, Supplier<MetadataScope> scope, String normFqn, IExtensionProject target,
+    public static String statusAnswer(IProject base, Supplier<MetadataScope> scope, String normFqn, IExtensionProject target,
         IModelObjectAdopter adopter)
     {
         Inspection inspection = inspect(base, scope, normFqn, target, adopter);
@@ -188,7 +188,7 @@ public final class AdoptedUpdate
      * The answer of {@code action='update'}: EDT's update on its own thread (never inside a read of ours), the export
      * of every top object it touched, and the staleness read again afterwards.
      */
-    public static String update(IProject base, Supplier<MetadataScope> scope, String normFqn, IExtensionProject target,
+    public static String updateAnswer(IProject base, Supplier<MetadataScope> scope, String normFqn, IExtensionProject target,
         IModelObjectAdopter adopter)
     {
         String extName = target.getProject().getName();

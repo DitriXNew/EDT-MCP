@@ -24,11 +24,11 @@ public class InitializeResult
     {
         var discovery = new JsonObject();
         discovery.add("supportedVersions", GsonProvider.get().toJsonTree(McpRevision.supported()));
-        var capabilities = GsonProvider.get().toJsonTree(getCapabilities()).getAsJsonObject();
+        var advertised = GsonProvider.get().toJsonTree(getCapabilities()).getAsJsonObject();
         var extensions = new JsonObject();
         extensions.add(McpRevision.NS + "skills", new JsonObject());
-        capabilities.add("extensions", extensions);
-        discovery.add("capabilities", capabilities);
+        advertised.add("extensions", extensions);
+        discovery.add("capabilities", advertised);
         discovery.addProperty("instructions", getInstructions());
         return discovery;
     }

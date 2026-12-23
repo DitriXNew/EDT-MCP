@@ -2369,7 +2369,7 @@ public class WriteModuleSourceTool implements IMcpTool
         if (req.copy != null)
         {
             facts = MethodFacts.copied(req.copy.methods, req.copy.from, req.copy.fromContentHash)
-                .from(req.copy.fromProjectName);
+                .fromProject(req.copy.fromProjectName);
         }
         else if (deletedMethods != null)
         {
@@ -2463,14 +2463,14 @@ public class WriteModuleSourceTool implements IMcpTool
         MethodFacts withDuplicateWarning(String warning)
         {
             MethodFacts copy = new MethodFacts(copiedMethods, from, fromContentHash, deletedMethods, stillCalled,
-                warning, replaceAll).from(fromProjectName);
+                warning, replaceAll).fromProject(fromProjectName);
             copy.edits = edits;
             copy.structureWarning = structureWarning;
             return copy;
         }
 
         /** These facts with the copy's source project, {@code null} for the target's own (#1400). */
-        MethodFacts from(String sourceProject)
+        MethodFacts fromProject(String sourceProject)
         {
             this.fromProjectName = sourceProject;
             return this;

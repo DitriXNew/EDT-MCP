@@ -228,12 +228,28 @@ public final class AllowedRoots
         return null;
     }
 
+    /** {@code text} without its leading and trailing dashes; a loop, so a long run of dashes costs linear time. */
+    private static String trimDashes(String text)
+    {
+        int from = 0;
+        int to = text.length();
+        while (from < to && text.charAt(from) == '-')
+        {
+            from++;
+        }
+        while (to > from && text.charAt(to - 1) == '-')
+        {
+            to--;
+        }
+        return text.substring(from, to);
+    }
+
     /** The folder's last name made a legal name, unique among {@code taken} (which it joins). */
     private static String generatedName(Path folder, Set<String> taken)
     {
         String base = folder == null || folder.getFileName() == null ? "" //$NON-NLS-1$
             : NOT_NAME.matcher(folder.getFileName().toString()).replaceAll("-"); //$NON-NLS-1$
-        base = base.replaceAll("(?:^-+)|(?:-+$)", ""); //$NON-NLS-1$ //$NON-NLS-2$
+        base = trimDashes(base);
         if (base.isEmpty())
         {
             base = "root"; //$NON-NLS-1$
