@@ -39,6 +39,8 @@ public final class HeadlessReadFixture implements AutoCloseable
     public final java.util.List<Integer> parseDepths = new java.util.ArrayList<>();
     /** Runs inside every module parse of {@link #callWindowed}, after it is recorded. */
     public volatile Runnable onParse = () -> { };
+    /** The model every parse of {@link #callWindowed} answers; {@code null} for a module EDT could not load. */
+    public com._1c.g5.v8.dt.bsl.model.Module parsedModule;
     /** UI-thread dispatches (syncExec and asyncExec) of the last {@link #callWindowed}. */
     public int uiDispatches;
 
@@ -147,7 +149,9 @@ public final class HeadlessReadFixture implements AutoCloseable
         var provider = mock(com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider.class);
         var set = mock(org.eclipse.emf.ecore.resource.ResourceSet.class);
         var resource = mock(org.eclipse.emf.ecore.resource.Resource.class);
-        when(resource.getContents()).thenReturn(new org.eclipse.emf.common.util.BasicEList<>());
+        var contents = new org.eclipse.emf.common.util.BasicEList<org.eclipse.emf.ecore.EObject>();
+        if (parsedModule != null) { contents.add(parsedModule); }
+        when(resource.getContents()).thenReturn(contents);
         when(set.getResource(any(org.eclipse.emf.common.util.URI.class), anyBoolean())).thenAnswer(inv -> {
             parseDepths.add(depth);
             onParse.run();

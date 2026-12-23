@@ -159,7 +159,8 @@ public final class PlatformFailures
      * only through transparent wrappers: an {@link InvocationTargetException}, an
      * {@link ExecutionException}, an EMF {@link WrappedException}, or any throwable that adds no
      * message of its own (a {@code null} message, or one equal to {@code cause.toString()} as
-     * {@code new RuntimeException(cause)} produces). A wrapper with a meaningful message of its
+     * {@code new RuntimeException(cause)} produces), including the copy {@code ForkJoinTask} makes of a
+     * worker's NPE. A wrapper with a meaningful message of its
      * own stops the recognition: it is a different failure that merely carries the NPE. Any
      * other NPE (ours or the platform's) is not recognised. Add new signatures only for an
      * observed log entry.
@@ -272,11 +273,11 @@ public final class PlatformFailures
         Throwable current = failure;
         for (int depth = 0; current != null && depth < MAX_CAUSE_CHAIN_DEPTH; depth++)
         {
-            if (type.isInstance(current))
+            Throwable cause = current.getCause();
+            if (type.isInstance(current) && !isRethrownCopy(current, cause))
             {
                 return type.cast(current);
             }
-            Throwable cause = current.getCause();
             if (cause == null || cause == current || !isTransparentWrapper(current, cause))
             {
                 return null;
@@ -284,6 +285,16 @@ public final class PlatformFailures
             current = cause;
         }
         return null;
+    }
+
+    /**
+     * Whether {@code failure} only repeats {@code cause}: {@code ForkJoinTask} rethrows a worker's exception
+     * as a new one of the same class with the original as its cause, so the original's frames are one hop down.
+     */
+    private static boolean isRethrownCopy(Throwable failure, Throwable cause)
+    {
+        return cause != null && cause != failure && failure.getClass() == cause.getClass()
+            && isTransparentWrapper(failure, cause);
     }
 
     /** Whether {@code wrapper} only forwards {@code cause} and adds no message of its own. */

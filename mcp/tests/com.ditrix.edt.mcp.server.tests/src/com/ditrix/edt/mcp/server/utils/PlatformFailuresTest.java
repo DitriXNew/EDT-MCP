@@ -10,6 +10,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -870,6 +871,55 @@ public class PlatformFailuresTest
             new java.util.concurrent.ExecutionException("task failed", npe)));
         assertTrue(PlatformFailures.isContextRestartArtifact(
             new org.eclipse.emf.common.util.WrappedException("wrapped by EMF", npe)));
+    }
+
+    @Test
+    public void testContextRestartArtifactFoundInTheCopyForkJoinRethrows()
+    {
+        // EDT resolves a module's static features in a ForkJoinPool: the caller gets a new NPE without
+        // the Xtext frame, whose cause is the worker's own.
+        NullPointerException original = xtextDelegateNpe();
+        NullPointerException copy = rethrownByForkJoin(original);
+        assertNotSame(original, copy);
+        assertSame(original, copy.getCause());
+        assertTrue(PlatformFailures.isContextRestartArtifact(copy));
+        assertTrue(PlatformFailures.isStacklessNpe(rethrownByForkJoin(stacklessNpe())));
+
+        NullPointerException ours = rethrownByForkJoin(withTopFrame(new NullPointerException(),
+            "com.ditrix.edt.mcp.server.tools.impl.SomeTool", "execute")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse(PlatformFailures.isContextRestartArtifact(ours));
+        assertFalse(PlatformFailures.isStacklessNpe(ours));
+        NullPointerException meaningful = new NullPointerException("own message"); //$NON-NLS-1$
+        meaningful.initCause(xtextDelegateNpe());
+        assertFalse(PlatformFailures.isContextRestartArtifact(meaningful));
+    }
+
+    /** What the submitting thread catches when a fork-join worker throws {@code failure}. */
+    private static NullPointerException rethrownByForkJoin(NullPointerException failure)
+    {
+        var pool = new java.util.concurrent.ForkJoinPool(1);
+        try
+        {
+            pool.invoke(new java.util.concurrent.RecursiveAction()
+            {
+                private static final long serialVersionUID = 1L;
+
+                @Override
+                protected void compute()
+                {
+                    throw failure;
+                }
+            });
+        }
+        catch (NullPointerException e)
+        {
+            return e;
+        }
+        finally
+        {
+            pool.shutdown();
+        }
+        throw new AssertionError("the worker's failure must reach the caller"); //$NON-NLS-1$
     }
 
     @Test

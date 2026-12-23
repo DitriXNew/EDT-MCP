@@ -159,13 +159,24 @@ public final class InterceptionUtils
         }
         try
         {
-            return moduleFooter(module, extensionService());
+            return moduleFooterOrThrow(module);
         }
         catch (RuntimeException e)
         {
             Log.warning("module interception footer unavailable: " + e.getMessage()); //$NON-NLS-1$
             return null;
         }
+    }
+
+    /**
+     * As {@link #moduleFooter(Module)}, for a caller that reports a failed lookup instead of omitting the section.
+     *
+     * @param module the BSL module
+     * @return the markdown section, or {@code null} when the module has no interception links
+     */
+    public static String moduleFooterOrThrow(Module module)
+    {
+        return moduleFooter(module, extensionService());
     }
 
     static String moduleFooter(Module module, IModuleExtensionService svc)

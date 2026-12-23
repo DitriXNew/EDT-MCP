@@ -41,3 +41,4 @@ For an empty file, `startLine`/`endLine` are omitted, `totalLines` is `0`, and t
 - An object that exists but whose module was never written is refused with `write_module_source mode=replace` as the way to create it.
 - A template fqn is refused: read a template with `get_metadata_details`, edit it with `template_content`.
 - The source is returned verbatim; this tool is not dialect-aware.
+- An `Extension interception` section follows the source when extension methods intercept the module's methods, or its own methods intercept a base module. When EDT did not provide the module's model, a note says the interceptions were not read; `get_module_structure` lists them.
