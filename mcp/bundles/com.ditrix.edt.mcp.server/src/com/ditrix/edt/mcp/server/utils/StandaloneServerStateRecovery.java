@@ -25,7 +25,6 @@ import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Status;
 import org.eclipse.debug.core.ILaunch;
 import org.eclipse.debug.core.ILaunchConfiguration;
-import org.eclipse.debug.core.ILaunchConfigurationType;
 import org.eclipse.debug.core.ILaunchManager;
 import org.eclipse.swt.widgets.Shell;
 
@@ -86,12 +85,12 @@ import com.e1c.g5.dt.applications.IApplicationManager;
  */
 public final class StandaloneServerStateRecovery
 {
-    private static final String THE_EDT_APPLICATION_MANAGER_IS = "the EDT application manager is not available"; //$NON-NLS-1$
+    static final String THE_EDT_APPLICATION_MANAGER_IS = "the EDT application manager is not available"; //$NON-NLS-1$
     private static final String ANOTHER_STANDALONE_START_CURRENTLY_CLAIM = "another standalone start currently claims the server"; //$NON-NLS-1$
-    private static final String THE_STANDALONE_SERVER = "The standalone server '"; //$NON-NLS-1$
+    static final String THE_STANDALONE_SERVER = "The standalone server '"; //$NON-NLS-1$
     private static final String ACTED_ON_UNCONFIRMED_STATE = "have acted on a state nothing could confirm"; //$NON-NLS-1$
 
-    private static final int ABANDONED_LAUNCH_STATUS_CODE = 0x4C4143;
+    static final int ABANDONED_LAUNCH_STATUS_CODE = 0x4C4143;
     private static final int ABANDONED_LAUNCH_WITH_RECOVERY_STATUS_CODE = 0x4C4152;
 
     /**
@@ -119,13 +118,13 @@ public final class StandaloneServerStateRecovery
     private static final int STATE_STARTING = 1;
 
     /** @see #STATE_STARTING */
-    private static final int STATE_STARTED = 2;
+    static final int STATE_STARTED = 2;
 
     /** @see #STATE_STARTING */
     private static final int STATE_STOPPING = 3;
 
     /** @see #STATE_STARTING */
-    private static final int STATE_STOPPED = 4;
+    static final int STATE_STOPPED = 4;
 
     /**
      * How long the pre-flight waits for a server another operation is starting or stopping right
@@ -168,7 +167,7 @@ public final class StandaloneServerStateRecovery
      * A start we cannot observe arms global dialog guards until the cleanup cap, so it is worth
      * dispatching only when it has a real chance to conclude inside our remaining wait.
      */
-    private static final long MIN_RESTORATION_START_WAIT_MS = 5_000L;
+    static final long MIN_RESTORATION_START_WAIT_MS = 5_000L;
 
     /**
      * Hard cap on how long one application's {@link StopInFlight} record survives without the
@@ -202,9 +201,6 @@ public final class StandaloneServerStateRecovery
      * by construction one that nobody owns.
      */
     private static final Map<String, RecoveryGuard> STOP_LOCKS = new ConcurrentHashMap<>();
-
-    /** The server a successful recovery stop changes during the current operation. */
-    private static final ThreadLocal<OperationStop> OPERATION_STOP = new ThreadLocal<>();
 
     private StandaloneServerStateRecovery()
     {
@@ -340,159 +336,8 @@ public final class StandaloneServerStateRecovery
         IProgressMonitor monitor, Supplier<String> abandonedMessage,
         java.util.function.Consumer<ILaunch> onLaunched) throws CoreException
     {
-        Target target = resolveTarget(config);
-        // EDT's launch delegate updates the infobase itself before it starts the client, so every launch is a
-        // publication: admitted here, around the only call of the delegate, and held until that call returns.
-        // Keyed by the name the configuration states, so it holds whether or not the project resolves.
-        try (PublicationAdmission.Publication publication = PublicationAdmission.shared().admitReading(
-            () -> PublicationScope.ofName(target.projectName), "the launch of '" + config.getName() + "'")) //$NON-NLS-1$ //$NON-NLS-2$
-        {
-            if (!publication.admitted())
-            {
-                throw new CoreException(new Status(IStatus.ERROR, PluginContext.PLUGIN_ID,
-                    PublicationAdmission.refusal(publication.reservedBy(), target.projectName)
-                        + " Nothing was launched.")); //$NON-NLS-1$
-            }
-            return launchAdmitted(new LaunchCall(config, mode, monitor, abandonedMessage, onLaunched), target);
-        }
-    }
-
-    /** One synchronous call of the launch delegate, as the caller asked for it. */
-    private record LaunchCall(ILaunchConfiguration config, String mode, IProgressMonitor monitor,
-        Supplier<String> abandonedMessage, Consumer<ILaunch> onLaunched)
-    {
-    }
-
-    private static ILaunch launchAdmitted(LaunchCall call, Target target) throws CoreException
-    {
-        beginOperation();
-        try
-        {
-            return attemptLaunch(call, target);
-        }
-        catch (CoreException failure)
-        {
-            String restored = appendRestoration(PlatformFailures.describe(failure), target.project);
-            if (restored == null)
-            {
-                throw failure;
-            }
-            throw new CoreException(failureStatus(restored, failure));
-        }
-        catch (RuntimeException failure)
-        {
-            String restored = appendRestoration(PlatformFailures.describe(failure), target.project);
-            if (restored == null)
-            {
-                throw failure;
-            }
-            throw new CoreException(new Status(IStatus.ERROR, PluginContext.PLUGIN_ID, restored,
-                failure));
-        }
-        finally
-        {
-            endOperation();
-        }
-    }
-
-    /** A refusal permits one retry after a stale stop. A cancelled delegate never does. */
-    private static ILaunch attemptLaunch(LaunchCall call, Target target) throws CoreException
-    {
-        try
-        {
-            ensureStartable(target.project, null, target.applicationId);
-        }
-        catch (ApplicationException abort)
-        {
-            // The launch path reports the pre-flight refusal in the same CoreException shape.
-            throw new CoreException(
-                new Status(IStatus.ERROR, PluginContext.PLUGIN_ID, abort.getMessage(), abort));
-        }
-        try
-        {
-            return launchOnce(call);
-        }
-        catch (CoreException | RuntimeException e)
-        {
-            if (e instanceof CoreException && isAbandonedLaunch((CoreException)e))
-            {
-                throw e;
-            }
-            String refusal = refusalMessage(e);
-            if (refusal == null)
-            {
-                throw e;
-            }
-            return relaunchAfterStop(call, e, refusal, target);
-        }
-    }
-
-    /** Runs one synchronous delegate call and rejects only a cancellation attributable to it. */
-    private static ILaunch launchOnce(LaunchCall call) throws CoreException
-    {
-        AttributableCancel attributable = new AttributableCancel(call.monitor());
-        ILaunch launch = call.config().launch(call.mode(), attributable);
-        if (call.onLaunched() != null)
-        {
-            call.onLaunched().accept(launch);
-        }
-        if (attributable.wasCanceledByLaunchingThread())
-        {
-            String message = call.abandonedMessage() == null ? null : call.abandonedMessage().get();
-            if (message == null || message.isEmpty())
-            {
-                message = "The launch delegate cancelled the launch."; //$NON-NLS-1$
-            }
-            throw new CoreException(new Status(IStatus.ERROR, PluginContext.PLUGIN_ID,
-                ABANDONED_LAUNCH_STATUS_CODE, message, null));
-        }
-        return launch;
-    }
-
-    /**
-     * Stops the stale server and starts the launch again, once.
-     *
-     * @param call the launch configuration, mode, progress monitor and abandonment handling
-     * @param failure the refused first attempt
-     * @param refusal EDT's refusal message
-     * @param target the launch's project and application id, resolved once by
-     *     {@link #resolveTarget(ILaunchConfiguration)} before the first attempt
-     * @return the launch started by the retry
-     * @throws CoreException when the server could not be stopped or the retry failed too
-     */
-    private static ILaunch relaunchAfterStop(LaunchCall call, Exception failure, String refusal,
-        Target target) throws CoreException
-    {
-        String applicationId = target.applicationId;
-        IProject project = target.project;
-        Recovery recovery;
-        try
-        {
-            recovery = stopForRetry(project, applicationId,
-                () -> stopServerForRefusal(project, null, applicationId, applicationManager(),
-                    refusal));
-        }
-        catch (ApplicationException held)
-        {
-            // Same CoreException shape as the pre-flight's refusal in launchWithRecovery.
-            throw new CoreException(
-                new Status(IStatus.ERROR, PluginContext.PLUGIN_ID, held.getMessage(), held));
-        }
-        if (!recovery.recovered())
-        {
-            throw new CoreException(new Status(IStatus.ERROR, PluginContext.PLUGIN_ID,
-                staleStateError(applicationId, refusal, recovery, null), failure));
-        }
-        try
-        {
-            return launchOnce(call);
-        }
-        catch (CoreException | RuntimeException retry)
-        {
-            String message = staleStateError(applicationId, refusal, recovery,
-                PlatformFailures.describe(retry));
-            throw new CoreException(failureStatus(message, retry));
-        }
+        return StandaloneServerLaunchRecovery.launchWithRecovery(config, mode, monitor, abandonedMessage,
+            onLaunched);
     }
 
     /** Whether a failure represents a normal delegate return after its own cancellation. */
@@ -511,7 +356,7 @@ public final class StandaloneServerStateRecovery
     }
 
     /** Preserves broad abandonment while marking appended recovery detail as non-plain. */
-    private static IStatus failureStatus(String message, Throwable failure)
+    static IStatus failureStatus(String message, Throwable failure)
     {
         int code = failure instanceof CoreException && isAbandonedLaunch((CoreException)failure)
             ? ABANDONED_LAUNCH_WITH_RECOVERY_STATUS_CODE : 0;
@@ -615,7 +460,8 @@ public final class StandaloneServerStateRecovery
         }
         catch (RuntimeException failure)
         {
-            String restored = appendRestoration(PlatformFailures.describe(failure), project);
+            String restored = StandaloneServerRestoration.appendRestoration(
+                PlatformFailures.describe(failure), project);
             if (restored == null)
             {
                 throw failure;
@@ -803,7 +649,7 @@ public final class StandaloneServerStateRecovery
      * @param refusal EDT's refusal message
      * @return the outcome, never {@code null}
      */
-    private static Recovery stopServerForRefusal(IProject project, IApplication application,
+    static Recovery stopServerForRefusal(IProject project, IApplication application,
         String applicationId, IApplicationManager manager, String refusal)
     {
         String state = refusedStateName(refusal);
@@ -849,7 +695,7 @@ public final class StandaloneServerStateRecovery
     }
 
     /** Same guarded stale stop constrained by the caller's remaining operation deadline. */
-    private static Recovery stopStaleServerGuarded(IProject project, IApplication application,
+    static Recovery stopStaleServerGuarded(IProject project, IApplication application,
         String applicationId, IApplicationManager manager, long timeoutMs)
     {
         return stopGuarded(project, application, applicationId, manager, timeoutMs,
@@ -1809,7 +1655,7 @@ public final class StandaloneServerStateRecovery
     }
 
     /** Returns EDT's application manager when its plugin is available. */
-    private static IApplicationManager applicationManager()
+    static IApplicationManager applicationManager()
     {
         EdtAccess.Applications activator = EdtAccess.applications();
         return activator == null ? null : activator.getApplicationManager();
@@ -1822,7 +1668,7 @@ public final class StandaloneServerStateRecovery
      * @param applicationId the application id (never {@code null})
      * @return the guard, never {@code null}
      */
-    private static RecoveryGuard stopLockFor(IProject project, String applicationId)
+    static RecoveryGuard stopLockFor(IProject project, String applicationId)
     {
         return STOP_LOCKS.computeIfAbsent(stopLockKey(project, applicationId),
             k -> new RecoveryGuard());
@@ -1890,7 +1736,7 @@ public final class StandaloneServerStateRecovery
     }
 
     /** Shared diagnosis for an application whose dispatched stop has not reported finishing. */
-    private static String stopInFlightDetail(StopInFlight stop)
+    static String stopInFlightDetail(StopInFlight stop)
     {
         return "an earlier stop of it started " + stop.elapsedSeconds() //$NON-NLS-1$
             + "s ago and has not reported finishing"; //$NON-NLS-1$
@@ -1919,20 +1765,20 @@ public final class StandaloneServerStateRecovery
     }
 
     /** Monotonic deadline shared by the guarded steps of one recovery operation. */
-    private static long recoveryDeadline(long timeoutMs)
+    static long recoveryDeadline(long timeoutMs)
     {
         return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
     }
 
     /** Whole milliseconds still available to bounded work under a recovery deadline. */
-    private static long remainingRecoveryTimeMs(long deadline)
+    static long remainingRecoveryTimeMs(long deadline)
     {
         long remainingNanos = deadline - System.nanoTime();
         return remainingNanos <= 0L ? 0L : TimeUnit.NANOSECONDS.toMillis(remainingNanos);
     }
 
     /** Names the actual acquisition failure before any guarded ownership check could run. */
-    private static String recoveryLockFailure(Acquisition acquisition)
+    static String recoveryLockFailure(Acquisition acquisition)
     {
         return switch (acquisition)
         {
@@ -2274,23 +2120,19 @@ public final class StandaloneServerStateRecovery
     /** Starts a fresh operation-local stop record. */
     public static void beginOperation()
     {
-        OPERATION_STOP.set(new OperationStop());
+        StandaloneServerRestoration.beginOperation();
     }
 
     /** Clears the current operation-local stop record. */
     public static void endOperation()
     {
-        OPERATION_STOP.remove();
+        StandaloneServerRestoration.endOperation();
     }
 
     /** Marks that this operation completed the stop of the named server. */
     static void recordStoppedServer(String applicationId)
     {
-        OperationStop operation = OPERATION_STOP.get();
-        if (operation != null)
-        {
-            operation.applicationId = applicationId;
-        }
+        StandaloneServerRestoration.recordStoppedServer(applicationId);
     }
 
     /** Transfers a successful stop from bounded preparation to the caller's operation record. */
@@ -2299,40 +2141,17 @@ public final class StandaloneServerStateRecovery
         recordStoppedServer(applicationId);
     }
 
-    /** Appends one restore outcome when the current operation stopped a server. */
-    private static String appendRestoration(String original, IProject project)
-    {
-        OperationStop stopped = OPERATION_STOP.get();
-        if (stopped == null || stopped.applicationId == null)
-        {
-            return null;
-        }
-        RestorationAttempt attempt = restoreStoppedServer(project, stopped.applicationId, true);
-        return appendRestorationOutcome(original, attempt.launchConfigurationName,
-            applicationId -> attempt.outcome);
-    }
-
     /** Restores an operation-local stop, using the caller's known launch configuration name. */
     public static String appendRestoration(String original, IProject project,
         String launchConfigurationName)
     {
-        return appendRestorationOutcome(original, launchConfigurationName,
-            applicationId -> restoreStoppedServer(project, applicationId));
+        return StandaloneServerRestoration.appendRestoration(original, project, launchConfigurationName);
     }
 
     /** Explains why an operation-local stop is not restored while the original start is in flight. */
     public static String appendInconclusiveStartNotice(String original)
     {
-        OperationStop stopped = OPERATION_STOP.get();
-        if (stopped == null || stopped.applicationId == null)
-        {
-            return null;
-        }
-        String separator = original.endsWith(".") || original.endsWith("!") //$NON-NLS-1$ //$NON-NLS-2$
-            || original.endsWith("?") ? " " : ". "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        return original + separator + THE_STANDALONE_SERVER + stopped.applicationId
-            + "' was stopped for this operation and was left stopped instead of scheduling a " //$NON-NLS-1$
-            + "second start because the original start may still be running."; //$NON-NLS-1$
+        return StandaloneServerRestoration.appendInconclusiveStartNotice(original);
     }
 
     /** Shared next step for a start whose bounded caller returned before the start finished. */
@@ -2345,507 +2164,6 @@ public final class StandaloneServerStateRecovery
             + "launch(launchConfigurationName='" + name + "')."; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    /** Testable composition of the operation record, restore attempt, and exact message. */
-    static String appendRestoration(String original, String launchConfigurationName,
-        Restarter restarter)
-    {
-        return appendRestorationOutcome(original, launchConfigurationName,
-            applicationId -> new RestorationStartOutcome(restarter.restore(applicationId), true));
-    }
-
-    /** Same composition while retaining whether the restoration start is still in flight. */
-    static String appendRestorationOutcome(String original, String launchConfigurationName,
-        RestorationRestarter restarter)
-    {
-        OperationStop stopped = OPERATION_STOP.get();
-        if (stopped == null || stopped.applicationId == null)
-        {
-            return null;
-        }
-        String applicationId = stopped.applicationId;
-        RestorationStartOutcome restoration = restarter.restore(applicationId);
-        String restoreFailure = restoration.failure;
-        String separator = sentenceSeparator(original);
-        if (restoration.skippedMessage != null)
-        {
-            return original + separator + THE_STANDALONE_SERVER + applicationId + "' " //$NON-NLS-1$
-                + restoration.skippedMessage;
-        }
-        if (restoreFailure == null)
-        {
-            return original + separator + THE_STANDALONE_SERVER + applicationId
-                + "' was stopped for this operation and has been started again."; //$NON-NLS-1$
-        }
-        String reason = restoreFailure.trim();
-        if (reason.endsWith(".")) //$NON-NLS-1$
-        {
-            reason = reason.substring(0, reason.length() - 1);
-        }
-        String name = launchConfigurationName == null || launchConfigurationName.isEmpty()
-            ? applicationId : launchConfigurationName;
-        if (!restoration.conclusive)
-        {
-            return original + separator + THE_STANDALONE_SERVER + applicationId
-                + "' was stopped for this operation, but its restoration start did not finish " //$NON-NLS-1$
-                + "conclusively: " + reason + ". " + inconclusiveStartGuidance(name); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return original + separator + THE_STANDALONE_SERVER + applicationId
-            + "' was stopped for this operation and could NOT be started again: " //$NON-NLS-1$
-            + reason + ". Start it with launch(launchConfigurationName='" + name + "')."; //$NON-NLS-1$ //$NON-NLS-2$
-    }
-
-    private static String sentenceSeparator(String original)
-    {
-        return original.endsWith(".") || original.endsWith("!") //$NON-NLS-1$ //$NON-NLS-2$
-            || original.endsWith("?") ? " " : ". "; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-    }
-
-    /** Starts the stopped server once and retains whether a failed start may still be running. */
-    private static RestorationStartOutcome restoreStoppedServer(IProject project, String applicationId)
-    {
-        return restoreStoppedServer(project, applicationId, false).outcome;
-    }
-
-    /** Resolves every restoration prerequisite, optionally including its launch name, together. */
-    private static RestorationAttempt restoreStoppedServer(IProject project, String applicationId,
-        boolean resolveLaunchConfigurationName)
-    {
-        AtomicReference<String> launchConfigurationName = new AtomicReference<>(applicationId);
-        return runRestorationAttempt(launchConfigurationName,
-            () -> restoreStoppedServerAttempt(project, applicationId,
-                resolveLaunchConfigurationName, launchConfigurationName));
-    }
-
-    /**
-     * Keeps restoration scheduling trouble subordinate to the operation's original failure. An interrupted caller
-     * restores too: the server was stopped for its operation.
-     */
-    static RestorationAttempt runRestorationAttempt(
-        AtomicReference<String> launchConfigurationName, Supplier<RestorationAttempt> attempt)
-    {
-        try
-        {
-            return PendingInterrupt.setAside(attempt);
-        }
-        catch (Exception failure) // NOSONAR restoration must not hide the original failure
-        {
-            return new RestorationAttempt(launchConfigurationName.get(),
-                new RestorationStartOutcome(PlatformFailures.describe(failure), true));
-        }
-    }
-
-    /** Complete bounded preparation and separately bounded start for one restoration. */
-    private static RestorationAttempt restoreStoppedServerAttempt(IProject project,
-        String applicationId, boolean resolveLaunchConfigurationName,
-        AtomicReference<String> launchConfigurationName)
-    {
-        AtomicReference<RestorationPreparation> prepared = new AtomicReference<>();
-        AtomicReference<RestorationPreparationStage> stage =
-            new AtomicReference<>(RestorationPreparationStage.PHASE);
-        BoundedJob.Result bounded = BoundedJob.run(
-            "Preparing standalone-server restoration: " + applicationId, //$NON-NLS-1$
-            StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS, monitor ->
-                prepareRestoration(project, applicationId, resolveLaunchConfigurationName,
-                    launchConfigurationName, stage, prepared, monitor));
-
-        RestorationPreparation preparation = prepared.get();
-        if (BoundedJob.isInconclusive(bounded.getOutcome()) && preparation != null
-            && preparation.failure != null)
-        {
-            return new RestorationAttempt(launchConfigurationName.get(),
-                new RestorationStartOutcome(preparation.failure, true));
-        }
-        if (!bounded.isSuccess())
-        {
-            String failure = preparationFailure(applicationId, bounded, stage);
-            return new RestorationAttempt(launchConfigurationName.get(),
-                new RestorationStartOutcome(failure, true));
-        }
-        if (preparation == null)
-        {
-            return new RestorationAttempt(launchConfigurationName.get(),
-                new RestorationStartOutcome(
-                    "the standalone-server restoration precondition phase produced no result", //$NON-NLS-1$
-                    true));
-        }
-        if (preparation.failure != null)
-        {
-            return new RestorationAttempt(launchConfigurationName.get(),
-                new RestorationStartOutcome(preparation.failure, true));
-        }
-        RestorationStartOutcome outcome = restoreIfStillUnownedClaimed(project,
-            preparation.lookup.server(), applicationId,
-            StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS,
-            remainingMs -> stopStaleServerGuarded(project, preparation.lookup.application(),
-                applicationId, preparation.manager, remainingMs),
-            (claim, remainingMs) -> startRestorationWithPortGuardOutcome(preparation.service,
-                preparation.lookup.server(), applicationId, preparation.lookup.infobaseName(),
-                preparation.lookup.serverName(), new StandaloneServerSupport.StartBounds(remainingMs,
-                    StandaloneServerSupport.INCONCLUSIVE_START_GUARD_CAP_MS), claim));
-        return new RestorationAttempt(launchConfigurationName.get(), outcome);
-    }
-
-    private static void prepareRestoration(IProject project, String applicationId,
-        boolean resolveLaunchConfigurationName, AtomicReference<String> launchConfigurationName,
-        AtomicReference<RestorationPreparationStage> stage, AtomicReference<RestorationPreparation> prepared,
-        IProgressMonitor monitor) throws ApplicationException
-    {
-        if (project == null)
-        {
-            prepared.set(RestorationPreparation.failed("the project is unknown")); //$NON-NLS-1$
-            return;
-        }
-        if (resolveLaunchConfigurationName)
-        {
-            stage.set(RestorationPreparationStage.LAUNCH_CONFIGURATION);
-            try
-            {
-                launchConfigurationName.set(
-                    standaloneLaunchConfigurationName(project, applicationId));
-            }
-            catch (Exception failure) // NOSONAR discovery must not prevent restoration
-            {
-                Log.error(
-                    "Standalone server: cannot resolve its launch configuration", failure); //$NON-NLS-1$
-            }
-            if (monitor.isCanceled())
-            {
-                return;
-            }
-        }
-        stage.set(RestorationPreparationStage.PHASE);
-        IApplicationManager manager = applicationManager();
-        if (monitor.isCanceled())
-        {
-            return;
-        }
-        if (manager == null)
-        {
-            prepared.set(RestorationPreparation.failed(
-                THE_EDT_APPLICATION_MANAGER_IS));
-            return;
-        }
-        stage.set(RestorationPreparationStage.APPLICATION);
-        StandaloneServerSupport.ApplicationLookup lookup =
-            StandaloneServerSupport.lookupApplication(manager, project, applicationId);
-        if (monitor.isCanceled())
-        {
-            return;
-        }
-        prepared.set(resolveRestorationService(manager, lookup, stage));
-    }
-
-    private static RestorationPreparation resolveRestorationService(IApplicationManager manager,
-        StandaloneServerSupport.ApplicationLookup lookup, AtomicReference<RestorationPreparationStage> stage)
-    {
-        IApplication application = lookup.application();
-        if (application == null)
-        {
-            return RestorationPreparation.failed(
-                "the application could not be resolved"); //$NON-NLS-1$
-        }
-        Object server = lookup.server();
-        if (server == null)
-        {
-            return RestorationPreparation.failed(
-                "the application's standalone server could not be resolved"); //$NON-NLS-1$
-        }
-        stage.set(RestorationPreparationStage.SERVICE);
-        Object service = StandaloneServerSupport.acquireService();
-        if (service == null)
-        {
-            return RestorationPreparation.failed(
-                "the EDT standalone-server service is not available"); //$NON-NLS-1$
-        }
-        return RestorationPreparation.ready(manager, service, lookup);
-    }
-
-    private static String preparationFailure(String applicationId, BoundedJob.Result bounded,
-        AtomicReference<RestorationPreparationStage> stage)
-    {
-        if (bounded.getFailure() != null
-            && bounded.getOutcome() == BoundedJob.Outcome.COMPLETED)
-        {
-            return stage.get() == RestorationPreparationStage.APPLICATION
-                ? "the application could not be resolved: " //$NON-NLS-1$
-                    + PlatformFailures.describe(bounded.getFailure())
-                : PlatformFailures.describe(bounded.getFailure());
-        }
-        if (stage.get() == RestorationPreparationStage.APPLICATION)
-        {
-            return StandaloneServerSupport.applicationLookupFailure(applicationId,
-                StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS, bounded);
-        }
-        String target;
-        if (stage.get() == RestorationPreparationStage.SERVICE)
-        {
-            target = "the EDT standalone-server service lookup"; //$NON-NLS-1$
-        }
-        else if (stage.get() == RestorationPreparationStage.LAUNCH_CONFIGURATION)
-        {
-            target = "the standalone-server launch-configuration lookup"; //$NON-NLS-1$
-        }
-        else
-        {
-            target = "the standalone-server restoration precondition phase"; //$NON-NLS-1$
-        }
-        return StandaloneServerSupport.boundedPhaseFailure(target,
-            StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS, bounded);
-    }
-
-    /** Revalidates current ownership under the same guard used by the stale stop. */
-    static RestorationStartOutcome restoreIfStillUnowned(IProject project, Object server,
-        String applicationId, Supplier<RestorationStartOutcome> restarter)
-    {
-        return restoreIfStillUnowned(project, server, applicationId,
-            StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS, restarter);
-    }
-
-    /** Testable deadline form of the guarded ownership revalidation. */
-    static RestorationStartOutcome restoreIfStillUnowned(IProject project, Object server,
-        String applicationId, long timeoutMs, Supplier<RestorationStartOutcome> restarter)
-    {
-        return restoreIfStillUnownedClaimed(project, server, applicationId, timeoutMs,
-            remainingMs -> stopStaleServerGuarded(project, null, applicationId,
-                applicationManager(), remainingMs),
-            (claim, remainingMs) -> restarter.get());
-    }
-
-    /** Test seam that exercises the real stale-stop machinery with already-resolved EDT objects. */
-    static RestorationStartOutcome restoreIfStillUnowned(IProject project, IApplication application,
-        Object server, String applicationId, IApplicationManager manager, long timeoutMs,
-        Supplier<RestorationStartOutcome> restarter)
-    {
-        return restoreIfStillUnownedClaimed(project, server, applicationId, timeoutMs,
-            remainingMs -> stopStaleServerGuarded(project, application, applicationId, manager,
-                remainingMs),
-            (claim, remainingMs) -> restarter.get());
-    }
-
-    /** Test seam exposing the actual allowances handed to normalization and restoration. */
-    static RestorationStartOutcome restoreIfStillUnowned(IProject project, Object server,
-        String applicationId, long timeoutMs, StaleStateNormalizer normalizer,
-        TimedRestarter restarter)
-    {
-        return restoreIfStillUnownedClaimed(project, server, applicationId, timeoutMs, normalizer,
-            (claim, remainingMs) -> restarter.restore(remainingMs));
-    }
-
-    /** Normalizes stale state, then claims and dispatches restoration under the remaining wait. */
-    private static RestorationStartOutcome restoreIfStillUnownedClaimed(IProject project,
-        Object server, String applicationId, long timeoutMs, StaleStateNormalizer normalizer,
-        ClaimedRestarter restarter)
-    {
-        long deadline = recoveryDeadline(timeoutMs);
-        RecoveryGuard guard = stopLockFor(project, applicationId);
-        Acquisition acquisition = guard.lock.tryAcquire(timeoutMs, null);
-        if (!acquisition.acquired())
-        {
-            return RestorationStartOutcome.skipped(
-                "was not restored because " + recoveryLockFailure(acquisition) + "."); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        try
-        {
-            RestorationStartOutcome refusal = restorationGuardRefusal(guard);
-            if (refusal != null) { return refusal; }
-            refusal = prepareRestoration(server, deadline, normalizer);
-            if (refusal != null) { return refusal; }
-            return claimAndRestore(guard, deadline, restarter);
-        }
-        finally
-        {
-            guard.lock.unlock();
-        }
-    }
-
-    private static RestorationStartOutcome restorationGuardRefusal(RecoveryGuard guard)
-    {
-        if (guard.startClaim.get() != null)
-        {
-            return RestorationStartOutcome.skipped(
-                "is claimed by another launch that has not started it yet, so restoration " //$NON-NLS-1$
-                    + "was skipped."); //$NON-NLS-1$
-        }
-        StopInFlight stopping = guard.stopInFlight.get();
-        if (stopping != null)
-        {
-            return RestorationStartOutcome.skipped("was not restored because " //$NON-NLS-1$
-                + stopInFlightDetail(stopping) + "."); //$NON-NLS-1$
-        }
-        if (guard.hold.get() != null)
-        {
-            return RestorationStartOutcome.skipped("was not restored because " //$NON-NLS-1$
-                + "standalone_server(action='stop') holds it stopped; start it with " //$NON-NLS-1$
-                + "standalone_server(action='start')."); //$NON-NLS-1$
-        }
-        return null;
-    }
-
-    private static RestorationStartOutcome prepareRestoration(Object server, long deadline,
-        StaleStateNormalizer normalizer)
-    {
-        Integer state = serverState(server);
-        Boolean liveLaunch = hasLiveLaunch(server);
-        RestorationStartOutcome refusal = restorationStateRefusal(state, liveLaunch);
-        if (refusal != null) { return refusal; }
-        boolean stale = state.intValue() == STATE_STARTED && Boolean.FALSE.equals(liveLaunch);
-        if (stale)
-        {
-            refusal = normalizeForRestoration(deadline, normalizer);
-            if (refusal != null) { return refusal; }
-            state = serverState(server);
-            liveLaunch = hasLiveLaunch(server);
-            refusal = restorationStateRefusal(state, liveLaunch);
-            if (refusal != null) { return refusal; }
-        }
-        if (state.intValue() != STATE_STOPPED)
-        {
-            if (stale)
-            {
-                return RestorationStartOutcome.skipped(
-                    "was not restored because its stale state could not be normalized to " //$NON-NLS-1$
-                        + "STOPPED; its current state is " + stateName(state.intValue()) + "."); //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            return RestorationStartOutcome.skipped(
-                "was not restored because its current state is " + stateName(state.intValue()) //$NON-NLS-1$
-                    + ", not STOPPED."); //$NON-NLS-1$
-        }
-        if (liveLaunch == null)
-        {
-            return RestorationStartOutcome.skipped(
-                "was not restored because its owning launch could not be confirmed."); //$NON-NLS-1$
-        }
-        return null;
-    }
-
-    private static RestorationStartOutcome restorationStateRefusal(Integer state, Boolean liveLaunch)
-    {
-        if (Boolean.TRUE.equals(liveLaunch))
-        {
-            return RestorationStartOutcome.skipped(
-                "is already running under another launch, so restoration was skipped."); //$NON-NLS-1$
-        }
-        if (state == null)
-        {
-            return RestorationStartOutcome.skipped(
-                "was not restored because its current state could not be confirmed."); //$NON-NLS-1$
-        }
-        return null;
-    }
-
-    private static RestorationStartOutcome normalizeForRestoration(long deadline, StaleStateNormalizer normalizer)
-    {
-        long remainingMs = remainingRecoveryTimeMs(deadline);
-        if (remainingMs <= 0L)
-        {
-            return RestorationStartOutcome.skipped(
-                "was not restored because its stale state could not be normalized before " //$NON-NLS-1$
-                    + "the operation deadline."); //$NON-NLS-1$
-        }
-        // Re-entry stays on this thread. The reused stop's bounded Job executes only EDT
-        // cleanup; it never waits on the recovery lock held here. Give it the full
-        // remainder so a stop that fits the caller's deadline can confirm STOPPED.
-        Recovery normalization = normalizer.normalize(remainingMs);
-        if (!normalization.recovered())
-        {
-            return RestorationStartOutcome.skipped(
-                "was not restored because its stale state could not be normalized to " //$NON-NLS-1$
-                    + "STOPPED: " + normalization.detail() + "."); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        return null;
-    }
-
-    private static RestorationStartOutcome claimAndRestore(RecoveryGuard guard, long deadline,
-        ClaimedRestarter restarter)
-    {
-        long remainingMs = remainingRecoveryTimeMs(deadline);
-        if (remainingMs < MIN_RESTORATION_START_WAIT_MS)
-        {
-            return RestorationStartOutcome.skipped(
-                "was stopped for this operation and was left stopped because too little " //$NON-NLS-1$
-                    + "time remained to observe a restoration start. Start it again with " //$NON-NLS-1$
-                    + "the launch tool."); //$NON-NLS-1$
-        }
-        // The guarded start gets only this remainder; an inconclusive start retains the
-        // claim through cleanup.
-        StartClaim claim = new StartClaim(guard);
-        guard.startClaim.set(claim);
-        try
-        {
-            return restarter.restore(claim, remainingMs);
-        }
-        finally
-        {
-            claim.closeIfNotHandedOff();
-        }
-    }
-
-    /** Starts a restoration while refusing any port rewrite and retaining its specific failure. */
-    static String startRestorationWithPortGuard(Object service, Object server, String applicationId,
-        String infobaseName, String serverName)
-    {
-        return startRestorationWithPortGuardOutcome(service, server, applicationId, infobaseName,
-            serverName).failure;
-    }
-
-    /** Testable deadline form of the real guarded restoration path. */
-    static String startRestorationWithPortGuard(Object service, Object server, String applicationId,
-        String infobaseName, String serverName, long timeoutMs, long cleanupCapMs)
-    {
-        return startRestorationWithPortGuardOutcome(service, server, applicationId, infobaseName,
-            serverName, new StandaloneServerSupport.StartBounds(timeoutMs, cleanupCapMs), null).failure;
-    }
-
-    /** Same guarded restoration while preserving whether its start is still in flight. */
-    private static RestorationStartOutcome startRestorationWithPortGuardOutcome(Object service,
-        Object server, String applicationId, String infobaseName, String serverName)
-    {
-        return startRestorationWithPortGuardOutcome(service, server, applicationId, infobaseName,
-            serverName, new StandaloneServerSupport.StartBounds(StandaloneServerSupport.SERVER_OPERATION_TIMEOUT_MS,
-                StandaloneServerSupport.INCONCLUSIVE_START_GUARD_CAP_MS), null);
-    }
-
-    /** Runs restoration through the same bounded, composite-guard helper as the direct start. */
-    private static RestorationStartOutcome startRestorationWithPortGuardOutcome(Object service,
-        Object server, String applicationId, String infobaseName, String serverName,
-        StandaloneServerSupport.StartBounds bounds, StartClaim startClaim)
-    {
-        StandaloneServerPortConflictPolicy portPolicy = StandaloneServerPortConflictPolicy.CANCEL;
-        Runnable claimCleanup = startClaim == null ? null : startClaim::close;
-        Runnable claimHandoff = startClaim == null ? null : startClaim::handoff;
-        StandaloneServerSupport.GuardedStartResult result =
-            StandaloneServerSupport.startServerGuarded(service, server,
-                "Restoring standalone server: " + applicationId, ILaunchManager.DEBUG_MODE, //$NON-NLS-1$
-                new StandaloneServerSupport.ConflictGuard(infobaseName, serverName, portPolicy), bounds,
-                new StandaloneServerSupport.OperationClaim(claimCleanup, claimHandoff));
-        return new RestorationStartOutcome(result.failure(), result.conclusive());
-    }
-
-    /** Failure plus whether the underlying restoration start has definitely ended. */
-    static final class RestorationStartOutcome
-    {
-        private final String failure;
-        private final boolean conclusive;
-        private final String skippedMessage;
-
-        RestorationStartOutcome(String failure, boolean conclusive)
-        {
-            this(failure, conclusive, null);
-        }
-
-        private RestorationStartOutcome(String failure, boolean conclusive, String skippedMessage)
-        {
-            this.failure = failure;
-            this.conclusive = conclusive;
-            this.skippedMessage = skippedMessage;
-        }
-
-        static RestorationStartOutcome skipped(String message)
-        {
-            return new RestorationStartOutcome(null, true, message);
-        }
-    }
-
     /**
      * One application's bounded recovery lock, its current ordinary-start claim, and the stop
      * whose cleanup may still be running.
@@ -2854,13 +2172,13 @@ public final class StandaloneServerStateRecovery
      * serialized has necessarily ended, so what outlives the unlock has to be recorded on the
      * guard itself rather than inferred from the server's state.
      */
-    private static final class RecoveryGuard
+    static final class RecoveryGuard
     {
-        private final LaunchLock lock = new LaunchLock();
-        private final AtomicReference<StartClaim> startClaim = new AtomicReference<>();
-        private final AtomicReference<StopInFlight> stopInFlight = new AtomicReference<>();
+        final LaunchLock lock = new LaunchLock();
+        final AtomicReference<StartClaim> startClaim = new AtomicReference<>();
+        final AtomicReference<StopInFlight> stopInFlight = new AtomicReference<>();
         /** Set by an explicit {@code standalone_server} stop; refuses plugin-driven starts. */
-        private final AtomicReference<StopHold> hold = new AtomicReference<>();
+        final AtomicReference<StopHold> hold = new AtomicReference<>();
     }
 
     /**
@@ -2870,7 +2188,7 @@ public final class StandaloneServerStateRecovery
      * button) never consults it. A plugin-driven start that finds the server already RUNNING with
      * a live launch (somebody started it from EDT) releases it instead of refusing.
      */
-    private static final class StopHold
+    static final class StopHold
     {
         private final Instant since = Instant.now();
     }
@@ -2887,7 +2205,7 @@ public final class StandaloneServerStateRecovery
      * also fires for a job cancelled before it ever ran), and in any case at
      * {@link #stopInFlightCapMs}.
      */
-    private static final class StopInFlight
+    static final class StopInFlight
     {
         private final RecoveryGuard guard;
         private final long startedAtMs = System.currentTimeMillis();
@@ -2922,7 +2240,7 @@ public final class StandaloneServerStateRecovery
         private final AtomicBoolean handedOff = new AtomicBoolean();
         private final AtomicBoolean released = new AtomicBoolean();
 
-        private StartClaim(RecoveryGuard guard)
+        StartClaim(RecoveryGuard guard)
         {
             this.guard = guard;
         }
@@ -2951,149 +2269,6 @@ public final class StandaloneServerStateRecovery
                 guard.startClaim.compareAndSet(this, null);
             }
         }
-    }
-
-    /** Step active when a bounded restoration preparation stops answering. */
-    private enum RestorationPreparationStage
-    {
-        PHASE,
-        LAUNCH_CONFIGURATION,
-        APPLICATION,
-        SERVICE
-    }
-
-    /** Name resolved under the preparation deadline plus the separately bounded start outcome. */
-    static final class RestorationAttempt
-    {
-        final String launchConfigurationName;
-        final RestorationStartOutcome outcome;
-
-        RestorationAttempt(String launchConfigurationName, RestorationStartOutcome outcome)
-        {
-            this.launchConfigurationName = launchConfigurationName;
-            this.outcome = outcome;
-        }
-    }
-
-    /** Values resolved together before the separately bounded restoration start. */
-    private static final class RestorationPreparation
-    {
-        private final IApplicationManager manager;
-        private final Object service;
-        private final StandaloneServerSupport.ApplicationLookup lookup;
-        private final String failure;
-
-        private RestorationPreparation(IApplicationManager manager, Object service,
-            StandaloneServerSupport.ApplicationLookup lookup, String failure)
-        {
-            this.manager = manager;
-            this.service = service;
-            this.lookup = lookup;
-            this.failure = failure;
-        }
-
-        static RestorationPreparation ready(IApplicationManager manager, Object service,
-            StandaloneServerSupport.ApplicationLookup lookup)
-        {
-            return new RestorationPreparation(manager, service, lookup, null);
-        }
-
-        static RestorationPreparation failed(String failure)
-        {
-            return new RestorationPreparation(null, null, null, failure);
-        }
-    }
-
-    /** Finds the standalone configuration that addresses this project application. */
-    private static String standaloneLaunchConfigurationName(IProject project, String applicationId)
-    {
-        if (project == null || applicationId == null)
-        {
-            return applicationId;
-        }
-        ILaunchManager launchManager = LaunchConfigUtils.getLaunchManager();
-        if (launchManager == null)
-        {
-            return applicationId;
-        }
-        ILaunchConfigurationType type = launchManager.getLaunchConfigurationType(
-            LaunchConfigUtils.STANDALONE_SERVER_LAUNCH_CONFIG_TYPE_ID);
-        if (type == null)
-        {
-            return applicationId;
-        }
-        ILaunchConfiguration exact = LaunchConfigUtils.findLaunchConfig(launchManager, type,
-            project.getName(), applicationId);
-        if (exact != null)
-        {
-            return exact.getName();
-        }
-        return delegatedConfigurationName(project, applicationId, launchManager, type);
-    }
-
-    private static String delegatedConfigurationName(IProject project, String applicationId,
-        ILaunchManager launchManager, ILaunchConfigurationType type)
-    {
-        try
-        {
-            for (ILaunchConfiguration config : launchManager.getLaunchConfigurations(type))
-            {
-                String projectName = LaunchConfigUtils.readAttribute(config,
-                    LaunchConfigUtils.ATTR_PROJECT_NAME, ""); //$NON-NLS-1$
-                if (project.getName().equals(projectName)
-                    && applicationId.equals(
-                        LaunchApplications.resolveDelegateApplicationId(config, projectName)))
-                {
-                    return config.getName();
-                }
-            }
-        }
-        catch (CoreException e)
-        {
-            Log.error("Standalone server: cannot find its launch configuration", e); //$NON-NLS-1$
-        }
-        return applicationId;
-    }
-
-    /** One operation's successfully stopped application. */
-    private static final class OperationStop
-    {
-        String applicationId;
-    }
-
-    /** Normalizes one stale STARTED/no-live-launch tuple inside the remaining deadline. */
-    @FunctionalInterface
-    interface StaleStateNormalizer
-    {
-        Recovery normalize(long timeoutMs);
-    }
-
-    /** Starts restoration with the portion of the shared deadline still available. */
-    @FunctionalInterface
-    interface TimedRestarter
-    {
-        RestorationStartOutcome restore(long timeoutMs);
-    }
-
-    /** Starts restoration while owning its persistent claim and remaining deadline. */
-    @FunctionalInterface
-    private interface ClaimedRestarter
-    {
-        RestorationStartOutcome restore(StartClaim claim, long timeoutMs);
-    }
-
-    /** Performs one conclusive restoration; {@code null} means it succeeded. */
-    @FunctionalInterface
-    interface Restarter
-    {
-        String restore(String applicationId);
-    }
-
-    /** Performs one restoration while preserving whether a failed start is still in flight. */
-    @FunctionalInterface
-    interface RestorationRestarter
-    {
-        RestorationStartOutcome restore(String applicationId);
     }
 
     /**
@@ -3746,51 +2921,6 @@ public final class StandaloneServerStateRecovery
         }
     }
 
-    /** The project and application id a launch configuration targets. */
-    private static final class Target
-    {
-        /** The launch's project, or {@code null} when it is unknown or not open. */
-        final IProject project;
-        /** The project name the configuration states, or {@code null} when it could not be read. */
-        final String projectName;
-        /** The delegate-resolved application id, or {@code null} when it could not be read. */
-        final String applicationId;
-
-        Target(IProject project, String projectName, String applicationId)
-        {
-            this.project = project;
-            this.projectName = projectName;
-            this.applicationId = applicationId;
-        }
-    }
-
-    /**
-     * The project and application a launch configuration targets, read ONCE per launch and shared
-     * by the pre-flight and the recovery (both need exactly this pair, and the recovery must not
-     * re-read a configuration whose launch has already failed).
-     *
-     * @param config the launch configuration (never {@code null})
-     * @return the target, never {@code null}; its fields are {@code null} when the configuration
-     *     could not be read
-     */
-    private static Target resolveTarget(ILaunchConfiguration config)
-    {
-        String projectName = null;
-        try
-        {
-            projectName = config.getAttribute(LaunchConfigUtils.ATTR_PROJECT_NAME, ""); //$NON-NLS-1$
-            String applicationId =
-                LaunchApplications.resolveDelegateApplicationId(config, projectName);
-            ProjectContext ctx = ProjectContext.of(projectName);
-            return new Target(ctx.isOpen() ? ctx.project() : null, projectName, applicationId);
-        }
-        catch (Exception e) // NOSONAR an unreadable config costs the pre-flight and the recovery, never the launch
-        {
-            Log.error("Standalone server: cannot read the launch configuration", e); //$NON-NLS-1$
-            // The name read so far still keys the launch's admission against a base project change.
-            return new Target(null, projectName, null);
-        }
-    }
 
     /**
      * The outcome of the recovery stop: whether EDT's server bookkeeping was returned to
