@@ -107,7 +107,7 @@ final class MetadataAttributes
      * attribute ({@code DbObjectAttribute}) declares {@code indexing} and {@code fullTextSearch}: a tabular
      * section's attribute, a register's dimension and attribute and an addressing attribute declare their own.
      */
-    static String enumFeature(BasicFeature attr, String featureName)
+    private static String enumFeature(BasicFeature attr, String featureName)
     {
         EStructuralFeature feature = attr.eClass().getEStructuralFeature(featureName);
         return feature == null ? AbstractMetadataFormatter.DASH : MetadataScalarValues.formatEnum(attr.eGet(feature));
