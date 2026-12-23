@@ -1413,7 +1413,7 @@ public class DcsSettingsWriterTest
         DcsSettingsWriter.SettingsResult planned =
             DcsSettingsWriter.planFormConditionalAppearance(null, "upsert", //$NON-NLS-1$
                 "conditionalAppearance", root, json("{\"items\":[{\"use\":true}]}"), //$NON-NLS-1$ //$NON-NLS-2$
-                LANGUAGES, Version.LATEST, null);
+                new DcsWriter.Vocabulary(null, LANGUAGES, Version.LATEST, null));
 
         assertTrue(planned.error(), planned.isSuccess());
         DataCompositionConditionalAppearance holder = planned.settings().getConditionalAppearance();
@@ -1421,7 +1421,7 @@ public class DcsSettingsWriterTest
 
         DcsSettingsWriter.SettingsResult removed =
             DcsSettingsWriter.planFormConditionalAppearance(holder, "remove", //$NON-NLS-1$
-                "conditionalAppearance", root, null, LANGUAGES, Version.LATEST, null); //$NON-NLS-1$
+                "conditionalAppearance", root, null, new DcsWriter.Vocabulary(null, LANGUAGES, Version.LATEST, null)); //$NON-NLS-1$
         assertTrue(removed.error(), removed.isSuccess());
         assertNull(removed.settings().getConditionalAppearance());
     }

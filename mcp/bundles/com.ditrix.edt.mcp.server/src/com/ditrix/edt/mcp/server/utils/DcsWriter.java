@@ -453,17 +453,16 @@ public final class DcsWriter
         TypeResolver typeResolver, DcsPresentationParser.LanguageContext languages)
     {
         return planDynamicListItems(fields, calculatedFields, parameters, action, body,
-            typeResolver, languages, Version.LATEST, null);
+            new Vocabulary(typeResolver, languages, Version.LATEST, null));
     }
 
+    /** Live-project item planner: the body is read against the target project's {@link Vocabulary}. */
     public static DynamicItemsResult planDynamicListItems(List<DataSetField> fields,
         List<DataCompositionSchemaCalculatedField> calculatedFields,
         List<DataCompositionSchemaParameter> parameters, String action, JsonObject body,
-        TypeResolver typeResolver, DcsPresentationParser.LanguageContext languages, Version version,
-        StyleValueBuilder.NamedColorResolver namedColors)
+        Vocabulary vocabulary)
     {
-        return DcsDynamicItems.planDynamicListItems(fields, calculatedFields, parameters, action, body,
-            new Vocabulary(typeResolver, languages, version, namedColors));
+        return DcsDynamicItems.planDynamicListItems(fields, calculatedFields, parameters, action, body, vocabulary);
     }
 
     /** Detached dynamic-list item plan produced by the schema item implementation. */
@@ -478,11 +477,11 @@ public final class DcsWriter
         private final Result applied;
         private final String errorJson;
 
+        /** A planned result; {@link #errorJson} is {@code null}. */
         private DynamicItemsResult(List<DataSetField> fields,
             List<DataCompositionSchemaCalculatedField> calculatedFields,
             List<DataCompositionSchemaParameter> parameters, boolean fieldsTouched,
-            boolean calculatedFieldsTouched, boolean parametersTouched, Result applied,
-            String errorJson)
+            boolean calculatedFieldsTouched, boolean parametersTouched, Result applied)
         {
             this.fields = fields;
             this.calculatedFields = calculatedFields;
@@ -491,6 +490,19 @@ public final class DcsWriter
             this.calculatedFieldsTouched = calculatedFieldsTouched;
             this.parametersTouched = parametersTouched;
             this.applied = applied;
+            this.errorJson = null;
+        }
+
+        /** A refusal: no lists, nothing touched, no applied counts. */
+        private DynamicItemsResult(String errorJson)
+        {
+            this.fields = null;
+            this.calculatedFields = null;
+            this.parameters = null;
+            this.fieldsTouched = false;
+            this.calculatedFieldsTouched = false;
+            this.parametersTouched = false;
+            this.applied = null;
             this.errorJson = errorJson;
         }
 
@@ -500,12 +512,12 @@ public final class DcsWriter
             boolean calculatedFieldsTouched, boolean parametersTouched, Result applied)
         {
             return new DynamicItemsResult(fields, calculatedFields, parameters, fieldsTouched,
-                calculatedFieldsTouched, parametersTouched, applied, null);
+                calculatedFieldsTouched, parametersTouched, applied);
         }
 
         static DynamicItemsResult failure(String errorJson)
         {
-            return new DynamicItemsResult(null, null, null, false, false, false, null, errorJson);
+            return new DynamicItemsResult(errorJson);
         }
 
         public boolean isSuccess() { return errorJson == null; }

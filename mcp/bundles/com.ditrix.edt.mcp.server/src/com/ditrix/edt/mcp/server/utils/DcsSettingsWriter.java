@@ -102,13 +102,15 @@ public final class DcsSettingsWriter
         }
     }
 
-    /** Live-project entry that additionally resolves style/palette named colors. */
+    /**
+     * Live-project entry that reads the body against the project's languages and version and
+     * additionally resolves style/palette named colors; the vocabulary's type resolver is not used.
+     */
     public static synchronized SchemaResult planSchema(DataCompositionSchema schema, String action, String type,
-        DcsAddress address, JsonObject body, DcsPresentationParser.LanguageContext languages,
-        Version version, StyleValueBuilder.NamedColorResolver namedColors)
+        DcsAddress address, JsonObject body, DcsWriter.Vocabulary vocabulary)
     {
-        return withNamedColors(namedColors,
-            () -> planSchema(schema, action, type, address, body, languages, version));
+        return withNamedColors(vocabulary.namedColors(),
+            () -> planSchema(schema, action, type, address, body, vocabulary.languages(), vocabulary.version()));
     }
 
     /** Builds a detached dynamic-list settings mutation through the same {@link #planSettings} path. */
@@ -124,17 +126,18 @@ public final class DcsSettingsWriter
      * directly at the holder, so their pointer segments are prefixed with the wrapper feature used
      * by the shared settings machinery. Appearance keys deliberately come from EDT's
      * {@link com._1c.g5.v8.dt.dcs.parameters.appearance.FormAppearanceParameters}, while every holder/item mutation retains the same semantics
-     * as schema and dynamic-list conditional appearance.
+     * as schema and dynamic-list conditional appearance. The body is read against the vocabulary's
+     * languages, version and named colors; its type resolver is not used.
      */
     public static synchronized SettingsResult planFormConditionalAppearance(
         DataCompositionConditionalAppearance current, String action, String type,
-        DcsAddress address, JsonObject body, DcsPresentationParser.LanguageContext languages,
-        Version version, StyleValueBuilder.NamedColorResolver namedColors)
+        DcsAddress address, JsonObject body, DcsWriter.Vocabulary vocabulary)
     {
         try (var scope = openParseScope())
         {
             return DcsListSettings.planFormConditionalAppearanceScoped(current,
-                new DcsListSettings.AppearanceEdit(action, type, address, body), languages, version, namedColors);
+                new DcsListSettings.AppearanceEdit(action, type, address, body), vocabulary.languages(),
+                vocabulary.version(), vocabulary.namedColors());
         }
     }
 
@@ -149,14 +152,15 @@ public final class DcsSettingsWriter
         }
     }
 
-    /** Live-project dynamic-list entry that additionally resolves style/palette named colors. */
+    /**
+     * Live-project dynamic-list entry that reads the body against the project's languages and version
+     * and additionally resolves style/palette named colors; the vocabulary's type resolver is not used.
+     */
     public static synchronized SettingsResult planDynamicList(DataCompositionSettings current, String action,
-        String type, DcsAddress address, JsonObject body,
-        DcsPresentationParser.LanguageContext languages, Version version,
-        StyleValueBuilder.NamedColorResolver namedColors)
+        String type, DcsAddress address, JsonObject body, DcsWriter.Vocabulary vocabulary)
     {
-        return withNamedColors(namedColors,
-            () -> planDynamicList(current, action, type, address, body, languages, version));
+        return withNamedColors(vocabulary.namedColors(),
+            () -> planDynamicList(current, action, type, address, body, vocabulary.languages(), vocabulary.version()));
     }
 
     /**

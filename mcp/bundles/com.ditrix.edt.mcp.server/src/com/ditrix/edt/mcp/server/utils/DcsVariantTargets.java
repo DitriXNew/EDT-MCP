@@ -19,7 +19,6 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
 import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchema;
 import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionSettings;
 import com._1c.g5.v8.dt.dcs.model.settings.SettingsVariant;
-import com._1c.g5.v8.dt.platform.version.Version;
 import com.google.gson.JsonObject;
 
 /** Resolves variant names and selectors for exact settings changes. */
@@ -27,10 +26,10 @@ final class DcsVariantTargets
 {
     private DcsVariantTargets() {}
 
-    static SchemaResult planSchemaVariant(DataCompositionSchema schema, String action,
-        DcsAddress address, JsonObject body, DcsPresentationParser.LanguageContext languages, Version version,
-        DataCompositionSettings defaultSettings, List<SettingsVariant> variants)
+    static SchemaResult planSchemaVariant(DataCompositionSchema schema, DcsAuthoring authoring,
+        DcsAddress address, JsonObject body, DataCompositionSettings defaultSettings, List<SettingsVariant> variants)
     {
+        String action = authoring.action();
         List<String> segments = address.segments();
         String pointerName = null;
         if (segments.isEmpty() || segments.size() == 1 && DcsReadFeatures.FEATURE_VARIANTS.equals(segments.get(0)))
@@ -53,7 +52,7 @@ final class DcsVariantTargets
         {
             return removeVariant(defaultSettings, variants, pointerName, match.index());
         }
-        String error = DcsVariantWriter.applyVariant(variants, pointerName, action, body, languages, version, "body"); //$NON-NLS-1$
+        String error = DcsVariantWriter.applyVariant(variants, pointerName, authoring, body, "body"); //$NON-NLS-1$
         if (error != null) return SchemaResult.failure(error);
         return DcsSchemaSettings.finishSchemaPlan(schema, address, action, defaultSettings, variants, false, true);
     }

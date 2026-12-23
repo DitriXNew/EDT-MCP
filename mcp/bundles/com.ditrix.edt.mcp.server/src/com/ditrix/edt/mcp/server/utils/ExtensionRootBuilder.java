@@ -124,14 +124,7 @@ public final class ExtensionRootBuilder
         public Spec(String baseProjectName, String name, String prefix, ConfigurationExtensionPurpose purpose, // NOSONAR the wizard's overrides plus this tool's two parameters, one each
             CompatibilityMode compatibilityMode, String comment, String synonym)
         {
-            this(baseProjectName, name, prefix, purpose, compatibilityMode, comment, synonym, true);
-        }
-
-        /** Builds a root with an explicit mapping policy; the wizard-compatible default is true. */
-        public Spec(String baseProjectName, String name, String prefix, ConfigurationExtensionPurpose purpose,
-            CompatibilityMode compatibilityMode, String comment, String synonym, boolean keepMappingByIds)
-        {
-            this.keepMappingByIds = keepMappingByIds;
+            this.keepMappingByIds = true;
             this.baseProjectName = baseProjectName;
             this.name = name;
             this.prefix = prefix;
@@ -139,6 +132,27 @@ public final class ExtensionRootBuilder
             this.compatibilityMode = compatibilityMode;
             this.comment = comment;
             this.synonym = synonym;
+        }
+
+        private Spec(Spec requested, boolean keepMappingByIds)
+        {
+            this.keepMappingByIds = keepMappingByIds;
+            this.baseProjectName = requested.baseProjectName;
+            this.name = requested.name;
+            this.prefix = requested.prefix;
+            this.purpose = requested.purpose;
+            this.compatibilityMode = requested.compatibilityMode;
+            this.comment = requested.comment;
+            this.synonym = requested.synonym;
+        }
+
+        /**
+         * This spec with an explicit mapping policy; a spec built by the constructor carries the
+         * wizard-compatible default, true.
+         */
+        public Spec withKeepMappingByIds(boolean keepMappingByIds)
+        {
+            return new Spec(this, keepMappingByIds);
         }
     }
 

@@ -144,7 +144,7 @@ public class DcsFontReproducibilityGuardTest
         else if (kind == AppearanceCatalogue.FORM)
         {
             var planned = DcsSettingsWriter.planFormConditionalAppearance(appearance, "replace",
-                "conditionalAppearance", target, new JsonObject(), null, VERSION, null);
+                "conditionalAppearance", target, new JsonObject(), new DcsWriter.Vocabulary(null, null, VERSION, null));
             assertTrue(planned.error(), planned.isSuccess());
             DcsSettingsCommit.commitConditionalAppearance(appearance, planned.settings().getConditionalAppearance());
         }

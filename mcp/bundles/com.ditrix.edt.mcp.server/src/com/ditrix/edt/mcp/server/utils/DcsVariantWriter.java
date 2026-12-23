@@ -85,9 +85,10 @@ final class DcsVariantWriter
         return new VariantName(name, null);
     }
 
-    static String applyVariant(List<SettingsVariant> variants, String pointerName, String action,
-        JsonObject body, DcsPresentationParser.LanguageContext languages, Version version, String path)
+    static String applyVariant(List<SettingsVariant> variants, String pointerName, DcsAuthoring authoring,
+        JsonObject body, String path)
     {
+        String action = authoring.action();
         String members = JsonUtils.unknownMemberError(body, path, KEY_NAME, KEY_PRESENTATION, SETTINGS);
         if (members != null)
         {
@@ -107,7 +108,7 @@ final class DcsVariantWriter
             return "action='update' could not find variant '" + name + "'. Existing variants: " //$NON-NLS-1$ //$NON-NLS-2$
                 + DcsVariantTargets.variantNames(variants) + ". Use action='upsert' to create it."; //$NON-NLS-1$
         }
-        return storeVariant(variants, action, body, languages, version, path, name, index);
+        return storeVariant(variants, authoring, body, path, name, index);
     }
 
     private static String applyVariantPresentation(JsonObject body,
@@ -165,17 +166,20 @@ final class DcsVariantWriter
         return null;
     }
 
-    private static String storeVariant(List<SettingsVariant> variants, String action, JsonObject body,
-        DcsPresentationParser.LanguageContext languages, Version version, String path, String name, int index)
+    private static String storeVariant(List<SettingsVariant> variants, DcsAuthoring authoring, JsonObject body,
+        String path, String name, int index)
     {
+        String action = authoring.action();
         boolean buildsFresh = index < 0 || ACTION_REPLACE.equals(action);
         SettingsVariant variant = buildsFresh
             ? DcsFactory.eINSTANCE.createSettingsVariant()
             : EcoreUtil.copy(variants.get(index));
         variant.setName(name);
-        String presentationError = applyVariantPresentation(body, languages, path, variant, buildsFresh, name);
+        String presentationError = applyVariantPresentation(body, authoring.languages(), path, variant, buildsFresh,
+            name);
         if (presentationError != null) return presentationError;
-        String settingsError = applyVariantSettings(action, body, languages, version, path, variant, buildsFresh);
+        String settingsError = applyVariantSettings(action, body, authoring.languages(), authoring.version(), path,
+            variant, buildsFresh);
         if (settingsError != null) return settingsError;
         if (index < 0)
         {

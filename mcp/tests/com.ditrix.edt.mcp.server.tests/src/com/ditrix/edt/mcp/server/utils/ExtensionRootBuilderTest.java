@@ -173,7 +173,8 @@ public class ExtensionRootBuilderTest
     public void explicitFalseMappingIsBuiltAndConfirmedAsFalseOnDisk()
     {
         var requested = new ExtensionRootBuilder.Spec(BASE_PROJECT, "MyExt", "Ext1_", //$NON-NLS-1$ //$NON-NLS-2$
-            ConfigurationExtensionPurpose.ADD_ON, null, "A comment", "My extension", false); //$NON-NLS-1$ //$NON-NLS-2$
+            ConfigurationExtensionPurpose.ADD_ON, null, "A comment", "My extension") //$NON-NLS-1$ //$NON-NLS-2$
+            .withKeepMappingByIds(false);
         var result = ExtensionRootBuilder.build(adopter, base, VERSION, requested);
         assertNull(result.error);
         assertFalse(result.root.isKeepMappingToExtendedConfigurationObjectsByIDs());

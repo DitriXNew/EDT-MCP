@@ -51,10 +51,11 @@ final class DcsStructureItems
         return appendGrouping(items, body, action, languages, version, where);
     }
 
-    static String replaceStructureItem(List<StructureItem> items, JsonObject body, String action,
-        DcsPresentationParser.LanguageContext languages, Version version, String where, String selector,
-        int index, StructureItem selected, AxisItemKind selectedAxisKind)
+    static String replaceStructureItem(List<StructureItem> items, JsonObject body, DcsAuthoring authoring,
+        String where, String selector, int index)
     {
+        StructureItem selected = items.get(index);
+        AxisItemKind selectedAxisKind = AxisItemKind.of(selected);
         if (!(selected instanceof DataCompositionGroup) && selectedAxisKind == null)
         {
             return "Structure item '" + selector + "' is " + selected.eClass().getName() //$NON-NLS-1$ //$NON-NLS-2$
@@ -75,15 +76,15 @@ final class DcsStructureItems
         {
             StructureItem item = axisKind.create();
             items.set(index, item);
-            return DcsAxisWriter.applyAxisItem(axisKind, item, body, new DcsAuthoring(action, languages, version),
+            return DcsAxisWriter.applyAxisItem(axisKind, item, body, authoring,
                 where + "/" + selector, items); //$NON-NLS-1$
         }
         if (DcsSettingsWriter.TYPE_GROUPING.equalsIgnoreCase(kind))
         {
             DataCompositionGroup group = DcsFactory.eINSTANCE.createDataCompositionGroup();
             items.set(index, group);
-            return DcsGroupingWriter.applyGrouping(group, body, action, languages, version,
-                where + "/" + selector, items); //$NON-NLS-1$
+            return DcsGroupingWriter.applyGrouping(group, body, authoring.action(), authoring.languages(),
+                authoring.version(), where + "/" + selector, items); //$NON-NLS-1$
         }
         return "Structure item kind '" + kind + "' at '" + where + "/" + selector //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "' is invalid. Use kind='grouping', kind='table', or kind='chart'."; //$NON-NLS-1$
