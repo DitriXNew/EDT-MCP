@@ -3,7 +3,7 @@ Literal or regex full-text search across every BSL module (`*.bsl`) under `src/`
 ## When to use
 - Find a literal string, comment, message, or regex pattern in BSL source.
 - Scope a query to objects (`objects`, `objectFqns`), module kinds (`moduleTypes`) or one metadata family (`metadataType`).
-- Use `outputMode='count'` or `'files'` first for a cheap overview before pulling full context; `'lines'` lists hits as one `name:line: text` row when you need locations, not context.
+- Use `outputMode='count'` or `'files'` first for a cheap overview before pulling full context; `'lines'` lists hits as one `name:line [method]: text` row when you need locations, not context.
 - Open a hit with `read_module_source` / `read_method_source`, passing its `fqn` and `moduleType`.
 - Finding where a method is defined when its module is unknown: try `semantic_search` with the method name first, it lists exact-name matches first. A regex over method headers here is the route when semantic search is unavailable, the method is outside its indexed scope, or it finds no exact-name match.
 
