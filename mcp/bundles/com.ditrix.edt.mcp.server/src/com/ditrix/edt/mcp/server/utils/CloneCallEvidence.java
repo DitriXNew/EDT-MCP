@@ -57,7 +57,7 @@ public final class CloneCallEvidence extends BoundedJob.CallEvidence
         Snapshot earlier = snapshot.get();
         if (earlier != null && (earlier.phase() != Phase.PLANNED || !snapshot.compareAndSet(earlier, null)))
         {
-            throw new IllegalStateException("The clone transaction has already committed; it must not run again.");
+            throw new IllegalStateException("The clone transaction is already recorded as committed.");
         }
     }
 
