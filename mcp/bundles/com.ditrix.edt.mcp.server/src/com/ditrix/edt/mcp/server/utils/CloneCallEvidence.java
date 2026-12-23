@@ -54,7 +54,11 @@ public final class CloneCallEvidence extends BoundedJob.CallEvidence
         {
             throw Refusals.state("The clone call was revoked before model entry; preview again.");
         }
-        snapshot.updateAndGet(planned -> planned != null && planned.phase() == Phase.PLANNED ? null : planned);
+        Snapshot earlier = snapshot.get();
+        if (earlier != null && (earlier.phase() != Phase.PLANNED || !snapshot.compareAndSet(earlier, null)))
+        {
+            throw new IllegalStateException("The clone transaction has already committed; it must not run again.");
+        }
     }
 
     /** Called inside the transaction, before copying, with the name checked by its current plan. */

@@ -86,6 +86,16 @@ public class CloneCallEvidenceTest
         assertThrows(IllegalStateException.class, revoked::enterTransaction);
     }
 
+    @Test
+    public void aCommittedTransactionIsNotEnteredAgainWhileItsCallStillRuns()
+    {
+        CloneCallEvidence evidence = new CloneCallEvidence();
+        plan(evidence, false);
+        evidence.committed();
+        assertThrows(IllegalStateException.class, evidence::enterTransaction);
+        committed(json(evidence.result(ToolResult.error("late").toJson())), false, true);
+    }
+
     /** Signals actual entry into the production publication wait; the publisher is released only after this. */
     private static final class Publication extends CountDownLatch
     {
