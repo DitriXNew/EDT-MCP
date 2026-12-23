@@ -174,7 +174,7 @@ public final class CloneVerification
         {
             String currentHash = BmTransactions.read(model, NAME + ": verify committed clone",
                 (tx, monitor) -> {
-                    MdObject clone = MetadataClonePlan.source((Configuration)tx.getTopObjectByFqn("Configuration"),
+                    MdObject clone = MetadataClonePlan.source((Configuration)tx.getTopObjectByFqn(CONFIGURATION),
                         expected.getKey());
                     return ContentHash.of(MetadataClonePlan.postconditionFingerprint(clone));
                 });
