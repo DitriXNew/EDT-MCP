@@ -10,8 +10,28 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
+import java.util.List;
+
+import org.eclipse.core.resources.IProject;
+import org.eclipse.emf.common.util.BasicEList;
+import org.eclipse.emf.ecore.EcorePackage;
+import org.eclipse.emf.ecore.InternalEObject;
 import org.junit.Test;
+
+import com._1c.g5.v8.bm.core.IBmCrossReference;
+import com._1c.g5.v8.bm.core.IBmEngine;
+import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.dt.rights.model.ObjectRight;
+import com._1c.g5.v8.dt.rights.model.ObjectRights;
+import com._1c.g5.v8.dt.rights.model.Right;
+import com._1c.g5.v8.dt.rights.model.RightValue;
+import com._1c.g5.v8.dt.rights.model.RightsFactory;
+import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceCollector;
 
 /**
  * Tests the project qualification of BSL reference rows. An ADOPTED copy in an extension keeps the
@@ -129,5 +149,44 @@ public class MetadataReferenceServiceTest
             MetadataReferenceService.notFoundMessage("\u0421\u043F\u0440\u0430\u0432\u043E\u0447\u043D\u0438\u043A\u0438.Missing")); //$NON-NLS-1$
         assertTrue(MetadataReferenceService.notFoundMessage("Catalog.X.Attribute.Y") //$NON-NLS-1$
             .contains("find_references only supports top-level metadata objects")); //$NON-NLS-1$
+    }
+
+    /** A role's row names the rights it allows and denies on the object; a right left at its default is not named. */
+    @Test
+    public void aRoleRowNamesTheRightsItSetsOnTheObject()
+    {
+        ObjectRights rights = mock(ObjectRights.class, withSettings().extraInterfaces(IBmObject.class));
+        when(rights.eClass()).thenReturn(RightsFactory.eINSTANCE.createObjectRights().eClass());
+        when(((IBmObject)rights).bmIsTop()).thenReturn(true);
+        when(((IBmObject)rights).bmGetFqn()).thenReturn("Role.SalesManager"); //$NON-NLS-1$
+        ObjectRight read = right("Read", RightValue.SET); //$NON-NLS-1$
+        read.getRestrictionsByCondition().add(RightsFactory.eINSTANCE.createRls());
+        when(rights.getRights()).thenReturn(new BasicEList<>(List.of(read, right("View", RightValue.SET), //$NON-NLS-1$
+            right("Insert", RightValue.PROVIDED), right("Delete", RightValue.UNSET)))); //$NON-NLS-1$ //$NON-NLS-2$
+        IBmCrossReference reference = mock(IBmCrossReference.class);
+        when(reference.getObject()).thenReturn((IBmObject)rights);
+        IBmObject target = mock(IBmObject.class, withSettings().extraInterfaces(InternalEObject.class));
+        when(target.eClass()).thenReturn(EcorePackage.Literals.EOBJECT);
+        IBmEngine engine = mock(IBmEngine.class);
+        when(engine.getBackReferences(target)).thenReturn(List.of(reference));
+        IBmModel model = mock(IBmModel.class);
+        when(model.getEngine()).thenReturn(engine);
+        ReferenceCollector collector = new ReferenceCollector(mock(IProject.class), model, target, 10,
+            ReferenceSearchBound.of(10, 1000, () -> 0L));
+        collector.scope = MetadataReferenceService.Scope.METADATA;
+        collector.collect(() -> null, project -> null);
+
+        String report = MetadataReferenceService.formatOutput("Catalog.Products", collector); //$NON-NLS-1$
+        assertTrue(report, report.contains("- Role.SalesManager - rights: Read (RLS), View; denied: Delete\n")); //$NON-NLS-1$
+    }
+
+    private static ObjectRight right(String name, RightValue value)
+    {
+        Right right = RightsFactory.eINSTANCE.createRight();
+        right.setName(name);
+        ObjectRight objectRight = RightsFactory.eINSTANCE.createObjectRight();
+        objectRight.setRight(right);
+        objectRight.setValue(value);
+        return objectRight;
     }
 }

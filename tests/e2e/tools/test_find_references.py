@@ -647,6 +647,37 @@ def test_subscriptions_on_the_whole_kind_are_listed_apart_from_the_references():
     assert_not_contains(r.text, SUBSCRIPTIONS_SECTION, "no covering subscription, no section")
 
 
+@e2e_test(tool="find_references", kind="write-metadata")
+def test_subscription_and_role_rows_say_what_they_bind():
+    """A subscription bound to Calc names its handler method, event and source on its row; a role row names the
+    rights the role sets on the catalog. Both are read with scope=metadata, the cheap route for such questions."""
+    subscription, role = "E2EFindRefsHandlerRow", "E2EFindRefsRightsRow"
+    fqn = "EventSubscription." + subscription
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "create " + fqn)
+    wait_for_project_ready()
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": fqn, "properties": [
+        {"name": "source", "value": {"types": [{"kind": "CatalogObject"}]}},
+        {"name": "handler", "value": "CommonModule.Calc.Add"}]}), "set the source and handler of " + fqn)
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Role." + role}), "create Role." + role)
+    wait_for_project_ready()
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "Role." + role, "rights": [
+        {"object": "Catalog.Catalog", "right": "Read", "value": "set"}]}), "grant Read on Catalog.Catalog")
+    wait_for_project_ready()
+
+    calc = call("find_references", {"projectName": PROJECT, "objectFqn": "CommonModule.Calc", "scope": "metadata"})
+    assert_ok(calc, "find_references on CommonModule.Calc with a bound subscription")
+    handler = [row for row in _rows(calc.text) if row.startswith("- " + fqn + " - Handler")]
+    assert len(handler) == 1, "one row for the bound subscription: %r" % _rows(calc.text)
+    assert handler[0].startswith("- " + fqn + " - Handler: Calc.Add; event "), handler
+    assert handler[0].endswith("; source CatalogObject"), handler
+
+    catalog = call("find_references", {"projectName": PROJECT, "objectFqn": "Catalog.Catalog", "scope": "metadata"})
+    assert_ok(catalog, "find_references on Catalog.Catalog with a granting role")
+    rights = [row for row in _rows(catalog.text) if "Role." + role in row]
+    assert len(rights) == 1, "one row for the role: %r" % _rows(catalog.text)
+    assert rights[0].endswith(" - rights: Read"), rights
+
+
 def _references_until(project, fqn, needle, timeout=60):
     """find_references until `needle` is listed: a freshly written caller reaches the index asynchronously."""
     deadline = time.monotonic() + timeout

@@ -117,6 +117,25 @@ final class TypeSetSubscriptions
         return new Result(found, complete);
     }
 
+    /** The type names of the subscription's source, in source order; empty when it has no source. */
+    static List<String> sourceTypeNames(EventSubscription subscription)
+    {
+        List<String> names = new ArrayList<>();
+        if (subscription.getSource() == null)
+        {
+            return names;
+        }
+        for (TypeItem item : subscription.getSource().getTypes())
+        {
+            String name = McoreUtil.getTypeName(item);
+            if (name != null)
+            {
+                names.add(name);
+            }
+        }
+        return names;
+    }
+
     /** The source's type sets that cover the object; empty when the source also names the object itself. */
     private List<String> coveringSets(EventSubscription subscription)
     {

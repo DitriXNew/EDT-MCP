@@ -52,6 +52,9 @@ import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
 import com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob;
 import com._1c.g5.v8.dt.metadata.mdclass.util.MdClassUtil;
 import com._1c.g5.v8.dt.metadata.mdtype.MdTypes;
+import com._1c.g5.v8.dt.rights.model.ObjectRight;
+import com._1c.g5.v8.dt.rights.model.ObjectRights;
+import com._1c.g5.v8.dt.rights.model.RightValue;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
@@ -65,6 +68,8 @@ public class MetadataReferenceService
     private static final String SRC = "/src/"; //$NON-NLS-1$
     private static final String LINE_NOT_RESOLVED = "line not resolved"; //$NON-NLS-1$
     private static final String UNKNOWN = "<unknown>"; //$NON-NLS-1$
+    /** The most source types a subscription row names before it counts the rest. */
+    private static final int MAX_SOURCE_TYPES = 5;
 
     /** Which part of the references a {@code find_references} search looks for. */
     public enum Scope
@@ -532,6 +537,71 @@ public class MetadataReferenceService
     }
 
     /**
+     * What a subscription bound to the searched module does: the handler method, the event and the source
+     * types, at most {@link #MAX_SOURCE_TYPES} of them. Appended after the row's {@code Handler} feature.
+     */
+    static String handlerDetail(String method, EventSubscription subscription)
+    {
+        return ": " + method + "; event " + orNotSet(subscription.getEvent()) //$NON-NLS-1$ //$NON-NLS-2$
+            + "; source " + sourceText(subscription); //$NON-NLS-1$
+    }
+
+    private static String sourceText(EventSubscription subscription)
+    {
+        List<String> names;
+        try
+        {
+            names = TypeSetSubscriptions.sourceTypeNames(subscription);
+        }
+        catch (RuntimeException e)
+        {
+            Log.warning("Cannot read the source of event subscription " + subscription.getName(), e); //$NON-NLS-1$
+            return "(not read)"; //$NON-NLS-1$
+        }
+        if (names.isEmpty())
+        {
+            return orNotSet(null);
+        }
+        int shown = Math.min(names.size(), MAX_SOURCE_TYPES);
+        String text = String.join(", ", names.subList(0, shown)); //$NON-NLS-1$
+        return names.size() > shown ? text + ", and " + (names.size() - shown) + " more" : text; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * The rights a role's row sets on the object: {@code rights:} the allowed ones, {@code denied:} the
+     * explicitly denied ones, {@code (RLS)} after a right restricted by a condition. A right left at its default
+     * is not named. Empty when the row allows and denies nothing.
+     */
+    static String rightsDetail(ObjectRights objectRights)
+    {
+        List<String> allowed = new ArrayList<>();
+        List<String> denied = new ArrayList<>();
+        for (ObjectRight right : objectRights.getRights())
+        {
+            String name = RoleRightsReader.rightNameOf(right.getRight(), null)
+                + (right.getRestrictionsByCondition().isEmpty() ? "" : " (RLS)"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (right.getValue() == RightValue.SET)
+            {
+                allowed.add(name);
+            }
+            else if (right.getValue() == RightValue.UNSET)
+            {
+                denied.add(name);
+            }
+        }
+        List<String> parts = new ArrayList<>();
+        if (!allowed.isEmpty())
+        {
+            parts.add("rights: " + String.join(", ", allowed)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (!denied.isEmpty())
+        {
+            parts.add("denied: " + String.join(", ", denied)); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return parts.isEmpty() ? "" : " - " + String.join("; ", parts); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /**
      * The paragraph of a search that the limit stopped: it collected one reference past the limit, so
      * more exist and the total is unknown. Package-visible so a test can pin the production wording.
      */
@@ -828,6 +898,10 @@ public class MetadataReferenceService
             {
                 sb.append(" - ").append(ref.feature); //$NON-NLS-1$
             }
+            if (ref.detail != null)
+            {
+                sb.append(ref.detail);
+            }
             sb.append("\n"); //$NON-NLS-1$
         }
     }
@@ -955,6 +1029,12 @@ public class MetadataReferenceService
          * {@link #sourcePath} so a caller that has nothing better keeps the previous behaviour.
          */
         public String identityPath;
+
+        /**
+         * Text the report appends after {@link #feature} on a metadata row (what a subscription binds, which
+         * rights a role sets), or {@code null}. Not part of the reference's identity.
+         */
+        public String detail;
 
         /** Constructor for metadata references. */
         public ReferenceInfo(String category, String sourcePath, String feature, IBmObject sourceObject)
@@ -1395,8 +1475,13 @@ public class MetadataReferenceService
             if (parsed.error == null && !parsed.methodName.isBlank()
                 && parsed.moduleName.equalsIgnoreCase(moduleName) && owner instanceof IBmObject source)
             {
-                addReference(new ReferenceInfo(getCategoryFromObject(source),
-                    owner.eClass().getName() + "." + owner.getName(), feature, source)); //$NON-NLS-1$
+                ReferenceInfo info = new ReferenceInfo(getCategoryFromObject(source),
+                    owner.eClass().getName() + "." + owner.getName(), feature, source); //$NON-NLS-1$
+                if (owner instanceof EventSubscription subscription)
+                {
+                    info.detail = handlerDetail(moduleName + "." + parsed.methodName, subscription); //$NON-NLS-1$
+                }
+                addReference(info);
             }
         }
 
@@ -1433,7 +1518,12 @@ public class MetadataReferenceService
                 }
                 String feature = ref.getFeature() != null ? ref.getFeature().getName() : null;
 
-                addReference(new ReferenceInfo(category, sourcePath, feature, sourceObject));
+                ReferenceInfo info = new ReferenceInfo(category, sourcePath, feature, sourceObject);
+                if (sourceObject instanceof ObjectRights rights)
+                {
+                    info.detail = rightsDetail(rights);
+                }
+                addReference(info);
             }
         }
 

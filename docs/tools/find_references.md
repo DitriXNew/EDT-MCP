@@ -37,6 +37,8 @@ subscriptions and scheduled jobs bound to a module's method), predefined-item us
 References are grouped by where they were found, e.g.:
 - `BSL Modules` - code references, each naming its module (`CommonModule.Calc Module`; `(project P)` for another project) and line numbers. `line not resolved` marks a module that refers to the object, but whose line could not be read.
 - Metadata features - objects that type-reference, contain or bind the object.
+  - A subscription bound to a common module names the handler method, event and source: `- EventSubscription.X - Handler: Module.Method; event BeforeWrite; source CatalogObject.Products` (up to 5 source types, then `and N more`). A scheduled job row stays `- Method name`.
+  - A role row names the rights the role sets on the object: `rights:` the allowed ones, `denied:` the explicitly denied ones, `(RLS)` after a right restricted by a condition.
 - `Predefined items` - usages of the object's predefined values.
 - `Field references` - field-level usages.
 
@@ -64,6 +66,7 @@ source that names the object itself is an ordinary reference. Only the searched 
   reference to that module: the name is a string. `get_method_call_hierarchy` lists such calls among the unresolved
   same-name calls (`Unresolved same-name calls`, the assignment in `Receiver set by`); `search_in_code` finds
   the literal.
+- Writing a right drops a value equal to the role's default, and for a top-level object that default follows the role's `Set rights for new objects` flag (`setForNewObjects`). A right granted through that flag is not named in a role's row, and a role with no other stored right on the object is not listed: a role missing here, or a row that does not name the right, may still grant it. Read the role with `get_metadata_details` to check the flag.
 - For a literal text search (comments, raw strings) use `search_in_code`; for a method's call graph use `get_method_call_hierarchy`.
 
 ---
