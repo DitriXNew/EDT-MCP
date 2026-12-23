@@ -16,10 +16,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.common.util.EMap;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
-import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
-import com._1c.g5.v8.dt.metadata.mdclass.ExternalDataProcessor;
-import com._1c.g5.v8.dt.metadata.mdclass.ExternalReport;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
@@ -385,23 +382,9 @@ public class GetMetadataObjectsTool implements IMcpTool
         return collectPage(scope.objects(typeToken), page, filter, filterMode, language, object -> {
             MetadataInfo info = createMetadataInfo(object, typeToken);
             // An external data processor / report carries an object module and no manager one.
-            info.hasObjectModule = hasModule(externalObjectModule(object));
+            info.hasObjectModule = hasFeatureValue(object, FEATURE_OBJECT_MODULE);
             return info;
         });
-    }
-
-    /** The object module of an external data processor / report, or {@code null}. */
-    private static Module externalObjectModule(MdObject object)
-    {
-        if (object instanceof ExternalDataProcessor)
-        {
-            return ((ExternalDataProcessor)object).getObjectModule();
-        }
-        if (object instanceof ExternalReport)
-        {
-            return ((ExternalReport)object).getObjectModule();
-        }
-        return null;
     }
 
     /**
@@ -720,16 +703,14 @@ public class GetMetadataObjectsTool implements IMcpTool
         return filter != null && !filter.isEmpty();
     }
     
-    private boolean hasModule(Module module)
-    {
-        return module != null;
-    }
-
-    /** Checks an inherited or directly declared module feature without type-specific casts. */
+    /**
+     * Checks an inherited or directly declared module feature without type-specific casts. The
+     * reference is not resolved: that would parse the module, and an unresolved one counts too.
+     */
     private boolean hasFeatureValue(MdObject object, String featureName)
     {
         EStructuralFeature feature = object.eClass().getEStructuralFeature(featureName);
-        return feature != null && object.eGet(feature) != null;
+        return feature != null && object.eGet(feature, false) != null;
     }
     
     /**
