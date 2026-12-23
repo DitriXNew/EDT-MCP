@@ -1542,7 +1542,8 @@ public class ImportConfigurationFromXmlToolTest
     }
 
     /**
-     * A directory that exists, so the path guards pass and the run reaches the import.
+     * A directory that exists and holds one external-object root, so the path and dump guards pass and the run
+     * reaches the import.
      *
      * @return the directory
      * @throws IOException when it cannot be created
@@ -1551,6 +1552,9 @@ public class ImportConfigurationFromXmlToolTest
     {
         Path dir = Files.createTempDirectory("import-cfg-e647-"); //$NON-NLS-1$
         dir.toFile().deleteOnExit();
+        // Registered after the directory, so it is deleted first and the directory is empty when its turn comes.
+        Path root = Files.writeString(dir.resolve("Proc.xml"), "<MetaDataObject/>"); //$NON-NLS-1$ //$NON-NLS-2$
+        root.toFile().deleteOnExit();
         return dir;
     }
 
