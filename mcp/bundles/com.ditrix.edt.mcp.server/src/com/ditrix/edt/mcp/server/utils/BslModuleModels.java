@@ -63,6 +63,19 @@ public final class BslModuleModels
         return loadModule(project, modulePath, true, true);
     }
 
+    /**
+     * As {@link #loadModule(IFile)}, but a context-restart failure is rethrown, as in
+     * {@link #loadModuleOrThrowOnRestart(IProject, String)}.
+     *
+     * @param file the module file
+     * @return loaded Module or null if not found
+     * @throws RuntimeException the context-restart failure, unchanged
+     */
+    public static Module loadModuleOrThrowOnRestart(IFile file)
+    {
+        return loadModule(file, true, true);
+    }
+
     /** Bulk indexing does not emit an INFO entry for each module. */
     public static Module loadModuleForIndex(IProject project, String modulePath)
     {

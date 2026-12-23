@@ -159,13 +159,34 @@ public final class InterceptionUtils
         }
         try
         {
-            return moduleFooter(module, extensionService());
+            return moduleFooterOrThrow(module);
         }
         catch (RuntimeException e)
         {
             Log.warning("module interception footer unavailable: " + e.getMessage()); //$NON-NLS-1$
             return null;
         }
+    }
+
+    /**
+     * As {@link #moduleFooter(Module)}, for a caller that reports a failed lookup instead of omitting the section.
+     *
+     * @param module the BSL module
+     * @return the markdown section, or {@code null} when the module has no interception links
+     * @throws IllegalStateException when EDT gives no interception service to ask
+     */
+    public static String moduleFooterOrThrow(Module module)
+    {
+        return moduleFooterOrThrow(module, extensionService());
+    }
+
+    static String moduleFooterOrThrow(Module module, IModuleExtensionService svc)
+    {
+        if (svc == null)
+        {
+            throw new IllegalStateException("EDT's module extension service is unavailable"); //$NON-NLS-1$
+        }
+        return moduleFooter(module, svc);
     }
 
     static String moduleFooter(Module module, IModuleExtensionService svc)

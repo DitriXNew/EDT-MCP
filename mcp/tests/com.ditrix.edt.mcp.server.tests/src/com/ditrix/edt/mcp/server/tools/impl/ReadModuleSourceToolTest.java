@@ -460,6 +460,7 @@ public class ReadModuleSourceToolTest
         {
         try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
         {
+            fixture.parsedModule = com._1c.g5.v8.dt.bsl.model.BslFactory.eINSTANCE.createModule();
             for (String name : new String[] { "EnglishName", "Код" })
             {
                 // moduleType omitted: a common module has one module.
@@ -632,6 +633,7 @@ public class ReadModuleSourceToolTest
     {
         try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
         {
+            fixture.parsedModule = com._1c.g5.v8.dt.bsl.model.BslFactory.eINSTANCE.createModule();
             String modulePath = "CommonModules/\u041a\u043e\u0434/Module.bsl"; //$NON-NLS-1$
             var file = fixture.project().getFile("src/" + modulePath); //$NON-NLS-1$
             var uri = org.eclipse.emf.common.util.URI.createPlatformResourceURI(file.getFullPath().toString(), true);
@@ -722,11 +724,46 @@ public class ReadModuleSourceToolTest
                 assertTrue(result, result.contains("totalLines: 3")); //$NON-NLS-1$
                 assertTrue(result, result.contains("\u0424\u0443\u043d\u043a\u0446\u0438\u044f \u041c\u0430\u0440\u043a\u0435\u0440() \u042d\u043a\u0441\u043f\u043e\u0440\u0442")); //$NON-NLS-1$
                 assertFalse("the footer parse never started", fixture.parseDepths.isEmpty()); //$NON-NLS-1$
+                assertTrue(result, result.endsWith(ReadModuleSourceTool.FOOTER_NOT_READ));
             }
             finally
             {
                 release.countDown();
             }
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void aFooterReadEdtFailsWhileItRestartsTheContextIsRetriedOnce() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            fixture.parsedModule = com._1c.g5.v8.dt.bsl.model.BslFactory.eINSTANCE.createModule();
+            fixture.onParse = () -> {
+                if (fixture.parseDepths.size() == 1) { throw HeadlessReadFixture.restartNpe(); }
+            };
+            String recovered = fixture.callWindowed(new ReadModuleSourceTool(), Map.of("fqn", "CommonModule.EnglishName")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("one failed parse and its retry", 2, fixture.parseDepths.size()); //$NON-NLS-1$
+            assertFalse(recovered, recovered.contains("not read")); //$NON-NLS-1$
+
+            fixture.parseDepths.clear();
+            fixture.onParse = () -> { throw HeadlessReadFixture.restartNpe(); };
+            String failed = fixture.callWindowed(new ReadModuleSourceTool(), Map.of("fqn", "CommonModule.EnglishName")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("the retry is the last attempt", 2, fixture.parseDepths.size()); //$NON-NLS-1$
+            assertEquals("the source is answered either way", recovered + ReadModuleSourceTool.FOOTER_NOT_READ, failed); //$NON-NLS-1$
+        }
+    }
+
+    @Test(timeout = 60_000)
+    public void aModuleEdtCannotLoadIsNotReportedAsHavingNoInterceptions() throws Exception
+    {
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            fixture.onParse = () -> { throw new IllegalStateException("parser blew up"); }; //$NON-NLS-1$
+            String result = fixture.callWindowed(new ReadModuleSourceTool(), Map.of("fqn", "CommonModule.EnglishName")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals("an ordinary failure is not retried", 1, fixture.parseDepths.size()); //$NON-NLS-1$
+            assertTrue(result, result.contains("totalLines")); //$NON-NLS-1$
+            assertTrue(result, result.endsWith(ReadModuleSourceTool.FOOTER_NOT_READ));
         }
     }
 }

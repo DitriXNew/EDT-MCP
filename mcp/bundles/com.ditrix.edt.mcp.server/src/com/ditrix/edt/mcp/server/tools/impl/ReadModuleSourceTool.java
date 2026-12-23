@@ -8,10 +8,12 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
 
+import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
@@ -30,6 +32,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.Refusals;
@@ -44,7 +47,12 @@ import com.ditrix.edt.mcp.server.utils.SavedModuleSource;
  */
 public class ReadModuleSourceTool implements IMcpTool
 {
-    private static final String READ_MODULE_SOURCE_INTERCEPTION_FOOTER = "read_module_source: interception footer unavailable: "; //$NON-NLS-1$
+    private static final String FOOTER_LOG_CONTEXT = "read_module_source: interception footer"; //$NON-NLS-1$
+
+    /** Replaces the interception section that could not be read; its absence would read as "none". */
+    static final String FOOTER_NOT_READ = "\n> **Extension interceptions not read:** EDT did not provide this " //$NON-NLS-1$
+        + "module's model, so extension methods that intercept it, or that it intercepts, are not listed. " //$NON-NLS-1$
+        + "get_module_structure lists them.\n"; //$NON-NLS-1$
 
     public static final String NAME = "read_module_source"; //$NON-NLS-1$
 
@@ -297,9 +305,12 @@ public class ReadModuleSourceTool implements IMcpTool
     }
 
     /**
-     * Optional windowed enrichment for the file already selected by the caller. It parses the module
-     * from its saved file inside a BM read and a heavy-parse slot, bounded by the footer deadline; a
-     * failure or a late footer only omits it.
+     * Windowed enrichment for the file already selected by the caller. It parses the module from its
+     * saved file inside a BM read and a heavy-parse slot, bounded by the footer deadline. A read EDT fails
+     * while it restarts the project's context is retried once; a footer that still could not be read is
+     * said so, because an omitted section means "no interceptions".
+     *
+     * @return the text to append, or {@code null} for nothing
      */
     private String interceptionFooter(IFile file)
     {
@@ -307,20 +318,41 @@ public class ReadModuleSourceTool implements IMcpTool
         {
             return null;
         }
+        String projectName = file.getProject().getName();
+        AtomicReference<String> footer = new AtomicReference<>();
+        ReadToolExecution.dispatchReadToolOnCaller(projectName, FOOTER_LOG_CONTEXT, () -> {
+            footer.set(parsedFooter(file, projectName));
+            return ""; //$NON-NLS-1$
+        }, e -> ""); //$NON-NLS-1$
+        String read = footer.get();
+        return read == null ? FOOTER_NOT_READ : read;
+    }
+
+    /** The footer, empty when the module has none, or {@code null} when it could not be read in time. */
+    private String parsedFooter(IFile file, String projectName)
+    {
         try
         {
             // The saved-source scope is per thread, so it opens on the job that parses; its note rides with
             // the footer, and an abandoned footer brings neither.
-            String footer = ReadToolExecution.parseOnHostBy(file.getProject(), NAME, footerDeadline.get(),
+            return ReadToolExecution.parseOnHostBy(file.getProject(), NAME, footerDeadline.get(),
                 () -> SavedModuleSource.noteUnsavedEditors(() -> {
-                    String section = InterceptionUtils.moduleFooter(BslModuleModels.loadModule(file));
+                    Module module = BslModuleModels.loadModuleOrThrowOnRestart(file);
+                    if (module == null)
+                    {
+                        return FOOTER_NOT_READ;
+                    }
+                    String section = InterceptionUtils.moduleFooterOrThrow(module);
                     return section != null ? section : ""; //$NON-NLS-1$
                 }));
-            return footer == null || footer.isEmpty() ? null : footer;
         }
         catch (RuntimeException e)
         {
-            Log.warning(READ_MODULE_SOURCE_INTERCEPTION_FOOTER + e.getMessage());
+            if (PlatformFailures.restartReason(e, projectName) != null)
+            {
+                throw e;
+            }
+            Log.warning(FOOTER_LOG_CONTEXT + " unavailable: " + e.getMessage()); //$NON-NLS-1$
             return null;
         }
     }

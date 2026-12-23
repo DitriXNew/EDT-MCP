@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -141,6 +142,15 @@ public class InterceptionUtilsTest
             + "- `fresh_Initialize` -> intercepts core method `Initialize` via `&Before`\n",
             InterceptionUtils.moduleFooter(extension, svc));
         verify(svc, never()).getExtensionModules(extension);
+    }
+
+    @Test
+    public void aMissingServiceIsNotAnEmptyLookupForACallerThatReportsFailures()
+    {
+        Module base = objectModule("Base");
+        addMethod(base, "Initialize");
+        assertThrows(IllegalStateException.class, () -> InterceptionUtils.moduleFooterOrThrow(base, null));
+        assertNull(InterceptionUtils.moduleFooterOrThrow(base, mock(IModuleExtensionService.class)));
     }
 
     @Test
