@@ -8,7 +8,6 @@ package com.ditrix.edt.mcp.server.tools.hierarchy;
 
 import java.util.Iterator;
 import java.util.List;
-import java.util.regex.Pattern;
 
 import org.eclipse.emf.ecore.EObject;
 
@@ -22,6 +21,7 @@ import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.StringLiteral;
 import com._1c.g5.v8.dt.bsl.model.UndefinedLiteral;
 import com._1c.g5.v8.dt.bsl.model.util.BslUtil;
+import com.ditrix.edt.mcp.server.utils.BslDeclarationShape;
 
 /**
  * The call that gave an unresolved receiver its value, e.g. {@code Common.CommonModule("Prices")}. Only what the
@@ -32,9 +32,6 @@ import com._1c.g5.v8.dt.bsl.model.util.BslUtil;
  */
 record ReceiverHint(String text, String name)
 {
-    /** A name or a dotted name; any other literal is not repeated in the answer. */
-    private static final Pattern OBJECT_NAME = Pattern.compile("[\\p{L}_][\\p{L}\\p{N}_]*(?:\\.[\\p{L}_][\\p{L}\\p{N}_]*)*"); //$NON-NLS-1$
-
     /**
      * @param call an unresolved call
      * @return the hint for {@code F("Name").M()}, or for {@code Var.M()} when every assignment to {@code Var} in the
@@ -101,12 +98,41 @@ record ReceiverHint(String text, String name)
             return null;
         }
         List<String> content = BslUtil.getStringLiteralContent(literal, false);
-        if (content == null || content.size() != 1 || !OBJECT_NAME.matcher(content.get(0)).matches())
+        if (content == null || content.size() != 1 || !isObjectName(content.get(0)))
         {
             return null;
         }
         String owner = accessor.getMethodAccess() instanceof DynamicFeatureAccess access
             && access.getSource() instanceof StaticFeatureAccess qualifier ? qualifier.getName() + "." : ""; //$NON-NLS-1$ //$NON-NLS-2$
         return new ReceiverHint(owner + function + "(\"" + content.get(0) + "\")", content.get(0)); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /**
+     * A name or a dotted name; any other literal is not repeated in the answer. Checked character by character, so a
+     * long literal cannot overflow the stack the way a repeated regex group can.
+     *
+     * @param text the literal's content
+     * @return {@code true} for {@code Name} or {@code Name.Name...}: each part a letter or {@code _} followed by
+     *         letters, digits or {@code _}
+     */
+    static boolean isObjectName(String text)
+    {
+        boolean partStart = true;
+        for (int c : text.codePoints().toArray())
+        {
+            if (c == '.' && !partStart)
+            {
+                partStart = true;
+            }
+            else if (partStart ? Character.isLetter(c) || c == '_' : BslDeclarationShape.isIdentifierCharacter(c))
+            {
+                partStart = false;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        return !partStart;
     }
 }

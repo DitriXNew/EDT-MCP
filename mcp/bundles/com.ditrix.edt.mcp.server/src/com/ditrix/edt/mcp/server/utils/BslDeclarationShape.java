@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-final class BslDeclarationShape
+public final class BslDeclarationShape
 {
     private BslDeclarationShape()
     {
@@ -209,12 +209,13 @@ final class BslDeclarationShape
      * points cuts a supplementary letter into two halves that are neither.
      * </p>
      *
-     * Package-visible: {@link BslWholeWordReplace} draws its word boundary with the same class (#996).
+     * Public: {@link BslWholeWordReplace} draws its word boundary with the same class (#996), and the
+     * call hierarchy's receiver hint checks a dotted name with it.
      *
      * @param codePoint the code point to test
      * @return whether it belongs in a pragma name
      */
-    static boolean isIdentifierCharacter(int codePoint)
+    public static boolean isIdentifierCharacter(int codePoint)
     {
         if (codePoint == '_')
         {

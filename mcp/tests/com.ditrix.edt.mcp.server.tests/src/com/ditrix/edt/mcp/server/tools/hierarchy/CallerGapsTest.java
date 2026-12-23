@@ -239,6 +239,22 @@ public class CallerGapsTest
         assertEquals("Common.CommonModule(\"Prices\")", ReceiverHint.of(chained).text()); //$NON-NLS-1$
     }
 
+    @Test
+    public void aHintNameIsCheckedWithoutARegexThatCanOverflowTheStack()
+    {
+        assertTrue(ReceiverHint.isObjectName("Prices")); //$NON-NLS-1$
+        assertTrue(ReceiverHint.isObjectName("Catalogs._Prices2")); //$NON-NLS-1$
+        assertTrue(ReceiverHint.isObjectName("\u0426\u0435\u043d\u044b")); //$NON-NLS-1$
+        assertFalse(ReceiverHint.isObjectName("")); //$NON-NLS-1$
+        assertFalse(ReceiverHint.isObjectName("2Prices")); //$NON-NLS-1$
+        assertFalse(ReceiverHint.isObjectName("Catalogs.")); //$NON-NLS-1$
+        assertFalse(ReceiverHint.isObjectName(".Prices")); //$NON-NLS-1$
+        assertFalse(ReceiverHint.isObjectName("Catalogs..Prices")); //$NON-NLS-1$
+        assertFalse(ReceiverHint.isObjectName("Usr=admin;Pwd=1")); //$NON-NLS-1$
+        // The old pattern's repeated group threw StackOverflowError on a name this long.
+        assertTrue(ReceiverHint.isObjectName("A" + ".B".repeat(100_000))); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     private static void assertHint(String expected, String... statements)
     {
         List<String> lines = new ArrayList<>(List.of("Procedure Run(List, Name)")); //$NON-NLS-1$
