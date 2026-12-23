@@ -39,9 +39,7 @@ final class UiState {
         if (coverage.problem() != null || coverage.message().contains("breaker open")) { return text("error"); }
         if (coverage.readiness() == Readiness.stopped && coverage.message().contains("Settings changed:")) { return text("incomplete"); }
         if (coverage.message().contains(DOWNLOADING)) { return text(DOWNLOADING); }
-        if (coverage.keywordProgress() != null && (coverage.keywordProgress().state().startsWith("Warming up")
-            || coverage.keywordProgress().state().equals("Clearing") || coverage.keywordProgress().percent() != null)
-            && !STOPPING.equals(coverage.keywordProgress().state())) { return text(INDEXING); }
+        if (keywordIndexing(coverage)) { return text(INDEXING); }
         if (coverage.message().contains("Latest job ") || coverage.keywordProgress() != null
             && STOPPING.equals(coverage.keywordProgress().state())) { return text(STOPPED); }
         if (coverage.readiness() == Readiness.ready && incomplete(coverage)) { return text("incomplete"); }
@@ -49,6 +47,12 @@ final class UiState {
             return text("keywordOnly");
         }
         return text(coverage.readiness().name());
+    }
+    /** Whether the keyword index is warming up, clearing or counting progress, and is not stopping. */
+    private static boolean keywordIndexing(Coverage coverage) {
+        var progress = coverage.keywordProgress();
+        return progress != null && (progress.state().startsWith("Warming up") || progress.state().equals("Clearing")
+            || progress.percent() != null) && !STOPPING.equals(progress.state());
     }
     static boolean incomplete(Coverage coverage) {
         return coverage.message().contains("incomplete vectors") || coverage.message().contains("incomplete vector refresh")

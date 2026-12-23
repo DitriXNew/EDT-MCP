@@ -28,6 +28,7 @@ import org.eclipse.core.runtime.OperationCanceledException;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.core.IBmObject;
+import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.derived.IDerivedDataManager;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
@@ -550,39 +551,8 @@ public class RevalidateObjectsTool implements IMcpTool
         // Find objects by FQN (read-only lookup): classifies each requested FQN into
         // found / not-found / skipped buckets and collects the bmIds to validate.
         ObjectLookupResult lookup = lookupObjectsToValidate(bmModel, objectFqns, permitScope, monitor);
-        Collection<Object> objectsToValidate = lookup.objectsToValidate;
+        scheduleFound(project, checkScheduler, lookup, permitScope != null, monitor);
 
-        // Schedule validation if we found objects
-        if (!objectsToValidate.isEmpty())
-        {
-            // Filter out any null values (shouldn't happen but defensive coding)
-            Collection<Object> validObjects = new ArrayList<>();
-            for (Object obj : objectsToValidate)
-            {
-                if (obj != null)
-                {
-                    validObjects.add(obj);
-                }
-            }
-            
-            if (!validObjects.isEmpty())
-            {
-                // Use 4-parameter version without IBmTransaction
-                // Use empty set for checkIds = validate with all checks
-                checkBudget(monitor);
-                if (permitScope == null)
-                {
-                    checkScheduler.scheduleValidation(project, Collections.emptySet(),
-                            validObjects, monitor);
-                }
-                else
-                {
-                    CheckPermits.schedule(checkScheduler, project, validObjects, lookup.permits(), monitor);
-                }
-                checkBudget(monitor);
-            }
-        }
-        
         if (!skipped.any())
         {
             return targetedAnswer(projectName, objectFqns.size(), lookup, lookup.found, null);
@@ -592,6 +562,41 @@ public class RevalidateObjectsTool implements IMcpTool
             return targetedAnswer(projectName, objectFqns.size(), lookup, checked, skipped);
         });
         return null; // NOSONAR the answer is composed once EDT has settled
+    }
+
+    /**
+     * Schedules the validation of the objects the lookup found, if any.
+     *
+     * @param permitted whether only the named objects are let through EDT's skipped checks
+     */
+    private static void scheduleFound(IProject project, ICheckScheduler checkScheduler, ObjectLookupResult lookup,
+            boolean permitted, IProgressMonitor monitor)
+    {
+        // Filter out any null values (shouldn't happen but defensive coding)
+        Collection<Object> validObjects = new ArrayList<>();
+        for (Object obj : lookup.objectsToValidate)
+        {
+            if (obj != null)
+            {
+                validObjects.add(obj);
+            }
+        }
+        if (validObjects.isEmpty())
+        {
+            return;
+        }
+        // Use 4-parameter version without IBmTransaction
+        // Use empty set for checkIds = validate with all checks
+        checkBudget(monitor);
+        if (!permitted)
+        {
+            checkScheduler.scheduleValidation(project, Collections.emptySet(), validObjects, monitor);
+        }
+        else
+        {
+            CheckPermits.schedule(checkScheduler, project, validObjects, lookup.permits(), monitor);
+        }
+        checkBudget(monitor);
     }
 
     /**
@@ -921,42 +926,42 @@ public class RevalidateObjectsTool implements IMcpTool
             for (int i = 0; i < normalizedFqns.size(); i++)
             {
                 checkBudget(monitor);
-                String normalizedFqn = normalizedFqns.get(i);
-                String originalFqn = originalFqns.get(i);
-
-                IBmObject obj = tx.getTopObjectByFqn(normalizedFqn);
-                if (obj != null)
-                {
-                    // Use bmGetId() - returns Long which is accepted by scheduleValidation
-                    long bmId = obj.bmGetId();
-                    if (bmId > 0)
-                    {
-                        Log.info("Found object: " + originalFqn + " -> bmId: " + bmId); //$NON-NLS-1$ //$NON-NLS-2$
-                        result.objectsToValidate.add(Long.valueOf(bmId));
-                        result.found.add(originalFqn);
-                        if (permitScope != null)
-                        {
-                            result.owned.put(originalFqn, CheckPermits.ownedBy(obj, permitScope, tx));
-                        }
-                    }
-                    else
-                    {
-                        // Object found but has invalid ID (transient object)
-                        Log.info("Object has invalid bmId: " + originalFqn + " -> " + bmId); //$NON-NLS-1$ //$NON-NLS-2$
-                        result.skippedNullUri.add(originalFqn);
-                    }
-                }
-                else
-                {
-                    Log.info("Object not found: " + originalFqn + " (normalized: " + normalizedFqn + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    result.notFound.add(originalFqn);
-                }
+                classify(tx, result, normalizedFqns.get(i), originalFqns.get(i), permitScope);
             }
             return null;
         });
 
         checkBudget(monitor);
         return result;
+    }
+
+    /** Puts one requested FQN into its bucket of {@code result}: found (with its bmId), transient or not found. */
+    private static void classify(IBmTransaction tx, ObjectLookupResult result, String normalizedFqn, String originalFqn,
+        IDependenciesManager permitScope)
+    {
+        IBmObject obj = tx.getTopObjectByFqn(normalizedFqn);
+        if (obj == null)
+        {
+            Log.info("Object not found: " + originalFqn + " (normalized: " + normalizedFqn + ")"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            result.notFound.add(originalFqn);
+            return;
+        }
+        // Use bmGetId() - returns Long which is accepted by scheduleValidation
+        long bmId = obj.bmGetId();
+        if (bmId <= 0)
+        {
+            // Object found but has invalid ID (transient object)
+            Log.info("Object has invalid bmId: " + originalFqn + " -> " + bmId); //$NON-NLS-1$ //$NON-NLS-2$
+            result.skippedNullUri.add(originalFqn);
+            return;
+        }
+        Log.info("Found object: " + originalFqn + " -> bmId: " + bmId); //$NON-NLS-1$ //$NON-NLS-2$
+        result.objectsToValidate.add(Long.valueOf(bmId));
+        result.found.add(originalFqn);
+        if (permitScope != null)
+        {
+            result.owned.put(originalFqn, CheckPermits.ownedBy(obj, permitScope, tx));
+        }
     }
 
     /**

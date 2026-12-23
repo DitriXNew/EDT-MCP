@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -263,22 +264,10 @@ public class CreateGitBranchTool implements IMcpTool
 
         Set<String> rewritten = checkoutWait == null ? Set.of()
             : WorkTreeProjects.rewrittenWith(repo.getWorkTree(), project.getName());
-        if (checkoutWait != null)
+        String refusal = preCheckRefusal(repo, branch, checkoutWait != null, rewritten);
+        if (refusal != null)
         {
-            String busy = GitCheckoutJobs.activeJobRefusal(rewritten,
-                reason -> GitCheckoutJobs.nothingChanged(NAME, reason));
-            if (busy != null)
-            {
-                return busy;
-            }
-        }
-
-        Ref existing = repo.findRef(branch);
-        if (existing != null)
-        {
-            return ToolResult.error("Branch already exists: '" + branch + "' (resolves to '" //$NON-NLS-1$ //$NON-NLS-2$
-                + existing.getName() + "'). Use switch_git_branch to check it out, or choose a " //$NON-NLS-1$
-                + "different name.").toJson(); //$NON-NLS-1$
+            return refusal;
         }
 
         boolean hasStartPoint = startPoint != null && !startPoint.isEmpty();
@@ -322,6 +311,32 @@ public class CreateGitBranchTool implements IMcpTool
             return finish(made, repo, false, new ArrayList<>());
         }
         return startCheckoutJob(made, rewritten, checkoutWait.intValue());
+    }
+
+    /**
+     * The refusal before any mutation, or {@code null}: an active job of the project when the branch is to be checked
+     * out, or a branch of that name that already exists.
+     */
+    private static String preCheckRefusal(Repository repo, String branch, boolean checkout, Set<String> rewritten)
+        throws IOException
+    {
+        if (checkout)
+        {
+            String busy = GitCheckoutJobs.activeJobRefusal(rewritten,
+                reason -> GitCheckoutJobs.nothingChanged(NAME, reason));
+            if (busy != null)
+            {
+                return busy;
+            }
+        }
+        Ref existing = repo.findRef(branch);
+        if (existing != null)
+        {
+            return ToolResult.error("Branch already exists: '" + branch + "' (resolves to '" //$NON-NLS-1$ //$NON-NLS-2$
+                + existing.getName() + "'). Use switch_git_branch to check it out, or choose a " //$NON-NLS-1$
+                + "different name.").toJson(); //$NON-NLS-1$
+        }
+        return null;
     }
 
     /** The branch this call created, and what the call does with it next. Package-visible for tests. */
