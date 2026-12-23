@@ -47,7 +47,9 @@ import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressSchema;
 import com.ditrix.edt.mcp.server.utils.MarkerCheckIds;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.e1c.g5.v8.dt.check.qfix.FixProcessHandle;
 import com.e1c.g5.v8.dt.check.qfix.FixVariantDescriptor;
@@ -277,7 +279,10 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         }
         MarkerMatch chosen = matches.get(chosenIdx);
 
-        String locked = readPreparation(project, () -> vendorSupportRefusal(project, preparationScope(ctx), chosen));
+        String locked = ReadToolExecution.dispatchReadToolOnCaller(projectName, NAME + ": vendor-support check", //$NON-NLS-1$
+            () -> readPreparation(project, () -> vendorSupportRefusal(project, preparationScope(ctx), chosen)),
+            e -> ToolResult.error(VendorSupportGuard.uncheckedRefusal(chosen.location(), FIXED,
+                PlatformFailures.describe(e))).toJson());
         if (locked != null)
         {
             return locked;

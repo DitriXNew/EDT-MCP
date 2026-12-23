@@ -305,6 +305,8 @@ public final class VendorSupportGuard
      * @param scope that project's resolution root (an external-objects scope is never asked)
      * @param file the module file
      * @return the refusal message, or {@code null} when the write may proceed
+     * @throws RuntimeException the load failure of a module EDT is re-indexing: its own lock was not
+     *             checked, so the caller retries through {@link ReadToolExecution} or refuses
      */
     public static String refusalForModuleFile(IProject project, MetadataScope scope, IFile file)
     {
@@ -324,7 +326,7 @@ public final class VendorSupportGuard
         {
             return null;
         }
-        EObject module = file.exists() ? BslModuleModels.loadModule(file) : null;
+        EObject module = file.exists() ? BslModuleModels.loadModuleOrThrowOnRestart(file) : null;
         String path = sourceRelative ? BslModuleFiles.sourceRelativePath(file) : file.getProjectRelativePath().toString();
         // The message names the module by its address, never by its file.
         return refusalForModule(project, scope, path, ModuleAddressAnswer.ofFile(file).label(), module);

@@ -1303,6 +1303,21 @@ public class BslModuleUtilsTest
     }
 
     @Test
+    public void testAContextRestartIsAWarningNotAnError()
+    {
+        NullPointerException restart = HeadlessReadFixture.restartNpe();
+        IStatus status = BslLoadDiagnostics.moduleLoadStatus(true, MODULE_URI, restart);
+
+        assertEquals(IStatus.WARNING, status.getSeverity());
+        assertSame("the stack stays in the log", restart, status.getException()); //$NON-NLS-1$
+        assertTrue(status.getMessage(), status.getMessage().contains(MODULE_URI.toString()));
+
+        // Any other NullPointerException keeps its ERROR.
+        assertEquals(IStatus.ERROR, BslLoadDiagnostics.moduleLoadStatus(true, MODULE_URI,
+            new NullPointerException("ours")).getSeverity()); //$NON-NLS-1$
+    }
+
+    @Test
     public void testUriExistsAsksTheResourceSetsOwnConverter()
     {
         URIConverter converter = mock(URIConverter.class);

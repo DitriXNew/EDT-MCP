@@ -922,4 +922,22 @@ public class ReadMethodSourceToolTest
             }
         }
     }
+
+    @Test
+    public void testAModuleLoadFailedByAContextRestartIsRetriedOnce() throws Exception
+    {
+        try (com.ditrix.edt.mcp.server.utils.HeadlessReadFixture fixture =
+            new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            var set = fixture.failModuleLoads(com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe());
+
+            String result = new ReadMethodSourceTool().execute(java.util.Map.of("projectName", fixture.name(), "fqn", "CommonModule.EnglishName",
+                "methodName", "Missing")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+            org.mockito.Mockito.verify(set, org.mockito.Mockito.times(2)).getResource(
+                org.mockito.ArgumentMatchers.any(org.eclipse.emf.common.util.URI.class),
+                org.mockito.ArgumentMatchers.anyBoolean());
+            assertFalse(result, result.contains("EDT was restarting")); //$NON-NLS-1$
+        }
+    }
 }

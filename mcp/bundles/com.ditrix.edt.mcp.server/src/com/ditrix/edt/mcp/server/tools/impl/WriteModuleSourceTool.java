@@ -91,6 +91,7 @@ import com.ditrix.edt.mcp.server.utils.NewMarkerGate;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.RejectLevel;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
@@ -640,7 +641,9 @@ public class WriteModuleSourceTool implements IMcpTool
             {
                 return root.errorJson();
             }
-            String locked = vendorSupportError(req, ctx, root, file);
+            String locked = ReadToolExecution.dispatchReadToolOnCaller(project.getName(),
+                NAME + ": vendor-support check", () -> vendorSupportError(req, ctx, root, file), //$NON-NLS-1$
+                e -> writeFailure(e, mutationEntered, mutationCommitted, writtenHash));
             if (locked != null)
             {
                 return locked;

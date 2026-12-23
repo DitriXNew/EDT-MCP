@@ -121,6 +121,24 @@ public final class HeadlessReadFixture implements AutoCloseable
         return npe;
     }
 
+    /** Makes the module resource load throw the given failures in order, then answer an empty resource. */
+    public org.eclipse.emf.ecore.resource.ResourceSet failModuleLoads(Throwable... failures)
+    {
+        var provider = mock(com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider.class);
+        var set = mock(org.eclipse.emf.ecore.resource.ResourceSet.class);
+        var resource = mock(org.eclipse.emf.ecore.resource.Resource.class);
+        when(resource.getContents()).thenReturn(new org.eclipse.emf.common.util.BasicEList<>());
+        Stubber stubber = null;
+        for (Throwable failure : failures)
+        {
+            stubber = stubber == null ? doThrow(failure) : stubber.doThrow(failure);
+        }
+        stubber.doReturn(resource).when(set).getResource(any(org.eclipse.emf.common.util.URI.class), anyBoolean());
+        when(provider.get(files.project())).thenReturn(set);
+        when(Activator.getDefault().getResourceSetProvider()).thenReturn(provider);
+        return set;
+    }
+
     /**
      * The next configuration lookups throw the given failures in order, then answer
      * {@link #config}. Replaces the fixture's in-transaction check for this project.
