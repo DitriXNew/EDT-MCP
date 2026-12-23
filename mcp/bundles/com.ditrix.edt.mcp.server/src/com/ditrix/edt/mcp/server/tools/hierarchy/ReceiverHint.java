@@ -21,6 +21,7 @@ import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.StringLiteral;
 import com._1c.g5.v8.dt.bsl.model.UndefinedLiteral;
 import com._1c.g5.v8.dt.bsl.model.util.BslUtil;
+import com.ditrix.edt.mcp.server.utils.BslDeclarationShape;
 
 /**
  * The call that gave an unresolved receiver its value, e.g. {@code Common.CommonModule("Prices")}. Only what the
@@ -123,7 +124,7 @@ record ReceiverHint(String text, String name)
             {
                 partStart = true;
             }
-            else if (Character.isLetter(c) || c == '_' || !partStart && isNumber(c))
+            else if (partStart ? Character.isLetter(c) || c == '_' : BslDeclarationShape.isIdentifierCharacter(c))
             {
                 partStart = false;
             }
@@ -133,13 +134,5 @@ record ReceiverHint(String text, String name)
             }
         }
         return !partStart;
-    }
-
-    /** What {@code \p{N}} matches: a decimal digit, a letter number or another number. */
-    private static boolean isNumber(int c)
-    {
-        int type = Character.getType(c);
-        return type == Character.DECIMAL_DIGIT_NUMBER || type == Character.LETTER_NUMBER
-            || type == Character.OTHER_NUMBER;
     }
 }
