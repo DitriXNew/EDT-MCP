@@ -168,15 +168,6 @@ public final class BmActivity
         List<Long> jvmDeadlockedIds, List<String> startingProjects, Map<Long, ThreadFacts> lockHolders,
         Map<Long, Long> threadUnchangedForMs)
     {
-        /** A snapshot without across-call stability of the lock holders and the UI thread. */
-        public Snapshot(GateCounters gate, ThreadFacts runner, List<Transaction> transactions,
-            List<ServiceWaiter> serviceWaiters, List<ThreadFacts> blockedOnGate, ThreadFacts ui,
-            List<Long> jvmDeadlockedIds, List<String> startingProjects, Map<Long, ThreadFacts> lockHolders)
-        {
-            this(gate, runner, transactions, serviceWaiters, blockedOnGate, ui, jvmDeadlockedIds, startingProjects,
-                lockHolders, Map.of());
-        }
-
         public Snapshot
         {
             threadUnchangedForMs = threadUnchangedForMs == null ? Map.of() : Map.copyOf(threadUnchangedForMs);

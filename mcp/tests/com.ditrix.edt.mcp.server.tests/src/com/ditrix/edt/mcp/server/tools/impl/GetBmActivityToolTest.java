@@ -46,7 +46,7 @@ public class GetBmActivityToolTest
     private static Snapshot idle()
     {
         return new Snapshot(new GateCounters(0, false, 0, 0, "RUNNING", null, 1), null, List.of(), List.of(),
-            List.of(), null, List.of(), List.of(), Map.of());
+            List.of(), null, List.of(), List.of(), Map.of(), Map.of());
     }
 
     private static ThreadFacts thread(long id, String name, String state, String... frames)
@@ -150,7 +150,7 @@ public class GetBmActivityToolTest
     public void unknownGateRendersWithoutNullsOrCounters()
     {
         Snapshot unknown = new Snapshot(GateCounters.UNKNOWN, null, List.of(), List.of(), List.of(), null, List.of(),
-            List.of(), Map.of());
+            List.of(), Map.of(), Map.of());
         String json = tool(unknown, new AtomicInteger()).execute(Map.of());
         JsonObject result = JsonParser.parseString(json).getAsJsonObject();
         assertEquals("unknown", result.get("verdict").getAsString());
@@ -170,7 +170,7 @@ public class GetBmActivityToolTest
         Snapshot snapshot = new Snapshot(new GateCounters(1, false, 1, 0, "RUNNING", null, 9), null,
             List.of(new Transaction(owner, false, List.of("A"), null, null, true, Boolean.TRUE)),
             List.of(new ServiceWaiter(waiter, "createNamespaceDataStore", Long.valueOf(7000))), List.of(ui), ui,
-            List.of(), List.of("A"), Map.of());
+            List.of(), List.of("A"), Map.of(), Map.of());
         JsonObject result = run(tool(snapshot, new AtomicInteger()), Map.of("maxFrames", "2"));
         assertEquals("deadlocked", result.get("verdict").getAsString());
         assertFalse(result.get("verdictReason").getAsString().isEmpty());
@@ -201,7 +201,7 @@ public class GetBmActivityToolTest
         ThreadFacts owner = thread(10, "Worker-10", "RUNNABLE", "a.B.c");
         Snapshot snapshot = new Snapshot(new GateCounters(1, false, 0, 0, "RUNNING", null, 9), null,
             List.of(new Transaction(owner, false, List.of("A"), null, null, true, null)), List.of(), List.of(), null,
-            List.of(), List.of(), Map.of());
+            List.of(), List.of(), Map.of(), Map.of());
         String json = tool(snapshot, new AtomicInteger()).execute(Map.of());
         JsonObject transaction = JsonParser.parseString(json).getAsJsonObject().getAsJsonArray("transactions").get(0)
             .getAsJsonObject();

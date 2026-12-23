@@ -71,8 +71,7 @@ final class DcsReadNode
         }
         if ("userSettings".equals(type)) //$NON-NLS-1$
         {
-            return Result.success(DcsReadPages.renderSettingsPage(canonicalRoot, kind, root, type, language,
-                DcsReadPages.characterPageLimit(limit, maxPageChars), offset, maxPageChars));
+            return Result.success(DcsReadPages.renderSettingsPage(canonicalRoot, kind, root, type, language, page));
         }
         return renderRootCollection(canonicalRoot, kind, root, type, language, page);
     }

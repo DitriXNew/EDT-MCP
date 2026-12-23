@@ -295,7 +295,7 @@ public class DcsSchemaWriterTest
         String copied = "Report.Sales#/dataSets/AllSales/items/Retail/fields/Amount"; //$NON-NLS-1$
         DcsReadProjection.Result page = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
             DcsTargetResolver.TargetKind.REPORT_MAIN_DCS, schema,
-            DcsAddress.parse("Report.Sales").address(), "field", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse("Report.Sales").address(), "field", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(page.error(), page.isSuccess());
         assertTrue(page.markdown(), page.markdown().contains(copied));
 
@@ -387,8 +387,8 @@ public class DcsSchemaWriterTest
         String copied = "Report.Sales#/dataSets/AllSales/items/Retail"; //$NON-NLS-1$
         DcsReadProjection.Result page = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
             DcsTargetResolver.TargetKind.REPORT_MAIN_DCS, schema,
-            DcsAddress.parse("Report.Sales#/dataSets/AllSales/items").address(), //$NON-NLS-1$
-            "dataSet", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse("Report.Sales#/dataSets/AllSales/items").address(), //$NON-NLS-1$
+            "dataSet", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(page.error(), page.isSuccess());
         assertTrue(page.markdown(), page.markdown().contains(copied));
 
@@ -634,7 +634,7 @@ public class DcsSchemaWriterTest
         String fieldAddress = folderAddress + "/fields/Customer.Name"; //$NON-NLS-1$
         DcsReadProjection.Result page = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
             DcsTargetResolver.TargetKind.REPORT_MAIN_DCS, schema,
-            DcsAddress.parse(folderAddress).address(), "fieldFolder", "en", 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse(folderAddress).address(), "fieldFolder", "en"), 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(page.error(), page.isSuccess());
         assertTrue(page.markdown(), page.markdown().contains(fieldAddress));
 
@@ -1634,8 +1634,8 @@ public class DcsSchemaWriterTest
         DataCompositionSchema unnamed = newSchema();
         unnamed.getParameters().add(DcsFactory.eINSTANCE.createDataCompositionSchemaParameter());
         DcsReadProjection.Result unnamedPage = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, unnamed, address("Report.Sales"), "parameter", //$NON-NLS-1$ //$NON-NLS-2$
-            "en", 100, 0); //$NON-NLS-1$
+            TargetKind.REPORT_MAIN_DCS, unnamed, new DcsReadProjection.ReadRequest(address("Report.Sales"), "parameter", //$NON-NLS-1$ //$NON-NLS-2$
+            "en"), 100, 0); //$NON-NLS-1$
         assertTrue(unnamedPage.error(), unnamedPage.isSuccess());
         assertTrue(unnamedPage.markdown(), unnamedPage.markdown().contains(
             "Report.Sales#/parameters/0")); //$NON-NLS-1$
@@ -1650,8 +1650,8 @@ public class DcsSchemaWriterTest
         zero.setName("0"); //$NON-NLS-1$
         named.getParameters().add(zero);
         DcsReadProjection.Result namedPage = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, named, address("Report.Sales"), "parameter", //$NON-NLS-1$ //$NON-NLS-2$
-            "en", 100, 0); //$NON-NLS-1$
+            TargetKind.REPORT_MAIN_DCS, named, new DcsReadProjection.ReadRequest(address("Report.Sales"), "parameter", //$NON-NLS-1$ //$NON-NLS-2$
+            "en"), 100, 0); //$NON-NLS-1$
         assertTrue(namedPage.error(), namedPage.isSuccess());
         assertTrue(namedPage.markdown(), namedPage.markdown().contains(
             "Report.Sales#/parameters/0")); //$NON-NLS-1$
@@ -1669,8 +1669,8 @@ public class DcsSchemaWriterTest
         conflicting.getParameters().add(namedZero);
         String beforeHash = DcsHash.compute(conflicting);
         DcsReadProjection.Result conflictPage = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, conflicting, address("Report.Sales"), "parameter", //$NON-NLS-1$ //$NON-NLS-2$
-            "en", 100, 0); //$NON-NLS-1$
+            TargetKind.REPORT_MAIN_DCS, conflicting, new DcsReadProjection.ReadRequest(address("Report.Sales"), "parameter", //$NON-NLS-1$ //$NON-NLS-2$
+            "en"), 100, 0); //$NON-NLS-1$
         assertTrue(conflictPage.error(), conflictPage.isSuccess());
         assertTrue(conflictPage.markdown(), conflictPage.markdown().contains(
             "Report.Sales#/parameters/0")); //$NON-NLS-1$

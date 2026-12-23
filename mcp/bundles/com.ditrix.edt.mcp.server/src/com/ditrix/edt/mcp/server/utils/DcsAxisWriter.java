@@ -123,13 +123,12 @@ final class DcsAxisWriter
         {
             return scaffold;
         }
-        String action = authoring.action();
-        String error = DcsAxisGroups.applyAxisGroupsMember(kind, DcsStructureWriter.axisGroups(item, first), body, first, action,
-            authoring.languages(), authoring.version(), path);
+        String error = DcsAxisGroups.applyAxisGroupsMember(kind, DcsStructureWriter.axisGroups(item, first), body, first,
+            authoring, path);
         if (error == null)
         {
-            error = DcsAxisGroups.applyAxisGroupsMember(kind, DcsStructureWriter.axisGroups(item, second), body, second, action,
-                authoring.languages(), authoring.version(), path);
+            error = DcsAxisGroups.applyAxisGroupsMember(kind, DcsStructureWriter.axisGroups(item, second), body, second,
+                authoring, path);
         }
         return error != null ? error
             : DcsAxisHolders.applyAxisHolders(item, body, authoring, path, kind.catalogue);
@@ -196,7 +195,7 @@ final class DcsAxisWriter
         if (kind.isAxis(head))
         {
             return DcsAxisGroups.applyAxisGroupsPath(kind, DcsStructureWriter.axisGroups(item, head), tail, body,
-                authoring.action(), authoring.languages(), authoring.version(), where + "/" + head); //$NON-NLS-1$
+                authoring, where + "/" + head); //$NON-NLS-1$
         }
         if (DcsAxisHolders.isAxisHolder(head))
         {

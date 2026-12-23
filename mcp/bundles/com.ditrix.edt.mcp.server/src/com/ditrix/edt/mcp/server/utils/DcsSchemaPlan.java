@@ -58,14 +58,19 @@ final class DcsSchemaPlan
         final List<FieldPlan> fields;
         final List<DataSetPlan> items;
 
-        DataSetPlan(String name, String type, String query, String dataSource, String objectName,
-            Boolean autoFill, List<FieldPlan> fields, List<DataSetPlan> items)
+        /** Where the data set's rows come from: its query text, data source and object name. */
+        record Source(String query, String dataSource, String objectName)
+        {
+        }
+
+        DataSetPlan(String name, String type, Source source, Boolean autoFill, List<FieldPlan> fields,
+            List<DataSetPlan> items)
         {
             this.name = name;
             this.type = type;
-            this.query = query;
-            this.dataSource = dataSource;
-            this.objectName = objectName;
+            this.query = source.query();
+            this.dataSource = source.dataSource();
+            this.objectName = source.objectName();
             this.autoFill = autoFill;
             this.fields = fields;
             this.items = items;
@@ -84,14 +89,19 @@ final class DcsSchemaPlan
         final String startExpression;
         final Boolean required;
 
-        DataSetLinkPlan(String sourceDataSet, String destinationDataSet, String sourceExpression,
-            String destinationExpression, String parameter, Boolean parameterListAllowed,
-            String linkCondition, String startExpression, Boolean required)
+        /** The linked data sets and the expressions that join them. */
+        record Ends(String sourceDataSet, String destinationDataSet, String sourceExpression,
+            String destinationExpression)
         {
-            this.sourceDataSet = sourceDataSet;
-            this.destinationDataSet = destinationDataSet;
-            this.sourceExpression = sourceExpression;
-            this.destinationExpression = destinationExpression;
+        }
+
+        DataSetLinkPlan(Ends ends, String parameter, Boolean parameterListAllowed, String linkCondition,
+            String startExpression, Boolean required)
+        {
+            this.sourceDataSet = ends.sourceDataSet();
+            this.destinationDataSet = ends.destinationDataSet();
+            this.sourceExpression = ends.sourceExpression();
+            this.destinationExpression = ends.destinationExpression();
             this.parameter = parameter;
             this.parameterListAllowed = parameterListAllowed;
             this.linkCondition = linkCondition;

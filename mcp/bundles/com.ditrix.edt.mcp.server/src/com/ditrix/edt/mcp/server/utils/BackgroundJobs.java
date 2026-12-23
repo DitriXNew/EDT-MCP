@@ -239,57 +239,70 @@ public final class BackgroundJobs implements AutoCloseable
         private final List<String> callerValues;
         private final String operation;
 
-        JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
-            long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
-            String errorMarker, String cancellationPreview, boolean claimed,
-            boolean cancellationHandlerInFlight)
+        /**
+         * Who started the job and with what.
+         *
+         * @param id the job id
+         * @param owningTool the MCP tool that created and owns the job
+         * @param callerValues the values the starting call passed
+         * @param operation what the job does
+         */
+        record Origin(String id, String owningTool, List<String> callerValues, String operation)
         {
-            this(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs, progress, result,
-                errorMessage, errorMarker, cancellationPreview, claimed, cancellationHandlerInFlight, claimed);
+            /** An origin with no caller values, described by its owning tool. */
+            static Origin of(String id, String owningTool)
+            {
+                return new Origin(id, owningTool, List.of(), owningTool);
+            }
         }
 
-        JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
-            long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
-            String errorMarker, String cancellationPreview, boolean claimed,
-            boolean cancellationHandlerInFlight, boolean slotHeld)
+        /** Start, completion and elapsed time of the job, in milliseconds. */
+        record Timing(long startedAtMs, long completedAtMs, long elapsedMs)
         {
-            this(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs, progress, result, errorMessage,
-                errorMarker, cancellationPreview, claimed, cancellationHandlerInFlight, slotHeld, false);
         }
 
-        JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
-            long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
-            String errorMarker, String cancellationPreview, boolean claimed,
-            boolean cancellationHandlerInFlight, boolean slotHeld, boolean committed)
+        /** The job's result, or its error message and marker. */
+        record Outcome(Object result, String errorMessage, String errorMarker)
         {
-            this(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs, progress, result, errorMessage,
-                errorMarker, cancellationPreview, claimed, cancellationHandlerInFlight, slotHeld, committed, List.of(),
-                owningTool);
         }
 
-        JobSnapshot(String id, String owningTool, Status status, long startedAtMs, long completedAtMs,
-            long elapsedMs, List<ProgressEntry> progress, Object result, String errorMessage,
-            String errorMarker, String cancellationPreview, boolean claimed,
-            boolean cancellationHandlerInFlight, boolean slotHeld, boolean committed, List<String> callerValues,
-            String operation)
+        /**
+         * Whether the job still holds its record, its slot and a cancellation handler, and whether it committed.
+         *
+         * @param claimed whether the record is still claimed
+         * @param cancellationHandlerInFlight whether a committed-cancellation handler is running
+         * @param slotHeld whether the job still holds its concurrency slot
+         * @param committed whether the job crossed the commit handshake
+         */
+        record Hold(boolean claimed, boolean cancellationHandlerInFlight, boolean slotHeld, boolean committed)
         {
-            this.id = id;
-            this.owningTool = owningTool;
+            /** A hold whose slot follows the claim and that has not committed. */
+            static Hold of(boolean claimed, boolean cancellationHandlerInFlight)
+            {
+                return new Hold(claimed, cancellationHandlerInFlight, claimed, false);
+            }
+        }
+
+        JobSnapshot(Origin origin, Status status, Timing timing, List<ProgressEntry> progress, Outcome outcome,
+            String cancellationPreview, Hold hold)
+        {
+            this.id = origin.id();
+            this.owningTool = origin.owningTool();
             this.status = status;
-            this.startedAtMs = startedAtMs;
-            this.completedAtMs = completedAtMs;
-            this.elapsedMs = elapsedMs;
+            this.startedAtMs = timing.startedAtMs();
+            this.completedAtMs = timing.completedAtMs();
+            this.elapsedMs = timing.elapsedMs();
             this.progress = Collections.unmodifiableList(progress);
-            this.result = result;
-            this.errorMessage = errorMessage;
-            this.errorMarker = errorMarker;
+            this.result = outcome.result();
+            this.errorMessage = outcome.errorMessage();
+            this.errorMarker = outcome.errorMarker();
             this.cancellationPreview = cancellationPreview;
-            this.claimed = claimed;
-            this.slotHeld = slotHeld;
-            this.cancellationHandlerInFlight = cancellationHandlerInFlight;
-            this.committed = committed;
-            this.callerValues = List.copyOf(callerValues);
-            this.operation = operation;
+            this.claimed = hold.claimed();
+            this.slotHeld = hold.slotHeld();
+            this.cancellationHandlerInFlight = hold.cancellationHandlerInFlight();
+            this.committed = hold.committed();
+            this.callerValues = List.copyOf(origin.callerValues());
+            this.operation = origin.operation();
         }
 
         /** @return what the job does, without a claim about its state; the owning tool when nothing more is known */
@@ -2287,10 +2300,11 @@ public final class BackgroundJobs implements AutoCloseable
             long endNanos = status == Status.RUNNING ? System.nanoTime() : completedAtNanos;
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(
                 Math.max(0L, endNanos - startedAtNanos));
-            return new JobSnapshot(id, owningTool, status, startedAtMs, completedAtMs, elapsedMs,
-                new ArrayList<>(progress), result, errorMessage, errorMarker,
-                cancellation != null ? cancellation.previewWarning : null, isClaimed(),
-                cancellationHandlerInFlight, !slotReleased, committed, callerValues, operation);
+            return new JobSnapshot(new JobSnapshot.Origin(id, owningTool, callerValues, operation), status,
+                new JobSnapshot.Timing(startedAtMs, completedAtMs, elapsedMs), new ArrayList<>(progress),
+                new JobSnapshot.Outcome(result, errorMessage, errorMarker),
+                cancellation != null ? cancellation.previewWarning : null,
+                new JobSnapshot.Hold(isClaimed(), cancellationHandlerInFlight, !slotReleased, committed));
         }
 
         private boolean isClaimed()

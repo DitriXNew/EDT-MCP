@@ -116,8 +116,9 @@ public final class BranchInfobaseBinding
             {
                 targetDir = servedDatabaseDirOf(application);
             }
-            return decide(association, target, targetDir, project.getName(), application.getName(),
-                applicationId, BranchInfobaseBinding::sameExistingDirectory, PROBE_TIMEOUT_MS, attach);
+            return decide(association, target, targetDir,
+                new TargetLabels(project.getName(), application.getName(), applicationId),
+                BranchInfobaseBinding::sameExistingDirectory, PROBE_TIMEOUT_MS, attach);
         }
         catch (RuntimeException e)
         {
@@ -142,23 +143,28 @@ public final class BranchInfobaseBinding
     static String decide(Optional<IInfobaseAssociation> association, InfobaseReference target,
         Path targetDir, String projectName, String applicationName, String applicationId)
     {
-        return decide(association, target, targetDir, projectName, applicationName, applicationId,
-            BranchInfobaseBinding::sameExistingDirectory, PROBE_TIMEOUT_MS);
+        return decide(association, target, targetDir, new TargetLabels(projectName, applicationName, applicationId),
+            BranchInfobaseBinding::sameExistingDirectory, PROBE_TIMEOUT_MS, false);
     }
 
-    /** {@link #decide} with the directory probe and its deadline supplied (unit-testable). */
-    static String decide(Optional<IInfobaseAssociation> association, InfobaseReference target,
-        Path targetDir, String projectName, String applicationName, String applicationId,
-        DirectoryProbe probe, long probeTimeoutMs)
+    /**
+     * The names a refusal message gives the project and the target application.
+     *
+     * @param projectName the project named in the message
+     * @param applicationName the target application's display name
+     * @param applicationId the id the caller addressed
+     */
+    record TargetLabels(String projectName, String applicationName, String applicationId)
     {
-        return decide(association, target, targetDir, projectName, applicationName, applicationId,
-            probe, probeTimeoutMs, false);
     }
 
+    /** {@link #decide} with the directory probe, its deadline and the Attach wording supplied (unit-testable). */
     static String decide(Optional<IInfobaseAssociation> association, InfobaseReference target,
-        Path targetDir, String projectName, String applicationName, String applicationId,
-        DirectoryProbe probe, long probeTimeoutMs, boolean attach)
+        Path targetDir, TargetLabels labels, DirectoryProbe probe, long probeTimeoutMs, boolean attach)
     {
+        String projectName = labels.projectName();
+        String applicationName = labels.applicationName();
+        String applicationId = labels.applicationId();
         Collection<InfobaseReference> bound = association.map(IInfobaseAssociation::getInfobases).orElse(null);
         List<String> boundNames = new ArrayList<>();
         boolean targetBound = false;

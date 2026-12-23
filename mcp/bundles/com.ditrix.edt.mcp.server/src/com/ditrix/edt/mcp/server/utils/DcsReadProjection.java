@@ -70,29 +70,39 @@ public final class DcsReadProjection
     }
 
     /**
+     * What a caller asks to read under a DCS root.
+     *
+     * @param address parsed caller address
+     * @param type requested contract type
+     * @param language resolved language code
+     */
+    public record ReadRequest(DcsAddress address, String type, String language)
+    {
+    }
+
+    /**
      * Projects a root summary, a paginated collection, or one fully resolved pointer node.
      *
      * @param rootFqn normalized DCS root FQN
      * @param kind resolved root kind
      * @param root transaction-local root object; a schema may be {@code null} when content is absent
-     * @param requestedAddress parsed caller address
-     * @param type requested contract type
-     * @param language resolved language code
+     * @param request the caller's address, contract type and language
      * @param limit caller page size, or {@code null} when omitted
      * @param offset non-negative page offset
      * @return Markdown or an actionable failure
      */
-    public static Result render(String rootFqn, TargetKind kind, EObject root,
-        DcsAddress requestedAddress, String type, String language, Integer limit, int offset)
+    public static Result render(String rootFqn, TargetKind kind, EObject root, ReadRequest request,
+        Integer limit, int offset)
     {
-        return render(rootFqn, kind, root, requestedAddress, type, language, limit, offset,
-            MAX_PAGE_CHARS);
+        return render(rootFqn, kind, root, request, limit, offset, MAX_PAGE_CHARS);
     }
 
-    static Result render(String rootFqn, TargetKind kind, EObject root,
-        DcsAddress requestedAddress, String type, String language, Integer limit, int offset,
-        int maxPageChars)
+    static Result render(String rootFqn, TargetKind kind, EObject root, ReadRequest request,
+        Integer limit, int offset, int maxPageChars)
     {
+        DcsAddress requestedAddress = request.address();
+        String type = request.type();
+        String language = request.language();
         String canonicalRoot = DcsAddress.render(rootFqn, Collections.<String> emptyList());
         if (requestedAddress == null)
         {

@@ -423,7 +423,7 @@ public class DcsTemplateReadTest
         String type)
     {
         return DcsReadProjection.render(ROOT, TargetKind.REPORT_MAIN_DCS, schema,
-            DcsAddress.parse(address).address(), type, "en", 100_000, 0); //$NON-NLS-1$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(), type, "en"), 100_000, 0); //$NON-NLS-1$
     }
 
     private static String success(DcsReadProjection.Result result)

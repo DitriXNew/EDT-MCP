@@ -60,10 +60,10 @@ public class BranchInfobaseBindingTest
         InfobaseReference unreachable = fileRef("Dead", UUID.randomUUID(), //$NON-NLS-1$
             Paths.get("X:", "dead-share", "Base").toString()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         String refusal = BranchInfobaseBinding.decide(bound(unreachable, ref("Target", targetUuid)), //$NON-NLS-1$
-            ref("Target", targetUuid), Paths.get("X:", "server-db"), "Proj", "App", "ServerApplication.S", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            ref("Target", targetUuid), Paths.get("X:", "server-db"), new BranchInfobaseBinding.TargetLabels("Proj", "App", "ServerApplication.S"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
             (a, b) -> {
                 throw new AssertionError("no probe may run when a UUID already matches"); //$NON-NLS-1$
-            }, 5_000L);
+            }, 5_000L, false);
         assertNull(refusal);
     }
 
@@ -119,7 +119,7 @@ public class BranchInfobaseBindingTest
     {
         var association = bound(ref("CurrentBase", UUID.randomUUID())); //$NON-NLS-1$
         String mismatch = BranchInfobaseBinding.decide(association, ref("PreviousBase", UUID.randomUUID()), //$NON-NLS-1$
-            null, "Proj", "AttachApp", "id", (left, right) -> false, 250, true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            null, new BranchInfobaseBinding.TargetLabels("Proj", "AttachApp", "id"), (left, right) -> false, 250, true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(mismatch, mismatch.contains("bound: CurrentBase")); //$NON-NLS-1$
         assertAttachRecovery(mismatch);
 
@@ -292,7 +292,7 @@ public class BranchInfobaseBindingTest
         try
         {
             String refusal = BranchInfobaseBinding.decide(bound(fileRef("BaseA", UUID.randomUUID(), bound.toString())), //$NON-NLS-1$
-                ref("Server view", UUID.randomUUID()), target, "Proj", "App", "ServerApplication.S", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                ref("Server view", UUID.randomUUID()), target, new BranchInfobaseBinding.TargetLabels("Proj", "App", "ServerApplication.S"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 (a, b) -> {
                     try
                     {
@@ -303,7 +303,7 @@ public class BranchInfobaseBindingTest
                         Thread.currentThread().interrupt();
                         return false;
                     }
-                }, 200L);
+                }, 200L, false);
             assertNotNull("an unanswered probe is not a match", refusal); //$NON-NLS-1$
             assertTrue(refusal, refusal.contains("did not answer within 200 ms")); //$NON-NLS-1$
             assertTrue(refusal, refusal.contains(target.toString()));
@@ -328,8 +328,8 @@ public class BranchInfobaseBindingTest
                 bound(fileRef("DeadA", UUID.randomUUID(), Paths.get("X:", "a").toString()), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     fileRef("DeadB", UUID.randomUUID(), Paths.get("X:", "b").toString()), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     fileRef("DeadC", UUID.randomUUID(), Paths.get("X:", "c").toString())), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                ref("Server view", UUID.randomUUID()), Paths.get("X:", "server-db"), "Proj", "App", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-                "ServerApplication.S", (a, b) -> { //$NON-NLS-1$
+                ref("Server view", UUID.randomUUID()), Paths.get("X:", "server-db"), new BranchInfobaseBinding.TargetLabels("Proj", "App", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+                "ServerApplication.S"), (a, b) -> { //$NON-NLS-1$
                     try
                     {
                         return release.await(30, TimeUnit.SECONDS);
@@ -339,7 +339,7 @@ public class BranchInfobaseBindingTest
                         Thread.currentThread().interrupt();
                         return false;
                     }
-                }, 400L);
+                }, 400L, false);
             long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
             assertNotNull(refusal);
             assertTrue("three dead shares must not wait three deadlines: " + elapsedMs + " ms", //$NON-NLS-1$ //$NON-NLS-2$
@@ -356,10 +356,10 @@ public class BranchInfobaseBindingTest
     {
         Path dir = Paths.get("X:", "db"); //$NON-NLS-1$ //$NON-NLS-2$
         String refusal = BranchInfobaseBinding.decide(bound(fileRef("BaseA", UUID.randomUUID(), dir.toString())), //$NON-NLS-1$
-            ref("Server view", UUID.randomUUID()), dir, "Proj", "App", "ServerApplication.S", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            ref("Server view", UUID.randomUUID()), dir, new BranchInfobaseBinding.TargetLabels("Proj", "App", "ServerApplication.S"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             (a, b) -> {
                 throw new java.io.IOException("access denied"); //$NON-NLS-1$
-            }, 5_000L);
+            }, 5_000L, false);
         assertNotNull(refusal);
         assertTrue(refusal, refusal.contains("not bound to the current Git branch")); //$NON-NLS-1$
     }

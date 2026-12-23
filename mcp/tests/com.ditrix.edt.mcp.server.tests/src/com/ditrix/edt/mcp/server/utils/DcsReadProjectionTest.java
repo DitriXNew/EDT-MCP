@@ -93,8 +93,8 @@ public class DcsReadProjectionTest
         String type, String member)
     {
         DcsReadProjection.Result result = DcsReadProjection.render("Report.Empty", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(), type,
-            "en", 100_000, 0); //$NON-NLS-1$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(), type,
+            "en"), 100_000, 0); //$NON-NLS-1$
         assertTrue(result.error(), result.isSuccess());
         assertTrue(result.markdown(), result.markdown().contains("- " + member + ": \n")); //$NON-NLS-1$ //$NON-NLS-2$
     }
@@ -132,8 +132,8 @@ public class DcsReadProjectionTest
         schema.getDataSets().add(dataSet);
 
         DcsReadProjection.Result result = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(root + "#/dataSets/Sales").address(), //$NON-NLS-1$
-            "dataSet", "ru", 100_000, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(root + "#/dataSets/Sales").address(), //$NON-NLS-1$
+            "dataSet", "ru"), 100_000, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(result.error(), result.isSuccess());
         assertTrue(result.markdown(), result.markdown().contains("English fallback")); //$NON-NLS-1$
@@ -149,7 +149,7 @@ public class DcsReadProjectionTest
             .createDataCompositionConditionalAppearanceItem());
 
         DcsReadProjection.Result result = DcsReadProjection.render(root, TargetKind.FORM,
-            appearance, DcsAddress.parse(root).address(), "conditionalAppearance", "en", //$NON-NLS-1$ //$NON-NLS-2$
+            appearance, new DcsReadProjection.ReadRequest(DcsAddress.parse(root).address(), "conditionalAppearance", "en"), //$NON-NLS-1$ //$NON-NLS-2$
             100_000, 0);
 
         assertTrue(result.error(), result.isSuccess());
@@ -165,8 +165,8 @@ public class DcsReadProjectionTest
         DataCompositionSchema schema = schemaWithDataSet("Sales", "SELECT 1"); //$NON-NLS-1$ //$NON-NLS-2$
 
         DcsReadProjection.Result result = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(),
-            "dataSet", "en", 100_000, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(),
+            "dataSet", "en"), 100_000, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(result.error(), result.isSuccess());
         assertEquals(1, occurrences(result.markdown(), "**Address:** `" + address + "`")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -221,8 +221,8 @@ public class DcsReadProjectionTest
         schema.setDefaultSettings(settingsWithSelection("ReportRevenue")); //$NON-NLS-1$
 
         DcsReadProjection.Result report = DcsReadProjection.render(reportRoot,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(reportRoot).address(),
-            "userSettings", "en", 10000, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(reportRoot).address(),
+            "userSettings", "en"), 10000, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(report.error(), report.isSuccess());
         assertTrue(report.markdown(), report.markdown().contains(
             "**Address:** `Report.Settings#/defaultSettings`")); //$NON-NLS-1$
@@ -234,15 +234,15 @@ public class DcsReadProjectionTest
         dynamic.setListSettings(settingsWithSelection("ListRevenue")); //$NON-NLS-1$
         String listRoot = "Catalog.Products.Form.ListForm.Attribute.List"; //$NON-NLS-1$
         DcsReadProjection.Result list = DcsReadProjection.render(listRoot, TargetKind.DYNAMIC_LIST,
-            dynamic, DcsAddress.parse(listRoot).address(), "userSettings", "en", 10000, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            dynamic, new DcsReadProjection.ReadRequest(DcsAddress.parse(listRoot).address(), "userSettings", "en"), 10000, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(list.error(), list.isSuccess());
         assertTrue(list.markdown(), list.markdown().contains(
             "**Address:** `" + listRoot + "#/listSettings`")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(list.markdown(), list.markdown().contains("ListRevenue")); //$NON-NLS-1$
 
         DcsReadProjection.Result bounded = DcsReadProjection.render(reportRoot,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(reportRoot).address(),
-            "userSettings", "en", 40, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(reportRoot).address(),
+            "userSettings", "en"), 40, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(bounded.error(), bounded.isSuccess());
         assertFalse(bounded.markdown(), bounded.markdown().contains("**Next offset:** none")); //$NON-NLS-1$
     }
@@ -266,14 +266,14 @@ public class DcsReadProjectionTest
         String address = root + "#/defaultSettings"; //$NON-NLS-1$
 
         DcsReadProjection.Result complete = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(),
-            "userSettings", "en", 100_000, 0, 100_000); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(),
+            "userSettings", "en"), 100_000, 0, 100_000); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(complete.error(), complete.isSuccess());
         String expected = textPageValue(complete.markdown());
 
         DcsReadProjection.Result first = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(),
-            "userSettings", "en", 100_000, 0, 550); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(),
+            "userSettings", "en"), 100_000, 0, 550); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(first.error(), first.isSuccess());
         assertTrue(first.markdown(), first.markdown().contains(
             "**Stopped by:** serialized character budget")); //$NON-NLS-1$
@@ -338,11 +338,11 @@ public class DcsReadProjectionTest
         }
 
         DcsReadProjection.Result defaultPage = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(root).address(),
-            "parameter", "en", null, 0, 500_000); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(root).address(),
+            "parameter", "en"), null, 0, 500_000); //$NON-NLS-1$ //$NON-NLS-2$
         DcsReadProjection.Result clampedPage = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(root).address(),
-            "parameter", "en", Integer.valueOf(100_000), 0, 500_000); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(root).address(),
+            "parameter", "en"), Integer.valueOf(100_000), 0, 500_000); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(defaultPage.error(), defaultPage.isSuccess());
         assertTrue(clampedPage.error(), clampedPage.isSuccess());
@@ -367,8 +367,8 @@ public class DcsReadProjectionTest
         }
 
         DcsReadProjection.Result first = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(root).address(),
-            "parameter", "en", 100, 0, 750); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(root).address(),
+            "parameter", "en"), 100, 0, 750); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(first.error(), first.isSuccess());
         assertTrue(first.markdown(), first.markdown().contains(
             "**Stopped by:** serialized character budget")); //$NON-NLS-1$
@@ -390,8 +390,8 @@ public class DcsReadProjectionTest
         }
 
         DcsReadProjection.Result limited = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(root).address(),
-            "parameter", "en", 2, 0, 100_000); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(root).address(),
+            "parameter", "en"), 2, 0, 100_000); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(limited.markdown(), limited.markdown().contains(
             "**Stopped by:** requested limit")); //$NON-NLS-1$
         assertEquals(2, metadataInt(limited.markdown(), "Next offset")); //$NON-NLS-1$
@@ -407,8 +407,8 @@ public class DcsReadProjectionTest
         variant.setPresentation(DcsPresentationParser.build(presentation.plan()));
         schema.getSettingsVariants().add(variant);
         DcsReadProjection.Result boundedCell = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(root).address(),
-            "variant", "en", 100, 0, 5000); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(root).address(),
+            "variant", "en"), 100, 0, 5000); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(boundedCell.error(), boundedCell.isSuccess());
         assertTrue(boundedCell.markdown(), boundedCell.markdown().length() <= 5000);
         assertTrue(boundedCell.markdown(), boundedCell.markdown().contains(
@@ -430,8 +430,8 @@ public class DcsReadProjectionTest
         }
 
         DcsReadProjection.Result page = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(root).address(),
-            "parameter", "en", 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(root).address(),
+            "parameter", "en"), 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(page.error(), page.isSuccess());
         assertTrue(page.markdown(), page.markdown().contains(
             "**Stopped by:** serialized character budget")); //$NON-NLS-1$
@@ -451,16 +451,16 @@ public class DcsReadProjectionTest
             schema.getDataSets().add(query("SummaryMarker" + i + "x".repeat(70), "SELECT 1")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         DcsReadProjection.Result first = DcsReadProjection.render(reportRoot,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(reportRoot).address(),
-            "schema", "en", 100, 0, 2500); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(reportRoot).address(),
+            "schema", "en"), 100, 0, 2500); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(first.error(), first.isSuccess());
         assertTrue(first.markdown(), first.markdown().contains("| Data sets | 18 |")); //$NON-NLS-1$
         assertTrue(first.markdown(), first.markdown().contains(
             "**Stopped by:** serialized character budget")); //$NON-NLS-1$
 
         DcsReadProjection.Result limited = DcsReadProjection.render(reportRoot,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(reportRoot).address(),
-            "schema", "en", 2, 0, 100_000); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(reportRoot).address(),
+            "schema", "en"), 2, 0, 100_000); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(limited.markdown(), limited.markdown().contains(
             "**Stopped by:** requested limit")); //$NON-NLS-1$
         assertEquals(2, metadataInt(limited.markdown(), "Next offset")); //$NON-NLS-1$
@@ -506,14 +506,14 @@ public class DcsReadProjectionTest
         }
 
         DcsReadProjection.Result first = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(root).address(),
-            "schema", "en", 3, 0, 100_000); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(root).address(),
+            "schema", "en"), 3, 0, 100_000); //$NON-NLS-1$ //$NON-NLS-2$
         DcsReadProjection.Result middle = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(root).address(),
-            "schema", "en", 3, 3, 100_000); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(root).address(),
+            "schema", "en"), 3, 3, 100_000); //$NON-NLS-1$ //$NON-NLS-2$
         DcsReadProjection.Result last = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(root).address(),
-            "schema", "en", 3, 6, 100_000); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(root).address(),
+            "schema", "en"), 3, 6, 100_000); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(first.error(), first.isSuccess());
         assertTrue(first.markdown(), first.markdown().contains("| Variants | 8 |")); //$NON-NLS-1$
@@ -553,8 +553,8 @@ public class DcsReadProjectionTest
         for (String type : new String[] {"grouping", "table", "chart"}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             DcsReadProjection.Result refusedRoot = DcsReadProjection.render(root,
-                TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(settingsAddress).address(),
-                type, "en", 100, 0); //$NON-NLS-1$
+                TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(settingsAddress).address(),
+                type, "en"), 100, 0); //$NON-NLS-1$
             assertFalse(refusedRoot.isSuccess());
             assertTrue(refusedRoot.error(), refusedRoot.error().contains(
                 address + "' and reads with type='userSettings'")); //$NON-NLS-1$
@@ -562,8 +562,8 @@ public class DcsReadProjectionTest
             assertTrue(refusedRoot.error(), refusedRoot.error().contains("For a write")); //$NON-NLS-1$
 
             DcsReadProjection.Result refused = DcsReadProjection.render(root,
-                TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(),
-                type, "en", 100, 0); //$NON-NLS-1$
+                TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(),
+                type, "en"), 100, 0); //$NON-NLS-1$
             assertFalse(refused.isSuccess());
             assertTrue(refused.error(), refused.error().contains("type='userSettings'")); //$NON-NLS-1$
             assertTrue(refused.error(), refused.error().contains(address + "/<index>")); //$NON-NLS-1$
@@ -572,11 +572,11 @@ public class DcsReadProjectionTest
         }
 
         DcsReadProjection.Result collection = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(),
-            "userSettings", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(),
+            "userSettings", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         DcsReadProjection.Result item = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address + "/0").address(),
-            "grouping", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address + "/0").address(),
+            "grouping", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(collection.error(), collection.isSuccess());
         assertTrue(item.error(), item.isSuccess());
 
@@ -616,11 +616,11 @@ public class DcsReadProjectionTest
         assertTrue(outline, outline.contains(outputAddress));
 
         DcsReadProjection.Result dataPage = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(dataAddress).address(),
-            "dataParameter", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(dataAddress).address(),
+            "dataParameter", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         DcsReadProjection.Result outputPage = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(outputAddress).address(),
-            "outputParameter", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(outputAddress).address(),
+            "outputParameter", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(dataPage.error(), dataPage.isSuccess());
         assertTrue(outputPage.error(), outputPage.isSuccess());
 
@@ -652,16 +652,16 @@ public class DcsReadProjectionTest
         String address = root + "#/queryText"; //$NON-NLS-1$
 
         DcsReadProjection.Result summary = DcsReadProjection.render(root, TargetKind.DYNAMIC_LIST,
-            list, DcsAddress.parse(root).address(), "dynamicList", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            list, new DcsReadProjection.ReadRequest(DcsAddress.parse(root).address(), "dynamicList", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(summary.error(), summary.isSuccess());
         assertTrue(summary.markdown(), summary.markdown().contains(address));
         assertTrue(summary.markdown(), summary.markdown().contains(query.length() + " characters")); //$NON-NLS-1$
         assertFalse(summary.markdown(), summary.markdown().contains(query));
 
         DcsReadProjection.Result first = DcsReadProjection.render(root, TargetKind.DYNAMIC_LIST,
-            list, DcsAddress.parse(address).address(), "dynamicList", "en", 12, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            list, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(), "dynamicList", "en"), 12, 0); //$NON-NLS-1$ //$NON-NLS-2$
         DcsReadProjection.Result second = DcsReadProjection.render(root, TargetKind.DYNAMIC_LIST,
-            list, DcsAddress.parse(address).address(), "dynamicList", "en", 100, 12); //$NON-NLS-1$ //$NON-NLS-2$
+            list, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(), "dynamicList", "en"), 100, 12); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(first.error(), first.isSuccess());
         assertTrue(second.error(), second.isSuccess());
         assertEquals(query.substring(0, 12), fencedValue(first.markdown()));
@@ -681,9 +681,9 @@ public class DcsReadProjectionTest
         String address = root + "#/queryText"; //$NON-NLS-1$
 
         DcsReadProjection.Result first = DcsReadProjection.render(root, TargetKind.DYNAMIC_LIST,
-            list, DcsAddress.parse(address).address(), "dynamicList", "en", 2, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            list, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(), "dynamicList", "en"), 2, 0); //$NON-NLS-1$ //$NON-NLS-2$
         DcsReadProjection.Result second = DcsReadProjection.render(root, TargetKind.DYNAMIC_LIST,
-            list, DcsAddress.parse(address).address(), "dynamicList", "en", 100, 1); //$NON-NLS-1$ //$NON-NLS-2$
+            list, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(), "dynamicList", "en"), 100, 1); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(first.error(), first.isSuccess());
         assertTrue(second.error(), second.isSuccess());
 
@@ -714,13 +714,13 @@ public class DcsReadProjectionTest
 
         DcsReadProjection.Result collection = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
             TargetKind.REPORT_MAIN_DCS, schema,
-            DcsAddress.parse("Report.Sales#/dataSetLinks").address(), "schema", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse("Report.Sales#/dataSetLinks").address(), "schema", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(collection.error(), collection.isSuccess());
         assertTrue(collection.markdown(), collection.markdown().contains("Report.Sales#/dataSetLinks/0")); //$NON-NLS-1$
 
         DcsReadProjection.Result exact = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
             TargetKind.REPORT_MAIN_DCS, schema,
-            DcsAddress.parse("Report.Sales#/dataSetLinks/0").address(), "schema", "en", 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse("Report.Sales#/dataSetLinks/0").address(), "schema", "en"), 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertTrue(exact.error(), exact.isSuccess());
         assertTrue(exact.markdown(), exact.markdown().contains("Sales\\|Retail")); //$NON-NLS-1$
         assertTrue(exact.markdown(), exact.markdown().contains("Archive")); //$NON-NLS-1$
@@ -743,12 +743,12 @@ public class DcsReadProjectionTest
 
         DcsReadProjection.Result field = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
             TargetKind.REPORT_MAIN_DCS, schema,
-            DcsAddress.parse("Report.Sales#/dataSets/Sales/fields/Code").address(), //$NON-NLS-1$
-            "field", "en", 10_000, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse("Report.Sales#/dataSets/Sales/fields/Code").address(), //$NON-NLS-1$
+            "field", "en"), 10_000, 0); //$NON-NLS-1$ //$NON-NLS-2$
         DcsReadProjection.Result parameter = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
             TargetKind.REPORT_MAIN_DCS, schema,
-            DcsAddress.parse("Report.Sales#/parameters/P").address(), //$NON-NLS-1$
-            "parameter", "en", 10_000, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse("Report.Sales#/parameters/P").address(), //$NON-NLS-1$
+            "parameter", "en"), 10_000, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(field.error(), field.isSuccess());
         assertTrue(field.markdown(), field.markdown().contains("attributeUseRestriction")); //$NON-NLS-1$
@@ -911,7 +911,7 @@ public class DcsReadProjectionTest
         schema.getDataSets().add(query("Second", "SELECT 2")); //$NON-NLS-1$ //$NON-NLS-2$
         DcsAddress address = DcsAddress.parse("Report.Sales").address(); //$NON-NLS-1$
         DcsReadProjection.Result result = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, schema, address, "dataSet", "en", 1, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(address, "dataSet", "en"), 1, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(result.isSuccess());
         assertTrue(result.markdown().contains("showing 1 of 2")); //$NON-NLS-1$
         assertTrue(result.markdown().contains("**Next offset:** 1")); //$NON-NLS-1$
@@ -925,7 +925,7 @@ public class DcsReadProjectionTest
         DataCompositionSchema schema = schemaWithDataSet("Sales", "SELECT\n  Amount"); //$NON-NLS-1$ //$NON-NLS-2$
         DcsAddress address = DcsAddress.parse("Report.Sales#/dataSets/Sales").address(); //$NON-NLS-1$
         DcsReadProjection.Result result = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, schema, address, "dataSet", "en", 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(address, "dataSet", "en"), 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(result.isSuccess());
         assertFalse(result.markdown().contains("```sql\nSELECT\n  Amount\n```")); //$NON-NLS-1$
         assertTrue(result.markdown().contains("**Characters:** 15")); //$NON-NLS-1$
@@ -943,11 +943,11 @@ public class DcsReadProjectionTest
         String address = root + "#/dataSets/Sales/query"; //$NON-NLS-1$
 
         DcsReadProjection.Result first = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(),
-            "dataSet", "en", 2, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(),
+            "dataSet", "en"), 2, 0); //$NON-NLS-1$ //$NON-NLS-2$
         DcsReadProjection.Result second = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(),
-            "dataSet", "en", 100, 1); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(),
+            "dataSet", "en"), 100, 1); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(first.error(), first.isSuccess());
         assertTrue(second.error(), second.isSuccess());
 
@@ -959,8 +959,8 @@ public class DcsReadProjectionTest
         assertTrue(first.markdown(), first.markdown().contains("**Next offset:** 1")); //$NON-NLS-1$
 
         DcsReadProjection.Result wrongType = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(),
-            "userSettings", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(),
+            "userSettings", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(wrongType.isSuccess());
         assertTrue(wrongType.error(), wrongType.error().contains("its type is 'dataSet'")); //$NON-NLS-1$
     }
@@ -971,7 +971,7 @@ public class DcsReadProjectionTest
         DataCompositionSchema schema = schemaWithDataSet("Sales", "SELECT 1"); //$NON-NLS-1$ //$NON-NLS-2$
         DcsAddress address = DcsAddress.parse("Report.Sales#/dataSets/Missing").address(); //$NON-NLS-1$
         DcsReadProjection.Result result = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, schema, address, "dataSet", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(address, "dataSet", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(result.isSuccess());
         assertTrue(result.error().contains("Missing")); //$NON-NLS-1$
         assertTrue(result.error().contains("Sales")); //$NON-NLS-1$
@@ -989,7 +989,7 @@ public class DcsReadProjectionTest
         String userFieldsAddress = settingsAddress + "/userFields"; //$NON-NLS-1$
 
         DcsReadProjection.Result unset = DcsReadProjection.render(root, TargetKind.DYNAMIC_LIST,
-            dynamic, DcsAddress.parse(userFieldsAddress).address(), "userField", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            dynamic, new DcsReadProjection.ReadRequest(DcsAddress.parse(userFieldsAddress).address(), "userField", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(unset.isSuccess());
         assertTrue(unset.error(), unset.error().contains("names a feature on '" //$NON-NLS-1$
             + settingsAddress + "'")); //$NON-NLS-1$
@@ -999,8 +999,8 @@ public class DcsReadProjectionTest
         assertFalse(unset.error(), unset.error().contains("Existing keys/indices")); //$NON-NLS-1$
 
         DcsReadProjection.Result unknown = DcsReadProjection.render(root, TargetKind.DYNAMIC_LIST,
-            dynamic, DcsAddress.parse(settingsAddress + "/notAFeature").address(), //$NON-NLS-1$
-            "userField", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            dynamic, new DcsReadProjection.ReadRequest(DcsAddress.parse(settingsAddress + "/notAFeature").address(), //$NON-NLS-1$
+            "userField", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(unknown.isSuccess());
         assertTrue(unknown.error(), unknown.error().contains("Existing keys/indices")); //$NON-NLS-1$
         assertTrue(unknown.error(), unknown.error().contains("userFields")); //$NON-NLS-1$
@@ -1036,11 +1036,11 @@ public class DcsReadProjectionTest
         String fieldAddress = root + "#/defaultSettings/userFields/items/0"; //$NON-NLS-1$
         String variantAddress = fieldAddress + "/variants/items/0"; //$NON-NLS-1$
         DcsReadProjection.Result parent = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(fieldAddress).address(),
-            "userField", "en", 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(fieldAddress).address(),
+            "userField", "en"), 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$
         DcsReadProjection.Result exact = DcsReadProjection.render(root,
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(variantAddress).address(),
-            "userField", "en", 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(variantAddress).address(),
+            "userField", "en"), 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(parent.error(), parent.isSuccess());
         assertTrue(parent.markdown(), parent.markdown().contains(variantAddress));
@@ -1068,7 +1068,7 @@ public class DcsReadProjectionTest
 
         DcsReadProjection.Result exact = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
             TargetKind.REPORT_MAIN_DCS, schema,
-            DcsAddress.parse("Report.Sales#/variants/Main").address(), "variant", "en", 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse("Report.Sales#/variants/Main").address(), "variant", "en"), 1000, 0); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         DcsReadProjection.Result collection = render(schema, "Report.Sales", "variant"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(exact.error(), exact.isSuccess());
@@ -1102,8 +1102,8 @@ public class DcsReadProjectionTest
         assertFalse(page.markdown(), page.markdown().contains("/fields/fields/")); //$NON-NLS-1$
 
         DcsReadProjection.Result resolved = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(copied).address(), "field", //$NON-NLS-1$
-            "en", 1000, 0); //$NON-NLS-1$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(copied).address(), "field", //$NON-NLS-1$
+            "en"), 1000, 0); //$NON-NLS-1$
         assertTrue(resolved.error(), resolved.isSuccess());
         assertTrue(resolved.markdown(), resolved.markdown().contains("MemberAmount")); //$NON-NLS-1$
     }
@@ -1126,8 +1126,8 @@ public class DcsReadProjectionTest
 
         DcsReadProjection.Result result = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
             TargetKind.REPORT_MAIN_DCS, schema,
-            DcsAddress.parse("Report.Sales#/dataSets/Sales/fields/Missing").address(), //$NON-NLS-1$
-            "field", "en", 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse("Report.Sales#/dataSets/Sales/fields/Missing").address(), //$NON-NLS-1$
+            "field", "en"), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(result.isSuccess());
         assertTrue(result.error(), result.error().contains("Field19")); //$NON-NLS-1$
         assertFalse(result.error(), result.error().contains("Field20")); //$NON-NLS-1$
@@ -1242,9 +1242,9 @@ public class DcsReadProjectionTest
         assertCollectionType(schema, "Report.Sales#/defaultSettings/items", "userSettings"); //$NON-NLS-1$ //$NON-NLS-2$
         assertCollectionType(schema, "Report.Sales#/defaultSettings/items/0/items", "grouping"); //$NON-NLS-1$ //$NON-NLS-2$
         DcsReadProjection.Result groupAppearanceRead = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(
                 "Report.Sales#/defaultSettings/items/0/conditionalAppearance").address(), //$NON-NLS-1$
-            "conditionalAppearance", "en", 100_000, 0); //$NON-NLS-1$ //$NON-NLS-2$
+            "conditionalAppearance", "en"), 100_000, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(groupAppearanceRead.error(), groupAppearanceRead.isSuccess());
         assertTrue(groupAppearanceRead.markdown(), groupAppearanceRead.markdown().contains(
             "Report.Sales#/defaultSettings/items/0/conditionalAppearance/items/0")); //$NON-NLS-1$
@@ -1273,8 +1273,8 @@ public class DcsReadProjectionTest
         String address = "Report.Sales#/defaultSettings/items/0"; //$NON-NLS-1$
 
         DcsReadProjection.Result read = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(), "chart", //$NON-NLS-1$
-            "en", 100_000, 0); //$NON-NLS-1$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(), "chart", //$NON-NLS-1$
+            "en"), 100_000, 0); //$NON-NLS-1$
         assertTrue(read.error(), read.isSuccess());
         String markdown = read.markdown();
         assertTrue(markdown, markdown.contains("# DCS node: DataCompositionChart")); //$NON-NLS-1$
@@ -1291,8 +1291,8 @@ public class DcsReadProjectionTest
             markdown.contains("not supported")); //$NON-NLS-1$
 
         DcsReadProjection.Result wrongType = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(), "table", //$NON-NLS-1$
-            "en", 100_000, 0); //$NON-NLS-1$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(), "table", //$NON-NLS-1$
+            "en"), 100_000, 0); //$NON-NLS-1$
         assertFalse("a chart does not read as a table", wrongType.isSuccess()); //$NON-NLS-1$
         assertTrue(wrongType.error(), wrongType.error().contains("chart")); //$NON-NLS-1$
     }
@@ -1374,8 +1374,8 @@ public class DcsReadProjectionTest
     private static String chartRead(DataCompositionSchema schema, String address)
     {
         DcsReadProjection.Result read = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(), "chart", //$NON-NLS-1$
-            "en", 100_000, 0); //$NON-NLS-1$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(), "chart", //$NON-NLS-1$
+            "en"), 100_000, 0); //$NON-NLS-1$
         assertTrue(read.error(), read.isSuccess());
         return read.markdown();
     }
@@ -1384,8 +1384,8 @@ public class DcsReadProjectionTest
         String type)
     {
         DcsReadProjection.Result result = DcsReadProjection.render("Report.Sales", //$NON-NLS-1$
-            TargetKind.REPORT_MAIN_DCS, schema, DcsAddress.parse(address).address(), type,
-            "en", 100, 0); //$NON-NLS-1$
+            TargetKind.REPORT_MAIN_DCS, schema, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(), type,
+            "en"), 100, 0); //$NON-NLS-1$
         assertTrue(result.error(), result.isSuccess());
         assertTrue(result.markdown(), result.markdown().contains("# DCS collection: " + type)); //$NON-NLS-1$
     }
@@ -1394,7 +1394,7 @@ public class DcsReadProjectionTest
         String type)
     {
         return DcsReadProjection.render(fqn, TargetKind.REPORT_MAIN_DCS, schema,
-            DcsAddress.parse(fqn).address(), type, "en", 100, 0); //$NON-NLS-1$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse(fqn).address(), type, "en"), 100, 0); //$NON-NLS-1$
     }
 
     private static DataCompositionSchema schemaWithDataSet(String name, String queryText)
@@ -1453,8 +1453,8 @@ public class DcsReadProjectionTest
         for (int page = 0; page < 1000; page++)
         {
             DcsReadProjection.Result rendered = DcsReadProjection.render(root,
-                TargetKind.REPORT_MAIN_DCS, rootObject, DcsAddress.parse(address).address(),
-                type, "en", 100_000, offset, maxPageChars); //$NON-NLS-1$
+                TargetKind.REPORT_MAIN_DCS, rootObject, new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(),
+                type, "en"), 100_000, offset, maxPageChars); //$NON-NLS-1$
             assertTrue(rendered.error(), rendered.isSuccess());
             assertTrue(rendered.markdown(), rendered.markdown().length() <= maxPageChars);
             result.append(textPageValue(rendered.markdown()));
@@ -1474,7 +1474,7 @@ public class DcsReadProjectionTest
         EObject rootObject, String address, String type, int pageBudget)
     {
         DcsReadProjection.Result defaultPage = DcsReadProjection.render(root, kind, rootObject,
-            DcsAddress.parse(address).address(), type, "en", null, 0, pageBudget); //$NON-NLS-1$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(), type, "en"), null, 0, pageBudget); //$NON-NLS-1$
         assertBusyCharacterPage(defaultPage, DcsXmlCodec.DEFAULT_CHUNK_CHARS,
             pageBudget);
         assertEquals(DcsXmlCodec.DEFAULT_CHUNK_CHARS,
@@ -1483,7 +1483,7 @@ public class DcsReadProjectionTest
             "**Stopped by:** requested limit")); //$NON-NLS-1$
 
         DcsReadProjection.Result clampedPage = DcsReadProjection.render(root, kind, rootObject,
-            DcsAddress.parse(address).address(), type, "en", Integer.valueOf(100_000), //$NON-NLS-1$
+            new DcsReadProjection.ReadRequest(DcsAddress.parse(address).address(), type, "en"), Integer.valueOf(100_000), //$NON-NLS-1$
             0, pageBudget);
         assertBusyCharacterPage(clampedPage, pageBudget, pageBudget);
         assertTrue(clampedPage.markdown(), clampedPage.markdown().contains(
@@ -1509,7 +1509,7 @@ public class DcsReadProjectionTest
         for (int page = 0; page < 1000; page++)
         {
             DcsReadProjection.Result rendered = DcsReadProjection.render(root, kind, rootObject,
-                DcsAddress.parse(root).address(), type, "en", limit, offset, maxPageChars); //$NON-NLS-1$
+                new DcsReadProjection.ReadRequest(DcsAddress.parse(root).address(), type, "en"), limit, offset, maxPageChars); //$NON-NLS-1$
             assertTrue(rendered.error(), rendered.isSuccess());
             assertTrue(rendered.markdown(), rendered.markdown().length() <= maxPageChars);
             result.append(rendered.markdown());

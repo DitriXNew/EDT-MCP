@@ -104,8 +104,8 @@ final class DcsDataSetParser
             List<DataSetPlan> items = new ArrayList<>();
             error = parseItems(entry, where, name, type, dataSetPath, items);
             if (error != null) return DataSetParseResult.failed(error);
-            return DataSetParseResult.ok(new DataSetPlan(name, type.toLowerCase(Locale.ROOT), query, dataSource,
-                objectName, autoFill, fields, items));
+            return DataSetParseResult.ok(new DataSetPlan(name, type.toLowerCase(Locale.ROOT),
+                new DataSetPlan.Source(query, dataSource, objectName), autoFill, fields, items));
         }
 
         private String memberError(JsonObject entry, String where)

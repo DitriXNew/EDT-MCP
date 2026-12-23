@@ -65,8 +65,8 @@ final class DcsDataSetLinkParser
         return null;
     }
 
-    private static String appendDataSetLink(DcsSchemaPlan plan, JsonObject entry, String where, String source,
-        String destination, String sourceExpression, String destinationExpression)
+    private static String appendDataSetLink(DcsSchemaPlan plan, JsonObject entry, String where,
+        DataSetLinkPlan.Ends ends)
     {
         Boolean parameterListAllowed = boolMember(entry, KEY_PARAMETER_LIST_ALLOWED);
         if (entry.has(KEY_PARAMETER_LIST_ALLOWED) && parameterListAllowed == null)
@@ -84,8 +84,7 @@ final class DcsDataSetLinkParser
         if (conditionError != null) return conditionError;
         String linkCondition = stringMember(entry, KEY_LINK_CONDITION_EXPRESSION);
         if (linkCondition == null) linkCondition = stringMember(entry, KEY_LINK_CONDITION);
-        plan.dataSetLinks.add(new DataSetLinkPlan(source, destination, sourceExpression,
-            destinationExpression, stringMember(entry, KEY_PARAMETER),
+        plan.dataSetLinks.add(new DataSetLinkPlan(ends, stringMember(entry, KEY_PARAMETER),
             parameterListAllowed, linkCondition,
             stringMember(entry, KEY_START_EXPRESSION), required));
         return null;
@@ -113,7 +112,8 @@ final class DcsDataSetLinkParser
                 + "destinationDataSet, sourceExpression, and destinationExpression. Add the " //$NON-NLS-1$
                 + "missing member and retry."; //$NON-NLS-1$
         }
-        String linkError = appendDataSetLink(plan, entry, where, source, destination, sourceExpression, destinationExpression);
+        String linkError = appendDataSetLink(plan, entry, where,
+            new DataSetLinkPlan.Ends(source, destination, sourceExpression, destinationExpression));
         if (linkError != null) return linkError;
         return null;
     }
