@@ -39,6 +39,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
+          # Without the plugin builds' cache every run fetches Tycho from Maven Central, which often refuses.
+          cache: maven
+          cache-dependency-path: 'mcp/**/pom.xml'
 
       # Maven is pinned, not the runner image's: see the action for why 3.10 breaks Tycho.
       - name: Set up Maven

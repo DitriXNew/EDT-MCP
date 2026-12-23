@@ -153,6 +153,8 @@ public class DeleteProjectJobTest
         JobSnapshot cancelled = jobs.await(id, 30_000L);
         assertEquals(Status.CANCELLED, cancelled.getStatus());
         assertTrue(String.valueOf(cancelled.getResult()).contains("it was cancelled before the first change. Nothing ran.")); //$NON-NLS-1$
+        // The name stays held until the cancelled worker has unwound.
+        awaitFree();
         verify(project, never()).delete(anyBoolean(), anyBoolean(), any(IProgressMonitor.class));
         deleted.countDown();
         assertEquals("deleted", json(delete(30)).get("action").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$

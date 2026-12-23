@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.After;
@@ -23,6 +24,7 @@ import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanJobHooks;
 import com.ditrix.edt.mcp.server.tools.impl.CleanProjectTool.CleanRunner;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
@@ -34,6 +36,9 @@ import com.google.gson.JsonParser;
 public class CleanProjectToolJobTest
 {
     private static final String DONE_JSON = "{\"success\":true,\"projectsCleaned\":1,\"projects\":[\"X\"]}"; //$NON-NLS-1$
+
+    private static final String BUILDING_JSON =
+        "{\"busyProjects\":[\"X\"],\"success\":false,\"error\":\"EDT did not start the clean build\"}"; //$NON-NLS-1$
 
     private BackgroundJobs jobs;
     private final CountDownLatch release = new CountDownLatch(1);
@@ -299,6 +304,86 @@ public class CleanProjectToolJobTest
     {
         assertEquals(DONE_JSON, CleanProjectTool.revalidationClean(jobs, (name, timeoutMs, hooks) -> DONE_JSON, "X",
             60_000, 5_000));
+    }
+
+    /** The export before the clean starts a build of its own; nothing ran while the clean was refused. */
+    @Test
+    public void revalidationCleanWaitsForTheBuildTheExportStarted()
+    {
+        AtomicInteger calls = new AtomicInteger();
+        assertEquals(DONE_JSON, CleanProjectTool.revalidationClean(jobs, (name, timeoutMs, hooks) -> {
+            hooks.progress().accept("resolving");
+            return calls.incrementAndGet() < 3 ? BUILDING_JSON : DONE_JSON;
+        }, "X", 60_000, 10_000));
+        assertEquals(3, calls.get());
+    }
+
+    /** A build that does not end: the refusal is the answer once the wait or the job's own budget has run out. */
+    @Test
+    public void revalidationCleanGivesUpOnABuildThatDoesNotEnd() throws Exception
+    {
+        AtomicLong clock = new AtomicLong();
+        AtomicInteger calls = new AtomicInteger();
+        CleanRunner building = (name, timeoutMs, hooks) -> {
+            clock.addAndGet(TimeUnit.SECONDS.toNanos(30));
+            calls.incrementAndGet();
+            return BUILDING_JSON;
+        };
+        assertEquals(BUILDING_JSON, CleanProjectTool.cleanOnceBuildEnded(building, "X", 60_000,
+            CleanProjectTool.CleanJobHooks.sync(60_000), new BoundedJob.Deadline(60_000, clock::get)));
+        assertEquals("at 30 s of 60 it is repeated, at 60 s it is not", 2, calls.get());
+
+        calls.set(0);
+        CleanProjectTool.CleanJobHooks spent = new CleanProjectTool.CleanJobHooks(() -> true, () -> () -> { },
+            line -> { }, System.nanoTime() - 1);
+        assertEquals(BUILDING_JSON, CleanProjectTool.cleanOnceBuildEnded(building, "X", 60_000, spent,
+            new BoundedJob.Deadline(3_600_000)));
+        assertEquals("the job's own budget ends it too", 1, calls.get());
+    }
+
+    @Test
+    public void revalidationCleanIsNotRepeatedForAnotherRefusal()
+    {
+        String unknown = BUILDING_JSON.replace("\"X\"", "");
+        AtomicInteger calls = new AtomicInteger();
+        assertEquals(unknown, CleanProjectTool.revalidationClean(jobs, (name, timeoutMs, hooks) -> {
+            calls.incrementAndGet();
+            return unknown;
+        }, "X", 60_000, 10_000));
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    public void revalidationCleanIsNotRepeatedOnceItHasBegun()
+    {
+        AtomicInteger calls = new AtomicInteger();
+        assertEquals(BUILDING_JSON, CleanProjectTool.revalidationClean(jobs, (name, timeoutMs, hooks) -> {
+            calls.incrementAndGet();
+            assertTrue(hooks.commit().getAsBoolean());
+            return BUILDING_JSON;
+        }, "X", 60_000, 10_000));
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    public void aRevalidationCleanWaitingForTheBuildCanBeCancelled() throws Exception
+    {
+        // Two runs: the job is past its first refusal and in the wait, or right before the next one.
+        CountDownLatch refusals = new CountDownLatch(2);
+        JsonObject answer = json(CleanProjectTool.revalidationClean(jobs, (name, timeoutMs, hooks) -> {
+            refusals.countDown();
+            return BUILDING_JSON;
+        }, "X", 60_000, 0));
+        String id = answer.get("jobId").getAsString();
+        assertTrue("the clean is repeated while the project builds", refusals.await(10, TimeUnit.SECONDS));
+        jobs.cancel(id);
+        assertEquals(Status.CANCELLED, jobs.await(id, 5_000).getStatus());
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (jobs.get(id).isSlotHeld())
+        {
+            assertTrue("the wait must end with the job", System.nanoTime() - deadline < 0);
+            Thread.yield();
+        }
     }
 
     @Test
