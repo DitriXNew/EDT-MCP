@@ -212,54 +212,54 @@ public final class GuideSections
                 }
             }
         }
-    }
 
-    private static int leadingSpaces(String fenceLine)
-    {
-        int indentation = 0;
-        while (indentation < fenceLine.length() && fenceLine.charAt(indentation) == ' ')
+        private static int leadingSpaces(String fenceLine)
         {
-            indentation++;
-        }
-        return indentation;
-    }
-
-    private static String expandTabs(String line)
-    {
-        if (line.indexOf('\t') < 0)
-        {
-            return line;
-        }
-        StringBuilder expanded = new StringBuilder();
-        for (int i = 0; i < line.length(); i++)
-        {
-            char value = line.charAt(i);
-            if (value == '\t')
+            int indentation = 0;
+            while (indentation < fenceLine.length() && fenceLine.charAt(indentation) == ' ')
             {
-                expanded.append(" ".repeat(4 - expanded.length() % 4)); //$NON-NLS-1$
+                indentation++;
             }
-            else
-            {
-                expanded.append(value);
-            }
+            return indentation;
         }
-        return expanded.toString();
-    }
 
-    private static String uniqueAnchor(String title, Set<String> anchors)
-    {
-        String slug = SLUG_WHITESPACE.matcher(
-            SLUG_PUNCTUATION.matcher(title.toLowerCase(Locale.ROOT)).replaceAll("")).replaceAll("-"); //$NON-NLS-1$ //$NON-NLS-2$
-        if (slug.isEmpty())
+        private static String expandTabs(String line)
         {
-            slug = "section"; //$NON-NLS-1$
+            if (line.indexOf('\t') < 0)
+            {
+                return line;
+            }
+            StringBuilder expanded = new StringBuilder();
+            for (int i = 0; i < line.length(); i++)
+            {
+                char value = line.charAt(i);
+                if (value == '\t')
+                {
+                    expanded.append(" ".repeat(4 - expanded.length() % 4)); //$NON-NLS-1$
+                }
+                else
+                {
+                    expanded.append(value);
+                }
+            }
+            return expanded.toString();
         }
-        String candidate = slug;
-        for (int suffix = 1; !anchors.add(candidate); suffix++)
+
+        private static String uniqueAnchor(String title, Set<String> anchors)
         {
-            candidate = slug + "-" + suffix; //$NON-NLS-1$
+            String slug = SLUG_WHITESPACE.matcher(
+                SLUG_PUNCTUATION.matcher(title.toLowerCase(Locale.ROOT)).replaceAll("")).replaceAll("-"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (slug.isEmpty())
+            {
+                slug = "section"; //$NON-NLS-1$
+            }
+            String candidate = slug;
+            for (int suffix = 1; !anchors.add(candidate); suffix++)
+            {
+                candidate = slug + "-" + suffix; //$NON-NLS-1$
+            }
+            return candidate;
         }
-        return candidate;
     }
 
     private static String fold(String value)

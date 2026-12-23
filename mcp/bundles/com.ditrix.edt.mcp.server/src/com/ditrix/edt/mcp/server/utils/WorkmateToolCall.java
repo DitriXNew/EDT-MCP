@@ -141,79 +141,79 @@ final class WorkmateToolCall
                 throw WorkmateFailures.dispatchedOrPlainFailure(invoked, WorkmateFailures.rootCauseMessage(e));
             }
         }
-    }
 
-    private static Object buildToolCalls(Bundle aiBundle, Class<?> callsClass, String toolName,
-        String argsJson) throws GatewayException
-    {
-        // Call IMcpTools rather than Workmate's IMcpToolInvoker: the invoker collapses the
-        // answer to details.responseMarkdown when present, which for JShellSession is the
-        // human sentence "Code session created" and DROPS the repl_session_id that JShell
-        // then demands. Going one layer lower keeps the raw content.
-        String arguments = argsJson == null || argsJson.trim().isEmpty() ? "{}" : argsJson; //$NON-NLS-1$
-        Class<?> callClass = WorkmateBundles.requireClass(aiBundle, MCP_TOOL_CALL);
-        Class<?> functionClass = WorkmateBundles.requireClass(aiBundle, MCP_TOOL_FUNCTION_CALL);
-
-        Object function = WorkmateReflection.create(WorkmateReflection.requireConstructor(functionClass, MCP_TOOL_FUNCTION_CALL
-            + "()")); //$NON-NLS-1$
-        WorkmateReflection.setField(functionClass, function, "name", toolName); //$NON-NLS-1$
-        WorkmateReflection.setField(functionClass, function, "arguments", arguments); //$NON-NLS-1$
-
-        Object call = WorkmateReflection.create(WorkmateReflection.requireConstructor(callClass, MCP_TOOL_CALL + "()")); //$NON-NLS-1$
-        WorkmateReflection.setField(callClass, call, "type", FUNCTION); //$NON-NLS-1$
-        WorkmateReflection.setField(callClass, call, "id", "edt_mcp_" + toolName); //$NON-NLS-1$ //$NON-NLS-2$
-        WorkmateReflection.setField(callClass, call, FUNCTION, function);
-
-        Object calls = WorkmateReflection.create(WorkmateReflection.requireConstructor(callsClass, MCP_TOOL_CALLS + "()")); //$NON-NLS-1$
-        if (!(calls instanceof Collection))
+        private static Object buildToolCalls(Bundle aiBundle, Class<?> callsClass, String toolName,
+            String argsJson) throws GatewayException
         {
-            throw GatewayException.incompatible(MCP_TOOL_CALLS + " is not a Collection but " //$NON-NLS-1$
-                + WorkmateFailures.typeName(calls));
-        }
-        @SuppressWarnings("unchecked")
-        Collection<Object> callList = (Collection<Object>)calls;
-        callList.add(call);
-        return calls;
-    }
+            // Call IMcpTools rather than Workmate's IMcpToolInvoker: the invoker collapses the
+            // answer to details.responseMarkdown when present, which for JShellSession is the
+            // human sentence "Code session created" and DROPS the repl_session_id that JShell
+            // then demands. Going one layer lower keeps the raw content.
+            String arguments = argsJson == null || argsJson.trim().isEmpty() ? "{}" : argsJson; //$NON-NLS-1$
+            Class<?> callClass = WorkmateBundles.requireClass(aiBundle, MCP_TOOL_CALL);
+            Class<?> functionClass = WorkmateBundles.requireClass(aiBundle, MCP_TOOL_FUNCTION_CALL);
 
-    private static void commitToolCall(String toolName, long deadlineNanos, ProgressListener progress)
-        throws GatewayException
-    {
-        // Checked immediately before the invoke, because invoking is what has consequences:
-        // a Workmate tool can run arbitrary code (JShell) or change this configuration, and a
-        // call let out after the advertised budget spends time the caller was never promised.
-        // Nothing has been dispatched yet, so this is the ordinary retryable timeout.
-        if (WorkmateCancellation.budgetSpent(deadlineNanos))
-        {
-            throw GatewayException.timedOut();
-        }
-        // Same reason as the facade above: a Workmate tool can run arbitrary code (JShell)
-        // or change the configuration, and cancelling the wait does not undo that.
-        if (Thread.currentThread().isInterrupted() || !progress.onTryCommit())
-        {
-            throw GatewayException.callFailed("the job was already reported as finished " //$NON-NLS-1$
-                + "before tool '" + toolName + "' could be invoked, so it was not invoked"); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        // Again, after the handshake and not only before it: onTryCommit takes the job
-        // record's lock and can wait there, so the budget may run out between the two. The
-        // conversation path re-checks in the same place for the same reason. Still the
-        // retryable kind - the commit stops the registry from killing the job, but no tool
-        // has been entered, so nothing was left half-done.
-        if (WorkmateCancellation.budgetSpent(deadlineNanos))
-        {
-            throw GatewayException.timedOut();
-        }
-    }
+            Object function = WorkmateReflection.create(WorkmateReflection.requireConstructor(functionClass, MCP_TOOL_FUNCTION_CALL
+                + "()")); //$NON-NLS-1$
+            WorkmateReflection.setField(functionClass, function, "name", toolName); //$NON-NLS-1$
+            WorkmateReflection.setField(functionClass, function, "arguments", arguments); //$NON-NLS-1$
 
-    /**
-     * Whether the directly invoked tool has reached a terminal state.
-     *
-     * @param toolFuture holder filled when {@code callTools} hands its future over
-     * @return {@code true} once that future is done; {@code false} while it is absent or running
-     */
-    private static boolean toolFinished(AtomicReference<CompletableFuture<?>> toolFuture)
-    {
-        CompletableFuture<?> future = toolFuture.get();
-        return future != null && future.isDone();
+            Object call = WorkmateReflection.create(WorkmateReflection.requireConstructor(callClass, MCP_TOOL_CALL + "()")); //$NON-NLS-1$
+            WorkmateReflection.setField(callClass, call, "type", FUNCTION); //$NON-NLS-1$
+            WorkmateReflection.setField(callClass, call, "id", "edt_mcp_" + toolName); //$NON-NLS-1$ //$NON-NLS-2$
+            WorkmateReflection.setField(callClass, call, FUNCTION, function);
+
+            Object calls = WorkmateReflection.create(WorkmateReflection.requireConstructor(callsClass, MCP_TOOL_CALLS + "()")); //$NON-NLS-1$
+            if (!(calls instanceof Collection))
+            {
+                throw GatewayException.incompatible(MCP_TOOL_CALLS + " is not a Collection but " //$NON-NLS-1$
+                    + WorkmateFailures.typeName(calls));
+            }
+            @SuppressWarnings("unchecked")
+            Collection<Object> callList = (Collection<Object>)calls;
+            callList.add(call);
+            return calls;
+        }
+
+        private static void commitToolCall(String toolName, long deadlineNanos, ProgressListener progress)
+            throws GatewayException
+        {
+            // Checked immediately before the invoke, because invoking is what has consequences:
+            // a Workmate tool can run arbitrary code (JShell) or change this configuration, and a
+            // call let out after the advertised budget spends time the caller was never promised.
+            // Nothing has been dispatched yet, so this is the ordinary retryable timeout.
+            if (WorkmateCancellation.budgetSpent(deadlineNanos))
+            {
+                throw GatewayException.timedOut();
+            }
+            // Same reason as the facade above: a Workmate tool can run arbitrary code (JShell)
+            // or change the configuration, and cancelling the wait does not undo that.
+            if (Thread.currentThread().isInterrupted() || !progress.onTryCommit())
+            {
+                throw GatewayException.callFailed("the job was already reported as finished " //$NON-NLS-1$
+                    + "before tool '" + toolName + "' could be invoked, so it was not invoked"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            // Again, after the handshake and not only before it: onTryCommit takes the job
+            // record's lock and can wait there, so the budget may run out between the two. The
+            // conversation path re-checks in the same place for the same reason. Still the
+            // retryable kind - the commit stops the registry from killing the job, but no tool
+            // has been entered, so nothing was left half-done.
+            if (WorkmateCancellation.budgetSpent(deadlineNanos))
+            {
+                throw GatewayException.timedOut();
+            }
+        }
+
+        /**
+         * Whether the directly invoked tool has reached a terminal state.
+         *
+         * @param toolFuture holder filled when {@code callTools} hands its future over
+         * @return {@code true} once that future is done; {@code false} while it is absent or running
+         */
+        private static boolean toolFinished(AtomicReference<CompletableFuture<?>> toolFuture)
+        {
+            CompletableFuture<?> future = toolFuture.get();
+            return future != null && future.isDone();
+        }
     }
 }
