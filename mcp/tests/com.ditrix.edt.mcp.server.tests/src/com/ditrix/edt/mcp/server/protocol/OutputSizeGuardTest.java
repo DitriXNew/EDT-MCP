@@ -212,7 +212,7 @@ public class OutputSizeGuardTest
     }
 
     @Test
-    public void testACutInsideACodeBlockClosesTheFence()
+    public void testACutInsideACodeBlockKeepsWholeCodeLines()
     {
         StringBuilder module = new StringBuilder("Module text:\n\n```bsl\n");
         for (int i = 0; module.length() < 10_000; i++)
@@ -220,9 +220,8 @@ public class OutputSizeGuardTest
             module.append("\tTotal = Total + Price").append(i).append(";\n");
         }
         String kept = kept(module.toString(), 5000);
-        assertTrue("the open fence must be closed, got the end:\n" + kept.substring(kept.length() - 80),
-            kept.endsWith("\n```"));
-        assertTrue("the last code line must be whole", kept.substring(0, kept.length() - 4).endsWith(";"));
+        assertTrue("the last kept code line must be whole, got the end:\n" + kept.substring(kept.length() - 80),
+            kept.endsWith(";"));
     }
 
     @Test

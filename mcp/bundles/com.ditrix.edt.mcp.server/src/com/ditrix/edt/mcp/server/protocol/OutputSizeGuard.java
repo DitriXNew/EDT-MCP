@@ -47,10 +47,6 @@ public final class OutputSizeGuard
     /** How far back from the cut a line end is looked for; a longer last line is cut where the budget ends. */
     static final int LINE_BACKOFF_CHARS = 4096;
 
-    private static final String FENCE = "```"; //$NON-NLS-1$
-
-    private static final String CLOSING_FENCE = "\n```"; //$NON-NLS-1$
-
     private static final String DEFAULT_ADVICE =
         "pass a smaller 'limit' (or an 'offset' to page), a more specific " //$NON-NLS-1$
             + "'modulePath' or 'fqn', a tighter line range, or request fewer " //$NON-NLS-1$
@@ -137,45 +133,22 @@ public final class OutputSizeGuard
 
     /**
      * The first {@code keep} characters of {@code text}, cut back to the last line end when one lies within
-     * {@link #LINE_BACKOFF_CHARS} of the cut, so a table row or code line is not left half-written; an
-     * unclosed Markdown code fence is closed when room is left; never splits a surrogate pair.
+     * {@link #LINE_BACKOFF_CHARS} of the cut, so a table row or code line is not left half-written; never splits a
+     * surrogate pair.
      */
     static String keptPart(String text, int keep)
     {
-        int end = keep;
         int lineEnd = text.lastIndexOf('\n', keep);
         if (lineEnd > 0 && keep - lineEnd <= LINE_BACKOFF_CHARS)
         {
-            end = lineEnd;
+            return text.substring(0, lineEnd > 0 && text.charAt(lineEnd - 1) == '\r' ? lineEnd - 1 : lineEnd);
         }
-        else if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1)))
+        int end = keep;
+        if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1)))
         {
             end--;
         }
-        String kept = text.substring(0, end);
-        if (end < keep && openCodeFence(kept) && keep - end >= CLOSING_FENCE.length())
-        {
-            kept += CLOSING_FENCE;
-        }
-        return kept;
-    }
-
-    /** Whether {@code text} has an odd number of lines opening or closing a {@code ```} fence. */
-    private static boolean openCodeFence(String text)
-    {
-        boolean open = false;
-        int from = 0;
-        while (from < text.length())
-        {
-            int next = text.indexOf('\n', from);
-            int lineEnd = next < 0 ? text.length() : next;
-            if (text.substring(from, lineEnd).stripLeading().startsWith(FENCE))
-            {
-                open = !open;
-            }
-            from = lineEnd + 1;
-        }
-        return open;
+        return text.substring(0, end);
     }
 
     /**
