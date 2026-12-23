@@ -447,4 +447,37 @@ public class GetModuleStructureToolTest
             }
         }
     }
+
+    @Test
+    public void testAModuleLoadFailedByAContextRestartIsRetriedOnce() throws Exception
+    {
+        try (com.ditrix.edt.mcp.server.utils.HeadlessReadFixture fixture =
+            new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            var set = fixture.failModuleLoads(com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe());
+
+            String result = new GetModuleStructureTool().execute(java.util.Map.of("projectName", fixture.name(), "fqn", "CommonModule.EnglishName")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+            org.mockito.Mockito.verify(set, org.mockito.Mockito.times(2)).getResource(
+                org.mockito.ArgumentMatchers.any(org.eclipse.emf.common.util.URI.class),
+                org.mockito.ArgumentMatchers.anyBoolean());
+            assertFalse(result, result.contains("EDT was restarting")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testARepeatedContextRestartAnswersARetryableError() throws Exception
+    {
+        try (com.ditrix.edt.mcp.server.utils.HeadlessReadFixture fixture =
+            new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            fixture.failModuleLoads(com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe(),
+                com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe());
+
+            String result = new GetModuleStructureTool().execute(java.util.Map.of("projectName", fixture.name(), //$NON-NLS-1$
+                "fqn", "CommonModule.EnglishName")); //$NON-NLS-1$ //$NON-NLS-2$
+
+            assertTrue(result, result.contains("EDT was restarting the context of project")); //$NON-NLS-1$
+        }
+    }
 }

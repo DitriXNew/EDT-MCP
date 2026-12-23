@@ -200,24 +200,18 @@ public class ReadMethodSourceTool implements IMcpTool
         // Try EMF approach first (on the calling thread; EDT parses BSL off the UI thread)
         AtomicReference<String> resultRef = new AtomicReference<>();
 
-        ReadToolExecution.dispatchOnCaller(() -> {
-            try
+        // The answer travels through the reference: any failure but a refusal leaves it unset for the text fallback.
+        ReadToolExecution.dispatchReadToolOnCaller(projectName, "Error reading method via EMF", () -> { //$NON-NLS-1$
+            resultRef.set(SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME,
+                () -> readMethodViaEmf(reader, projectName, modulePath, names, multi))));
+            return null;
+        }, e -> {
+            String refusal = Refusals.messageOf(e);
+            if (refusal != null)
             {
-                String result = SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME,
-                    () -> readMethodViaEmf(reader, projectName, modulePath, names, multi)));
-                resultRef.set(result);
+                resultRef.set(ToolResult.error(refusal).toJson());
             }
-            catch (Exception e)
-            {
-                String refusal = Refusals.messageOf(e);
-                if (refusal != null)
-                {
-                    resultRef.set(ToolResult.error(refusal).toJson());
-                    return;
-                }
-                Log.error("Error reading method via EMF", e); //$NON-NLS-1$
-                resultRef.set(null); // Signal to try fallback
-            }
+            return null;
         });
 
         String result = resultRef.get();
@@ -859,7 +853,7 @@ public class ReadMethodSourceTool implements IMcpTool
             @Override
             public Module load(IProject project, String modulePath)
             {
-                return BslModuleModels.loadModule(moduleFile);
+                return BslModuleModels.loadModuleOrThrowOnRestart(moduleFile);
             }
 
             @Override

@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.TreeMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import org.eclipse.core.resources.IFile;
@@ -132,35 +131,14 @@ public class GetModuleStructureTool implements IMcpTool
         IFile file = target.module().file();
         String label = target.module().address().describe();
 
-        // Try EMF approach first (on the calling thread; EDT parses BSL off the UI thread)
-        AtomicReference<String> resultRef = new AtomicReference<>();
-
-        ReadToolExecution.dispatchOnCaller(() -> {
-            try
-            {
-                String result = SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME, () -> getStructureInternal(projectName, file, label, includeVariables, includeComments, detailed)));
-                resultRef.set(result);
-            }
-            catch (Exception e)
-            {
+        // On the calling thread: EDT parses BSL off the UI thread.
+        return ReadToolExecution.dispatchReadToolOnCaller(projectName, "Error getting module structure via EMF", //$NON-NLS-1$
+            () -> SavedModuleSource.noteUnsavedEditors(() -> ReadToolExecution.parseOnHost(projectName, NAME,
+                () -> getStructureInternal(projectName, file, label, includeVariables, includeComments, detailed))),
+            e -> {
                 String refusal = Refusals.messageOf(e);
-                if (refusal != null)
-                {
-                    resultRef.set(ToolResult.error(refusal).toJson());
-                    return;
-                }
-                Log.error("Error getting module structure via EMF", e); //$NON-NLS-1$
-                resultRef.set(null); // Signal to try fallback
-            }
-        });
-
-        String result = resultRef.get();
-        if (result != null)
-        {
-            return result;
-        }
-
-        return modelUnavailable(label, projectName);
+                return refusal != null ? ToolResult.error(refusal).toJson() : modelUnavailable(label, projectName);
+            });
     }
 
     private static String modelUnavailable(String label, String projectName)
@@ -172,7 +150,7 @@ public class GetModuleStructureTool implements IMcpTool
     private String getStructureInternal(String projectName, IFile file, String label,
         boolean includeVariables, boolean includeComments, boolean detailed)
     {
-        Module module = BslModuleModels.loadModule(file);
+        Module module = BslModuleModels.loadModuleOrThrowOnRestart(file);
         if (module == null)
         {
             return modelUnavailable(label, projectName);

@@ -169,6 +169,60 @@ public class WriteModuleSourceBlockEditsTest
         return json.get("error").getAsString(); //$NON-NLS-1$
     }
 
+    /** The module loads throw {@code failures} in order, then answer {@code module}. */
+    private org.eclipse.emf.ecore.resource.ResourceSet loadModuleAfter(
+        com._1c.g5.v8.dt.bsl.model.Module module, Throwable... failures)
+    {
+        var provider = mock(com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider.class);
+        var set = mock(org.eclipse.emf.ecore.resource.ResourceSet.class);
+        var resource = mock(org.eclipse.emf.ecore.resource.Resource.class);
+        var contents = new org.eclipse.emf.common.util.BasicEList<org.eclipse.emf.ecore.EObject>();
+        contents.add(module);
+        when(resource.getContents()).thenReturn(contents);
+        org.mockito.Mockito.doThrow(failures).doReturn(resource).when(set)
+            .getResource(any(org.eclipse.emf.common.util.URI.class), anyBoolean());
+        when(provider.get(tree.project)).thenReturn(set);
+        when(Activator.getDefault().getResourceSetProvider()).thenReturn(provider);
+        return set;
+    }
+
+    private static final String ONE_EDIT = "[{\"mode\":\"searchReplace\",\"oldSource\":\"Value = 1;\"," //$NON-NLS-1$
+        + "\"source\":\"Value = 5;\"}]"; //$NON-NLS-1$
+
+    /** A module EDT is re-indexing is loaded again, so its own vendor lock still refuses the write. */
+    @Test
+    public void aLockedModuleIsRefusedAlthoughItsFirstLoadHitAContextRestart() throws Exception
+    {
+        IFile file = tree.module("src/" + MODULE, CRLF_MODULE); //$NON-NLS-1$
+        String hash = readHash();
+        var module = mock(com._1c.g5.v8.dt.bsl.model.Module.class);
+        IModelEditingSupport support = mock(IModelEditingSupport.class);
+        when(support.canEdit(any(), any())).thenAnswer(call -> call.getArgument(0) != module);
+        VendorSupportGuard.setServiceForTests(() -> support);
+        loadModuleAfter(module, com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe());
+
+        String message = error(write(Map.of("edits", ONE_EDIT, "expectedHash", hash))); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertTrue(message, message.contains("the module is under vendor support")); //$NON-NLS-1$
+        assertEquals(CRLF_MODULE, tree.text(file));
+    }
+
+    /** A module that cannot be loaded for the check is not written: the answer asks to retry. */
+    @Test
+    public void aWriteIsRefusedWhileEdtKeepsRestartingTheProjectContext() throws Exception
+    {
+        IFile file = tree.module("src/" + MODULE, CRLF_MODULE); //$NON-NLS-1$
+        String hash = readHash();
+        loadModuleAfter(mock(com._1c.g5.v8.dt.bsl.model.Module.class),
+            com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe(),
+            com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe());
+
+        String message = error(write(Map.of("edits", ONE_EDIT, "expectedHash", hash))); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertTrue(message, message.contains("EDT was restarting the context of project '" + PROJECT + "'")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(CRLF_MODULE, tree.text(file));
+    }
+
     /** One call, three edits of a CRLF module with a BOM: every edit lands, the BOM and CRLF are kept. */
     @Test
     public void aBatchEditsOneModuleInOneWriteKeepingCrlfAndBom() throws Exception

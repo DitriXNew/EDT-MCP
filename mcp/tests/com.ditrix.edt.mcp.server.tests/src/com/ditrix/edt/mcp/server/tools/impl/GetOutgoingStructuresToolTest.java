@@ -547,35 +547,12 @@ public class GetOutgoingStructuresToolTest
         }
     }
 
-    /** Makes the module resource load throw the given failures in order, then answer an empty resource. */
-    private static org.eclipse.emf.ecore.resource.ResourceSet failModuleLoads(HeadlessReadFixture fixture,
-        Throwable... failures) throws Exception
-    {
-        var provider = org.mockito.Mockito.mock(com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider.class);
-        var set = org.mockito.Mockito.mock(org.eclipse.emf.ecore.resource.ResourceSet.class);
-        var resource = org.mockito.Mockito.mock(org.eclipse.emf.ecore.resource.Resource.class);
-        org.mockito.Mockito.when(resource.getContents())
-            .thenReturn(new org.eclipse.emf.common.util.BasicEList<>());
-        org.mockito.stubbing.Stubber stubber = null;
-        for (Throwable failure : failures)
-        {
-            stubber = stubber == null ? org.mockito.Mockito.doThrow(failure) : stubber.doThrow(failure);
-        }
-        stubber.doReturn(resource).when(set).getResource(
-            org.mockito.ArgumentMatchers.any(org.eclipse.emf.common.util.URI.class),
-            org.mockito.ArgumentMatchers.anyBoolean());
-        org.mockito.Mockito.when(provider.get(fixture.project())).thenReturn(set);
-        org.mockito.Mockito.when(com.ditrix.edt.mcp.server.Activator.getDefault().getResourceSetProvider())
-            .thenReturn(provider);
-        return set;
-    }
-
     @Test
     public void testRestartNpeInsideModuleLoadIsRetriedOnce() throws Exception
     {
         try (HeadlessReadFixture fixture = new HeadlessReadFixture())
         {
-            var set = failModuleLoads(fixture, HeadlessReadFixture.restartNpe());
+            var set = fixture.failModuleLoads(HeadlessReadFixture.restartNpe());
 
             String result = new GetOutgoingStructuresTool().execute(Map.of(
                 "projectName", fixture.name(), "fqn", "CommonModule.EnglishName"));
@@ -594,7 +571,7 @@ public class GetOutgoingStructuresToolTest
     {
         try (HeadlessReadFixture fixture = new HeadlessReadFixture())
         {
-            failModuleLoads(fixture, HeadlessReadFixture.restartNpe(), HeadlessReadFixture.restartNpe());
+            fixture.failModuleLoads(HeadlessReadFixture.restartNpe(), HeadlessReadFixture.restartNpe());
 
             String result = new GetOutgoingStructuresTool().execute(Map.of(
                 "projectName", fixture.name(), "fqn", "CommonModule.EnglishName"));

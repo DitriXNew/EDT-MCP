@@ -42,6 +42,12 @@ final class BslLoadDiagnostics
                 return new Status(IStatus.WARNING, Log.pluginId(),
                     "BSL module skipped while its project model reloads: " + uri + " (" + inactive + ")", null); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             }
+            if (PlatformFailures.isContextRestartArtifact(e))
+            {
+                // EDT is re-indexing the project: transient, and not the module's failure.
+                return new Status(IStatus.WARNING, Log.pluginId(),
+                    "BSL module skipped while EDT restarts its project context: " + uri, e); //$NON-NLS-1$
+            }
             return new Status(IStatus.ERROR, Log.pluginId(), "Failed to load BSL module: " + uri, e); //$NON-NLS-1$
         }
         return new Status(IStatus.WARNING, Log.pluginId(), "BSL module does not exist: " + uri, null); //$NON-NLS-1$
