@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import com.ditrix.edt.mcp.server.ActivatorSwap;
 import com.ditrix.edt.mcp.server.tools.problems.ProblemFields;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -28,8 +29,11 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.NullProgressMonitor;
 import org.junit.Test;
 
 import com._1c.g5.v8.bm.core.IBmTransaction;
@@ -554,6 +558,26 @@ public class GetProblemSummaryToolTest
             // The rows are read narrowed to CRITICAL by the index; the note must count the other levels anyway.
             String md = new GetProblemSummaryTool().execute(params("severity", "CRITICAL")); //$NON-NLS-1$ //$NON-NLS-2$
             assertTrue(md, md.contains("Nothing has severity CRITICAL, but 2 problem(s)")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testAnExplicitClosedProjectIsRefusedRatherThanReportedClean() throws Exception
+    {
+        // A closed project has no indexed markers, so both reports came back as a clean TOTAL 0.
+        IProject closed = ResourcesPlugin.getWorkspace().getRoot().getProject("ClosedSummary" + UUID.randomUUID()); //$NON-NLS-1$
+        closed.create(new NullProgressMonitor()); // created and never opened: it exists, closed
+        MarkerIndexFixture index = new MarkerIndexFixture();
+        try (ActivatorSwap swap = ActivatorSwap.install(a -> when(a.getMarkerManager()).thenReturn(index.manager())))
+        {
+            String refusal = ToolResult.error("Project is closed: " + closed.getName() + ". Open it in EDT and retry.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(refusal, new GetProblemSummaryTool().execute(params("projectName", closed.getName()))); //$NON-NLS-1$
+            assertEquals(refusal, new GetProblemSummaryTool().execute(
+                params("projectName", closed.getName(), "groupBy", "check"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+        finally
+        {
+            closed.delete(true, true, new NullProgressMonitor());
         }
     }
 
