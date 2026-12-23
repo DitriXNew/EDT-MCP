@@ -11,6 +11,7 @@ import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 
+import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
@@ -55,6 +56,13 @@ public class GetMethodCallHierarchyTool implements IMcpTool
         BslCallTargetResolver callResolver)
     {
         this.service = new CallHierarchyService(moduleLoader, callResolver);
+    }
+
+    GetMethodCallHierarchyTool(java.util.function.BiFunction<IProject, String, Module> moduleLoader,
+        BslCallTargetResolver callResolver,
+        java.util.function.BiFunction<Module, Method, String> interceptionFooter)
+    {
+        this.service = new CallHierarchyService(moduleLoader, callResolver, interceptionFooter);
     }
 
     @Override

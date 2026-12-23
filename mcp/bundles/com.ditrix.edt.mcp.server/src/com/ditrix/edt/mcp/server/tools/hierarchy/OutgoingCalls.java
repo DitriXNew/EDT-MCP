@@ -11,6 +11,8 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.BiFunction;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -131,11 +133,12 @@ public final class OutgoingCalls
      * @param methodName the scoping method name, or {@code null}/blank for the whole module
      * @param extApiPrefix the literal external-API qualifier prefix (case-insensitive)
      * @param limit the maximum number of distinct rows to render
+     * @param interceptionFooter the extension-interception footer appended for a single-method scope
      * @return the rendered Markdown, or a {@link ToolResult#error} JSON string on failure
      */
     static String findOutgoing(java.util.function.BiFunction<IProject, String, Module> moduleLoader,
         String projectName, IFile moduleFile, String methodName,
-        String extApiPrefix, int limit)
+        String extApiPrefix, int limit, BiFunction<Module, Method, String> interceptionFooter)
     {
         ProjectContext ctx = ProjectContext.of(projectName);
         if (!ctx.exists())
@@ -152,6 +155,7 @@ public final class OutgoingCalls
 
         boolean scoped = methodName != null && !methodName.trim().isEmpty();
         EObject scope;
+        String footer = null;
         if (scoped)
         {
             Method method = BslMethodDescription.findMethod(module, methodName);
@@ -160,6 +164,7 @@ public final class OutgoingCalls
                 return ToolResult.error(CallerReport.missingMethod(module, moduleFile, methodName)).toJson();
             }
             scope = method;
+            footer = interceptionFooter.apply(module, method);
         }
         else
         {
@@ -170,7 +175,7 @@ public final class OutgoingCalls
         Map<String, OutgoingTarget> targets = aggregateOutgoing(scope, extApiPrefix, moduleLabel, projectName);
 
         return formatOutgoingOutput(moduleLabel, scoped ? methodName : null,
-            new ArrayList<>(targets.values()), limit);
+            new ArrayList<>(targets.values()), limit) + Objects.toString(footer, ""); //$NON-NLS-1$
     }
 
     /**

@@ -78,6 +78,7 @@ from harness import (
     diff,
     _fail,
     PROJECT,
+    TESTS_PROJECT,
     rewrite_module,
 )
 
@@ -290,10 +291,12 @@ def test_callers_of_uncalled_test_reports_none():
                     "callers banner must be present even for zero results")
     assert_contains(r.text, "**Total references found:** 0",
                     "nothing calls Test -> zero references")
-    # Fixed order: the total, the scope line, then the static-only no-callers line; no table.
+    # Fixed order: the total, the scope line, the static-only no-callers line, then the interception line
+    # (the extension fixture's tests_Test intercepts Test); no table.
     assert r.text.rstrip().endswith("**Total references found:** 0\n" + NOT_SEARCHED_OTHER_PROJECTS + "\n\n"
-                                    + NO_STATIC_CALLERS_TEST), (
-        "zero callers -> the scope line and the static-only no-callers line, not an empty table: " + r.text)
+                                    + NO_STATIC_CALLERS_TEST + "\n" + TEST_INTERCEPTED_BY_TESTS), (
+        "zero callers -> the scope line, the static-only no-callers line and the interceptor, "
+        "not an empty table: " + r.text)
     assert_not_contains(r.text, "| # |", "an empty answer has no table")
     transitive = call("get_method_call_hierarchy", {
         "projectName": PROJECT,
@@ -304,8 +307,8 @@ def test_callers_of_uncalled_test_reports_none():
     })
     assert_ok(transitive, "transitive callers of the uncalled Test")
     assert_contains(transitive.text, "**Complete through depth 2:** yes", "a clean walk is complete")
-    assert transitive.text.rstrip().endswith("\n\n" + NO_STATIC_CALLERS_TEST), (
-        "the transitive empty answer shares the flat line: " + transitive.text)
+    assert transitive.text.rstrip().endswith("\n\n" + NO_STATIC_CALLERS_TEST + "\n" + TEST_INTERCEPTED_BY_TESTS), (
+        "the transitive empty answer shares the flat line and the interceptor: " + transitive.text)
     assert_contains(transitive.text, "\n" + NOT_SEARCHED_OTHER_PROJECTS + "\n\n",
                     "the transitive empty answer carries the same scope line")
     assert_not_contains(transitive.text, "No callers found.", "the bare line is gone from both modes")
@@ -325,6 +328,28 @@ NO_STATIC_CALLERS_TEST = (
     '(search_in_code) for "Calc.Test" before concluding the method is unused. An extension interceptor '
     '(&Around/&Before/&After/&ChangeAndValidate) is run by the platform in place of or around '
     "its base method, so list the base method's callers instead.")
+
+# The interception line ending every answer about Calc.Test: the extension fixture's tests_Test intercepts it
+# (InterceptionUtils.methodFooter, base side).
+TEST_INTERCEPTED_BY_TESTS = (
+    "\n> **Intercepted by extension** `" + TESTS_PROJECT + "`: `tests_Test` via `&ChangeAndValidate`")
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="read")
+def test_callees_of_an_interceptor_name_the_core_method_it_intercepts():
+    """callees of the extension's tests_Test (&ChangeAndValidate("Test")) end with the line naming the core
+    method it intercepts and the annotation, so a ProceedWithCall row in such a body is not read as a local call."""
+    r = call("get_method_call_hierarchy", {
+        "projectName": TESTS_PROJECT,
+        "fqn": CALC,
+        "methodName": "tests_Test",
+        "direction": "callees",
+    })
+    assert_ok(r, "callees of the interceptor tests_Test")
+    assert r.text.rstrip().endswith(
+        "> **Extension interception** \u2014 `tests_Test` intercepts core method `Test` via `&ChangeAndValidate`"), (
+        "the interceptor's callees end with the core method it intercepts: " + r.text)
+    assert_no_diff("a read tool must not touch the project on disk")
 
 
 @e2e_test(tool="get_method_call_hierarchy", kind="read")

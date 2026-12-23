@@ -9,6 +9,8 @@ package com.ditrix.edt.mcp.server.tools.hierarchy;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.BiFunction;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -33,10 +35,13 @@ final class Callees
     }
 
     /**
-     * Finds all callees from the specified method by traversing its AST.
+     * Finds all callees from the specified method by traversing its AST, then appends the method's
+     * extension-interception footer: a {@code ProceedWithCall} row is listed by its own name, and the
+     * footer names the core method and annotation it proceeds to.
      */
     static String findCallees(java.util.function.BiFunction<IProject, String, Module> moduleLoader,
-        String projectName, IFile moduleFile, String methodName, int limit)
+        String projectName, IFile moduleFile, String methodName, int limit,
+        BiFunction<Module, Method, String> interceptionFooter)
     {
         ProjectContext ctx = ProjectContext.of(projectName);
         if (!ctx.exists())
@@ -79,7 +84,8 @@ final class Callees
             }
         }
 
-        return formatCalleesOutput(CallerReport.moduleLabel(moduleFile), methodName, callees, totalInvocations);
+        return formatCalleesOutput(CallerReport.moduleLabel(moduleFile), methodName, callees, totalInvocations)
+            + Objects.toString(interceptionFooter.apply(module, method), ""); //$NON-NLS-1$
     }
 
     /**
