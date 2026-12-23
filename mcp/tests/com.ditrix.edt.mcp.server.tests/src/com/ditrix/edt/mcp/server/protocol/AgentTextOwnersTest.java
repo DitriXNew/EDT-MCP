@@ -151,7 +151,7 @@ public class AgentTextOwnersTest
         excluded(OWN, "when it has reported that it could not start.", "utils/compare/ComparisonFailures.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "refresh after the checkout did not finish", "utils/git/GitCheckoutRefresh.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "an earlier save did not finish in time", "utils/ModuleMarkers.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(OWN, "restoration start did not finish", "utils/StandaloneServerStateRecovery.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(OWN, "restoration start did not finish", "utils/StandaloneServerRestoration.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "could not start the standalone-server bundle", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, " did not start within ", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(OWN, "starting it did not finish within ", "utils/StandaloneServerSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
@@ -190,7 +190,7 @@ public class AgentTextOwnersTest
         excluded(TOOL_STEP, " never ran", "utils/WrittenObjectMarkers.java"), //$NON-NLS-1$ //$NON-NLS-2$
         // What state something EDT runs is in, not what became of the call.
         excluded(STATE, "has not started", "tools/impl/CleanProjectTool.java", "utils/ProjectContext.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "utils/StandaloneServerStateRecovery.java", "utils/StartingLaunches.java"), //$NON-NLS-1$ //$NON-NLS-2$
+            "utils/StandaloneServerRestoration.java", "utils/StartingLaunches.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "the BSL UI plugin is not started", "tools/doc/PlatformHelpService.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "state: not started yet", "tools/impl/ImportExistingProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "project whose context is not started", "utils/ProjectStateChecker.java"), //$NON-NLS-1$ //$NON-NLS-2$

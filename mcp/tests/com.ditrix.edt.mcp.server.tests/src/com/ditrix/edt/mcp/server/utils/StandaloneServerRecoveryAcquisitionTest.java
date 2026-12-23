@@ -24,7 +24,7 @@ import org.eclipse.core.runtime.NullProgressMonitor;
 import org.junit.Test;
 import org.mockito.Mockito;
 
-import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery.RestorationStartOutcome;
+import com.ditrix.edt.mcp.server.utils.StandaloneServerRestoration.RestorationStartOutcome;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecovery.StartClaim;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecoveryTest.FakeServer;
 import com.ditrix.edt.mcp.server.utils.StandaloneServerStateRecoveryTest.ServerBackedApplication;
@@ -317,9 +317,9 @@ public class StandaloneServerRecoveryAcquisitionTest
         try
         {
             StandaloneServerStateRecovery.recordStoppedServer(APPLICATION_ID);
-            RestorationStartOutcome outcome = StandaloneServerStateRecovery.restoreIfStillUnowned(
+            RestorationStartOutcome outcome = StandaloneServerRestoration.restoreIfStillUnowned(
                 project, new FakeServer(4, null), APPLICATION_ID, timeoutMs, restarter);
-            return StandaloneServerStateRecovery.appendRestorationOutcome(
+            return StandaloneServerRestoration.appendRestorationOutcome(
                 "operation failed.", "Standalone", applicationId -> outcome);
         }
         finally

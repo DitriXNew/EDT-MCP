@@ -322,7 +322,7 @@ public class StandaloneServerStateRecoveryTest
         StandaloneServerStateRecovery.beginOperation();
         try
         {
-            String message = StandaloneServerStateRecovery.appendRestoration("operation failed", //$NON-NLS-1$
+            String message = StandaloneServerRestoration.appendRestoration("operation failed", //$NON-NLS-1$
                 "Standalone", applicationId -> { //$NON-NLS-1$
                     restores[0]++;
                     return null;
@@ -344,7 +344,7 @@ public class StandaloneServerStateRecoveryTest
         try
         {
             StandaloneServerStateRecovery.recordStoppedServer("ServerApplication.Test"); //$NON-NLS-1$
-            String message = StandaloneServerStateRecovery.appendRestoration("operation failed.", //$NON-NLS-1$
+            String message = StandaloneServerRestoration.appendRestoration("operation failed.", //$NON-NLS-1$
                 "Standalone", applicationId -> { //$NON-NLS-1$
                     restores[0]++;
                     return null;
@@ -384,13 +384,13 @@ public class StandaloneServerStateRecoveryTest
         try
         {
             StandaloneServerStateRecovery.recordStoppedServer("ServerApplication.Test"); //$NON-NLS-1$
-            StandaloneServerStateRecovery.RestorationStartOutcome outcome =
-                StandaloneServerStateRecovery.restoreIfStillUnowned(project, application, server,
+            StandaloneServerRestoration.RestorationStartOutcome outcome =
+                StandaloneServerRestoration.restoreIfStillUnowned(project, application, server,
                     "ServerApplication.Test", manager, 5_000L, () -> { //$NON-NLS-1$
                         restores.incrementAndGet();
-                        return new StandaloneServerStateRecovery.RestorationStartOutcome(null, true);
+                        return new StandaloneServerRestoration.RestorationStartOutcome(null, true);
                     });
-            String message = StandaloneServerStateRecovery.appendRestorationOutcome(
+            String message = StandaloneServerRestoration.appendRestorationOutcome(
                 "operation failed.", "Standalone", applicationId -> outcome); //$NON-NLS-1$ //$NON-NLS-2$
 
             assertEquals("a live launch must prevent stale-state normalization", //$NON-NLS-1$
@@ -429,12 +429,12 @@ public class StandaloneServerStateRecoveryTest
         }).when(manager).cleanup(Mockito.same(application), Mockito.any(ExecutionContext.class),
             Mockito.any(IProgressMonitor.class));
 
-        StandaloneServerStateRecovery.restoreIfStillUnowned(project, application, server,
+        StandaloneServerRestoration.restoreIfStillUnowned(project, application, server,
             "ServerApplication.Test", manager, 10_000L, () -> { //$NON-NLS-1$
                 assertTrue("restoration must run only after stale-state normalization", //$NON-NLS-1$
                     order.compareAndSet(1, 2));
                 restores.incrementAndGet();
-                return new StandaloneServerStateRecovery.RestorationStartOutcome(null, true);
+                return new StandaloneServerRestoration.RestorationStartOutcome(null, true);
             });
 
         assertEquals("the stale tuple must be normalized exactly once", //$NON-NLS-1$
@@ -456,17 +456,17 @@ public class StandaloneServerStateRecoveryTest
         try
         {
             StandaloneServerStateRecovery.recordStoppedServer("ServerApplication.Test"); //$NON-NLS-1$
-            StandaloneServerStateRecovery.RestorationStartOutcome outcome =
-                StandaloneServerStateRecovery.restoreIfStillUnowned(project, normalizedServer,
+            StandaloneServerRestoration.RestorationStartOutcome outcome =
+                StandaloneServerRestoration.restoreIfStillUnowned(project, normalizedServer,
                     "ServerApplication.Test", 4_000L, normalizationTimeoutMs -> { //$NON-NLS-1$
                         normalizationAllowance[0] = normalizationTimeoutMs;
                         normalizedServer.setState(4);
                         return StandaloneServerStateRecovery.Recovery.stopped();
                     }, restorationTimeoutMs -> {
                         shortWindowDispatches.incrementAndGet();
-                        return new StandaloneServerStateRecovery.RestorationStartOutcome(null, true);
+                        return new StandaloneServerRestoration.RestorationStartOutcome(null, true);
                     });
-            String message = StandaloneServerStateRecovery.appendRestorationOutcome(
+            String message = StandaloneServerRestoration.appendRestorationOutcome(
                 "operation failed.", "Standalone", applicationId -> outcome); //$NON-NLS-1$ //$NON-NLS-2$
 
             assertTrue("normalization must still receive the full remaining window", //$NON-NLS-1$
@@ -483,13 +483,13 @@ public class StandaloneServerStateRecoveryTest
         }
 
         AtomicInteger observableWindowDispatches = new AtomicInteger();
-        StandaloneServerStateRecovery.restoreIfStillUnowned(project,
+        StandaloneServerRestoration.restoreIfStillUnowned(project,
             new FakeServer(4, null), "ServerApplication.Test", 10_000L, //$NON-NLS-1$
             normalizationTimeoutMs -> {
                 throw new AssertionError("a confirmed STOPPED server must not be normalized"); //$NON-NLS-1$
             }, restorationTimeoutMs -> {
                 observableWindowDispatches.incrementAndGet();
-                return new StandaloneServerStateRecovery.RestorationStartOutcome(null, true);
+                return new StandaloneServerRestoration.RestorationStartOutcome(null, true);
             });
         assertEquals("a start with an observable remaining wait must dispatch exactly once", //$NON-NLS-1$
             1, observableWindowDispatches.get());
@@ -508,16 +508,16 @@ public class StandaloneServerStateRecoveryTest
         try
         {
             StandaloneServerStateRecovery.recordStoppedServer("ServerApplication.Test"); //$NON-NLS-1$
-            StandaloneServerStateRecovery.RestorationStartOutcome outcome =
-                StandaloneServerStateRecovery.restoreIfStillUnowned(project, server,
+            StandaloneServerRestoration.RestorationStartOutcome outcome =
+                StandaloneServerRestoration.restoreIfStillUnowned(project, server,
                     "ServerApplication.Test", timeoutMs, normalizationTimeoutMs -> { //$NON-NLS-1$
                         return StandaloneServerStateRecovery.Recovery.failedInFlight(
                             "stopping it did not finish within its allowance"); //$NON-NLS-1$
                     }, restorationTimeoutMs -> {
                         restores.incrementAndGet();
-                        return new StandaloneServerStateRecovery.RestorationStartOutcome(null, true);
+                        return new StandaloneServerRestoration.RestorationStartOutcome(null, true);
                     });
-            String message = StandaloneServerStateRecovery.appendRestorationOutcome(
+            String message = StandaloneServerRestoration.appendRestorationOutcome(
                 "operation failed.", "Standalone", applicationId -> outcome); //$NON-NLS-1$ //$NON-NLS-2$
 
             assertEquals("normalization that does not confirm STOPPED must prevent restoration", //$NON-NLS-1$
@@ -542,13 +542,13 @@ public class StandaloneServerStateRecoveryTest
         try
         {
             StandaloneServerStateRecovery.recordStoppedServer("ServerApplication.Test"); //$NON-NLS-1$
-            StandaloneServerStateRecovery.RestorationStartOutcome outcome =
-                StandaloneServerStateRecovery.restoreIfStillUnowned(project,
+            StandaloneServerRestoration.RestorationStartOutcome outcome =
+                StandaloneServerRestoration.restoreIfStillUnowned(project,
                     new FakeServer(0, null), "ServerApplication.Test", () -> { //$NON-NLS-1$
                         restores.incrementAndGet();
-                        return new StandaloneServerStateRecovery.RestorationStartOutcome(null, true);
+                        return new StandaloneServerRestoration.RestorationStartOutcome(null, true);
                     });
-            String message = StandaloneServerStateRecovery.appendRestorationOutcome(
+            String message = StandaloneServerRestoration.appendRestorationOutcome(
                 "operation failed.", "Standalone", applicationId -> outcome); //$NON-NLS-1$ //$NON-NLS-2$
 
             assertEquals("UNKNOWN is not a confirmed stopped state", 0, restores.get()); //$NON-NLS-1$
@@ -586,13 +586,13 @@ public class StandaloneServerStateRecoveryTest
         try
         {
             StandaloneServerStateRecovery.recordStoppedServer("ServerApplication.Test"); //$NON-NLS-1$
-            StandaloneServerStateRecovery.RestorationStartOutcome outcome =
-                StandaloneServerStateRecovery.restoreIfStillUnowned(project,
+            StandaloneServerRestoration.RestorationStartOutcome outcome =
+                StandaloneServerRestoration.restoreIfStillUnowned(project,
                     new FakeServer(4, null), "ServerApplication.Test", 25L, () -> { //$NON-NLS-1$
                         restores.incrementAndGet();
-                        return new StandaloneServerStateRecovery.RestorationStartOutcome(null, true);
+                        return new StandaloneServerRestoration.RestorationStartOutcome(null, true);
                     });
-            String message = StandaloneServerStateRecovery.appendRestorationOutcome(
+            String message = StandaloneServerRestoration.appendRestorationOutcome(
                 "operation failed.", "Standalone", applicationId -> outcome); //$NON-NLS-1$ //$NON-NLS-2$
 
             assertEquals("an unavailable recovery lock must prevent restoration", //$NON-NLS-1$
@@ -621,10 +621,10 @@ public class StandaloneServerStateRecoveryTest
         assertNotNull(claim);
         try
         {
-            StandaloneServerStateRecovery.restoreIfStillUnowned(project,
+            StandaloneServerRestoration.restoreIfStillUnowned(project,
                 new FakeServer(4, null), "ServerApplication.Test", () -> { //$NON-NLS-1$
                     restores.incrementAndGet();
-                    return new StandaloneServerStateRecovery.RestorationStartOutcome(null, true);
+                    return new StandaloneServerRestoration.RestorationStartOutcome(null, true);
                 });
 
             assertEquals("a claimed start must be visible before WST changes state", //$NON-NLS-1$
@@ -646,13 +646,13 @@ public class StandaloneServerStateRecoveryTest
         try
         {
             StandaloneServerStateRecovery.recordStoppedServer("ServerApplication.Test"); //$NON-NLS-1$
-            StandaloneServerStateRecovery.RestorationStartOutcome outcome =
-                StandaloneServerStateRecovery.restoreIfStillUnowned(project,
+            StandaloneServerRestoration.RestorationStartOutcome outcome =
+                StandaloneServerRestoration.restoreIfStillUnowned(project,
                     new FakeServer(4, null), "ServerApplication.Test", () -> { //$NON-NLS-1$
                         restores.incrementAndGet();
-                        return new StandaloneServerStateRecovery.RestorationStartOutcome(null, true);
+                        return new StandaloneServerRestoration.RestorationStartOutcome(null, true);
                     });
-            String message = StandaloneServerStateRecovery.appendRestorationOutcome(
+            String message = StandaloneServerRestoration.appendRestorationOutcome(
                 "operation failed.", "Standalone", applicationId -> outcome); //$NON-NLS-1$ //$NON-NLS-2$
 
             assertEquals("an unowned server must still be restored exactly once", 1, restores.get()); //$NON-NLS-1$
@@ -673,7 +673,7 @@ public class StandaloneServerStateRecoveryTest
         try
         {
             StandaloneServerStateRecovery.recordStoppedServer("ServerApplication.Test"); //$NON-NLS-1$
-            String message = StandaloneServerStateRecovery.appendRestoration("operation failed.", //$NON-NLS-1$
+            String message = StandaloneServerRestoration.appendRestoration("operation failed.", //$NON-NLS-1$
                 "Standalone for Test", applicationId -> { //$NON-NLS-1$
                     restores[0]++;
                     return "ports are busy"; //$NON-NLS-1$
@@ -696,7 +696,7 @@ public class StandaloneServerStateRecoveryTest
         Thread.currentThread().interrupt();
         try
         {
-            StandaloneServerStateRecovery.runRestorationAttempt(new AtomicReference<>("Standalone for Test"), () -> { //$NON-NLS-1$
+            StandaloneServerRestoration.runRestorationAttempt(new AtomicReference<>("Standalone for Test"), () -> { //$NON-NLS-1$
                 interruptedInTheAttempt.set(Thread.currentThread().isInterrupted());
                 return null;
             });
@@ -718,12 +718,12 @@ public class StandaloneServerStateRecoveryTest
             StandaloneServerStateRecovery.recordStoppedServer("ServerApplication.Test"); //$NON-NLS-1$
             AtomicReference<String> launchName =
                 new AtomicReference<>("Standalone for Test"); //$NON-NLS-1$
-            StandaloneServerStateRecovery.RestorationAttempt attempt =
-                StandaloneServerStateRecovery.runRestorationAttempt(launchName, () -> {
+            StandaloneServerRestoration.RestorationAttempt attempt =
+                StandaloneServerRestoration.runRestorationAttempt(launchName, () -> {
                     throw new IllegalStateException("Eclipse Job manager is shutting down"); //$NON-NLS-1$
                 });
 
-            String message = StandaloneServerStateRecovery.appendRestorationOutcome(
+            String message = StandaloneServerRestoration.appendRestorationOutcome(
                 "database update failed", attempt.launchConfigurationName, //$NON-NLS-1$
                 applicationId -> attempt.outcome);
 
@@ -753,9 +753,9 @@ public class StandaloneServerStateRecoveryTest
             try
             {
                 StandaloneServerStateRecovery.recordStoppedServer("ServerApplication.Test"); //$NON-NLS-1$
-                String message = StandaloneServerStateRecovery.appendRestorationOutcome(
+                String message = StandaloneServerRestoration.appendRestorationOutcome(
                     "operation failed.", "Standalone", //$NON-NLS-1$ //$NON-NLS-2$
-                    applicationId -> new StandaloneServerStateRecovery.RestorationStartOutcome(
+                    applicationId -> new StandaloneServerRestoration.RestorationStartOutcome(
                         reason, false));
 
                 assertTrue(message.contains("may still be running")); //$NON-NLS-1$
@@ -783,7 +783,7 @@ public class StandaloneServerStateRecoveryTest
         StandaloneServerStateRecovery.beginOperation();
         try
         {
-            String message = StandaloneServerStateRecovery.appendRestoration("second failed", //$NON-NLS-1$
+            String message = StandaloneServerRestoration.appendRestoration("second failed", //$NON-NLS-1$
                 "Second", applicationId -> null); //$NON-NLS-1$
             assertNull(message);
         }
@@ -807,7 +807,7 @@ public class StandaloneServerStateRecoveryTest
 
         try
         {
-            String result = StandaloneServerStateRecovery.startRestorationWithPortGuard(
+            String result = StandaloneServerRestoration.startRestorationWithPortGuard(
                 new FailingRestorationService(), new Object(), "ServerApplication.Test", //$NON-NLS-1$
                 null, null);
 
@@ -853,7 +853,7 @@ public class StandaloneServerStateRecoveryTest
         Thread caller = new Thread(() -> {
             try
             {
-                answer.set(StandaloneServerStateRecovery.startRestorationWithPortGuard(
+                answer.set(StandaloneServerRestoration.startRestorationWithPortGuard(
                     new BlockingRestorationService(started, release), new Object(),
                     "ServerApplication.Test", null, null, 100L, 5_000L)); //$NON-NLS-1$
             }
@@ -966,7 +966,7 @@ public class StandaloneServerStateRecoveryTest
     @Test
     public void testRestorationReportsAPortConflictInsteadOfATimeout()
     {
-        String result = StandaloneServerStateRecovery.startRestorationWithPortGuard(
+        String result = StandaloneServerRestoration.startRestorationWithPortGuard(
             new PortConflictingRestorationService(), new Object(), "ServerApplication.Test", //$NON-NLS-1$
             null, null);
 
@@ -1042,7 +1042,7 @@ public class StandaloneServerStateRecoveryTest
     }
 
     private void assertRestorationCancellationIsError(
-        StandaloneServerStateRecovery.RestorationStartOutcome outcome, String expected) throws Exception
+        StandaloneServerRestoration.RestorationStartOutcome outcome, String expected) throws Exception
     {
         CoreException cancelled = plainCancellation();
         String restored;
@@ -1050,7 +1050,7 @@ public class StandaloneServerStateRecoveryTest
         try
         {
             StandaloneServerStateRecovery.recordStoppedServer(APPLICATION_ID);
-            restored = StandaloneServerStateRecovery.appendRestorationOutcome(cancelled.getMessage(),
+            restored = StandaloneServerRestoration.appendRestorationOutcome(cancelled.getMessage(),
                 "Standalone", applicationId -> outcome);
         }
         finally
@@ -1110,7 +1110,7 @@ public class StandaloneServerStateRecoveryTest
     public void testCancellationWithFailedRestorationStaysError() throws Exception
     {
         assertRestorationCancellationIsError(
-            new StandaloneServerStateRecovery.RestorationStartOutcome("restoration failed", true),
+            new StandaloneServerRestoration.RestorationStartOutcome("restoration failed", true),
             "could NOT be started again: restoration failed");
     }
 
@@ -1118,7 +1118,7 @@ public class StandaloneServerStateRecoveryTest
     public void testCancellationWithInconclusiveRestorationStaysError() throws Exception
     {
         assertRestorationCancellationIsError(
-            new StandaloneServerStateRecovery.RestorationStartOutcome("restoration deadline elapsed", false),
+            new StandaloneServerRestoration.RestorationStartOutcome("restoration deadline elapsed", false),
             "its restoration start did not finish conclusively: restoration deadline elapsed");
     }
 
@@ -1222,14 +1222,14 @@ public class StandaloneServerStateRecoveryTest
             try
             {
                 StandaloneServerStateRecovery.recordStoppedServer(APPLICATION_ID);
-                StandaloneServerStateRecovery.RestorationStartOutcome outcome =
-                    StandaloneServerStateRecovery.restoreIfStillUnowned(wedged.project,
+                StandaloneServerRestoration.RestorationStartOutcome outcome =
+                    StandaloneServerRestoration.restoreIfStillUnowned(wedged.project,
                         new FakeServer(4, null), APPLICATION_ID, () -> {
                             restores.incrementAndGet();
-                            return new StandaloneServerStateRecovery.RestorationStartOutcome(null,
+                            return new StandaloneServerRestoration.RestorationStartOutcome(null,
                                 true);
                         });
-                message = StandaloneServerStateRecovery.appendRestorationOutcome(
+                message = StandaloneServerRestoration.appendRestorationOutcome(
                     "operation failed.", "Standalone", applicationId -> outcome); //$NON-NLS-1$ //$NON-NLS-2$
             }
             finally
@@ -1382,7 +1382,7 @@ public class StandaloneServerStateRecoveryTest
         void dispatchAndAbandon() throws InterruptedException
         {
             Thread dispatcher = new Thread(
-                () -> StandaloneServerStateRecovery.restoreIfStillUnowned(project, application,
+                () -> StandaloneServerRestoration.restoreIfStillUnowned(project, application,
                     server, APPLICATION_ID, manager, 30_000L, () -> {
                         throw new AssertionError(
                             "an unfinished stop must not reach the restoration start"); //$NON-NLS-1$
@@ -1643,18 +1643,18 @@ public class StandaloneServerStateRecoveryTest
         AtomicInteger restores = new AtomicInteger();
         try
         {
-            StandaloneServerStateRecovery.RestorationStartOutcome outcome =
-                StandaloneServerStateRecovery.restoreIfStillUnowned(app.project, app.application,
+            StandaloneServerRestoration.RestorationStartOutcome outcome =
+                StandaloneServerRestoration.restoreIfStillUnowned(app.project, app.application,
                     app.server, APPLICATION_ID, app.manager, 10_000L, () -> {
                         restores.incrementAndGet();
-                        return new StandaloneServerStateRecovery.RestorationStartOutcome(null, true);
+                        return new StandaloneServerRestoration.RestorationStartOutcome(null, true);
                     });
             StandaloneServerStateRecovery.beginOperation();
             String message;
             try
             {
                 StandaloneServerStateRecovery.recordStoppedServer(APPLICATION_ID);
-                message = StandaloneServerStateRecovery.appendRestorationOutcome("operation failed.", //$NON-NLS-1$
+                message = StandaloneServerRestoration.appendRestorationOutcome("operation failed.", //$NON-NLS-1$
                     "Standalone", applicationId -> outcome); //$NON-NLS-1$
             }
             finally
