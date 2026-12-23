@@ -267,8 +267,8 @@ public final class QueryValidationJobs implements AutoCloseable
         }
     }
 
-    /** Takes a free slot for the task; false when its budget is already spent. Caller holds this monitor. */
-    private boolean submit(Task task, long remaining)
+    /** Takes a free slot for the task; false when its budget is already spent. Callers already hold this monitor. */
+    private synchronized boolean submit(Task task, long remaining)
     {
         if (remaining <= 0)
         {
