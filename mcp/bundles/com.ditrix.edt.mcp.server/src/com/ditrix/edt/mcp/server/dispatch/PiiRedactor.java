@@ -46,7 +46,8 @@ import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
  * <ul>
  * <li>a {@link PiiRuleScope#NAME} (or {@link PiiRuleScope#BOTH}) rule whose regex
  * matches the enclosing JSON KEY - or, for the canonical {@code value} field of a
- * variable/evaluate DTO, its sibling {@code name} - replaces the WHOLE value with the
+ * variable/evaluate DTO, its sibling {@code name} (or {@code variableName}, as {@code set_variable} answers) -
+ * replaces the WHOLE value with the
  * rule's token;</li>
  * <li>a {@link PiiRuleScope#VALUE} (or {@code BOTH}) rule regex-replaces every matching
  * SPAN inside the string content.</li>
@@ -75,6 +76,9 @@ public final class PiiRedactor
 
     /** The DTO field holding a variable's name (sibling classifier for {@code value}). */
     private static final String KEY_NAME = "name"; //$NON-NLS-1$
+
+    /** The {@code set_variable} answer's name field: the sibling classifier when there is no {@code name}. */
+    private static final String KEY_VARIABLE_NAME = "variableName"; //$NON-NLS-1$
 
     /** DTO field: value was truncated (describes the ORIGINAL value length). */
     private static final String KEY_TRUNCATED = "truncated"; //$NON-NLS-1$
@@ -313,6 +317,10 @@ public final class PiiRedactor
         private void redactObject(JsonObject obj)
         {
             String siblingName = stringField(obj, KEY_NAME);
+            if (siblingName == null)
+            {
+                siblingName = stringField(obj, KEY_VARIABLE_NAME);
+            }
             List<String> keys = new ArrayList<>(obj.keySet());
             for (String key : keys)
             {

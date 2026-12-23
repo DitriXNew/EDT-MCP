@@ -52,7 +52,7 @@ A JSON result (`structuredContent`):
 Per-event fields: `severity` is the one-letter code (`I`/`W`/`E`/`N`) and `severityPresentation` its English word (`Information`/`Warning`/`Error`/`Note`). `metadata` is the metadata **full name** as stored in the log (e.g. `Document.SalesOrder`) with its `metadataUuid` — the log does **not** store a localized metadata synonym, so no `metadataPresentation` is emitted. `data` is the event's data value or presentation (a scalar such as an error message surfaces its value; a reference surfaces its caption) and may carry PII; it is omitted when the record has no data.
 
 ## PII note
-The event log **contains personal data**: user names, computer names, and value presentations in `data`. Treat this output as sensitive. This tool is flagged `returnsInfobaseData`: with PII redaction on (see `get_variables`), its result passes through the redactor.
+The event log **contains personal data**: user names, computer names, and value presentations in `data`. Treat this output as sensitive. This tool is flagged `returnsInfobaseData`: with PII redaction on (see `get_variables`), its result passes through the redactor. The bundled default rules have no NAME rule for the `user` and `computer` keys, so those come back in plain text unless the value itself matches a content rule (e-mail, phone, document number); to mask them, add a NAME rule for these keys.
 
 ## Errors (actionable)
 - Neither `projectName` nor `logDir` given → tells you to provide one (points at `list_projects`).
