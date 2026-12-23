@@ -300,9 +300,10 @@ def test_base_module_footers_include_an_extension_created_after_first_read():
 #
 # An extension's adopted object lists, alongside the base members it adopts, which
 # of them it OVERRIDES. get_metadata_details adds an Origin column to the Forms /
-# Attributes tables when any member is ADOPTED, marking an overridden member
-# `core (adopted)` vs the extension's own `extension`. The `| Origin |` column
-# header distinguishes this from the object-level `**Origin:**` line.
+# Attributes tables when the object or any member is ADOPTED, marking an overridden
+# member `core (adopted)` vs the extension's own `extension`. The `| Origin |` column
+# header distinguishes this from the object-level `**Origin:**` line, which on an
+# adopted copy also says that it lists only what the extension adopted or added.
 # ──────────────────────────────────────────────────────────────────────────────
 
 @e2e_test(tool="get_metadata_details", kind="read")
@@ -318,6 +319,26 @@ def test_extension_adopted_form_marked_overridden():
     # per-member marking ran; a base config (no adopted members) would not emit it.
     assert_contains(r.text, "| Origin |", "the Forms table must gain an Origin column for adopted members")
     assert_contains(r.text, "core (adopted)", "the overridden form must be marked core (adopted)")
+    assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="get_metadata_details", kind="read")
+def test_extension_adopted_copy_footer_points_to_the_base():
+    """get_metadata_details on the extension's adopted Catalog says, on its Origin line, that
+    the copy lists only what the extension adopted or added, and names the base project
+    where the rest is read: the extension holds ItemForm only, while the base Catalog also
+    has an attribute and a template that this view does not show."""
+    r = call("get_metadata_details",
+             {"projectName": TESTS_PROJECT, "objectFqns": ["Catalog.Catalog"]})
+    assert_ok(r, "get_metadata_details on the adopted Catalog")
+    assert_contains(r.text,
+                    "**Origin:** core (adopted) - an adopted copy: it lists only the members "
+                    "this extension adopted or added; read the object in the base project "
+                    f"'{PROJECT}' for the rest.",
+                    "the adopted copy's Origin line must point to the base project")
+    assert_contains(r.text, "ItemForm", "the adopted catalog's form must be listed")
+    assert_contains(r.text, "| Name | Synonym | Form Type | Origin |",
+                    "the Forms table of an adopted copy must carry the Origin column")
     assert_no_diff("a read tool must not touch the project on disk")
 
 

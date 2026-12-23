@@ -9,6 +9,8 @@ package com.ditrix.edt.mcp.server.tools.metadata.details;
 import java.util.List;
 import java.util.Objects;
 
+import org.eclipse.core.resources.IProject;
+
 import com._1c.g5.v8.dt.metadata.mdclass.BasicFeature;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
@@ -292,12 +294,39 @@ final class MetadataDetailsView
         // ORIGIN footer: core / core (adopted) / extension. For a base
         // configuration this is always "core"; for an extension it distinguishes
         // an adopted base object from one the extension itself owns.
-        sb.append("\n**Origin:** ") //$NON-NLS-1$
-            .append(ExtensionOriginUtils.originLabel(mdObject.getObjectBelonging(),
-                ctx.isExtensionProject, ctx.scope.isExternalObjects()))
-            .append("\n"); //$NON-NLS-1$
+        String origin = ExtensionOriginUtils.originLabel(mdObject.getObjectBelonging(),
+            ctx.isExtensionProject, ctx.scope.isExternalObjects());
+        sb.append("\n**Origin:** ").append(origin); //$NON-NLS-1$
+        if (ExtensionOriginUtils.ORIGIN_ADOPTED.equals(origin))
+        {
+            // An adopted copy holds only what the extension adopted or added, yet renders like a whole
+            // object: say so, and where the rest is read.
+            sb.append(adoptedCopyNote(baseProjectName(ctx.project)));
+        }
+        sb.append("\n"); //$NON-NLS-1$
         // Present only for an object vendor support locks, so an agent sees it before writing (#642).
         sb.append(VendorSupportGuard.detailsLine(mdObject, ctx.scope));
         sb.append(SECTION_SEPARATOR);
+    }
+
+    /**
+     * The note appended to a {@code core (adopted)} Origin line.
+     *
+     * @param baseProjectName the extension's base project, or {@code null} when it cannot be named
+     * @return the note, starting with its separator
+     */
+    private static String adoptedCopyNote(String baseProjectName)
+    {
+        return " - an adopted copy: it lists only the members this extension adopted or added; " //$NON-NLS-1$
+            + "read the object in the base project " //$NON-NLS-1$
+            + (baseProjectName != null ? "'" + baseProjectName + "' " : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + "for the rest."; //$NON-NLS-1$
+    }
+
+    /** The linked base project's name, else the one the extension's manifest declares, else {@code null}. */
+    private static String baseProjectName(IProject extensionProject)
+    {
+        IProject base = ExtensionOriginUtils.resolveBaseProject(extensionProject);
+        return base != null ? base.getName() : ExtensionOriginUtils.declaredBaseProjectName(extensionProject);
     }
 }

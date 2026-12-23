@@ -35,11 +35,11 @@ final class MetadataAttributes
             MetadataTable.addSectionHeader(sb, name);
         }
 
-        // An Origin column is added only when at least one attribute is ADOPTED (an extension's
-        // adopted object whose attribute(s) override the base) - marking which attribute is
-        // overridden (core (adopted)) vs the extension's own (extension). A base configuration
-        // never holds adopted attributes, so its output keeps the original columns.
-        boolean showOrigin = MetadataFormsAndCommands.anyAdopted(items);
+        // An Origin column is added only for an extension's adopted object (its owner or at least one
+        // attribute is ADOPTED) - marking which attribute is overridden (core (adopted)) vs the
+        // extension's own (extension). A base configuration never holds adopted objects, so its
+        // output keeps the original columns.
+        boolean showOrigin = MetadataFormsAndCommands.showOriginColumn(items);
         if (full)
         {
             formatAttributesExtended(sb, items, showOrigin, language);
@@ -56,7 +56,7 @@ final class MetadataAttributes
      */
     private void formatAttributesExtended(StringBuilder sb, Collection<?> items, boolean showOrigin, String language)
     {
-        // Extended format with 10 columns (+ Origin when adopted attributes are present)
+        // Extended format with 10 columns (+ Origin on an extension's adopted object)
         java.util.List<String> headers = new java.util.ArrayList<>(java.util.Arrays.asList(
             "Name", UniversalMetadataFormatter.SYNONYM_TOKEN, "Type", "Indexing", "Fill Checking", "Full Text Search", "Password Mode", "Multi Line", "Quick Choice", "Create On Input")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$ //$NON-NLS-8$ //$NON-NLS-9$
         if (showOrigin)
@@ -114,7 +114,7 @@ final class MetadataAttributes
      */
     private void formatAttributesCompact(StringBuilder sb, Collection<?> items, boolean showOrigin, String language)
     {
-        // Compact format - Name, Synonym, Type (+ Origin when adopted attributes are present)
+        // Compact format - Name, Synonym, Type (+ Origin on an extension's adopted object)
         if (showOrigin)
         {
             MetadataTable.startTable(sb, "Name", UniversalMetadataFormatter.SYNONYM_TOKEN, "Type", UniversalMetadataFormatter.ORIGIN_TOKEN); //$NON-NLS-1$ //$NON-NLS-2$
