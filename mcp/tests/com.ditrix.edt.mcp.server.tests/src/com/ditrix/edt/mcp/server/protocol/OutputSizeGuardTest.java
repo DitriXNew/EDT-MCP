@@ -184,6 +184,72 @@ public class OutputSizeGuardTest
             capped.contains("[OUTPUT TRUNCATED]"));
     }
 
+    // ========== where the cut falls ==========
+
+    /** The kept text of a capped result, without the notice. */
+    private static String kept(String content, int budget)
+    {
+        String capped = OutputSizeGuard.cap(content, budget);
+        String notice = OutputSizeGuard.buildTruncationNotice(content.length(), budget);
+        assertTrue("the notice must be appended at the end", capped.endsWith(notice));
+        assertTrue("a truncated result must stay within the budget", capped.length() <= budget);
+        return capped.substring(0, capped.length() - notice.length());
+    }
+
+    @Test
+    public void testATableIsCutAfterItsLastWholeRow()
+    {
+        StringBuilder table = new StringBuilder("| Name | Type |\n|---|---|\n");
+        for (int i = 0; table.length() < 10_000; i++)
+        {
+            table.append("| Attribute").append(i).append(" | String(150) |\n");
+        }
+        String kept = kept(table.toString(), 5000);
+        for (String line : kept.split("\n"))
+        {
+            assertTrue("every kept row must be whole, got: " + line, line.startsWith("|") && line.endsWith("|"));
+        }
+    }
+
+    @Test
+    public void testACutInsideACodeBlockClosesTheFence()
+    {
+        StringBuilder module = new StringBuilder("Module text:\n\n```bsl\n");
+        for (int i = 0; module.length() < 10_000; i++)
+        {
+            module.append("\tTotal = Total + Price").append(i).append(";\n");
+        }
+        String kept = kept(module.toString(), 5000);
+        assertTrue("the open fence must be closed, got the end:\n" + kept.substring(kept.length() - 80),
+            kept.endsWith("\n```"));
+        assertTrue("the last code line must be whole", kept.substring(0, kept.length() - 4).endsWith(";"));
+    }
+
+    @Test
+    public void testALineLongerThanTheBackoffIsCutWhereTheBudgetEnds()
+    {
+        String content = "header\n" + repeat('x', OutputSizeGuard.LINE_BACKOFF_CHARS + 10_000);
+        int budget = OutputSizeGuard.LINE_BACKOFF_CHARS + 5000;
+        assertEquals("a long last line keeps the whole budget", budget,
+            OutputSizeGuard.cap(content, budget).length());
+    }
+
+    @Test
+    public void testACutNeverSplitsASurrogatePair()
+    {
+        StringBuilder text = new StringBuilder();
+        while (text.length() < 10_000)
+        {
+            text.append("\uD83D\uDE00");
+        }
+        for (int budget = 3000; budget < 3002; budget++)
+        {
+            String kept = kept(text.toString(), budget);
+            assertFalse("the kept text must not end with half a pair",
+                Character.isHighSurrogate(kept.charAt(kept.length() - 1)));
+        }
+    }
+
     private static String repeat(char c, int count)
     {
         StringBuilder sb = new StringBuilder(count);
