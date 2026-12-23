@@ -51,8 +51,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
 import com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob;
 import com._1c.g5.v8.dt.metadata.mdclass.util.MdClassUtil;
-import com._1c.g5.v8.dt.metadata.mdtype.MdType;
-import com._1c.g5.v8.dt.metadata.mdtype.MdTypeSet;
 import com._1c.g5.v8.dt.metadata.mdtype.MdTypes;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
@@ -382,6 +380,12 @@ public class MetadataReferenceService
         {
             note = note == null ? adoption : note + "\n\n" + adoption; //$NON-NLS-1$
         }
+        return formatReferences(objectFqn, collector, note) + typeSetSubscriptionsSection(
+            collector.typeSetSubscriptions, collector.sourceProject == null ? null : collector.sourceProject.getName());
+    }
+
+    private static String formatReferences(String objectFqn, ReferenceCollector collector, String note)
+    {
         ReferenceSearchBound bound = collector.bound;
         List<ReferenceInfo> refs = collector.getAllReferences();
         if (bound.stopReason() == ReferenceSearchBound.StopReason.LIMIT)
@@ -396,6 +400,45 @@ public class MetadataReferenceService
                 timeBudgetStopNote(bound.budgetMillis(), refs.size()), note);
         }
         return renderReport(objectFqn, refs, note);
+    }
+
+    /**
+     * The section on event subscriptions that fire for the object without naming it, kept apart from the
+     * references; empty when there is nothing to say.
+     */
+    static String typeSetSubscriptionsSection(TypeSetSubscriptions.Result result, String projectName)
+    {
+        if (result.subscriptions().isEmpty() && result.complete())
+        {
+            return ""; //$NON-NLS-1$
+        }
+        StringBuilder sb = new StringBuilder("\n### Event subscriptions that cover this object by a type set\n\n") //$NON-NLS-1$
+            .append("Not references and not counted above: the source holds a type set that includes this object, ") //$NON-NLS-1$
+            .append("not the object itself. The subscription fires for this object, and renaming or deleting ") //$NON-NLS-1$
+            .append("the object does not break it. Only subscriptions of project ").append(projectName) //$NON-NLS-1$
+            .append(" are checked.\n"); //$NON-NLS-1$
+        if (!result.complete())
+        {
+            sb.append("\n**List incomplete:** the time budget ran out or a source could not be read, so more ") //$NON-NLS-1$
+                .append("subscriptions may cover this object.\n"); //$NON-NLS-1$
+        }
+        if (!result.subscriptions().isEmpty())
+        {
+            sb.append('\n');
+        }
+        for (TypeSetSubscriptions.Covering subscription : result.subscriptions())
+        {
+            sb.append("- EventSubscription.").append(subscription.name()) //$NON-NLS-1$
+                .append(" - source ").append(String.join(", ", subscription.typeSets())) //$NON-NLS-1$ //$NON-NLS-2$
+                .append(" - event ").append(orNotSet(subscription.event())) //$NON-NLS-1$
+                .append(" - handler ").append(orNotSet(subscription.handler())).append('\n'); //$NON-NLS-1$
+        }
+        return sb.toString();
+    }
+
+    private static String orNotSet(String value)
+    {
+        return value == null || value.isBlank() ? "(not set)" : value; //$NON-NLS-1$
     }
 
     /**
@@ -943,6 +986,8 @@ public class MetadataReferenceService
         private final MdObject targetAsMdObject;
         /** The selected project's configuration, used for string-valued metadata references. */
         private final Configuration sourceConfiguration;
+        /** Subscriptions that cover the target by a type set; only a find_references search fills it. */
+        private TypeSetSubscriptions.Result typeSetSubscriptions = TypeSetSubscriptions.Result.NONE;
         private final int limit;
         /** Bounds the walk of a {@code find_references} search; unbounded for a strict scan. */
         final ReferenceSearchBound bound;
@@ -1141,6 +1186,13 @@ public class MetadataReferenceService
                 collectStringMethodBindings(module);
             }
 
+            // Not a reference step: a limit that already stopped the references does not skip it.
+            if (sourceConfiguration != null && targetAsMdObject != null)
+            {
+                typeSetSubscriptions = TypeSetSubscriptions.covering(targetAsMdObject,
+                    sourceConfiguration.getEventSubscriptions(), bound::timeLeft);
+            }
+
             // 6. Collect BSL code references - applies to ANY IBmObject. MdObject targets add their
             // produced types; MdObject and PredefinedItem targets can add adopted-extension copies.
             if (!stopped() && !bslFromBase)
@@ -1291,7 +1343,7 @@ public class MetadataReferenceService
                 {
                     return;
                 }
-                TypeItem typeItem = getTypeItem(type);
+                TypeItem typeItem = TypeSetSubscriptions.typeItem(type);
                 if (typeItem instanceof IBmObject)
                 {
                     collectTypeItemBackReferences(engine, (IBmObject) typeItem);
@@ -1326,19 +1378,6 @@ public class MetadataReferenceService
 
                 addReference(new ReferenceInfo(category, sourcePath, feature, sourceObject));
             }
-        }
-
-        private TypeItem getTypeItem(EObject type)
-        {
-            if (type instanceof MdType)
-            {
-                return ((MdType) type).getType();
-            }
-            if (type instanceof MdTypeSet)
-            {
-                return ((MdTypeSet) type).getTypeSet();
-            }
-            return null;
         }
 
         private void collectPredefinedItemsReferences(IBmEngine engine, MdObject target)

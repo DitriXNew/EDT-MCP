@@ -142,12 +142,18 @@ public final class ReferenceSearchBound
             stopReason = StopReason.LIMIT;
             return true;
         }
-        if (nanoClock.getAsLong() - deadlineNanos >= 0)
+        if (!timeLeft())
         {
             stopReason = StopReason.TIME_BUDGET;
             return true;
         }
         return false;
+    }
+
+    /** @return whether the time budget lasts; unlike {@link #shouldStop} this never stops the search */
+    public boolean timeLeft()
+    {
+        return !bounded || nanoClock.getAsLong() - deadlineNanos < 0;
     }
 
     /**

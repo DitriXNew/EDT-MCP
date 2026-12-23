@@ -568,6 +568,44 @@ def test_scheduled_job_method_name_is_a_reference_to_its_common_module():
     assert_not_contains(r.text, idle_job, "a job with no method name references nothing")
 
 
+SUBSCRIPTIONS_SECTION = "### Event subscriptions that cover this object by a type set\n"
+
+
+@e2e_test(tool="find_references", kind="write-metadata")
+def test_subscriptions_on_the_whole_kind_are_listed_apart_from_the_references():
+    """A subscription on every catalog fires for Catalog.Catalog without naming it: it is listed with its
+    handler after the references and is not counted. A source that names the catalog is a counted reference
+    and is not listed twice; a subscription on every document is not listed at all."""
+    kind_wide, named, other = "E2EFindRefsAnyCatalog", "E2EFindRefsNamed", "E2EFindRefsAnyDocument"
+    for name, item in ((kind_wide, {"kind": "CatalogObject"}),
+                       (named, {"kind": "CatalogObject", "ref": "Catalog"}),
+                       (other, {"kind": "DocumentObject"})):
+        fqn = "EventSubscription." + name
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "create " + fqn)
+        wait_for_project_ready()
+        assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": fqn, "properties": [
+            {"name": "source", "value": {"types": [item]}},
+            {"name": "handler", "value": "CommonModule.Calc.Add"}]}), "set the source and handler of " + fqn)
+    wait_for_project_ready()
+
+    for fqn in ("Catalog.Catalog", "Справочник.Catalog"):
+        r = call("find_references", {"projectName": PROJECT, "objectFqn": fqn})
+        assert_ok(r, "find_references on " + fqn + " with subscriptions")
+        assert_contains(r.text, "**Total references found:** 10", "the 9 references plus the source that names it")
+        assert_contains(r.text, SUBSCRIPTIONS_SECTION, "the covering subscription gets its own section")
+        references, section = r.text.split(SUBSCRIPTIONS_SECTION)
+        assert_contains(references, "- EventSubscription." + named + " - ", "the named source is a reference")
+        assert_not_contains(references, kind_wide, "the kind-wide source is not a reference")
+        rows = _rows(section)
+        assert len(rows) == 1, "only the kind-wide subscription covers the catalog: %r" % rows
+        assert rows[0].startswith("- EventSubscription." + kind_wide + " - source CatalogObject - event "), rows
+        assert " - handler " in rows[0] and rows[0].endswith("Calc.Add"), rows
+
+    r = call("find_references", {"projectName": PROJECT, "objectFqn": "CommonModule.OK"})
+    assert_ok(r, "find_references on an object no source can cover")
+    assert_not_contains(r.text, SUBSCRIPTIONS_SECTION, "no covering subscription, no section")
+
+
 def _references_until(project, fqn, needle, timeout=60):
     """find_references until `needle` is listed: a freshly written caller reaches the index asynchronously."""
     deadline = time.monotonic() + timeout

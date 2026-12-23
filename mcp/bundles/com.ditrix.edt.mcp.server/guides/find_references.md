@@ -19,6 +19,11 @@ References are grouped by where they were found, e.g.:
 - `Predefined items` - usages of the object's predefined values.
 - `Field references` - field-level usages.
 
+After the references, `### Event subscriptions that cover this object by a type set` lists subscriptions whose source
+holds a type set that includes the object (`CatalogObject`, `DocumentManager`, a defined type), with event and handler.
+They are not references and not counted: they fire for the object, but its rename or delete does not break them. A
+source that names the object itself is an ordinary reference. Only the searched project's subscriptions are checked.
+
 ## Examples
 - English FQN: `{projectName, objectFqn: "Catalog.Products"}`.
 - Wider budget: `{projectName, objectFqn: "Document.SalesOrder", limit: 500}`.
