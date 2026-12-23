@@ -18,6 +18,7 @@ import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
+import com.ditrix.edt.mcp.server.protocol.Utf16Boundaries;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.core.platform.IResourceLookup;
@@ -126,14 +127,7 @@ public final class DcsXmlCodec
     /** Returns an end boundary at or before {@code end} without splitting a surrogate pair. */
     public static int safeEndAtOrBefore(String value, int start, int end)
     {
-        int bounded = Math.max(start, Math.min(end, value.length()));
-        if (bounded > start && bounded < value.length()
-            && Character.isHighSurrogate(value.charAt(bounded - 1))
-            && Character.isLowSurrogate(value.charAt(bounded)))
-        {
-            return bounded - 1;
-        }
-        return bounded;
+        return Utf16Boundaries.safeEndAtOrBefore(value, start, end);
     }
 
     /** Deserializes XML to the detached schema returned by EDT's native serializer. */

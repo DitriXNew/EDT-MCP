@@ -44,6 +44,9 @@ public final class OutputSizeGuard
      */
     public static final int MAX_CONTENT_CHARS = 100_000;
 
+    /** How far back from the cut a line end is looked for; a longer last line is cut where the budget ends. */
+    static final int LINE_BACKOFF_CHARS = 4096;
+
     private static final String DEFAULT_ADVICE =
         "pass a smaller 'limit' (or an 'offset' to page), a more specific " //$NON-NLS-1$
             + "'modulePath' or 'fqn', a tighter line range, or request fewer " //$NON-NLS-1$
@@ -125,7 +128,22 @@ public final class OutputSizeGuard
         {
             keep = 0;
         }
-        return contentText.substring(0, keep) + notice;
+        return keptPart(contentText, keep) + notice;
+    }
+
+    /**
+     * The first {@code keep} characters of {@code text}, cut back to the last line end when one lies within
+     * {@link #LINE_BACKOFF_CHARS} of the cut, so a table row or code line is not left half-written; never splits a
+     * surrogate pair.
+     */
+    static String keptPart(String text, int keep)
+    {
+        int lineEnd = text.lastIndexOf('\n', keep);
+        if (lineEnd > 0 && keep - lineEnd <= LINE_BACKOFF_CHARS)
+        {
+            return text.substring(0, lineEnd > 0 && text.charAt(lineEnd - 1) == '\r' ? lineEnd - 1 : lineEnd);
+        }
+        return text.substring(0, Utf16Boundaries.safeEndAtOrBefore(text, 0, keep));
     }
 
     /**
