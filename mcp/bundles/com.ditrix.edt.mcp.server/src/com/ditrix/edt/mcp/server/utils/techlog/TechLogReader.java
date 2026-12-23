@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -98,7 +99,8 @@ public final class TechLogReader
 
     public static LocalDateTime time(String value)
     {
-        try { return OffsetDateTime.parse(value).toLocalDateTime(); }
+        // An explicit offset names an instant: convert it to the local time the log is written in, not drop it.
+        try { return OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime(); }
         catch (java.time.format.DateTimeParseException e) { return LocalDateTime.parse(value); }
     }
 
