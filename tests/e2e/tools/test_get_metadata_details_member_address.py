@@ -70,7 +70,8 @@ def test_member_address_russian_type_and_member_tokens_are_equivalent():
 def test_member_address_owned_spreadsheet_template_is_refused():
     # Catalog.mdo declares Invoice; its Template.mxlx is a spreadsheet, not text/DCS.
     fqn = _OWNER + ".Template.Invoice"
-    _assert_refusal(_read(fqn), fqn, "member of 'Catalog.Catalog'", "assignable: true")
+    _assert_refusal(_read(fqn), fqn, "template of type 'SpreadsheetDocument'", "template_content",
+                    "get_template_screenshot", "assignable: true")
     assert_no_diff("an owned spreadsheet template must not render the catalog")
 
 

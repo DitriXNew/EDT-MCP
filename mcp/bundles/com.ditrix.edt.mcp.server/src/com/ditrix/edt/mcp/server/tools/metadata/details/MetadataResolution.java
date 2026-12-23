@@ -81,6 +81,10 @@ public final class MetadataResolution
             return "This template's content could not be read right now (the project model is not ready); " //$NON-NLS-1$
                 + "retry the same call once the project is ready."; //$NON-NLS-1$
         }
+        if (member instanceof BasicTemplate)
+        {
+            return templateKindReason(normalizedFqn, ((BasicTemplate)member).getTemplateType());
+        }
         if (member != null)
         {
             String[] parts = normalizedFqn.split("\\.", 3); //$NON-NLS-1$
@@ -114,6 +118,20 @@ public final class MetadataResolution
             current = (MdObject)current.eContainer();
         }
         return current;
+    }
+
+    /**
+     * A template the plain view does not render: names its type and the tools that read it, so the caller
+     * does not have to infer the kind from a generic member refusal. Package-visible for tests.
+     */
+    static String templateKindReason(String fqn, TemplateType type)
+    {
+        String kind = type == null ? "unset" : type.getLiteral(); //$NON-NLS-1$
+        String readers = type == TemplateType.SPREADSHEET_DOCUMENT
+            ? "Read its content with template_content or get_template_screenshot, its properties with assignable: true." //$NON-NLS-1$
+            : "Read its properties with assignable: true."; //$NON-NLS-1$
+        return "'" + fqn + "' is a template of type '" + kind //$NON-NLS-1$ //$NON-NLS-2$
+            + "'; this view renders text and DCS templates only. " + readers; //$NON-NLS-1$
     }
 
     /** Template types the plain view renders itself (text and Data Composition Schema). */
