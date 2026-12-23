@@ -20,6 +20,7 @@ import java.util.function.Supplier;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.NotReadyReason;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectPresence;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
 
@@ -41,13 +42,13 @@ public class ProjectStateCheckerContextTest
     /** A registered DT project that EDT reports as not started, with the given derived-data verdict. */
     private static ProjectStateResult starting(ProjectStateResult derivedVerdict)
     {
-        return ProjectStateChecker.classifyContext(true, true, true, true,
+        return ProjectStateChecker.classifyContext(new ProjectPresence(true, true, true, true),
             UNUSED_BOOLEAN, () -> Boolean.FALSE, UNUSED_RESTART, () -> derivedVerdict);
     }
 
     private static ProjectStateResult unregistered(Boolean nature, boolean restarting)
     {
-        return ProjectStateChecker.classifyContext(true, true, true, false,
+        return ProjectStateChecker.classifyContext(new ProjectPresence(true, true, true, false),
             () -> nature, UNUSED_BOOLEAN, () -> restarting, UNUSED_DERIVED_DATA);
     }
 
@@ -67,7 +68,7 @@ public class ProjectStateCheckerContextTest
     @Test
     public void aPlainEclipseProjectKeepsTheNotAnEdtProjectText()
     {
-        ProjectStateResult result = ProjectStateChecker.classifyContext(true, true, true, false,
+        ProjectStateResult result = ProjectStateChecker.classifyContext(new ProjectPresence(true, true, true, false),
             () -> Boolean.FALSE, UNUSED_BOOLEAN, UNUSED_RESTART, UNUSED_DERIVED_DATA);
         assertEquals(ProjectState.NOT_AVAILABLE, result.getState());
         assertEquals(NotReadyReason.NOT_EDT_PROJECT, result.getReason());
@@ -77,7 +78,7 @@ public class ProjectStateCheckerContextTest
     @Test
     public void anUnreadableNatureIsNeverCalledNotStartedOrNonEdt()
     {
-        ProjectStateResult result = ProjectStateChecker.classifyContext(true, true, true, false,
+        ProjectStateResult result = ProjectStateChecker.classifyContext(new ProjectPresence(true, true, true, false),
             () -> null, UNUSED_BOOLEAN, UNUSED_RESTART, UNUSED_DERIVED_DATA);
         assertEquals(NotReadyReason.NATURE_UNREADABLE, result.getReason());
         assertTrue(result.getMessage().contains("could not be read"));
@@ -101,7 +102,7 @@ public class ProjectStateCheckerContextTest
     public void aReadyVerdictDoesNotAskWhetherTheContextStarted()
     {
         ProjectStateResult ready = new ProjectStateResult(ProjectState.READY, "Project is ready");
-        assertSame(ready, ProjectStateChecker.classifyContext(true, true, true, true,
+        assertSame(ready, ProjectStateChecker.classifyContext(new ProjectPresence(true, true, true, true),
             UNUSED_BOOLEAN, UNUSED_BOOLEAN, UNUSED_RESTART, () -> ready));
     }
 
@@ -135,7 +136,7 @@ public class ProjectStateCheckerContextTest
     public void anUnknownStartedAnswerAddsNoReasonToABusyVerdict()
     {
         ProjectStateResult busy = new ProjectStateResult(ProjectState.BUILDING, BUSY);
-        ProjectStateResult result = ProjectStateChecker.classifyContext(true, true, true, true,
+        ProjectStateResult result = ProjectStateChecker.classifyContext(new ProjectPresence(true, true, true, true),
             UNUSED_BOOLEAN, () -> null, UNUSED_RESTART, () -> busy);
         assertSame(busy, result);
         assertEquals(NotReadyReason.BUILDING, result.getReason());
@@ -146,7 +147,7 @@ public class ProjectStateCheckerContextTest
     public void aStartedContextIsJudgedByItsDerivedDataVerbatim()
     {
         ProjectStateResult expected = new ProjectStateResult(ProjectState.BUILDING, "building snapshot");
-        assertSame(expected, ProjectStateChecker.classifyContext(true, true, true, true,
+        assertSame(expected, ProjectStateChecker.classifyContext(new ProjectPresence(true, true, true, true),
             UNUSED_BOOLEAN, () -> Boolean.TRUE, UNUSED_RESTART, () -> expected));
     }
 
@@ -154,7 +155,7 @@ public class ProjectStateCheckerContextTest
     public void anUnknownStartedAnswerFallsBackToDerivedData()
     {
         ProjectStateResult expected = new ProjectStateResult(ProjectState.READY, "unchanged snapshot");
-        assertSame(expected, ProjectStateChecker.classifyContext(true, true, true, true,
+        assertSame(expected, ProjectStateChecker.classifyContext(new ProjectPresence(true, true, true, true),
             UNUSED_BOOLEAN, () -> null, UNUSED_RESTART, () -> expected));
     }
 
@@ -174,7 +175,7 @@ public class ProjectStateCheckerContextTest
         AtomicInteger natureReads = new AtomicInteger();
         AtomicInteger startedReads = new AtomicInteger();
         AtomicInteger jobScans = new AtomicInteger();
-        ProjectStateResult result = ProjectStateChecker.classifyContext(true, false, true, false,
+        ProjectStateResult result = ProjectStateChecker.classifyContext(new ProjectPresence(true, false, true, false),
             () -> { natureReads.incrementAndGet(); return Boolean.TRUE; },
             () -> { startedReads.incrementAndGet(); return Boolean.FALSE; },
             () -> { jobScans.incrementAndGet(); return true; }, UNUSED_DERIVED_DATA);
@@ -188,7 +189,7 @@ public class ProjectStateCheckerContextTest
     @Test
     public void aMissingProjectAsksNothingElse()
     {
-        ProjectStateResult result = ProjectStateChecker.classifyContext(false, false, false, false,
+        ProjectStateResult result = ProjectStateChecker.classifyContext(new ProjectPresence(false, false, false, false),
             UNUSED_BOOLEAN, UNUSED_BOOLEAN, UNUSED_RESTART, UNUSED_DERIVED_DATA);
         assertEquals(ProjectState.NOT_AVAILABLE, result.getState());
         assertEquals(NotReadyReason.MISSING, result.getReason());
@@ -198,7 +199,7 @@ public class ProjectStateCheckerContextTest
     @Test
     public void anUnavailableManagerAsksNothingElse()
     {
-        ProjectStateResult result = ProjectStateChecker.classifyContext(true, true, false, false,
+        ProjectStateResult result = ProjectStateChecker.classifyContext(new ProjectPresence(true, true, false, false),
             UNUSED_BOOLEAN, UNUSED_BOOLEAN, UNUSED_RESTART, UNUSED_DERIVED_DATA);
         assertEquals(ProjectState.UNKNOWN, result.getState());
         assertEquals(NotReadyReason.MANAGER_UNAVAILABLE, result.getReason());
@@ -256,7 +257,8 @@ public class ProjectStateCheckerContextTest
     {
         assertEquals("DtProjectManager not available. Please wait and retry.",
             ProjectStateChecker.readyOrError(ProjectStateChecker.classifyContext(
-                true, true, false, false, UNUSED_BOOLEAN, UNUSED_BOOLEAN, UNUSED_RESTART, UNUSED_DERIVED_DATA)));
+                new ProjectPresence(true, true, false, false),
+                UNUSED_BOOLEAN, UNUSED_BOOLEAN, UNUSED_RESTART, UNUSED_DERIVED_DATA)));
     }
 
     @Test
