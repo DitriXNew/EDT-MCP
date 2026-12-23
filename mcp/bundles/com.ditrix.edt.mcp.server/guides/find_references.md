@@ -51,5 +51,5 @@ source that names the object itself is an ordinary reference. Only the searched 
   reference to that module: the name is a string. `get_method_call_hierarchy` lists such calls among the unresolved
   same-name calls (`Unresolved same-name calls`, the assignment in `Receiver set by`); `search_in_code` finds
   the literal.
-- A role stores no right whose value equals its default, and for a top-level object that default follows the role's `Set rights for new objects` flag (`setForNewObjects`). A role that grants rights only through that flag keeps no row for the object, so it is not listed: a role missing here may still grant the right. Read the role with `get_metadata_details` to check the flag.
+- Writing a right drops a value equal to the role's default, and for a top-level object that default follows the role's `Set rights for new objects` flag (`setForNewObjects`). A role that grants a right only through that flag keeps no row for the object, so it is not listed: a role missing here may still grant the right. Read the role with `get_metadata_details` to check the flag.
 - For a literal text search (comments, raw strings) use `search_in_code`; for a method's call graph use `get_method_call_hierarchy`.
