@@ -6,10 +6,13 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
+import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpVersions;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.McpRevision;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcRequest;
+import com.ditrix.edt.mcp.server.protocol.jsonrpc.JsonRpcResponse;
+import com.google.gson.JsonObject;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 
@@ -41,7 +44,18 @@ final class HttpRevision
             meta.containsKey(McpRevision.PROTOCOL) || meta.containsKey(McpRevision.CAPABILITIES),
             meta.get(McpRevision.PROTOCOL)))
         {
-            return true;
+            // initialize negotiates the version in its body; after it, a header naming a version this
+            // server never speaks is refused, as the transport spec asks, instead of being served.
+            if (headerVersion == null || McpRevision.supported().contains(headerVersion)
+                || McpConstants.METHOD_INITIALIZE.equals(request.getMethod()))
+            {
+                return true;
+            }
+            JsonObject data = new JsonObject();
+            data.add("supported", GsonProvider.get().toJsonTree(McpRevision.supported())); //$NON-NLS-1$
+            data.addProperty("requested", headerVersion); //$NON-NLS-1$
+            return reject(exchange, JsonRpcResponse.errorEnvelope(request.idToken(), McpConstants.ERROR_INVALID_REQUEST,
+                "Unsupported MCP-Protocol-Version. Retry with a supported version.", data)); //$NON-NLS-1$
         }
         String error = McpRevision.admit(request, version -> version.equals(headerVersion)
             && request.getMethod().equals(single(headers, METHOD)) && matchesName(headers, request), MISMATCH);

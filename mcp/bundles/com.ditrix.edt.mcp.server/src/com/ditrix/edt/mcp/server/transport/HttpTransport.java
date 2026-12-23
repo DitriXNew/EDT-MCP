@@ -190,9 +190,11 @@ public final class HttpTransport
             exchange.getResponseHeaders().add("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS"); //$NON-NLS-1$ //$NON-NLS-2$
             // Authorization and Mcp-Session-Id are named because a browser may not send a header
             // the preflight did not allow: without them a browser client could never present the
-            // shared token, nor carry the session id this transport assigns it.
+            // shared token, nor carry the session id this transport assigns it. Last-Event-ID is the
+            // header a browser sends to resume an SSE stream.
             exchange.getResponseHeaders().add("Access-Control-Allow-Headers", //$NON-NLS-1$
-                "Content-Type, Accept, Authorization, Mcp-Session-Id, " + HttpRevision.MIRRORED_HEADERS); //$NON-NLS-1$
+                "Content-Type, Accept, Authorization, Mcp-Session-Id, Last-Event-ID, " //$NON-NLS-1$
+                    + HttpRevision.MIRRORED_HEADERS);
             // And may not READ one that is not exposed - the session id is returned, not just sent.
             exchange.getResponseHeaders().add("Access-Control-Expose-Headers", "Mcp-Session-Id"); //$NON-NLS-1$ //$NON-NLS-2$
         }

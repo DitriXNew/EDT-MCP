@@ -137,7 +137,7 @@ public class ModernHttpTest
             {
                 assertEquals(204, preflight.status());
                 assertEquals(origin, response.getFirst("Access-Control-Allow-Origin"));
-                assertEquals("Content-Type, Accept, Authorization, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name",
+                assertEquals("Content-Type, Accept, Authorization, Mcp-Session-Id, Last-Event-ID, MCP-Protocol-Version, Mcp-Method, Mcp-Name",
                     response.getFirst("Access-Control-Allow-Headers"));
             }
             else
@@ -148,6 +148,29 @@ public class ModernHttpTest
             }
         }
         assertEquals(0, route.getSessions().activeCount());
+    }
+
+    @Test
+    public void earlierRevisionRefusesAVersionHeaderItNeverSpeaks() throws Exception
+    {
+        // initialize negotiates the version in its body, so its header is not checked.
+        String init = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"initialize\","
+            + "\"params\":{\"protocolVersion\":\"2025-11-25\"}}";
+        var handshake = MockedExchange.post(route, "/mcp", "unused", init);
+        handshake.exchange.getRequestHeaders().set("MCP-Protocol-Version", "2099-01-01");
+        assertEquals(handshake.body(), 200, handshake.answer().status());
+        String session = handshake.exchange.getResponseHeaders().getFirst(McpConstants.HEADER_SESSION_ID);
+
+        // After it, a version this server never speaks used to be served as the negotiated one.
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\",\"params\":{}}";
+        var unknown = MockedExchange.post(route, "/mcp", session, body);
+        unknown.exchange.getRequestHeaders().set("MCP-Protocol-Version", "2099-01-01");
+        var data = error(unknown, 400, McpConstants.ERROR_INVALID_REQUEST).getAsJsonObject("data");
+        assertEquals("2099-01-01", data.get("requested").getAsString());
+
+        var negotiated = MockedExchange.post(route, "/mcp", session, body);
+        negotiated.exchange.getRequestHeaders().set("MCP-Protocol-Version", "2025-11-25");
+        assertEquals(200, negotiated.answer().status());
     }
 
     @Test
