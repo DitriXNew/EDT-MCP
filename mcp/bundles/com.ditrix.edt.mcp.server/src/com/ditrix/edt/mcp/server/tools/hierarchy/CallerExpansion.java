@@ -25,9 +25,11 @@ import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 
+import com.ditrix.edt.mcp.server.tools.hierarchy.CallerLocations.UnresolvedCall;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CandidateModules.CandidateScan;
 import com.ditrix.edt.mcp.server.utils.BslCallPreparation;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
+import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.ServerTiming;
 
@@ -85,11 +87,11 @@ public final class CallerExpansion
         /** Paths already counted as unloadable; see {@link #unreadable}. */
         final Set<String> unloadable = new HashSet<>();
 
-        /** Paths already counted as unverified; see {@link #unreadable}. */
-        final Set<String> unverified = new HashSet<>();
+        /** Why each path already counted has no verified parse; see {@link #unreadable}. */
+        final Map<String, BslMethodRecovery.ParseGap> unverified = new LinkedHashMap<>();
 
-        /** Invocation URIs already counted as semantic gaps across levels and targets. */
-        final Set<URI> unresolved = new HashSet<>();
+        /** Calls already counted as semantic gaps across levels and targets, by invocation URI. */
+        final Map<URI, UnresolvedCall> unresolved = new LinkedHashMap<>();
 
         /**
          * What the resource set held before the walk; {@link CandidateModules#unloadWalkResources} keeps these. The

@@ -7,12 +7,10 @@
 package com.ditrix.edt.mcp.server.tools.hierarchy;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.resources.IFile;
@@ -25,6 +23,7 @@ import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.Discovered;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.Target;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.TransitiveContext;
+import com.ditrix.edt.mcp.server.tools.hierarchy.CallerLocations.UnresolvedCall;
 import com.ditrix.edt.mcp.server.utils.BslCallPreparation;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver.Match;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
@@ -70,7 +69,7 @@ final class CallerMatching
                 continue;
             }
             Map<String, Discovered> matches = new LinkedHashMap<>();
-            Set<URI> gaps = new HashSet<>();
+            Map<URI, UnresolvedCall> gaps = new LinkedHashMap<>();
             boolean cut = scanForTargets(candidateModule, relToSrc, byName, matches,
                 new SemanticGaps(new CallGraphTraversal.Diagnostics(), gaps), expired, ctx.preparation);
             if (!cut && deferred != null && ctx.preparation.hasPending(candidateModule))
@@ -90,15 +89,15 @@ final class CallerMatching
         return false;
     }
 
-    private static void countGaps(TransitiveContext ctx, CallGraphTraversal.Diagnostics diag, Set<URI> gaps)
+    private static void countGaps(TransitiveContext ctx, CallGraphTraversal.Diagnostics diag,
+        Map<URI, UnresolvedCall> gaps)
     {
-        for (URI gap : gaps)
-        {
-            if (ctx.unresolved.add(gap))
+        gaps.forEach((uri, call) -> {
+            if (ctx.unresolved.putIfAbsent(uri, call) == null)
             {
                 diag.addUnresolvedCall();
             }
-        }
+        });
     }
 
     /** Match once under the host boundary, then prepare and revisit only unresolved modules. */
@@ -135,10 +134,10 @@ final class CallerMatching
     }
 
     /**
-     * Where a scan records its semantic gaps: the level's diagnostics, and the invocation URIs already counted
-     * across levels.
+     * Where a scan records its semantic gaps: the level's diagnostics, and the calls already counted across
+     * levels, by invocation URI.
      */
-    private record SemanticGaps(CallGraphTraversal.Diagnostics diag, Set<URI> unresolved)
+    private record SemanticGaps(CallGraphTraversal.Diagnostics diag, Map<URI, UnresolvedCall> unresolved)
     {
     }
 
@@ -157,7 +156,7 @@ final class CallerMatching
      * @param relToSrc the module's source-relative path
      * @param byName lower-cased method name to the targets carrying that name
      * @param found the level's accumulator, keyed by discovered method
-     * @param gaps semantic gaps found in this level, and the invocation URIs already counted across levels
+     * @param gaps semantic gaps found in this level, and the calls already counted across levels
      * @param expired cooperative time signal, also passed into EDT resolution
      * @return whether the time budget stopped the scan
      */
@@ -190,7 +189,7 @@ final class CallerMatching
             }
             if (matchTargets(inv, relToSrc, resolved, targets, found))
             {
-                recordGap(gaps.unresolved(), inv, gaps.diag());
+                recordGap(gaps, inv, relToSrc, targets);
             }
         }
         return false;
@@ -228,11 +227,14 @@ final class CallerMatching
         return expired.getAsBoolean();
     }
 
-    private static void recordGap(Set<URI> unresolved, Invocation inv, CallGraphTraversal.Diagnostics diag)
+    private static void recordGap(SemanticGaps gaps, Invocation inv, String relToSrc, List<Target> targets)
     {
-        if (unresolved.add(EcoreUtil.getURI(inv)))
+        URI uri = EcoreUtil.getURI(inv);
+        if (!gaps.unresolved().containsKey(uri))
         {
-            diag.addUnresolvedCall();
+            gaps.unresolved().put(uri, CallerLocations.unresolvedCall(inv, relToSrc,
+                targets.stream().map(target -> target.identity).toList()));
+            gaps.diag().addUnresolvedCall();
         }
     }
 }

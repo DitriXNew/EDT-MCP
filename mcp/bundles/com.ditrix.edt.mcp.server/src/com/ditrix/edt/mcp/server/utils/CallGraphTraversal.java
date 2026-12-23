@@ -230,7 +230,8 @@ public final class CallGraphTraversal
     {
         private int unreadableFiles;
         private int unloadableModules;
-        private int unverifiedModules;
+        private int syntaxErrorModules;
+        private int unparsedModules;
         private int unresolvedCalls;
         private boolean enumerationFailed;
 
@@ -251,24 +252,30 @@ public final class CallGraphTraversal
         }
 
         /**
-         * Records a module whose syntax tree cannot be vouched for as a faithful reading of its
-         * source - either the parser recovered from a syntax error, or there was no parse evidence
-         * to consult at all. Both mean the same thing to an AST search: a call may be missing from
-         * the tree it walks, so the module cannot be reported as fully searched.
+         * Records a module whose parser recovered from a syntax error: a call may be missing from
+         * the tree an AST search walks, so the module cannot be reported as fully searched.
          */
-        public void addUnverifiedModule()
+        public void addSyntaxErrorModule()
         {
-            unverifiedModules++;
+            syntaxErrorModules++;
         }
 
-        /**
-         * Returns the number of modules whose syntax tree could not be vouched for.
-         *
-         * @return the count, never negative
-         */
-        public int getUnverifiedModules()
+        /** Records a module without a parse result: nothing shows whether its tree is whole. */
+        public void addUnparsedModule()
         {
-            return unverifiedModules;
+            unparsedModules++;
+        }
+
+        /** Returns the number of modules with a syntax error. */
+        public int getSyntaxErrorModules()
+        {
+            return syntaxErrorModules;
+        }
+
+        /** Returns the number of modules without a parse result. */
+        public int getUnparsedModules()
+        {
+            return unparsedModules;
         }
 
         /**
@@ -325,8 +332,8 @@ public final class CallGraphTraversal
         /** Returns whether the search may be missing real edges. */
         public boolean hasFailures()
         {
-            return unreadableFiles > 0 || unloadableModules > 0 || unverifiedModules > 0
-                || unresolvedCalls > 0 || enumerationFailed;
+            return unreadableFiles > 0 || unloadableModules > 0 || syntaxErrorModules > 0
+                || unparsedModules > 0 || unresolvedCalls > 0 || enumerationFailed;
         }
 
         /**
@@ -342,7 +349,8 @@ public final class CallGraphTraversal
             }
             unreadableFiles += other.unreadableFiles;
             unloadableModules += other.unloadableModules;
-            unverifiedModules += other.unverifiedModules;
+            syntaxErrorModules += other.syntaxErrorModules;
+            unparsedModules += other.unparsedModules;
             unresolvedCalls += other.unresolvedCalls;
             enumerationFailed |= other.enumerationFailed;
         }
