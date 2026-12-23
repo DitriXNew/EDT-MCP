@@ -230,6 +230,24 @@ public class GetEventLogToolTest
     }
 
     @Test
+    public void unknownSeverityIsRefusedInsteadOfMatchingNothing()
+    {
+        // A plural matched no record, so the answer was an empty page indistinguishable from "no
+        // errors in the log". The check runs before the locator, so the throwaway logDir is enough.
+        Map<String, String> params = new HashMap<>();
+        params.put("logDir", "/tmp/no_such_1cv8log"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("severity", "[\"Error\", \"Warnings\"]"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new GetEventLogTool().execute(params);
+        assertTrue("an unknown severity must be refused: " + result, //$NON-NLS-1$
+            result.contains("Invalid severity: 'Warnings'")); //$NON-NLS-1$
+        assertTrue("the refusal must list the accepted words", result.contains("Information/Warning/Error/Note")); //$NON-NLS-1$ //$NON-NLS-2$
+
+        params.put("severity", "Error, w"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertFalse("known severities pass the check", //$NON-NLS-1$
+            new GetEventLogTool().execute(params).contains("Invalid severity")); //$NON-NLS-1$
+    }
+
+    @Test
     public void testStaleLogSurfacesNewestEventAndWarning() throws Exception
     {
         // A log that ends before the requested period must say so instead of reading as "no events".
