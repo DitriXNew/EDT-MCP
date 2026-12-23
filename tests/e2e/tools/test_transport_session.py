@@ -200,7 +200,7 @@ def test_loopback_preflight_allows_stateless_headers():
     answer = raw_request(origin=origin, http_method="OPTIONS")
     assert answer.status == 204 and answer.headers.get("Access-Control-Allow-Origin") == origin
     allowed = {name.strip().lower() for name in answer.headers["Access-Control-Allow-Headers"].split(",")}
-    assert allowed == {"content-type", "accept", "authorization", "mcp-session-id",
+    assert allowed == {"content-type", "accept", "authorization", "mcp-session-id", "last-event-id",
                        "mcp-protocol-version", "mcp-method", "mcp-name"}
     denied = raw_request(origin="https://example.invalid", http_method="OPTIONS")
     assert denied.status == 403 and not denied.headers.get("Access-Control-Allow-Headers")
