@@ -106,8 +106,7 @@ public final class DcsDynamicListWriter
             // parameter keys are validated against the version's parameter list, so defaulting
             // would accept a key the project's platform does not have.
             DcsSettingsWriter.SettingsResult settings = DcsSettingsWriter.planDynamicList(
-                current.getListSettings(), action, type, address, body, languages, vocabulary.version(),
-                vocabulary.namedColors());
+                current.getListSettings(), action, type, address, body, vocabulary);
             return settings.isSuccess()
                 ? Result.success(Plan.settingsOnly(settings.settings(), settings.touched()))
                 : Result.failure(settings.error());
@@ -167,8 +166,7 @@ public final class DcsDynamicListWriter
         }
         JsonObject itemMembers = DcsDynamicListPayload.itemMembers(normalized);
         DcsWriter.DynamicItemsResult items = DcsWriter.planDynamicListItems(current.getFields(),
-            current.getCalculatedFields(), current.getParameters(), action, itemMembers,
-            vocabulary.typeResolver(), vocabulary.languages(), vocabulary.version(), vocabulary.namedColors());
+            current.getCalculatedFields(), current.getParameters(), action, itemMembers, vocabulary);
         if (!items.isSuccess())
         {
             return Result.failureJson(items.errorJson());
@@ -178,8 +176,7 @@ public final class DcsDynamicListWriter
         // concrete-settings branch alone left this path validating against Version.LATEST.
         DcsSettingsWriter.SettingsResult settings = DcsSettingsWriter.planDynamicList(
             current.getListSettings(), action, TYPE_DYNAMIC_LIST, address,
-            DcsSettingsInput.dynamicListMembers(normalized), vocabulary.languages(), vocabulary.version(),
-            vocabulary.namedColors());
+            DcsSettingsInput.dynamicListMembers(normalized), vocabulary);
         if (!settings.isSuccess())
         {
             return Result.failure(settings.error());

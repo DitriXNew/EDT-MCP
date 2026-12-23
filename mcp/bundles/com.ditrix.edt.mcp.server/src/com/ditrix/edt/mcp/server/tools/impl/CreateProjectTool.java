@@ -848,7 +848,7 @@ public class CreateProjectTool implements IMcpTool
         // transaction of the base's model), then the wizard's overrides. A refusal creates nothing.
         ExtensionRootBuilder.Result built = ExtensionRootBuilder.buildFromBase(services.baseModel, services.adopter,
             version, new ExtensionRootBuilder.Spec(baseProjectName, configName, prefix, purpose, compatMode,
-                req.comment, req.synonym, req.keepMappingByIds));
+                req.comment, req.synonym).withKeepMappingByIds(req.keepMappingByIds));
         if (built.error != null)
         {
             return ToolResult.error(built.error).toJson();

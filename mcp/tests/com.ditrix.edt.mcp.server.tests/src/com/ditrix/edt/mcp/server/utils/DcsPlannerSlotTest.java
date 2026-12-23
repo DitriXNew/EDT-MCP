@@ -49,7 +49,7 @@ public class DcsPlannerSlotTest
         try
         {
             DcsSettingsWriter.planSchema(null, "upsert", "selection", DcsAddress.parse("Report.Sales").address(),
-                new JsonObject(), LANGUAGES, Version.LATEST, (source, name) -> null);
+                new JsonObject(), new DcsWriter.Vocabulary(null, LANGUAGES, Version.LATEST, (source, name) -> null));
         }
         catch (RuntimeException failedPlan)
         {

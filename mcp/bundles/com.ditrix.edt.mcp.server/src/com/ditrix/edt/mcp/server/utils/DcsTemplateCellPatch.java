@@ -53,7 +53,8 @@ final class DcsTemplateCellPatch
         {
             String patchPath = path + "[" + i + "]"; //$NON-NLS-1$ //$NON-NLS-2$
             if (!patches.get(i).isJsonObject()) return "'" + patchPath + "' must be a {row, col, ...} object."; //$NON-NLS-1$ //$NON-NLS-2$
-            String cellError = patchCell(target, context, references, patchPath, patches, i, rows, seen);
+            String cellError = patchCell(target, context, references, patchPath, patches.get(i).getAsJsonObject(),
+                rows, seen);
             if (cellError != null) return cellError;
         }
         return null;
@@ -74,10 +75,10 @@ final class DcsTemplateCellPatch
     }
 
     private static String patchCell(DataCompositionSchemaTemplateDescription target, Context context,
-        Set<String> references, String patchPath, JsonArray patches, int i,
+        Set<String> references, String patchPath, JsonObject submitted,
         List<DataCompositionAreaTemplateTableRow> rows, Set<String> seen)
     {
-        JsonObject patch = patches.get(i).getAsJsonObject().deepCopy();
+        JsonObject patch = submitted.deepCopy();
         Integer row = index(patch, KEY_ROW);
         Integer col = index(patch, KEY_COL);
         if (row == null || col == null)

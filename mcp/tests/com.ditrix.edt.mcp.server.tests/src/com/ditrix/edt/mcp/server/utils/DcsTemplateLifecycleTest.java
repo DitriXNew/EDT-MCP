@@ -243,8 +243,8 @@ public class DcsTemplateLifecycleTest
                 assertTrue(applied.error(), applied.isSuccess());
                 var settings = DcsSettingsWriter.planSchema(schema, "upsert", "conditionalAppearance",
                     address("Report.Probe#/defaultSettings/conditionalAppearance"),
-                    json("{\"items\":[{\"appearance\":" + appearance + "}]}"), LANGUAGES,
-                    Version.V8_3_27, null);
+                    json("{\"items\":[{\"appearance\":" + appearance + "}]}"),
+                    new DcsWriter.Vocabulary(null, LANGUAGES, Version.V8_3_27, null));
                 assertTrue(settings.error(), settings.isSuccess());
                 settings.plan().commit(schema);
                 var field = (com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaDataSetField)
@@ -257,7 +257,7 @@ public class DcsTemplateLifecycleTest
                 var invalid = DcsSettingsWriter.planSchema(schema, "upsert", "conditionalAppearance",
                     address("Report.Probe#/defaultSettings/conditionalAppearance"),
                     json("{\"items\":[{\"appearance\":{\"MarkNegatives\":\"bad\"}}]}"),
-                    LANGUAGES, Version.V8_3_27, null);
+                    new DcsWriter.Vocabulary(null, LANGUAGES, Version.V8_3_27, null));
                 assertFalse(invalid.isSuccess());
                 assertEquals(hash, DcsHash.compute(schema));
             }
@@ -286,8 +286,8 @@ public class DcsTemplateLifecycleTest
                 assertTrue(applied.error(), applied.isSuccess());
                 var settings = DcsSettingsWriter.planSchema(schema, "upsert", "conditionalAppearance",
                     address("Report.Probe#/defaultSettings/conditionalAppearance"),
-                    json("{\"items\":[{\"appearance\":" + appearance + "}]}"), LANGUAGES,
-                    Version.V8_3_27, null);
+                    json("{\"items\":[{\"appearance\":" + appearance + "}]}"),
+                    new DcsWriter.Vocabulary(null, LANGUAGES, Version.V8_3_27, null));
                 assertTrue(settings.error(), settings.isSuccess());
                 settings.plan().commit(schema);
                 String xml = DcsStoredXmlTestSupport.serialize(schema);

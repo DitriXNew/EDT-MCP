@@ -100,7 +100,8 @@ final class DcsStructuredMutation
         JsonObject settingsBody = "schema".equals(request.type()) //$NON-NLS-1$
             ? DcsSettingsInput.schemaMembers(request.body()) : request.body();
         DcsSettingsWriter.SchemaResult settings = DcsSettingsWriter.planSchema(content.schema(), request.action(), request.type(),
-            request.address(), settingsBody, request.languages(), services.version(), colorsForTransaction(request.context(), request.version(), tx, request.namedColors()));
+            request.address(), settingsBody, new DcsWriter.Vocabulary(null, request.languages(), services.version(),
+                colorsForTransaction(request.context(), request.version(), tx, request.namedColors())));
         if (!settings.isSuccess())
         {
             throw DcsWriteFailure.message(settings.error());

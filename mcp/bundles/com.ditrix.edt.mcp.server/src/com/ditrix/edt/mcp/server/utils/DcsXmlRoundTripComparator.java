@@ -230,8 +230,7 @@ public final class DcsXmlRoundTripComparator
                 for (int expectedIndex : remaining)
                 {
                     boolean[] seen = new boolean[actual.size()];
-                    augment(expectedIndex, expected, actual, actualMatches, fixedActual, seen,
-                        candidateIndex);
+                    augment(expectedIndex, actualMatches, fixedActual, seen, candidateIndex);
                 }
 
             }
@@ -246,13 +245,12 @@ public final class DcsXmlRoundTripComparator
                 return result;
             }
 
-            private boolean augment(int expectedIndex, List<Element> expected, List<Element> actual,
-                int[] actualMatches, boolean[] fixedActual, boolean[] seen,
+            /** Tries to match one expected child over the actual children {@code candidateIndex} indexes. */
+            private boolean augment(int expectedIndex, int[] actualMatches, boolean[] fixedActual, boolean[] seen,
                 CandidateIndex candidateIndex)
             {
                 List<Integer> preferred = candidateIndex.candidates(expectedIndex);
-                if (augmentCandidates(expectedIndex, expected, actual, actualMatches, fixedActual, seen,
-                    candidateIndex, preferred))
+                if (augmentCandidates(expectedIndex, actualMatches, fixedActual, seen, candidateIndex, preferred))
                 {
                     return true;
                 }
@@ -260,28 +258,23 @@ public final class DcsXmlRoundTripComparator
                 // Descendant features are an acceleration hint, not part of the asymmetric contract.
                 // Always retain a same-name fallback so an EDT-added child or attribute can never prune
                 // the richer counterpart before matches() gets to evaluate it.
-                return augmentCandidates(expectedIndex, expected, actual, actualMatches, fixedActual,
-                    seen, candidateIndex, candidateIndex.fallbackCandidates(expectedIndex, preferred));
+                return augmentCandidates(expectedIndex, actualMatches, fixedActual, seen, candidateIndex,
+                    candidateIndex.fallbackCandidates(expectedIndex, preferred));
             }
 
-            private boolean augmentCandidates(int expectedIndex, List<Element> expected,
-                List<Element> actual, int[] actualMatches, boolean[] fixedActual, boolean[] seen,
-                CandidateIndex candidateIndex, List<Integer> candidates)
+            private boolean augmentCandidates(int expectedIndex, int[] actualMatches, boolean[] fixedActual,
+                boolean[] seen, CandidateIndex candidateIndex, List<Integer> candidates)
             {
-                Element expectedElement = expected.get(expectedIndex);
                 // Claim an available close counterpart before attempting a reassignment chain. This
                 // keeps large reordered collections linear when their discriminating values are sparse.
-                return matchPass(expectedIndex, expected, actual, actualMatches, fixedActual, seen,
-                    candidateIndex, candidates, expectedElement, false)
-                    || matchPass(expectedIndex, expected, actual, actualMatches, fixedActual, seen,
-                        candidateIndex, candidates, expectedElement, true);
+                return matchPass(expectedIndex, actualMatches, fixedActual, seen, candidateIndex, candidates, false)
+                    || matchPass(expectedIndex, actualMatches, fixedActual, seen, candidateIndex, candidates, true);
             }
 
-            private boolean matchPass(int expectedIndex, List<Element> expected,
-                List<Element> actual, int[] actualMatches, boolean[] fixedActual, boolean[] seen,
-                CandidateIndex candidateIndex, List<Integer> candidates, Element expectedElement,
-                boolean occupiedPass)
+            private boolean matchPass(int expectedIndex, int[] actualMatches, boolean[] fixedActual,
+                boolean[] seen, CandidateIndex candidateIndex, List<Integer> candidates, boolean occupiedPass)
             {
+                Element expectedElement = candidateIndex.expected.get(expectedIndex);
                 for (int actualIndex : candidates)
                 {
                     boolean occupied = actualMatches[actualIndex] >= 0;
@@ -290,13 +283,12 @@ public final class DcsXmlRoundTripComparator
                     {
                         continue;
                     }
-                    Element actualElement = actual.get(actualIndex);
+                    Element actualElement = candidateIndex.actual.get(actualIndex);
                     if (matches(expectedElement, actualElement))
                     {
                         seen[actualIndex] = true;
                         if (!occupied
-                            || augment(actualMatches[actualIndex], expected, actual, actualMatches,
-                                fixedActual, seen, candidateIndex))
+                            || augment(actualMatches[actualIndex], actualMatches, fixedActual, seen, candidateIndex))
                         {
                             actualMatches[actualIndex] = expectedIndex;
                             return true;

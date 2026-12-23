@@ -57,7 +57,8 @@ final class DcsStructureWriter
         AxisItemKind selectedAxisKind = AxisItemKind.of(selected);
         if (ACTION_REPLACE.equals(action) && path.size() == 1)
         {
-            return DcsStructureItems.replaceStructureItem(items, body, action, languages, version, where, selector, index, selected, selectedAxisKind);
+            return DcsStructureItems.replaceStructureItem(items, body, new DcsAuthoring(action, languages, version),
+                where, selector, index);
         }
         if (selectedAxisKind != null)
         {

@@ -28,23 +28,25 @@ final class DcsSettingsBody
     private DcsSettingsBody() {}
 
     static String applySettingsPath(DataCompositionSettings settings, List<String> path,
-        JsonObject body, String action, String type, DcsPresentationParser.LanguageContext languages,
-        Version version)
+        JsonObject body, DcsAuthoring authoring, String type)
     {
         if (path.isEmpty())
-            return applySettingsBody(settings, body, action, languages, version, "body"); //$NON-NLS-1$
+            return applySettingsBody(settings, body, authoring.action(), authoring.languages(), authoring.version(),
+                "body"); //$NON-NLS-1$
         String head = path.get(0);
         List<String> tail = path.subList(1, path.size());
         if (KEY_ADDITIONAL_PROPERTIES.equals(head))
-            return DcsAdditionalProperties.applyAdditionalPropertiesPath(settings, tail, body, action,
+            return DcsAdditionalProperties.applyAdditionalPropertiesPath(settings, tail, body, authoring.action(),
                 "settings.additionalProperties"); //$NON-NLS-1$
-        return applyCollectionPath(settings, head, tail, body, action, type, languages, version);
+        return applyCollectionPath(settings, head, tail, body, authoring, type);
     }
 
     private static String applyCollectionPath(DataCompositionSettings settings, String head,
-        List<String> tail, JsonObject body, String action, String type,
-        DcsPresentationParser.LanguageContext languages, Version version)
+        List<String> tail, JsonObject body, DcsAuthoring authoring, String type)
     {
+        String action = authoring.action();
+        DcsPresentationParser.LanguageContext languages = authoring.languages();
+        Version version = authoring.version();
         switch (head)
         {
             case KEY_ITEMS:

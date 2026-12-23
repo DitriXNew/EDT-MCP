@@ -59,8 +59,8 @@ final class DcsListSettings
         relative.add("conditionalAppearance"); //$NON-NLS-1$
         relative.addAll(address.segments());
         return withNamedColors(namedColors, () -> withAppearanceCatalogue(AppearanceCatalogue.FORM, () ->
-            DcsSettingsChanges.planAddressedSettings(wrapper, relative, action, type, body, languages, version,
-                address, address.rootFqn())));
+            DcsSettingsChanges.planAddressedSettings(wrapper, relative, new DcsAuthoring(action, languages, version),
+                type, body, address, address.rootFqn())));
     }
 
     static SettingsResult planDynamicListScoped(DataCompositionSettings current, String action,
@@ -97,8 +97,9 @@ final class DcsListSettings
             return SettingsResult.failure("Dynamic-list settings address '" + address //$NON-NLS-1$
                 + "' must start with '#/listSettings'. Copy the settings address from dcs action='get'."); //$NON-NLS-1$
         }
-        return dynamicListResult(current, DcsSettingsChanges.planAddressedSettings(current, segments, action, type, body,
-            languages, version, address, DcsSettingsReferences.dynamicListSettingsRootAddress(address)), address);
+        return dynamicListResult(current, DcsSettingsChanges.planAddressedSettings(current, segments,
+            new DcsAuthoring(action, languages, version), type, body, address,
+            DcsSettingsReferences.dynamicListSettingsRootAddress(address)), address);
     }
 
     private static SettingsResult planDynamicListRoot(DataCompositionSettings current, String action,
@@ -121,8 +122,8 @@ final class DcsListSettings
         }
         JsonObject settingsBody = object(body, DcsFormTargetsResolver.FEATURE_LIST_SETTINGS, "dynamic-list settings body"); //$NON-NLS-1$
         return settingsBody == null ? SettingsResult.failure(parseScratch().objectError)
-            : dynamicListResult(current, DcsSettingsChanges.planAddressedSettings(current, Collections.emptyList(), action,
-                TYPE_USER_SETTINGS, settingsBody, languages, version, address,
+            : dynamicListResult(current, DcsSettingsChanges.planAddressedSettings(current, Collections.emptyList(),
+                new DcsAuthoring(action, languages, version), TYPE_USER_SETTINGS, settingsBody, address,
                 DcsSettingsReferences.dynamicListSettingsRootAddress(address)), address);
     }
 

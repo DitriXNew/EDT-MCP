@@ -29,6 +29,7 @@ import com.ditrix.edt.mcp.server.utils.DcsFormAppearanceContent;
 import com.ditrix.edt.mcp.server.utils.DcsHash;
 import com.ditrix.edt.mcp.server.utils.DcsMutationGuard;
 import com.ditrix.edt.mcp.server.utils.DcsSettingsWriter;
+import com.ditrix.edt.mcp.server.utils.DcsWriter;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.FormValidationException;
 
@@ -71,8 +72,9 @@ final class DcsFormMutation
         checkFormReplacement(request, current, tx);
         DcsSettingsWriter.SettingsResult planned =
             DcsSettingsWriter.planFormConditionalAppearance(
-                current, request.action(), request.type(), request.address(), request.body(), request.languages(),
-                request.version(), colorsForTransaction(request.context(), request.version(), tx, request.namedColors()));
+                current, request.action(), request.type(), request.address(), request.body(),
+                new DcsWriter.Vocabulary(null, request.languages(), request.version(),
+                    colorsForTransaction(request.context(), request.version(), tx, request.namedColors())));
         if (!planned.isSuccess())
         {
             throw new FormValidationException(ToolResult.error(planned.error()).toJson());

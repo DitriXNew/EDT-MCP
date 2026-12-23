@@ -34,13 +34,14 @@ final class DcsSettingsChanges
         String action, String type, JsonObject body, DcsPresentationParser.LanguageContext languages,
         Version version)
     {
-        return planAddressedSettings(current, relative, action, type, body, languages, version, null, null);
+        return planAddressedSettings(current, relative, new DcsAuthoring(action, languages, version), type, body,
+            null, null);
     }
 
     static SettingsResult planAddressedSettings(DataCompositionSettings current, List<String> relative,
-        String action, String type, JsonObject body, DcsPresentationParser.LanguageContext languages,
-        Version version, DcsAddress targetAddress, String settingsRootAddress)
+        DcsAuthoring authoring, String type, JsonObject body, DcsAddress targetAddress, String settingsRootAddress)
     {
+        String action = authoring.action();
         List<String> path = relative == null ? Collections.emptyList() : relative;
         if (ACTION_REMOVE.equals(action))
         {
@@ -73,7 +74,7 @@ final class DcsSettingsChanges
             }
             working = DcsFactory.eINSTANCE.createDataCompositionSettings();
         }
-        return planSettingsChange(current, action, type, body, languages, version, settingsRootAddress, path, working);
+        return planSettingsChange(current, authoring, type, body, settingsRootAddress, path, working);
     }
 
     private static SettingsResult planRemoval(DataCompositionSettings current, String action, String type,
@@ -104,20 +105,19 @@ final class DcsSettingsChanges
             : SettingsResult.failure(referenceError);
     }
 
-    private static SettingsResult planSettingsChange(DataCompositionSettings current, String action,
-        String type, JsonObject body, DcsPresentationParser.LanguageContext languages, Version version,
-        String settingsRootAddress, List<String> path, DataCompositionSettings working)
+    private static SettingsResult planSettingsChange(DataCompositionSettings current, DcsAuthoring authoring,
+        String type, JsonObject body, String settingsRootAddress, List<String> path, DataCompositionSettings working)
     {
         Insertion insertion = null;
         JsonObject mutation = body;
         if (body.has(INSERT_POSITION))
         {
-            insertion = planInsertion(working, path, action, body.get(INSERT_POSITION));
+            insertion = planInsertion(working, path, authoring.action(), body.get(INSERT_POSITION));
             if (insertion.error() != null) return SettingsResult.failure(insertion.error());
             mutation = body.deepCopy();
             mutation.remove(INSERT_POSITION);
         }
-        String error = DcsSettingsBody.applySettingsPath(working, path, mutation, action, type, languages, version);
+        String error = DcsSettingsBody.applySettingsPath(working, path, mutation, authoring, type);
         if (error != null)
         {
             return SettingsResult.failure(error);

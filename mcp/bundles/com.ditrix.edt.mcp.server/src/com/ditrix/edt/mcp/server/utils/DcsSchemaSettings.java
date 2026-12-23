@@ -44,24 +44,25 @@ final class DcsSchemaSettings
         }
         DataCompositionSettings defaultSettings = copy(schema.getDefaultSettings());
         List<SettingsVariant> variants = DcsVariantTargets.copyVariants(schema.getSettingsVariants());
+        DcsAuthoring authoring = new DcsAuthoring(action, languages, version);
 
         if (TYPE_SCHEMA.equals(type))
         {
-            return planSchemaRoot(schema, action, address, body, languages, version, defaultSettings, variants);
+            return planSchemaRoot(schema, authoring, address, body, defaultSettings, variants);
         }
 
         if (TYPE_VARIANT.equals(type))
         {
-            return DcsVariantTargets.planSchemaVariant(schema, action, address, body, languages, version, defaultSettings, variants);
+            return DcsVariantTargets.planSchemaVariant(schema, authoring, address, body, defaultSettings, variants);
         }
 
-        return planSchemaChild(schema, action, type, address, body, languages, version, defaultSettings, variants);
+        return planSchemaChild(schema, authoring, type, address, body, defaultSettings, variants);
     }
 
-    private static SchemaResult planSchemaRoot(DataCompositionSchema schema, String action,
-        DcsAddress address, JsonObject body, DcsPresentationParser.LanguageContext languages, Version version,
-        DataCompositionSettings defaultSettings, List<SettingsVariant> variants)
+    private static SchemaResult planSchemaRoot(DataCompositionSchema schema, DcsAuthoring authoring,
+        DcsAddress address, JsonObject body, DataCompositionSettings defaultSettings, List<SettingsVariant> variants)
     {
+        String action = authoring.action();
         boolean defaultTouched = false;
         boolean variantsTouched = false;
         String rootError = schemaRootError(address, body);
@@ -75,7 +76,7 @@ final class DcsSchemaSettings
         }
         if (body.has(DEFAULT_SETTINGS))
         {
-            SettingsResult planned = planDefaultSettings(defaultSettings, body, action, languages, version);
+            SettingsResult planned = planDefaultSettings(defaultSettings, body, authoring);
             if (!planned.isSuccess())
             {
                 return SchemaResult.failure(planned.error());
@@ -90,7 +91,7 @@ final class DcsSchemaSettings
             {
                 return SchemaResult.failure(parseScratch().arrayError);
             }
-            String error = applyVariants(variants, array, action, languages, version);
+            String error = applyVariants(variants, array, authoring);
             if (error != null) return SchemaResult.failure(error);
             variantsTouched = variantsTouched || !array.isEmpty();
         }
@@ -111,19 +112,19 @@ final class DcsSchemaSettings
     }
 
     private static SettingsResult planDefaultSettings(DataCompositionSettings defaultSettings,
-        JsonObject body, String action, DcsPresentationParser.LanguageContext languages, Version version)
+        JsonObject body, DcsAuthoring authoring)
     {
         JsonObject settingsBody = object(body, DEFAULT_SETTINGS, SCHEMA_SETTINGS_BODY);
         if (settingsBody == null)
         {
             return SettingsResult.failure(parseScratch().objectError);
         }
-        return planSettings(defaultSettings, Collections.emptyList(), action,
-            TYPE_USER_SETTINGS, settingsBody, languages, version);
+        return planSettings(defaultSettings, Collections.emptyList(), authoring.action(),
+            TYPE_USER_SETTINGS, settingsBody, authoring.languages(), authoring.version());
     }
 
     private static String applyVariants(List<SettingsVariant> variants, JsonArray array,
-        String action, DcsPresentationParser.LanguageContext languages, Version version)
+        DcsAuthoring authoring)
     {
         String duplicate = DcsVariantWriter.variantBodyKeyError(array);
         if (duplicate != null)
@@ -137,7 +138,7 @@ final class DcsSchemaSettings
             {
                 return parseScratch().arrayObjectError;
             }
-            String error = DcsVariantWriter.applyVariant(variants, null, action, variantBody, languages, version,
+            String error = DcsVariantWriter.applyVariant(variants, null, authoring, variantBody,
                 "body.variants[" + i + "]"); //$NON-NLS-1$ //$NON-NLS-2$
             if (error != null)
             {
@@ -158,10 +159,10 @@ final class DcsSchemaSettings
             DEFAULT_SETTINGS, DcsReadFeatures.FEATURE_VARIANTS);
     }
 
-    private static SchemaResult planSchemaChild(DataCompositionSchema schema, String action, String type,
-        DcsAddress address, JsonObject body, DcsPresentationParser.LanguageContext languages, Version version,
-        DataCompositionSettings defaultSettings, List<SettingsVariant> variants)
+    private static SchemaResult planSchemaChild(DataCompositionSchema schema, DcsAuthoring authoring, String type,
+        DcsAddress address, JsonObject body, DataCompositionSettings defaultSettings, List<SettingsVariant> variants)
     {
+        String action = authoring.action();
         boolean defaultTouched = false;
         boolean variantsTouched = false;
         if (ACTION_REMOVE.equals(action) && address.segments().size() == 1
@@ -179,8 +180,8 @@ final class DcsSchemaSettings
         {
             return SchemaResult.failure(location.error);
         }
-        SettingsResult planned = DcsSettingsChanges.planAddressedSettings(location.settings, location.relative, action, type, body,
-            languages, version, address, DcsSettingsReferences.schemaSettingsRootAddress(address, location.relative));
+        SettingsResult planned = DcsSettingsChanges.planAddressedSettings(location.settings, location.relative, authoring,
+            type, body, address, DcsSettingsReferences.schemaSettingsRootAddress(address, location.relative));
         if (!planned.isSuccess())
         {
             return SchemaResult.failure(planned.error());
