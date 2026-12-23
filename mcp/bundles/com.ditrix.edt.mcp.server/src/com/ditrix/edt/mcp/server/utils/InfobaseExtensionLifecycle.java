@@ -26,6 +26,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 /** Runtime lifecycle policy, independent of the Designer transport. */
 public final class InfobaseExtensionLifecycle
 {
+    private static final String UNINSTALL = "uninstall"; //$NON-NLS-1$
     private static final String INSTALL = "install"; //$NON-NLS-1$
     private static final String VERIFICATION_REASON = "verificationReason"; //$NON-NLS-1$
 
@@ -145,7 +146,7 @@ public final class InfobaseExtensionLifecycle
     /** Refuses unsupported combinations before resolving any application or starting a session. */
     public static String validate(Request request)
     {
-        if (!List.of("list", INSTALL, "update", "uninstall").contains(request.action()))
+        if (!List.of("list", INSTALL, "update", UNINSTALL).contains(request.action()))
         {
             return "Invalid action '" + request.action() + "'. Allowed values: list, install, update, uninstall.";
         }
@@ -288,7 +289,7 @@ public final class InfobaseExtensionLifecycle
         }
         Extension previous = find(before, request.extensionName());
         boolean install = INSTALL.equals(request.action());
-        boolean uninstall = "uninstall".equals(request.action());
+        boolean uninstall = UNINSTALL.equals(request.action());
         if (presenceRefusal(request, previous, install) != null)
         {
             // Such a request never got a preview, so its hash belongs to another one.
@@ -324,7 +325,7 @@ public final class InfobaseExtensionLifecycle
         }
         Extension previous = find(before, request.extensionName());
         boolean install = INSTALL.equals(request.action());
-        boolean uninstall = "uninstall".equals(request.action());
+        boolean uninstall = UNINSTALL.equals(request.action());
         ToolResult presence = presenceRefusal(request, previous, install);
         if (presence != null)
         {

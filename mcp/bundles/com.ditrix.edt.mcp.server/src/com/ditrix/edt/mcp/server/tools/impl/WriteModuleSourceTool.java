@@ -109,6 +109,11 @@ import com.google.gson.JsonParser;
  */
 public class WriteModuleSourceTool implements IMcpTool
 {
+    private static final String NOTHING_WRITTEN = ". Nothing was written."; //$NON-NLS-1$
+    private static final String EDITS_PREFIX = "edits["; //$NON-NLS-1$
+    private static final String MODE_PREFIX = "mode="; //$NON-NLS-1$
+    private static final String OVERWRITE = "overwrite"; //$NON-NLS-1$
+    private static final String EXPECTED_SOURCE = "expectedSource"; //$NON-NLS-1$
     private static final String STATUS = "status"; //$NON-NLS-1$
     private static final String ROLLBACK = "rollback"; //$NON-NLS-1$
     private static final String METHOD_NAME = "methodName '"; //$NON-NLS-1$
@@ -353,9 +358,9 @@ public class WriteModuleSourceTool implements IMcpTool
         if (overwrite)
         {
             schema
-                .stringProperty("expectedSource", //$NON-NLS-1$
+                .stringProperty(EXPECTED_SOURCE,
                     "Lost-update guard for mode=replace: the module content you last read; mismatch rejects.") //$NON-NLS-1$
-                .booleanProperty("overwrite", //$NON-NLS-1$
+                .booleanProperty(OVERWRITE,
                     "Force mode=replace over an existing module without an expectedSource check (default false)."); //$NON-NLS-1$
         }
         String built = schema
@@ -958,28 +963,34 @@ public class WriteModuleSourceTool implements IMcpTool
             // Kept RAW here (NOT \r\n-normalized) so validateWriteArguments measures the
             // exact same length the inline flow did; the \r\n->\n normalization happens in
             // writeModule, just like the original try block did, before any content compute.
-            this.source = JsonUtils.extractStringArgument(params, "source"); //$NON-NLS-1$
-            this.oldSource = JsonUtils.extractStringArgument(params, "oldSource"); //$NON-NLS-1$
+            this.source = JsonUtils.extractStringArgument(params, SOURCE);
+            this.oldSource = JsonUtils.extractStringArgument(params, OLD_SOURCE);
             String rawMode = JsonUtils.extractStringArgument(params, "mode"); //$NON-NLS-1$
-            String rawEdits = JsonUtils.extractStringArgument(params, "edits"); //$NON-NLS-1$
+            String rawEdits = JsonUtils.extractStringArgument(params, MODE_EDITS);
             // A copy appends by default: its methods are not a fragment to search for.
             String defaultMode = this.copyRequested ? MODE_APPEND : MODE_SEARCH_REPLACE;
-            this.mode = rawEdits != null ? MODE_EDITS
-                : (rawMode == null || rawMode.isEmpty()) ? defaultMode : rawMode;
+            if (rawEdits != null)
+            {
+                this.mode = MODE_EDITS;
+            }
+            else
+            {
+                this.mode = rawMode == null || rawMode.isEmpty() ? defaultMode : rawMode;
+            }
             this.modeSent = rawMode != null;
             List<String> errors = new ArrayList<>();
-            this.startLine = lineArgument(JsonUtils.extractStringArgument(params, "startLine"), START_LINE, errors); //$NON-NLS-1$
-            this.endLine = lineArgument(JsonUtils.extractStringArgument(params, "endLine"), END_LINE, errors); //$NON-NLS-1$
-            this.afterLine = lineArgument(JsonUtils.extractStringArgument(params, "afterLine"), AFTER_LINE, errors); //$NON-NLS-1$
+            this.startLine = lineArgument(JsonUtils.extractStringArgument(params, START_LINE), START_LINE, errors);
+            this.endLine = lineArgument(JsonUtils.extractStringArgument(params, END_LINE), END_LINE, errors);
+            this.afterLine = lineArgument(JsonUtils.extractStringArgument(params, AFTER_LINE), AFTER_LINE, errors);
             this.edits = rawEdits == null ? null : BlockEdit.parseAll(rawEdits, errors);
             this.argumentError = errors.isEmpty() ? null : errors.get(0);
-            this.methodName = JsonUtils.extractStringArgument(params, "methodName"); //$NON-NLS-1$
+            this.methodName = JsonUtils.extractStringArgument(params, METHOD_NAME_KEY);
             this.skipSyntaxCheck = JsonUtils.extractBooleanArgument(params, "skipSyntaxCheck", false); //$NON-NLS-1$
             this.syntaxErrors = JsonUtils.extractStringArgument(params, SYNTAX_ERRORS);
             this.normalizeInvalidCharacters =
                 JsonUtils.extractBooleanArgument(params, "normalizeInvalidCharacters", true); //$NON-NLS-1$
-            this.expectedSource = JsonUtils.extractStringArgument(params, "expectedSource"); //$NON-NLS-1$
-            this.overwrite = JsonUtils.extractBooleanArgument(params, "overwrite", false); //$NON-NLS-1$
+            this.expectedSource = JsonUtils.extractStringArgument(params, EXPECTED_SOURCE);
+            this.overwrite = JsonUtils.extractBooleanArgument(params, OVERWRITE, false);
             this.expectedHash = JsonUtils.extractStringArgument(params, "expectedHash"); //$NON-NLS-1$
             this.awaitMarkers = JsonUtils.extractBooleanArgument(params, AWAIT_MARKERS, true);
             this.rejectOnNewMarkers = suppliedRejectLevel(params);
@@ -1109,7 +1120,7 @@ public class WriteModuleSourceTool implements IMcpTool
         /** How a message names this edit. */
         String label()
         {
-            return index < 0 ? "mode=" + mode : "edits[" + index + "] (" + mode + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            return index < 0 ? MODE_PREFIX + mode : EDITS_PREFIX + index + "] (" + mode + ")"; //$NON-NLS-1$ //$NON-NLS-2$
         }
 
         /** The index a splice carries: 0 for a single-edit call. */
@@ -1155,7 +1166,7 @@ public class WriteModuleSourceTool implements IMcpTool
                 {
                     if (!element.isJsonObject())
                     {
-                        errors.add("edits[" + index + "] must be an object {mode, ...}. Nothing was written."); //$NON-NLS-1$ //$NON-NLS-2$
+                        errors.add(EDITS_PREFIX + index + "] must be an object {mode, ...}. Nothing was written."); //$NON-NLS-1$
                     }
                     return List.of();
                 }
@@ -1167,13 +1178,13 @@ public class WriteModuleSourceTool implements IMcpTool
 
         private static BlockEdit parse(int index, JsonObject item, List<String> errors)
         {
-            String where = "edits[" + index + "]"; //$NON-NLS-1$ //$NON-NLS-2$
+            String where = EDITS_PREFIX + index + "]"; //$NON-NLS-1$
             for (String key : item.keySet())
             {
                 if (!KEYS.contains(key))
                 {
                     errors.add(where + " has unknown key '" + key + "'. An item takes " + String.join(", ", KEYS) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                        + ". Nothing was written."); //$NON-NLS-1$
+                        + NOTHING_WRITTEN);
                     return null;
                 }
             }
@@ -2262,7 +2273,7 @@ public class WriteModuleSourceTool implements IMcpTool
             return null;
         }
         return BslBlockEdits.judgeabilityLost(originalLines, newLines,
-            req.isEdits() ? "edits" : "mode=" + req.mode); //$NON-NLS-1$ //$NON-NLS-2$
+            req.isEdits() ? "edits" : MODE_PREFIX + req.mode); //$NON-NLS-1$
     }
 
     /**
@@ -2588,7 +2599,7 @@ public class WriteModuleSourceTool implements IMcpTool
             {
                 return new RejectSetting(RejectLevel.NONE, false, ToolResult.error("invalid " + REJECT_ON_NEW_MARKERS //$NON-NLS-1$
                     + " '" + requested + "'. Allowed: " + String.join(", ", RejectLevel.wires()) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + ". Nothing was written.").toJson()); //$NON-NLS-1$
+                    + NOTHING_WRITTEN).toJson());
             }
             if (explicit != RejectLevel.NONE && !awaitMarkers)
             {
@@ -2781,11 +2792,11 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         if (req.isCopy())
         {
-            return "fromFqn does not combine with mode=" + req.mode + ". Nothing was written."; //$NON-NLS-1$ //$NON-NLS-2$
+            return "fromFqn does not combine with mode=" + req.mode + NOTHING_WRITTEN; //$NON-NLS-1$
         }
         if (req.methodName != null || req.oldSource != null)
         {
-            return "mode=" + req.mode + " takes line numbers, not methodName or oldSource. Nothing was written."; //$NON-NLS-1$ //$NON-NLS-2$
+            return MODE_PREFIX + req.mode + " takes line numbers, not methodName or oldSource. Nothing was written."; //$NON-NLS-1$
         }
         if (MODE_DELETE_LINES.equals(req.mode) && req.source != null)
         {
@@ -2820,10 +2831,10 @@ public class WriteModuleSourceTool implements IMcpTool
         addIfSent(sent, START_LINE, req.startLine);
         addIfSent(sent, END_LINE, req.endLine);
         addIfSent(sent, AFTER_LINE, req.afterLine);
-        addIfSent(sent, "expectedSource", req.expectedSource); //$NON-NLS-1$
+        addIfSent(sent, EXPECTED_SOURCE, req.expectedSource);
         if (req.overwrite)
         {
-            sent.add("overwrite"); //$NON-NLS-1$
+            sent.add(OVERWRITE);
         }
         if (req.isCopy())
         {
@@ -2842,7 +2853,7 @@ public class WriteModuleSourceTool implements IMcpTool
         if (req.edits.isEmpty() || req.edits.size() > BslBlockEdits.MAX_EDITS)
         {
             return "edits takes 1 to " + BslBlockEdits.MAX_EDITS + " items, got " + req.edits.size() //$NON-NLS-1$ //$NON-NLS-2$
-                + ". Nothing was written."; //$NON-NLS-1$
+                + NOTHING_WRITTEN;
         }
         long total = 0;
         for (BlockEdit edit : req.edits)
@@ -2900,7 +2911,7 @@ public class WriteModuleSourceTool implements IMcpTool
     /** The refusal of an edit whose mode is not a block edit. */
     private static String notBlockEditMessage(BlockEdit edit)
     {
-        return (edit.index < 0 ? "mode '" + edit.mode + "'" : "edits[" + edit.index + "] mode '" + edit.mode + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        return (edit.index < 0 ? "mode '" + edit.mode + "'" : EDITS_PREFIX + edit.index + "] mode '" + edit.mode + "'") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
             + " is not a block edit: use one of " + String.join(", ", EDIT_MODES) //$NON-NLS-1$ //$NON-NLS-2$
             + ". create, replaceAll and deleteModule are calls of their own. Nothing was written."; //$NON-NLS-1$
     }
@@ -2923,7 +2934,7 @@ public class WriteModuleSourceTool implements IMcpTool
         if (!extra.isEmpty())
         {
             return label + " takes " + String.join(", ", takes) + ", not " + String.join(", ", extra) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-                + ". Nothing was written."; //$NON-NLS-1$
+                + NOTHING_WRITTEN;
         }
         return null;
     }
@@ -2941,7 +2952,7 @@ public class WriteModuleSourceTool implements IMcpTool
         }
         if (!missing.isEmpty())
         {
-            return label + " needs " + String.join(", ", missing) + ". Nothing was written."; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            return label + " needs " + String.join(", ", missing) + NOTHING_WRITTEN; //$NON-NLS-1$ //$NON-NLS-2$
         }
         return null;
     }

@@ -658,10 +658,17 @@ public final class ProjectMarkerDiff
                 + "the markers were not read and new markers are unknown - do not treat the project as clean; " //$NON-NLS-1$
                 + "check it with " + recheck + '.'; //$NON-NLS-1$
         }
-        String counts = report.newMarkers == null
-            ? "new markers unknown" + (report.skippedChecks.any() ? "" //$NON-NLS-1$ //$NON-NLS-2$
-                : ": the markers before the rename or after it could not be read") //$NON-NLS-1$
-            : report.newMarkers.size() + " new marker(s) in project " + project; //$NON-NLS-1$
+        String counts;
+        if (report.newMarkers != null)
+        {
+            counts = report.newMarkers.size() + " new marker(s) in project " + project; //$NON-NLS-1$
+        }
+        else
+        {
+            String why = report.skippedChecks.any() ? "" //$NON-NLS-1$
+                : ": the markers before the rename or after it could not be read"; //$NON-NLS-1$
+            counts = "new markers unknown" + why; //$NON-NLS-1$
+        }
         String scope = " New markers are the ones that appeared in the project since the rename began; they may " //$NON-NLS-1$
             + "include markers of parallel edits."; //$NON-NLS-1$
         if (!report.incomplete())

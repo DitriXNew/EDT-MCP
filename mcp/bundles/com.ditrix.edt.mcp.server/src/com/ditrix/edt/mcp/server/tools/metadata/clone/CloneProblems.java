@@ -13,6 +13,8 @@ public final class CloneProblems
 {
     private CloneProblems() { }
 
+    private static final String KEY_WARNING = "warning"; //$NON-NLS-1$
+
     /**
      * The closing run of sentence punctuation. The lookbehind lets a match start only where a run
      * begins, so a long run that does not end the text is not retried from each of its characters.
@@ -40,10 +42,10 @@ public final class CloneProblems
                 : "Inspect clone '" + fqn + "' with get_metadata_details and its project files. ")
             + "External files may have been written even if BM rolled back. Nothing was cleaned up automatically. "
             + "Do not repeat confirm; use resync_to_disk or delete_metadata on the verified clone FQN to recover.")
-            .put("fqn", fqn).put("mutationOutcomeUnknown", true);
+            .put("fqn", fqn).put(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN, true);
         if (warning != null && !warning.isBlank())
         {
-            result.put("warning", warning);
+            result.put(KEY_WARNING, warning);
         }
         return result.toJson();
     }
@@ -71,10 +73,10 @@ public final class CloneProblems
         // The apply warning's retry advice is for a clone that may exist; a clean rollback left none.
         if (!clean)
         {
-            result.put("mutationOutcomeUnknown", true);
+            result.put(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN, true);
             if (warning != null && !warning.isBlank())
             {
-                result.put("warning", warning);
+                result.put(KEY_WARNING, warning);
             }
         }
         return result;
@@ -100,10 +102,10 @@ public final class CloneProblems
                 : "External files may have been written even if BM rolled back. ")
             + "Nothing was cleaned up automatically. Do not repeat confirm.")
             .put("fqns", fqns);
-        result.put(committed ? "mutationCommitted" : "mutationOutcomeUnknown", true);
+        result.put(committed ? "mutationCommitted" : ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN, true);
         if (warning != null && !warning.isBlank())
         {
-            result.put("warning", warning);
+            result.put(KEY_WARNING, warning);
         }
         return result;
     }

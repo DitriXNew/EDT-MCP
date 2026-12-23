@@ -90,11 +90,11 @@ final class RenameExecution
         // told "it was waiting for consent" must not in fact have been counting items.
         progress.enter(RenameProgress.Phase.AWAITING_CONSENT);
         DestructiveConsentGate.ConsentDecision consentDecision =
-            DestructiveConsentGate.getInstance().requireConsent("rename_metadata_object", preview); //$NON-NLS-1$
+            DestructiveConsentGate.getInstance().requireConsent(RenameOptions.NAME, preview);
         if (consentDecision != DestructiveConsentGate.ConsentDecision.ALLOW)
         {
             return ToolResult.error(
-                DestructiveConsentGate.consentDeniedMessage(consentDecision, "rename_metadata_object")) //$NON-NLS-1$
+                DestructiveConsentGate.consentDeniedMessage(consentDecision, RenameOptions.NAME))
                 .toJson();
         }
 
@@ -114,7 +114,7 @@ final class RenameExecution
         }
 
         AtomicReference<String> answer = new AtomicReference<>();
-        String busy = RefactoringApply.run("rename_metadata_object", project, planningProjects, //$NON-NLS-1$
+        String busy = RefactoringApply.run(RenameOptions.NAME, project, planningProjects,
             () -> answer.set(apply(project, objectFqn, newName, run, new Applied(refactorings, textOccurrencesSkipped))));
         return busy != null ? busy : answer.get();
     }

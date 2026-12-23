@@ -65,6 +65,7 @@ import com.ditrix.edt.mcp.server.utils.SkippedChecks;
  */
 public class GetProblemSummaryTool implements IMcpTool
 {
+    private static final String COUNT_COLUMN = "Count"; //$NON-NLS-1$
     public static final String NAME = "get_problem_summary"; //$NON-NLS-1$
 
     /** Default number of groups shown by {@code top}. */
@@ -514,13 +515,13 @@ public class GetProblemSummaryTool implements IMcpTool
     {
         if (groupBy == GroupBy.CHECK)
         {
-            md.append(MarkdownUtils.tableHeader("Check code", "Severity", "Count", "Fix registered", "Modules")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            md.append(MarkdownUtils.tableHeader("Check code", "Severity", COUNT_COLUMN, "Fix registered", "Modules")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         }
         else
         {
             md.append(groupBy == GroupBy.MODULE
-                ? MarkdownUtils.tableHeader(McpKeys.FQN, McpKeys.MODULE_TYPE, "Count", "Checks") //$NON-NLS-1$ //$NON-NLS-2$
-                : MarkdownUtils.tableHeader("Object", "Count", "Checks")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                ? MarkdownUtils.tableHeader(McpKeys.FQN, McpKeys.MODULE_TYPE, COUNT_COLUMN, "Checks") //$NON-NLS-1$
+                : MarkdownUtils.tableHeader("Object", COUNT_COLUMN, "Checks")); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 

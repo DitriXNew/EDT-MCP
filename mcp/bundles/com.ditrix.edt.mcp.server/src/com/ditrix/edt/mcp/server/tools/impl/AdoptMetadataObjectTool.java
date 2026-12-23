@@ -91,6 +91,8 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
         return result;
     }
 
+    private static final String INCLUDE_REFERENCED_PICTURES = "includeReferencedPictures"; //$NON-NLS-1$
+    private static final String EXTENSION_PROJECT_NAME = "extensionProjectName"; //$NON-NLS-1$
     public static final String NAME = "adopt_metadata_object"; //$NON-NLS-1$
 
     @Override
@@ -119,10 +121,10 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
                 "Full-name FQN of the object or member to adopt (required), e.g. 'Catalog.Products', " //$NON-NLS-1$
                     + "'Catalog.Products.Attribute.Weight', 'Catalog.Products.Form.ItemForm'", //$NON-NLS-1$
                 true)
-            .stringProperty("extensionProjectName", //$NON-NLS-1$
+            .stringProperty(EXTENSION_PROJECT_NAME,
                 "Target extension EDT project name; REQUIRED only when more than one extension extends " //$NON-NLS-1$
                     + "the configuration (otherwise the single extension is used automatically)") //$NON-NLS-1$
-            .booleanProperty("includeReferencedPictures", //$NON-NLS-1$
+            .booleanProperty(INCLUDE_REFERENCED_PICTURES,
                 "Adopt referenced CommonPicture dependencies; forms only, default false") //$NON-NLS-1$
             .enumProperty(McpKeys.ACTION,
                 "Default adopt. status: is the adopted copy behind its source (read-only); update: refresh the " //$NON-NLS-1$
@@ -252,7 +254,7 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
         {
             return "Unknown action '" + raw + "'. Use 'adopt' (the default), 'status' or 'update'."; //$NON-NLS-1$ //$NON-NLS-2$
         }
-        if (!ACTION_ADOPT.equals(action) && JsonUtils.extractBooleanArgument(params, "includeReferencedPictures", false)) //$NON-NLS-1$
+        if (!ACTION_ADOPT.equals(action) && JsonUtils.extractBooleanArgument(params, INCLUDE_REFERENCED_PICTURES, false))
         {
             return "includeReferencedPictures applies to action='adopt' only. Omit it for action='" + action + "'."; //$NON-NLS-1$ //$NON-NLS-2$
         }
@@ -298,7 +300,7 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
             return null;
         }
         TargetChoice choice = chooseTarget(v8pm.getProjects(IExtensionProject.class), base.project(), projectName,
-            JsonUtils.extractStringArgument(params, "extensionProjectName")); //$NON-NLS-1$
+            JsonUtils.extractStringArgument(params, EXTENSION_PROJECT_NAME));
         return choice.error() != null ? null : choice.target().getProject().getName();
     }
 
@@ -318,8 +320,8 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
         }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String fqn = JsonUtils.extractStringArgument(params, "fqn"); //$NON-NLS-1$
-        String extensionProjectName = JsonUtils.extractStringArgument(params, "extensionProjectName"); //$NON-NLS-1$
-        boolean includeReferencedPictures = JsonUtils.extractBooleanArgument(params, "includeReferencedPictures", false); //$NON-NLS-1$
+        String extensionProjectName = JsonUtils.extractStringArgument(params, EXTENSION_PROJECT_NAME);
+        boolean includeReferencedPictures = JsonUtils.extractBooleanArgument(params, INCLUDE_REFERENCED_PICTURES, false);
         String actionRefusal = actionRefusal(params);
         if (actionRefusal != null)
         {

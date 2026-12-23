@@ -22,6 +22,7 @@ import java.util.regex.Pattern;
  */
 public final class BslMethodTransfer
 {
+    private static final String NOTHING_WRITTEN = ". Nothing was written."; //$NON-NLS-1$
     private static final String METHOD = "Method '"; //$NON-NLS-1$
 
     /** Upper bound of {@code methodNames}; a longer list is refused, never truncated. */
@@ -119,7 +120,7 @@ public final class BslMethodTransfer
             String name = names.get(i);
             if (name == null || name.isBlank())
             {
-                return "methodNames holds an empty name at position " + (i + 1) + ". Nothing was written."; //$NON-NLS-1$ //$NON-NLS-2$
+                return "methodNames holds an empty name at position " + (i + 1) + NOTHING_WRITTEN; //$NON-NLS-1$
             }
             for (int j = 0; j < i; j++)
             {
@@ -198,7 +199,7 @@ public final class BslMethodTransfer
                         + ") that binds it to a method of the extended module, so it is copied only into the same " //$NON-NLS-1$
                         + "module of another extension of the same configuration (projectName = that extension, " //$NON-NLS-1$
                         + "fqn and moduleType = this module, fromProjectName = this project), and here " + interceptionVeto //$NON-NLS-1$
-                        + ". Nothing was written."); //$NON-NLS-1$
+                        + NOTHING_WRITTEN);
                 }
             }
         }
@@ -581,7 +582,7 @@ public final class BslMethodTransfer
         {
             return where + " has " + hidden.what + " at line " + (hidden.line + 1) + " ('" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 + lines.get(hidden.line).trim() + "'), which methodNames cannot address: " + hidden.fix //$NON-NLS-1$
-                + ". Nothing was written."; //$NON-NLS-1$
+                + NOTHING_WRITTEN;
         }
         int crowded = BslModuleUtils.secondDeclarationOnLine(lines);
         if (crowded >= 0)

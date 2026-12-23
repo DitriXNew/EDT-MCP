@@ -392,11 +392,21 @@ public final class OperationJob
             // The tool's own error, with its marker in it; anything else is the registry's text.
             case FAILED -> ToolResult.isErrorPayload(latest.getErrorMessage()) ? latest.getErrorMessage()
                 : BackgroundJobPolling.failedAnswer(latest);
-            case CANCELLED -> latest.getResult() instanceof String report ? report
-                : latest.isCommitted() ? unknownOutcome(call, "After " + call.operation() + " began, it was cancelled.") //$NON-NLS-1$ //$NON-NLS-2$
-                    : cancelled(call);
+            case CANCELLED -> cancelledAnswer(call, latest);
             case RUNNING -> pending.apply(latest);
         };
+    }
+
+    /** A cancelled job's own report, else what its cancellation means for the change it may have begun. */
+    private static String cancelledAnswer(Call call, JobSnapshot latest)
+    {
+        if (latest.getResult() instanceof String report)
+        {
+            return report;
+        }
+        return latest.isCommitted()
+            ? unknownOutcome(call, "After " + call.operation() + " began, it was cancelled.") //$NON-NLS-1$ //$NON-NLS-2$
+            : cancelled(call);
     }
 
     private static String running(Call call, JobSnapshot job)
@@ -407,11 +417,20 @@ public final class OperationJob
             .put(KEY_STATUS, job.getStatus().value()))
                 .put(McpKeys.MESSAGE, stage + " Poll get_job_status with this jobId for the final answer; do not " //$NON-NLS-1$
                     + "call " + call.tool() + " again meanwhile. " //$NON-NLS-1$ //$NON-NLS-2$
-                    + (call.inspect() == null ? "cancel_job can stop it: it changes nothing." //$NON-NLS-1$
-                        : "cancel_job stops the job only before its first change" //$NON-NLS-1$
-                            + (job.isCommitted() ? ", which has begun. " : ". ") //$NON-NLS-1$ //$NON-NLS-2$
-                            + "If the job is lost: " + call.inspect())) //$NON-NLS-1$
+                    + cancelHint(call, job))
                 .toJson();
+    }
+
+    /** What cancel_job can still do for a running job, and how to inspect a lost one that may have changed things. */
+    private static String cancelHint(Call call, JobSnapshot job)
+    {
+        if (call.inspect() == null)
+        {
+            return "cancel_job can stop it: it changes nothing."; //$NON-NLS-1$
+        }
+        return "cancel_job stops the job only before its first change" //$NON-NLS-1$
+            + (job.isCommitted() ? ", which has begun. " : ". ") //$NON-NLS-1$ //$NON-NLS-2$
+            + "If the job is lost: " + call.inspect(); //$NON-NLS-1$
     }
 
     private static String busy(Call call, JobSnapshot holder)

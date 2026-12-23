@@ -33,6 +33,7 @@ final class WorkmateToolCall
     {
     }
 
+    private static final String FUNCTION = "function"; //$NON-NLS-1$
     private static final String MCP_TOOLS = "com.e1c.edt.ai.IMcpTools"; //$NON-NLS-1$
     private static final String MCP_TOOL_CALLS =
         "com.e1c.edt.ai.assistent.model.McpToolCalls"; //$NON-NLS-1$
@@ -71,7 +72,7 @@ final class WorkmateToolCall
             List<WorkmateGateway.Specification> result = new ArrayList<>();
             for (Object spec : specifications)
             {
-                JsonObject function = GsonProvider.get().toJsonTree(spec).getAsJsonObject().getAsJsonObject("function");
+                JsonObject function = GsonProvider.get().toJsonTree(spec).getAsJsonObject().getAsJsonObject(FUNCTION);
                 result.add(new WorkmateGateway.Specification(function.get("name").getAsString(),
                     function.has("description") ? function.get("description").getAsString() : "",
                     function.getAsJsonObject("parameters").toString()));
@@ -159,9 +160,9 @@ final class WorkmateToolCall
         WorkmateReflection.setField(functionClass, function, "arguments", arguments); //$NON-NLS-1$
 
         Object call = WorkmateReflection.create(WorkmateReflection.requireConstructor(callClass, MCP_TOOL_CALL + "()")); //$NON-NLS-1$
-        WorkmateReflection.setField(callClass, call, "type", "function"); //$NON-NLS-1$ //$NON-NLS-2$
+        WorkmateReflection.setField(callClass, call, "type", FUNCTION); //$NON-NLS-1$
         WorkmateReflection.setField(callClass, call, "id", "edt_mcp_" + toolName); //$NON-NLS-1$ //$NON-NLS-2$
-        WorkmateReflection.setField(callClass, call, "function", function); //$NON-NLS-1$
+        WorkmateReflection.setField(callClass, call, FUNCTION, function);
 
         Object calls = WorkmateReflection.create(WorkmateReflection.requireConstructor(callsClass, MCP_TOOL_CALLS + "()")); //$NON-NLS-1$
         if (!(calls instanceof Collection))

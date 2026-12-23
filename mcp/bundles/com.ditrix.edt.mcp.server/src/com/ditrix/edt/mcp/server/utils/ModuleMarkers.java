@@ -1185,10 +1185,17 @@ public final class ModuleMarkers
                 + "waiting for validation could stall EDT; do not treat the module as clean - check it with " //$NON-NLS-1$
                 + recheckCall(report.modulePath) + '.';
         }
-        String counts = report.markers.size() + " markers (" //$NON-NLS-1$
-            + (report.newMarkers == null ? "new ones unknown" + (report.skippedChecks.any() ? "" //$NON-NLS-1$ //$NON-NLS-2$
-                : ": the markers before the write are not known") : report.newMarkers.size() + " new") //$NON-NLS-1$ //$NON-NLS-2$
-            + ')';
+        String newOnes;
+        if (report.newMarkers != null)
+        {
+            newOnes = report.newMarkers.size() + " new"; //$NON-NLS-1$
+        }
+        else
+        {
+            newOnes = "new ones unknown" //$NON-NLS-1$
+                + (report.skippedChecks.any() ? "" : ": the markers before the write are not known"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        String counts = report.markers.size() + " markers (" + newOnes + ')'; //$NON-NLS-1$
         if (!report.incomplete())
         {
             return "EDT validation of the written module finished: " + counts + '.'; //$NON-NLS-1$
