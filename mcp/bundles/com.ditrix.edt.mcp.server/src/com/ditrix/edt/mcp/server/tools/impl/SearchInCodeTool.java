@@ -6,8 +6,11 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.StringJoiner;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiPredicate;
@@ -35,6 +38,8 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils.MetadataTypeInfo;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.RegexBudget;
@@ -78,6 +83,24 @@ public class SearchInCodeTool implements IMcpTool
 
     /** Input param: seconds to wait inline before returning a job id. */
     private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
+
+    /**
+     * The metadataType families, in catalogue order: every top-level kind whose src folder can hold a BSL
+     * module (its own, a form's, a command's or a nested table's), plus commonTemplates, which holds none
+     * but scopes saved text templates. Names and folders come from {@link MetadataTypeUtils}.
+     */
+    private static final Set<MetadataTypeInfo> METADATA_TYPES = EnumSet.of(MetadataTypeInfo.CATALOG,
+        MetadataTypeInfo.DOCUMENT, MetadataTypeInfo.COMMON_MODULE, MetadataTypeInfo.INFORMATION_REGISTER,
+        MetadataTypeInfo.ACCUMULATION_REGISTER, MetadataTypeInfo.ENUM, MetadataTypeInfo.REPORT,
+        MetadataTypeInfo.DATA_PROCESSOR, MetadataTypeInfo.EXCHANGE_PLAN, MetadataTypeInfo.BUSINESS_PROCESS,
+        MetadataTypeInfo.TASK, MetadataTypeInfo.COMMON_COMMAND, MetadataTypeInfo.COMMON_FORM,
+        MetadataTypeInfo.WEB_SERVICE, MetadataTypeInfo.HTTP_SERVICE, MetadataTypeInfo.CONSTANT,
+        MetadataTypeInfo.CHART_OF_CHARACTERISTIC_TYPES, MetadataTypeInfo.CHART_OF_ACCOUNTS,
+        MetadataTypeInfo.CHART_OF_CALCULATION_TYPES, MetadataTypeInfo.ACCOUNTING_REGISTER,
+        MetadataTypeInfo.CALCULATION_REGISTER, MetadataTypeInfo.DOCUMENT_JOURNAL, MetadataTypeInfo.SEQUENCE,
+        MetadataTypeInfo.FILTER_CRITERION, MetadataTypeInfo.SETTINGS_STORAGE, MetadataTypeInfo.EXTERNAL_DATA_SOURCE,
+        MetadataTypeInfo.COMMON_TEMPLATE, MetadataTypeInfo.INTEGRATION_SERVICE, MetadataTypeInfo.BOT,
+        MetadataTypeInfo.WEB_SOCKET_CLIENT);
 
     /** Per-call wait used when the caller names none. */
     static final int DEFAULT_WAIT_SECONDS = 20;
@@ -277,12 +300,9 @@ public class SearchInCodeTool implements IMcpTool
         String metadataFolderPrefix = resolveMetadataFolder(metadataType);
         if (metadataType != null && !metadataType.isEmpty() && metadataFolderPrefix == null)
         {
-            return ToolResult.error("Unknown metadataType '" + metadataType + "'. " + //$NON-NLS-1$ //$NON-NLS-2$
-                "Supported: documents, catalogs, commonModules, informationRegisters, " + //$NON-NLS-1$
-                "accumulationRegisters, reports, dataProcessors, exchangePlans, " + //$NON-NLS-1$
-                "businessProcesses, tasks, constants, commonCommands, commonForms, " + //$NON-NLS-1$
-                "webServices, httpServices, commonTemplates, enums, chartsOfCharacteristicTypes, " //$NON-NLS-1$
-                + "chartsOfAccounts, chartsOfCalculationTypes").toJson(); //$NON-NLS-1$
+            return ToolResult.error("Unknown metadataType '" + metadataType + "'. Supported: " //$NON-NLS-1$ //$NON-NLS-2$
+                + supportedMetadataTypes()
+                + ". The singular type name (e.g. Document) and the Russian names are accepted too.").toJson(); //$NON-NLS-1$
         }
 
         IResource srcFolder = project.findMember("src"); //$NON-NLS-1$
@@ -328,7 +348,7 @@ public class SearchInCodeTool implements IMcpTool
                 "includeTextTemplates=true requires literal search: set isRegex=false, " //$NON-NLS-1$
                 + "or set includeTextTemplates=false to search BSL with a regex.").toJson(); //$NON-NLS-1$
         }
-        if (!includeTextTemplates && "commonTemplates".equalsIgnoreCase(metadataType)) //$NON-NLS-1$
+        if (!includeTextTemplates && MetadataTypeUtils.resolve(metadataType) == MetadataTypeInfo.COMMON_TEMPLATE)
         {
             return ToolResult.error("metadataType='" + metadataType //$NON-NLS-1$
                 + "' requires includeTextTemplates=true. Set includeTextTemplates=true " //$NON-NLS-1$
@@ -452,60 +472,25 @@ public class SearchInCodeTool implements IMcpTool
     }
 
     /**
-     * Resolves a metadataType string to the corresponding folder prefix.
+     * Resolves a metadataType string - any spelling {@link MetadataTypeUtils} knows: plural or singular,
+     * English or Russian, any case - to the corresponding folder prefix.
      *
-     * @return folder prefix (e.g. "Documents/") or null if type is unknown
+     * @return folder prefix (e.g. "Documents/") or null if type is unknown or is not a metadataType family
      */
-    private String resolveMetadataFolder(String metadataType)
+    private static String resolveMetadataFolder(String metadataType)
     {
-        if (metadataType == null || metadataType.isEmpty())
+        MetadataTypeInfo info = MetadataTypeUtils.resolve(metadataType);
+        return info != null && METADATA_TYPES.contains(info) ? info.getDirectoryName() + "/" : null; //$NON-NLS-1$
+    }
+
+    /** The accepted metadataType values, as the plural lowerCamel names, in catalogue order. */
+    private static String supportedMetadataTypes()
+    {
+        StringJoiner names = new StringJoiner(", "); //$NON-NLS-1$
+        for (MetadataTypeInfo info : METADATA_TYPES)
         {
-            return null;
+            names.add(info.getConfigReferenceName());
         }
-        switch (metadataType.toLowerCase(Locale.ROOT))
-        {
-            case "documents": //$NON-NLS-1$
-                return "Documents/"; //$NON-NLS-1$
-            case "catalogs": //$NON-NLS-1$
-                return "Catalogs/"; //$NON-NLS-1$
-            case "commonmodules": //$NON-NLS-1$
-                return "CommonModules/"; //$NON-NLS-1$
-            case "informationregisters": //$NON-NLS-1$
-                return "InformationRegisters/"; //$NON-NLS-1$
-            case "accumulationregisters": //$NON-NLS-1$
-                return "AccumulationRegisters/"; //$NON-NLS-1$
-            case "reports": //$NON-NLS-1$
-                return "Reports/"; //$NON-NLS-1$
-            case "dataprocessors": //$NON-NLS-1$
-                return "DataProcessors/"; //$NON-NLS-1$
-            case "exchangeplans": //$NON-NLS-1$
-                return "ExchangePlans/"; //$NON-NLS-1$
-            case "businessprocesses": //$NON-NLS-1$
-                return "BusinessProcesses/"; //$NON-NLS-1$
-            case "tasks": //$NON-NLS-1$
-                return "Tasks/"; //$NON-NLS-1$
-            case "constants": //$NON-NLS-1$
-                return "Constants/"; //$NON-NLS-1$
-            case "commoncommands": //$NON-NLS-1$
-                return "CommonCommands/"; //$NON-NLS-1$
-            case "commonforms": //$NON-NLS-1$
-                return "CommonForms/"; //$NON-NLS-1$
-            case "commontemplates": //$NON-NLS-1$
-                return "CommonTemplates/"; //$NON-NLS-1$
-            case "webservices": //$NON-NLS-1$
-                return "WebServices/"; //$NON-NLS-1$
-            case "httpservices": //$NON-NLS-1$
-                return "HTTPServices/"; //$NON-NLS-1$
-            case "enums": //$NON-NLS-1$
-                return "Enums/"; //$NON-NLS-1$
-            case "chartsofcharacteristictypes": //$NON-NLS-1$
-                return "ChartsOfCharacteristicTypes/"; //$NON-NLS-1$
-            case "chartsofaccounts": //$NON-NLS-1$
-                return "ChartsOfAccounts/"; //$NON-NLS-1$
-            case "chartsofcalculationtypes": //$NON-NLS-1$
-                return "ChartsOfCalculationTypes/"; //$NON-NLS-1$
-            default:
-                return null;
-        }
+        return names.toString();
     }
 }

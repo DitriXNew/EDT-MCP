@@ -317,6 +317,35 @@ public class SearchInCodeRenderingPinTest
     }
 
     @Test
+    public void testEveryModuleOwningKindIsAMetadataTypeInAnySpelling() throws Exception
+    {
+        file("src/AccountingRegisters/Ledger/RecordSetModule.bsl", "needle\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        for (String type : List.of("accountingRegisters", "AccountingRegister", //$NON-NLS-1$ //$NON-NLS-2$
+            "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u044B\u0411\u0443\u0445\u0433\u0430\u043B\u0442\u0435\u0440\u0438\u0438")) // РегистрыБухгалтерии //$NON-NLS-1$
+        {
+            assertEquals(type, "## Search Count for \"needle\"\n\n**Total matching lines:** 1 in **1** files\n", //$NON-NLS-1$
+                search("needle", "outputMode", "count", "metadataType", type)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        }
+        assertEquals("## Search Count for \"needle\"\n\n**Total matching lines:** 1 in **1** files\n", //$NON-NLS-1$
+            search("needle", "outputMode", "count", "metadataType", "Document")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+    }
+
+    @Test
+    public void testUnknownOrModulelessMetadataTypeIsRefusedWithTheList()
+    {
+        for (String type : List.of("nope", "roles")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String text = search("needle", "metadataType", type); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(text, text.contains("Unknown metadataType '" + type + "'. Supported: catalogs, documents, " //$NON-NLS-1$ //$NON-NLS-2$
+                + "commonModules, ")); //$NON-NLS-1$
+            assertTrue(text, text.contains("chartsOfCalculationTypes, accountingRegisters, calculationRegisters, " //$NON-NLS-1$
+                + "documentJournals, sequences, filterCriteria, settingsStorages, externalDataSources, " //$NON-NLS-1$
+                + "commonTemplates, integrationServices, bots, webSocketClients.")); //$NON-NLS-1$
+            assertTrue(text, text.contains("\"success\":false")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
     public void testOptInSearchesTemplatesAndMetadataAndScopeFilters()
     {
         String text = search("needle", "includeTextTemplates", "true", "metadataType", "reports", //$NON-NLS-1$
