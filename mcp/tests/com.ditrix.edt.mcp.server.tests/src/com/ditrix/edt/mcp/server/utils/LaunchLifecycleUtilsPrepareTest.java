@@ -52,6 +52,7 @@ import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.JobWaitInterrupt;
 import com.ditrix.edt.mcp.server.utils.LaunchLifecycleUtils.PreLaunchResult;
 import com.e1c.g5.dt.applications.ApplicationUpdateState;
 import com.e1c.g5.dt.applications.IApplication;
@@ -737,21 +738,7 @@ public class LaunchLifecycleUtilsPrepareTest
             return true;
         });
         IApplicationManager applications = mockUpToDateAppManager();
-        Thread caller = Thread.currentThread();
-        Thread interrupter = new Thread(() -> {
-            try
-            {
-                if (entered.await(30, TimeUnit.SECONDS))
-                {
-                    caller.interrupt();
-                }
-            }
-            catch (InterruptedException e)
-            {
-                Thread.currentThread().interrupt();
-            }
-        }, "interrupter"); //$NON-NLS-1$
-        interrupter.start();
+        Thread interrupter = JobWaitInterrupt.interruptOnceWaiting(Thread.currentThread(), entered);
         try
         {
             assertFalse(prepare(applications).isOk());

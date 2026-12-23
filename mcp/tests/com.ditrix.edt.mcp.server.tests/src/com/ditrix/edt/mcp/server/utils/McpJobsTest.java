@@ -93,4 +93,26 @@ public class McpJobsTest
         assertEquals(null,
             failingJob().getProperty(IProgressConstants.NO_IMMEDIATE_ERROR_PROMPT_PROPERTY));
     }
+
+    /** {@code Job.schedule()} takes an interrupt pending on the calling thread and drops it. */
+    @Test
+    public void anInterruptPendingOnTheCallerIsStillPendingAfterTheHandOver()
+    {
+        Thread.currentThread().interrupt();
+        McpJobs.schedule(failingJob(), job -> org.junit.Assert.assertTrue(Thread.interrupted()));
+        org.junit.Assert.assertTrue(Thread.interrupted());
+    }
+
+    @Test
+    public void anInterruptPendingOnTheCallerIsStillPendingWhenTheHandOverIsRefused()
+    {
+        IllegalStateException refusal = new IllegalStateException("shut down"); //$NON-NLS-1$
+        Thread.currentThread().interrupt();
+        assertSame(refusal, org.junit.Assert.assertThrows(IllegalStateException.class,
+            () -> McpJobs.schedule(failingJob(), job -> {
+                Thread.interrupted();
+                throw refusal;
+            })));
+        org.junit.Assert.assertTrue(Thread.interrupted());
+    }
 }

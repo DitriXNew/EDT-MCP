@@ -16,6 +16,8 @@ import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
 import com.e1c.g5.dt.applications.*;
 import com.e1c.g5.dt.applications.infobases.IInfobaseApplication;
 
+import com.ditrix.edt.mcp.server.JobWaitInterrupt;
+
 public class HeadlessInfobaseUpdateTest
 {
     @Test public void suspendedUpdateCanRunAfterTheAnswerAndMustNotAdviseRetry() throws Exception
@@ -125,7 +127,7 @@ public class HeadlessInfobaseUpdateTest
         {
             caller.start();
             assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
-            caller.interrupt(); caller.join(5000);
+            JobWaitInterrupt.interruptOnceWaiting(caller); caller.join(5000);
             assertFalse("Caller did not return", caller.isAlive());
             assertTrue(result.get(), com.google.gson.JsonParser.parseString(result.get()).getAsJsonObject()
                 .has("mutationOutcomeUnknown"));

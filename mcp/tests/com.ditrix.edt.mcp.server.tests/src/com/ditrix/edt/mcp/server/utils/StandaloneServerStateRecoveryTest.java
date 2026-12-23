@@ -39,6 +39,7 @@ import org.eclipse.debug.core.ILaunchManager;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import com.ditrix.edt.mcp.server.JobWaitInterrupt;
 import com.ditrix.edt.mcp.server.tools.launch.LaunchTool;
 import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.ExecutionContext;
@@ -685,6 +686,26 @@ public class StandaloneServerStateRecoveryTest
         finally
         {
             StandaloneServerStateRecovery.endOperation();
+        }
+    }
+
+    @Test
+    public void testAnInterruptedOperationStillRestoresItsServer()
+    {
+        AtomicReference<Boolean> interruptedInTheAttempt = new AtomicReference<>();
+        Thread.currentThread().interrupt();
+        try
+        {
+            StandaloneServerStateRecovery.runRestorationAttempt(new AtomicReference<>("Standalone for Test"), () -> { //$NON-NLS-1$
+                interruptedInTheAttempt.set(Thread.currentThread().isInterrupted());
+                return null;
+            });
+            assertEquals(Boolean.FALSE, interruptedInTheAttempt.get());
+            assertTrue("the caller keeps its interrupt", Thread.currentThread().isInterrupted()); //$NON-NLS-1$
+        }
+        finally
+        {
+            Thread.interrupted();
         }
     }
 
@@ -1371,14 +1392,8 @@ public class StandaloneServerStateRecoveryTest
             dispatcher.start();
             assertTrue("the wedged cleanup must be running by now", //$NON-NLS-1$
                 dispatched.await(10, TimeUnit.SECONDS));
-            // Re-interrupted until it lands: an interrupt raised in a window where the waiter is
-            // not blocked yet only sets a flag the platform's join may clear again.
-            long deadline = System.currentTimeMillis() + 30_000L;
-            while (dispatcher.isAlive() && System.currentTimeMillis() < deadline)
-            {
-                dispatcher.interrupt();
-                dispatcher.join(200L);
-            }
+            JobWaitInterrupt.interruptOnceWaiting(dispatcher);
+            dispatcher.join(30_000L);
             assertFalse("the bounded caller must have given up on the wedged cleanup", //$NON-NLS-1$
                 dispatcher.isAlive());
         }
@@ -1570,12 +1585,8 @@ public class StandaloneServerStateRecoveryTest
         try
         {
             assertTrue(entered.await(10, TimeUnit.SECONDS));
-            long deadline = System.currentTimeMillis() + 30_000L;
-            while (caller.isAlive() && System.currentTimeMillis() < deadline)
-            {
-                caller.interrupt();
-                caller.join(200L);
-            }
+            JobWaitInterrupt.interruptOnceWaiting(caller);
+            caller.join(30_000L);
             assertFalse(caller.isAlive());
             assertTrue(outcome.get().stopStillInFlight());
             assertNotNull("a stop that may still run keeps the server held", //$NON-NLS-1$
@@ -2067,12 +2078,8 @@ public class StandaloneServerStateRecoveryTest
         try
         {
             assertTrue(entered.await(10, TimeUnit.SECONDS));
-            long deadline = System.currentTimeMillis() + 30_000L;
-            while (caller.isAlive() && System.currentTimeMillis() < deadline)
-            {
-                caller.interrupt();
-                caller.join(200L);
-            }
+            JobWaitInterrupt.interruptOnceWaiting(caller);
+            caller.join(30_000L);
             assertFalse(caller.isAlive());
             Thread.sleep(1_000L);
             assertNotNull("a still-running explicit stop must not be dropped by a time cap", //$NON-NLS-1$

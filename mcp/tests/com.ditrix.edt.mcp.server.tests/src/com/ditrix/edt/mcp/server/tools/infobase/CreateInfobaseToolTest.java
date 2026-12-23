@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.eclipse.core.resources.IProject;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.JobWaitInterrupt;
 import com.ditrix.edt.mcp.server.tools.impl.CreateInfobaseTool;
 import com.ditrix.edt.mcp.server.utils.AllowedRootsFixture;
 import com._1c.g5.v8.dt.platform.services.model.FileConnectionString;
@@ -1177,23 +1178,10 @@ public class CreateInfobaseToolTest
                 finished.countDown();
             }
         });
-        Thread waiter = Thread.currentThread();
-        Thread interrupter = new Thread(() -> {
-            try
-            {
-                entered.await(5, TimeUnit.SECONDS);
-                waiter.interrupt();
-            }
-            catch (InterruptedException e)
-            {
-                Thread.currentThread().interrupt();
-            }
-        }, "read-back-interrupter"); //$NON-NLS-1$
-
+        Thread interrupter = JobWaitInterrupt.interruptOnceWaiting(Thread.currentThread(), entered);
         JsonObject json;
         try
         {
-            interrupter.start();
             json = readBackResult(mgr, project, false, false, null);
         }
         finally

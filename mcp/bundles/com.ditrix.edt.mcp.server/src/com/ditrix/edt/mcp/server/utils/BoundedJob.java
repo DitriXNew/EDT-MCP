@@ -243,7 +243,10 @@ public final class BoundedJob
          * beats the worker to the start line, not as "the queue was busy".
          */
         TIMED_OUT_BEFORE_START,
-        /** The waiting thread was interrupted; the job was cancelled but may still be running. */
+        /**
+         * The waiting thread was interrupted, before the wait or during it; the job was cancelled but may still be
+         * running.
+         */
         INTERRUPTED,
         /**
          * The bounded wait ended without observing entry into the work. Something else may have
@@ -749,8 +752,6 @@ public final class BoundedJob
         };
         CompletionListener completionListener = attachCompletion(jobName, job, completion, deadline);
         job.setUser(false);
-        // Eclipse swallows an interrupt that arrives while it announces the scheduled job to its listeners.
-        Runnable restoreInterrupt = BackgroundJobs.keepInterrupt();
         try
         {
             scheduler.schedule(job);
@@ -765,7 +766,6 @@ public final class BoundedJob
             throw e;
         }
 
-        restoreInterrupt.run();
         boolean finished;
         try
         {
@@ -835,7 +835,7 @@ public final class BoundedJob
         }
         finally
         {
-            // Eclipse cancellation may consume the flag while acquiring its internal locks.
+            // The wait has cleared the flag, and Job.cancel() would drop one set before it.
             Thread.currentThread().interrupt();
         }
     }
@@ -851,16 +851,24 @@ public final class BoundedJob
         // Ask the platform call to unwind at its next monitor poll. It may never poll —
         // hence the caller already stopped waiting, and the job may outlive this call.
         cancelAdmission.run();
-        job.cancel();
-        if (!enteredWork.get() && leftTheSchedulerWithoutStarting(job, enteredWork))
+        Runnable restoreInterrupt = BackgroundJobs.keepInterrupt();
+        try
         {
-            // Our own cancel() is what kept it from starting, so the work did not happen and
-            // will not. Saying "it may still be running" here would be a lie in the one
-            // sentence the caller uses to decide whether its state is damaged.
-            return new Result(Outcome.TIMED_OUT_BEFORE_START,
-                System.currentTimeMillis() - startMs, null);
+            job.cancel();
+            if (!enteredWork.get() && leftTheSchedulerWithoutStarting(job, enteredWork))
+            {
+                // Our own cancel() is what kept it from starting, so the work did not happen and
+                // will not. Saying "it may still be running" here would be a lie in the one
+                // sentence the caller uses to decide whether its state is damaged.
+                return new Result(Outcome.TIMED_OUT_BEFORE_START,
+                    System.currentTimeMillis() - startMs, null);
+            }
+            return new Result(Outcome.TIMED_OUT, System.currentTimeMillis() - startMs, null);
         }
-        return new Result(Outcome.TIMED_OUT, System.currentTimeMillis() - startMs, null);
+        finally
+        {
+            restoreInterrupt.run();
+        }
     }
 
     /**

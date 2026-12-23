@@ -41,6 +41,7 @@ import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAccessManager;
 import com._1c.g5.v8.dt.platform.services.core.infobases.InfobaseAccessSettings;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseAccess;
 import com._1c.g5.v8.dt.platform.services.model.InfobaseReference;
+import com.ditrix.edt.mcp.server.JobWaitInterrupt;
 import com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport.StoreResult;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.infobases.IInfobaseApplication;
@@ -543,7 +544,7 @@ public class InfobaseAccessSupportTest
         try
         {
             assertTrue(started.await(HANDOFF_WAIT_MS, TimeUnit.MILLISECONDS));
-            caller.interrupt();
+            JobWaitInterrupt.interruptOnceWaiting(caller);
             caller.join(HANDOFF_WAIT_MS);
             assertFalse("the interrupted caller must return, not outlive its bound", //$NON-NLS-1$
                 caller.isAlive());

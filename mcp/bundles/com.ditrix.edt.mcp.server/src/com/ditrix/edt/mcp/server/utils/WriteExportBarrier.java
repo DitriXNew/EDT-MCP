@@ -48,7 +48,13 @@ public final class WriteExportBarrier
         return await(scope.verdict(java.util.List.of()), budgetMs, environment);
     }
 
+    /** An interrupt that is already pending does not skip the wait: the write behind it is committed. */
     public static Outcome await(WriteScope.Verdict verdict, long budgetMs, Environment environment)
+    {
+        return PendingInterrupt.setAside(() -> awaitExports(verdict, budgetMs, environment));
+    }
+
+    private static Outcome awaitExports(WriteScope.Verdict verdict, long budgetMs, Environment environment)
     {
         // Monotonic: a wall-clock change neither grants nor takes export time.
         long deadline = System.nanoTime() / 1_000_000L + budgetMs;

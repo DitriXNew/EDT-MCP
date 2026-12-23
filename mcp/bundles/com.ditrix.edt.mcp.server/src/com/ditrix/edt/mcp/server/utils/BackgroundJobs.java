@@ -696,6 +696,8 @@ public final class BackgroundJobs implements AutoCloseable
     private final ScheduledThreadPoolExecutor deadlines;
     private final ExecutorService cancellationHandlers;
     private final long committedCancellationHandlerTimeoutMs;
+    /** Held while a stop sends its interrupts; guards {@link JobRecord#interruptsSent}. */
+    private final Object interruptLock = new Object();
 
     private volatile boolean closed;
 
@@ -915,7 +917,7 @@ public final class BackgroundJobs implements AutoCloseable
         }
         long boundedTimeoutMs = Math.max(1L, timeoutMs);
         JobRecord record = new JobRecord(UUID.randomUUID().toString(), owningTool,
-            initialProgress, cancellation);
+            initialProgress, cancellation, interruptLock);
 
         synchronized (jobsLock)
         {
@@ -992,35 +994,45 @@ public final class BackgroundJobs implements AutoCloseable
     }
 
     /**
-     * Guards the stop of the job that runs on this thread against a platform call that swallows the interrupt. A stop
-     * that ended before this call and whose interrupt the work has taken itself is left alone.
+     * Guards the interrupt of this thread against a platform call that swallows it: one pending now, and, on the
+     * thread of a job, a stop that arrives during the call. On any other thread an interrupt that arrives during the
+     * call can still be lost. A stop whose interrupt the work took itself before this call is left alone.
      *
-     * @return to run right after the platform call: interrupts this thread again when that call lost a stop
+     * @return to run right after the platform call: interrupts this thread again when that call lost an interrupt
      */
     static Runnable keepInterrupt()
     {
         JobRecord running = RUNNING_HERE.get();
         if (running == null)
         {
-            return () -> { };
+            return Thread.currentThread().isInterrupted() ? Thread.currentThread()::interrupt : () -> { };
         }
         boolean pending;
-        boolean stoppedBefore;
+        int sentBefore;
         // Under the lock a stop has sent its interrupt or has not begun: it is counted on one side only.
         synchronized (running.interruptLock)
         {
             pending = Thread.currentThread().isInterrupted();
-            stoppedBefore = running.workInterrupted;
+            sentBefore = running.interruptsSent;
         }
         return () -> {
             synchronized (running.interruptLock)
             {
-                if (pending || !stoppedBefore && running.workInterrupted)
+                if (pending || running.interruptsSent != sentBefore)
                 {
                     Thread.currentThread().interrupt();
                 }
             }
         };
+    }
+
+    /**
+     * @return whether the job on this thread was stopped before it committed: nothing it still waits for is wanted
+     */
+    static boolean stoppedBeforeCommit()
+    {
+        JobRecord running = RUNNING_HERE.get();
+        return running != null && running.isStoppedBeforeCommit();
     }
 
     /** @return whether {@link #close()} has run, so no further job is admitted */
@@ -1316,9 +1328,16 @@ public final class BackgroundJobs implements AutoCloseable
         // and awaitTermination still escalates to shutdownNow when the grace period is up: a
         // request that outlives the bundle cannot be saved, only reported honestly.
         workers.shutdown();
-        awaitTermination(deadlines);
-        awaitTermination(cancellationHandlers);
-        awaitTermination(workers);
+        awaitTermination(deadlines, deadlines::shutdownNow);
+        awaitTermination(cancellationHandlers, cancellationHandlers::shutdownNow);
+        awaitTermination(workers, () -> {
+            // Counted as a stop: a worker inside a platform call that swallows the interrupt must learn of it.
+            synchronized (interruptLock)
+            {
+                workers.shutdownNow();
+                records.forEach(record -> record.interruptsSent++);
+            }
+        });
 
         synchronized (jobsLock)
         {
@@ -1487,19 +1506,19 @@ public final class BackgroundJobs implements AutoCloseable
             + "work was NOT reported as stopped: " + failureMessage(failure, callerValues); //$NON-NLS-1$
     }
 
-    private static void awaitTermination(ExecutorService executor)
+    private static void awaitTermination(ExecutorService executor, Runnable shutDownNow)
     {
         try
         {
             if (!executor.awaitTermination(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS))
             {
-                executor.shutdownNow();
+                shutDownNow.run();
             }
         }
         catch (InterruptedException e)
         {
             Thread.currentThread().interrupt();
-            executor.shutdownNow();
+            shutDownNow.run();
         }
     }
 
@@ -1544,10 +1563,10 @@ public final class BackgroundJobs implements AutoCloseable
         private String errorMessage;
         private String errorMarker;
         private Future<?> workFuture;
-        /** Held while a stop sends its interrupt; guards {@link #workInterrupted}. */
-        private final Object interruptLock = new Object();
-        /** The work was stopped and its interrupt has been sent. */
-        private boolean workInterrupted;
+        /** The registry's; see {@link BackgroundJobs#interruptLock}. */
+        private final Object interruptLock;
+        /** How many interrupts the registry has sent to this work. */
+        private int interruptsSent;
         private ScheduledFuture<?> deadlineFuture;
         /** Gives the admission slot back; see {@link #releaseSlot()}. */
         private Runnable slotRelease;
@@ -1574,8 +1593,9 @@ public final class BackgroundJobs implements AutoCloseable
         volatile String operation;
 
         JobRecord(String id, String owningTool, String initialProgress,
-            CancellationCapability cancellation)
+            CancellationCapability cancellation, Object interruptLock)
         {
+            this.interruptLock = interruptLock;
             this.id = id;
             this.owningTool = owningTool;
             this.operation = owningTool;
@@ -1613,6 +1633,11 @@ public final class BackgroundJobs implements AutoCloseable
             }
             committed = true;
             return true;
+        }
+
+        synchronized boolean isStoppedBeforeCommit()
+        {
+            return !committed && (cancellationRequested || status != Status.RUNNING);
         }
 
         synchronized boolean isCancellationRequested()
@@ -2201,8 +2226,10 @@ public final class BackgroundJobs implements AutoCloseable
             {
                 synchronized (interruptLock)
                 {
-                    future.cancel(true);
-                    workInterrupted = true;
+                    if (future.cancel(true))
+                    {
+                        interruptsSent++;
+                    }
                 }
             }
         }

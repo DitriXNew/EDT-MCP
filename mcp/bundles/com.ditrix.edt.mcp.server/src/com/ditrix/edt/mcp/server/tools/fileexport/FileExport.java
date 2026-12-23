@@ -10,6 +10,8 @@ import java.nio.file.Path;
 import java.util.concurrent.RejectedExecutionException;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.NullProgressMonitor;
 
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
@@ -202,12 +204,22 @@ public final class FileExport
         }
     }
 
-    private static void acquire(LaunchLifecycleUtils.LaunchLock lock, IProject project, String applicationId,
+    /** Asks for the cancellation during the wait: an interrupt that came before the wait would not end it. */
+    static void acquire(LaunchLifecycleUtils.LaunchLock lock, IProject project, String applicationId,
         ProgressReporter progress) throws InterruptedException
     {
         long lockWait = FileExportPreparation.boundedBy(progress, LOCK_WAIT_MS);
-        LaunchLifecycleUtils.Acquisition acquisition = lock.tryAcquire(lockWait, null);
-        if (acquisition == LaunchLifecycleUtils.Acquisition.INTERRUPTED)
+        IProgressMonitor cancelled = new NullProgressMonitor()
+        {
+            @Override
+            public boolean isCanceled()
+            {
+                return progress.isCancellationRequested();
+            }
+        };
+        LaunchLifecycleUtils.Acquisition acquisition = lock.tryAcquire(lockWait, cancelled);
+        if (acquisition == LaunchLifecycleUtils.Acquisition.INTERRUPTED
+            || acquisition == LaunchLifecycleUtils.Acquisition.CANCELLED)
         {
             throw new InterruptedException("cancelled while waiting for the infobase"); //$NON-NLS-1$
         }

@@ -47,6 +47,7 @@ import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.PendingInterrupt;
 import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
@@ -676,7 +677,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
                 }
                 run.afterUiWork().accept(scope);
                 return ConsentOperationBudget.markAfterAdmission(budget,
-                    invocation.afterExport(params, awaitDiskExport(params, resultRef.get(), scope)));
+                    followUp(invocation, params, resultRef.get(), scope));
             }
             // #582: the irreversible step of a background job. Its tryCommit is asked HERE, immediately before the
             // hand-off, and its answer decides whether the hand-off happens at all (the direct call always may).
@@ -717,12 +718,19 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
             // derived-data pipeline, and waiting for it while holding the UI thread is how a
             // headless MCP call turns into a hung workbench.
             return ConsentOperationBudget.markAfterAdmission(budget,
-                invocation.afterExport(params, awaitDiskExport(params, resultRef.get(), scope)));
+                followUp(invocation, params, resultRef.get(), scope));
         }
         finally
         {
             call.revoke();
         }
+    }
+
+    /** The export and the steps after it: an interrupt that came before them must not cost a committed write them. */
+    private String followUp(Invocation invocation, Map<String, String> params, String result, WriteScope scope)
+    {
+        return PendingInterrupt.setAside(
+            () -> invocation.afterExport(params, awaitDiskExport(params, result, scope)));
     }
 
     /** Per-call continuation, so post-export work retains only this invocation's data. */

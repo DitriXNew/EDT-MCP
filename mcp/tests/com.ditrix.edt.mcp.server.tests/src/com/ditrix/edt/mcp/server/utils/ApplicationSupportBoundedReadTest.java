@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.eclipse.core.resources.IProject;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.JobWaitInterrupt;
 import com.ditrix.edt.mcp.server.utils.ApplicationSupport.BoundedRead;
 import com.e1c.g5.dt.applications.ApplicationException;
 import com.e1c.g5.dt.applications.IApplication;
@@ -335,13 +336,8 @@ public class ApplicationSupportBoundedReadTest
     @Test
     public void testAnAlreadyInterruptedCallerRunsTheReadAndStaysInterrupted() throws Exception
     {
-        // Measured against org.eclipse.core.jobs as shipped with EDT 2026.2, not assumed:
-        // Semaphore.acquire(long) THROWS on a pending interrupt before waiting, and
-        // JobManager.join rethrows it whenever LockManager.canBlock() is true (off the UI thread
-        // it always is). Moving the read off the caller's thread would therefore skip the read
-        // entirely for an already-interrupted caller — hence the flag is taken before the join and
-        // restored after, so the read behaves exactly as the unbounded call did AND the flag
-        // survives to arm the caller's own checks (create_infobase's read-back poll is one).
+        // A pending interrupt would end the wait at once and cancel the read. It is taken before the read and set
+        // again after it, so the caller's own checks (create_infobase's read-back poll is one) still see it.
         IApplicationManager manager = mock(IApplicationManager.class);
         IProject project = mock(IProject.class);
         when(project.getName()).thenReturn(PROJECT_NAME);
@@ -392,23 +388,10 @@ public class ApplicationSupportBoundedReadTest
                 finished.countDown();
             }
         });
-        Thread waiter = Thread.currentThread();
-        Thread interrupter = new Thread(() -> {
-            try
-            {
-                entered.await(5, TimeUnit.SECONDS);
-                waiter.interrupt();
-            }
-            catch (InterruptedException e)
-            {
-                Thread.currentThread().interrupt();
-            }
-        }, "bounded-read-interrupter"); //$NON-NLS-1$
-
+        Thread interrupter = JobWaitInterrupt.interruptOnceWaiting(Thread.currentThread(), entered);
         BoundedRead<List<IApplication>> read;
         try
         {
-            interrupter.start();
             // A deadline far beyond the test: only the interrupt can end this wait, so an
             // implementation that folded INTERRUPTED into TIMED_OUT cannot pass by timing out.
             read = ApplicationSupport.getApplicationsBounded(manager, project, GENEROUS_DEADLINE_MS);
@@ -514,12 +497,6 @@ public class ApplicationSupportBoundedReadTest
     public void testTheInterruptPolicyIsWhetherTheFlagIsTakenBeforeTheJobIsScheduled()
         throws Exception
     {
-        // What the two policies DO differ in, deterministically and on every runtime: whether the
-        // caller's pending interrupt is still set when the job reaches the scheduler. Everything
-        // after that is the platform's decision - org.eclipse.core.jobs 3.15.700's
-        // JobManager.join rethrows an InterruptedException only when lockManager.canBlock(), and
-        // Semaphore.acquire has already CLEARED the flag by then - so a test that asserted a fast
-        // abort would be asserting the runtime's LockListener, not this class.
         IApplicationManager manager = mock(IApplicationManager.class);
         IProject project = mock(IProject.class);
         when(manager.getApplications(project)).thenReturn(Collections.emptyList());
@@ -539,7 +516,7 @@ public class ApplicationSupportBoundedReadTest
             Thread.interrupted(); // clear it so later tests are unaffected
         }
 
-        assertTrue("an interrupt-aware caller keeps its flag: the platform decides, not us", //$NON-NLS-1$
+        assertTrue("an interrupt-aware caller keeps its flag and its wait ends at once", //$NON-NLS-1$
             flagAtSchedule.get());
 
         flagAtSchedule.set(true);
@@ -767,4 +744,59 @@ public class ApplicationSupportBoundedReadTest
         assertNull(noBudget.application());
     }
 
+    /** A cancelled job must not hold its slot for a read nobody waits for. */
+    @Test
+    public void aJobStoppedBeforeItsCommitGetsInterruptedInsteadOfTheRead() throws Exception
+    {
+        assertEquals(BoundedJob.Outcome.INTERRUPTED, readInAJob(progress -> { }).outcome());
+    }
+
+    /** After the commit the work must know the state it left, so an interrupt does not cost it the read. */
+    @Test
+    public void aCommittedJobStillReadsWhenItArrivesInterrupted() throws Exception
+    {
+        assertEquals("read", readInAJob(progress -> assertTrue(progress.tryCommit())).valueOrRethrow()); //$NON-NLS-1$
+    }
+
+    /** One read of a job that arrives stopped, or interrupted once it is committed. The read ends after 2 s. */
+    private static BoundedRead<String> readInAJob(java.util.function.Consumer<BackgroundJobs.ProgressReporter> before)
+        throws Exception
+    {
+        var read = new java.util.concurrent.CompletableFuture<BoundedRead<String>>();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (BackgroundJobs jobs = new BackgroundJobs(2, 1))
+        {
+            jobs.start("test", GENEROUS_DEADLINE_MS, "accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                try
+                {
+                    started.await();
+                    before.accept(progress);
+                    jobs.cancel(progress.jobId());
+                    Thread.currentThread().interrupt();
+                    read.complete(ApplicationSupport.readBounded("test: read of a job", "target", //$NON-NLS-1$ //$NON-NLS-2$
+                        GENEROUS_DEADLINE_MS, () -> {
+                            quietly(release);
+                            return "read"; //$NON-NLS-1$
+                        }, true, McpJobs::schedule));
+                }
+                catch (Throwable e) // NOSONAR reported on the test thread
+                {
+                    read.completeExceptionally(e);
+                }
+                return null;
+            });
+            started.countDown();
+            return read.get(SANE_RETURN_MS, TimeUnit.MILLISECONDS);
+        }
+        finally
+        {
+            release.countDown();
+        }
+    }
+
+    private static void quietly(CountDownLatch release)
+    {
+        com.ditrix.edt.mcp.server.Poller.quietly(release, 2_000L);
+    }
 }

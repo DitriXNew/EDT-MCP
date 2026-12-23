@@ -232,7 +232,9 @@ public final class InfobaseBindings
             result = decodeOperationResult(ToolResult.error("Infobase operation failed (" + failure.getClass().getSimpleName() //$NON-NLS-1$
                 + "); inspect get_applications before retrying.").toJson()); //$NON-NLS-1$
         }
-        return finish(result, projectName, setDefault, deleting);
+        // The operation may have changed something: its bindings are restored also for an interrupted caller.
+        JsonObject reported = result;
+        return PendingInterrupt.setAside(() -> finish(reported, projectName, setDefault, deleting));
     }
 
     /** Also used after a bounded worker: an incomplete worker cannot prove preservation. */

@@ -38,6 +38,7 @@ import com.ditrix.edt.mcp.server.utils.InfobaseAccessSupport;
 import com.ditrix.edt.mcp.server.utils.InfobaseBindings;
 import com.ditrix.edt.mcp.server.utils.InfobaseRegistration;
 import com.ditrix.edt.mcp.server.utils.InfobaseTarget;
+import com.ditrix.edt.mcp.server.utils.PendingInterrupt;
 import com.e1c.g5.dt.applications.IApplicationManager;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -166,7 +167,8 @@ class InfobaseSetup
         resultContext.putRegistrationIdentity(json, reference);
         if (!json.get("success").getAsBoolean()) //$NON-NLS-1$
         {
-            return rollback(context, reference, associationContext, defaultChange, json, register, resultContext);
+            return PendingInterrupt.setAside(() -> rollback(context, reference, associationContext, defaultChange,
+                json, register, resultContext));
         }
         return json.toString();
     }

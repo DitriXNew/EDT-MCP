@@ -21,6 +21,7 @@ import org.junit.After;
 import org.junit.Test;
 
 import com._1c.g5.v8.derived.IDerivedDataManager;
+import com.ditrix.edt.mcp.server.JobWaitInterrupt;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.DerivedDataState;
 
 /**
@@ -199,21 +200,7 @@ public class BuildUtilsDerivedDataJoinTest
     {
         CountDownLatch entered = new CountDownLatch(1);
         IDerivedDataManager stuck = held(entered, true);
-        Thread caller = Thread.currentThread();
-        Thread interrupter = new Thread(() -> {
-            try
-            {
-                if (entered.await(30, TimeUnit.SECONDS))
-                {
-                    caller.interrupt();
-                }
-            }
-            catch (InterruptedException e)
-            {
-                Thread.currentThread().interrupt();
-            }
-        }, "interrupter"); //$NON-NLS-1$
-        interrupter.start();
+        Thread interrupter = JobWaitInterrupt.interruptOnceWaiting(Thread.currentThread(), entered);
         try
         {
             assertEquals(DerivedDataState.UNOBSERVABLE,

@@ -2416,13 +2416,16 @@ public final class StandaloneServerStateRecovery
                 resolveLaunchConfigurationName, launchConfigurationName));
     }
 
-    /** Keeps restoration scheduling trouble subordinate to the operation's original failure. */
+    /**
+     * Keeps restoration scheduling trouble subordinate to the operation's original failure. An interrupted caller
+     * restores too: the server was stopped for its operation.
+     */
     static RestorationAttempt runRestorationAttempt(
         AtomicReference<String> launchConfigurationName, Supplier<RestorationAttempt> attempt)
     {
         try
         {
-            return attempt.get();
+            return PendingInterrupt.setAside(attempt);
         }
         catch (Exception failure) // NOSONAR restoration must not hide the original failure
         {

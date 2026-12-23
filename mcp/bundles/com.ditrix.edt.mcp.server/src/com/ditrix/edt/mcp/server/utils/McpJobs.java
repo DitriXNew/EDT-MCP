@@ -46,12 +46,35 @@ public final class McpJobs
      * ({@code ServerTiming.CONTROL_TOOLS}) have slots of their own. A job scheduled from any other thread - a job's
      * own thread, a listener of a job's end - belongs to no call and keeps no permit. What a background operation
      * holds is kept for all of them ({@link WorkHold}).
+     * <p>
+     * An interrupt pending on the calling thread is still pending afterwards, which {@link Job#schedule()} alone does
+     * not grant: it takes the interrupt and drops it. So a wait that follows ends at once; work that must run all the
+     * same goes through {@link PendingInterrupt#setAside}.
      *
      * @param job the job to schedule (never {@code null})
      * @throws java.util.concurrent.RejectedExecutionException when the headless host is draining and admits no
      *     more work ({@link HeadlessLifetime#nestedToolOrRefuse()}); the job is not scheduled
      */
     public static void schedule(Job job)
+    {
+        schedule(job, Job::schedule);
+    }
+
+    /** {@link #schedule(Job)} with the hand-over to the job manager as a seam. */
+    static void schedule(Job job, BoundedJob.IJobScheduler platform)
+    {
+        Runnable restoreInterrupt = BackgroundJobs.keepInterrupt();
+        try
+        {
+            scheduleForCall(job, platform);
+        }
+        finally
+        {
+            restoreInterrupt.run();
+        }
+    }
+
+    private static void scheduleForCall(Job job, BoundedJob.IJobScheduler platform)
     {
         if (HostKind.current() == HostKind.WINDOWED)
         { markNoErrorDialog(job); }
@@ -64,7 +87,7 @@ public final class McpJobs
         Runnable endOfWork = call == null ? null : call.retainExecution();
         WorkHold operation = WorkHold.current();
         Runnable endOfHold = operation == null ? null : operation.retain(job);
-        if (lease == null && endOfWork == null && endOfHold == null) { job.schedule(); return; }
+        if (lease == null && endOfWork == null && endOfHold == null) { platform.schedule(job); return; }
         // A lease that fails to close - its drained step throws - must not keep the call's permit.
         Runnable finished = Runnables.once(Runnables.inOrder(() -> HeadlessLifetime.Lease.release(lease),
             Runnables.inOrder(() -> { if (endOfWork != null) { endOfWork.run(); } },
@@ -77,7 +100,7 @@ public final class McpJobs
             }
         };
         job.addJobChangeListener(listener);
-        try { job.schedule(); }
+        try { platform.schedule(job); }
         catch (RuntimeException | Error e) { job.removeJobChangeListener(listener); finished.run(); throw e; }
         // The job manager tells the listeners that it took a job before schedule() returns. Without that the
         // job declined to be scheduled, or the manager refused it: no event of it will ever come, so nothing
