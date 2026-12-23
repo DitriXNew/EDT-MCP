@@ -7,7 +7,9 @@
 package com.ditrix.edt.mcp.server.groups.ui;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.jface.viewers.Viewer;
@@ -47,20 +49,36 @@ final class GroupFolderChildren
             return NO_CHILDREN;
         }
 
-        // Check if there are any groups at this path
-        if (!groupService.hasGroupsAtPath(project, collectionPath)) {
-            return NO_CHILDREN;
-        }
-
         List<Object> children = new ArrayList<>();
-
-        // Add group folders
-        List<Group> groups = groupService.getGroupsAtPath(project, collectionPath);
-        for (Group group : groups) {
+        for (Group group : rootGroups(groupService, project, collectionPath)) {
             children.add(new GroupNavigatorAdapter(group, project, collectionAdapter));
         }
+        return children.isEmpty() ? NO_CHILDREN : children.toArray();
+    }
 
-        return children.toArray();
+    /**
+     * The groups a collection folder shows: those placed right in it, then those nested under a
+     * parent group that does not exist. Such a group comes only from a hand-edited or merged
+     * groups.yaml, and listing it here keeps its objects visible: the grouped-objects filter
+     * already hides them from the collection itself.
+     */
+    static List<Group> rootGroups(IGroupService groupService, IProject project, String collectionPath) {
+        List<Group> groups = new ArrayList<>(groupService.getGroupsAtPath(project, collectionPath));
+        String nestedPrefix = collectionPath + "/";
+        Set<String> existing = new HashSet<>();
+        List<Group> nested = new ArrayList<>();
+        for (Group group : groupService.getAllGroups(project)) {
+            existing.add(group.getFullPath());
+            if (group.getPath() != null && group.getPath().startsWith(nestedPrefix)) {
+                nested.add(group);
+            }
+        }
+        for (Group group : nested) {
+            if (!existing.contains(group.getPath())) {
+                groups.add(group);
+            }
+        }
+        return groups;
     }
 
     static boolean hasChildren(Object element, Supplier<IGroupService> services) {
@@ -85,7 +103,7 @@ final class GroupFolderChildren
             String path = CollectionAdapterUtils.getFullCollectionPath(element, NavigatorObjects::extractFqn);
             if (project != null && path != null) {
                 IGroupService svc = services.get();
-                return svc != null && svc.hasGroupsAtPath(project, path);
+                return svc != null && !rootGroups(svc, project, path).isEmpty();
             }
         }
 
