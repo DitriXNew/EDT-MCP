@@ -21,6 +21,11 @@ subscriptions and scheduled jobs bound to a module's method), predefined-item us
 - Before renaming or deleting an object, to assess the blast radius.
 - To understand where a catalog/document/register/common module is consumed.
 - To find an identifier regardless of its ru/en spelling - unlike `search_in_code`, this is model-aware, not a literal text search.
+- "Which subsystems contain X", "which attributes are typed with X": pass `scope: "metadata"`. It reads only the metadata
+  index, so the BSL search that uses up the 45 s budget on a large project is skipped. Attribute types come after the
+  direct references (subsystems, roles, forms) as rows ending `- Type: <feature>`, and the overall `limit` can stop the
+  search before them: raise it (up to 500) when many objects reference X. Only the given project's metadata is read:
+  for an extension's subsystems, call again with its `projectName` and the adopted copy's FQN.
 
 ## Parameter details
 - `projectName` (required) - EDT project name.
@@ -55,6 +60,10 @@ source that names the object itself is an ordinary reference. Only the searched 
 - Resolution is by the object's `Name`, NOT by its synonym; passing a synonym will not match.
 - An extension's adopted object (`**Adopted object:**`) is searched from its base project; base rows carry its prefix. A base object names its adopting extensions (`**Adopted copies:**`).
 - The search has a 45 s time budget counted from the start of the call (the readiness wait above included). When `limit` or the budget stops it, the count line reads `**References shown:** N` instead of `**Total references found:** N` and a `**Search stopped early:**` paragraph says which bound stopped it: the total is then unknown, so treat the rows as a lower bound, never as the full set - raise `limit` (up to 500) for more, or for the budget, pass a smaller `limit` or `scope=metadata` and make sure `list_projects` shows every project `ready` (a project that is not ready makes the search cover the whole workspace). Lines are read last: when the budget ends then, the modules already found are still listed, `line not resolved`, under a `**Lines not resolved:**` paragraph; such a row may stand for several references.
+- A call through a variable that holds a common module (`M = Common.CommonModule("Pricing"); M.CalcPrice()`) is not a
+  reference to that module: the name is a string. `get_method_call_hierarchy` lists such calls among the unresolved
+  same-name calls (`Unresolved same-name calls`, the assignment in `Receiver set by`); `search_in_code` finds
+  the literal.
 - For a literal text search (comments, raw strings) use `search_in_code`; for a method's call graph use `get_method_call_hierarchy`.
 
 ---
