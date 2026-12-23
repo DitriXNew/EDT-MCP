@@ -40,7 +40,9 @@ If the first line reports keyword-only because the query model is starting, repe
 - `visibility` (default `exported`) and `moduleKinds` filter methods only.
 - `includeDeprecated`: true; deprecated methods are flagged.
 - `hybrid`: false; set only on request to also rank by words when query and code scripts match.
-- `top` (20, max 100): best-ranked candidates kept besides exact-name matches; `Found` counts only those.
+- `top` (20, max 100): best-ranked candidates kept besides exact-name matches; `Found` counts both. Exact-name matches
+  are not capped by `top`: all of them come first and page with the rest, but only within `visibility` (exported by
+  default) and the indexed scope.
 - `limit` (default `top`, max 50), `offset` (0): page through them.
 
 ## Reading the result
