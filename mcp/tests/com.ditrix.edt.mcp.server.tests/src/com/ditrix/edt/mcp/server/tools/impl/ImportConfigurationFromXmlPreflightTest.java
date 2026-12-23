@@ -139,7 +139,7 @@ public class ImportConfigurationFromXmlPreflightTest
     @Test
     public void testExternalDumpAlsoRefusesAnUnreadableBaseRuntime() throws Exception
     {
-        Files.delete(dump.resolve("Configuration.xml"));
+        makeExternalDump();
         IProject base = createBase();
         assertBaseNotReady(execute(), base);
     }
@@ -397,5 +397,13 @@ public class ImportConfigurationFromXmlPreflightTest
             IProgressMonitor monitor) { fail("ready project needs no restart"); }
         @Override
         public boolean hasDtProject(IProject project) { return true; }
+    }
+
+    /** An external-objects dump: no Configuration.xml, one ExternalDataProcessors root. */
+    private void makeExternalDump() throws Exception
+    {
+        Files.delete(dump.resolve("Configuration.xml"));
+        Files.createDirectories(dump.resolve("ExternalDataProcessors"));
+        Files.writeString(dump.resolve("ExternalDataProcessors/Proc.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
     }
 }

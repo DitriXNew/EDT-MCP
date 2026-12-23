@@ -509,6 +509,37 @@ def test_project_nature_mismatch_is_refused_before_project_creation():
     assert_no_diff("a refused nature check must not touch the fixture")
 
 
+_EMPTY_DUMP_PROJECT = "ZZImportXmlEmpty1539"
+
+
+@e2e_test(tool="import_configuration_from_xml", kind="action")
+def test_a_folder_that_holds_no_dump_is_refused_before_project_creation():
+    """An empty folder, or the parent of a dump, has neither Configuration.xml nor an external-object root:
+    refused, and no external-objects project is created."""
+    _ensure_absent(_EMPTY_DUMP_PROJECT)
+    parent = tempfile.mkdtemp(prefix="edt_import_empty_1539_")
+    try:
+        empty = import_xml_call({"importPath": rooted(parent), "projectName": _EMPTY_DUMP_PROJECT})
+        error = assert_error(empty, "refuse an empty folder")
+        assert_error_quality(error, names=["neither Configuration.xml nor an external-object root"],
+                             suggests=["export_configuration_to_xml"],
+                             ctx="an empty folder is not imported as external objects")
+        os.makedirs(os.path.join(parent, "Sales"))
+        with open(os.path.join(parent, "Sales", "Configuration.xml"), "w", encoding="utf-8") as root:
+            root.write("<MetaDataObject/>")
+        nested = import_xml_call({"importPath": rooted(parent), "projectName": _EMPTY_DUMP_PROJECT})
+        error = assert_error(nested, "refuse the parent of a dump")
+        assert_contains(error, "Subdirectories with a Configuration.xml: Sales.", "name the dump one level down")
+        projects = call("list_projects", {})
+        assert_ok(projects, "verify the refused import created no project")
+        assert _project_state(projects.text, _EMPTY_DUMP_PROJECT) is None, projects.text
+    finally:
+        if not calls_aborted():
+            _ensure_absent(_EMPTY_DUMP_PROJECT)
+        shutil.rmtree(parent, ignore_errors=True)
+    assert_no_diff("a refused import must not touch the fixture")
+
+
 @e2e_test(tool="import_configuration_from_xml", kind="action")
 def test_conflicting_platform_version_and_deprecated_alias_are_refused():
     result = import_xml_call({

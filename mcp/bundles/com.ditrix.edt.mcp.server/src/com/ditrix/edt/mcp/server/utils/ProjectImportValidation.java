@@ -6,7 +6,14 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
@@ -158,6 +165,10 @@ public final class ProjectImportValidation
                 + label + " dump in " + importPath + ". Omit projectNature to auto-detect, or pass '" //$NON-NLS-1$ //$NON-NLS-2$
                 + detectedNature + "'."; //$NON-NLS-1$
         }
+        if (kind == DumpKind.EXTERNAL && !hasExternalRoot(importPath))
+        {
+            return noDumpRootMessage(importPath);
+        }
         String sourceLabel;
         if (kind == DumpKind.CONFIGURATION)
         {
@@ -173,6 +184,72 @@ public final class ProjectImportValidation
         }
         return validateBaseProject(kind == DumpKind.CONFIGURATION, kind == DumpKind.EXTENSION,
             sourceLabel, sourceLabel + " XML dump", baseProjectName, resolved); //$NON-NLS-1$
+    }
+
+    /**
+     * Whether a directory without Configuration.xml holds at least one external-object root: an
+     * {@code ExternalDataProcessors/<Name>.xml} or {@code ExternalReports/<Name>.xml} file as
+     * export_configuration_to_xml writes it, or an XML file directly in the directory. An empty
+     * directory, or the parent of a dump, holds none. A directory that cannot be listed counts
+     * as having one, so EDT still decides.
+     */
+    static boolean hasExternalRoot(Path importPath)
+    {
+        for (Path dir : List.of(importPath, importPath.resolve("ExternalDataProcessors"), //$NON-NLS-1$
+            importPath.resolve("ExternalReports"))) //$NON-NLS-1$
+        {
+            if (!Files.isDirectory(dir))
+            {
+                continue;
+            }
+            try (DirectoryStream<Path> entries = Files.newDirectoryStream(dir))
+            {
+                for (Path entry : entries)
+                {
+                    if (entry.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml") //$NON-NLS-1$
+                        && Files.isRegularFile(entry))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch (IOException | DirectoryIteratorException | SecurityException e)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The refusal for a directory that is no dump; names subdirectories that hold a Configuration.xml. */
+    private static String noDumpRootMessage(Path importPath)
+    {
+        List<String> nested = new ArrayList<>();
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(importPath, Files::isDirectory))
+        {
+            for (Path entry : entries)
+            {
+                if (Files.isRegularFile(entry.resolve("Configuration.xml"))) //$NON-NLS-1$
+                {
+                    nested.add(entry.getFileName().toString());
+                }
+            }
+        }
+        catch (IOException | DirectoryIteratorException | SecurityException e)
+        {
+            // The hint is optional; the refusal stands without it.
+        }
+        StringBuilder message = new StringBuilder("importPath holds neither Configuration.xml nor an " //$NON-NLS-1$
+            + "external-object root (ExternalDataProcessors/<Name>.xml, ExternalReports/<Name>.xml): ") //$NON-NLS-1$
+            .append(importPath).append(". Pass the root directory of an XML dump, such as the one " //$NON-NLS-1$
+                + "export_configuration_to_xml writes."); //$NON-NLS-1$
+        if (!nested.isEmpty())
+        {
+            nested.sort(null);
+            message.append(" Subdirectories with a Configuration.xml: ") //$NON-NLS-1$
+                .append(String.join(", ", nested.subList(0, Math.min(nested.size(), 5)))).append('.'); //$NON-NLS-1$
+        }
+        return message.toString();
     }
 
     /**

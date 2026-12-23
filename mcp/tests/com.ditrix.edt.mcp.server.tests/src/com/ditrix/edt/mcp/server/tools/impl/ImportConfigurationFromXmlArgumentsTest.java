@@ -230,7 +230,7 @@ public class ImportConfigurationFromXmlArgumentsTest
     @Test
     public void testMissingConfigurationXmlDetectsExternalNature() throws Exception
     {
-        Files.delete(dump.resolve("Configuration.xml"));
+        makeExternalDump();
         params.put("projectNature", CONFIGURATION);
         assertRefused(CONFIGURATION, "external objects dump", "V8ExternalObjectsNature", "Omit projectNature");
     }
@@ -246,7 +246,7 @@ public class ImportConfigurationFromXmlArgumentsTest
     @Test
     public void testExternalDumpChecksRequestedBase() throws Exception
     {
-        Files.delete(dump.resolve("Configuration.xml"));
+        makeExternalDump();
         params.put("baseProjectName", "MissingBase");
         assertRefused("MissingBase", "Project not found", "list_projects");
     }
@@ -484,5 +484,13 @@ public class ImportConfigurationFromXmlArgumentsTest
 
         @Override
         public boolean hasDtProject(IProject project) { return true; }
+    }
+
+    /** An external-objects dump: no Configuration.xml, one ExternalDataProcessors root. */
+    private void makeExternalDump() throws Exception
+    {
+        Files.delete(dump.resolve("Configuration.xml"));
+        Files.createDirectories(dump.resolve("ExternalDataProcessors"));
+        Files.writeString(dump.resolve("ExternalDataProcessors/Proc.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
     }
 }
