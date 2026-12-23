@@ -128,7 +128,7 @@ public final class CloneResources
         if (!resource.has("contentKind")) MetadataCloneContent.classify(path, null).put(resource);
         resource.addProperty(MODELED, true);
         resource.addProperty("modelFqn", ((IBmObject)object).bmGetFqn());
-        resource.addProperty("modelHash", ContentHash.of(MetadataClonePlan.modelFingerprint(object)));
+        resource.addProperty("modelHash", ContentHash.of(MetadataClonePlan.postconditionFingerprint(object)));
         return resource;
     }
 

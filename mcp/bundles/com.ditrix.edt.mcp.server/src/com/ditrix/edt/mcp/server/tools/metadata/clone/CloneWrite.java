@@ -42,6 +42,7 @@ final class CloneWrite
             WorkspaceModelWrite.run(project.getWorkspace(), model, NAME, () -> rollback.write(project,
                 () -> evidence.write(() -> BmTransactions.writeInGlobalContext(model, NAME, (tx, progress) -> {
                     evidence.enterTransaction();
+                    actualFqn.set(null);
                     return rollback.body(() -> action.apply(tx));
                 }, event -> evidence.committed()))), result::set);
             WriteScope.recordWrite(project);

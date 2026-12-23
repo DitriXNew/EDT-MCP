@@ -8,7 +8,8 @@ import subprocess
 import time
 
 from stdio_client import StdioClient, discover
-from harness import ALLOWED_ROOTS_ENV, Result, declared, project_ready_timeout
+from harness import (ALLOWED_ROOTS_ENV, BUILDING_RETRY_TIMEOUT, Result, _is_transient_building, declared,
+                     project_ready_timeout)
 from read_host_contracts import MOVED_TOOLS, run_contracts, run_runtime_preconditions
 from headless_development_contracts import (READ_TOOLS, WRITE_TOOLS, run_metadata_writes, seed_and_read_modules,
                                            run_designer_writes, run_additional_reads,
@@ -51,7 +52,12 @@ def host_environment(project):
 
 
 def call(client, name, arguments):
+    # A write's background checks can start after list_projects said ready; that refusal has no side effect.
+    deadline = time.monotonic() + BUILDING_RETRY_TIMEOUT
     response = client.request("tools/call", {"name": name, "arguments": arguments})
+    while _is_transient_building(Result(response)) and time.monotonic() < deadline:
+        time.sleep(2)
+        response = client.request("tools/call", {"name": name, "arguments": arguments})
     if "error" in response or response.get("result", {}).get("isError"):
         raise AssertionError("Headless call failed: " + name + "\n" + failure_details(Result(response)))
     return response["result"]

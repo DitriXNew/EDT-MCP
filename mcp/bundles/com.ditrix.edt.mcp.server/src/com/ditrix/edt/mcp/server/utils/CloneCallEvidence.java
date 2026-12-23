@@ -44,12 +44,20 @@ public final class CloneCallEvidence extends BoundedJob.CallEvidence
         this.publication = publication;
     }
 
-    /** First statement of the BM transaction body, after any native scheduling/lock wait. */
+    /**
+     * First statement of the BM transaction body, after any native scheduling/lock wait. BM rolls a deadlocked
+     * body back and runs it again inside the same call; the new attempt records its own plan.
+     */
     public void enterTransaction()
     {
-        if (!enter())
+        if (!enter() && !isEntered())
         {
             throw Refusals.state("The clone call was revoked before model entry; preview again.");
+        }
+        Snapshot earlier = snapshot.get();
+        if (earlier != null && (earlier.phase() != Phase.PLANNED || !snapshot.compareAndSet(earlier, null)))
+        {
+            throw new IllegalStateException("The clone transaction is already recorded as committed.");
         }
     }
 

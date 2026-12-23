@@ -154,6 +154,7 @@ final class CloneTemplateWrite
         Set<String> exports = new LinkedHashSet<>();
         Set<String> owners = new LinkedHashSet<>();
         adoption.clear(); // A deadlock retry executes the task again.
+        created.clear();
         for (Member member : current.members)
         {
             if (member.adopted())

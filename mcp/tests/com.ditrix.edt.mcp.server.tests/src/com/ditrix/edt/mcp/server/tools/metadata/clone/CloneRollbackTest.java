@@ -41,6 +41,8 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com._1c.g5.v8.bm.core.BmDeadlockDetectedException;
+import com.ditrix.edt.mcp.server.utils.CopyWrites;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -194,6 +196,36 @@ public class CloneRollbackTest
             throw new IllegalStateException("export"); //$NON-NLS-1$
         }));
         assertNull(rollback.outcome());
+    }
+
+    /** The deadlock signal is an Error. The first attempt's files go before the body runs again. */
+    @Test
+    public void aDeadlockedAttemptIsCleanedUpBeforeTheBodyRunsAgain()
+    {
+        IProject project = mock(IProject.class);
+        when(project.getFile(SHEET)).thenThrow(new IllegalStateException("locked")); //$NON-NLS-1$
+        CloneRollback rollback = new CloneRollback();
+        assertThrows(IllegalStateException.class, () -> rollback.write(project, () -> {
+            assertThrows(BmDeadlockDetectedException.class, () -> rollback.body(() -> {
+                rollback.copiers.add(copierThatWrote(SHEET));
+                throw new BmDeadlockDetectedException();
+            }));
+            return rollback.body(() -> {
+                verify(project).getFile(SHEET);
+                assertTrue("the next attempt starts with no copier", rollback.copiers.isEmpty()); //$NON-NLS-1$
+                throw new IllegalStateException("drift"); //$NON-NLS-1$
+            });
+        }));
+        assertEquals("a file the first attempt left stays named", List.of(SHEET), rollback.outcome().remaining()); //$NON-NLS-1$
+    }
+
+    private static CopyWrites copierThatWrote(String path)
+    {
+        CopyWrites copier = mock(CopyWrites.class);
+        when(copier.writtenFiles()).thenReturn(List.of(path));
+        when(copier.createdFolders()).thenReturn(List.of());
+        when(copier.uncertainWrites()).thenReturn(List.of());
+        return copier;
     }
 
     @Test

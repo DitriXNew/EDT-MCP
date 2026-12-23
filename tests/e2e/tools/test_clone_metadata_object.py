@@ -9,6 +9,7 @@ import copy
 import xml.etree.ElementTree as ET
 
 from harness import (
+    project_digests,
     module_address,
     module_file,
     clean_call,
@@ -1259,14 +1260,7 @@ def _source_state():
     """Every file of the source project with its digest, taken after a test's own seeding: assert_no_diff
     compares with HEAD and would count the seeded objects, and git status folds a new folder inside an
     untracked one, so a clone written into the source next to the seeded object would not show there."""
-    root = os.path.join(REPO_ROOT, *PROJECT_REL.split("/"))
-    state = {}
-    for folder, _dirs, files in os.walk(root):
-        for name in files:
-            path = os.path.join(folder, name)
-            with open(path, "rb") as stream:
-                state[os.path.relpath(path, root)] = hashlib.sha256(stream.read()).hexdigest()
-    return state
+    return project_digests(PROJECT_REL)
 
 
 def _assert_source_unchanged(before, ctx):

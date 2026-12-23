@@ -23,7 +23,7 @@ import com.ditrix.edt.mcp.server.utils.NativeMetadataClone;
 import com.ditrix.edt.mcp.server.utils.PrefixRename;
 
 record CloneSetCopy(Setup s, Captured current, PrefixRename rename, String targetName,
-    List<String> created, List<NativeMetadataClone> copiers)
+    List<String> created, List<NativeMetadataClone> copiers, CloneRollback rollback)
 {
     String copy(IBmTransaction tx, String projectName, String warning, AtomicReference<List<String>> dirty)
     {
@@ -50,6 +50,7 @@ record CloneSetCopy(Setup s, Captured current, PrefixRename rename, String targe
             item.newName, attached -> created.add(attached.eClass().getName() + "." + attached.getName()),
             rename).withFilePlans(item.filePlans);
         copiers.add(copier);
+        rollback.copiers.add(copier);
         MdObject clone = (MdObject)copier.copy(item.source, config,
             MetadataClonePlan.collection(config, item.source));
         if (!(clone instanceof IBmObject) || s.model().getEngine().getCurrentTransaction() != tx)

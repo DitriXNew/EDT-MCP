@@ -65,6 +65,37 @@ public class CloneCallEvidenceTest
         assertTrue(result.get("error").getAsString().contains("Do not repeat confirm"));
     }
 
+    /** BM throws an Error out of a deadlocked body, rolls it back and runs the body again. */
+    @Test
+    public void aBodyRunAgainAfterADeadlockRecordsItsOwnPlanAndARevokedCallNeverRuns()
+    {
+        CloneCallEvidence evidence = new CloneCallEvidence();
+        String result = evidence.write(() -> {
+            evidence.enterTransaction();
+            evidence.plan("Catalog.First");
+            evidence.enterTransaction();
+            evidence.plan("Catalog.Copy");
+            return OBJECT;
+        });
+        assertEquals(OBJECT, result);
+        assertEquals("Catalog.Copy", json(evidence.result(ToolResult.error("late").toJson())).get("fqn").getAsString());
+        assertThrows("the call has ended", IllegalStateException.class, evidence::enterTransaction);
+
+        CloneCallEvidence revoked = new CloneCallEvidence();
+        assertTrue(revoked.revoke());
+        assertThrows(IllegalStateException.class, revoked::enterTransaction);
+    }
+
+    @Test
+    public void aCommittedTransactionIsNotEnteredAgainWhileItsCallStillRuns()
+    {
+        CloneCallEvidence evidence = new CloneCallEvidence();
+        plan(evidence, false);
+        evidence.committed();
+        assertThrows(IllegalStateException.class, evidence::enterTransaction);
+        committed(json(evidence.result(ToolResult.error("late").toJson())), false, true);
+    }
+
     /** Signals actual entry into the production publication wait; the publisher is released only after this. */
     private static final class Publication extends CountDownLatch
     {

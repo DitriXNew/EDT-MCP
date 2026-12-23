@@ -176,7 +176,7 @@ public final class CloneVerification
                 (tx, monitor) -> {
                     MdObject clone = MetadataClonePlan.source((Configuration)tx.getTopObjectByFqn("Configuration"),
                         expected.getKey());
-                    return ContentHash.of(MetadataClonePlan.modelFingerprint(clone));
+                    return ContentHash.of(MetadataClonePlan.postconditionFingerprint(clone));
                 });
             if (!currentHash.equals(expected.getValue()))
             {
@@ -195,7 +195,7 @@ public final class CloneVerification
                 if (resource.get("modeled").getAsBoolean())
                 {
                     EObject object = tx.getTopObjectByFqn(resource.get("modelFqn").getAsString());
-                    if (object == null || !ContentHash.of(MetadataClonePlan.modelFingerprint(object))
+                    if (object == null || !ContentHash.of(MetadataClonePlan.postconditionFingerprint(object))
                         .equals(resource.get("modelHash").getAsString()))
                     {
                         throw new IllegalStateException("A written model changed during export: "

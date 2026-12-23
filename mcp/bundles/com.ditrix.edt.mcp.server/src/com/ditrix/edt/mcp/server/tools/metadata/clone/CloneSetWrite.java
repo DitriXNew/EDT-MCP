@@ -89,7 +89,9 @@ final class CloneSetWrite
 
     private String apply(IBmTransaction tx, String warning)
     {
-        List<NativeMetadataClone> copiers = rollback.copiers;
+        List<NativeMetadataClone> copiers = new ArrayList<>();
+        created.clear(); // A deadlock retry executes the task again.
+        written.clear();
         try
         {
             Captured current = CloneSetCapture.capture(tx, s, projectName, targetName, request);
@@ -102,7 +104,7 @@ final class CloneSetWrite
                 List.of(targetName));
             started.set(true);
             evidence.plan(current.items.stream().map(item -> item.newFqn).toList());
-            return new CloneSetCopy(s, current, request.rename(), targetName, created, copiers)
+            return new CloneSetCopy(s, current, request.rename(), targetName, created, copiers, rollback)
                 .copy(tx, projectName, warning, dirty);
         }
         finally
