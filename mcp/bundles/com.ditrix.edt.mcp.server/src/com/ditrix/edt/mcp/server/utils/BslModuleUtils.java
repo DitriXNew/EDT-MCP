@@ -191,16 +191,13 @@ public final class BslModuleUtils
         List<MethodSpan> spans = new ArrayList<>();
         for (int declarationLine = 0; declarationLine < scan.size(); declarationLine++)
         {
-            if (!mentionsMethodKeyword(scan.get(declarationLine)))
-            {
-                continue;
-            }
             Matcher startMatcher = METHOD_START_PATTERN.matcher(scan.get(declarationLine));
             // Not a declaration at all when the line above left a dangling member dot: newlines
             // are hidden, so "X = Object." and "Function And (Condition);" is the single
             // expression Object.Function - and reading it as a declaration bounds the enclosing
             // method before its real terminator, which refuses every edit of a valid module.
-            if (!startMatcher.find() || previousMeaningfulLineEndsWithMemberDot(scan, declarationLine))
+            if (!mentionsMethodKeyword(scan.get(declarationLine)) || !startMatcher.find()
+                || previousMeaningfulLineEndsWithMemberDot(scan, declarationLine))
             {
                 continue;
             }
@@ -387,16 +384,13 @@ public final class BslModuleUtils
         for (int i = 0; i < scan.size(); i++)
         {
             String line = scan.get(i);
-            // Every rule below needs a method keyword or a pragma on the line.
-            if (line.indexOf('&') < 0 && !mentionsMethodKeyword(line))
-            {
-                continue;
-            }
-            // NONE of the rules below apply when the line above left a dangling member dot: the
-            // newline is hidden, so this line continues an expression - "Value = Object." then
-            // "EndFunction(Arg);" is one member call, and "Function And" is one member name. Each
-            // rule judged that line on its own and refused a valid module.
-            if (previousMeaningfulLineEndsWithMemberDot(scan, i))
+            // Every rule below needs a method keyword or a pragma on the line. And NONE of them
+            // apply when the line above left a dangling member dot: the newline is hidden, so
+            // this line continues an expression - "Value = Object." then "EndFunction(Arg);" is
+            // one member call, and "Function And" is one member name. Each rule judged that line
+            // on its own and refused a valid module.
+            if ((line.indexOf('&') < 0 && !mentionsMethodKeyword(line))
+                || previousMeaningfulLineEndsWithMemberDot(scan, i))
             {
                 continue;
             }

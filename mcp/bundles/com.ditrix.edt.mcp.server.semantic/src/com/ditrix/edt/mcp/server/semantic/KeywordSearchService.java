@@ -1979,7 +1979,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             // A superseded UI search must not compete with the fresh one for the single query slot.
             checkSuperseded(superseded);
             if (selected != null) {
-                queryVector = storedQueryVector(index, selected, manifest);
+                queryVector = storedQueryVector(index, selected, manifest).orElse(null);
                 String generation = manifest.data().get(VECTOR_IDENTITY);
                 if (!vectors.storedGenerationValid(generation, manifest.data().get(CANARIES_2))) { queryVector = null; }
                 if (queryVector == null) {
@@ -2004,15 +2004,15 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         return new QueryPlan(queryVector, hybrid, route);
     }
 
-    /** The selected method's stored vector when the published generation has not changed since the manifest was read; else null. */
-    private float[] storedQueryVector(KeywordIndex index, MethodDocument selected, KeywordIndex.Manifest manifest) throws IOException {
+    /** The selected method's stored vector when the published generation has not changed since the manifest was read; else empty. */
+    private Optional<float[]> storedQueryVector(KeywordIndex index, MethodDocument selected, KeywordIndex.Manifest manifest) throws IOException {
         synchronized (ioLock) {
             var fresh = index.summary();
             if (fresh != null && java.util.Objects.equals(fresh.data().get(GENERATION), manifest.data().get(GENERATION))) {
-                return index.storedVector(selected).orElse(null);
+                return index.storedVector(selected);
             }
         }
-        return null;
+        return Optional.empty();
     }
 
     /** The keyword-only route after a failed query embedding; a failure other than a model still starting is kept as the query problem. */

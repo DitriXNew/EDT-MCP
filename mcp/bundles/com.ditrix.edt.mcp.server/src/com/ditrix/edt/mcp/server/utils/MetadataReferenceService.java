@@ -1855,22 +1855,37 @@ public class MetadataReferenceService
             for (ReferringModule module : modules)
             {
                 Map<URI, Integer> lines = bound.timeLeft() ? readLines(provider, module.sources()) : Map.of();
-                for (URI source : module.sources())
+                if (!addModuleRows(module, lines))
                 {
-                    if (references.size() > bound.limit())
-                    {
-                        return;
-                    }
-                    Integer line = lines.get(source);
-                    if (line == null && bound.timeLeft())
-                    {
-                        line = resolveLine(source);
-                    }
-                    // The row past the limit is not shown, so its line is not missed.
-                    linesOutOfTime |= line == null && references.size() < bound.limit();
-                    addBslReference(module.modulePath(), line == null ? 0 : line, module.path());
+                    return;
                 }
             }
+        }
+
+        /**
+         * Adds one row per place in the module, with the line {@code lines} gives or, while time is left, the
+         * resolved one.
+         *
+         * @return {@code false} once the rows are past the limit, so no later module is added
+         */
+        private boolean addModuleRows(ReferringModule module, Map<URI, Integer> lines)
+        {
+            for (URI source : module.sources())
+            {
+                if (references.size() > bound.limit())
+                {
+                    return false;
+                }
+                Integer line = lines.get(source);
+                if (line == null && bound.timeLeft())
+                {
+                    line = resolveLine(source);
+                }
+                // The row past the limit is not shown, so its line is not missed.
+                linesOutOfTime |= line == null && references.size() < bound.limit();
+                addBslReference(module.modulePath(), line == null ? 0 : line, module.path());
+            }
+            return true;
         }
 
         /** The lines the module's text gives without loading the module; the rest need {@link #resolveLine}. */
