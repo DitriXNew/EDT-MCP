@@ -47,13 +47,18 @@ public final class SemanticQuickAccess implements IQuickAccessComputerExtension 
     private static SearchResult awaitResult(java.util.concurrent.Future<SearchResult> task,
         java.util.concurrent.atomic.AtomicBoolean abandoned, IProgressMonitor monitor) throws InterruptedException {
         try {
-            while (true) {
-                if (monitor.isCanceled()) { return null; }
-                try { return task.get(50, java.util.concurrent.TimeUnit.MILLISECONDS); }
-                catch (java.util.concurrent.TimeoutException e) { /* Check cancellation. */ }
-            }
+            return poll(task, monitor);
         } catch (java.util.concurrent.ExecutionException e) { return null; }
         finally { if (!task.isDone()) { abandoned.set(true); SemanticUi.cancelSearch(task); } }
+    }
+    /** Waits for the search in short steps; null when the monitor cancels first. */
+    private static SearchResult poll(java.util.concurrent.Future<SearchResult> task, IProgressMonitor monitor)
+        throws InterruptedException, java.util.concurrent.ExecutionException {
+        while (true) {
+            if (monitor.isCanceled()) { return null; }
+            try { return task.get(50, java.util.concurrent.TimeUnit.MILLISECONDS); }
+            catch (java.util.concurrent.TimeoutException e) { /* Check cancellation. */ }
+        }
     }
     static final class Element extends QuickAccessElement {
         private final String query;

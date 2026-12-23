@@ -5,7 +5,9 @@
  */
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.io.IOException;
 import java.nio.file.Path;
+import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -208,16 +210,12 @@ public class InfobaseExtensionsTool implements IMcpTool
             String action = JsonUtils.extractStringArgument(params, McpKeys.ACTION);
             action = action == null ? "list" : action;
             String file = JsonUtils.extractStringArgument(params, CFE_PATH);
-            Path cfe;
-            try
+            CfeCheck cfe = checkCfe(action, file);
+            if (cfe.refusal() != null)
             {
-                cfe = resolveCfe(action, file);
+                return cfe.refusal();
             }
-            catch (IllegalArgumentException refused)
-            {
-                return ToolResult.error(refused.getMessage()).toJson();
-            }
-            Request request = buildRequest(params, action, cfe);
+            Request request = buildRequest(params, action, cfe.path());
             String validation = InfobaseExtensionLifecycle.validate(request);
             if (validation != null)
             {
@@ -261,6 +259,23 @@ public class InfobaseExtensionsTool implements IMcpTool
         return null;
     }
 
+    /** The resolved .cfe path ({@code null} without one), or the refusal when the Allowed root refuses it. */
+    private record CfeCheck(Path path, String refusal)
+    {
+    }
+
+    private static CfeCheck checkCfe(String action, String file)
+    {
+        try
+        {
+            return new CfeCheck(resolveCfe(action, file), null);
+        }
+        catch (IllegalArgumentException refused)
+        {
+            return new CfeCheck(null, ToolResult.error(refused.getMessage()).toJson());
+        }
+    }
+
     /** The resolved .cfe path; {@code null} without one. Throws IllegalArgumentException when the root refuses it. */
     private static Path resolveCfe(String action, String file)
     {
@@ -295,7 +310,7 @@ public class InfobaseExtensionsTool implements IMcpTool
 
     /** Obtains consent for a confirmed write, then runs the operation as a job and waits up to {@code waitSeconds}. */
     private String start(Request request, Target target, Resolved resolved, int timeoutSeconds, int waitSeconds)
-        throws Exception
+        throws IOException, NoSuchAlgorithmException
     {
         String applicationId = target.applicationId();
         long timeoutMs = timeoutSeconds * 1000L;

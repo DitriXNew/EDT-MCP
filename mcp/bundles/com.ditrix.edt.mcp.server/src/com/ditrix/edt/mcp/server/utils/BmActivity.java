@@ -475,13 +475,9 @@ public final class BmActivity
             }
             catch (NoSuchFieldException e)
             {
-                continue;
+                // Declared further up the hierarchy: the loop goes on with the superclass.
             }
-            catch (VirtualMachineError e)
-            {
-                throw e;
-            }
-            catch (Throwable e)
+            catch (Exception | LinkageError e)
             {
                 logOnce("the field " + type.getSimpleName() + "." + name + " cannot be read: " + e); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 return null;

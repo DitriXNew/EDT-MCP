@@ -368,14 +368,14 @@ public class AdoptMetadataObjectTool extends AbstractMetadataWriteTool
         String normFqn = MetadataTypeUtils.normalizeFqn(fqn);
         if (AdoptedUpdate.STATUS.equals(action))
         {
-            return AdoptedUpdate.status(ctx.project, () -> preparationScope(ctx), normFqn, target, adopter);
+            return AdoptedUpdate.statusAnswer(ctx.project, () -> preparationScope(ctx), normFqn, target, adopter);
         }
         String extensionReload = ProjectStateChecker.checkoutReloadErrorOrNull(target.getProject());
         if (extensionReload != null)
         {
             return ToolResult.error(extensionReload).toJson();
         }
-        return AdoptedUpdate.update(ctx.project, () -> preparationScope(ctx), normFqn, target, adopter);
+        return AdoptedUpdate.updateAnswer(ctx.project, () -> preparationScope(ctx), normFqn, target, adopter);
     }
 
     private String adopt(ProjectContext ctx, String projectName, String fqn, String extensionProjectName,

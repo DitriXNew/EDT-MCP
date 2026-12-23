@@ -348,8 +348,8 @@ public class GetConfigurationPropertiesTool implements IMcpTool
         // should start filling in on its own say-so - including NStr() literals in BSL, which are
         // just as invisible under an unused code as a synonym is. Split 'languages' into the two
         // answers an agent actually needs before writing anything localized: fill in
-        // 'languagesInUse' freely; treat 'languagesNotInUse' as a question for the user, not a todo
-        // list. Reuses the same in-use rule modify_metadata's 'localeUnusedInConfiguration' is built
+        // 'languagesInUse' freely; treat 'languagesNotInUse' as a question for the user, not a list
+        // of work to do. Reuses the same in-use rule modify_metadata's 'localeUnusedInConfiguration' is built
         // on, so the two tools never disagree about what "in use" means.
         List<String> languagesInUse = MetadataLanguageUtils.localesInUse(configuration, declaredCodes);
         appendList(yaml, "languagesInUse", languagesInUse); //$NON-NLS-1$

@@ -327,15 +327,12 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         {
             // Resolve inside an Allowed root; reject a missing path or a file early,
             // so the agent gets a clear error instead of an opaque API exception.
-            Path importPath;
-            try
+            ImportPathCheck resolved = resolveImportPath(importPathStr);
+            if (resolved.refusal() != null)
             {
-                importPath = AllowedRoots.resolve(importPathStr, KEY_IMPORT_PATH).path();
+                return resolved.refusal();
             }
-            catch (IllegalArgumentException e)
-            {
-                return ToolResult.error(e.getMessage()).toJson();
-            }
+            Path importPath = resolved.path();
             boolean outsideWorkspace = WorkspacePaths.isOutsideWorkspace(importPath);
             if (outsideWorkspace)
             {
@@ -388,6 +385,23 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         catch (Exception e)
         {
             return unexpectedFailure(e, jobStarted, projectName);
+        }
+    }
+
+    /** importPath resolved inside an Allowed root, or the refusal when it is not. */
+    private record ImportPathCheck(Path path, String refusal)
+    {
+    }
+
+    private static ImportPathCheck resolveImportPath(String importPathStr)
+    {
+        try
+        {
+            return new ImportPathCheck(AllowedRoots.resolve(importPathStr, KEY_IMPORT_PATH).path(), null);
+        }
+        catch (IllegalArgumentException e)
+        {
+            return new ImportPathCheck(null, ToolResult.error(e.getMessage()).toJson());
         }
     }
 

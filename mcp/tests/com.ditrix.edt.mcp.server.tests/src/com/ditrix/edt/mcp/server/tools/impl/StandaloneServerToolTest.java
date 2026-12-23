@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
@@ -1071,9 +1072,9 @@ public class StandaloneServerToolTest
         }
 
         @Override
-        public Boolean fileInfobase(IApplication application)
+        public Optional<Boolean> fileInfobase(IApplication application)
         {
-            return fileInfobase;
+            return Optional.ofNullable(fileInfobase);
         }
 
         @Override

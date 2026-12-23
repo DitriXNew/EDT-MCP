@@ -25,14 +25,14 @@ public final class SearchScope
     private final Set<String> variants;
     private final boolean exact;
     private final Set<BslModuleAddress.Kind> kinds;
-    private final boolean none;
+    private final boolean selectsNothing;
 
-    private SearchScope(Set<String> variants, boolean exact, Set<BslModuleAddress.Kind> kinds, boolean none)
+    private SearchScope(Set<String> variants, boolean exact, Set<BslModuleAddress.Kind> kinds, boolean selectsNothing)
     {
         this.variants = variants;
         this.exact = exact;
         this.kinds = kinds;
-        this.none = none;
+        this.selectsNothing = selectsNothing;
     }
 
     /**
@@ -50,7 +50,7 @@ public final class SearchScope
     /** @return whether the scope reads every file */
     public boolean isEmpty()
     {
-        return !none && variants.isEmpty() && kinds.isEmpty();
+        return !selectsNothing && variants.isEmpty() && kinds.isEmpty();
     }
 
     /**
@@ -59,7 +59,7 @@ public final class SearchScope
      */
     public boolean keeps(SearchHit hit)
     {
-        if (none)
+        if (selectsNothing)
         {
             return false;
         }

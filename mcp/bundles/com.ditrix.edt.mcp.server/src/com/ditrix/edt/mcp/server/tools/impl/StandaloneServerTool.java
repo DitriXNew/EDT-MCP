@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -662,7 +663,7 @@ public class StandaloneServerTool implements IMcpTool
         return result.put(McpKeys.MESSAGE, "The standalone server is stopped" //$NON-NLS-1$
                 + (process == null ? ". Its process id could not be read, so its exit was not " //$NON-NLS-1$
                     + "verified separately. " : " and its ibsrv process has exited. ") //$NON-NLS-1$ //$NON-NLS-2$
-            + (Boolean.TRUE.equals(env.fileInfobase(application))
+            + (env.fileInfobase(application).orElse(false)
                 ? "EDT's hold on the file infobase is released; other processes using it were not " //$NON-NLS-1$
                     + "inspected. " : "") //$NON-NLS-1$ //$NON-NLS-2$
             + "It stays held stopped: launch, update_database, run_yaxunit_tests, " //$NON-NLS-1$
@@ -770,7 +771,7 @@ public class StandaloneServerTool implements IMcpTool
         ToolResult result = base(ToolResult.errorAfterMutation("EDT reports the standalone server of '" //$NON-NLS-1$
             + applicationId + "' STOPPED, but its ibsrv process (pid " + pid + ") is still running " //$NON-NLS-1$ //$NON-NLS-2$
             + (processExitTimeoutMs / 1000) + "s after the stop" //$NON-NLS-1$
-            + (Boolean.TRUE.equals(env.fileInfobase(application)) ? "; the file infobase may still be locked" : "") //$NON-NLS-1$ //$NON-NLS-2$
+            + (env.fileInfobase(application).orElse(false) ? "; the file infobase may still be locked" : "") //$NON-NLS-1$ //$NON-NLS-2$
             + ". Do not kill it with OS tools (#438: a forced kill can damage a file infobase). " //$NON-NLS-1$
             + "Wait, then call " + NAME + "(action='status'); if it never exits, stop it in EDT's " //$NON-NLS-1$ //$NON-NLS-2$
             + "Servers view or restart EDT." //$NON-NLS-1$
@@ -935,11 +936,7 @@ public class StandaloneServerTool implements IMcpTool
             }
         }
         heldFlag(result, project, application.getId());
-        Boolean fileInfobase = env.fileInfobase(application);
-        if (fileInfobase != null)
-        {
-            result.put(KEY_FILE_INFOBASE, fileInfobase);
-        }
+        env.fileInfobase(application).ifPresent(file -> result.put(KEY_FILE_INFOBASE, file));
         if (state != null && state.intValue() == WST_STARTED)
         {
             String url = env.infobaseUrl(application);
@@ -1110,8 +1107,8 @@ public class StandaloneServerTool implements IMcpTool
         /** @return the standalone-server service, or {@code null} */
         Object service();
 
-        /** @return whether the served infobase is a file one, or {@code null} when unreadable */
-        Boolean fileInfobase(IApplication application);
+        /** @return whether the served infobase is a file one, or empty when unreadable */
+        Optional<Boolean> fileInfobase(IApplication application);
 
         /** @return the client URL of the infobase, or {@code null} */
         String infobaseUrl(IApplication application);
@@ -1158,21 +1155,21 @@ public class StandaloneServerTool implements IMcpTool
             }
 
             @Override
-            public Boolean fileInfobase(IApplication application)
+            public Optional<Boolean> fileInfobase(IApplication application)
             {
                 Object module = StandaloneServerSupport.moduleOfApplication(application);
                 if (module == null)
                 {
-                    return null;
+                    return Optional.empty();
                 }
                 try
                 {
-                    return Boolean.valueOf(StandaloneServerSupport.databaseDirOrThrow(module) != null);
+                    return Optional.of(StandaloneServerSupport.databaseDirOrThrow(module) != null);
                 }
                 catch (ReflectiveOperationException | RuntimeException e)
                 {
                     Log.warning("standalone_server: could not read the served database kind", e); //$NON-NLS-1$
-                    return null;
+                    return Optional.empty();
                 }
             }
 

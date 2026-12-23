@@ -90,7 +90,8 @@ public final class RenderWindow
             return null;
         }
         int[] rgb = bounded(pid, WindowWorker.ANSWER_MS,
-            () -> WindowsScreenshot.print(window, pid, client.right, client.bottom, CLIENT_WITH_FULL_CONTENT));
+            () -> WindowsScreenshot.print(window, pid, client.right, client.bottom, CLIENT_WITH_FULL_CONTENT)
+                .orElse(null));
         if (rgb == null)
         {
             return null;

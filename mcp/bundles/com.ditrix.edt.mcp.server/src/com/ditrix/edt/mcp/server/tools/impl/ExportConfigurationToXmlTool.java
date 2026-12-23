@@ -140,31 +140,7 @@ public class ExportConfigurationToXmlTool implements IMcpTool
         String outputPathStr = JsonUtils.extractStringArgument(params, KEY_OUTPUT_PATH);
         try
         {
-            AllowedRoots.Location location;
-            try
-            {
-                location = AllowedRoots.resolve(outputPathStr, KEY_OUTPUT_PATH);
-            }
-            catch (IllegalArgumentException refused)
-            {
-                return ToolResult.error(refused.getMessage()).toJson();
-            }
-            Path outputPath = location.path();
-            long configured = Long.getLong("edt.mcp.export.timeoutMs", DEFAULT_TIMEOUT_MS); //$NON-NLS-1$
-            long budget = configured > 0 ? configured : DEFAULT_TIMEOUT_MS;
-            BackgroundJobAdmission owner = submissions == null
-                ? BackgroundJobAdmission.shared(NAME, ACCEPTED, budget, timeoutMessages(budget)) : submissions;
-            BackgroundJobAdmission.Submission submission = owner.startProject(projectName, outputPath,
-                progress -> export.runExport(projectName, outputPath, progress));
-            if (!submission.admitted())
-            {
-                return ToolResult.error("Project '" + projectName + "' or outputPath '" //$NON-NLS-1$ //$NON-NLS-2$
-                    + location.display() + "' is owned by an active project job. Poll get_job_status with this jobId; " //$NON-NLS-1$
-                    + "no second export was started.") //$NON-NLS-1$
-                    .put(JOB_ID, submission.job().getId()).toJson();
-            }
-            JobSnapshot latest = owner.await(submission.job().getId(), waitSeconds);
-            return LocationScrubber.scrubAnswer(render(latest));
+            return startExport(projectName, outputPathStr, waitSeconds);
         }
         catch (RejectedExecutionException e)
         {
@@ -178,6 +154,36 @@ public class ExportConfigurationToXmlTool implements IMcpTool
                 + "'. Check its existing parent directories and permissions: " + PlatformFailures.describe(e)) //$NON-NLS-1$
                 .toJson();
         }
+    }
+
+    /** Resolves outputPath inside an Allowed root and runs the export as a project job, waiting up to waitSeconds. */
+    private String startExport(String projectName, String outputPathStr, int waitSeconds)
+    {
+        AllowedRoots.Location location;
+        try
+        {
+            location = AllowedRoots.resolve(outputPathStr, KEY_OUTPUT_PATH);
+        }
+        catch (IllegalArgumentException refused)
+        {
+            return ToolResult.error(refused.getMessage()).toJson();
+        }
+        Path outputPath = location.path();
+        long configured = Long.getLong("edt.mcp.export.timeoutMs", DEFAULT_TIMEOUT_MS); //$NON-NLS-1$
+        long budget = configured > 0 ? configured : DEFAULT_TIMEOUT_MS;
+        BackgroundJobAdmission owner = submissions == null
+            ? BackgroundJobAdmission.shared(NAME, ACCEPTED, budget, timeoutMessages(budget)) : submissions;
+        BackgroundJobAdmission.Submission submission = owner.startProject(projectName, outputPath,
+            progress -> export.runExport(projectName, outputPath, progress));
+        if (!submission.admitted())
+        {
+            return ToolResult.error("Project '" + projectName + "' or outputPath '" //$NON-NLS-1$ //$NON-NLS-2$
+                + location.display() + "' is owned by an active project job. Poll get_job_status with this jobId; " //$NON-NLS-1$
+                + "no second export was started.") //$NON-NLS-1$
+                .put(JOB_ID, submission.job().getId()).toJson();
+        }
+        JobSnapshot latest = owner.await(submission.job().getId(), waitSeconds);
+        return LocationScrubber.scrubAnswer(render(latest));
     }
 
     private static String render(JobSnapshot latest)

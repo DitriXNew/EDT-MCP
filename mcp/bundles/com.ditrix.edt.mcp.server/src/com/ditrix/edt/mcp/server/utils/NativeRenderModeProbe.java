@@ -10,7 +10,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 import com.ditrix.edt.mcp.server.host.Log;
 
@@ -150,7 +150,7 @@ public final class NativeRenderModeProbe
     record Modes(NativeRenderMode nativeMode, NativeRenderMode buffered, NativeRenderMode calculation,
         NativeRenderMode standalone)
     {
-        Map<String, Object> status(Modes initial, Function<String, String> property)
+        Map<String, Object> status(Modes initial, UnaryOperator<String> property)
         {
             Map<String, Object> flags = new LinkedHashMap<>();
             flags.put(NATIVE, state(initial.nativeMode, nativeMode, property.apply(NATIVE)));

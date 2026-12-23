@@ -87,45 +87,54 @@ final class GitClone
         try
         {
             GitCloneGrammar.CloneCommand clone = GitCloneGrammar.checkCloneGrammar(argv.subList(2, argv.size()));
-            Path directory;
-            try
-            {
-                directory = AllowedRoots.resolve(clone.directory(), "The clone target").path(); //$NON-NLS-1$
-            }
-            catch (IllegalArgumentException e)
-            {
-                return ToolResult.error(e.getMessage()).toJson();
-            }
-            GitCloneTarget.Checked target =
-                GitCloneTarget.check(directory, GitCloneTarget.workspaceProjectFolders());
-            if (!target.ok())
-            {
-                return ToolResult.error(target.refusal()).toJson();
-            }
-            String consentError = GitRepositoryCommand.requireConsent(GitCommand.CLONE, cloneConsentPreview(argv, clone, target));
-            if (consentError != null)
-            {
-                return consentError;
-            }
-            if (!AllowedRoots.contains(directory))
-            {
-                return ToolResult.error("The clone target '" + clone.directory() //$NON-NLS-1$
-                    + "' is no longer inside its Allowed root. " + AllowedRoots.advice()).toJson(); //$NON-NLS-1$
-            }
-            GitCloneTarget.Checked again =
-                GitCloneTarget.check(directory, GitCloneTarget.workspaceProjectFolders());
-            if (!again.ok())
-            {
-                return ToolResult.error(again.refusal()).toJson();
-            }
-            return startClone(argv, clone, again, TimeUnit.SECONDS.toMillis(CLONE_TIMEOUT_SECONDS),
-                waitSeconds);
+            return checkedClone(argv, clone, waitSeconds);
         }
         catch (Exception e) // NOSONAR unattended-safety: no exception may escape the tool (CLAUDE.md #8)
         {
             Log.error(GitFailureLog.typesOnly("git clone: operation failed", e), null); //$NON-NLS-1$
             return ToolResult.error("Failed to run git clone. Check the repository and access permissions.").toJson(); //$NON-NLS-1$
         }
+    }
+
+    /**
+     * The clone after its grammar passed: the target resolved inside an Allowed root and checked, the consent
+     * prompt, the target checked again, then the clone job.
+     */
+    private String checkedClone(List<String> argv, GitCloneGrammar.CloneCommand clone, int waitSeconds)
+    {
+        Path directory;
+        try
+        {
+            directory = AllowedRoots.resolve(clone.directory(), "The clone target").path(); //$NON-NLS-1$
+        }
+        catch (IllegalArgumentException e)
+        {
+            return ToolResult.error(e.getMessage()).toJson();
+        }
+        GitCloneTarget.Checked target =
+            GitCloneTarget.check(directory, GitCloneTarget.workspaceProjectFolders());
+        if (!target.ok())
+        {
+            return ToolResult.error(target.refusal()).toJson();
+        }
+        String consentError = GitRepositoryCommand.requireConsent(GitCommand.CLONE, cloneConsentPreview(argv, clone, target));
+        if (consentError != null)
+        {
+            return consentError;
+        }
+        if (!AllowedRoots.contains(directory))
+        {
+            return ToolResult.error("The clone target '" + clone.directory() //$NON-NLS-1$
+                + "' is no longer inside its Allowed root. " + AllowedRoots.advice()).toJson(); //$NON-NLS-1$
+        }
+        GitCloneTarget.Checked again =
+            GitCloneTarget.check(directory, GitCloneTarget.workspaceProjectFolders());
+        if (!again.ok())
+        {
+            return ToolResult.error(again.refusal()).toJson();
+        }
+        return startClone(argv, clone, again, TimeUnit.SECONDS.toMillis(CLONE_TIMEOUT_SECONDS),
+            waitSeconds);
     }
 
     /** What cancel_job's preview says a cancel of a clone does. */

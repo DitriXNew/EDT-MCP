@@ -618,8 +618,8 @@ public final class BslModuleAddress
         String file = parts[parts.length - 1];
         Kind kind = file.endsWith(BSL_EXTENSION)
             ? Kind.ofStem(file.substring(0, file.length() - BSL_EXTENSION.length())) : null;
-        List<String> segments = kind == null ? null : ownerOfFolder(parts, 0);
-        return segments != null && kindsOf(ownerClass(segments)).contains(kind)
+        List<String> segments = kind == null ? List.of() : ownerOfFolder(parts, 0);
+        return !segments.isEmpty() && kindsOf(ownerClass(segments)).contains(kind)
             ? new BslModuleAddress(segments, kind) : null;
     }
 
@@ -634,8 +634,8 @@ public final class BslModuleAddress
     public static String ownerFqnOfFile(String path)
     {
         String[] parts = treeParts(path);
-        List<String> segments = parts.length == 0 ? null : ownerOfFolder(parts, 0);
-        return segments == null ? null : String.join(".", segments); //$NON-NLS-1$
+        List<String> segments = parts.length == 0 ? List.of() : ownerOfFolder(parts, 0);
+        return segments.isEmpty() ? null : String.join(".", segments); //$NON-NLS-1$
     }
 
     /** The segments below {@code src}: at least a folder and a file, none empty; empty otherwise. */
@@ -685,18 +685,18 @@ public final class BslModuleAddress
         return form != null && form.isFormModule();
     }
 
-    /** The owner segments of the folders above a module file, or {@code null} for no metadata folder. */
+    /** The owner segments of the folders above a module file, or empty for no metadata folder. */
     private static List<String> ownerOfFolder(String[] parts, int start)
     {
         int count = parts.length - start;
         if (count == 2)
         {
-            return CONFIGURATION_DIRECTORY.equals(parts[start]) ? List.of(ConfigurationRoot.FQN) : null;
+            return CONFIGURATION_DIRECTORY.equals(parts[start]) ? List.of(ConfigurationRoot.FQN) : List.of();
         }
         String type = count % 2 == 1 ? MetadataTypeUtils.getTypeByDirectoryName(parts[start]) : null;
         if (type == null || !isName(parts[start + 1]))
         {
-            return null;
+            return List.of();
         }
         List<String> segments = new ArrayList<>(count - 1);
         segments.add(type);
@@ -706,7 +706,7 @@ public final class BslModuleAddress
             MetadataTypeUtils.NestedKindInfo nested = MetadataTypeUtils.resolveNestedKind(parts[i]);
             if (nested == null || !parts[i].equals(nested.getEnglish() + 's') || !isName(parts[i + 1]))
             {
-                return null;
+                return List.of();
             }
             segments.add(nested.getEnglish());
             segments.add(parts[i + 1]);

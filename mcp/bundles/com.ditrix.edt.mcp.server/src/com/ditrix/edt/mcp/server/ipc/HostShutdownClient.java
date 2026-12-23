@@ -359,7 +359,7 @@ public final class HostShutdownClient
 
     /** Waits, within the exit budget, for the cleanup receipt and the exit of a host that accepted. */
     private static int awaitExit(JsonFrames.Socket socket, SocketChannel channel, ScheduledExecutorService closer,
-        EndpointRegistry.Endpoint endpoint, long timeoutMillis, PrintStream err) throws IOException
+        EndpointRegistry.Endpoint endpoint, long timeoutMillis, PrintStream err)
     {
         // Accepted: the exit budget starts now, so the option means what it documents.
         long exitDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0, timeoutMillis));
