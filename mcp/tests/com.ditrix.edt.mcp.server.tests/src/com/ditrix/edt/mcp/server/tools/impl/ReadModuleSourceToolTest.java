@@ -542,6 +542,27 @@ public class ReadModuleSourceToolTest
     }
 
     @Test
+    public void aStartLinePastTheEndIsRefusedWithTheLineCount() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            CommonModule lines = MdClassFactory.eINSTANCE.createCommonModule();
+            lines.setName("Lines"); //$NON-NLS-1$
+            fixture.config.getCommonModules().add(lines);
+            fixture.file("src/CommonModules/Lines/Module.bsl", "// one\n// two\nLastLineMarker = 3;\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            String past = fixture.call(new ReadModuleSourceTool(),
+                Map.of("fqn", "CommonModule.Lines", "startLine", "900")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            assertTrue(past, past.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(past, past.contains("startLine 900 is past the end of the module: totalLines is 3")); //$NON-NLS-1$
+            assertFalse("the last line is not passed off as the one asked for", past.contains("LastLineMarker")); //$NON-NLS-1$ //$NON-NLS-2$
+            String last = fixture.call(new ReadModuleSourceTool(),
+                Map.of("fqn", "CommonModule.Lines", "startLine", "3", "endLine", "900")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            assertTrue(last, last.contains("startLine: 3\nendLine: 3\n")); //$NON-NLS-1$
+            assertTrue(last, last.contains("LastLineMarker")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
     public void aCommonFormListedByListModulesReadsBackByItsAddress() throws Exception
     {
         try (var fixture = new HeadlessReadFixture())
