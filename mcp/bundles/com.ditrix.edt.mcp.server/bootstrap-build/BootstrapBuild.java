@@ -62,7 +62,7 @@ public final class BootstrapBuild
                 "protocol/McpKeys", "protocol/jsonrpc/ToolCallResult", "protocol/jsonrpc/ToolCallResult$ContentItem",
                 "protocol/jsonrpc/ToolCallResult$ResourceInfo", "protocol/jsonrpc/ToolContentText",
                 "protocol/McpVersions", "protocol/jsonrpc/McpRevision", "protocol/jsonrpc/JsonRpcErrors", "protocol/OutputSizeGuard",
-                "protocol/jsonrpc/JsonRpcResponse", "protocol/jsonrpc/JsonRpcRequest", "protocol/jsonrpc/JsonRpcRequestAdapter",
+                "protocol/Utf16Boundaries", "protocol/jsonrpc/JsonRpcResponse", "protocol/jsonrpc/JsonRpcRequest", "protocol/jsonrpc/JsonRpcRequestAdapter",
                 "protocol/ClientCapabilities", "host/DaemonThreads"))
             {
                 String resource = "com/ditrix/edt/mcp/server/" + name + ".class";
