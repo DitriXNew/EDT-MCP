@@ -59,12 +59,17 @@ public final class ProjectBuildWatchScript
     {
         Job job = sameJob ? reusable : job();
         job.setRule(event == Event.FOREIGN_FAILED ? other : event == Event.UNATTRIBUTED_FAILED ? null : target);
-        IJobChangeEvent notification = mock(IJobChangeEvent.class);
-        when(notification.getJob()).thenReturn(job);
-        when(notification.getResult()).thenReturn(event == Event.TARGET_SUCCEEDED ? Status.OK_STATUS
+        IJobChangeEvent notification = new Ended(job, event == Event.TARGET_SUCCEEDED ? Status.OK_STATUS
             : new Status(IStatus.ERROR, "test", "scripted build failed")); //$NON-NLS-1$ //$NON-NLS-2$
         listener.get().scheduled(notification);
         listener.get().done(notification);
+    }
+
+    /** Not a mock: nothing else holds this event, and Mockito fails when a mock is collected during its own call. */
+    private record Ended(Job getJob, IStatus getResult) implements IJobChangeEvent
+    {
+        @Override public long getDelay() { return 0; }
+        @Override public IStatus getJobGroupResult() { return null; }
     }
 
     private Job job()
