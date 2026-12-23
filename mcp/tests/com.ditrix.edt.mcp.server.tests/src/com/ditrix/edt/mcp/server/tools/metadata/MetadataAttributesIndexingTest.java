@@ -52,17 +52,17 @@ public class MetadataAttributesIndexingTest
         TabularSectionAttribute product = MdClassFactory.eINSTANCE.createTabularSectionAttribute();
         product.setName("Product"); //$NON-NLS-1$
         product.getSynonym().put(EN, "Product"); //$NON-NLS-1$
-        product.setType(typeOf("String")); //$NON-NLS-1$
+        product.setType(typeOf("Number")); //$NON-NLS-1$
         product.setIndexing(Indexing.INDEX);
         product.setFullTextSearch(FullTextSearchUsing.DONT_USE);
         goods.getAttributes().add(product);
         catalog.getTabularSections().add(goods);
 
         String md = f.format(catalog, true, EN);
-        String row = "| Product | Product | String | " + Indexing.INDEX + " | "; //$NON-NLS-1$ //$NON-NLS-2$
+        String row = "| Product | Product | Number | " + Indexing.INDEX + " | "; //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("the column's Indexing cell must show its value, got:\n" + md, md.contains(row)); //$NON-NLS-1$
         assertTrue("the column's Full Text Search cell must show its value, got:\n" + md, //$NON-NLS-1$
-            md.matches("(?s).*\\| Product \\| Product \\| String \\| " + Indexing.INDEX + " \\| [^|]+ \\| " //$NON-NLS-1$ //$NON-NLS-2$
+            md.matches("(?s).*\\| Product \\| Product \\| Number \\| " + Indexing.INDEX + " \\| [^|]+ \\| " //$NON-NLS-1$ //$NON-NLS-2$
                 + FullTextSearchUsing.DONT_USE + " \\|.*")); //$NON-NLS-1$
     }
 
@@ -74,7 +74,7 @@ public class MetadataAttributesIndexingTest
         AccumulationRegisterDimension warehouse = MdClassFactory.eINSTANCE.createAccumulationRegisterDimension();
         warehouse.setName("Warehouse"); //$NON-NLS-1$
         warehouse.getSynonym().put(EN, "Warehouse"); //$NON-NLS-1$
-        warehouse.setType(typeOf("String")); //$NON-NLS-1$
+        warehouse.setType(typeOf("Number")); //$NON-NLS-1$
         warehouse.setIndexing(Indexing.INDEX_WITH_ADDITIONAL_ORDER);
         stock.getDimensions().add(warehouse);
         AccumulationRegisterResource quantity = MdClassFactory.eINSTANCE.createAccumulationRegisterResource();
@@ -85,7 +85,7 @@ public class MetadataAttributesIndexingTest
 
         String md = f.format(stock, true, EN);
         assertTrue("the dimension's Indexing cell must show its value, got:\n" + md, //$NON-NLS-1$
-            md.contains("| Warehouse | Warehouse | String | " + Indexing.INDEX_WITH_ADDITIONAL_ORDER + " | ")); //$NON-NLS-1$ //$NON-NLS-2$
+            md.contains("| Warehouse | Warehouse | Number | " + Indexing.INDEX_WITH_ADDITIONAL_ORDER + " | ")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("a resource has no Indexing and keeps a dash, got:\n" + md, //$NON-NLS-1$
             md.contains("| Quantity | Quantity | Number | - | ")); //$NON-NLS-1$
     }
