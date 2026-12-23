@@ -5,6 +5,8 @@
  */
 package com.ditrix.edt.mcp.server.utils;
 
+import static com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouterTestAccess.description;
+import static com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouterTestAccess.type;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
@@ -29,6 +31,7 @@ import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.EventSubscription;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService.ReferenceCollector;
@@ -52,11 +55,32 @@ public class EventSubscriptionReferencesTest
         assertEquals(2, collector.getTotalCount());
         assertSame(handler, collector.getAllReferences().get(0).sourceObject);
         String report = MetadataReferenceService.formatOutput(FQN, collector);
-        assertTrue(report, report.contains("- EventSubscription.MyBeforeWrite - Handler\n")); //$NON-NLS-1$
-        assertTrue(report, report.contains("- EventSubscription.Localized - Handler\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- EventSubscription.MyBeforeWrite - Handler: MyEventHandlers.BeforeWriteDocument" //$NON-NLS-1$
+            + "; event (not set); source (not set)\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- EventSubscription.Localized - Handler: MyEventHandlers.Run" //$NON-NLS-1$
+            + "; event (not set); source (not set)\n")); //$NON-NLS-1$
         assertFalse(report, report.contains("PrefixOnly")); //$NON-NLS-1$
         assertFalse(report, report.contains("WrongType")); //$NON-NLS-1$
         assertFalse(report, report.contains("MissingMethod")); //$NON-NLS-1$
+    }
+
+    /** The row names the subscription's event and source; a long source is cut after five types. */
+    @Test
+    public void handlerRowNamesTheEventAndTheSource()
+    {
+        EventSubscription subscription = MdClassFactory.eINSTANCE.createEventSubscription();
+        subscription.setName("OnWriteProducts"); //$NON-NLS-1$
+        subscription.setHandler(FQN + ".OnWrite"); //$NON-NLS-1$
+        subscription.setEvent("BeforeWrite"); //$NON-NLS-1$
+        subscription.setSource(description(type("CatalogObject.Products"), type("DocumentObject.Order"), //$NON-NLS-1$ //$NON-NLS-2$
+            type("DocumentObject.Invoice"), type("DocumentObject.Receipt"), type("DocumentObject.Return"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            type("DocumentObject.Transfer"), type("DocumentObject.WriteOff"))); //$NON-NLS-1$ //$NON-NLS-2$
+        ReferenceCollector collector = run(ReferenceSearchBound.of(10, 1000, () -> 0L), subscription);
+
+        String report = MetadataReferenceService.formatOutput(FQN, collector);
+        assertTrue(report, report.contains("- EventSubscription.OnWriteProducts - Handler: MyEventHandlers.OnWrite" //$NON-NLS-1$
+            + "; event BeforeWrite; source CatalogObject.Products, DocumentObject.Order, DocumentObject.Invoice" //$NON-NLS-1$
+            + ", DocumentObject.Receipt, DocumentObject.Return, and 2 more\n")); //$NON-NLS-1$
     }
 
     @Test
@@ -111,7 +135,8 @@ public class EventSubscriptionReferencesTest
         assertSame(job, collector.getAllReferences().get(1).sourceObject);
         assertEquals("Scheduled jobs", collector.getAllReferences().get(1).category); //$NON-NLS-1$
         String report = MetadataReferenceService.formatOutput(FQN, collector);
-        assertTrue(report, report.contains("- EventSubscription.MyBeforeWrite - Handler\n")); //$NON-NLS-1$
+        assertTrue(report, report.contains("- EventSubscription.MyBeforeWrite - Handler: MyEventHandlers.BeforeWriteDocument" //$NON-NLS-1$
+            + "; event (not set); source (not set)\n")); //$NON-NLS-1$
         assertTrue(report, report.contains("- ScheduledJob.NightlyJob - Method name\n")); //$NON-NLS-1$
         assertTrue(report, report.contains("- ScheduledJob.LocalizedJob - Method name\n")); //$NON-NLS-1$
         assertTrue(report, report.contains("- ScheduledJob.BareJob - Method name\n")); //$NON-NLS-1$
