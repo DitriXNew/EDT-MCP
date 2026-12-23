@@ -27,16 +27,13 @@ final class BslTerminators
     {
         for (int i = from; i <= to; i++)
         {
-            if (!mentionsMethodKeyword(lines.get(i)))
-            {
-                continue;
-            }
-            // A reserved word is a legal MEMBER name (grammar rule ExtName), and the newline
-            // after the dot is hidden, so "Object." on one line and "EndProcedure" on the next is
+            // Only a line with a method keyword can end the method. And a reserved word is a legal
+            // MEMBER name (grammar rule ExtName), and the newline after the dot is hidden, so
+            // "Object." on one line and "EndProcedure" on the next is
             // one expression rather than a method end. Skipping it here fails SAFE, unlike the
             // same exemption on the declaration side: a terminator missed by mistake ends the
             // span later or leaves it incomplete, and an incomplete span is a refusal.
-            if (previousMeaningfulLineEndsWithMemberDot(lines, i))
+            if (!mentionsMethodKeyword(lines.get(i)) || previousMeaningfulLineEndsWithMemberDot(lines, i))
             {
                 continue;
             }

@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
+import java.util.Optional;
 import com.google.gson.Gson;
 import com.google.gson.JsonParser;
 
@@ -392,7 +393,7 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         for (int attempt = 0; ; attempt++) {
             try {
                 var vectors = requestOnce(texts, requestTimeout, attempt, retries);
-                if (vectors != null) { return vectors; }
+                if (vectors.isPresent()) { return vectors.get(); }
             } catch (java.net.http.HttpTimeoutException e) {
                 backOff(attempt, retries, "Embedding endpoint timed out");
             } catch (InterruptedException e) {
@@ -412,8 +413,8 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
         return Duration.ofNanos(Math.min(remaining, requestTimeout.toNanos()));
     }
 
-    /** One attempt of {@link #request}: the vectors, or null when a throttled or failed answer should be retried. */
-    private List<float[]> requestOnce(List<String> texts, Duration requestTimeout, int attempt, int retries)
+    /** One attempt of {@link #request}: the vectors, or empty when a throttled or failed answer should be retried. */
+    private Optional<List<float[]>> requestOnce(List<String> texts, Duration requestTimeout, int attempt, int retries)
         throws IOException, InterruptedException {
         checkCancelled();
         var response = send(buildRequest(texts, requestTimeout), requestTimeout);
@@ -422,11 +423,11 @@ final class OpenAiEmbeddingProvider implements EmbeddingProvider {
             long pause = Math.max(250L << attempt, retryAfter(response));
             if (pause > requestTimeout.toMillis()) { throw new RateLimited(); }
             waitDelay(pause);
-            return null;
+            return Optional.empty();
         }
         if (status == 429) { throw new RateLimited(); }
         if (status != 200) { throw new IOException("Embedding endpoint HTTP " + status); }
-        return parseEmbeddings(response, texts.size());
+        return Optional.of(parseEmbeddings(response, texts.size()));
     }
 
     /** Fails with {@code exhausted} once the retries are spent, else waits before the next attempt. */

@@ -38,7 +38,11 @@ final class EnclosingMethods
         /** @return the kind and the name: {@code Function CalcPrice}, or {@code module body} */
         String label()
         {
-            return method == null ? name() : (function ? "Function " : "Procedure ") + method; //$NON-NLS-1$ //$NON-NLS-2$
+            if (method == null)
+            {
+                return name();
+            }
+            return (function ? "Function " : "Procedure ") + method; //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 

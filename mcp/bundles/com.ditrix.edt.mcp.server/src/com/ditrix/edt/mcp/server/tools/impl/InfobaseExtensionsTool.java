@@ -270,7 +270,7 @@ public class InfobaseExtensionsTool implements IMcpTool
         }
         // Only install and update read the file; other actions refuse it as a parameter.
         boolean reads = "install".equals(action) || "update".equals(action); //$NON-NLS-1$ //$NON-NLS-2$
-        return reads ? AllowedRoots.resolve(file, "cfePath").path() : Path.of(""); //$NON-NLS-1$ //$NON-NLS-2$
+        return reads ? AllowedRoots.resolve(file, CFE_PATH).path() : Path.of(""); //$NON-NLS-1$
     }
 
     /** The lifecycle request of the call's arguments. */

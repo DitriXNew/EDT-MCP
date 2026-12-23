@@ -581,18 +581,7 @@ public final class ResourceTextSearch implements IResourceVisitor
     {
         if (scanned == TEMPLATE)
         {
-            try
-            {
-                searchTemplate(candidate.file(), candidate.path());
-            }
-            catch (RegexBudget.Stopped stopped)
-            {
-                throw stopped;
-            }
-            catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
-            {
-                skip(candidate.path(), e);
-            }
+            mergeTemplate(candidate);
             return;
         }
         if (scanned.failure() != null)
@@ -609,16 +598,7 @@ public final class ResourceTextSearch implements IResourceVisitor
             totalMatches++;
             if (collectDetails && collectedMatches < maxResults)
             {
-                int from = Math.max(0, i - contextLines);
-                int to = Math.min(lines.size() - 1, i + contextLines);
-                List<String> context = new ArrayList<>();
-                for (int j = from; j <= to; j++)
-                {
-                    context.add((j + 1) + ": " + lines.get(j)); //$NON-NLS-1$
-                }
-                matchesByFile.computeIfAbsent(candidate.path(), k -> new ArrayList<>())
-                    .add(new Match(i + 1, lines.get(i), context, methodAt(places, n)));
-                collectedMatches++;
+                addMatch(candidate.path(), lines, i, methodAt(places, n));
             }
         }
         if (matched.length > 0)
@@ -631,6 +611,37 @@ public final class ResourceTextSearch implements IResourceVisitor
             }
             updateMethodsWanted();
         }
+    }
+
+    /** Reads and matches a template here, on the caller side; a failed read skips the file and is reported. */
+    private void mergeTemplate(Candidate candidate)
+    {
+        try
+        {
+            searchTemplate(candidate.file(), candidate.path());
+        }
+        catch (RegexBudget.Stopped stopped)
+        {
+            throw stopped;
+        }
+        catch (Exception e) // NOSONAR any read failure skips the file and is reported, never thrown
+        {
+            skip(candidate.path(), e);
+        }
+    }
+
+    /** Adds the match on line {@code i} (0-based) with its context lines. */
+    private void addMatch(String path, List<String> lines, int i, String method)
+    {
+        int from = Math.max(0, i - contextLines);
+        int to = Math.min(lines.size() - 1, i + contextLines);
+        List<String> context = new ArrayList<>();
+        for (int j = from; j <= to; j++)
+        {
+            context.add((j + 1) + ": " + lines.get(j)); //$NON-NLS-1$
+        }
+        matchesByFile.computeIfAbsent(path, k -> new ArrayList<>()).add(new Match(i + 1, lines.get(i), context, method));
+        collectedMatches++;
     }
 
     /** The places of a module's matched lines: from the pool, or found here when it ran before they were wanted. */

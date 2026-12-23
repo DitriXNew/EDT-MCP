@@ -13,6 +13,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
@@ -1771,12 +1772,12 @@ public final class ProjectStateChecker
             {
                 return SearchDependenciesResult.undetermined();
             }
-            Map<String, ProjectState> readiness = scan.readiness();
-            if (readiness == null)
+            Optional<Map<String, ProjectState>> readiness = scan.readiness();
+            if (readiness.isEmpty())
             {
                 return SearchDependenciesResult.undetermined();
             }
-            return SearchDependenciesResult.determined(scan.searchProjects, scan.extensionProjects, readiness);
+            return SearchDependenciesResult.determined(scan.searchProjects, scan.extensionProjects, readiness.get());
         }
         catch (RuntimeException e)
         {
@@ -1974,8 +1975,8 @@ public final class ProjectStateChecker
             return true;
         }
 
-        /** The state of every search project by name, or {@code null} when one is unknown or repeated. */
-        Map<String, ProjectState> readiness()
+        /** The state of every search project by name, or empty when one is unknown or repeated. */
+        Optional<Map<String, ProjectState>> readiness()
         {
             Map<String, ProjectState> readiness = new LinkedHashMap<>();
             for (IProject searchProject : searchProjects)
@@ -1985,10 +1986,10 @@ public final class ProjectStateChecker
                 if (state == null || state.getState() == null
                     || readiness.put(name, state.getState()) != null)
                 {
-                    return null;
+                    return Optional.empty();
                 }
             }
-            return readiness;
+            return Optional.of(readiness);
         }
     }
 
