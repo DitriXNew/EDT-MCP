@@ -31,6 +31,8 @@ import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
+import com._1c.g5.v8.dt.metadata.mdclass.ExternalDataProcessor;
+import com._1c.g5.v8.dt.metadata.mdclass.ExternalReport;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
@@ -418,27 +420,13 @@ public class GetMetadataObjectsToolTest
     public void testModuleColumnsDoNotLoadTheModule()
     {
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
-        Catalog withModule = MdClassFactory.eINSTANCE.createCatalog();
-        withModule.setName("WithModule"); //$NON-NLS-1$
-        Module proxy = BslFactory.eINSTANCE.createModule();
-        ((InternalEObject)proxy).eSetProxyURI(URI.createURI("platform:/resource/P/src/ObjectModule.bsl#/0")); //$NON-NLS-1$
-        withModule.setObjectModule(proxy);
-        Catalog without = MdClassFactory.eINSTANCE.createCatalog();
-        without.setName("Without"); //$NON-NLS-1$
-        config.getCatalogs().add(withModule);
-        config.getCatalogs().add(without);
-        Resource resource = new ResourceImpl(URI.createURI("test:/catalogs")); //$NON-NLS-1$
-        new ResourceSetImpl()
-        {
-            @Override
-            public EObject getEObject(URI uri, boolean loadOnDemand)
-            {
-                throw new AssertionError("the module was loaded"); // EMF ignores a RuntimeException here //$NON-NLS-1$
-            }
-        }.getResources().add(resource);
-        resource.getContents().add(withModule);
-        assertThrows("the fixture must fail a resolving read", AssertionError.class, //$NON-NLS-1$
-            withModule::getObjectModule);
+        Catalog withModules = failingOnLoad(MdClassFactory.eINSTANCE.createCatalog());
+        withModules.setObjectModule(moduleProxy());
+        withModules.setManagerModule(moduleProxy());
+        assertThrows(AssertionError.class, withModules::getObjectModule);
+        assertThrows(AssertionError.class, withModules::getManagerModule);
+        config.getCatalogs().add(withModules);
+        config.getCatalogs().add(MdClassFactory.eINSTANCE.createCatalog());
         List<GetMetadataObjectsTool.MetadataInfo> rows = new ArrayList<>();
 
         new GetMetadataObjectsTool().collectMetadataObjects(config, MetadataTypeUtils.resolve("Catalog"), //$NON-NLS-1$
@@ -446,8 +434,48 @@ public class GetMetadataObjectsToolTest
 
         assertEquals(2, rows.size());
         assertTrue(rows.get(0).hasObjectModule);
-        assertFalse(rows.get(0).hasManagerModule);
+        assertTrue(rows.get(0).hasManagerModule);
         assertFalse(rows.get(1).hasObjectModule);
+        assertFalse(rows.get(1).hasManagerModule);
+    }
+
+    @Test
+    public void testExternalObjectRowsDoNotLoadTheModule()
+    {
+        GetMetadataObjectsTool tool = new GetMetadataObjectsTool();
+        ExternalDataProcessor processor = failingOnLoad(MdClassFactory.eINSTANCE.createExternalDataProcessor());
+        processor.setObjectModule(moduleProxy());
+        ExternalReport report = failingOnLoad(MdClassFactory.eINSTANCE.createExternalReport());
+        report.setObjectModule(moduleProxy());
+        assertThrows(AssertionError.class, processor::getObjectModule);
+        assertThrows(AssertionError.class, report::getObjectModule);
+
+        assertTrue(tool.externalRow(processor, "ExternalDataProcessor").hasObjectModule); //$NON-NLS-1$
+        assertTrue(tool.externalRow(report, "ExternalReport").hasObjectModule); //$NON-NLS-1$
+        assertFalse(tool.externalRow(MdClassFactory.eINSTANCE.createExternalReport(), "ExternalReport").hasObjectModule); //$NON-NLS-1$
+    }
+
+    private static Module moduleProxy()
+    {
+        Module proxy = BslFactory.eINSTANCE.createModule();
+        ((InternalEObject)proxy).eSetProxyURI(URI.createURI("platform:/resource/P/src/Module.bsl#/0")); //$NON-NLS-1$
+        return proxy;
+    }
+
+    /** Puts the object where resolving any proxy it holds fails. An Error: EMF ignores a RuntimeException here. */
+    private static <T extends EObject> T failingOnLoad(T object)
+    {
+        Resource resource = new ResourceImpl(URI.createURI("test:/objects")); //$NON-NLS-1$
+        new ResourceSetImpl()
+        {
+            @Override
+            public EObject getEObject(URI uri, boolean loadOnDemand)
+            {
+                throw new AssertionError("the module was loaded"); //$NON-NLS-1$
+            }
+        }.getResources().add(resource);
+        resource.getContents().add(object);
+        return object;
     }
 
     private static CommonModule metadataObject(String name, String englishSynonym,

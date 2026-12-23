@@ -379,12 +379,16 @@ public class GetMetadataObjectsTool implements IMcpTool
     private int collectExternalObjects(MetadataScope scope, String typeToken, PageWindow page,
         String filter, FilterMode filterMode, String language)
     {
-        return collectPage(scope.objects(typeToken), page, filter, filterMode, language, object -> {
-            MetadataInfo info = createMetadataInfo(object, typeToken);
-            // An external data processor / report carries an object module and no manager one.
-            info.hasObjectModule = hasFeatureValue(object, FEATURE_OBJECT_MODULE);
-            return info;
-        });
+        return collectPage(scope.objects(typeToken), page, filter, filterMode, language,
+            object -> externalRow(object, typeToken));
+    }
+
+    /** The row of an external data processor / report: it carries an object module and no manager one. */
+    MetadataInfo externalRow(MdObject object, String typeToken)
+    {
+        MetadataInfo info = createMetadataInfo(object, typeToken);
+        info.hasObjectModule = hasFeatureValue(object, FEATURE_OBJECT_MODULE);
+        return info;
     }
 
     /**
