@@ -550,6 +550,19 @@ public final class ExtensionOriginUtils
     }
 
     /**
+     * The name of an extension's base project: the linked one ({@link #resolveBaseProject(IProject)}), else the one
+     * its manifest declares ({@link #declaredBaseProjectName(IProject)}), else {@code null}.
+     *
+     * @param extensionProject the extension project (may be {@code null})
+     * @return the base project's name, or {@code null} when none can be named
+     */
+    public static String baseProjectName(IProject extensionProject)
+    {
+        IProject base = resolveBaseProject(extensionProject);
+        return base != null ? base.getName() : declaredBaseProjectName(extensionProject);
+    }
+
+    /**
      * The name of the base project a dependent project declares in {@code DT-INF/PROJECT.PMF}
      * ({@code Base-Project}) - what a message names while the runtime parent
      * ({@link #resolveBaseProject(IProject)}) is not wired yet. Read once and not guarded like

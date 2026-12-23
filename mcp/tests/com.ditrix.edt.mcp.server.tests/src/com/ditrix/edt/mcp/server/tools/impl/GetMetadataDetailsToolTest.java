@@ -1254,8 +1254,15 @@ public class GetMetadataDetailsToolTest
     /** Runs the default view for one FQN; vendor support is not asked (no editing service). */
     private static String renderDefaultView(MetadataScope scope, String fqn, List<String[]> failures)
     {
-        MetadataDetailsRead.RenderContext ctx =
-            new MetadataDetailsRead.RenderContext(null, scope, null, "en", false, false, false, 0); //$NON-NLS-1$
+        return renderDefaultView(scope, fqn, failures, false);
+    }
+
+    /** Runs the default view for one FQN, read in a configuration or in an extension project. */
+    private static String renderDefaultView(MetadataScope scope, String fqn, List<String[]> failures,
+        boolean isExtensionProject)
+    {
+        MetadataDetailsRead.RenderContext ctx = new MetadataDetailsRead.RenderContext(null, scope, null, "en", //$NON-NLS-1$
+            false, false, isExtensionProject, 0);
         StringBuilder sb = new StringBuilder();
         VendorSupportGuard.setServiceForTests(() -> null);
         try
@@ -1299,6 +1306,35 @@ public class GetMetadataDetailsToolTest
                 md.contains("## Subsystem: Sales")); //$NON-NLS-1$
             assertTrue(md, md.contains("**Origin:** core")); //$NON-NLS-1$
         }
+    }
+
+    @Test
+    public void testAnAdoptedCopySaysItListsOnlyWhatTheExtensionHolds()
+    {
+        // Read in an extension, an adopted copy renders like a whole object; its Origin line says it is
+        // not one. No base project can be named here (no workspace project), so none is.
+        Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
+        config.setName("Ext"); //$NON-NLS-1$
+        config.setObjectBelonging(ObjectBelonging.ADOPTED);
+        Catalog adopted = MdClassFactory.eINSTANCE.createCatalog();
+        adopted.setName("Products"); //$NON-NLS-1$
+        adopted.setObjectBelonging(ObjectBelonging.ADOPTED);
+        config.getCatalogs().add(adopted);
+        Catalog own = MdClassFactory.eINSTANCE.createCatalog();
+        own.setName("ext_Channels"); //$NON-NLS-1$
+        config.getCatalogs().add(own);
+        MetadataScope scope = MetadataScope.ofConfiguration(config);
+
+        List<String[]> failures = new ArrayList<>();
+        String md = renderDefaultView(scope, "Catalog.Products", failures, true); //$NON-NLS-1$
+        assertTrue(failures.toString(), failures.isEmpty());
+        assertTrue(md, md.contains("\n**Origin:** core (adopted) - an adopted copy: it lists only the members " //$NON-NLS-1$
+            + "this extension adopted or added; read the object in the base project for the rest.\n")); //$NON-NLS-1$
+
+        String ownMd = renderDefaultView(scope, "Catalog.ext_Channels", failures, true); //$NON-NLS-1$
+        assertTrue(failures.toString(), failures.isEmpty());
+        assertTrue(ownMd, ownMd.contains("\n**Origin:** extension\n")); //$NON-NLS-1$
+        assertFalse(ownMd, ownMd.contains("adopted copy")); //$NON-NLS-1$
     }
 
     @Test

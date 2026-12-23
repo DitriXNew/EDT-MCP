@@ -12,6 +12,7 @@ import org.eclipse.emf.ecore.EObject;
 
 import com._1c.g5.v8.dt.metadata.mdclass.BasicCommand;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
@@ -30,11 +31,10 @@ final class MetadataFormsAndCommands
     static void formatFormsCollection(StringBuilder sb, String name, Collection<?> forms, String language)
     {
         MetadataTable.addSectionHeader(sb, name);
-        // An Origin column is added only when at least one form is ADOPTED, i.e. this is an
-        // extension's adopted object whose form(s) override the base. It marks which form is
-        // overridden (core (adopted)) vs the extension's own (extension). A base configuration
-        // never holds adopted forms, so its output is unchanged.
-        boolean showOrigin = anyAdopted(forms);
+        // An Origin column is added only for an extension's adopted object - its owner or at least
+        // one form is ADOPTED. It marks which form is overridden (core (adopted)) vs the extension's
+        // own (extension). A base configuration never holds adopted objects, so its output is unchanged.
+        boolean showOrigin = showOriginColumn(forms);
         if (showOrigin)
         {
             MetadataTable.startTable(sb, "Name", UniversalMetadataFormatter.SYNONYM_TOKEN, "Form Type", UniversalMetadataFormatter.ORIGIN_TOKEN); //$NON-NLS-1$ //$NON-NLS-2$
@@ -69,11 +69,47 @@ final class MetadataFormsAndCommands
     }
 
     /**
-     * True when the collection holds at least one ADOPTED metadata object — i.e. an extension's
-     * adopted object whose members override the base. Used to add an Origin column only where it
-     * is meaningful, leaving a base configuration's output unchanged.
+     * True when the members belong to an extension's adopted object: a member is ADOPTED, or the
+     * object that holds them is. An adopted copy lists only what the extension adopted or added, so
+     * even a table of the extension's own members needs the column to tell them from base ones.
+     * A base configuration and an extension's own object keep their original columns.
      */
-    static boolean anyAdopted(Collection<?> items)
+    static boolean showOriginColumn(Collection<?> items)
+    {
+        return anyAdopted(items) || ownerAdopted(items);
+    }
+
+    /**
+     * True when an object holding the members - the owner, or for a tabular section's columns also
+     * the object that holds the section - is ADOPTED. Members of one collection share their owner,
+     * so the first member's chain answers; the configuration root is never treated as an owner.
+     */
+    private static boolean ownerAdopted(Collection<?> items)
+    {
+        for (Object item : items)
+        {
+            if (item instanceof EObject)
+            {
+                EObject container = ((EObject) item).eContainer();
+                while (container instanceof MdObject && !(container instanceof Configuration))
+                {
+                    if (((MdObject) container).getObjectBelonging() == ObjectBelonging.ADOPTED)
+                    {
+                        return true;
+                    }
+                    container = container.eContainer();
+                }
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when the collection holds at least one ADOPTED metadata object — i.e. an extension's
+     * adopted object whose members override the base.
+     */
+    private static boolean anyAdopted(Collection<?> items)
     {
         for (Object item : items)
         {
@@ -88,7 +124,7 @@ final class MetadataFormsAndCommands
     /**
      * The origin label for a member of an extension's adopted object: an ADOPTED member overrides
      * the base (core (adopted)); a NATIVE member is the extension's own (extension). Only called
-     * for collections where {@link #anyAdopted(Collection)} is true.
+     * for collections where {@link #showOriginColumn(Collection)} is true.
      */
     static String originCell(MdObject item)
     {
