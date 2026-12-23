@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 
 import harness
 from harness import (
+    project_digests,
     module_address,
     module_file,
     call, assert_ok, assert_error, assert_error_quality, assert_contains, assert_no_diff_rel,
@@ -96,14 +97,7 @@ def _attribute_row(owner_fqn, attribute, project=None):
 
 def _source_state():
     """Every file of the source project with its digest (a refusal must not write a byte there)."""
-    root = os.path.join(REPO_ROOT, *PROJECT_REL.split("/"))
-    state = {}
-    for folder, _dirs, files in os.walk(root):
-        for name in files:
-            path = os.path.join(folder, name)
-            with open(path, "rb") as stream:
-                state[os.path.relpath(path, root)] = hashlib.sha256(stream.read()).hexdigest()
-    return state
+    return project_digests(PROJECT_REL)
 
 
 def _assert_source_unchanged(before, ctx):

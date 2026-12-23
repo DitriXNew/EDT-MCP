@@ -2592,6 +2592,24 @@ def diff_rel(rel):
     return _git("diff", "--", rel).stdout
 
 
+def project_digests(rel):
+    """Every file under the project at `rel` with its digest, to prove a call wrote nothing there.
+
+    The order of Configuration.mdo's lines does not count: 1C:Code style V8's autosort moves a seeded object to
+    its alphabetical place on its own schedule, after EDT already reads ready. An added, lost or changed line does."""
+    root = os.path.join(REPO_ROOT, *rel.split("/"))
+    digests = {}
+    for folder, _dirs, files in os.walk(root):
+        for name in files:
+            path = os.path.join(folder, name)
+            with open(path, "rb") as stream:
+                content = stream.read()
+            if name == "Configuration.mdo":
+                content = b"\n".join(sorted(content.splitlines()))
+            digests[os.path.relpath(path, root)] = hashlib.sha256(content).hexdigest()
+    return digests
+
+
 def read_fixture_file(rel, relpath):
     """Read a file inside a fixture path other than the base project."""
     with open(os.path.join(REPO_ROOT, *rel.split("/"), *relpath.split("/")), encoding="utf-8") as f:
