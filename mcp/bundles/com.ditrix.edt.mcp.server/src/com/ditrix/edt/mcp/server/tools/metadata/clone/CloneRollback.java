@@ -28,7 +28,8 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.IPath;
 
-import com.ditrix.edt.mcp.server.utils.NativeMetadataClone;
+import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.CopyWrites;
 
 /**
  * The files of a native copy whose BM transaction rolled back. EDT's copier writes the external files of the clone
@@ -45,28 +46,50 @@ final class CloneRollback
      */
     record Outcome(List<String> removed, List<String> remaining, List<String> kept)
     {
+        /** This outcome and a later one; each path is named once. */
+        private Outcome and(Outcome later)
+        {
+            return new Outcome(union(removed, later.removed), union(remaining, later.remaining),
+                union(kept, later.kept));
+        }
+
+        private static List<String> union(List<String> first, List<String> second)
+        {
+            Set<String> all = new LinkedHashSet<>(first);
+            all.addAll(second);
+            return List.copyOf(all);
+        }
     }
 
     private static final LinkOption[] NO_FOLLOW = {LinkOption.NOFOLLOW_LINKS};
     private static final int ALL_MEMBERS = IContainer.INCLUDE_HIDDEN | IContainer.INCLUDE_TEAM_PRIVATE_MEMBERS;
 
     /** The copiers of this call; the transaction body adds each before it copies. */
-    final List<NativeMetadataClone> copiers = new CopyOnWriteArrayList<>();
+    final List<CopyWrites> copiers = new CopyOnWriteArrayList<>();
     private final AtomicBoolean bodyFailed = new AtomicBoolean();
     private final AtomicReference<Outcome> outcome = new AtomicReference<>();
+    /** What removing the files of the attempts BM rolled back and ran again did. */
+    private final AtomicReference<Outcome> earlier = new AtomicReference<>(new Outcome(List.of(), List.of(), List.of()));
+    private final AtomicReference<IProject> target = new AtomicReference<>();
 
     /**
      * Runs one attempt of the BM task body. A throw from it makes BM roll that transaction back; BM may run the body
-     * again (a deadlock retry), so only the last attempt decides.
+     * again (a deadlock retry), so only the last attempt decides. The files of the attempt before are removed first:
+     * the copy refuses a target that exists.
      */
     <T> T body(Supplier<T> body)
     {
-        bodyFailed.set(false);
+        if (bodyFailed.getAndSet(false) && !copiers.isEmpty())
+        {
+            Outcome undone = removeWritten(target.get());
+            copiers.clear();
+            earlier.updateAndGet(before -> before.and(undone));
+        }
         try
         {
             return body.get();
         }
-        catch (RuntimeException e)
+        catch (RuntimeException | Error e) // NOSONAR BM's deadlock signal is an Error; it is rethrown unchanged
         {
             bodyFailed.set(true);
             throw e;
@@ -79,6 +102,7 @@ final class CloneRollback
      */
     <T> T write(IProject project, Supplier<T> write)
     {
+        target.set(project);
         try
         {
             return write.get();
@@ -96,34 +120,39 @@ final class CloneRollback
     /** A cleanup failure never replaces {@code failure}; when the writes cannot even be listed the outcome stays unknown. */
     private void cleanUp(IProject project, RuntimeException failure)
     {
-        List<String> files = new ArrayList<>();
-        Set<String> folders = new LinkedHashSet<>();
-        List<String> uncertain = new ArrayList<>();
         try
         {
-            for (NativeMetadataClone copier : copiers)
-            {
-                files.addAll(copier.writtenFiles());
-                folders.addAll(copier.createdFolders());
-                uncertain.addAll(copier.uncertainWrites());
-            }
+            outcome.set(earlier.get().and(removeWritten(project)));
         }
         catch (RuntimeException listing)
         {
             failure.addSuppressed(listing);
-            return;
+        }
+    }
+
+    /** Removes what the registered copiers wrote; throws only when their writes cannot be listed. */
+    private Outcome removeWritten(IProject project)
+    {
+        List<String> files = new ArrayList<>();
+        Set<String> folders = new LinkedHashSet<>();
+        List<String> uncertain = new ArrayList<>();
+        for (CopyWrites copier : copiers)
+        {
+            files.addAll(copier.writtenFiles());
+            folders.addAll(copier.createdFolders());
+            uncertain.addAll(copier.uncertainWrites());
         }
         try
         {
-            outcome.set(remove(project, files, folders, uncertain));
+            return remove(project, files, folders, uncertain);
         }
         catch (RuntimeException cleanup)
         {
-            failure.addSuppressed(cleanup);
+            Log.warning("Could not remove the files of a rolled-back clone: " + cleanup); //$NON-NLS-1$
             List<String> all = new ArrayList<>(files);
             folders.forEach(folder -> all.add(folder + "/"));
             all.addAll(uncertain);
-            outcome.set(new Outcome(List.of(), List.copyOf(all), List.of()));
+            return new Outcome(List.of(), List.copyOf(all), List.of());
         }
     }
 

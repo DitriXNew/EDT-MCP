@@ -818,6 +818,10 @@ def _is_transient_building(result):
                         and result.structured.get("success") is False)
     if not result.is_error and not structured_error:
         return False
+    # A committed or possibly still running write is not a refusal, whatever its text says.
+    if isinstance(result.structured, dict) and (result.structured.get("mutationCommitted")
+                                                or result.structured.get("mutationOutcomeUnknown")):
+        return False
     return bool(_BUILDING_REFUSAL_RE.search(result.error_text()))
 
 
@@ -2592,11 +2596,17 @@ def diff_rel(rel):
     return _git("diff", "--", rel).stdout
 
 
+# A run of root-level lines of one collection, such as `  <catalogs>Catalog.Goods</catalogs>`; the default roles
+# are no such list.
+_TOP_OBJECT_LIST_RE = re.compile(rb"^  <((?!default)\w+)>\w+\.[^<\r\n]+</\1>\r?\n(?:  <\1>\w+\.[^<\r\n]+</\1>\r?\n)+",
+                                 re.MULTILINE)
+
+
 def project_digests(rel):
     """Every file under the project at `rel` with its digest, to prove a call wrote nothing there.
 
-    The order of Configuration.mdo's lines does not count: 1C:Code style V8's autosort moves a seeded object to
-    its alphabetical place on its own schedule, after EDT already reads ready. An added, lost or changed line does."""
+    In Configuration.mdo the order inside each list of top objects does not count: 1C:Code style V8's autosort
+    moves a seeded object to its alphabetical place on its own schedule, after EDT already reads ready."""
     root = os.path.join(REPO_ROOT, *rel.split("/"))
     digests = {}
     for folder, _dirs, files in os.walk(root):
@@ -2605,7 +2615,7 @@ def project_digests(rel):
             with open(path, "rb") as stream:
                 content = stream.read()
             if name == "Configuration.mdo":
-                content = b"\n".join(sorted(content.splitlines()))
+                content = _TOP_OBJECT_LIST_RE.sub(lambda run: b"".join(sorted(run.group(0).splitlines(True))), content)
             digests[os.path.relpath(path, root)] = hashlib.sha256(content).hexdigest()
     return digests
 

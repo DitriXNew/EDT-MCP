@@ -49,6 +49,14 @@ class BuildingRefusalRecordTest(unittest.TestCase):
         self.addCleanup(patch.stop)
         del HARNESS._BUILDING_REFUSALS_SEEN[:]
 
+    def test_a_write_that_may_have_happened_is_never_sent_again(self):
+        for marker in ("mutationCommitted", "mutationOutcomeUnknown"):
+            answer = _error(WORDED)
+            answer["result"]["structuredContent"] = {"success": False, "error": WORDED, marker: True}
+            self.assertFalse(HARNESS._is_transient_building(HARNESS.Result(answer)), marker)
+            del answer["result"]["structuredContent"][marker]
+            self.assertTrue(HARNESS._is_transient_building(HARNESS.Result(answer)))
+
     def test_a_retried_refusal_is_recorded_and_the_final_answer_is_returned(self):
         answers = [_error(WORDED), _success("done")]
         with mock.patch.object(HARNESS, "_post", side_effect=lambda *a: answers.pop(0)), \

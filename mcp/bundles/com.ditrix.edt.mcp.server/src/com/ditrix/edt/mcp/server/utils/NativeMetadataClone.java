@@ -65,7 +65,7 @@ import com.google.inject.Injector;
 import org.eclipse.xtext.naming.IQualifiedNameProvider;
 
 /** EDT's paste copier with the requested root name chosen BEFORE attachment and file copying. */
-public final class NativeMetadataClone extends AttachingModelObjectCopier
+public final class NativeMetadataClone extends AttachingModelObjectCopier implements CopyWrites
 {
     private final MdObject source;
     private final String newName;
@@ -187,6 +187,7 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     }
 
     /** Destination project-relative paths of every file this copier started to write, in order. */
+    @Override
     public List<String> writtenFiles()
     {
         return List.copyOf(writtenFiles);
@@ -531,6 +532,7 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     }
 
     /** Folder patterns whose content this copier may have written but could not list; never confirmed absent. */
+    @Override
     public List<String> uncertainWrites()
     {
         return List.copyOf(uncertainWrites);
@@ -576,6 +578,7 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier
     }
 
     /** Project-relative folders this copier's writes created, outermost first. */
+    @Override
     public List<String> createdFolders()
     {
         return List.copyOf(createdFolders);

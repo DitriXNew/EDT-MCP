@@ -192,6 +192,12 @@ public final class BoundedJob
             return stage.compareAndSet(Stage.NOT_ENTERED, Stage.ENTERED);
         }
 
+        /** Whether the platform was called and has not returned. */
+        boolean isEntered()
+        {
+            return stage.get() == Stage.ENTERED;
+        }
+
         /** Records that the platform call returned or raised. */
         public void returned()
         {

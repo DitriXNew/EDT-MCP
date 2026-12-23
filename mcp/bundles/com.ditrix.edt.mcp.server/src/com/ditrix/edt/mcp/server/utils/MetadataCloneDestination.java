@@ -442,18 +442,12 @@ public final class MetadataCloneDestination
     {
         String kind = source.eClass().getName();
         content.append("\ntarget=").append(projectName).append(":extension=").append(extension).append('\n');
-        MetadataClonePlan.appendModel(content, Collections.singletonMap("targetConfiguration", configuration));
-        for (MdObject sibling : MetadataTypeUtils.getObjects(configuration, kind))
-        {
-            content.append("target:").append(sibling.getName()).append(':').append(sibling.getUuid()).append('\n');
-        }
+        MetadataClonePlan.appendModel(content, Collections.singletonMap("targetConfiguration", configuration), true);
+        MetadataClonePlan.appendSiblings(content, "target:", MetadataTypeUtils.getObjects(configuration, kind));
         if (base != null)
         {
             content.append("base=").append(baseProjectName).append('\n');
-            for (MdObject sibling : MetadataTypeUtils.getObjects(base, kind))
-            {
-                content.append("base:").append(sibling.getName()).append(':').append(sibling.getUuid()).append('\n');
-            }
+            MetadataClonePlan.appendSiblings(content, "base:", MetadataTypeUtils.getObjects(base, kind));
         }
         content.append("missing=").append(missing).append('\n');
     }

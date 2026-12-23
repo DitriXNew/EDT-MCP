@@ -788,6 +788,15 @@ public class MetadataClonePlanTest
         assertNotEquals(changedFile, changedDestination);
         roleRights.setSetForNewObjects(true);
         assertNotEquals(changedDestination, hash.apply("Requested"));
+
+        com._1c.g5.v8.dt.metadata.mdclass.Role second = MdClassFactory.eINSTANCE.createRole();
+        second.setName("Another");
+        config.getRoles().add(second);
+        String beforeAutosort = hash.apply("Requested");
+        config.getCatalogs().move(0, 1);
+        config.getRoles().move(0, 1);
+        assertEquals("autosort between the preview and its confirm is no drift", beforeAutosort,
+            hash.apply("Requested"));
     }
 
     @Test

@@ -720,7 +720,8 @@ public final class MetadataClonePlan
         // The destination's project kind decides whether the copy keeps extension properties.
         content.append("extensionProject=").append(extensionProject).append('\n');
         appendModel(content, graph);
-        appendModel(content, Collections.singletonMap("configuration", config));
+        // Autosort may move an object a previous call created between the preview and its confirm.
+        appendModel(content, Collections.singletonMap("configuration", config), true);
         IFile rootFile = fs.getFile(source);
         requireFile(rootFile, "source metadata");
         if (destination == null)
@@ -743,7 +744,7 @@ public final class MetadataClonePlan
             // The owners live in the source project; the clone is never written there.
             relations.forEach(relation -> relation.getAsJsonObject().addProperty(TRANSFER_SUPPORT, REPORTED_ONLY));
         }
-        content.append(relations).append('\n');
+        content.append(relations.asList().stream().map(String::valueOf).sorted().toList()).append('\n');
         appendRoles(content, config);
         appendTransfers(content, config, relations, transfer);
         ReferenceScanResult scan = scanReferences
@@ -804,15 +805,21 @@ public final class MetadataClonePlan
 
     private static void appendSiblings(StringBuilder content, Configuration config, MdObject source)
     {
-        for (MdObject sibling : MetadataTypeUtils.getObjects(config, source.eClass().getName()))
-        {
-            content.append(sibling.getName()).append(':').append(sibling.getUuid()).append('\n');
-        }
+        appendSiblings(content, "", MetadataTypeUtils.getObjects(config, source.eClass().getName()));
+    }
+
+    /** One line per object, in an order the objects' own list does not decide. */
+    static void appendSiblings(StringBuilder content, String prefix, Collection<? extends MdObject> siblings)
+    {
+        siblings.stream().map(sibling -> prefix + sibling.getName() + ':' + sibling.getUuid() + '\n').sorted()
+            .forEach(content::append);
     }
 
     private static void appendRoles(StringBuilder content, Configuration config)
     {
-        for (Role role : config.getRoles())
+        List<Role> roles = new ArrayList<>(config.getRoles());
+        roles.sort(java.util.Comparator.comparing(role -> String.valueOf(role.getName())));
+        for (Role role : roles)
         {
             content.append(role.getName()).append(':').append(role.getUuid());
             if (role.getRights() instanceof RoleDescription)
@@ -1117,7 +1124,8 @@ public final class MetadataClonePlan
         appendModel(text, graph, false);
     }
 
-    private static void appendModel(StringBuilder text, Map<String, EObject> graph, boolean anyObjectOrder)
+    /** With {@code anyObjectOrder} the order of metadata objects in their lists does not count. */
+    static void appendModel(StringBuilder text, Map<String, EObject> graph, boolean anyObjectOrder)
     {
         for (Map.Entry<String, EObject> entry : graph.entrySet())
         {
