@@ -3,6 +3,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.common.util.URI;
@@ -29,18 +30,20 @@ public final class BslScopeCaches
     }
 
     /**
-     * Drops the scopes EDT caches per project, as EDT does when a project starts; it rebuilds them on demand.
-     * An extension module is linked through its base project's scopes too, so every project is covered.
+     * Drops the scopes EDT caches for a project, as EDT does when the project starts; it rebuilds them on demand.
+     * A dependent project's modules are linked through its base project's scopes too, so those are dropped as well.
      *
-     * @param project any project of the workspace
+     * @param project the project that owns the module
      * @return whether the scopes were dropped
      */
     static boolean dropProjectScopes(IProject project)
     {
-        return dropProjectScopes(project, () -> provider(BslModuleUtils.BSL_LOOKUP_URI));
+        return dropProjectScopes(project, ExtensionOriginUtils::resolveBaseProject,
+            () -> provider(BslModuleUtils.BSL_LOOKUP_URI));
     }
 
-    static boolean dropProjectScopes(IProject project, Supplier<BslCachedScopeProvider> provider)
+    static boolean dropProjectScopes(IProject project, UnaryOperator<IProject> baseOf,
+        Supplier<BslCachedScopeProvider> provider)
     {
         try
         {
@@ -49,10 +52,11 @@ public final class BslScopeCaches
             {
                 return false;
             }
-            for (IProject each : project.getWorkspace().getRoot().getProjects())
+            drop(scopes, project);
+            IProject base = baseOf.apply(project);
+            if (base != null)
             {
-                scopes.clearPropertyScopes(each);
-                scopes.clearTypeItemsScopes(each);
+                drop(scopes, base);
             }
             return true;
         }
@@ -61,5 +65,11 @@ public final class BslScopeCaches
             Log.warning("BSL project scopes cannot be dropped on this EDT: " + e); //$NON-NLS-1$
             return false;
         }
+    }
+
+    private static void drop(BslCachedScopeProvider scopes, IProject project)
+    {
+        scopes.clearPropertyScopes(project);
+        scopes.clearTypeItemsScopes(project);
     }
 }

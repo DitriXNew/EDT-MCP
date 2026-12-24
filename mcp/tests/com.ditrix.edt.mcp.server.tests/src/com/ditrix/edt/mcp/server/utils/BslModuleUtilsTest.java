@@ -1436,29 +1436,31 @@ public class BslModuleUtilsTest
     }
 
     @Test
-    public void testProjectScopesAreDroppedForEveryProjectOfTheWorkspace()
+    public void testScopesAreDroppedForTheProjectAndItsBaseOnly()
     {
         var scopes = new com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider();
         IProject base = mock(IProject.class);
         IProject extension = mock(IProject.class);
-        var root = mock(org.eclipse.core.resources.IWorkspaceRoot.class);
-        var workspace = mock(org.eclipse.core.resources.IWorkspace.class);
-        when(extension.getWorkspace()).thenReturn(workspace);
-        when(workspace.getRoot()).thenReturn(root);
-        when(root.getProjects()).thenReturn(new IProject[] {base, extension});
-        for (IProject project : List.of(base, extension))
+        IProject unrelated = mock(IProject.class);
+        for (IProject project : List.of(base, extension, unrelated))
         {
             scopes.addPropertyScope(project, org.eclipse.xtext.scoping.IScope.NULLSCOPE);
             scopes.addTypeItemScope(project, org.eclipse.xtext.scoping.IScope.NULLSCOPE);
         }
-        assertTrue(BslScopeCaches.dropProjectScopes(extension, () -> scopes));
+        assertTrue(BslScopeCaches.dropProjectScopes(extension, project -> base, () -> scopes));
         for (IProject project : List.of(base, extension))
         {
             assertNull(scopes.getPropertyScope(project));
             assertNull(scopes.getTypeItemScope(project));
         }
-        assertFalse(BslScopeCaches.dropProjectScopes(extension, () -> null));
-        assertFalse(BslScopeCaches.dropProjectScopes(extension, () -> { throw new NoSuchMethodError("gone"); })); //$NON-NLS-1$
+        assertSame(org.eclipse.xtext.scoping.IScope.NULLSCOPE, scopes.getPropertyScope(unrelated));
+        assertSame(org.eclipse.xtext.scoping.IScope.NULLSCOPE, scopes.getTypeItemScope(unrelated));
+        assertTrue("a configuration has no base", //$NON-NLS-1$
+            BslScopeCaches.dropProjectScopes(unrelated, project -> null, () -> scopes));
+        assertNull(scopes.getPropertyScope(unrelated));
+        assertFalse(BslScopeCaches.dropProjectScopes(extension, project -> null, () -> null));
+        assertFalse(BslScopeCaches.dropProjectScopes(extension, project -> null,
+            () -> { throw new NoSuchMethodError("gone"); })); //$NON-NLS-1$
     }
 
     @Test
