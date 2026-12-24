@@ -11,6 +11,7 @@ import com.ditrix.edt.mcp.server.utils.LaunchConflictWatches;
 import com.ditrix.edt.mcp.server.utils.LaunchSessionLookup;
 import com.ditrix.edt.mcp.server.utils.LaunchAttribution;
 import com.ditrix.edt.mcp.server.utils.LaunchShells;
+import com.ditrix.edt.mcp.server.utils.LaunchSyncStates;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -2111,15 +2112,14 @@ public class UpdateDatabaseTool implements IMcpTool
      */
     static String unconfirmedUpdateMessage(ApplicationUpdateState stateAfter)
     {
-        if (stateAfter == ApplicationUpdateState.INCREMENTAL_UPDATE_REQUIRED
-            || stateAfter == ApplicationUpdateState.FULL_UPDATE_REQUIRED)
+        if (LaunchSyncStates.needsUpdate(stateAfter))
         {
             return "The update call returned, but EDT reports stateAfter " + stateAfter.name() //$NON-NLS-1$
                 + ": the infobase still needs an update, so this call is not confirmed as applied. " //$NON-NLS-1$
                 + "Dependent extensions can keep the base in this state after an incremental update; " //$NON-NLS-1$
                 + "preview again with fullUpdate=true, or check the extensions of the infobase first."; //$NON-NLS-1$
         }
-        if (stateAfter == ApplicationUpdateState.BEING_UPDATED)
+        if (LaunchSyncStates.isInProgress(stateAfter))
         {
             return "The update call returned while EDT still reports stateAfter BEING_UPDATED, so the update " //$NON-NLS-1$
                 + "is not confirmed yet. Do not call update_database again: poll get_applications until " //$NON-NLS-1$

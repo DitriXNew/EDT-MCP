@@ -9,7 +9,7 @@ package com.ditrix.edt.mcp.server.utils;
 import com.e1c.g5.dt.applications.ApplicationUpdateState;
 
 /** Classification of EDT update states and polling windows. */
-final class LaunchSyncStates
+public final class LaunchSyncStates
 {
     private LaunchSyncStates() { }
 
@@ -144,13 +144,13 @@ final class LaunchSyncStates
     }
 
     /** {@code true} iff {@code state} means the IB requires a (full/incremental) update. */
-    static boolean needsUpdate(ApplicationUpdateState state)
+    public static boolean needsUpdate(ApplicationUpdateState state)
     {
         return classify(state) == SyncCategory.NEEDS_UPDATE;
     }
 
     /** {@code true} iff an update is currently in progress for the IB. */
-    static boolean isInProgress(ApplicationUpdateState state)
+    public static boolean isInProgress(ApplicationUpdateState state)
     {
         return classify(state) == SyncCategory.IN_PROGRESS;
     }
