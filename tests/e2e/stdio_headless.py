@@ -72,6 +72,19 @@ def bootstrap_runtime(jar):
     return directory / directory.joinpath("current").read_text(encoding="utf-8").strip()
 
 
+def dump_threads(java, host, target):
+    """Write the threads of a host that is still running to `target`; the reason it did not exit is only there."""
+    if host.poll() is not None:
+        return "the host has exited since"
+    try:
+        dump = subprocess.run([str(Path(java).parent / "jcmd"), str(host.pid), "Thread.print", "-l"],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        target.write_bytes(dump.stdout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return "no thread dump: " + type(error).__name__
+    return "thread dump: " + target.name
+
+
 def run_command_stop(java, install, root):
     """The external stop command against its own real host: the wrapper's exact call.
 
@@ -109,9 +122,11 @@ def run_command_stop(java, install, root):
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                 text=True, timeout=300,
             )
-            assert stop.returncode == 0, (
-                "The stop command must succeed before the parent reaps the host: exit "
-                + str(stop.returncode) + " stderr=" + stop.stderr.strip())
+            if stop.returncode != 0:
+                raise AssertionError(
+                    "The stop command must succeed before the parent reaps the host: exit "
+                    + str(stop.returncode) + " stderr=" + stop.stderr.strip() + "; "
+                    + dump_threads(java, host, root / "command-stop-threads.txt"))
             # Check that the host already exited when the CLI returned, without reaping it yet.
             status = os.waitid(os.P_PID, host.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
             assert status is not None, "The stop command returned before the host exited"

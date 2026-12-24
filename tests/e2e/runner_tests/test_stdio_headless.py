@@ -51,6 +51,38 @@ class HeadlessDriverTest(unittest.TestCase):
                 (root / f"abi-{abi}.jar").touch()
             self.assertEqual(root / "abi-one.jar", S.bootstrap_runtime(root / "edt-mcp-bootstrap.jar"))
 
+    def test_a_host_that_did_not_exit_leaves_its_threads_and_a_failed_dump_hides_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "threads.txt"
+            host = SimpleNamespace(pid=4242, poll=lambda: None)
+            with patch.object(S.subprocess, "run", return_value=SimpleNamespace(stdout=b"main waiting")) as run:
+                self.assertEqual("thread dump: threads.txt", S.dump_threads("jdk/bin/java", host, target))
+            self.assertEqual([str(Path("jdk/bin/jcmd")), "4242", "Thread.print", "-l"], run.call_args.args[0])
+            self.assertEqual(b"main waiting", target.read_bytes())
+            with patch.object(S.subprocess, "run", side_effect=FileNotFoundError):
+                self.assertEqual("no thread dump: FileNotFoundError", S.dump_threads("jdk/bin/java", host, target))
+            with patch.object(S.subprocess, "run", return_value=SimpleNamespace(stdout=b"")), \
+                    patch.object(Path, "write_bytes", side_effect=PermissionError):
+                self.assertEqual("no thread dump: PermissionError", S.dump_threads("jdk/bin/java", host, target))
+            with patch.object(S.subprocess, "run") as run:
+                gone = SimpleNamespace(pid=4242, poll=lambda: 0)
+                self.assertEqual("the host has exited since", S.dump_threads("jdk/bin/java", gone, target))
+            run.assert_not_called()
+
+    def test_a_failed_stop_keeps_its_exit_code_and_stderr_when_the_dump_cannot_be_written(self):
+        host = SimpleNamespace(pid=4242, poll=lambda: None, kill=lambda: None, wait=lambda timeout: 0)
+        stop = SimpleNamespace(returncode=1, stderr="PID 4242 is still running")
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(S, "launch_command", return_value=["host"]), \
+                patch.object(S, "discover", return_value=(Path("boot.jar"), None)), \
+                patch.object(S, "bootstrap_runtime", return_value=Path("runtime.jar")), \
+                patch.object(S.subprocess, "Popen", return_value=host), \
+                patch.object(S.subprocess, "run", side_effect=[stop, SimpleNamespace(stdout=b"")]), \
+                patch.object(Path, "write_bytes", side_effect=PermissionError):
+            with self.assertRaises(AssertionError) as failure:
+                S.run_command_stop("jdk/bin/java", Path("edt"), Path(directory))
+        self.assertIn("exit 1 stderr=PID 4242 is still running; no thread dump: PermissionError", str(failure.exception))
+
     def test_quick_fix_waits_for_ready_then_checks_disk_before_another_call(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
