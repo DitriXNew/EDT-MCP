@@ -38,6 +38,7 @@ final class CallerLocations
         CallerInfo caller = new CallerInfo();
         caller.modulePath = modulePath;
         caller.line = BslSourceLocations.getStartLine(inv);
+        caller.context = CallContext.of(inv);
 
         EObject container = inv.eContainer();
         while (container != null && !(container instanceof Method))
@@ -171,5 +172,6 @@ final class CallerLocations
         String callerMethodName;
         int line;
         String callCode;
+        String context = CallContext.NONE;
     }
 }

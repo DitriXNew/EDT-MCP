@@ -442,8 +442,8 @@ public final class CallerReport
             return sb.toString();
         }
 
-        sb.append("| # | fqn | moduleType | Method | Line | Call Code |\n"); //$NON-NLS-1$
-        sb.append("|---|-----|------------|--------|------|-----------|\n"); //$NON-NLS-1$
+        sb.append("| # | fqn | moduleType | Method | Line | Call Code | Context |\n"); //$NON-NLS-1$
+        sb.append("|---|-----|------------|--------|------|-----------|---------|\n"); //$NON-NLS-1$
 
         int idx = 1;
         for (CallerInfo caller : callers)
@@ -454,7 +454,8 @@ public final class CallerReport
                 caller.callerMethodName != null ? caller.callerMethodName : "-")); //$NON-NLS-1$
             sb.append(" | ").append(caller.line > 0 ? String.valueOf(caller.line) : "-"); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append(" | `").append(MarkdownUtils.escapeForTable( //$NON-NLS-1$
-                caller.callCode != null ? caller.callCode : "-")).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                caller.callCode != null ? caller.callCode : "-")).append("` | ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(caller.context).append(" |\n"); //$NON-NLS-1$
         }
 
         return sb.toString();

@@ -27,6 +27,7 @@ import com._1c.g5.v8.dt.bsl.model.BslFactory;
 import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
 
 /**
@@ -1173,6 +1174,96 @@ public class GetMethodCallHierarchyToolTest
                     "methodName", MARKER, "direction", direction)); //$NON-NLS-1$ //$NON-NLS-2$
                 assertFalse(result, result.contains("\"success\":false")); //$NON-NLS-1$
                 fixture.assertWindowedReadsStayedOnCaller(false);
+            }
+        }
+    }
+
+    // ========== Extension interception footer ==========
+
+    private static final String INTERCEPTS_FOOTER =
+        "\n> **Extension interception** \u2014 `ext_CalcPrice` intercepts core method `CalcPrice` via `&Around`\n"; //$NON-NLS-1$
+
+    private static final String INTERCEPTED_FOOTER =
+        "\n> **Intercepted by extension** `Ext`: `ext_CalcPrice` via `&Around`\n"; //$NON-NLS-1$
+
+    /** A footer reader that answers {@code footer} for {@code target} only and records the BM read depth of each call. */
+    private static java.util.function.BiFunction<com._1c.g5.v8.dt.bsl.model.Module, com._1c.g5.v8.dt.bsl.model.Method,
+        String> footerFor(com._1c.g5.v8.dt.bsl.model.Method target, String footer, HeadlessReadFixture fixture,
+            java.util.List<Integer> depths)
+    {
+        return (module, method) -> {
+            depths.add(fixture.depth);
+            return method == target ? footer : null;
+        };
+    }
+
+    @Test
+    public void testCalleesAndScopedOutgoingEndWithTheMethodsInterceptionFooter() throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            var module = BslFactory.eINSTANCE.createModule();
+            var method = BslFactory.eINSTANCE.createProcedure();
+            method.setName("ext_CalcPrice"); //$NON-NLS-1$
+            module.getMethods().add(method);
+            java.util.List<Integer> depths = new java.util.ArrayList<>();
+            var tool = new GetMethodCallHierarchyTool((project, path) -> module, new BslCallTargetResolver(),
+                footerFor(method, INTERCEPTS_FOOTER, fixture, depths));
+            for (String direction : new String[] { "callees", "outgoing" }) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                String result = fixture.call(tool, Map.of("fqn", "CommonModule.EnglishName", //$NON-NLS-1$ //$NON-NLS-2$
+                    "methodName", "ext_CalcPrice", "direction", direction)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                assertTrue(direction + ": " + result, result.endsWith(INTERCEPTS_FOOTER));
+            }
+            String moduleWide = fixture.call(tool, Map.of("fqn", "CommonModule.EnglishName", //$NON-NLS-1$ //$NON-NLS-2$
+                "direction", "outgoing")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertFalse(moduleWide, moduleWide.contains("Extension interception")); //$NON-NLS-1$
+            assertEquals("the module-wide outgoing scope asks for no footer", 2, depths.size()); //$NON-NLS-1$
+            assertFalse("the footer was read outside a BM read: " + depths, depths.contains(0)); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testCalleesWithoutInterceptionHaveNoFooter() throws Exception
+    {
+        try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+        {
+            var module = BslFactory.eINSTANCE.createModule();
+            var method = BslFactory.eINSTANCE.createProcedure();
+            method.setName("CalcPrice"); //$NON-NLS-1$
+            module.getMethods().add(method);
+            var tool = new GetMethodCallHierarchyTool((project, path) -> module, new BslCallTargetResolver(),
+                (m, target) -> null);
+            String result = fixture.call(tool, Map.of("fqn", "CommonModule.EnglishName", //$NON-NLS-1$ //$NON-NLS-2$
+                "methodName", "CalcPrice", "direction", "callees")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            assertTrue(result, result.endsWith("No calls found in this method.\n")); //$NON-NLS-1$
+            assertFalse(result, result.contains("> **")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testCallersAtEveryDepthEndWithTheBaseMethodsInterceptionFooter() throws Exception
+    {
+        for (String depth : new String[] { "1", "2" }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            try (HeadlessReadFixture fixture = new HeadlessReadFixture())
+            {
+                var resources = new org.eclipse.emf.ecore.resource.impl.ResourceSetImpl();
+                var root = BslFactory.eINSTANCE.createModule();
+                var method = BslFactory.eINSTANCE.createFunction();
+                method.setName("CalcPrice"); //$NON-NLS-1$
+                method.setExport(true);
+                root.getMethods().add(method);
+                addModule(resources, fixture.name(), "EnglishName", root); //$NON-NLS-1$
+                java.util.List<Integer> depths = new java.util.ArrayList<>();
+                var tool = new GetMethodCallHierarchyTool((project, path) -> root,
+                    new BslCallTargetResolver((access, expired) -> java.util.List.of()),
+                    footerFor(method, INTERCEPTED_FOOTER, fixture, depths));
+                String result = fixture.call(tool, Map.of("fqn", "CommonModule.EnglishName", //$NON-NLS-1$ //$NON-NLS-2$
+                    "methodName", "CalcPrice", "depth", depth)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                assertTrue("depth " + depth + ": " + result, result.endsWith(INTERCEPTED_FOOTER)); //$NON-NLS-1$ //$NON-NLS-2$
+                assertEquals("the root asks for the footer once", 1, depths.size()); //$NON-NLS-1$
+                assertFalse("the footer was read outside a BM read: " + depths, depths.contains(0)); //$NON-NLS-1$
             }
         }
     }

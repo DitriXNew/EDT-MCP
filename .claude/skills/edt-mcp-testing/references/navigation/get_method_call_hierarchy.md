@@ -24,12 +24,12 @@ get_method_call_hierarchy(
 **Direction:** Callees (what this method calls)
 **Total calls found:** 1
 
-| # | Called Method | Line | Call Code |
-|---|--------------|------|-----------|
-| 1 | Message | 10 | `Message(Greeting + " \| sum=" + Sum + " \| total=" + Total)` |
+| # | Called Method | Line | Call Code | Context |
+|---|--------------|------|-----------|---------|
+| 1 | Message | 10 | `Message(Greeting + " \| sum=" + Sum + " \| total=" + Total)` | - |
 ```
-- Callers table columns: `# | fqn | moduleType | Method | Line | Call Code` (the calling site's module by its pair, and its containing method); with `depth` > 1: `# | Level | fqn | moduleType | Method | Line | Via # | Flags`.
-- Callees table columns: `# | Called Method | Line | Call Code`.
+- Callers table columns: `# | fqn | moduleType | Method | Line | Call Code | Context` (the calling site's module by its pair, and its containing method); with `depth` > 1: `# | Level | fqn | moduleType | Method | Line | Via # | Flags`.
+- Callees table columns: `# | Called Method | Line | Call Code | Context`; Context is `loop`, `try`, `except` (comma-joined) or `-`.
 - Header line reports `Total references found:`/`Total calls found:` (the full count); when the count exceeds `limit` the header adds `(showing first N)` and only N rows are listed.
 
 Empty result (real — `OnStart` has no callers):

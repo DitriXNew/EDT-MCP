@@ -58,10 +58,10 @@ Each distinct pair reports the number of call sites (`Count`) and the smallest s
 
 ## Output
 Markdown table.
-- Callers, `depth=1` (default): # / fqn / moduleType / Method / Line / Call Code.
+- Callers, `depth=1` (default): # / fqn / moduleType / Method / Line / Call Code / Context.
 - Callers, `depth>1`: # / Level / fqn / moduleType / Method / Line / Via # / Flags (one row per unique caller) - see "Transitive callers" above.
 - Callers at any depth, when the search has such gaps (up to 20 rows each, then `and N more`): `Unresolved same-name calls` - fqn / moduleType / Method / Line / Receiver set by; `Modules that may hold unseen calls` - fqn / moduleType / Cause (`syntax error at line N`, whose message `get_module_structure` gives, or `no parse result`).
-- Callees: # / Called Method / Line / Call Code. Long or multi-line call expressions are compacted (comment lines stripped, body collapsed to `Name(...)`).
+- Callees: # / Called Method / Line / Call Code / Context. Context reads the statements around the call: `loop` (a loop body or a `While` condition), `try`, `except`, combined as `loop, try`; `-` outside them. A `For` header runs once and is not marked; transactions are not inferred. Long or multi-line call expressions are compacted (comment lines stripped, body collapsed to `Name(...)`).
 - Outgoing: Qualifier / Method / Count / First line / ExtAPI (one row per distinct target, first-seen order).
 
 ## Examples
@@ -78,6 +78,7 @@ Markdown table.
 - The search covers `<project>/src` of the ONE project named in `projectName`. A caller living in a different project (an extension over this configuration, or a configuration this one is extended by) is not searched.
 - For `callers`/`callees`, `fqn` + `moduleType` must name the module that DEFINES the method; if the method is not found there the tool returns a not-found response listing the module's methods. The same applies to a scoped `outgoing` call (with `methodName`).
 - `callees` and `outgoing` list raw invocation names from the scanned body and do not resolve each target to its defining module.
+- Extension interception: `ProceedWithCall` / `ПродолжитьВызов` is listed under its own name, and an answer about one method (not a whole-module `outgoing`) ends with a line naming the core method it intercepts and the annotation. An interceptor is not a caller, since `callers` matches by name; the base method's answer names it in the same line.
 - `extApiPrefix` matching is literal on the call qualifier text (e.g. `ПрограммныйИнтерфейсСервисаТовары` starts with the default prefix); it does not resolve or open the qualifying module.
 - Caller searches at every depth have a shared 45s budget, including root retries and native type inference, and release the UI/BM read boundary between batches. A parse already started can overrun that deadline. Search gaps (including unreadable or unloadable modules) make the answer incomplete. A missing root AST returns an error pointing at the EDT Error Log.
 - The `outgoing` mode is a clean-room implementation inspired by the idea behind edt-bridge's `edt_outgoing_calls` tool (Apache-2.0); no source was copied.

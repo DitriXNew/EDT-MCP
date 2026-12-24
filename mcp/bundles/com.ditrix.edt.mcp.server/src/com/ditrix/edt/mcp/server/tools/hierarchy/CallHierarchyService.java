@@ -8,6 +8,8 @@ package com.ditrix.edt.mcp.server.tools.hierarchy;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.core.resources.IFile;
@@ -30,6 +32,7 @@ import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
 import com.ditrix.edt.mcp.server.utils.ModuleAddressArguments;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
+import com.ditrix.edt.mcp.server.utils.InterceptionUtils;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
@@ -45,8 +48,19 @@ public final class CallHierarchyService
     public CallHierarchyService(java.util.function.BiFunction<IProject, String, Module> moduleLoader,
         BslCallTargetResolver callResolver)
     {
+        this(moduleLoader, callResolver, InterceptionUtils::methodFooter);
+    }
+
+    /**
+     * @param interceptionFooter the extension-interception footer of the asked method, as read_method_source
+     *     appends it; answers {@code null} when the method neither intercepts nor is intercepted
+     */
+    public CallHierarchyService(java.util.function.BiFunction<IProject, String, Module> moduleLoader,
+        BslCallTargetResolver callResolver, BiFunction<Module, Method, String> interceptionFooter)
+    {
         this.moduleLoader = moduleLoader;
         this.callResolver = callResolver;
+        this.interceptionFooter = interceptionFooter;
         this.direct = new DirectCallers(callResolver);
     }
 
@@ -54,6 +68,7 @@ public final class CallHierarchyService
 
     final java.util.function.BiFunction<IProject, String, Module> moduleLoader;
     private final BslCallTargetResolver callResolver;
+    private final BiFunction<Module, Method, String> interceptionFooter;
 
     public String execute(Map<String, String> params)
     {
@@ -145,9 +160,10 @@ public final class CallHierarchyService
         if (HierarchyRequest.KEY_OUTGOING.equals(dir))
         {
             return OutgoingCalls.findOutgoing(moduleLoader, projectName, moduleFile, request.methodName,
-                request.extApiPrefix, request.limit);
+                request.extApiPrefix, request.limit, interceptionFooter);
         }
-        return Callees.findCallees(moduleLoader, projectName, moduleFile, request.methodName, request.limit);
+        return Callees.findCallees(moduleLoader, projectName, moduleFile, request.methodName, request.limit,
+            interceptionFooter);
     }
 
     /**
@@ -249,9 +265,12 @@ public final class CallHierarchyService
             BooleanSupplier expired = () -> System.nanoTime() - deadline >= 0;
 
             CallerNode rootPayload = new CallerNode(sourcePathOf(moduleFile), root.methodName, root.methodUri, 0, root.exported);
+            // An extension interceptor is not a caller: callers match by name, so the footer names it.
+            String footer = Objects.toString(root.interception, ""); //$NON-NLS-1$
             if (request.depth == HierarchyRequest.DEFAULT_DEPTH)
             {
-                return direct.findSingleHopCallers(context, rootPayload, request.limit, request.exactTotal, expired);
+                return direct.findSingleHopCallers(context, rootPayload, request.limit, request.exactTotal, expired)
+                    + footer;
             }
             CallGraphTraversal.Node rootNode =
                 new CallGraphTraversal.Node(root.methodUri.toString(), rootPayload, true);
@@ -265,7 +284,7 @@ public final class CallHierarchyService
                 (frontier, remainingBudget, stillRunning) -> CallerExpansion.expandCallers(context, frontier, stillRunning));
 
             return CallerReport.formatTransitiveCallersOutput(sourcePathOf(moduleFile), root.methodName, request, result)
-                + CallerReport.gapTables(context.unresolved.values(), context.unverified);
+                + CallerReport.gapTables(context.unresolved.values(), context.unverified) + footer;
         }
         catch (Exception e)
         {
@@ -320,12 +339,14 @@ public final class CallHierarchyService
         out.methodName = method.getName() != null ? method.getName() : methodName;
         out.resourceSet = method.eResource().getResourceSet();
         out.initialResources = List.copyOf(out.resourceSet.getResources());
+        out.interception = interceptionFooter.apply(module, method);
     }
 
     /** Holder for the resolution of the method the walk starts from. */
     private static final class RootResolution
     {
         String error;
+        String interception;
         boolean exported;
         URI methodUri;
         String methodName;

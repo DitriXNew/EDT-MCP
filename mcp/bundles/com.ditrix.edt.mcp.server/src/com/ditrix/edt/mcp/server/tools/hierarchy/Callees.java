@@ -9,6 +9,8 @@ package com.ditrix.edt.mcp.server.tools.hierarchy;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.BiFunction;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -33,10 +35,13 @@ final class Callees
     }
 
     /**
-     * Finds all callees from the specified method by traversing its AST.
+     * Finds all callees from the specified method by traversing its AST, then appends the method's
+     * extension-interception footer: a {@code ProceedWithCall} row is listed by its own name, and the
+     * footer names the core method and annotation it proceeds to.
      */
     static String findCallees(java.util.function.BiFunction<IProject, String, Module> moduleLoader,
-        String projectName, IFile moduleFile, String methodName, int limit)
+        String projectName, IFile moduleFile, String methodName, int limit,
+        BiFunction<Module, Method, String> interceptionFooter)
     {
         ProjectContext ctx = ProjectContext.of(projectName);
         if (!ctx.exists())
@@ -79,7 +84,8 @@ final class Callees
             }
         }
 
-        return formatCalleesOutput(CallerReport.moduleLabel(moduleFile), methodName, callees, totalInvocations);
+        return formatCalleesOutput(CallerReport.moduleLabel(moduleFile), methodName, callees, totalInvocations)
+            + Objects.toString(interceptionFooter.apply(module, method), ""); //$NON-NLS-1$
     }
 
     /**
@@ -96,6 +102,7 @@ final class Callees
         CalleeInfo callee = new CalleeInfo();
         callee.calledMethodName = calledName;
         callee.line = BslSourceLocations.getStartLine(obj);
+        callee.context = CallContext.of(obj);
 
         // Get source text around the invocation
         INode node = NodeModelUtils.findActualNodeFor(obj);
@@ -133,8 +140,8 @@ final class Callees
             return sb.toString();
         }
 
-        sb.append("| # | Called Method | Line | Call Code |\n"); //$NON-NLS-1$
-        sb.append("|---|--------------|------|-----------|\n"); //$NON-NLS-1$
+        sb.append("| # | Called Method | Line | Call Code | Context |\n"); //$NON-NLS-1$
+        sb.append("|---|--------------|------|-----------|---------|\n"); //$NON-NLS-1$
 
         int idx = 1;
         for (CalleeInfo callee : callees)
@@ -143,7 +150,8 @@ final class Callees
             sb.append(" | ").append(MarkdownUtils.escapeForTable(callee.calledMethodName)); //$NON-NLS-1$
             sb.append(" | ").append(callee.line > 0 ? String.valueOf(callee.line) : "-"); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append(" | `").append(MarkdownUtils.escapeForTable( //$NON-NLS-1$
-                callee.callCode != null ? callee.callCode : "-")).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                callee.callCode != null ? callee.callCode : "-")).append("` | ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(callee.context).append(" |\n"); //$NON-NLS-1$
         }
 
         return sb.toString();
@@ -156,5 +164,6 @@ final class Callees
         String calledMethodName;
         int line;
         String callCode;
+        String context = CallContext.NONE;
     }
 }
