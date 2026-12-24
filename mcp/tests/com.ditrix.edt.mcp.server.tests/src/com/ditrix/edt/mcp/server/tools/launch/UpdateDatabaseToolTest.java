@@ -1926,6 +1926,28 @@ public class UpdateDatabaseToolTest
     }
 
     @Test
+    public void anUnconfirmedUpdateAfterAConfirmedSideEffectIsMarkedCommitted()
+    {
+        // A terminated client or a rewritten standalone-server configuration did change state, and a known
+        // commit outranks the unknown infobase outcome: the answer stays an error, marked committed.
+        IApplication application = mock(IApplication.class);
+        when(application.getName()).thenReturn("Main infobase"); //$NON-NLS-1$
+        boolean[][] sideEffects = {{true, false}, {false, true}};
+        for (boolean[] effect : sideEffects)
+        {
+            String result = UpdateDatabaseTool.buildUpdatedResult("Project", "app", application, //$NON-NLS-1$ //$NON-NLS-2$
+                ApplicationUpdateType.INCREMENTAL, ApplicationUpdateState.INCREMENTAL_UPDATE_REQUIRED,
+                ApplicationUpdateState.FULL_UPDATE_REQUIRED, effect[0], effect[1]);
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"mutationCommitted\":true")); //$NON-NLS-1$
+            assertFalse(result, result.contains("mutationOutcomeUnknown")); //$NON-NLS-1$
+            assertTrue(result, result.contains("still needs an update")); //$NON-NLS-1$
+            assertEquals(result, effect[0], result.contains("\"terminatedClient\":true")); //$NON-NLS-1$
+            assertEquals(result, effect[1], result.contains("\"standaloneServerPortsReassigned\":true")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
     public void testUnexpectedFailureStatesThePortReassignmentVerbatim()
     {
         // The re-address outlives this call, so it must survive the change of message source: EDT
