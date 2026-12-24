@@ -6,10 +6,17 @@
 
 package com.ditrix.edt.mcp.server.tools.problems;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
+import org.eclipse.core.resources.IProject;
+
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
 import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 
 /** Renders scope and presentation warnings for project problem reports. */
@@ -28,6 +35,41 @@ public final class ProblemWarnings
         {
             md.append(WARNING_LINE).append(skipped.problemsNote());
         }
+    }
+
+    /**
+     * Appends the line naming the projects that are still building. Their markers are still being
+     * computed, so an answer over every project, with no project named, can miss problems or read as
+     * clean while a build runs. A named project is refused instead, before any marker is read.
+     */
+    public static void appendStillBuilding(StringBuilder md, List<String> building)
+    {
+        if (!building.isEmpty())
+        {
+            md.append(WARNING_LINE).append("Still building (markers may be incomplete): ") //$NON-NLS-1$
+                .append(String.join(", ", building)) //$NON-NLS-1$
+                .append(". Retry once the build ends."); //$NON-NLS-1$
+        }
+    }
+
+    /** @return the names of the open projects of the workspace that EDT reports as building */
+    public static List<String> stillBuilding()
+    {
+        return stillBuilding(ProjectContext.allProjects(),
+            project -> ProjectStateChecker.checkProjectState(project).getState() == ProjectState.BUILDING);
+    }
+
+    static List<String> stillBuilding(IProject[] projects, Predicate<IProject> building)
+    {
+        List<String> names = new ArrayList<>();
+        for (IProject project : projects)
+        {
+            if (project.isOpen() && building.test(project))
+            {
+                names.add(project.getName());
+            }
+        }
+        return names;
     }
 
     /**

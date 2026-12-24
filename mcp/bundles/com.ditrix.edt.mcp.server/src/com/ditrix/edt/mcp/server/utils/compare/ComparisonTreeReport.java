@@ -11,10 +11,14 @@ import static com.ditrix.edt.mcp.server.utils.compare.ComparisonScopeReport.appe
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableSet;
+import java.util.Set;
 import java.util.TreeSet;
 
 import com._1c.g5.v8.dt.compare.core.ComparisonScope;
@@ -547,6 +551,8 @@ public final class ComparisonTreeReport
         private final int limit;
         private final boolean changedOnly;
         private final List<Node> rows = new ArrayList<>();
+        /** Every top node's symlink on any side, lower-cased: what a requested scope entry is matched against. */
+        private final Set<String> symlinks = new HashSet<>();
 
         private int total;
         private int matching;
@@ -610,6 +616,9 @@ public final class ComparisonTreeReport
                 return;
             }
             total++;
+            remember(node.getMainSymlink());
+            remember(node.getOtherSymlink());
+            remember(node.getAncestorSymlink());
             ComparisonNodeState change = node.getChange();
             if (change == ComparisonNodeState.CONFLICT)
             {
@@ -641,6 +650,34 @@ public final class ComparisonTreeReport
             {
                 rows.add(node);
             }
+        }
+
+        private void remember(String symlink)
+        {
+            if (symlink != null && !symlink.isEmpty())
+            {
+                symlinks.add(symlink.toLowerCase(Locale.ROOT));
+            }
+        }
+
+        /**
+         * Whether a requested scope entry names a top node seen on any side, the node itself or an
+         * object nested in it. Names are compared case-insensitively, as 1C compares them.
+         *
+         * @param entry a requested scope entry
+         * @return {@code true} when some top node is the entry or encloses it
+         */
+        boolean covers(String entry)
+        {
+            String name = entry.toLowerCase(Locale.ROOT);
+            for (int dot = name.length(); dot > 0; dot = name.lastIndexOf('.', dot - 1))
+            {
+                if (symlinks.contains(name.substring(0, dot)))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** @return every top node seen, whether or not it was kept */
@@ -793,6 +830,7 @@ public final class ComparisonTreeReport
                 out.append("The comparison found no differences between the two revisions ") //$NON-NLS-1$
                     .append("and the working tree.\n"); //$NON-NLS-1$
             }
+            appendRequestedNotFound(out, scope, collector);
             return;
         }
 
@@ -803,6 +841,42 @@ public final class ComparisonTreeReport
             out.append(MarkdownUtils.tableRow(Long.toString(node.getNodeId()),
                 cell(node.getMainSymlink()), cell(node.getOtherSymlink()),
                 cell(node.getAncestorSymlink()), node.getChange().label(), node.getStatus()));
+        }
+        appendRequestedNotFound(out, scope, collector);
+    }
+
+    /**
+     * Names the requested scope entries that match no top node on any side, once every top node
+     * has been compared. A misspelled entry is a legal scope that selects nothing, so without this
+     * line the other entries' result - "no differences" included - would read as an answer about
+     * it too. Only the requested entries the scope section prints are checked.
+     *
+     * @param out the report being assembled
+     * @param scope the scope as the tree's own reading saw it (may be {@code null})
+     * @param collector the accumulated tree
+     */
+    private static void appendRequestedNotFound(StringBuilder out, ScopeSnapshot scope, Collector collector)
+    {
+        if (collector.getTotal() == 0 || collector.getNotCompared() > 0 || !hasRequestedScope(scope))
+        {
+            return;
+        }
+        Set<String> missing = new LinkedHashSet<>();
+        for (ComparisonSide side : ComparisonSide.values())
+        {
+            for (String entry : scope.requested(side))
+            {
+                if (entry != null && !entry.isEmpty() && !collector.covers(entry))
+                {
+                    missing.add(entry);
+                }
+            }
+        }
+        if (!missing.isEmpty())
+        {
+            out.append("\nRequested but not found on any side: ") //$NON-NLS-1$
+                .append(MarkdownUtils.inlineCode(String.join(", ", missing))) //$NON-NLS-1$
+                .append(". These scope entries selected nothing; check the names with get_metadata_objects.\n"); //$NON-NLS-1$
         }
     }
 

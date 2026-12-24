@@ -188,6 +188,24 @@ def test_empty_target_languages_array_errors_clearly():
 
 
 @e2e_test(tool="generate_translation_strings", kind="action")
+def test_a_call_that_collects_nothing_is_refused():
+    """collectInterface=false with collectModelType=NONE selects no string at all, so the
+    call is refused before project resolution and before the LanguageTool check
+    (env-independent): an empty job must not run and report success.
+    """
+    r = call("generate_translation_strings", {
+        "projectName": PROJECT,
+        "targetLanguages": ["en"],
+        "collectInterface": False,
+        "collectModelType": "NONE",
+    })
+    e = assert_error(r, "nothing to collect")
+    assert_error_quality(e, names=["collectInterface", "collectModelType"], suggests=["NONE"],
+                         ctx="a call that collects nothing names both switches")
+    assert_no_diff("a rejected call must not touch the project on disk")
+
+
+@e2e_test(tool="generate_translation_strings", kind="action")
 def test_from_provider_without_provider_id_errors_clearly():
     """Conditional-required parameter: fillUpType=FROM_PROVIDER but no providerId.
     execute() rejects this BEFORE project resolution and BEFORE the LanguageTool

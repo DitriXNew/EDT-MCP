@@ -184,6 +184,10 @@ public final class ProjectProblems
             // A named module that was never written is a provable miss, not a clean module.
             modules.appendWithoutFileNote(md);
             ProblemWarnings.appendSkippedChecks(md, SkippedChecks.of(projectName));
+            if (projectName == null || projectName.isEmpty())
+            {
+                ProblemWarnings.appendStillBuilding(md, ProblemWarnings.stillBuilding());
+            }
 
             return md.toString();
         }

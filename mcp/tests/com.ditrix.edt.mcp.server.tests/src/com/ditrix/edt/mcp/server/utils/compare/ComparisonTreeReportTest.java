@@ -876,6 +876,33 @@ public class ComparisonTreeReportTest
             report.contains(LATE_EXTRA_REASON));
     }
 
+    @Test
+    public void aRequestedEntryThatMatchedNoTopNodeIsNamedBesideTheOthersResult()
+    {
+        // Catalog.Products was compared and is identical; the misspelled Catalog.Prodcuts selected
+        // nothing. "No differences" is true of the first only, so the second must be named.
+        ComparisonTreeReport.Collector collector = new ComparisonTreeReport.Collector(50, true);
+        collector.accept(identical(1, "Catalog.Products")); //$NON-NLS-1$
+        List<String> requested = List.of("catalog.products", "Catalog.Products.Form.ItemForm", //$NON-NLS-1$ //$NON-NLS-2$
+            "Catalog.Prodcuts"); //$NON-NLS-1$
+
+        String report = render(collector, new ComparisonScope(requested, requested, requested));
+
+        assertContains(report, "no differences"); //$NON-NLS-1$
+        assertContains(report, "Requested but not found on any side: `Catalog.Prodcuts`."); //$NON-NLS-1$
+    }
+
+    @Test
+    public void nothingIsNamedWhileATopNodeIsStillBeingCompared()
+    {
+        ComparisonTreeReport.Collector collector = new ComparisonTreeReport.Collector(50, false);
+        collector.accept(unfinished(1, "Catalog.Products")); //$NON-NLS-1$
+
+        String report = render(collector, requestedScope("Catalog.Prodcuts")); //$NON-NLS-1$
+
+        assertFalse(report, report.contains("Requested but not found")); //$NON-NLS-1$
+    }
+
     // === fixtures ===
 
     private static ComparisonScope requestedScope(String symlink)

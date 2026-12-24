@@ -270,6 +270,10 @@ public class GetProblemSummaryTool implements IMcpTool
             }
             modules.appendWithoutFileNote(md);
             ProblemWarnings.appendSkippedChecks(md, SkippedChecks.of(projectName));
+            if (project == null)
+            {
+                ProblemWarnings.appendStillBuilding(md, ProblemWarnings.stillBuilding());
+            }
             return md.toString();
         }
         catch (Exception e)
@@ -667,6 +671,11 @@ public class GetProblemSummaryTool implements IMcpTool
             IProject indexProject = null;
             if (projectName != null && !projectName.isEmpty())
             {
+                String building = ProjectStateChecker.buildingErrorOrNull(projectName);
+                if (building != null)
+                {
+                    return ToolResult.error(building).toJson();
+                }
                 ProjectContext ctx = ProjectContext.of(projectName);
                 if (!ctx.exists())
                 {
@@ -707,6 +716,10 @@ public class GetProblemSummaryTool implements IMcpTool
             // Projects section
             appendByProjectSection(md, projectSummaries);
             ProblemWarnings.appendSkippedChecks(md, SkippedChecks.of(projectName));
+            if (indexProject == null)
+            {
+                ProblemWarnings.appendStillBuilding(md, ProblemWarnings.stillBuilding());
+            }
         }
         catch (Exception e)
         {
