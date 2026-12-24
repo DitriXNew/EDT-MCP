@@ -552,13 +552,15 @@ public class GetOutgoingStructuresToolTest
     {
         try (HeadlessReadFixture fixture = new HeadlessReadFixture())
         {
-            var set = fixture.failModuleLoads(HeadlessReadFixture.restartNpe());
+            // Each attempt loads twice: the loader drops EDT's cached scopes and reads again.
+            var restart = HeadlessReadFixture.restartNpe();
+            var set = fixture.failModuleLoads(restart, restart, restart);
 
             String result = new GetOutgoingStructuresTool().execute(Map.of(
                 "projectName", fixture.name(), "fqn", "CommonModule.EnglishName"));
 
-            // The retry reached the second load (an empty resource: an ordinary "could not load").
-            org.mockito.Mockito.verify(set, org.mockito.Mockito.times(2)).getResource(
+            // The retry reached a load that answers (an empty resource: an ordinary "could not load").
+            org.mockito.Mockito.verify(set, org.mockito.Mockito.times(4)).getResource(
                 org.mockito.ArgumentMatchers.any(org.eclipse.emf.common.util.URI.class),
                 org.mockito.ArgumentMatchers.anyBoolean());
             assertFalse(result, result.contains("EDT was restarting"));
@@ -571,7 +573,8 @@ public class GetOutgoingStructuresToolTest
     {
         try (HeadlessReadFixture fixture = new HeadlessReadFixture())
         {
-            fixture.failModuleLoads(HeadlessReadFixture.restartNpe(), HeadlessReadFixture.restartNpe());
+            var restart = HeadlessReadFixture.restartNpe();
+            fixture.failModuleLoads(restart, restart, restart, restart);
 
             String result = new GetOutgoingStructuresTool().execute(Map.of(
                 "projectName", fixture.name(), "fqn", "CommonModule.EnglishName"));
