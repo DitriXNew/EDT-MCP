@@ -183,4 +183,24 @@ public class DebugFrameResolverTest
         DebugFrameResolver.Resolution last = DebugFrameResolver.pickFrame(frames, 2);
         assertSame("the last frame is still reachable by its own index", frame2, last.frame); //$NON-NLS-1$
     }
+
+    /**
+     * The auto-resolved path (no frameRef, no threadId) once the single session is known: a suspended
+     * session's stack of three frames refuses frame 7 instead of answering with frame 2.
+     */
+    @Test
+    public void testAutoResolvedSessionRefusesAnIndexPastTheStack() throws DebugException
+    {
+        DebugSessionRegistry registry = DebugSessionRegistry.get();
+        IThread thread = mock(IThread.class);
+        IStackFrame frame2 = mock(IStackFrame.class);
+        when(thread.getStackFrames()).thenReturn(
+            new IStackFrame[] {mock(IStackFrame.class), mock(IStackFrame.class), frame2});
+        registry.injectSuspend("launch:AutoCfg", thread); //$NON-NLS-1$
+
+        DebugFrameResolver.Resolution past = DebugFrameResolver.resolveSnapshot(registry, "launch:AutoCfg", 7); //$NON-NLS-1$
+        assertNull("an index past the stack must not resolve a frame", past.frame); //$NON-NLS-1$
+        assertEquals(ToolResult.error("frameIndex out of range (0..2)").toJson(), past.error); //$NON-NLS-1$
+        assertSame(frame2, DebugFrameResolver.resolveSnapshot(registry, "launch:AutoCfg", 2).frame); //$NON-NLS-1$
+    }
 }

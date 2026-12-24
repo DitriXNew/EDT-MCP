@@ -112,8 +112,17 @@ public final class DebugFrameResolver
         throws DebugException
     {
         DebugTargetResolver.Resolution res = DebugTargetResolver.resolve(null);
-        DebugSessionRegistry.SuspendSnapshot snap =
-            res != null ? registry.getSnapshot(res.canonicalId) : null;
+        return resolveSnapshot(registry, res != null ? res.canonicalId : null, frameIndex);
+    }
+
+    /**
+     * The {@code frameIndex}-th frame of the suspend snapshot stored under {@code canonicalId}: the
+     * auto-resolved path once the single session is known.
+     */
+    static Resolution resolveSnapshot(DebugSessionRegistry registry, String canonicalId, int frameIndex)
+        throws DebugException
+    {
+        DebugSessionRegistry.SuspendSnapshot snap = canonicalId != null ? registry.getSnapshot(canonicalId) : null;
         if (snap == null)
         {
             return Resolution.failed(

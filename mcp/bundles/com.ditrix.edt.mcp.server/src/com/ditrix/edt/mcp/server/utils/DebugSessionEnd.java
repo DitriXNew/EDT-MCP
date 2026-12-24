@@ -112,12 +112,11 @@ public final class DebugSessionEnd
     public static Outcome await(DebugSessionRegistry registry, String applicationId, long timeoutMs,
         BooleanSupplier ended) throws InterruptedException
     {
-        long deadline = System.currentTimeMillis() + timeoutMs;
+        BoundedJob.Deadline deadline = new BoundedJob.Deadline(timeoutMs);
         while (true)
         {
-            long remaining = deadline - System.currentTimeMillis();
-            DebugSessionRegistry.SuspendSnapshot snapshot =
-                registry.waitForSuspend(applicationId, Math.max(0L, Math.min(remaining, CHECK_INTERVAL_MS)));
+            DebugSessionRegistry.SuspendSnapshot snapshot = registry.waitForSuspend(applicationId,
+                Math.min(deadline.remainingMs(), CHECK_INTERVAL_MS));
             if (snapshot != null)
             {
                 return new Outcome(State.SUSPENDED, snapshot);
@@ -126,7 +125,7 @@ public final class DebugSessionEnd
             {
                 return new Outcome(State.TERMINATED, null);
             }
-            if (deadline - System.currentTimeMillis() <= 0)
+            if (deadline.remainingMs() <= 0L)
             {
                 return new Outcome(State.TIMEOUT, null);
             }
