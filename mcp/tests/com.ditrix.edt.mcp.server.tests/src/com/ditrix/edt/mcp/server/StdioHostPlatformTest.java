@@ -2,13 +2,13 @@
 // Copyright (C) 2025-2026 DitriX
 package com.ditrix.edt.mcp.server;
 
-import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -19,22 +19,39 @@ import org.junit.Test;
 /** The wait for EDT's own project start jobs before the headless host stops the projects. */
 public class StdioHostPlatformTest
 {
+    private static final long PATIENCE_S = 60;
+
     private final Object family = new Object();
+    private volatile Thread waiter;
 
-    private Job job(Runnable body)
+    /** A job of the family that runs until it is released and notes when the waiter has found it. */
+    private final class Held extends Job
     {
-        Job job = new Job("headless stop test")
-        {
-            @Override protected IStatus run(IProgressMonitor monitor)
-            {
-                body.run();
-                return Status.OK_STATUS;
-            }
+        final CountDownLatch found = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        private final Job next;
 
-            @Override public boolean belongsTo(Object asked) { return asked == family; }
-        };
-        job.setSystem(true);
-        return job;
+        Held(Job next)
+        {
+            super("headless stop test");
+            this.next = next;
+            setSystem(true);
+        }
+
+        @Override protected IStatus run(IProgressMonitor monitor)
+        {
+            try { release.await(); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            if (next != null) { next.schedule(); }
+            return Status.OK_STATUS;
+        }
+
+        @Override public boolean belongsTo(Object asked)
+        {
+            if (asked != family) { return false; }
+            if (Thread.currentThread() == waiter) { found.countDown(); }
+            return true;
+        }
     }
 
     @Test
@@ -44,27 +61,38 @@ public class StdioHostPlatformTest
     }
 
     @Test
-    public void aJobStillWaitingToRunAndTheOneItSchedulesAreBothAwaited() throws Exception
+    public void theJobThatAnAwaitedJobSchedulesIsAwaitedToo() throws Exception
     {
-        AtomicInteger finished = new AtomicInteger();
-        Job second = job(finished::incrementAndGet);
-        Job first = job(() -> {
-            second.schedule();
-            finished.incrementAndGet();
-        });
-        first.schedule(200);
-        assertTrue(StdioHostPlatform.awaitJobs(family, Duration.ofSeconds(30)));
-        assertEquals(2, finished.get());
+        Held second = new Held(null);
+        Held first = new Held(second);
+        FutureTask<Boolean> wait = new FutureTask<>(() -> StdioHostPlatform.awaitJobs(family, Duration.ofHours(1)));
+        waiter = new Thread(wait, "headless stop test waiter");
+        first.schedule();
+        try
+        {
+            waiter.start();
+            assertTrue("the wait finds the first job", first.found.await(PATIENCE_S, TimeUnit.SECONDS));
+            first.release.countDown();
+            assertTrue("the wait asks again and finds the second job",
+                second.found.await(PATIENCE_S, TimeUnit.SECONDS));
+            assertFalse("the second job still runs", wait.isDone());
+            second.release.countDown();
+            assertTrue(wait.get(PATIENCE_S, TimeUnit.SECONDS));
+        }
+        finally
+        {
+            first.release.countDown();
+            second.release.countDown();
+            waiter.interrupt();
+            first.join();
+            second.join();
+        }
     }
 
     @Test
     public void aJobThatDoesNotEndIsLeftAfterTheLimit() throws Exception
     {
-        CountDownLatch release = new CountDownLatch(1);
-        Job stuck = job(() -> {
-            try { release.await(); }
-            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        });
+        Held stuck = new Held(null);
         stuck.schedule();
         try
         {
@@ -72,7 +100,7 @@ public class StdioHostPlatformTest
         }
         finally
         {
-            release.countDown();
+            stuck.release.countDown();
             stuck.join();
         }
     }
