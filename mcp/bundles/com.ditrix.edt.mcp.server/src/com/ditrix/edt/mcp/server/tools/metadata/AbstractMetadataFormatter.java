@@ -17,10 +17,12 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 
 import com._1c.g5.v8.dt.mcore.McorePackage;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
+import com._1c.g5.v8.dt.metadata.mdclass.EventSubscription;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.StandardAttribute;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.AdoptedTypeCell;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeLabels.TypeList;
 
 /**
  * Base class for metadata formatters with common utility methods.
@@ -71,8 +73,16 @@ public abstract class AbstractMetadataFormatter implements IMetadataFormatter
         {
             if (isTypeDescriptionFeature(feature))
             {
-                MetadataTable.addPropertyRow(sb, MetadataScalarValues.formatFeatureName(feature.getName()), typeFeatureCell(mdObject, feature));
+                MetadataTable.addPropertyRow(sb, MetadataScalarValues.formatFeatureName(feature.getName()),
+                    typeFeatureCell(mdObject, feature, TypeList.BASIC));
             }
+        }
+        if (mdObject instanceof EventSubscription subscription)
+        {
+            String event = subscription.getEvent();
+            String handler = subscription.getHandler();
+            MetadataTable.addPropertyRow(sb, "Event", event == null || event.isBlank() ? DASH : event);
+            MetadataTable.addPropertyRow(sb, "Handler", handler == null || handler.isBlank() ? DASH : handler);
         }
     }
 
@@ -112,14 +122,20 @@ public abstract class AbstractMetadataFormatter implements IMetadataFormatter
      */
     protected String typeFeatureCell(EObject owner, EStructuralFeature feature)
     {
-        return typeFeatureCell(owner, feature, null);
+        return typeFeatureCell(owner, feature, TypeList.ALL);
     }
 
-    protected String typeFeatureCell(EObject owner, EStructuralFeature feature, org.eclipse.core.resources.IProject project)
+    protected String typeFeatureCell(EObject owner, EStructuralFeature feature, TypeList view)
+    {
+        return typeFeatureCell(owner, feature, view, null);
+    }
+
+    protected String typeFeatureCell(EObject owner, EStructuralFeature feature, TypeList view,
+        org.eclipse.core.resources.IProject project)
     {
         Object value = owner.eGet(feature);
-        String text = value instanceof TypeDescription ? MetadataScalarValues.formatType((TypeDescription)value) : DASH;
-        return AdoptedTypeCell.render(owner, feature, text, project);
+        String text = value instanceof TypeDescription type ? MetadataScalarValues.formatType(type, view) : DASH;
+        return AdoptedTypeCell.render(owner, feature, text, project, view);
     }
 
     /**

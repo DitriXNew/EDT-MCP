@@ -94,6 +94,6 @@ jobs:
           REVISION: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [[ -n "$SONAR_TOKEN" ]]; then
-            mvn --batch-mode --no-transfer-progress -T 1C sonar:sonar \
+            bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" --batch-mode --no-transfer-progress -T 1C sonar:sonar \
                -Dsonar.branch.name=master "-Dsonar.scm.revision=$REVISION"
           fi

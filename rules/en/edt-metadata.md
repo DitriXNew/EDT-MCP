@@ -41,6 +41,8 @@ The `maxResults` parameter of `rename_metadata_object` controls only the size of
 
 `find_references` searches for references to **top-level configuration objects** (`Catalog.X`, `Document.Y`, `CommonModule.Z`, etc.). Passing a sub-object (`Catalog.X.Attribute.Y`, `Document.Z.Form.MainForm`) **returns an error** with an explanatory message.
 
+Which event subscriptions fire for this object? Call `find_references` with `scope: metadata`. The answer lists events and handlers for subscriptions that name the object directly or cover it through a type set. This skips the BSL search, the slowest step on large projects. An empty result cannot prove the object is unused.
+
 To find references to attributes / tabular sections, use:
 - `rename_metadata_object` in preview mode (without `confirm`) — it shows every place where the attribute is mentioned, without actually renaming.
 - Or `search_in_code` for a textual search across BSL.

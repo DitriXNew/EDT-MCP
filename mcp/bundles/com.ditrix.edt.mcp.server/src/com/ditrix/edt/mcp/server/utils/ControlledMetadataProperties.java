@@ -32,6 +32,7 @@ import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter.BaseRead;
 import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter.BaseValue;
 import com.ditrix.edt.mcp.server.utils.AdoptedPropertyRouter.Qualifiers;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeLabels.TypeList;
 
 /** Compares saved extension controls with current base values inside the respective BM read boundaries. */
 public final class ControlledMetadataProperties
@@ -49,10 +50,15 @@ public final class ControlledMetadataProperties
 
     public static Row compareType(IProject project, MdObject owner)
     {
-        TypeControl control = typeControl(owner, ProjectContext.platformVersion(project));
+        return compareType(project, owner, TypeList.ALL);
+    }
+
+    static Row compareType(IProject project, MdObject owner, TypeList view)
+    {
+        TypeControl control = typeControl(owner, ProjectContext.platformVersion(project), view);
         BaseValue<BaseRead> base = AdoptedBaseReads.readBaseValue(project, owner,
             source -> AdoptedBaseReads.snapshotType((TypeDescription)source.eGet(BASIC_FEATURE_TYPE)));
-        return compareType(control, base);
+        return compareType(control, base, view);
     }
 
     public static List<Row> differences(IProject project, MdObject owner, Version version)
@@ -72,7 +78,7 @@ public final class ControlledMetadataProperties
                 scalarControls.put(feature, owner.eGet(feature));
             }
         }
-        TypeControl control = owner instanceof BasicFeature ? typeControl(owner, version) : null;
+        TypeControl control = owner instanceof BasicFeature ? typeControl(owner, version, TypeList.ALL) : null;
         if (scalarControls.isEmpty() && control == null)
         {
             return unavailable;
@@ -99,7 +105,7 @@ public final class ControlledMetadataProperties
         if (control != null)
         {
             BaseRead baseType = AdoptedBaseReads.snapshotType((TypeDescription)source.eGet(BASIC_FEATURE_TYPE));
-            Row type = compareType(control, new BaseValue<>(BaseRead.Status.FOUND, null, baseType));
+            Row type = compareType(control, new BaseValue<>(BaseRead.Status.FOUND, null, baseType), TypeList.ALL);
             if (type.status() == Status.MISMATCH || type.status() == Status.UNAVAILABLE)
             {
                 rows.add(type);
@@ -139,10 +145,10 @@ public final class ControlledMetadataProperties
 
     static Row compareType(MdObject owner, BaseValue<BaseRead> base, Version version)
     {
-        return compareType(typeControl(owner, version), base);
+        return compareType(typeControl(owner, version, TypeList.ALL), base, TypeList.ALL);
     }
 
-    private static TypeControl typeControl(MdObject owner, Version version)
+    private static TypeControl typeControl(MdObject owner, Version version, TypeList view)
     {
         if (owner.getExtension() == null)
         {
@@ -151,7 +157,7 @@ public final class ControlledMetadataProperties
         TypeDescriptionExtension extension = AdoptedTypeCell.typeExtension(owner.getExtension(), BASIC_FEATURE_TYPE);
         boolean multiState = extension != null;
         TypeDescription nativeType = (TypeDescription)owner.eGet(BASIC_FEATURE_TYPE);
-        String extensionText = AdoptedTypeCell.typeExtensionText(owner.getExtension(), BASIC_FEATURE_TYPE);
+        String extensionText = AdoptedTypeCell.typeExtensionText(owner.getExtension(), BASIC_FEATURE_TYPE, view);
         boolean nativeChecked = !multiState && AdoptedPropertyRouter.stateOf(owner, BASIC_FEATURE_TYPE) == MdPropertyState.CHECKED;
         String controlled;
         if (extensionText != null)
@@ -160,7 +166,7 @@ public final class ControlledMetadataProperties
         }
         else if (nativeChecked)
         {
-            controlled = MetadataTypeLabels.formatTypeDescription(nativeType) + " (Checked)"; //$NON-NLS-1$
+            controlled = MetadataTypeLabels.formatTypeDescription(nativeType, view) + " (Checked)"; //$NON-NLS-1$
         }
         else
         {
@@ -174,7 +180,7 @@ public final class ControlledMetadataProperties
             multiState, nativeChecked, refreshable);
     }
 
-    private static Row compareType(TypeControl control, BaseValue<BaseRead> base)
+    private static Row compareType(TypeControl control, BaseValue<BaseRead> base, TypeList view)
     {
         if (base.status() != BaseRead.Status.FOUND || base.value().status != BaseRead.Status.FOUND)
         {
@@ -183,7 +189,7 @@ public final class ControlledMetadataProperties
         }
 
         BaseRead source = base.value();
-        String baseText = render(source);
+        String baseText = render(source, view);
         BaseRead stored = control.checked();
         if (stored.status != BaseRead.Status.FOUND)
         {
@@ -243,7 +249,12 @@ public final class ControlledMetadataProperties
 
     static String render(BaseRead type)
     {
-        return type.typeNames.isEmpty() ? "(empty)" : String.join(", ", type.typeNames.stream()
-            .map(name -> MetadataTypeLabels.formatQualifiedType(name, type.qualifiers)).toList());
+        return render(type, TypeList.ALL);
+    }
+
+    private static String render(BaseRead type, TypeList view)
+    {
+        return type.typeNames.isEmpty() ? "(empty)" : view.format(type.typeNames,
+            name -> MetadataTypeLabels.formatQualifiedType(name, type.qualifiers));
     }
 }

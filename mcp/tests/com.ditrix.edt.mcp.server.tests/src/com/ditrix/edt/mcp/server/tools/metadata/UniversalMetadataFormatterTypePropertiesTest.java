@@ -153,6 +153,91 @@ public class UniversalMetadataFormatterTypePropertiesTest
     }
 
     @Test
+    public void subscriptionShowsEventAndHandlerNextToSourceByDefault()
+    {
+        EventSubscription s = subscription("CatalogObject.Goods");
+        String basic = f.format(s, false, EN);
+        assertTrue(basic, basic.contains(row("Source", "CatalogObject.Goods") + row("Event", "OnWrite")
+            + row("Handler", "CommonModule.Handlers.OnWrite")));
+    }
+
+    @Test
+    public void unsetSubscriptionValuesAreDashes()
+    {
+        EventSubscription s = subscription();
+        s.setEvent(null);
+        s.setHandler("");
+        String basic = f.format(s, false, EN);
+        assertTrue(basic, basic.contains(row("Source", "-") + row("Event", "-") + row("Handler", "-")));
+    }
+
+    @Test
+    public void onlyTheDefaultViewStopsAfterTwentyWholeTypes()
+    {
+        DefinedType value = MdClassFactory.eINSTANCE.createDefinedType();
+        value.setName("Choice");
+        List<String> names = new ArrayList<>();
+        for (int i = 1; i < 20; i++)
+        {
+            names.add("CatalogRef.Item" + i);
+        }
+        TypeDescription types = typesOf(names.toArray(String[]::new));
+        types.getTypes().add(newType("String"));
+        var qualifiers = McoreFactory.eINSTANCE.createStringQualifiers();
+        qualifiers.setLength(25);
+        types.setStringQualifiers(qualifiers);
+        value.setType(types);
+        String twenty = String.join(", ", names) + ", String(25, Variable)";
+        assertRowInBothViews(value, "Type", twenty);
+        types.getTypes().add(newType("Boolean"));
+        assertLimited(value, "Type", twenty, ", Boolean", "", 1);
+    }
+
+    @Test
+    public void longAdoptedSourceKeepsItsExtensionState()
+    {
+        List<String> names = new ArrayList<>();
+        for (int i = 1; i <= 23; i++)
+        {
+            names.add("CatalogObject.Item" + i);
+        }
+        EventSubscription s = adoptedSubscription(MdPropertyState.EXTENDED, names.toArray(String[]::new));
+        assertLimited(s, "Source", String.join(", ", names.subList(0, 20)),
+            ", CatalogObject.Item21, CatalogObject.Item22, CatalogObject.Item23", " (extension state Extended)", 3);
+    }
+
+    @Test
+    public void longTypeExtensionKeepsEachStateAndTheNote()
+    {
+        DefinedType value = MdClassFactory.eINSTANCE.createDefinedType();
+        value.setName("Choice");
+        value.setObjectBelonging(ObjectBelonging.ADOPTED);
+        DefinedTypeExtension block = MdClassExtensionFactory.eINSTANCE.createDefinedTypeExtension();
+        TypeDescriptionExtension extension = MdClassExtensionFactory.eINSTANCE.createTypeDescriptionExtension();
+        List<String> names = new ArrayList<>();
+        for (int i = 1; i <= 20; i++)
+        {
+            String name = "CatalogRef.Item" + i;
+            extension.getTypes().add(typeExtension(name, MdPropertyState.CHECKED));
+            names.add(name + " (Checked)");
+        }
+        extension.getTypes().add(typeExtension("Boolean", MdPropertyState.EXTENDED));
+        block.setTypeExtension(extension);
+        value.setExtension(block);
+        assertLimited(value, "Type", String.join(", ", names), ", Boolean (Extended)", TYPE_EXTENSION_NOTE, 1);
+    }
+
+    private void assertLimited(MdObject object, String property, String first, String rest, String note, int omitted)
+    {
+        String full = f.format(object, true, EN);
+        assertTrue(full, full.contains(row(property, first + rest + note)));
+        String basic = f.format(object, false, EN);
+        assertTrue(basic, basic.contains(row(property, first + ", ... (" + omitted + " more) [truncated: "
+            + (20 + omitted) + " in total. Use full: true for all types]" + note)));
+        assertFalse(basic, basic.contains(rest));
+    }
+
+    @Test
     public void testTheFullViewKeepsTheSourceAmongTheOtherProperties()
     {
         // The row sits in the All Properties table with Event and Handler, not in a section of its own.
