@@ -2,23 +2,30 @@
 // Copyright (C) 2025-2026 DitriX
 package com.ditrix.edt.mcp.server;
 
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.osgi.service.datalocation.Location;
 
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.host.HeadlessLifetime;
 import com._1c.g5.v8.dt.core.lifecycle.CoreServiceLifecycleUtils;
+import com._1c.g5.v8.dt.core.lifecycle.ServiceLifecycleJob;
 import com._1c.g5.wiring.ServiceInitialization;
 import com.ditrix.edt.mcp.server.transport.StdioPluginSupport;
 
 /** Platform operations used by the windowless application; no workbench API. */
 final class StdioHostPlatform implements StdioHostApplication.Runtime
 {
+    /** The limit EDT itself puts on waiting for a starting project. */
+    private static final Duration CONTEXT_START_LIMIT = Duration.ofMinutes(10);
+
     private Location location;
     private org.osgi.framework.ServiceRegistration<?> questions;
     @Override public boolean lockWorkspace() throws Exception {
@@ -50,7 +57,25 @@ final class StdioHostPlatform implements StdioHostApplication.Runtime
     @Override public boolean ipcRunning() { return StdioPluginSupport.isIpcRunning(); }
     @Override public void stopTransport() { StdioPluginSupport.stop(); }
     @Override public void stopContexts() {
+        // EDT starts an imported project from a background job, and a stop that overlaps it breaks the start or hangs.
+        try {
+            if (!awaitJobs(ServiceLifecycleJob.FAMILY, CONTEXT_START_LIMIT)) {
+                Activator.logWarning("EDT is still starting projects after " + CONTEXT_START_LIMIT.toMinutes()
+                    + " minutes; the headless host stops without waiting longer");
+            }
+        }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         CoreServiceLifecycleUtils.stopDefaultContexts();
+    }
+    /** Waits until no job of the family is scheduled or running; {@code false} when the limit passed first. */
+    static boolean awaitJobs(Object family, Duration limit) throws InterruptedException {
+        long deadline = System.nanoTime() + limit.toNanos();
+        // A finished job may have scheduled the next one, so the family is asked again.
+        for (Job[] jobs = Job.getJobManager().find(family); jobs.length > 0; jobs = Job.getJobManager().find(family)) {
+            long left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (left <= 0 || !jobs[0].join(left, null)) { return false; }
+        }
+        return true;
     }
     @Override public void waitForContexts() { CoreServiceLifecycleUtils.waitForStartingContexts(); }
     @Override public void save() throws Exception {
