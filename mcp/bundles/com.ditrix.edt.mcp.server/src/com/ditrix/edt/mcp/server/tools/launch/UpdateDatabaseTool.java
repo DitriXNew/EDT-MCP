@@ -2111,13 +2111,13 @@ public class UpdateDatabaseTool implements IMcpTool
      */
     static String unconfirmedUpdateMessage(ApplicationUpdateState stateAfter)
     {
-        if (stateAfter == null)
+        if (stateAfter == ApplicationUpdateState.INCREMENTAL_UPDATE_REQUIRED
+            || stateAfter == ApplicationUpdateState.FULL_UPDATE_REQUIRED)
         {
-            // The state returned by the update API is authoritative for this completed call.
-            return "The update call returned without an error but EDT reported no resulting state; " //$NON-NLS-1$
-                + "stateAfter is UNKNOWN, which is the authoritative post-update answer, so the update " //$NON-NLS-1$
-                + "is not confirmed. get_applications updateState is cached and may briefly show its " //$NON-NLS-1$
-                + "pre-update value; check the infobase in the EDT Error Log before calling update_database again."; //$NON-NLS-1$
+            return "The update call returned, but EDT reports stateAfter " + stateAfter.name() //$NON-NLS-1$
+                + ": the infobase still needs an update, so this call is not confirmed as applied. " //$NON-NLS-1$
+                + "Dependent extensions can keep the base in this state after an incremental update; " //$NON-NLS-1$
+                + "preview again with fullUpdate=true, or check the extensions of the infobase first."; //$NON-NLS-1$
         }
         if (stateAfter == ApplicationUpdateState.BEING_UPDATED)
         {
@@ -2125,10 +2125,13 @@ public class UpdateDatabaseTool implements IMcpTool
                 + "is not confirmed yet. Do not call update_database again: poll get_applications until " //$NON-NLS-1$
                 + "updateState leaves BEING_UPDATED."; //$NON-NLS-1$
         }
-        return "The update call returned, but EDT reports stateAfter " + stateAfter.name() //$NON-NLS-1$
-            + ": the infobase still needs an update, so this call is not confirmed as applied. " //$NON-NLS-1$
-            + "Dependent extensions can keep the base in this state after an incremental update; " //$NON-NLS-1$
-            + "preview again with fullUpdate=true, or check the extensions of the infobase first."; //$NON-NLS-1$
+        // No state, or UNKNOWN: EDT could not tell, which says nothing about whether an update is needed.
+        // The state returned by the update API is authoritative for this completed call.
+        return "The update call returned without an error but EDT " //$NON-NLS-1$
+            + (stateAfter == null ? "reported no resulting state" : "could not tell the resulting state") //$NON-NLS-1$ //$NON-NLS-2$
+            + "; stateAfter is UNKNOWN, which is the authoritative post-update answer, so the update " //$NON-NLS-1$
+            + "is not confirmed. get_applications updateState is cached and may briefly show its " //$NON-NLS-1$
+            + "pre-update value; check the EDT Error Log for a failed update before calling update_database again."; //$NON-NLS-1$
     }
 
     /**
