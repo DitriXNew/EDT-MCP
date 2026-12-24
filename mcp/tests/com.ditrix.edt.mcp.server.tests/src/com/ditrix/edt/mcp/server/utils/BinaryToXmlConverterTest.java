@@ -69,6 +69,25 @@ public class BinaryToXmlConverterTest
     }
 
     @Test
+    public void testExternalObjectRootsAreTheXmlFilesDirectlyInTheFolder() throws Exception
+    {
+        Files.writeString(workDir.resolve("Proc.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8); //$NON-NLS-1$ //$NON-NLS-2$
+        Files.writeString(workDir.resolve("Report.XML"), "<MetaDataObject/>", StandardCharsets.UTF_8); //$NON-NLS-1$ //$NON-NLS-2$
+        Files.writeString(workDir.resolve("notes.txt"), "x", StandardCharsets.UTF_8); //$NON-NLS-1$ //$NON-NLS-2$
+        Files.createDirectories(workDir.resolve("Folder.xml")); //$NON-NLS-1$
+        Files.createDirectories(workDir.resolve("ExternalDataProcessors")); //$NON-NLS-1$
+        Files.writeString(workDir.resolve("ExternalDataProcessors/Nested.xml"), "<MetaDataObject/>", //$NON-NLS-1$ //$NON-NLS-2$
+            StandardCharsets.UTF_8);
+        List<String> names = new ArrayList<>();
+        for (Path root : BinaryToXmlConverter.externalObjectRoots(workDir))
+        {
+            names.add(root.getFileName().toString());
+        }
+        names.sort(null);
+        assertEquals(List.of("Proc.xml", "Report.XML"), names); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void testConfigurationIsCreatedFromTheTemplateThenDumped() throws Exception
     {
         RecordingClient client = new RecordingClient();

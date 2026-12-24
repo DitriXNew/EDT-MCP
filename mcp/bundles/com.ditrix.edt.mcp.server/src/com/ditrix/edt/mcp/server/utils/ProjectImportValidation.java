@@ -13,7 +13,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
@@ -208,22 +207,7 @@ public final class ProjectImportValidation
 
     private static boolean holdsXml(Path dir) throws IOException
     {
-        if (!Files.isDirectory(dir))
-        {
-            return false;
-        }
-        try (DirectoryStream<Path> entries = Files.newDirectoryStream(dir))
-        {
-            for (Path entry : entries)
-            {
-                if (entry.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml") //$NON-NLS-1$
-                    && Files.isRegularFile(entry))
-                {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return Files.isDirectory(dir) && !BinaryToXmlConverter.externalObjectRoots(dir).isEmpty();
     }
 
     /**
