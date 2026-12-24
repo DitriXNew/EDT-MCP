@@ -75,6 +75,7 @@ from harness import (
     calls_aborted,
     PROJECT,
     PROJECT_DIR,
+    EXT_OBJECTS_PROJECT,
     REPO_ROOT,
     allowed_roots,
     rooted,
@@ -521,8 +522,8 @@ def test_a_folder_that_holds_no_dump_is_refused_before_project_creation():
     try:
         empty = import_xml_call({"importPath": rooted(parent), "projectName": _EMPTY_DUMP_PROJECT})
         error = assert_error(empty, "refuse an empty folder")
-        assert_error_quality(error, names=["neither Configuration.xml nor an external-object root"],
-                             suggests=["export_configuration_to_xml"],
+        assert_error_quality(error, names=["neither Configuration.xml nor an external-object XML file directly in it"],
+                             suggests=["Pass the folder that holds Configuration.xml"],
                              ctx="an empty folder is not imported as external objects")
         os.makedirs(os.path.join(parent, "Sales"))
         with open(os.path.join(parent, "Sales", "Configuration.xml"), "w", encoding="utf-8") as root:
@@ -538,6 +539,44 @@ def test_a_folder_that_holds_no_dump_is_refused_before_project_creation():
             _ensure_absent(_EMPTY_DUMP_PROJECT)
         shutil.rmtree(parent, ignore_errors=True)
     assert_no_diff("a refused import must not touch the fixture")
+
+
+_EXT_ROUND_TRIP_PROJECT = "ZZImportXmlExt1539"
+
+
+@e2e_test(tool="import_configuration_from_xml", kind="action")
+def test_an_external_objects_export_root_is_refused_and_its_folder_imports_as_external_objects():
+    """EDT imports external objects from the .xml files directly in importPath. The root export_configuration_to_xml
+    writes for an external-objects project keeps them one level down, so it is refused with the folder to pass, and
+    that folder imports as an external-objects project."""
+    _ensure_absent(_EXT_ROUND_TRIP_PROJECT)
+    dump_dir = tempfile.mkdtemp(prefix="edt_import_ext_1539_")
+    try:
+        settle_or_fail("the export of the external-objects fixture for the import round trip")
+        ex = export_call({"projectName": EXT_OBJECTS_PROJECT, "outputPath": rooted(dump_dir)})
+        assert_ok(ex, "export the external-objects fixture to XML")
+        assert os.path.isfile(os.path.join(dump_dir, "ExternalDataProcessors", "ExtProc.xml")), os.listdir(dump_dir)
+        root = import_xml_call({"importPath": rooted(dump_dir), "projectName": _EXT_ROUND_TRIP_PROJECT})
+        error = assert_error(root, "refuse the export root of an external-objects project")
+        assert_error_quality(error, names=["neither Configuration.xml nor an external-object XML file directly in it"],
+                             suggests=["pass importPath with /ExternalDataProcessors or /ExternalReports"],
+                             ctx="the refusal names the folders one level down")
+        im = import_xml_call({"importPath": rooted(os.path.join(dump_dir, "ExternalDataProcessors")),
+                              "projectName": _EXT_ROUND_TRIP_PROJECT})
+        assert_ok(im, "import the external data processors folder")
+        assert_contains(im.text, "project: " + _EXT_ROUND_TRIP_PROJECT, "front matter echoes the created project")
+        settle_or_fail("the list_projects check of the imported external-objects project")
+        lp = call("list_projects", {})
+        assert_ok(lp, "list the projects after the import")
+        rows = [line for line in lp.text.splitlines() if line.startswith("| " + _EXT_ROUND_TRIP_PROJECT + " |")]
+        assert len(rows) == 1, lp.text
+        assert "V8ExternalObjectsNature" in rows[0], "the folder imports as an external-objects project: " + rows[0]
+    finally:
+        if not calls_aborted():
+            _ensure_absent(_EXT_ROUND_TRIP_PROJECT)
+            if export_output_settled(dump_dir):
+                shutil.rmtree(dump_dir, ignore_errors=True)
+    assert_no_diff("the round trip only reads the external-objects fixture")
 
 
 @e2e_test(tool="import_configuration_from_xml", kind="action")

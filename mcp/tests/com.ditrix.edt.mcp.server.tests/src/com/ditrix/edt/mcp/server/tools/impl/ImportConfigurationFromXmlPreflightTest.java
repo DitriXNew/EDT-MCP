@@ -399,11 +399,10 @@ public class ImportConfigurationFromXmlPreflightTest
         public boolean hasDtProject(IProject project) { return true; }
     }
 
-    /** An external-objects dump: no Configuration.xml, one ExternalDataProcessors root. */
+    /** An external-objects dump as EDT imports it: no Configuration.xml, one object root directly in the folder. */
     private void makeExternalDump() throws Exception
     {
         Files.delete(dump.resolve("Configuration.xml"));
-        Files.createDirectories(dump.resolve("ExternalDataProcessors"));
-        Files.writeString(dump.resolve("ExternalDataProcessors/Proc.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
+        Files.writeString(dump.resolve("Proc.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
     }
 }

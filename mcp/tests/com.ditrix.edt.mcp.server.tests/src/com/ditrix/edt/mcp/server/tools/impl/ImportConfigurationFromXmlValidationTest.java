@@ -142,8 +142,8 @@ public class ImportConfigurationFromXmlValidationTest
     public void testFolderWithNeitherRootIsRefusedBeforeTheImport() throws Exception
     {
         Files.delete(dump.resolve("Configuration.xml"));
-        assertRefused("neither Configuration.xml nor an external-object root", "ExternalDataProcessors/<Name>.xml",
-            "export_configuration_to_xml");
+        assertRefused("neither Configuration.xml nor an external-object XML file directly in it",
+            "Pass the folder that holds Configuration.xml");
         assertEquals("an empty folder never reaches the import", 0, runner.calls);
     }
 
@@ -152,9 +152,23 @@ public class ImportConfigurationFromXmlValidationTest
     {
         Path inner = Files.createDirectories(dump.resolve("Sales"));
         Files.move(dump.resolve("Configuration.xml"), inner.resolve("Configuration.xml"));
-        assertRefused("neither Configuration.xml nor an external-object root",
+        assertRefused("neither Configuration.xml nor an external-object XML file directly in it",
             "Subdirectories with a Configuration.xml: Sales.");
         assertEquals(0, runner.calls);
+    }
+
+    @Test
+    public void testAnExportRootNamesTheFolderOneLevelDown() throws Exception
+    {
+        Files.delete(dump.resolve("Configuration.xml"));
+        Files.createDirectories(dump.resolve("ExternalDataProcessors"));
+        Files.writeString(dump.resolve("ExternalDataProcessors/Proc.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
+        assertRefused("neither Configuration.xml nor an external-object XML file directly in it",
+            "External-object roots are one level down: pass importPath with /ExternalDataProcessors.");
+        Files.createDirectories(dump.resolve("ExternalReports"));
+        Files.writeString(dump.resolve("ExternalReports/Report.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
+        assertRefused("pass importPath with /ExternalDataProcessors or /ExternalReports, one folder per import.");
+        assertEquals("an export root never reaches the import", 0, runner.calls);
     }
 
     @Test
@@ -452,11 +466,10 @@ public class ImportConfigurationFromXmlValidationTest
         public boolean hasDtProject(IProject project) { return true; }
     }
 
-    /** An external-objects dump: no Configuration.xml, one ExternalDataProcessors root. */
+    /** An external-objects dump as EDT imports it: no Configuration.xml, one object root directly in the folder. */
     private void makeExternalDump() throws Exception
     {
         Files.delete(dump.resolve("Configuration.xml"));
-        Files.createDirectories(dump.resolve("ExternalDataProcessors"));
-        Files.writeString(dump.resolve("ExternalDataProcessors/Proc.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
+        Files.writeString(dump.resolve("Proc.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
     }
 }

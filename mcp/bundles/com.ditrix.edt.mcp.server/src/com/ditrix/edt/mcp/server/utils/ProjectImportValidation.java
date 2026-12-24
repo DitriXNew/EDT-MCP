@@ -186,44 +186,67 @@ public final class ProjectImportValidation
             sourceLabel, sourceLabel + " XML dump", baseProjectName, resolved); //$NON-NLS-1$
     }
 
+    /** The folders export_configuration_to_xml writes external-object roots into. */
+    private static final List<String> EXTERNAL_ROOT_FOLDERS = List.of("ExternalDataProcessors", "ExternalReports"); //$NON-NLS-1$ //$NON-NLS-2$
+
     /**
-     * Whether a directory without Configuration.xml holds at least one external-object root: an
-     * {@code ExternalDataProcessors/<Name>.xml} or {@code ExternalReports/<Name>.xml} file as
-     * export_configuration_to_xml writes it, or an XML file directly in the directory. An empty
-     * directory, or the parent of a dump, holds none. A directory that cannot be listed counts
-     * as having one, so EDT still decides.
+     * Whether a directory without Configuration.xml holds an external-object root that EDT imports: a regular
+     * {@code *.xml} file directly in it. EDT's XML import takes those files as external objects and does not look
+     * into subdirectories. A directory that cannot be listed counts as having one, so EDT still decides.
      */
     static boolean hasExternalRoot(Path importPath)
     {
-        for (Path dir : List.of(importPath, importPath.resolve("ExternalDataProcessors"), //$NON-NLS-1$
-            importPath.resolve("ExternalReports"))) //$NON-NLS-1$
+        try
         {
-            if (!Files.isDirectory(dir))
+            return holdsXml(importPath);
+        }
+        catch (IOException | DirectoryIteratorException | SecurityException e)
+        {
+            return true;
+        }
+    }
+
+    private static boolean holdsXml(Path dir) throws IOException
+    {
+        if (!Files.isDirectory(dir))
+        {
+            return false;
+        }
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(dir))
+        {
+            for (Path entry : entries)
             {
-                continue;
-            }
-            try (DirectoryStream<Path> entries = Files.newDirectoryStream(dir))
-            {
-                for (Path entry : entries)
+                if (entry.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml") //$NON-NLS-1$
+                    && Files.isRegularFile(entry))
                 {
-                    if (entry.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml") //$NON-NLS-1$
-                        && Files.isRegularFile(entry))
-                    {
-                        return true;
-                    }
+                    return true;
                 }
-            }
-            catch (IOException | DirectoryIteratorException | SecurityException e)
-            {
-                return true;
             }
         }
         return false;
     }
 
-    /** The refusal for a directory that is no dump; names subdirectories that hold a Configuration.xml. */
+    /**
+     * The refusal for a directory that holds no root EDT imports. It names the export folders one level down that
+     * hold external-object roots, and the subdirectories that hold a Configuration.xml.
+     */
     private static String noDumpRootMessage(Path importPath)
     {
+        List<String> external = new ArrayList<>();
+        for (String folder : EXTERNAL_ROOT_FOLDERS)
+        {
+            try
+            {
+                if (holdsXml(importPath.resolve(folder)))
+                {
+                    external.add('/' + folder);
+                }
+            }
+            catch (IOException | DirectoryIteratorException | SecurityException e)
+            {
+                // The hint is optional; the refusal stands without it.
+            }
+        }
         List<String> nested = new ArrayList<>();
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(importPath, Files::isDirectory))
         {
@@ -240,9 +263,18 @@ public final class ProjectImportValidation
             // The hint is optional; the refusal stands without it.
         }
         StringBuilder message = new StringBuilder("importPath holds neither Configuration.xml nor an " //$NON-NLS-1$
-            + "external-object root (ExternalDataProcessors/<Name>.xml, ExternalReports/<Name>.xml): ") //$NON-NLS-1$
-            .append(importPath).append(". Pass the root directory of an XML dump, such as the one " //$NON-NLS-1$
-                + "export_configuration_to_xml writes."); //$NON-NLS-1$
+            + "external-object XML file directly in it: ").append(importPath).append('.'); //$NON-NLS-1$
+        if (!external.isEmpty())
+        {
+            message.append(" External-object roots are one level down: pass importPath with ") //$NON-NLS-1$
+                .append(String.join(" or ", external)) //$NON-NLS-1$
+                .append(external.size() > 1 ? ", one folder per import." : "."); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        else
+        {
+            message.append(" Pass the folder that holds Configuration.xml, or the folder whose .xml files are " //$NON-NLS-1$
+                + "the external objects."); //$NON-NLS-1$
+        }
         if (!nested.isEmpty())
         {
             nested.sort(null);
