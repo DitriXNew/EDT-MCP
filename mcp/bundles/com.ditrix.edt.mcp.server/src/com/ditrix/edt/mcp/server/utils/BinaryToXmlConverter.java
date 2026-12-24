@@ -481,8 +481,9 @@ public final class BinaryToXmlConverter
     {
         try (Stream<Path> entries = Files.list(dir))
         {
-            return entries.filter(p -> Files.isRegularFile(p)
-                && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml")) //$NON-NLS-1$
+            // The name first: a link that is no XML file is not followed.
+            return entries.filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml") //$NON-NLS-1$
+                && Files.isRegularFile(p))
                 .collect(Collectors.toList());
         }
         catch (UncheckedIOException e)
