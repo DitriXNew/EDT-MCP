@@ -119,6 +119,11 @@ public class GetVariablesTool implements IMcpTool
             }
             return serializeVariables(registry, fr.frame, expandPath);
         }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            return ToolResult.error("interrupted").toJson(); //$NON-NLS-1$
+        }
         catch (Exception e)
         {
             Log.error("Error in get_variables", e); //$NON-NLS-1$

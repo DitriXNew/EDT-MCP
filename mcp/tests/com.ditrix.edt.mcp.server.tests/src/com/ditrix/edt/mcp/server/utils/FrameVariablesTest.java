@@ -25,7 +25,8 @@ import com._1c.g5.v8.dt.debug.core.model.values.IBslValue;
 /** Reading locals and members that EDT loads in the background (#1585). */
 public class FrameVariablesTest
 {
-    private static final long WAIT_MS = 2_000L;
+    /** Never reached: an answer ends the wait, however late the evaluation job is scheduled. */
+    private static final long WAIT_MS = 60_000L;
 
     /** The row EDT shows until the evaluation answers: no value path. */
     private static IBslVariable placeholder()
@@ -77,6 +78,7 @@ public class FrameVariablesTest
         Exception e = assertThrows(FrameVariables.StillEvaluatingException.class,
             () -> FrameVariables.locals(stopped.frame, deadline(30L)));
         assertEquals("EDT is still evaluating local variables", e.getMessage()); //$NON-NLS-1$
+        stopped.awaitAsked();
 
         stopped.answerWith(variable("Order")); //$NON-NLS-1$
         assertEquals(1, FrameVariables.locals(stopped.frame, deadline(WAIT_MS)).length);

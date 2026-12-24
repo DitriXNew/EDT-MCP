@@ -176,6 +176,18 @@ public class SetVariableToolTest
         assertTrue(result.contains("stale frameRef")); //$NON-NLS-1$
     }
 
+    private static SetVariableTool toolWaiting(long ms)
+    {
+        return new SetVariableTool()
+        {
+            @Override
+            long evaluationWaitMs()
+            {
+                return ms;
+            }
+        };
+    }
+
     /** The name is looked up among the variables the debugger answers with, as in get_variables. */
     @Test
     public void testWaitsForTheLocalsBeforeLookingTheNameUp() throws Exception
@@ -188,7 +200,7 @@ public class SetVariableToolTest
         params.put("frameRef", String.valueOf(frameRef)); //$NON-NLS-1$
         params.put("variableName", "Total"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("value", "0"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new SetVariableTool().execute(params);
+        String result = toolWaiting(60_000L).execute(params);
 
         // The name resolved after the wait: the answer is about the variable itself, not "not found".
         assertTrue(result, result.contains("read-only")); //$NON-NLS-1$
@@ -204,7 +216,7 @@ public class SetVariableToolTest
         params.put("frameRef", String.valueOf(frameRef)); //$NON-NLS-1$
         params.put("variableName", "Total"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("value", "0"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new SetVariableTool().execute(params);
+        String result = toolWaiting(30L).execute(params);
 
         assertTrue(result, result.contains("still evaluating")); //$NON-NLS-1$
         assertTrue(result, result.contains("Retry set_variable")); //$NON-NLS-1$

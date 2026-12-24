@@ -2,11 +2,15 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.emf.common.util.BasicEList;
 
@@ -33,6 +37,8 @@ public final class DebugFrameFixture
 
     private volatile IBslVariable[] locals;
 
+    private final CountDownLatch asked = new CountDownLatch(1);
+
     /** @param locals what the debugger answers; {@code null} for one that does not answer */
     public DebugFrameFixture(IBslVariable... locals) throws Exception
     {
@@ -44,6 +50,7 @@ public final class DebugFrameFixture
         when(target.getVariablesFactory()).thenReturn(factory);
         answerWith(locals);
         doAnswer(call -> {
+            asked.countDown();
             if (this.locals != null)
             {
                 IEvaluationResult answer = evaluated(this.locals);
@@ -51,6 +58,12 @@ public final class DebugFrameFixture
             }
             return null;
         }).when(engine).evaluateVariables(any(), any());
+    }
+
+    /** Returns once the debugger was asked for the locals. */
+    public void awaitAsked() throws InterruptedException
+    {
+        assertTrue("the debugger must be asked", asked.await(60, TimeUnit.SECONDS)); //$NON-NLS-1$
     }
 
     /** Replaces what the debugger answers from now on. */

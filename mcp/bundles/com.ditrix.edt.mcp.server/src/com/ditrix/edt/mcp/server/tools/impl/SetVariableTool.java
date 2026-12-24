@@ -161,7 +161,7 @@ public class SetVariableTool implements IMcpTool
                 return ToolResult.error(GetVariablesTool.FRAME_OF_THE_OTHER_SIDE).toJson();
             }
 
-            BoundedJob.Deadline deadline = new BoundedJob.Deadline(GetVariablesTool.EVALUATION_WAIT_MS);
+            BoundedJob.Deadline deadline = new BoundedJob.Deadline(evaluationWaitMs());
             IVariable var;
             try
             {
@@ -208,6 +208,12 @@ public class SetVariableTool implements IMcpTool
             Log.error("Error in set_variable", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
+    }
+
+    /** How long the name lookup waits for the debugger; a seam for tests. */
+    long evaluationWaitMs()
+    {
+        return GetVariablesTool.EVALUATION_WAIT_MS;
     }
 
     /**
