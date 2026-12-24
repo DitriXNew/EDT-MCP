@@ -66,7 +66,7 @@ import com.e1c.g5.dt.applications.ApplicationException;
  * <p>{@link #isContextRestartArtifact(Throwable)} answers yet another question: is this failure
  * the known transient signature of EDT restarting a project context (an {@code NPE} inside
  * Xtext's {@code CurrentDescriptions$ResourceSetAware.getExportedObjects}, whose index delegate
- * is not wired yet)? It is a
+ * is missing: not wired yet, or gone from scopes EDT cached, which {@link BslModuleModels} repairs)? It is a
  * recogniser, not a message selector, and is deliberately narrow: an ordinary
  * {@code NullPointerException} stays an ordinary failure.
  *

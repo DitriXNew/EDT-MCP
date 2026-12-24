@@ -760,17 +760,18 @@ public class ReadModuleSourceToolTest
         try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
         {
             fixture.parsedModule = com._1c.g5.v8.dt.bsl.model.BslFactory.eINSTANCE.createModule();
+            // Each attempt loads twice: the loader drops EDT's cached scopes and reads again.
             fixture.onParse = () -> {
-                if (fixture.parseDepths.size() == 1) { throw HeadlessReadFixture.restartNpe(); }
+                if (fixture.parseDepths.size() <= 3) { throw HeadlessReadFixture.restartNpe(); }
             };
             String recovered = fixture.callWindowed(new ReadModuleSourceTool(), Map.of("fqn", "CommonModule.EnglishName")); //$NON-NLS-1$ //$NON-NLS-2$
-            assertEquals("one failed parse and its retry", 2, fixture.parseDepths.size()); //$NON-NLS-1$
+            assertEquals("one failed attempt and its retry", 4, fixture.parseDepths.size()); //$NON-NLS-1$
             assertFalse(recovered, recovered.contains("not read")); //$NON-NLS-1$
 
             fixture.parseDepths.clear();
             fixture.onParse = () -> { throw HeadlessReadFixture.restartNpe(); };
             String failed = fixture.callWindowed(new ReadModuleSourceTool(), Map.of("fqn", "CommonModule.EnglishName")); //$NON-NLS-1$ //$NON-NLS-2$
-            assertEquals("the retry is the last attempt", 2, fixture.parseDepths.size()); //$NON-NLS-1$
+            assertEquals("the retry is the last attempt", 4, fixture.parseDepths.size()); //$NON-NLS-1$
             assertEquals("the source is answered either way", recovered + ReadModuleSourceTool.FOOTER_NOT_READ, failed); //$NON-NLS-1$
         }
     }

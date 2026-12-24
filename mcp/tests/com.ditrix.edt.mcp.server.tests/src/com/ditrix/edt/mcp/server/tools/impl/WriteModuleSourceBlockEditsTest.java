@@ -169,16 +169,22 @@ public class WriteModuleSourceBlockEditsTest
         return json.get("error").getAsString(); //$NON-NLS-1$
     }
 
+    private static org.eclipse.emf.ecore.resource.Resource resourceOf(com._1c.g5.v8.dt.bsl.model.Module module)
+    {
+        var resource = mock(org.eclipse.emf.ecore.resource.Resource.class);
+        var contents = new org.eclipse.emf.common.util.BasicEList<org.eclipse.emf.ecore.EObject>();
+        contents.add(module);
+        when(resource.getContents()).thenReturn(contents);
+        return resource;
+    }
+
     /** The module loads throw {@code failures} in order, then answer {@code module}. */
     private org.eclipse.emf.ecore.resource.ResourceSet loadModuleAfter(
         com._1c.g5.v8.dt.bsl.model.Module module, Throwable... failures)
     {
         var provider = mock(com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider.class);
         var set = mock(org.eclipse.emf.ecore.resource.ResourceSet.class);
-        var resource = mock(org.eclipse.emf.ecore.resource.Resource.class);
-        var contents = new org.eclipse.emf.common.util.BasicEList<org.eclipse.emf.ecore.EObject>();
-        contents.add(module);
-        when(resource.getContents()).thenReturn(contents);
+        var resource = resourceOf(module);
         org.mockito.Mockito.doThrow(failures).doReturn(resource).when(set)
             .getResource(any(org.eclipse.emf.common.util.URI.class), anyBoolean());
         when(provider.get(tree.project)).thenReturn(set);
@@ -191,7 +197,7 @@ public class WriteModuleSourceBlockEditsTest
 
     /** A module EDT is re-indexing is loaded again, so its own vendor lock still refuses the write. */
     @Test
-    public void aLockedModuleIsRefusedAlthoughItsFirstLoadHitAContextRestart() throws Exception
+    public void aLockedModuleIsRefusedAlthoughItsFirstLoadsHitAContextRestart() throws Exception
     {
         IFile file = tree.module("src/" + MODULE, CRLF_MODULE); //$NON-NLS-1$
         String hash = readHash();
@@ -199,12 +205,45 @@ public class WriteModuleSourceBlockEditsTest
         IModelEditingSupport support = mock(IModelEditingSupport.class);
         when(support.canEdit(any(), any())).thenAnswer(call -> call.getArgument(0) != module);
         VendorSupportGuard.setServiceForTests(() -> support);
-        loadModuleAfter(module, com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe());
+        // Each attempt loads twice: the loader drops EDT's cached scopes and reads again.
+        var restart = com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe();
+        loadModuleAfter(module, restart, restart, restart);
 
         String message = error(write(Map.of("edits", ONE_EDIT, "expectedHash", hash))); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(message, message.contains("the module is under vendor support")); //$NON-NLS-1$
         assertEquals(CRLF_MODULE, tree.text(file));
+    }
+
+    /** The loader repairs EDT's cached scopes and reads the module again: its own vendor lock refuses the write. */
+    @Test
+    public void aLockedModuleIsRefusedWhenItLoadsOnlyAfterEdtsScopesWereDropped() throws Exception
+    {
+        IFile file = tree.module("src/" + MODULE, CRLF_MODULE); //$NON-NLS-1$
+        String hash = readHash();
+        var module = mock(com._1c.g5.v8.dt.bsl.model.Module.class);
+        IModelEditingSupport support = mock(IModelEditingSupport.class);
+        when(support.canEdit(any(), any())).thenAnswer(call -> call.getArgument(0) != module);
+        VendorSupportGuard.setServiceForTests(() -> support);
+        var resource = resourceOf(module);
+        var good = mock(org.eclipse.emf.ecore.resource.ResourceSet.class);
+        when(good.getResource(any(org.eclipse.emf.common.util.URI.class), anyBoolean())).thenReturn(resource);
+        var broken = mock(org.eclipse.emf.ecore.resource.ResourceSet.class);
+        org.mockito.Mockito.doThrow(com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe()).when(broken)
+            .getResource(any(org.eclipse.emf.common.util.URI.class), anyBoolean());
+        var provider = mock(com._1c.g5.v8.dt.bm.xtext.BmAwareResourceSetProvider.class);
+        when(Activator.getDefault().getResourceSetProvider()).thenReturn(provider);
+        // The broken set answers until the scopes are dropped, as in EDT: only a repair gets the good one.
+        var scopes = new com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider();
+        scopes.addPropertyScope(tree.project, org.eclipse.xtext.scoping.IScope.NULLSCOPE);
+        when(provider.get(tree.project))
+            .thenAnswer(call -> scopes.getPropertyScope(tree.project) == null ? good : broken);
+
+        String message = error(write(Map.of("edits", ONE_EDIT, "expectedHash", hash))); //$NON-NLS-1$ //$NON-NLS-2$
+
+        assertTrue(message, message.contains("the module is under vendor support")); //$NON-NLS-1$
+        assertEquals(CRLF_MODULE, tree.text(file));
+        org.mockito.Mockito.verify(provider, org.mockito.Mockito.times(2)).get(tree.project);
     }
 
     /** A module that cannot be loaded for the check is not written: the answer asks to retry. */
@@ -213,9 +252,8 @@ public class WriteModuleSourceBlockEditsTest
     {
         IFile file = tree.module("src/" + MODULE, CRLF_MODULE); //$NON-NLS-1$
         String hash = readHash();
-        loadModuleAfter(mock(com._1c.g5.v8.dt.bsl.model.Module.class),
-            com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe(),
-            com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe());
+        var restart = com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe();
+        loadModuleAfter(mock(com._1c.g5.v8.dt.bsl.model.Module.class), restart, restart, restart, restart);
 
         String message = error(write(Map.of("edits", ONE_EDIT, "expectedHash", hash))); //$NON-NLS-1$ //$NON-NLS-2$
 

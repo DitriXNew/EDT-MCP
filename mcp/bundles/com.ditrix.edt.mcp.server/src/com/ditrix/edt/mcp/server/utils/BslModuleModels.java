@@ -11,6 +11,10 @@ import static com.ditrix.edt.mcp.server.utils.BslLoadDiagnostics.uriExists;
 import static com.ditrix.edt.mcp.server.utils.BslModuleFiles.resolveModuleFile;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.BSL_LOOKUP_URI;
 
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
+
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.common.util.URI;
@@ -137,17 +141,58 @@ public final class BslModuleModels
             return null;
         }
 
-        ResourceSet resourceSet = resourceSetProvider.get(project);
+        BmAwareResourceSetProvider resourceSets = resourceSetProvider;
+        URI uri = moduleUri(file);
+        if (logLoad) { Log.info("Loading BSL module: " + uri.toString()); } //$NON-NLS-1$
+        return readModule(() -> resourceSet(resourceSets, project), uri, rethrowRestart, project.getName(),
+            ProjectRestartEvidence::forProject, () -> BslScopeCaches.dropProjectScopes(project));
+    }
+
+    private static ResourceSet resourceSet(BmAwareResourceSetProvider provider, IProject project)
+    {
+        ResourceSet resourceSet = provider.get(project);
         if (resourceSet == null)
         {
             Log.warning("ResourceSet is null for project: " + project.getName()); //$NON-NLS-1$
             return null;
         }
         SavedModuleSource.readSavedText(resourceSet);
+        return resourceSet;
+    }
 
-        URI uri = moduleUri(file);
-        if (logLoad) { Log.info("Loading BSL module: " + uri.toString()); } //$NON-NLS-1$
-        return readModule(resourceSet, uri, rethrowRestart, project.getName(), ProjectRestartEvidence::forProject);
+    /**
+     * Reads a module and repairs the one failure that waiting does not cure: EDT caches a project's scopes for all
+     * its modules, and scopes cached from a finished index build have no index left, so every load fails until EDT
+     * drops them. The scopes are dropped here and the module is read once more in a new resource set.
+     *
+     * @param resourceSets gives a new resource set, or {@code null} when there is none
+     * @param dropScopes drops EDT's cached project scopes and tells whether it could
+     * @return the module or null
+     */
+    static Module readModule(Supplier<ResourceSet> resourceSets, URI uri, boolean rethrowRestart,
+        String scopeProject, UnaryOperator<String> evidence, BooleanSupplier dropScopes)
+    {
+        ResourceSet resourceSet = resourceSets.get();
+        if (resourceSet == null)
+        {
+            return null;
+        }
+        try
+        {
+            return moduleIn(resourceSet, uri);
+        }
+        catch (RuntimeException e)
+        {
+            // HotSpot drops the stack of an NPE that keeps repeating; a needless drop costs one more load.
+            boolean brokenScopes = PlatformFailures.isContextRestartArtifact(e) || PlatformFailures.isStacklessNpe(e);
+            if (!brokenScopes || !dropScopes.getAsBoolean())
+            {
+                return failedRead(resourceSet, uri, rethrowRestart, scopeProject, evidence, e);
+            }
+        }
+        Log.info("EDT's cached BSL scopes had no index; dropped them and reading again: " + uri); //$NON-NLS-1$
+        ResourceSet fresh = resourceSets.get();
+        return fresh == null ? null : readModule(fresh, uri, rethrowRestart, scopeProject, evidence);
     }
 
     /**
@@ -173,38 +218,49 @@ public final class BslModuleModels
      * resolving a base inside a UI/BM catch could acquire EDT locks.
      */
     static Module readModule(ResourceSet resourceSet, URI uri, boolean rethrowRestart,
-        String scopeProject, java.util.function.UnaryOperator<String> evidence)
+        String scopeProject, UnaryOperator<String> evidence)
     {
         try
         {
-            Resource resource = resourceSet.getResource(uri, true);
-            if (resource == null)
-            {
-                Log.warning("Resource is null for URI: " + uri); //$NON-NLS-1$
-                return null;
-            }
-            if (resource.getContents().isEmpty())
-            {
-                Log.warning("Resource contents empty for URI: " + uri); //$NON-NLS-1$
-                return null;
-            }
-            EObject root = resource.getContents().get(0);
-            if (root instanceof Module)
-            {
-                return (Module) root;
-            }
-            Log.warning("Resource root is " + root.getClass().getName() + ", not Module for: " + uri); //$NON-NLS-1$ //$NON-NLS-2$
+            return moduleIn(resourceSet, uri);
         }
-        catch (Exception e)
+        catch (RuntimeException e)
         {
-            if (rethrowRestart && PlatformFailures.restartReason(e, scopeProject,
-                name -> ProjectRestartEvidence.inReadScope(name, evidence)) != null)
-            {
-                throw e;
-            }
-            Log.log(moduleLoadStatus(uriExists(resourceSet, uri), uri, e));
+            return failedRead(resourceSet, uri, rethrowRestart, scopeProject, evidence, e);
         }
+    }
 
+    private static Module moduleIn(ResourceSet resourceSet, URI uri)
+    {
+        Resource resource = resourceSet.getResource(uri, true);
+        if (resource == null)
+        {
+            Log.warning("Resource is null for URI: " + uri); //$NON-NLS-1$
+            return null;
+        }
+        if (resource.getContents().isEmpty())
+        {
+            Log.warning("Resource contents empty for URI: " + uri); //$NON-NLS-1$
+            return null;
+        }
+        EObject root = resource.getContents().get(0);
+        if (root instanceof Module module)
+        {
+            return module;
+        }
+        Log.warning("Resource root is " + root.getClass().getName() + ", not Module for: " + uri); //$NON-NLS-1$ //$NON-NLS-2$
+        return null;
+    }
+
+    private static Module failedRead(ResourceSet resourceSet, URI uri, boolean rethrowRestart, String scopeProject,
+        UnaryOperator<String> evidence, RuntimeException failure)
+    {
+        if (rethrowRestart && PlatformFailures.restartReason(failure, scopeProject,
+            name -> ProjectRestartEvidence.inReadScope(name, evidence)) != null)
+        {
+            throw failure;
+        }
+        Log.log(moduleLoadStatus(uriExists(resourceSet, uri), uri, failure));
         return null;
     }
 

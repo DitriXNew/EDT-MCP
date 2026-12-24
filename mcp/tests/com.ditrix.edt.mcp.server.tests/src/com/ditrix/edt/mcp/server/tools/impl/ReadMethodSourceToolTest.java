@@ -929,12 +929,14 @@ public class ReadMethodSourceToolTest
         try (com.ditrix.edt.mcp.server.utils.HeadlessReadFixture fixture =
             new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
         {
-            var set = fixture.failModuleLoads(com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe());
+            // Each attempt loads twice: the loader drops EDT's cached scopes and reads again.
+            var restart = com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe();
+            var set = fixture.failModuleLoads(restart, restart, restart);
 
             String result = new ReadMethodSourceTool().execute(java.util.Map.of("projectName", fixture.name(), "fqn", "CommonModule.EnglishName",
                 "methodName", "Missing")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-            org.mockito.Mockito.verify(set, org.mockito.Mockito.times(2)).getResource(
+            org.mockito.Mockito.verify(set, org.mockito.Mockito.times(4)).getResource(
                 org.mockito.ArgumentMatchers.any(org.eclipse.emf.common.util.URI.class),
                 org.mockito.ArgumentMatchers.anyBoolean());
             assertFalse(result, result.contains("EDT was restarting")); //$NON-NLS-1$
