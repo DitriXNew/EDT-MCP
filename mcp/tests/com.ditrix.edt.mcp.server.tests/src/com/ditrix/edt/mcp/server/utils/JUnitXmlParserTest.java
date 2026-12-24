@@ -245,7 +245,32 @@ public class JUnitXmlParserTest
         assertEquals(2, r.getPassed());
         JUnitTestResults.TestCase failed = r.getFailureDetails().get(0);
         assertEquals("expected 1", failed.message);
-        assertTrue(failed.trace, failed.trace.contains("transaction left open"));
-        assertTrue(failed.trace, failed.trace.contains("second error"));
+        assertEquals("assert trace", failed.trace);
+        assertEquals(2, failed.more.size());
+        assertEquals("transaction left open", failed.more.get(0).message);
+        assertEquals("tx trace", failed.more.get(0).trace);
+        assertEquals("second error", failed.more.get(1).message);
+    }
+
+    /**
+     * A failure with a 1C stack frame followed by an error with none: each trace is compacted on its
+     * own, so the error is not cut off as the trailing dump of the failure's trace.
+     */
+    @Test
+    public void testAFramelessErrorAfterAFramedFailureStaysInTheReport() throws Exception
+    {
+        String xml = "<?xml version=\"1.0\"?>"
+                + "<testsuite name=\"S\" tests=\"1\">"
+                + "  <testcase classname=\"OM_s\" name=\"t1\">"
+                + "    <failure message=\"expected 1\">{CommonModule.OM_s.Module(12)}:Check();</failure>"
+                + "    <error message=\"transaction left open\">open transaction detail</error>"
+                + "  </testcase>"
+                + "</testsuite>";
+
+        String md = JUnitMarkdownFormatter.format(parseXml(xml));
+
+        assertTrue(md, md.contains("**Also:** transaction left open"));
+        assertTrue(md, md.contains("open transaction detail"));
+        assertTrue(md, md.contains("{CommonModule.OM_s.Module(12)}:Check();"));
     }
 }

@@ -225,7 +225,25 @@ public final class JUnitMarkdownFormatter
                 sb.append("\n"); //$NON-NLS-1$
             }
         }
-        if (withTrace && tc.trace != null && !tc.trace.trim().isEmpty())
+        if (withTrace)
+        {
+            appendTrace(sb, tc);
+        }
+        for (JUnitTestResults.TestCase more : tc.more)
+        {
+            sb.append("**Also:** ").append(more.message == null || more.message.isEmpty() //$NON-NLS-1$
+                ? "(no message)" : more.message).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            if (withTrace)
+            {
+                appendTrace(sb, more);
+            }
+        }
+    }
+
+    /** Appends one diagnostic's compacted trace, compacted on its own so no other trace is cut with it. */
+    private static void appendTrace(StringBuilder sb, JUnitTestResults.TestCase tc)
+    {
+        if (tc.trace != null && !tc.trace.trim().isEmpty())
         {
             String trace = compactTrace(tc.trace, tc.message);
             if (!trace.isEmpty())

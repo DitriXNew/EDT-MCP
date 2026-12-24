@@ -8,6 +8,8 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.io.File;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
@@ -146,26 +148,26 @@ public final class JUnitXmlParser
     }
 
     /**
-     * One test's outcome from all its {@code <failure>} / {@code <error>} elements: the message of the
-     * first {@code primary} element, and every element's text in the trace, the later ones headed by
-     * their own message.
+     * One test's outcome from all its {@code <failure>} / {@code <error>} elements: the first
+     * {@code primary} element's message and trace, and every other element as its own diagnostic, so
+     * the report compacts each trace separately and a frameless error is not cut off as the trailing
+     * dump of a framed failure.
      */
     private static JUnitTestResults.TestCase caseOf(String name, NodeList primary, NodeList others)
     {
         Element first = (Element) primary.item(0);
-        StringBuilder trace = new StringBuilder(first.getTextContent());
-        appendMore(trace, primary, 1);
-        appendMore(trace, others, 0);
-        return new JUnitTestResults.TestCase(name, first.getAttribute(MESSAGE), trace.toString());
+        List<JUnitTestResults.TestCase> more = new ArrayList<>();
+        addMore(more, name, primary, 1);
+        addMore(more, name, others, 0);
+        return new JUnitTestResults.TestCase(name, first.getAttribute(MESSAGE), first.getTextContent(), more);
     }
 
-    private static void appendMore(StringBuilder trace, NodeList nodes, int from)
+    private static void addMore(List<JUnitTestResults.TestCase> more, String name, NodeList nodes, int from)
     {
         for (int k = from; k < nodes.getLength(); k++)
         {
             Element element = (Element) nodes.item(k);
-            trace.append("\n\n").append(element.getAttribute(MESSAGE)).append('\n') //$NON-NLS-1$
-                .append(element.getTextContent());
+            more.add(new JUnitTestResults.TestCase(name, element.getAttribute(MESSAGE), element.getTextContent()));
         }
     }
 

@@ -25,12 +25,23 @@ public final class JUnitTestResults
         public final String name;
         public final String message;
         public final String trace;
+        /**
+         * The test's other {@code <failure>} / {@code <error>} diagnostics, each with its own message
+         * and trace, kept apart so each trace is compacted on its own.
+         */
+        public final List<TestCase> more;
 
         public TestCase(String name, String message, String trace)
+        {
+            this(name, message, trace, List.of());
+        }
+
+        public TestCase(String name, String message, String trace, List<TestCase> more)
         {
             this.name = name;
             this.message = message;
             this.trace = trace;
+            this.more = List.copyOf(more);
         }
     }
 

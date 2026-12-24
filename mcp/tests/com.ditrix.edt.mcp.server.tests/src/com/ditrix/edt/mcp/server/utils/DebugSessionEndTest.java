@@ -12,6 +12,10 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
 import org.eclipse.debug.core.model.IThread;
 import org.junit.After;
 import org.junit.Test;
@@ -76,7 +80,9 @@ public class DebugSessionEndTest
 
     /**
      * Relaunch under the same id: the previous session's end mark is still there, but the new session
-     * is live, so the wait goes on and returns a suspend that arrives in a later slice.
+     * is live, so the wait goes on and returns a suspend that arrives in a later slice. The suspend is
+     * released only after an empty slice was checked while the old mark was still present, so the
+     * test cannot pass by the suspend arriving before the first end check.
      */
     @Test
     public void aLiveSessionWithAnOldEndMarkWaitsAndReturnsALaterSuspend() throws Exception
@@ -84,24 +90,36 @@ public class DebugSessionEndTest
         DebugSessionRegistry registry = DebugSessionRegistry.get();
         String id = "launch:RelaunchCfg"; //$NON-NLS-1$
         registry.markEnded(id);
+        CountDownLatch emptySliceChecked = new CountDownLatch(1);
+        BooleanSupplier ended = DebugSessionEnd.endedDuringWait(registry, id, true, x -> true);
+        BooleanSupplier observed = () -> {
+            boolean result = ended.getAsBoolean();
+            if (!result && registry.hasEnded(id))
+            {
+                emptySliceChecked.countDown();
+            }
+            return result;
+        };
         Thread late = new Thread(() -> {
             try
             {
-                Thread.sleep(DebugSessionEnd.CHECK_INTERVAL_MS + 300);
+                if (emptySliceChecked.await(10, TimeUnit.SECONDS))
+                {
+                    registry.injectSuspend(id, mock(IThread.class));
+                }
             }
             catch (InterruptedException e)
             {
                 Thread.currentThread().interrupt();
-                return;
             }
-            registry.injectSuspend(id, mock(IThread.class));
         });
         late.start();
 
-        DebugSessionEnd.Outcome outcome = DebugSessionEnd.await(registry, id, 5_000L,
-            DebugSessionEnd.endedDuringWait(registry, id, true, x -> true));
+        DebugSessionEnd.Outcome outcome = DebugSessionEnd.await(registry, id, 20_000L, observed);
         late.join();
 
+        assertEquals("an empty slice must be checked with the old mark present", 0, //$NON-NLS-1$
+            emptySliceChecked.getCount());
         assertEquals(DebugSessionEnd.State.SUSPENDED, outcome.state);
     }
 
