@@ -181,6 +181,15 @@ public class ReadModuleSourceTool implements IMcpTool
                 return formatOutput(projectName, module, allLines, 0, 0, 0, false, contentHash);
             }
 
+            // A startLine past the end is refused: clamping it would answer with the last line
+            // as if it were the line asked for.
+            if (startLine > totalLines)
+            {
+                return ToolResult.error("startLine " + startLine + " is past the end of the module: totalLines is " //$NON-NLS-1$ //$NON-NLS-2$
+                    + totalLines + ". Pass a startLine from 1 to " + totalLines //$NON-NLS-1$
+                    + ", or omit it to read from the beginning.").toJson(); //$NON-NLS-1$
+            }
+
             // Determine range
             int from = 1;
             int to = totalLines;

@@ -38,5 +38,5 @@ The range is clamped to the actual line count; a range above the configured `max
 - **A retired `modulePath` is refused** as an unknown argument, with the `fqn` + `moduleType` advice.
 - **Text templates are not read here**: a template `fqn` is refused with the advice to read it with `get_metadata_details` and edit it with `template_content`.
 - **Bilingual.** TYPE and kind tokens accept Russian (`ОбщийМодуль.Error`, `moduleType="МодульОбъекта"`); the Name is programmatic, never a synonym. The answer is canonical English.
-- **`startLine`/`endLine` are 1-based, inclusive**, clamped to `[1, totalLines]`; out-of-range values clamp rather than error.
+- **`startLine`/`endLine` are 1-based, inclusive**, an `endLine` past the end clamps to `totalLines`; a `startLine` past the end is refused with `totalLines` (no lines are returned).
 - **No file path** appears in the answer — only `fqn` + `moduleType`.

@@ -26,6 +26,7 @@ Negative matrix targets the tool's REAL errors:
   - existing object, no module  -> "Module '<fqn> <kind>' has no source file yet ... write_module_source mode=create"
   - a template                  -> refused: read it with get_metadata_details, edit it with template_content
   - the retired modulePath      -> refused as an unknown argument, naming fqn + moduleType
+  - startLine past the end      -> "startLine <n> is past the end of the module: totalLines is <m> ..."
 """
 
 import re
@@ -111,6 +112,17 @@ def test_line_range_clamps_to_first_line():
     assert_contains(r.text, "endLine: 1", "frontmatter must echo the requested endLine")
     assert_contains(r.text, "Error", "the single source line must be present in the window")
     assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="read_module_source", kind="read")
+def test_start_line_past_the_end_is_refused_with_the_line_count():
+    """A startLine past the last line is refused with totalLines, not answered with the last line."""
+    r = call("read_module_source", {"projectName": PROJECT, "fqn": ERROR_FQN, "startLine": 900})
+    err = assert_error(r, "startLine past the end")
+    assert_error_quality(err, names=["startLine 900", "totalLines is 1"], suggests=["omit it"],
+                         ctx="a startLine past the end names the line count")
+    assert_not_contains(r.text or "", "```bsl", "a refused read must return no module text")
+    assert_no_diff("an invalid call must not touch the project on disk")
 
 
 @e2e_test(tool="read_module_source", kind="read")

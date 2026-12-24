@@ -10,7 +10,7 @@ Reads a BSL module's source from an EDT project, either the whole file or a spec
 - `projectName` (string, required): EDT project name.
 - `fqn` (string, required): the object that owns the module, e.g. `CommonModule.MyModule`, `Document.SalesOrder`, `Catalog.Goods.Form.ItemForm`, `Configuration`.
 - `moduleType` (string, optional): the module kind, e.g. `ObjectModule`, `ManagerModule`; Russian names are accepted. Omit it when the object has only one module; a multi-module object without it is refused with its kinds.
-- `startLine` (integer, optional): 1-based inclusive first line; omit to read from the beginning.
+- `startLine` (integer, optional): 1-based inclusive first line; omit to read from the beginning. A `startLine` past the last line is refused with `totalLines`.
 - `endLine` (integer, optional): 1-based inclusive last line; omit to read to the end.
 
 ## Output
