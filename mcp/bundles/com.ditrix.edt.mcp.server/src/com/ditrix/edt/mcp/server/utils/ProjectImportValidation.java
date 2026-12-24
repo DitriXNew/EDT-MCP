@@ -13,7 +13,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
@@ -208,22 +207,7 @@ public final class ProjectImportValidation
 
     private static boolean holdsXml(Path dir) throws IOException
     {
-        if (!Files.isDirectory(dir))
-        {
-            return false;
-        }
-        try (DirectoryStream<Path> entries = Files.newDirectoryStream(dir))
-        {
-            for (Path entry : entries)
-            {
-                if (entry.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml") //$NON-NLS-1$
-                    && Files.isRegularFile(entry))
-                {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return Files.isDirectory(dir) && !BinaryToXmlConverter.externalObjectRoots(dir).isEmpty();
     }
 
     /**
@@ -235,9 +219,10 @@ public final class ProjectImportValidation
         List<String> external = new ArrayList<>();
         for (String folder : EXTERNAL_ROOT_FOLDERS)
         {
+            Path child = importPath.resolve(folder);
             try
             {
-                if (holdsXml(importPath.resolve(folder)))
+                if (AllowedRoots.contains(child) && holdsXml(child))
                 {
                     external.add('/' + folder);
                 }
@@ -248,11 +233,13 @@ public final class ProjectImportValidation
             }
         }
         List<String> nested = new ArrayList<>();
-        try (DirectoryStream<Path> entries = Files.newDirectoryStream(importPath, Files::isDirectory))
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(importPath))
         {
             for (Path entry : entries)
             {
-                if (Files.isRegularFile(entry.resolve("Configuration.xml"))) //$NON-NLS-1$
+                // A link that leads out of the Allowed roots is not probed, so the hint says nothing about its target.
+                Path configuration = entry.resolve("Configuration.xml"); //$NON-NLS-1$
+                if (AllowedRoots.contains(configuration) && Files.isRegularFile(configuration))
                 {
                     nested.add(entry.getFileName().toString());
                 }

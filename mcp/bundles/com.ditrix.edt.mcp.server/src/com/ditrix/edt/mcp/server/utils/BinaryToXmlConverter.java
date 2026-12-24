@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
@@ -472,6 +473,25 @@ public final class BinaryToXmlConverter
         return null;
     }
 
+    /**
+     * The external-object roots of an XML dump folder: the regular {@code *.xml} files directly in it. EDT's XML
+     * import takes each as one external object and does not look into subdirectories.
+     */
+    static List<Path> externalObjectRoots(Path dir) throws IOException
+    {
+        try (Stream<Path> entries = Files.list(dir))
+        {
+            // The name first: a link that is no XML file is not followed.
+            return entries.filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml") //$NON-NLS-1$
+                && Files.isRegularFile(p))
+                .collect(Collectors.toList());
+        }
+        catch (UncheckedIOException e)
+        {
+            throw e.getCause();
+        }
+    }
+
     /** {@link #verifyDump} of an external report or data processor dump. */
     private static String verifyExternalObjectDump(SourceKind kind, Path xmlDir)
     {
@@ -483,11 +503,9 @@ public final class BinaryToXmlConverter
                 + kind.label() + ". Copy the file under another name and import the copy."; //$NON-NLS-1$
         }
         List<Path> roots;
-        try (Stream<Path> entries = Files.list(xmlDir))
+        try
         {
-            roots = entries.filter(p -> Files.isRegularFile(p)
-                && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".xml")) //$NON-NLS-1$
-                .collect(Collectors.toList());
+            roots = externalObjectRoots(xmlDir);
         }
         catch (IOException e)
         {
