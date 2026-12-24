@@ -96,6 +96,8 @@ public class GetTechLogTool implements IMcpTool
             if (!List.of(SUMMARY, DETAILS, CHAIN, EVENTS).contains(mode))
                 throw new IllegalArgumentException("Unknown mode '" + mode + "'; use describe, summary, details, chain or events.");
             if (!present(path)) throw new IllegalArgumentException("path is required for " + mode + "; pass the '<root>/<path>' of a JSON log file/directory or use mode=describe. " + AllowedRoots.advice());
+            String eventsOnly = eventsOnlyFilters(mode, event, minDuration, session, property, contains);
+            if (eventsOnly != null) throw new IllegalArgumentException(eventsOnly);
             var index = TechLogReader.read(AllowedRoots.resolve(path, "path").path(), mb, seconds, from, to);
             if (mode.equals(SUMMARY)) return warning + TechLogAnalysis.summary(index, limit, offset);
             String header = warning + TechLogAnalysis.header(index) + "\n";
@@ -163,6 +165,26 @@ public class GetTechLogTool implements IMcpTool
     private static LocalDateTime timeOr(String value, LocalDateTime fallback)
     {
         return present(value) ? TechLogReader.time(value) : fallback;
+    }
+
+    /**
+     * The refusal for event filters given outside events mode, or {@code null}. summary, details and chain
+     * read every event in the from/to window, so a filter there would be dropped without a word.
+     */
+    static String eventsOnlyFilters(String mode, String event, int minDuration, String session, String property,
+        String contains)
+    {
+        if (mode.equals(EVENTS)) return null;
+        List<String> given = new ArrayList<>();
+        if (present(event)) given.add("event");
+        if (minDuration > 0) given.add("minDurationMs");
+        if (present(session)) given.add("session");
+        if (present(property)) given.add("property");
+        if (present(contains)) given.add("contains");
+        if (given.isEmpty()) return null;
+        return String.join(", ", given) + (given.size() == 1 ? " applies" : " apply") + " in mode=events only; "
+            + mode + " reads every event in the from/to window. Narrow it with from/to, or call mode=events with "
+            + (given.size() == 1 ? "this filter." : "these filters.");
     }
 
     /** Whether an event fails the events-mode name, duration, session or time-window filter. */

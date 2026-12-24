@@ -222,8 +222,9 @@ public class MutationBoundaryRatchetTest
             "Credential binding evidence; independent tool outside this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/StandaloneServerTool.java", new MarkerOwner(6, //$NON-NLS-1$
             "Standalone lifecycle evidence; independent tool outside this cap model.")), //$NON-NLS-1$
-        Map.entry("tools/launch/UpdateDatabaseTool.java", new MarkerOwner(3, //$NON-NLS-1$
-            "Database API entry evidence; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/launch/UpdateDatabaseTool.java", new MarkerOwner(4, //$NON-NLS-1$
+            "Database API entry evidence, and a returned state other than UPDATED; independent tool outside " //$NON-NLS-1$
+            + "this cap model.")), //$NON-NLS-1$
         Map.entry("tools/impl/WriteModuleSourceTool.java", new MarkerOwner(4, //$NON-NLS-1$
             "Module write evidence, plus its job (#1341): a lost job record, and a job failure after the write " //$NON-NLS-1$
             + "started and its marker; independent tool outside this cap model.")), //$NON-NLS-1$

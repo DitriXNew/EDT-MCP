@@ -34,7 +34,7 @@ Read a 1C **technological log**, distinct from the infobase event log (`get_even
 2. Call `get_tech_log` with `mode="describe"`; choose a profile with `profile="db"`, `"locks"`, `"slow-calls"`, `"errors"`, `"memory"` or `"scenario"`.
 3. Use `manage_tech_log` preview, then consent-gated start; reproduce once briefly and stop. It writes capture configuration only to the CURRENT Windows user's `%LOCALAPPDATA%\1C\1cv8\conf\logcfg.xml`, capturing THIS user's processes on THIS machine. For server clusters or service accounts, use `mode=preview`, place the XML in that server's conf directory by hand and remove it afterwards; collect all relevant nodes.
 4. Call summary with the capture directory. Problems precede coverage; each row has a `groupId` and `problemId`.
-5. Explain a finding using `mode="describe", problem="slow-db"`. Request details with the same path/filters and `groupId`; use an `occurrenceId` in chain.
+5. Explain a finding using `mode="describe", problem="slow-db"`. Request details with the same path, `from`/`to` and `groupId`; use an `occurrenceId` in chain. `event`, `minDurationMs`, `session`, `property` and `contains` filter events mode only; summary, details and chain refuse them.
 6. Inspect the evidence and missing data, fix the demonstrated cause, then re-measure the same scenario and data volume.
 
 ### Examples

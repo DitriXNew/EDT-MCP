@@ -113,4 +113,21 @@ public class GetTechLogToolTest
             Map.of("limit", "1.5"), Map.of("offset", "-1")))
         { String r = tool.execute(p); assertTrue(r, r.contains("\"success\":false")); assertTrue(r.contains("get_tool_guide")); }
     }
+    @Test public void eventFiltersOutsideEventsModeAreRefusedNotDropped() throws Exception
+    {
+        String path = AllowedRootsFixture.rooted(TechLogTest.syntheticFixture(techLogInputs));
+        for (Map<String, String> p : java.util.List.of(
+            Map.of("path", path, "minDurationMs", "1000"),
+            Map.of("mode", "details", "path", path, "groupId", "x", "event", "EXCP"),
+            Map.of("mode", "chain", "path", path, "occurrenceId", "x", "session", "7"),
+            Map.of("path", path, "property", "descr", "contains", "FAILURE")))
+        {
+            String r = tool.execute(p);
+            assertTrue(r, r.contains("\"success\":false"));
+            assertTrue(r, r.contains("mode=events only"));
+        }
+        String both = tool.execute(Map.of("path", path, "event", "EXCP", "minDurationMs", "5"));
+        assertTrue(both, both.contains("event, minDurationMs apply in mode=events only"));
+        assertTrue(tool.execute(Map.of("path", path, "minDurationMs", "0")).contains("## Problems"));
+    }
 }

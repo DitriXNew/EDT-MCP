@@ -2057,18 +2057,32 @@ public class UpdateDatabaseTool implements IMcpTool
     }
 
     /**
-     * Builds the success JSON after an applied update. terminatedClient is emitted ONLY when a
-     * client was actually terminated (truthful; "swept but none / not confirmed" and opt-out are
-     * indistinguishable by absence — the confirmationRequired idiom). Side-effect-free.
+     * Builds the answer after the update API returned. Only {@code stateAfter = UPDATED} is a success
+     * with {@code action: "updated"}: any other state means the call ran but the infobase is not
+     * confirmed as updated, so the answer is an error marked {@code mutationOutcomeUnknown} with the
+     * next step. terminatedClient is emitted ONLY when a client was actually terminated (truthful;
+     * "swept but none / not confirmed" and opt-out are indistinguishable by absence — the
+     * confirmationRequired idiom). Side-effect-free.
      */
     static String buildUpdatedResult(String projectName, String applicationId, // NOSONAR every value is already resolved by the caller
             IApplication application, ApplicationUpdateType updateType,
             ApplicationUpdateState stateBefore, ApplicationUpdateState stateAfter,
             boolean terminatedClient, boolean portsReassigned)
     {
-        ToolResult result = ToolResult.success()
-            .put(McpKeys.ACTION, "updated") //$NON-NLS-1$
-            .put(McpKeys.PROJECT, projectName)
+        // The re-address is stated in every message it applies to: it outlives this call and
+        // changes the address clients use, so it must not be a flag the caller has to notice.
+        String reassignNote = portsReassigned
+            ? " NOTE: the standalone server's ports were busy, so EDT moved it to free ports and " //$NON-NLS-1$
+                + "rewrote its configuration (standaloneServerPortConflict=reassign) — clients " //$NON-NLS-1$
+                + "must use the new address." //$NON-NLS-1$
+            : ""; //$NON-NLS-1$
+
+        boolean updated = stateAfter == ApplicationUpdateState.UPDATED;
+        ToolResult result = updated
+            ? ToolResult.success().put(McpKeys.ACTION, "updated") //$NON-NLS-1$
+                .put(McpKeys.MESSAGE, "Database updated successfully" + reassignNote) //$NON-NLS-1$
+            : ToolResult.error(unconfirmedUpdateMessage(stateAfter) + reassignNote);
+        result.put(McpKeys.PROJECT, projectName)
             .put(McpKeys.APPLICATION_ID, applicationId)
             .put(KEY_APPLICATION_NAME, application.getName())
             .put(KEY_UPDATE_TYPE, updateType.name())
@@ -2087,39 +2101,34 @@ public class UpdateDatabaseTool implements IMcpTool
         {
             result.put(KEY_PORTS_REASSIGNED, true);
         }
+        // The update API ran, so a state other than UPDATED leaves the infobase's outcome unknown.
+        return updated ? result.toJson() : MutationMarkers.markErrorWithUnknownMutationOutcome(result.toJson());
+    }
 
-        // The re-address is stated FIRST in every message it applies to: it outlives this call
-        // and changes the address clients use, so it must not be a flag the caller has to notice.
-        String reassignNote = portsReassigned
-            ? " NOTE: the standalone server's ports were busy, so EDT moved it to free ports and " //$NON-NLS-1$
-                + "rewrote its configuration (standaloneServerPortConflict=reassign) — clients " //$NON-NLS-1$
-                + "must use the new address." //$NON-NLS-1$
-            : ""; //$NON-NLS-1$
-
-        // Add status message based on result
-        if (stateAfter == ApplicationUpdateState.UPDATED)
-        {
-            result.put(McpKeys.MESSAGE, "Database updated successfully" + reassignNote); //$NON-NLS-1$
-        }
-        else if (stateAfter == ApplicationUpdateState.BEING_UPDATED)
-        {
-            result.put(McpKeys.MESSAGE, "Update in progress" + reassignNote); //$NON-NLS-1$
-        }
-        else if (stateAfter == null)
+    /**
+     * Why a returned state other than UPDATED does not confirm the update, with the next step. The
+     * update API already ran, so a blind re-call is never the advice.
+     */
+    static String unconfirmedUpdateMessage(ApplicationUpdateState stateAfter)
+    {
+        if (stateAfter == null)
         {
             // The state returned by the update API is authoritative for this completed call.
-            result.put(McpKeys.MESSAGE, "The update call returned without an error but EDT " //$NON-NLS-1$
-                + "reported no resulting state; stateAfter is UNKNOWN, which is the authoritative " //$NON-NLS-1$
-                + "post-update answer. get_applications updateState is cached and may briefly " //$NON-NLS-1$
-                + "show its pre-update value." + reassignNote); //$NON-NLS-1$
+            return "The update call returned without an error but EDT reported no resulting state; " //$NON-NLS-1$
+                + "stateAfter is UNKNOWN, which is the authoritative post-update answer, so the update " //$NON-NLS-1$
+                + "is not confirmed. get_applications updateState is cached and may briefly show its " //$NON-NLS-1$
+                + "pre-update value; check the infobase in the EDT Error Log before calling update_database again."; //$NON-NLS-1$
         }
-        else
+        if (stateAfter == ApplicationUpdateState.BEING_UPDATED)
         {
-            result.put(McpKeys.MESSAGE,
-                "Update completed with state: " + stateAfter.name() + reassignNote); //$NON-NLS-1$
+            return "The update call returned while EDT still reports stateAfter BEING_UPDATED, so the update " //$NON-NLS-1$
+                + "is not confirmed yet. Do not call update_database again: poll get_applications until " //$NON-NLS-1$
+                + "updateState leaves BEING_UPDATED."; //$NON-NLS-1$
         }
-
-        return result.toJson();
+        return "The update call returned, but EDT reports stateAfter " + stateAfter.name() //$NON-NLS-1$
+            + ": the infobase still needs an update, so this call is not confirmed as applied. " //$NON-NLS-1$
+            + "Dependent extensions can keep the base in this state after an incremental update; " //$NON-NLS-1$
+            + "preview again with fullUpdate=true, or check the extensions of the infobase first."; //$NON-NLS-1$
     }
 
     /**

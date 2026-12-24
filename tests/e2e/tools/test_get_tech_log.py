@@ -61,6 +61,8 @@ def test_reference_and_actionable_refusals():
         ({"mode": "details", "path": _fixture(), "groupId": "missing"}, ["missing"], ["summary"]),
         ({"mode": "chain", "path": _fixture(), "occurrenceId": "missing"}, ["missing"], ["details"]),
         ({"mode": "events", "path": _fixture(), "contains": "X"}, ["contains"], ["property"]),
+        ({"mode": "summary", "path": _fixture(), "minDurationMs": 1000}, ["minDurationMs"], ["mode=events"]),
+        ({"mode": "details", "path": _fixture(), "groupId": "x", "session": "7"}, ["session"], ["mode=events"]),
     ):
         error = assert_error(call("get_tech_log", params), "invalid tech log input")
         assert_error_quality(error, names=names, suggests=suggests)
