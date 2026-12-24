@@ -14,6 +14,7 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
+import com._1c.g5.v8.dt.form.model.FormPackage;
 import com._1c.g5.v8.dt.mcore.McorePackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyIntrospector.ValueKind;
@@ -60,6 +61,10 @@ final class MetadataFeatureKinds
         if (isAdjustableBoolean(feature))
         {
             return ValueKind.ADJUSTABLE_BOOLEAN;
+        }
+        if (feature == FormPackage.Literals.FORM_ATTRIBUTE__SETTINGS_SAVED_DATA)
+        {
+            return ValueKind.SETTINGS_SAVED_DATA;
         }
         if (UseAlwaysSupport.isUseAlwaysFeature(feature))
         {

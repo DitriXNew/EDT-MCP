@@ -292,6 +292,49 @@ public class UseAlwaysSupportTest
         assertEquals("{\"Object." + RU_CODE + "\":false}", UseAlwaysSupport.render(object)[0]); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    @Test
+    public void savedSettingsReplaceReadAndClearOnlyOwnedPaths()
+    {
+        FormAttribute rows = FormFactory.eINSTANCE.createFormAttribute();
+        rows.setName("Rows");
+        var column = FormFactory.eINSTANCE.createFormAttributeColumn();
+        column.setName("Qty");
+        rows.getColumns().add(column);
+        assertNull(save(rows, "\"rows\""));
+        assertEquals(List.of("Rows"), rows.getSettingsSavedData().get(0).getSegments());
+        assertNull(save(rows, "[\"Rows.qty\",\"Rows\"]"));
+        assertEquals(List.of("Rows", "Qty"), rows.getSettingsSavedData().get(0).getSegments());
+        for (String invalid : List.of("Other", "Other.Qty", "Rows.Missing", "Rows..Qty"))
+        {
+            assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error("'settingsSavedData' path '"
+                + invalid + "' must name 'Rows' or one of its columns ('Rows.<column>').").toJson(),
+                save(rows, "[\"Rows\",\"" + invalid + "\"]"));
+        }
+        assertEquals("[\"Rows.Qty\",\"Rows\"]",
+            MetadataPropertyIntrospector.find(rows, "settingsSavedData").currentValue);
+        assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error(
+            "'settingsSavedData' takes a path or a list of paths; use [] to clear.").toJson(), save(rows, "true"));
+        assertNull(save(rows, "[]"));
+        assertEquals("[]", MetadataPropertyIntrospector.find(rows, "settingsSavedData").currentValue);
+        assertNull(save(rows, "\"Rows\""));
+        assertNull(save(rows, "\"\""));
+        assertTrue(rows.getSettingsSavedData().isEmpty());
+    }
+
+    private static String save(FormAttribute attribute, String value)
+    {
+        var changes = new ArrayList<MetadataPropertyApplier.PreparedChange>();
+        var prop = JsonParser.parseString("{\"name\":\"settingsSavedData\",\"value\":" + value + "}").getAsJsonObject();
+        String error = MetadataPropertyApplier.prepare(
+            new MetadataPropertyApplier.PrepareContext(null, null, null, null, null),
+            attribute, null, prop, changes, new MdNameNormalizer.Report(false), false);
+        if (error == null)
+        {
+            MetadataPropertyApplier.applyChanges(attribute, changes, null);
+        }
+        return error;
+    }
+
     private void write(Form form, FormAttribute attribute, String payload)
     {
         List<Request> requests = new ArrayList<>();

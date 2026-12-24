@@ -111,6 +111,80 @@ public class MetadataPropertyApplierTest
         }
     }
 
+    @Test
+    public void optionCommandsResolveInBothLanguagesAndAreFetchedInTheWrite()
+    {
+        var factory = MdClassFactory.eINSTANCE;
+        Configuration config = factory.createConfiguration();
+        var processor = factory.createDataProcessor();
+        processor.setName("Import");
+        config.getDataProcessors().add(processor);
+        var command = factory.createDataProcessorCommand();
+        command.setName("Open");
+        processor.getCommands().add(command);
+        String address = "DataProcessor.Import.Command.Open";
+        var scope = MetadataScope.ofConfiguration(config);
+        assertNull(contentRefusal(scope, address));
+        assertNull(contentRefusal(scope, "\u041e\u0431\u0440\u0430\u0431\u043e\u0442\u043a\u0430.Import."
+            + "\u041a\u043e\u043c\u0430\u043d\u0434\u0430.Open"));
+        assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error("Reference target '" + address
+            + "' for 'content' must be a top-level object; references to members are not supported here.").toJson(),
+            MetadataReferenceCheckPreparation.validateReferenceTarget("content",
+                MdClassPackage.Literals.SUBSYSTEM__CONTENT, command, address));
+        var option = factory.createFunctionalOption();
+        var changes = new ArrayList<MetadataPropertyApplier.PreparedChange>();
+        var prop = JsonParser.parseString("{\"name\":\"content\",\"value\":[\"" + address + "\"]}").getAsJsonObject();
+        assertNull(MetadataReferencePreparation.prepareManyReference(scope, "content", prop,
+            MetadataPropertyIntrospector.find(option, "content"), changes));
+        var tx = org.mockito.Mockito.mock(com._1c.g5.v8.bm.core.IBmTransaction.class);
+        option.getContent().add(command);
+        assertEquals(address, MetadataPropertyIntrospector.find(option, "content").currentValue);
+        var fetched = factory.createDataProcessorCommand();
+        org.mockito.Mockito.doReturn(fetched).when(tx).getObjectById(((com._1c.g5.v8.bm.core.IBmObject)command).bmGetId());
+        MetadataPropertyApplier.applyChanges(option, changes, tx);
+        assertEquals(List.of(fetched), option.getContent());
+    }
+
+    @Test
+    public void optionContentAcceptsPlatformMemberKindsButNotEnumValues()
+    {
+        var factory = MdClassFactory.eINSTANCE;
+        var register = factory.createInformationRegister();
+        register.setName("Prices");
+        var section = factory.createDocumentTabularSection();
+        var column = factory.createTabularSectionAttribute();
+        section.getAttributes().add(column);
+        var document = factory.createDocument();
+        document.setName("Sale");
+        document.getTabularSections().add(section);
+        var dimension = factory.createInformationRegisterDimension();
+        var resource = factory.createInformationRegisterResource();
+        var attribute = factory.createInformationRegisterAttribute();
+        register.getDimensions().add(dimension);
+        register.getResources().add(resource);
+        register.getAttributes().add(attribute);
+        var config = factory.createConfiguration();
+        config.getDocuments().add(document);
+        config.getInformationRegisters().add(register);
+        var scope = MetadataScope.ofConfiguration(config);
+        for (MdObject member : List.<MdObject>of(section, column, dimension, resource, attribute))
+        {
+            member.setName("Item");
+            String address = MetadataNodeResolver.resolvableAddressOf(member);
+            assertNotNull(address);
+            assertNull(address, contentRefusal(scope, address));
+        }
+        var colors = factory.createEnum();
+        colors.setName("Colors");
+        config.getEnums().add(colors);
+        var red = factory.createEnumValue();
+        red.setName("Red");
+        colors.getEnumValues().add(red);
+        assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error("Reference target 'Enum.Colors.EnumValue.Red'"
+            + " for 'content' must be a top-level object; references to members are not supported here.").toJson(),
+            contentRefusal(scope, "Enum.Colors.EnumValue.Red"));
+    }
+
     // ===== issue #1053: a nested subsystem as a reference target (FunctionalOption.content) =========
 
     private static Subsystem nested(String name, Subsystem parent, Configuration config)

@@ -12,7 +12,6 @@ import java.util.TreeMap;
 
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.common.util.EMap;
-import org.eclipse.emf.ecore.EObject;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyIntrospector.CollectionItem;
@@ -119,9 +118,7 @@ final class MetadataCollectionRead
         {
             return new Rendered(null, null, false, List.of());
         }
-        // Two strings out of one walk: the reader gets the bare names, a comparison gets the same
-        // targets qualified by type. Built together so they can never disagree about which
-        // elements the property holds, or in which order.
+        // Keep display and comparison identities aligned with single references.
         StringBuilder shown = new StringBuilder();
         StringBuilder identity = new StringBuilder();
         List<CollectionItem> items = new ArrayList<>();
@@ -134,10 +131,14 @@ final class MetadataCollectionRead
                     shown.append(", "); //$NON-NLS-1$
                     identity.append(", "); //$NON-NLS-1$
                 }
-                shown.append(((MdObject)element).getName());
-                String qualified = MetadataReferenceLabels.qualifiedName((EObject)element, ((MdObject)element).getName());
-                identity.append(qualified);
-                items.add(new CollectionItem(((MdObject)element).getName(), qualified));
+                Rendered reference = MetadataReferenceLabels.referenceTarget(element);
+                if (reference.failed)
+                {
+                    return Rendered.READ_FAILED;
+                }
+                shown.append(reference.text);
+                identity.append(reference.identity);
+                items.add(new CollectionItem(reference.text, reference.identity));
             }
         }
         return shown.length() > 0 ? new Rendered(shown.toString(), identity.toString(), false, items)

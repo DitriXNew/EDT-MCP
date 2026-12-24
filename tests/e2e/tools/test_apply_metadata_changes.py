@@ -24,6 +24,7 @@ from harness import (
     call,
     e2e_test,
     poll_disk_contains,
+    read_disk,
     settle_or_fail,
     wait_for_project_ready,
 )
@@ -239,3 +240,25 @@ def test_apply_metadata_changes_wait_seconds_zero_returns_job_and_get_job_status
     assert result.get("success") is True and result["completedSteps"] == [0], result
     assert result.get("jobId") == s["jobId"], "the polled answer names the same job: %r" % (result,)
     poll_disk_contains(_mdo(top), "<name>%s</name>" % top, ctx="the job's create must be on disk")
+
+
+@e2e_test(tool="apply_metadata_changes", kind="write-metadata")
+def test_batch_retypes_new_attribute():
+    settle_or_fail("batch retype")
+    top = "E2EBatchRetype1503"
+    attr = "Catalog." + top + ".Attribute.Amount"
+    steps = [
+        {"action": "create", "fqn": "Catalog." + top},
+        {"action": "create", "fqn": attr},
+        {"action": "modify", "fqn": attr, "properties": [
+            {"name": "type", "value": {"types": [{"kind": "Number", "precision": 10, "scale": 2}]}}]},
+    ]
+    preview = _apply(steps, "dry run", confirm=False)
+    assert preview["action"] == "preview" and top not in _catalogs(), preview
+    result = _apply(steps, "approved retype")
+    assert result["completedSteps"] == [0, 1, 2] and result["success"] is True, result
+    disk = read_disk(_mdo(top))
+    assert "<name>Amount</name>" in disk and "<precision>10</precision>" in disk and "<scale>2</scale>" in disk
+    details = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [attr], "assignable": True})
+    assert_ok(details)
+    assert_contains(details.text, "Number(10, 2, Signed)")

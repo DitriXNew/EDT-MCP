@@ -5,7 +5,10 @@ import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -35,7 +38,13 @@ import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.metadata.dbview.DbViewFactory;
 import com._1c.g5.v8.dt.metadata.dbview.DbViewFieldFieldDef;
 import com._1c.g5.v8.dt.metadata.dbview.Table;
+import com._1c.g5.v8.dt.metadata.mdclass.DefinedType;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.MdClassExtensionFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.TypeDescriptionExtension;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
 import com._1c.g5.v8.dt.metadata.mdtype.MdTypeFactory;
 import com._1c.g5.v8.dt.ql.dcs.resource.QlDcsResource;
 import com._1c.g5.v8.dt.ql.model.MultiPartCommonExpression;
@@ -46,6 +55,11 @@ import com._1c.g5.v8.dt.ql.typesystem.TypeDescriptionSource;
 
 public class ProjectedReferenceRetryTest
 {
+    private final Map<MdObject, MdObject> pairs = new IdentityHashMap<>();
+    private final DefinedType base = MdClassFactory.eINSTANCE.createDefinedType();
+    private final TypeDescriptionExtension additions =
+        MdClassExtensionFactory.eINSTANCE.createTypeDescriptionExtension();
+
     private final IExtensionProject extension = mock(IExtensionProject.class);
     private IV8Project project = extension;
     private boolean parentScope = true;
@@ -119,6 +133,228 @@ public class ProjectedReferenceRetryTest
     private List<Issue> retry(CancelIndicator budget)
     {
         return ProjectedReferenceRetry.retry(resource, first, validator, computer, budget);
+    }
+
+    private void pair(MdObject local, MdObject parent)
+    {
+        local.setObjectBelonging(ObjectBelonging.ADOPTED);
+        parent.setUuid(UUID.randomUUID());
+        local.setExtendedConfigurationObject(parent.getUuid());
+        pairs.put(local, parent);
+        pairs.put(parent, local);
+    }
+
+    private DbViewFieldFieldDef adoptedField(boolean characteristic, DbViewFieldFieldDef... owners)
+    {
+        var inherited = McoreFactory.eINSTANCE.createTypeDescription();
+        for (var owner : owners) inherited.getTypes().addAll(owner.getType().getTypes());
+        var set = McoreFactory.eINSTANCE.createTypeSet();
+        if (characteristic)
+        {
+            var chart = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypes();
+            var parent = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypes();
+            parent.setType(inherited);
+            pair(chart, parent);
+            chart.setProducedTypes(MdTypeFactory.eINSTANCE.createChartOfCharacteristicTypesTypes());
+            chart.getProducedTypes().setContainerType(MdTypeFactory.eINSTANCE.createMdContainerType());
+            chart.getProducedTypes().getContainerType().setTypeSet(set);
+            var block = MdClassExtensionFactory.eINSTANCE.createChartOfCharacteristicTypesExtension();
+            block.setTypeExtension(MdClassExtensionFactory.eINSTANCE.createTypeDescriptionExtension());
+            chart.setExtension(block);
+        }
+        else
+        {
+            var local = AdoptedPropertyRouterTestAccess.adoptedDefinedType("Item", additions);
+            base.setName("Item");
+            base.setType(inherited);
+            pair(local, base);
+            local.setProducedTypes(MdTypeFactory.eINSTANCE.createDefinedTypeTypes());
+            local.getProducedTypes().setContainerType(MdTypeFactory.eINSTANCE.createMdUserDefinedType());
+            local.getProducedTypes().getContainerType().setTypeSet(set);
+        }
+        var dimension = MdClassFactory.eINSTANCE.createInformationRegisterDimension();
+        dimension.setObjectBelonging(ObjectBelonging.ADOPTED);
+        var field = DbViewFactory.eINSTANCE.createDbViewFieldFieldDef();
+        field.setMdObject(dimension);
+        field.setName("Item");
+        field.setType(McoreFactory.eINSTANCE.createTypeDescription());
+        field.getType().getTypes().add(set);
+        return field;
+    }
+
+    private void entry(MdPropertyState state, DbViewFieldFieldDef owner)
+    {
+        var entry = MdClassExtensionFactory.eINSTANCE.createTypeExtension();
+        entry.setState(state);
+        entry.setType(owner.getType().getTypes().get(0));
+        additions.getTypes().add(entry);
+    }
+
+    private List<Issue> retryAdopted()
+    {
+        return ProjectedReferenceRetry.retry(resource, first, validator, computer, CancelIndicator.NullImpl,
+            (project, source, toBase) -> pairs.get(source));
+    }
+
+    @Test
+    public void anOwnFieldOfTheExtensionTypedByAnAdoptedDeclarationResolvesToo()
+    {
+        var field = adoptedField(false, ref);
+        ((MdObject)field.getMdObject()).setObjectBelonging(ObjectBelonging.NATIVE);
+        prefix.setComputeDbView(field);
+        when(computer.computeDbView(member)).thenReturn(attribute);
+        when(validator.validate(any(), any(), any())).thenReturn(List.of());
+        assertTrue(retryAdopted().isEmpty());
+    }
+
+    @Test
+    public void onlyALinkedDeclarationOfTheSameKindQualifies()
+    {
+        prefix.setComputeDbView(adoptedField(false, ref));
+        var local = pairs.get(base);
+        local.setObjectBelonging(ObjectBelonging.NATIVE);
+        assertSame(first, retryAdopted());
+        local.setObjectBelonging(ObjectBelonging.ADOPTED);
+        local.setExtendedConfigurationObject(UUID.randomUUID());
+        assertSame(first, retryAdopted());
+        pair(local, MdClassFactory.eINSTANCE.createChartOfCharacteristicTypes());
+        assertSame(first, retryAdopted());
+        verifyNoMoreInteractions(computer, validator, checker);
+    }
+
+    @Test
+    public void inheritedAndExtendedOwnersMergeWithoutCheckedOrNotifyEntries()
+    {
+        var other = catalogRef();
+        var extra = catalogRef();
+        var overlay = catalogRef();
+        pair((MdObject)EcoreUtil.getRootContainer(overlay), (MdObject)EcoreUtil.getRootContainer(ref));
+        var field = adoptedField(false, ref, other);
+        prefix.setComputeDbView(field);
+        entry(MdPropertyState.CHECKED, catalogRef());
+        entry(MdPropertyState.NOTIFY, catalogRef());
+        entry(MdPropertyState.EXTENDED, extra);
+        var old = member.getComputeDbView();
+        var visited = new ArrayList<DbViewFieldFieldDef>();
+        when(computer.computeDbView(member)).thenAnswer(call -> {
+            visited.add((DbViewFieldFieldDef)prefix.getComputeDbView());
+            if (prefix.getComputeDbView() == other) return old;
+            return stringField(prefix.getComputeDbView() == overlay ? 10 : 0);
+        });
+        when(validator.validate(any(), any(), any())).thenAnswer(call -> {
+            var merged = (DbViewFieldFieldDef)member.getComputeDbView();
+            assertEquals(0, merged.getType().getStringQualifiers().getLength());
+            return List.of();
+        });
+        assertTrue(retryAdopted().isEmpty());
+        assertEquals(List.of(overlay, other, extra), visited);
+        assertSame(field, prefix.getComputeDbView());
+        assertSame(old, member.getComputeDbView());
+        assertTrue(prefix.eDeliver());
+        assertFalse(member.eDeliver());
+    }
+
+    @Test
+    public void incompleteCompositeDoesNotInstallAPartialResult()
+    {
+        var unavailable = catalogRef();
+        prefix.setComputeDbView(adoptedField(false, ref, unavailable));
+        unavailable.setName("Other");
+        var old = member.getComputeDbView();
+        when(computer.computeDbView(member)).thenReturn(attribute);
+        assertSame(first, retryAdopted());
+        verify(computer).computeDbView(member);
+        verifyNoMoreInteractions(validator);
+        assertSame(old, member.getComputeDbView());
+    }
+
+    @Test
+    public void mismatchedCatalogLinkCannotSupplyMembers()
+    {
+        var local = (MdObject)EcoreUtil.getRootContainer(catalogRef());
+        pair(local, (MdObject)EcoreUtil.getRootContainer(ref));
+        local.setExtendedConfigurationObject(UUID.randomUUID());
+        prefix.setComputeDbView(adoptedField(false, ref));
+        assertSame(first, retryAdopted());
+        verifyNoMoreInteractions(computer, validator);
+    }
+
+    @Test
+    public void scalarOnlyAndWrongMemberKeepTheNativeError()
+    {
+        prefix.setComputeDbView(adoptedField(false, stringField(10)));
+        var broad = McoreFactory.eINSTANCE.createTypeSet();
+        broad.setName("AnyRef");
+        var checked = MdClassExtensionFactory.eINSTANCE.createTypeExtension();
+        checked.setState(MdPropertyState.CHECKED);
+        checked.setType(broad);
+        additions.getTypes().add(checked);
+        entry(MdPropertyState.NOTIFY, ref);
+        assertSame(first, retryAdopted());
+        verifyNoMoreInteractions(computer);
+        entry(MdPropertyState.EXTENDED, ref);
+        member.setContent("NoSuch1598");
+        when(computer.computeDbView(member)).thenReturn(attribute);
+        assertSame(first, retryAdopted());
+        verify(computer).computeDbView(member);
+        verifyNoMoreInteractions(validator);
+    }
+
+    @Test
+    public void characteristicAndIntermediateDefinedTypeResolveInsideOut()
+    {
+        var field = adoptedField(true, ref);
+        prefix.setComputeDbView(field);
+        var next = catalogRef();
+        var middle = adoptedField(false, next);
+        middle.setName("Attribute");
+        var old = member.getComputeDbView();
+        outer.setComputeDbView(old);
+        outer.setContent("\u041a\u043e\u0434");
+        attribute.setNameRu(outer.getContent());
+        when(miss.getUriToProblem()).thenReturn(resource.getURI().appendFragment("outer"));
+        when(computer.computeDbView(member)).thenAnswer(call -> {
+            assertSame(ref, prefix.getComputeDbView());
+            return middle;
+        });
+        when(computer.computeDbView(outer)).thenAnswer(call -> {
+            assertSame(next, member.getComputeDbView());
+            return attribute;
+        });
+        when(validator.validate(any(), any(), any())).thenAnswer(call -> {
+            assertSame(middle, member.getComputeDbView());
+            assertSame(attribute, outer.getComputeDbView());
+            return List.of();
+        });
+        assertTrue(retryAdopted().isEmpty());
+        verify(validator).validate(resource, CheckMode.ALL, CancelIndicator.NullImpl);
+        assertSame(field, prefix.getComputeDbView());
+        assertSame(old, member.getComputeDbView());
+        assertSame(old, outer.getComputeDbView());
+    }
+
+    @Test
+    public void adoptedLookupRestoresCachesOnFailureAndCancellation()
+    {
+        var field = adoptedField(false, ref);
+        prefix.setComputeDbView(field);
+        var old = member.getComputeDbView();
+        when(computer.computeDbView(member)).thenReturn(attribute).thenAnswer(call -> {
+            member.setComputeDbView(attribute);
+            member.eSetDeliver(true);
+            throw new OperationCanceledException();
+        });
+        when(validator.validate(any(), any(), any())).thenThrow(new IllegalStateException());
+        assertSame(first, retryAdopted());
+        assertSame(field, prefix.getComputeDbView());
+        assertSame(old, member.getComputeDbView());
+        assertTrue(prefix.eDeliver());
+        assertFalse(member.eDeliver());
+        assertThrows(OperationCanceledException.class, this::retryAdopted);
+        assertSame(field, prefix.getComputeDbView());
+        assertSame(old, member.getComputeDbView());
+        assertTrue(prefix.eDeliver());
+        assertFalse(member.eDeliver());
     }
 
     @Test

@@ -135,6 +135,7 @@ public final class MetadataPropertyIntrospector
          * {@code notDefaultUseAlwaysAttributes} list (issue #661, see {@link UseAlwaysSupport}).
          */
         USE_ALWAYS,
+        SETTINGS_SAVED_DATA,
         /**
          * A list of the object's OWN fields - {@code inputByString} and {@code dataLockFields} of the
          * eight BasicDbObject kinds (issue #740) - set by replacing the whole list from a JSON array of

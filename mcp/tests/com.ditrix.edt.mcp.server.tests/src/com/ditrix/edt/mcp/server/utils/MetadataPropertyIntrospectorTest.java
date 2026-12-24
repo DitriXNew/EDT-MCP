@@ -1486,7 +1486,10 @@ public class MetadataPropertyIntrospectorTest
         List<String> names = MetadataPropertyIntrospector.assignableNames(attribute);
         assertTrue(names.toString(), names.contains("useAlways")); //$NON-NLS-1$
         assertFalse(names.toString(), names.contains("notDefaultUseAlwaysAttributes")); //$NON-NLS-1$
-        assertFalse("the sibling saved-data list stays out", names.contains("settingsSavedData")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(names.toString(), names.contains("settingsSavedData"));
+        PropertyInfo saved = MetadataPropertyIntrospector.find(attribute, "settingsSavedData");
+        assertEquals(ValueKind.SETTINGS_SAVED_DATA, saved.valueKind);
+        assertEquals("[]", saved.currentValue);
     }
 
     @Test

@@ -293,6 +293,112 @@ def test_extension_inherited_reference_chain_and_composite_qualifiers():
             restore_extension_fixture("projected catalog reference validation")
 
 
+@e2e_test(tool="validate_query", kind="write-metadata")
+def test_extension_adopted_named_reference_members():
+    register = "InformationRegister.QueryPrices"
+    register_path = "src/InformationRegisters/QueryPrices/QueryPrices.mdo"
+    catalog_path = "src/Catalogs/Catalog/Catalog.mdo"
+    defined, chart = "E2EItem1598", "E2EChart1598"
+    dimension, middle = "Код1598", "E2ENext1598"
+
+    def extension_xml(path):
+        return ET.fromstring(read_fixture_file(FIXTURE_REL_BY_PROJECT[TESTS_PROJECT], path))
+
+    def seed(fqn, path, kind, ref, selector="."):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), fqn)
+        node = ET.fromstring(read_disk(path)).find(selector)
+        assert node is not None and node.findtext("name") == fqn.split(".")[-1], fqn
+        settle_or_fail("typing " + fqn)
+        assert_ok(call("modify_metadata", {
+            "projectName": PROJECT, "fqn": fqn,
+            "properties": [{"name": "type", "value": {"types": [{"kind": kind, "ref": ref}]}}],
+        }), fqn)
+        node = ET.fromstring(read_disk(path)).find(selector)
+        assert node.findtext("type/types") == kind + "." + ref, fqn
+        settle_or_fail("inferring fields for " + fqn)
+
+    def adopt(fqn, path, selector="."):
+        result = call("adopt_metadata_object", {
+            "projectName": PROJECT, "extensionProjectName": TESTS_PROJECT, "fqn": fqn,
+        })
+        assert_ok(result, fqn)
+        node = extension_xml(path).find(selector)
+        assert node is not None and node.findtext("objectBelonging") == "Adopted", fqn
+        original = ET.fromstring(read_disk(path)).find(selector)
+        assert node.get("extendedConfigurationObject") == original.attrib["uuid"], fqn
+        settle_or_fail("resolving adopted " + fqn)
+
+    try:
+        for kind, folder, name in (("DefinedType", "DefinedTypes", defined),
+                                   ("ChartOfCharacteristicTypes", "ChartsOfCharacteristicTypes", chart)):
+            path = f"src/{folder}/{name}/{name}.mdo"
+            seed(kind + "." + name, path, "CatalogRef", "Catalog")
+            adopt(kind + "." + name, path)
+        for name, kind, target in ((dimension, "DefinedType", defined), ("Inherited1598", "DefinedType", defined),
+                                   ("Value1598", "Characteristic", chart)):
+            seed(register + ".Dimension." + name, register_path, kind, target, f"dimensions[name='{name}']")
+        middle_fqn = "Catalog.Catalog.Attribute." + middle
+        middle_node = f"attributes[name='{middle}']"
+        seed(middle_fqn, catalog_path, "DefinedType", defined, middle_node)
+        adopt(middle_fqn, catalog_path, middle_node)
+        adopt(register, register_path)
+        for name in (dimension, "Value1598"):
+            adopt(register + ".Dimension." + name, register_path, f"dimensions[name='{name}']")
+        assert extension_xml(register_path).find("dimensions[name='Inherited1598']") is None
+        assert extension_xml(catalog_path).find("attributes[name='Attribute']") is None
+        own = "tests_Only1598"
+        assert_ok(call("create_metadata", {
+            "projectName": TESTS_PROJECT, "fqn": "Catalog.Catalog.Attribute." + own,
+        }), own)
+        assert extension_xml(catalog_path).find(f"attributes[name='{own}']") is not None
+        settle_or_fail("resolving extension fields")
+        own_item = "tests_OwnItem1598"
+        assert_ok(call("create_metadata", {
+            "projectName": TESTS_PROJECT, "fqn": "Catalog.Catalog.Attribute." + own_item,
+        }), own_item)
+        settle_or_fail("typing " + own_item)
+        assert_ok(call("modify_metadata", {
+            "projectName": TESTS_PROJECT, "fqn": "Catalog.Catalog.Attribute." + own_item,
+            "properties": [{"name": "type", "value": {"types": [{"kind": "DefinedType", "ref": defined}]}}],
+        }), own_item)
+        settle_or_fail("inferring fields for " + own_item)
+
+        source = " FROM InformationRegister.QueryPrices AS R"
+        item = "R." + dimension
+        for mode in (False, True):
+            for query in (
+                f"SELECT {item}.Attribute, {item}.DeletionMark" + source,
+                f"ВЫБРАТЬ Р.{dimension}.Наименование, Р.{dimension}.ПометкаУдаления ИЗ РегистрСведений.QueryPrices КАК Р",
+                f"SELECT {item}.{middle}.Attribute" + source,
+                f"SELECT CAST({item} AS Catalog.Catalog).Attribute" + source,
+                "SELECT R.Inherited1598.Attribute" + source,
+                "SELECT R.Value1598.Attribute" + source,
+            ):
+                for project in (PROJECT, TESTS_PROJECT):
+                    verdict = _projected_verdict(project, mode, query)
+                    assert verdict == ("VALID", []), (project, mode, query, verdict)
+            query = f"SELECT {item}.{own}" + source
+            assert _projected_verdict(TESTS_PROJECT, mode, query) == ("VALID", []), query
+            query = f"SELECT C.{own_item}.Attribute, C.{own_item}.DeletionMark FROM Catalog.Catalog AS C"
+            assert _projected_verdict(TESTS_PROJECT, mode, query) == ("VALID", []), query
+            for receiver in (item, "R.Value1598", item + "." + middle):
+                query = f"SELECT {item}.Attribute, {receiver}.NoSuch1598" + source
+                response = follow_pending(call("validate_query", {
+                    "projectName": TESTS_PROJECT, "queryText": query, "dcsMode": mode,
+                }), query)
+                assert_ok(response, query)
+                data = response.structured
+                assert data["validationComplete"] and data["validationState"] == "INVALID", data
+                assert data["valid"] is False and data["errorCount"] == 1, data
+                errors = [issue for issue in data["issues"] if issue["severity"] == "ERROR"]
+                assert [(issue["code"], issue["offset"]) for issue in errors] == [
+                    ("Field not found", query.index("NoSuch1598"))], data
+    finally:
+        # The runner restores the base and owns cleanup after a timeout.
+        if not calls_aborted():
+            restore_extension_fixture("adopted query type validation")
+
+
 @e2e_test(tool="validate_query", kind="read")
 def test_extension_owned_object_still_rejects_unknown_field():
     r = call("validate_query", {

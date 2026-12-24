@@ -161,7 +161,7 @@ public class DestructiveConsentDialog extends Dialog implements ConsentPrompt
 
     /**
      * Builds the compact preview body text: an "N affected item(s)" line, the top
-     * listed names (up to {@link #MAX_LISTED_NAMES}), and an "and M more" remainder
+     * listed names (every one when {@link ConsentPreview#listsAllNames()}, else up to {@link #MAX_LISTED_NAMES}), and an "and M more" remainder
      * line for the names that were collected but not listed.
      *
      * <p>The remainder is keyed off the number of collected names, not the total
@@ -187,7 +187,7 @@ public class DestructiveConsentDialog extends Dialog implements ConsentPrompt
         sb.append(total).append(total == 1 ? " affected item:" : " affected items:"); //$NON-NLS-1$ //$NON-NLS-2$
 
         List<String> names = preview.getTopNames();
-        int listed = Math.min(names.size(), MAX_LISTED_NAMES);
+        int listed = preview.listsAllNames() ? names.size() : Math.min(names.size(), MAX_LISTED_NAMES);
         for (int i = 0; i < listed; i++)
         {
             sb.append("\n  • ").append(names.get(i)); //$NON-NLS-1$

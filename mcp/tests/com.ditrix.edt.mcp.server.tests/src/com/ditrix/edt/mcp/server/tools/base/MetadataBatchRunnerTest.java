@@ -288,6 +288,122 @@ public class MetadataBatchRunnerTest
     }
 
     @Test
+    public void rejectedRetypeStopsBeforeCreate()
+    {
+        deniedRetype(ConsentDecision.REJECT);
+    }
+
+    @Test
+    public void timedOutRetypeStopsBeforeCreate()
+    {
+        deniedRetype(ConsentDecision.TIMEOUT);
+    }
+
+    private static final String CREATE_RETYPE = """
+        [{"action":"create","fqn":"Catalog.M.Attribute.W"},
+         {"action":"modify","fqn":"Catalog.M.Attribute.W","properties":[{"name":"Type","value":{"types":[{"kind":"Number","precision":10,"scale":0}]}}]}]
+        """;
+
+    private void deniedRetype(ConsentDecision decision)
+    {
+        model.add("Catalog.M");
+        consent = decision;
+        JsonObject out = run(CREATE_RETYPE);
+        assertEquals(out.toString(), "consentDenied", out.get("reason").getAsString());
+        assertEquals(com.ditrix.edt.mcp.server.utils.DestructiveConsentGate.consentDeniedMessage(
+            decision, MetadataBatchRunner.NAME) + " " + com.ditrix.edt.mcp.server.protocol.McpConstants.NOTHING_RAN,
+            out.get("error").getAsString());
+        assertEquals("unchanged", out.get("persistenceState").getAsString());
+        assertEquals("[]", out.get("completedSteps").toString());
+        assertEquals("[0,1]", out.get("notExecutedSteps").toString());
+        assertEquals(1, consents.get());
+        assertTrue(executed.isEmpty());
+    }
+
+    @Test
+    public void createdAttributeAndAnotherRetypeShareOneApproval()
+    {
+        model.add("Catalog.M");
+        model.add("EventSubscription.Change");
+        JsonArray ops = JsonParser.parseString(CREATE_RETYPE).getAsJsonArray();
+        ops.add(JsonParser.parseString("""
+            {"action":"modify","fqn":"EventSubscription.Change","properties":[{"name":"source","value":"Catalog"}]}
+            """));
+        JsonObject out = run(ops.toString());
+        assertTrue(out.toString(), out.get("success").getAsBoolean());
+        assertEquals(1, consents.get());
+        assertEquals(List.of("create_metadata"), grantlessTools);
+        assertEquals("[0,1,2]", out.get("completedSteps").toString());
+        assertTrue(lastConsent.getSubtitle().contains("2 possible retype(s)"));
+        assertTrue(lastConsent.getSubtitle().contains("created earlier"));
+        assertEquals(List.of("modify Catalog.M.Attribute.W (retype: stored values may be dropped on the next database update) [step 1]",
+            "modify EventSubscription.Change (retype: stored values may be dropped on the next database update) [step 2]"),
+            lastConsent.getTopNames());
+    }
+
+    @Test
+    public void ordinaryEditAsksNothingAndGetsNoGrant()
+    {
+        model.add("Catalog.M");
+        JsonObject out = run("""
+            [{"action":"modify","fqn":"Catalog.M","properties":[{"name":"comment","value":"Edited"}]}]
+            """);
+        assertTrue(out.toString(), out.get("success").getAsBoolean());
+        assertEquals(0, consents.get());
+        assertEquals(List.of("modify_metadata"), grantlessTools);
+    }
+
+    @Test
+    public void styleTypeAndLayoutTypeAreNotDataRetypes()
+    {
+        model.add("StyleItem.Brand");
+        model.add("Catalog.M.Form.F.Group.Header");
+        JsonObject out = run("""
+            [{"action":"modify","fqn":"StyleItem.Brand","properties":[{"name":"type","value":"Color"}]},
+             {"action":"modify","fqn":"Catalog.M.Form.F.Group.Header","properties":[{"name":"type","value":"Pages"}]}]
+            """);
+        assertTrue(out.toString(), out.get("success").getAsBoolean());
+        assertEquals(0, consents.get());
+        assertEquals(List.of("modify_metadata", "modify_metadata"), grantlessTools);
+    }
+
+    @Test
+    public void commandParameterAndPredefinedValueTypeAreCovered()
+    {
+        model.add("CommonCommand.Show");
+        model.add(com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch.canonicalFqn(
+            "ChartOfCharacteristicTypes.Props.Predefined.Color"));
+        JsonObject out = run("""
+            [{"action":"modify","fqn":"CommonCommand.Show","properties":[{"name":"commandParameterType","value":"Number"}]},
+             {"action":"modify","fqn":"ChartOfCharacteristicTypes.Props.Predefined.Color","properties":[{"name":"valueType","value":"String"}]}]
+            """);
+        assertTrue(out.toString(), out.get("success").getAsBoolean());
+        assertEquals(1, consents.get());
+        assertTrue(grantlessTools.isEmpty());
+        assertTrue(lastConsent.getTopNames().get(0).startsWith("modify CommonCommand.Show (retype"));
+        assertTrue(lastConsent.getTopNames().get(1).contains("Color (retype"));
+    }
+
+    @Test
+    public void lastStepAfterTwentyEditsIsNamedAndAloneGetsAGrant()
+    {
+        String fqn = "Catalog.M.Form.F.Attribute.A";
+        model.add(fqn);
+        String edit = """
+            {"action":"modify","fqn":"Catalog.M.Form.F.Attribute.A","properties":[{"name":"comment","value":"ok"}]},
+            """;
+        JsonObject out = run("[" + edit.repeat(20) + """
+            {"action":"modify","fqn":"Catalog.M.Form.F.Attribute.A","properties":[{"name":"main","value":false}]}]
+            """);
+        assertTrue(out.toString(), out.get("success").getAsBoolean());
+        assertEquals(1, consents.get());
+        assertEquals(20, grantlessTools.size());
+        assertEquals(List.of(fqn), grantByTool.get("modify_metadata").targets());
+        assertEquals("modify " + fqn + " (main flag: may delete form root ext-info and its event handlers) [step 20]",
+            lastConsent.getTopNames().get(20));
+    }
+
+    @Test
     public void consentRejectNothingRan()
     {
         model.add("Catalog.Old");
@@ -433,20 +549,23 @@ public class MetadataBatchRunnerTest
     }
 
     @Test
-    public void modifyStepReachingIntoAFormKeepsItsOwnConsent()
+    public void formMainLossAndRetypeAreBothNamedBeforeTheBatch()
     {
         model.add("Catalog.Old");
         model.add("Catalog.M.Form.F.Attribute.A");
         model.add("Catalog.M");
-        String ops = "[{\"action\":\"modify\",\"fqn\":\"Catalog.M.Form.F.Attribute.A\"},"
+        String ops = "[{\"action\":\"modify\",\"fqn\":\"Catalog.M.Form.F.Attribute.A\","
+            + "\"properties\":[{\"name\":\"main\",\"value\":false},{\"name\":\"valueType\",\"value\":\"Number\"}]},"
             + "{\"action\":\"delete\",\"fqn\":\"Catalog.Old\"}]";
         String hash = run(ops).get("contentHash").getAsString();
         JsonObject out = run(ops, "confirm", "true", "expectedHash", hash);
         assertTrue(out.toString(), out.get("success").getAsBoolean());
-        assertEquals("the form-member modify gets no batch grant: its own prompt shows the ext-info loss",
-            List.of("modify_metadata"), grantlessTools);
+        assertEquals(1, consents.get());
+        assertEquals(List.of("Catalog.M.Form.F.Attribute.A"), grantByTool.get("modify_metadata").targets());
         assertEquals(List.of("Catalog.Old"), grantByTool.get("delete_metadata").targets());
-        assertTrue(lastConsent.getTopNames().toString(), lastConsent.getTopNames().toString().contains("asks its own confirmation"));
+        String warning = lastConsent.getTopNames().get(0);
+        assertTrue(warning, warning.contains("retype: stored values"));
+        assertTrue(warning, warning.contains("may delete form root ext-info and its event handlers"));
     }
 
     @Test
@@ -613,7 +732,7 @@ public class MetadataBatchRunnerTest
     }
 
     @Test
-    public void deleteBeneathAnOwnerCreatedEarlierIsPreviewedAndConsentedWhenItRuns()
+    public void deleteBeneathAnOwnerCreatedEarlierDisclosesUnknownScopeBeforeWriting()
     {
         model.add("Catalog.Old");
         String ops = "[{\"action\":\"create\",\"fqn\":\"Catalog.N\"},"
@@ -631,9 +750,10 @@ public class MetadataBatchRunnerTest
         assertTrue(out.toString(), out.get("success").getAsBoolean());
         assertTrue(lastConsent.getTopNames().toString(), lastConsent.getTopNames().get(0).contains("beneath an object created"));
         assertFalse(executed.toString(), executed.contains("delete_metadata Catalog.N.Form.G.Attribute.Object preview"));
-        assertEquals("only the delete of the pre-existing target gets the batch grant",
+        assertEquals("the last delete gets its own scoped grant",
             List.of("Catalog.Old"), grantByTool.get("delete_metadata").targets());
-        assertEquals(List.of("delete_metadata"), grantlessTools.stream().filter("delete_metadata"::equals).toList());
+        assertEquals(List.of("create_metadata", "create_metadata"), grantlessTools);
+        assertTrue(lastConsent.getTopNames().get(0).contains("cannot yet be previewed"));
     }
 
     @Test
@@ -650,8 +770,7 @@ public class MetadataBatchRunnerTest
         assertEquals("delete_metadata", grant.toolName());
         assertEquals(hash, grant.hash());
         assertEquals(List.of("Catalog.Old"), grant.targets());
-        assertEquals(List.of("Catalog.M"), grantByTool.get("modify_metadata").targets());
-        assertEquals("a create step gets no grant", List.of("create_metadata"), grantlessTools);
+        assertEquals(List.of("modify_metadata", "create_metadata"), grantlessTools);
     }
 
     @Test

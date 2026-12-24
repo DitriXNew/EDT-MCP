@@ -14,12 +14,20 @@ import org.eclipse.emf.ecore.InternalEObject;
 import com._1c.g5.v8.dt.mcore.CommandGroupCategory;
 import com._1c.g5.v8.dt.mcore.NamedElement;
 import com._1c.g5.v8.dt.mcore.StandardCommandGroup;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyRead.Rendered;
 
 /** Renders the identity and display name of object references and command groups. */
 public final class MetadataReferenceLabels
 {
+    /** A contained member needs its owner to distinguish namesakes. */
+    public static String memberAddress(MdObject target)
+    {
+        return target.eContainer() instanceof MdObject owner && !(owner instanceof Configuration)
+            ? MetadataNodeResolver.resolvableAddressOf(target) : null;
+    }
+
     private MetadataReferenceLabels()
     {
     }
@@ -50,6 +58,14 @@ public final class MetadataReferenceLabels
      */
     static Rendered referenceTarget(Object value)
     {
+        if (value instanceof MdObject md)
+        {
+            String address = memberAddress(md);
+            if (address != null)
+            {
+                return Rendered.present(address, address);
+            }
+        }
         String name = referenceTargetName(value);
         return value instanceof EObject
             ? Rendered.present(name, qualifiedName((EObject)value, name))

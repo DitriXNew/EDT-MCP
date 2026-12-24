@@ -102,16 +102,18 @@ public class MetadataReferenceServiceScanGapTest
     }
 
     @Test
-    public void anUndeterminedScopeExplainsTheChangingContexts() throws Exception
+    public void anUndeterminedScopeNamesItsReason() throws Exception
     {
-        Method factory = SearchDependenciesResult.class.getDeclaredMethod("undetermined");
+        Method factory = SearchDependenciesResult.class.getDeclaredMethod("undetermined", String.class);
         factory.setAccessible(true);
-        ScanGap gap = ScanGap.of("TestConfiguration", (SearchDependenciesResult)factory.invoke(null));
+        ScanGap gap = ScanGap.of("TestConfiguration", (SearchDependenciesResult)factory.invoke(null,
+            "EDT names no base project for extension 'Ext'"));
         assertEquals(ScanGap.Kind.UNDETERMINED, gap.kind);
         assertEquals("**Scan incomplete:** the search scope of project 'TestConfiguration' could not be "
-            + "determined (EDT project contexts are changing), so adopted copies of CommonModule.Calc in its "
+            + "determined (EDT names no base project for extension 'Ext'), so adopted copies of CommonModule.Calc in its "
             + "extensions were not searched and the count above may be low. Wait for list_projects to "
-            + "report every project 'ready' and retry.", MetadataReferenceService.incompleteScanNote(FQN, gap));
+            + "report every project 'ready' and retry; if every project is ready already, the reason in brackets is "
+            + "what to fix.", MetadataReferenceService.incompleteScanNote(FQN, gap));
     }
 
     @Test

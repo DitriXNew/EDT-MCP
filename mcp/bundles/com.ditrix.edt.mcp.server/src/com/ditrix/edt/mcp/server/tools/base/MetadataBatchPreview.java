@@ -40,7 +40,7 @@ final class MetadataBatchPreview
                 Map<String, Object> entry = MetadataBatchAnswers.entry(step, "previewUnavailable", null); //$NON-NLS-1$
                 entry.put(McpKeys.MESSAGE, deferred.contains(step.index())
                     ? "the target lies beneath an object created by an earlier step of this batch: it is " //$NON-NLS-1$
-                        + "previewed and asks its own confirmation when it runs" //$NON-NLS-1$
+                        + "covered by batch consent and checked when it runs" //$NON-NLS-1$
                     : "the target is created by an earlier step of this batch"); //$NON-NLS-1$
                 entries.add(entry);
             }

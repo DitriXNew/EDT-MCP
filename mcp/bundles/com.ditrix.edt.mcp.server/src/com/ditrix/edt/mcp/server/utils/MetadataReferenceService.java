@@ -803,10 +803,13 @@ public class MetadataReferenceService
         final Map<String, ProjectState> notReady;
         final List<String> extensionNames;
         final String projectName;
+        /** Why the scope is undetermined, else {@code null}. */
+        final String reason;
 
         private ScanGap(Kind kind, Map<String, ProjectState> notReady,
-            List<String> extensionNames, String projectName)
+            List<String> extensionNames, String projectName, String reason)
         {
+            this.reason = reason;
             this.kind = kind;
             this.notReady = Collections.unmodifiableMap(new LinkedHashMap<>(notReady));
             this.extensionNames = Collections.unmodifiableList(new ArrayList<>(extensionNames));
@@ -818,7 +821,7 @@ public class MetadataReferenceService
             if (!snapshot.isDetermined())
             {
                 return new ScanGap(Kind.UNDETERMINED, Collections.emptyMap(),
-                    Collections.emptyList(), projectName);
+                    Collections.emptyList(), projectName, snapshot.undeterminedReason());
             }
             if (snapshot.isAllReady())
             {
@@ -834,7 +837,7 @@ public class MetadataReferenceService
             {
                 extensions.add(extension.getName());
             }
-            return new ScanGap(Kind.NOT_READY, notReady, extensions, projectName);
+            return new ScanGap(Kind.NOT_READY, notReady, extensions, projectName, null);
         }
     }
 
@@ -861,9 +864,10 @@ public class MetadataReferenceService
         if (gap.kind == ScanGap.Kind.UNDETERMINED)
         {
             return "**Scan incomplete:** the search scope of project '" + gap.projectName //$NON-NLS-1$
-                + "' could not be determined (EDT project contexts are changing), so adopted copies of " //$NON-NLS-1$
+                + "' could not be determined (" + gap.reason + "), so adopted copies of " //$NON-NLS-1$ //$NON-NLS-2$
                 + objectFqn + " in its extensions were not searched and the count above may be low. " //$NON-NLS-1$
-                + "Wait for list_projects to report every project 'ready' and retry."; //$NON-NLS-1$
+                + "Wait for list_projects to report every project 'ready' and retry; if every project is " //$NON-NLS-1$
+                + "ready already, the reason in brackets is what to fix."; //$NON-NLS-1$
         }
         List<String> states = new ArrayList<>();
         for (Map.Entry<String, ProjectState> entry : gap.notReady.entrySet())

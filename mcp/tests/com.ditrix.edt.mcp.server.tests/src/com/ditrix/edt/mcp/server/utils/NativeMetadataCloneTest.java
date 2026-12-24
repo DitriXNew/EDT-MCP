@@ -181,6 +181,155 @@ public class NativeMetadataCloneTest
             copier.writtenFiles());
     }
 
+    private static final String LIST_FORM = "Document.%s.Form.ListForm.Form";
+
+    /** A form group whose command source or commands are computed nodes, copied into {@code context}. */
+    private static final class FormCopy
+    {
+        final com._1c.g5.v8.dt.form.model.Form source = form();
+        final com._1c.g5.v8.dt.form.model.Form copy = form();
+        final java.util.Map<org.eclipse.emf.ecore.EObject, String> paths = new java.util.IdentityHashMap<>();
+        final CopyContext context = new CopyContext();
+        final NativeMetadataClone copier = proxyCopier(
+            mock(com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator.class));
+
+        FormCopy()
+        {
+            paths.put(source, String.format(LIST_FORM, "Order") + "#/");
+            paths.put(copy, String.format(LIST_FORM, "Copy") + "#/");
+            context.addCopy(source, copy);
+            copier.addressOf = node -> org.eclipse.emf.common.util.URI.createURI(node.eIsProxy()
+                ? ((org.eclipse.emf.ecore.InternalEObject)node).eProxyURI().toString() : "bm://P/" + paths.get(node));
+        }
+
+        private static com._1c.g5.v8.dt.form.model.Form form()
+        {
+            return com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createForm();
+        }
+
+        void copyReference(org.eclipse.emf.ecore.EObject from, org.eclipse.emf.ecore.EObject to,
+            org.eclipse.emf.ecore.EReference reference)
+        {
+            context.addCopy(from, to);
+            copier.copyReference(from, reference, to, reference, context, true, true);
+        }
+
+        static String address(Object node)
+        {
+            return ((org.eclipse.emf.ecore.InternalEObject)node).eProxyURI().toString();
+        }
+    }
+
+    /** #1600: EDT computes the form's global command panel and never copies it; the clone names its own one. */
+    @Test
+    public void aGroupNamesTheGlobalCommandPanelOfItsOwnForm()
+    {
+        var forms = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE;
+        var feature = com._1c.g5.v8.dt.form.model.FormPackage.Literals.BUTTON_GROUP_EXT_INFO__COMMAND_SOURCE;
+        FormCopy pair = new FormCopy();
+        var panel = forms.createFormCommandPanelGlobalCommandSource();
+        pair.source.setCommandPanelGlobalCommandSource(panel);
+        pair.paths.put(panel, String.format(LIST_FORM, "Order") + "#/commandPanelGlobalCommandSource");
+        var from = forms.createButtonGroupExtInfo();
+        var to = forms.createButtonGroupExtInfo();
+        from.setCommandSource(panel);
+
+        pair.copyReference(from, to, feature);
+
+        assertEquals("bm://P/Document.Copy.Form.ListForm.Form#/commandPanelGlobalCommandSource",
+            FormCopy.address(to.eGet(feature, false)));
+
+        // The form itself is copied: EDT already points the copy at its own form.
+        from.setCommandSource(pair.source);
+        pair.copyReference(from, to, feature);
+        assertSame(pair.copy, to.eGet(feature, false));
+    }
+
+    /** The standard commands of a form are computed too: one named by a button, several excluded ones in order. */
+    @Test
+    public void standardCommandsAreNamedInTheOwnForm()
+    {
+        var forms = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE;
+        FormCopy pair = new FormCopy();
+        for (String name : List.of("Close", "Help"))
+        {
+            var command = forms.createFormStandardCommand();
+            command.setName(name);
+            pair.source.getCommands().add(command);
+            pair.paths.put(command, String.format(LIST_FORM, "Order") + "#/commands:" + name);
+        }
+        var from = forms.createButton();
+        var to = forms.createButton();
+        from.setCommandName(pair.source.getCommands().get(0));
+        pair.source.getExcludedCommands().addAll(pair.source.getCommands());
+
+        pair.copyReference(from, to, com._1c.g5.v8.dt.form.model.FormPackage.Literals.BUTTON__COMMAND_NAME);
+        pair.copyReference(pair.source, pair.copy,
+            com._1c.g5.v8.dt.form.model.FormPackage.Literals.FORM_STANDARD_COMMAND_SOURCE__EXCLUDED_COMMANDS);
+
+        assertEquals("bm://P/Document.Copy.Form.ListForm.Form#/commands:Close", FormCopy.address(
+            to.eGet(com._1c.g5.v8.dt.form.model.FormPackage.Literals.BUTTON__COMMAND_NAME, false)));
+        var excluded = (org.eclipse.emf.ecore.util.InternalEList<?>)pair.copy.eGet(
+            com._1c.g5.v8.dt.form.model.FormPackage.Literals.FORM_STANDARD_COMMAND_SOURCE__EXCLUDED_COMMANDS, false);
+        assertEquals(List.of("bm://P/Document.Copy.Form.ListForm.Form#/commands:Close",
+            "bm://P/Document.Copy.Form.ListForm.Form#/commands:Help"),
+            excluded.basicList().stream().map(FormCopy::address).toList());
+    }
+
+    /** A command of a table follows the copied table, whose name a set clone may have changed. */
+    @Test
+    public void aTableCommandFollowsTheCopiedTable()
+    {
+        var forms = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE;
+        var feature = com._1c.g5.v8.dt.form.model.FormPackage.Literals.BUTTON__COMMAND_NAME;
+        FormCopy pair = new FormCopy();
+        var table = forms.createTable();
+        var tableCopy = forms.createTable();
+        pair.source.getItems().add(table);
+        pair.copy.getItems().add(tableCopy);
+        var add = forms.createFormStandardCommand();
+        table.getCommands().add(add);
+        pair.paths.put(table, String.format(LIST_FORM, "Order") + "#/items:Old_Rows");
+        pair.paths.put(tableCopy, String.format(LIST_FORM, "Copy") + "#/items:New_Rows");
+        pair.paths.put(add, String.format(LIST_FORM, "Order") + "#/items:Old_Rows/commands:Add");
+        pair.context.addCopy(table, tableCopy);
+        var from = forms.createButton();
+        var to = forms.createButton();
+        from.setCommandName(add);
+
+        pair.copyReference(from, to, feature);
+
+        assertEquals("bm://P/Document.Copy.Form.ListForm.Form#/items:New_Rows/commands:Add",
+            FormCopy.address(to.eGet(feature, false)));
+    }
+
+    /** A target outside the copied objects, or one that EDT does copy, keeps what EDT set. */
+    @Test
+    public void aReferenceToAnythingElseKeepsWhatEdtSet()
+    {
+        var forms = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE;
+        var feature = com._1c.g5.v8.dt.form.model.FormPackage.Literals.BUTTON__COMMAND_NAME;
+        FormCopy pair = new FormCopy();
+        var elsewhere = forms.createForm();
+        var foreign = forms.createFormStandardCommand();
+        elsewhere.getCommands().add(foreign);
+        pair.paths.put(foreign, "Document.Other.Form.F.Form#/commands:Close");
+        var own = forms.createFormCommand();
+        pair.source.getFormCommands().add(own);
+        pair.paths.put(own, String.format(LIST_FORM, "Order") + "#/formCommands:Own");
+        var from = forms.createButton();
+        var to = forms.createButton();
+
+        from.setCommandName(foreign);
+        pair.copyReference(from, to, feature);
+        assertSame(foreign, to.eGet(feature, false));
+
+        // A stored node missing from the copies is a real defect: it stays visible to the verification.
+        from.setCommandName(own);
+        pair.copyReference(from, to, feature);
+        assertSame(own, to.eGet(feature, false));
+    }
+
     /** The same external-property FQN in another namespace (e.g. the base configuration) is not the source's own. */
     @Test
     public void aProxyWithTheSameAddressInAnotherNamespaceKeepsItsAddress()
