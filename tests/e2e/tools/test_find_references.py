@@ -626,6 +626,7 @@ def test_subscriptions_on_the_whole_kind_are_listed_apart_from_the_references():
         wait_for_project_ready()
         assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": fqn, "properties": [
             {"name": "source", "value": {"types": [item]}},
+            {"name": "event", "value": "BeforeWrite"},
             {"name": "handler", "value": "CommonModule.Calc.Add"}]}), "set the source and handler of " + fqn)
     wait_for_project_ready()
 
@@ -635,7 +636,9 @@ def test_subscriptions_on_the_whole_kind_are_listed_apart_from_the_references():
         assert_contains(r.text, "**Total references found:** 10", "the 9 references plus the source that names it")
         assert_contains(r.text, SUBSCRIPTIONS_SECTION, "the covering subscription gets its own section")
         references, section = r.text.split(SUBSCRIPTIONS_SECTION)
-        assert_contains(references, "- EventSubscription." + named + " - ", "the named source is a reference")
+        direct = [row for row in _rows(references) if row.startswith("- EventSubscription." + named + " - ")]
+        assert len(direct) == 1, direct
+        assert direct[0].endswith(" - Type: types; event BeforeWrite; handler CommonModule.Calc.Add"), direct
         assert_not_contains(references, kind_wide, "the kind-wide source is not a reference")
         rows = _rows(section)
         assert len(rows) == 1, "only the kind-wide subscription covers the catalog: %r" % rows

@@ -38,7 +38,9 @@ import com._1c.g5.v8.dt.common.StringUtils;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.mcore.Field;
 import com._1c.g5.v8.dt.mcore.FieldSource;
+import com._1c.g5.v8.dt.mcore.McorePackage;
 import com._1c.g5.v8.dt.mcore.NamedElement;
+import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.mcore.TypeItem;
 import com._1c.g5.v8.dt.md.PredefinedItemUtil;
 import com._1c.g5.v8.dt.md.extension.adopt.IModelObjectAdopter;
@@ -46,6 +48,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.BasicRegister;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.EventSubscription;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
@@ -525,10 +528,31 @@ public class MetadataReferenceService
         {
             sb.append("- EventSubscription.").append(subscription.name()) //$NON-NLS-1$
                 .append(" - source ").append(String.join(", ", subscription.typeSets())) //$NON-NLS-1$ //$NON-NLS-2$
-                .append(" - event ").append(orNotSet(subscription.event())) //$NON-NLS-1$
-                .append(" - handler ").append(orNotSet(subscription.handler())).append('\n'); //$NON-NLS-1$
+                .append(eventAndHandler(" - ", subscription.event(), subscription.handler())).append('\n');
         }
         return sb.toString();
+    }
+
+    private static String eventAndHandler(String separator, String event, String handler)
+    {
+        return separator + "event " + orNotSet(event) + separator + "handler " + orNotSet(handler);
+    }
+
+    private static EventSubscription sourceSubscription(IBmObject object, EStructuralFeature feature)
+    {
+        if (object instanceof EventSubscription subscription
+            && feature == MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE)
+        {
+            return subscription;
+        }
+        // References to produced types originate on the subscription's contained source.
+        if (object instanceof TypeDescription source && feature == McorePackage.Literals.TYPE_DESCRIPTION__TYPES
+            && source.eContainingFeature() == MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE
+            && source.eContainer() instanceof EventSubscription subscription)
+        {
+            return subscription;
+        }
+        return null;
     }
 
     private static String orNotSet(String value)
@@ -1366,7 +1390,7 @@ public class MetadataReferenceService
             // and loading the back references of a busy object is itself work.
             if (!stopped())
             {
-                collectBackReferences(engine, target);
+                collectBackReferences(engine, target, false);
             }
 
             if (targetAsMdObject != null)
@@ -1485,7 +1509,7 @@ public class MetadataReferenceService
             }
         }
 
-        private void collectBackReferences(IBmEngine engine, IBmObject target)
+        private void collectBackReferences(IBmEngine engine, IBmObject target, boolean producedType)
         {
             Collection<IBmCrossReference> refs = engine.getBackReferences(target);
 
@@ -1516,10 +1540,16 @@ public class MetadataReferenceService
                 {
                     continue;
                 }
-                String feature = ref.getFeature() != null ? ref.getFeature().getName() : null;
-
-                ReferenceInfo info = new ReferenceInfo(category, sourcePath, feature, sourceObject);
-                if (sourceObject instanceof ObjectRights rights)
+                EStructuralFeature feature = ref.getFeature();
+                String name = feature == null ? null : feature.getName();
+                String label = producedType ? "Type: " + (name == null ? "" : name) : name;
+                ReferenceInfo info = new ReferenceInfo(category, sourcePath, label, sourceObject);
+                EventSubscription subscription = sourceSubscription(sourceObject, feature);
+                if (subscription != null)
+                {
+                    info.detail = eventAndHandler("; ", subscription.getEvent(), subscription.getHandler());
+                }
+                else if (!producedType && sourceObject instanceof ObjectRights rights)
                 {
                     info.detail = rightsDetail(rights);
                 }
@@ -1544,37 +1574,8 @@ public class MetadataReferenceService
                 TypeItem typeItem = TypeSetSubscriptions.typeItem(type);
                 if (typeItem instanceof IBmObject)
                 {
-                    collectTypeItemBackReferences(engine, (IBmObject) typeItem);
+                    collectBackReferences(engine, (IBmObject) typeItem, true);
                 }
-            }
-        }
-
-        /** Collects the (non-internal) back references of a single produced-type item, tagged "Type: ...". */
-        private void collectTypeItemBackReferences(IBmEngine engine, IBmObject typeItem)
-        {
-            Collection<IBmCrossReference> refs = engine.getBackReferences(typeItem);
-            for (IBmCrossReference ref : refs) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
-            {
-                if (capReached())
-                {
-                    break;
-                }
-
-                IBmObject sourceObject = ref.getObject();
-                if (sourceObject == null || isInternalReference(ref))
-                {
-                    continue;
-                }
-
-                String category = getCategoryFromObject(sourceObject);
-                String sourcePath = getFullReferencePath(sourceObject, ref);
-                if (sourcePath == null)
-                {
-                    continue;
-                }
-                String feature = "Type: " + (ref.getFeature() != null ? ref.getFeature().getName() : ""); //$NON-NLS-1$ //$NON-NLS-2$
-
-                addReference(new ReferenceInfo(category, sourcePath, feature, sourceObject));
             }
         }
 

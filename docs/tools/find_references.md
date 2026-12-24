@@ -37,6 +37,7 @@ subscriptions and scheduled jobs bound to a module's method), predefined-item us
 References are grouped by where they were found, e.g.:
 - `BSL Modules` - code references, each naming its module (`CommonModule.Calc Module`; `(project P)` for another project) and line numbers. `line not resolved` marks a module that refers to the object, but whose line could not be read.
 - Metadata features - objects that type-reference, contain or bind the object.
+  - A subscription whose source names the object counts once. Its row ends with `; event BeforeWrite; handler CommonModule.Handlers.Run`. An unset event or handler reads `(not set)`.
   - A subscription bound to a common module names the handler method, event and source: `- EventSubscription.X - Handler: Module.Method; event BeforeWrite; source CatalogObject.Products` (up to 5 source types, then `and N more`). A scheduled job row stays `- Method name`.
   - A role row names the rights the role sets on the object: `rights:` the allowed ones, `denied:` the explicitly denied ones, `(RLS)` after a right restricted by a condition.
 - `Predefined items` - usages of the object's predefined values.

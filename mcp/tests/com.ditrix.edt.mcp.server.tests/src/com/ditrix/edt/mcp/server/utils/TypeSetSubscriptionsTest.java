@@ -14,6 +14,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -27,6 +28,7 @@ import com._1c.g5.v8.bm.core.IBmCrossReference;
 import com._1c.g5.v8.bm.core.IBmEngine;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.dt.mcore.McorePackage;
 import com._1c.g5.v8.dt.mcore.Type;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.mcore.TypeItem;
@@ -93,6 +95,55 @@ public class TypeSetSubscriptionsTest
             subscription("Named", HANDLER, type("CatalogObject.Products")), //$NON-NLS-1$ //$NON-NLS-2$
             subscription("NamedFirst", HANDLER, type("CatalogObject.Products"), covering("CatalogObject", object)), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             subscription("NamedLast", HANDLER, covering("CatalogObject", object), type("CatalogObject.Products")))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    @Test
+    public void aNamedSourceCoveredByASetHasOneDetailedRow()
+    {
+        assertSourceRow("BeforeWrite", HANDLER, true,
+            "Source - Type: types; event BeforeWrite; handler CommonModule.Handlers.Run");
+    }
+
+    @Test
+    public void aNamedSourceKeepsAnUnsetHandler()
+    {
+        assertSourceRow("BeforeWrite", "", true, "Source - Type: types; event BeforeWrite; handler (not set)");
+    }
+
+    @Test
+    public void aSubscriptionSourceReferenceKeepsAnUnsetEvent()
+    {
+        assertSourceRow(null, HANDLER, false, "Source - source; event (not set); handler CommonModule.Handlers.Run");
+    }
+
+    private void assertSourceRow(String event, String handler, boolean producedType, String expected)
+    {
+        EventSubscription named = mock(EventSubscription.class, withSettings().extraInterfaces(IBmObject.class));
+        when(named.eClass()).thenReturn(MdClassPackage.Literals.EVENT_SUBSCRIPTION);
+        when(((IBmObject)named).bmIsTop()).thenReturn(true);
+        when(((IBmObject)named).bmGetFqn()).thenReturn("EventSubscription.Named");
+        when(named.getName()).thenReturn("Named");
+        when(named.getEvent()).thenReturn(event);
+        when(named.getHandler()).thenReturn(handler);
+        TypeDescription source = mock(TypeDescription.class, withSettings().extraInterfaces(IBmObject.class));
+        when(named.getSource()).thenReturn(source);
+        when(source.eClass()).thenReturn(McorePackage.Literals.TYPE_DESCRIPTION);
+        when(source.eContainer()).thenReturn(named);
+        when(source.eContainingFeature()).thenReturn(MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE);
+        TypeDescription types = description(covering("CatalogObject", object), object);
+        when(source.getTypes()).thenReturn(types.getTypes());
+
+        IBmCrossReference ref = mock(IBmCrossReference.class);
+        when(ref.getObject()).thenReturn(producedType ? (IBmObject)source : (IBmObject)named);
+        when(ref.getFeature()).thenReturn(producedType ? McorePackage.Literals.TYPE_DESCRIPTION__TYPES
+            : MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE);
+        IBmEngine engine = mock(IBmEngine.class);
+        when(engine.getBackReferences(producedType ? (IBmObject)object : (IBmObject)products))
+            .thenReturn(List.of(ref, ref));
+        String report = report(products, plenty(), MetadataReferenceService.Scope.METADATA, engine, named);
+        assertTrue(report, report.contains("**Metadata references found:** 1\n"));
+        assertEquals(report, List.of("- EventSubscription.Named - " + expected),
+            report.lines().filter(line -> line.contains("EventSubscription.Named")).toList());
     }
 
     /** Manager and object sets are different sets of the same kind; the row names the ones that match. */
@@ -239,12 +290,18 @@ public class TypeSetSubscriptionsTest
     private static String report(Catalog target, ReferenceSearchBound bound, MetadataReferenceService.Scope scope,
         EventSubscription... subscriptions)
     {
-        Configuration config = mock(Configuration.class);
-        when(config.getEventSubscriptions()).thenReturn(new BasicEList<>(List.of(subscriptions)));
         IBmEngine engine = mock(IBmEngine.class);
         List<IBmCrossReference> back = bound.limit() == 1 ? List.of(backReference("One"), backReference("Two")) //$NON-NLS-1$ //$NON-NLS-2$
             : List.of();
         when(engine.getBackReferences((IBmObject)target)).thenReturn(back);
+        return report(target, bound, scope, engine, subscriptions);
+    }
+
+    private static String report(Catalog target, ReferenceSearchBound bound, MetadataReferenceService.Scope scope,
+        IBmEngine engine, EventSubscription... subscriptions)
+    {
+        Configuration config = mock(Configuration.class);
+        when(config.getEventSubscriptions()).thenReturn(new BasicEList<>(List.of(subscriptions)));
         IBmModel model = mock(IBmModel.class);
         when(model.getEngine()).thenReturn(engine);
         IProject project = mock(IProject.class);
