@@ -6,9 +6,6 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
@@ -17,8 +14,8 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectExtension;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.TypeDescriptionExtension;
-import com._1c.g5.v8.dt.metadata.mdclass.extension.TypeExtension;
 import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeLabels.TypeList;
 
 /**
  * The details cell of a type-valued property (a type, an event subscription's source, a command's
@@ -69,6 +66,12 @@ public final class AdoptedTypeCell
     /** Renders the stored type and, for adopted basic features, its comparison with the base. */
     public static String render(EObject owner, EStructuralFeature feature, String nativeText, IProject project)
     {
+        return render(owner, feature, nativeText, project, TypeList.ALL);
+    }
+
+    public static String render(EObject owner, EStructuralFeature feature, String nativeText, IProject project,
+        TypeList view)
+    {
         if (!(owner instanceof MdObject) || feature == null
             || ((MdObject)owner).getObjectBelonging() != ObjectBelonging.ADOPTED)
         {
@@ -77,21 +80,21 @@ public final class AdoptedTypeCell
         ObjectExtension block = ((MdObject)owner).getExtension();
         if (project != null && feature == AdoptedPropertyRouter.BASIC_FEATURE_TYPE)
         {
-            ControlledMetadataProperties.Row compared = ControlledMetadataProperties.compareType(project, (MdObject)owner);
+            ControlledMetadataProperties.Row compared = ControlledMetadataProperties.compareType(project, (MdObject)owner, view);
             return compared.controlled() + " · Base: " + compared.base() + " [" + compared.status() + "]"
                 + (compared.refreshable() ? " · modify_metadata type value: fromBase" : "");
         }
-        return renderWithState(owner, feature, nativeText, block);
+        return renderWithState(owner, feature, nativeText, block, view);
     }
 
     private static String renderWithState(EObject owner, EStructuralFeature feature,
-        String nativeText, ObjectExtension block)
+        String nativeText, ObjectExtension block, TypeList view)
     {
         if (block == null)
         {
             return nativeText;
         }
-        String typeExtension = typeExtensionText(block, feature);
+        String typeExtension = typeExtensionText(block, feature, view);
         if (typeExtension != null)
         {
             return typeExtension;
@@ -122,22 +125,19 @@ public final class AdoptedTypeCell
         return block.eGet(extensionFeature) instanceof TypeDescriptionExtension value ? value : null;
     }
 
-    static String typeExtensionText(ObjectExtension block, EStructuralFeature feature)
+    static String typeExtensionText(ObjectExtension block, EStructuralFeature feature, TypeList view)
     {
         TypeDescriptionExtension value = typeExtension(block, feature);
         if (value == null || value.getTypes().isEmpty())
         {
             return null;
         }
-        List<String> items = new ArrayList<>();
         AdoptedPropertyRouter.Qualifiers qualifiers = AdoptedPropertyRouter.Qualifiers.of(value);
-        for (TypeExtension type : value.getTypes())
-        {
+        return view.format(value.getTypes(), type -> {
             String name = AdoptedTypes.typeName(type.getType());
             MdPropertyState state = type.getState() == null ? MdPropertyState.NONE : type.getState();
-            items.add((name == null ? "[unreadable type]"
-                : MetadataTypeLabels.formatQualifiedType(name, qualifiers)) + " (" + state.getLiteral() + ")");
-        }
-        return String.join(", ", items) + TYPE_EXTENSION_NOTE; //$NON-NLS-1$
+            return (name == null ? "[unreadable type]"
+                : MetadataTypeLabels.formatQualifiedType(name, qualifiers)) + " (" + state.getLiteral() + ")";
+        }) + TYPE_EXTENSION_NOTE;
     }
 }

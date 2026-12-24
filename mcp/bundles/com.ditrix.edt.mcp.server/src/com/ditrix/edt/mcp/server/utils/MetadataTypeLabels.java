@@ -6,12 +6,12 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.StringJoiner;
+import java.util.function.Function;
 
 import com._1c.g5.v8.dt.mcore.DateFractions;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
-import com._1c.g5.v8.dt.mcore.TypeItem;
 import com._1c.g5.v8.dt.mcore.util.McoreUtil;
 
 /** Formats metadata types and their length, precision and date qualifiers. */
@@ -21,17 +21,46 @@ public final class MetadataTypeLabels
     {
     }
 
+    /** Only an object's own type properties in the basic view have a display limit. */
+    public enum TypeList
+    {
+        BASIC(20), ALL(Integer.MAX_VALUE);
+
+        private final int limit;
+
+        TypeList(int limit)
+        {
+            this.limit = limit;
+        }
+
+        <T> String format(List<T> types, Function<T, String> label)
+        {
+            int total = types.size();
+            int shown = Math.min(total, limit);
+            StringJoiner text = new StringJoiner(", ");
+            for (int i = 0; i < shown; i++)
+            {
+                text.add(label.apply(types.get(i)));
+            }
+            return shown == total ? text.toString() : text + " [truncated: " + (total - shown) + " omitted, "
+                + total + " total. Use full: true for all types]";
+        }
+    }
+
     /** Formats the English type alternatives with their stored primitive qualifiers. */
     public static String formatTypeDescription(TypeDescription description)
+    {
+        return formatTypeDescription(description, TypeList.ALL);
+    }
+
+    public static String formatTypeDescription(TypeDescription description, TypeList view)
     {
         if (description == null || description.getTypes() == null || description.getTypes().isEmpty())
         {
             return "-"; //$NON-NLS-1$
         }
-        List<String> parts = new ArrayList<>();
         AdoptedPropertyRouter.Qualifiers qualifiers = AdoptedPropertyRouter.Qualifiers.of(description);
-        for (TypeItem item : description.getTypes())
-        {
+        return view.format(description.getTypes(), item -> {
             String name = McoreUtil.getTypeName(item);
             if (name == null || name.isEmpty())
             {
@@ -41,9 +70,8 @@ public final class MetadataTypeLabels
             {
                 name = item.getClass().getSimpleName();
             }
-            parts.add(formatQualifiedType(name, qualifiers));
-        }
-        return String.join(", ", parts); //$NON-NLS-1$
+            return formatQualifiedType(name, qualifiers);
+        });
     }
 
     static String formatQualifiedType(String name, AdoptedPropertyRouter.Qualifiers q)

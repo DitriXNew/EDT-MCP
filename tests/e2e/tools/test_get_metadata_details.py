@@ -53,6 +53,39 @@ from harness import (
 )
 
 
+@e2e_test(tool="get_metadata_details", kind="write-metadata")
+def test_subscription_shows_event_handler_and_bounded_source_by_default():
+    name = "E2ESubscriptionDetails"
+    fqn = "EventSubscription." + name
+    catalogs = ["E2ESource%02d" % i for i in range(1, 22)]
+    for catalog in catalogs:
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Catalog." + catalog}), catalog)
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), fqn)
+    wait_for_project_ready()
+    items = [{"kind": "CatalogObject", "ref": catalog} for catalog in catalogs]
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": fqn, "properties": [
+        {"name": "source", "value": {"types": items}},
+        {"name": "event", "value": "BeforeWrite"},
+        {"name": "handler", "value": "CommonModule.Calc.Add"}]}), "bind " + fqn)
+    root = ET.fromstring(read_disk("src/EventSubscriptions/%s/%s.mdo" % (name, name)))
+    sources = [element.text for element in root.findall("source/types")]
+    assert sources == ["CatalogObject." + catalog for catalog in catalogs], sources
+    assert root.findtext("event") == "BeforeWrite"
+    assert root.findtext("handler") == "CommonModule.Calc.Add"
+    wait_for_project_ready()
+
+    args = {"projectName": PROJECT, "objectFqns": [fqn]}
+    basic = call("get_metadata_details", args)
+    assert_ok(basic)
+    assert_contains(basic.text, "| Source | " + ", ".join(sources[:20])
+                    + " [truncated: 1 omitted, 21 total. Use full: true for all types] |\n"
+                    "| Event | BeforeWrite |\n| Handler | CommonModule.Calc.Add |\n")
+    assert_not_contains(basic.text, sources[-1])
+    full = call("get_metadata_details", dict(args, full=True))
+    assert_ok(full)
+    assert_contains(full.text, "| Source | " + ", ".join(sources) + " |\n")
+
+
 @e2e_test(tool="get_metadata_details", kind="read")
 def test_full_details_show_generated_type_ids_of_owner_and_tabular_section():
     document = ET.fromstring(read_disk("src/Documents/QueryOrder/QueryOrder.mdo"))

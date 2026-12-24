@@ -19,6 +19,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.StyleItem;
 import com._1c.g5.v8.dt.metadata.mdclass.util.MdClassUtil;
 import com._1c.g5.v8.dt.metadata.mdtype.AbstractMdType;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeLabels.TypeList;
 import com.ditrix.edt.mcp.server.utils.PersistedContents;
 import com.ditrix.edt.mcp.server.utils.StyleValueBuilder;
 
@@ -45,9 +46,9 @@ public class UniversalMetadataFormatter extends AbstractMetadataFormatter
     }
 
     @Override
-    protected String typeFeatureCell(EObject owner, EStructuralFeature feature)
+    protected String typeFeatureCell(EObject owner, EStructuralFeature feature, TypeList view)
     {
-        return typeFeatureCell(owner, feature, project);
+        return typeFeatureCell(owner, feature, view, project);
     }
 
     /** Table column / property label for a value cell. */

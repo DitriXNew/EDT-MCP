@@ -12,6 +12,7 @@ import org.eclipse.emf.ecore.EObject;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com.ditrix.edt.mcp.server.utils.MetadataLanguageUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeLabels;
+import com.ditrix.edt.mcp.server.utils.MetadataTypeLabels.TypeList;
 
 /** Formats localized scalar metadata values and feature labels. */
 final class MetadataScalarValues
@@ -35,7 +36,12 @@ final class MetadataScalarValues
      */
     static String formatType(TypeDescription typeDesc)
     {
-        return MetadataTypeLabels.formatTypeDescription(typeDesc);
+        return formatType(typeDesc, TypeList.ALL);
+    }
+
+    static String formatType(TypeDescription typeDesc, TypeList view)
+    {
+        return MetadataTypeLabels.formatTypeDescription(typeDesc, view);
     }
 
     /**
