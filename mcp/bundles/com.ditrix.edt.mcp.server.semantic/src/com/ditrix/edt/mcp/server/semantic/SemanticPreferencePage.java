@@ -395,7 +395,7 @@ public final class SemanticPreferencePage extends PreferencePage implements IWor
         showCheck(result, text("checkRunning"));
         var display = result.getDisplay();
         java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-            try { return checkSummary(service.checkFolders(source, lines), source); }
+            try { return checkSummary(new IndexConfiguration(service).checkFolders(source, lines), source); }
             catch (java.io.IOException | RuntimeException e) { return text("checkFailed", String.valueOf(e.getMessage())); }
         }).thenAccept(summary -> display.asyncExec(() -> {
             if (result.isDisposed()) { return; }
