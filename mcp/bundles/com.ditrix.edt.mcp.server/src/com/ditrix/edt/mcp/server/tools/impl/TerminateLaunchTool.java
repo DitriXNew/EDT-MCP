@@ -867,6 +867,7 @@ public class TerminateLaunchTool implements IMcpTool
         // TERMINATE event should not leave a stale suspend snapshot behind.
         if (result.applicationId != null && !result.applicationId.isEmpty())
         {
+            DebugSessionRegistry.get().markEnded(result.applicationId);
             DebugSessionRegistry.get().forgetApplication(result.applicationId);
         }
         if (launchManager == null)

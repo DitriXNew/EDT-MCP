@@ -22,6 +22,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.DebugServerTargetSupport;
+import com.ditrix.edt.mcp.server.utils.DebugSessionEnd;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 import com.ditrix.edt.mcp.server.utils.DebugTargetResolver;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
@@ -163,6 +164,7 @@ public class StepTool implements IMcpTool
             issueStep(registry, appId, stepper, kind);
 
             DebugSessionRegistry.SuspendSnapshot snapshot;
+            boolean ended = false;
             if (serverTarget != null)
             {
                 // Server target: poll the live model for the re-suspend (its SUSPEND
@@ -178,7 +180,8 @@ public class StepTool implements IMcpTool
                 {
                     return ToolResult.success()
                         .put("hit", false) //$NON-NLS-1$
-                        .put(KEY_REASON, REASON_TIMEOUT)
+                        .put(KEY_REASON, serverTarget.target.isTerminated() ? DebugSessionEnd.REASON_TERMINATED
+                            : REASON_TIMEOUT)
                         .put(McpKeys.APPLICATION_ID, appId)
                         .put(KEY_THREAD_ID, threadId)
                         .put("serverTarget", true) //$NON-NLS-1$
@@ -189,13 +192,21 @@ public class StepTool implements IMcpTool
             }
             else
             {
-                snapshot = registry.waitForSuspend(appId, ToolWaitBudget.innerWaitMs(timeout * 1000L));
+                // The session can end during the step (the user closes the client, the run finishes):
+                // that ends the wait as terminated, not as a timeout to call again.
+                String steppedId = appId;
+                boolean liveAtStart = DebugSessionEnd.isLive(steppedId);
+                DebugSessionEnd.Outcome outcome = DebugSessionEnd.await(registry, steppedId,
+                    ToolWaitBudget.innerWaitMs(timeout * 1000L),
+                    DebugSessionEnd.endedDuringWait(registry, steppedId, liveAtStart));
+                snapshot = outcome.snapshot;
+                ended = outcome.state == DebugSessionEnd.State.TERMINATED;
             }
             if (snapshot == null)
             {
                 return ToolResult.success()
                     .put("hit", false) //$NON-NLS-1$
-                    .put(KEY_REASON, REASON_TIMEOUT)
+                    .put(KEY_REASON, ended ? DebugSessionEnd.REASON_TERMINATED : REASON_TIMEOUT)
                     .put(McpKeys.APPLICATION_ID, appId)
                     .put(KEY_THREAD_ID, threadId)
                     .toJson();

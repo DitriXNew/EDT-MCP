@@ -9,7 +9,7 @@ Blocks until the running 1C application hits a breakpoint (or otherwise suspends
 - `timeout` - how long to wait, in seconds (default 60, maximum 498; higher values are refused before execution). Target/request/settle and stack/result work share a further 10s allowance around the explicit wait; the complete call is bounded.
 
 ## What you get
-On a hit: JSON with `hit: true`, `threadId`, `threadName`, and `frames` - each frame carrying `frameIndex`, a stable `frameRef`, `name`, `line`, and for BSL frames `project` + `fqn` + `moduleType` (or `outsideMetadata`). `topFrameRef` points at the top frame. On timeout: `hit: false`, `reason: "timeout"` - **the launch is NOT terminated**, so just call again to keep waiting.
+On a hit: JSON with `hit: true`, `threadId`, `threadName`, and `frames` - each frame carrying `frameIndex`, a stable `frameRef`, `name`, `line`, and for BSL frames `project` + `fqn` + `moduleType` (or `outsideMetadata`). `topFrameRef` points at the top frame. On timeout: `hit: false`, `reason: "timeout"` - **the launch is NOT terminated**, so just call again to keep waiting. `reason: "terminated"` means the session ended (before or during the wait): start a new one with `launch`.
 
 ## Notes & gotchas
 - Keep the `frameRef` / `topFrameRef` values - feed them to `get_variables` and `evaluate_expression`; use `threadId` for `step` and `resume`.

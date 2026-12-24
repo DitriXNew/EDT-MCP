@@ -83,7 +83,16 @@ public final class DebugFrameResolver
             return Resolution.failed(
                 ToolResult.error("stale threadId — call wait_for_break again").toJson()); //$NON-NLS-1$
         }
-        IStackFrame[] frames = thread.getStackFrames();
+        return pickFrame(thread.getStackFrames(), frameIndex);
+    }
+
+    /**
+     * Picks the {@code frameIndex}-th of {@code frames}, or refuses an index outside the stack.
+     * Shared by the {@code threadId} and the auto-resolved paths, so an index past the last frame
+     * never silently lands on another frame.
+     */
+    static Resolution pickFrame(IStackFrame[] frames, int frameIndex)
+    {
         if (frameIndex < 0 || frameIndex >= frames.length)
         {
             return Resolution.failed(ToolResult.error("frameIndex out of range (0.." //$NON-NLS-1$
@@ -97,14 +106,23 @@ public final class DebugFrameResolver
      * blank-id policy every applicationId-based tool uses (DebugTargetResolver:
      * the lone Eclipse launch, else the lone server target) and read its snapshot
      * under the canonical key — replaces a hand-rolled condensed copy of that
-     * policy. The frame index is clamped into range.
+     * policy. An index outside the stack is refused, as on the {@code threadId} path.
      */
     private static Resolution resolveByAutoSession(DebugSessionRegistry registry, int frameIndex)
         throws DebugException
     {
         DebugTargetResolver.Resolution res = DebugTargetResolver.resolve(null);
-        DebugSessionRegistry.SuspendSnapshot snap =
-            res != null ? registry.getSnapshot(res.canonicalId) : null;
+        return resolveSnapshot(registry, res != null ? res.canonicalId : null, frameIndex);
+    }
+
+    /**
+     * The {@code frameIndex}-th frame of the suspend snapshot stored under {@code canonicalId}: the
+     * auto-resolved path once the single session is known.
+     */
+    static Resolution resolveSnapshot(DebugSessionRegistry registry, String canonicalId, int frameIndex)
+        throws DebugException
+    {
+        DebugSessionRegistry.SuspendSnapshot snap = canonicalId != null ? registry.getSnapshot(canonicalId) : null;
         if (snap == null)
         {
             return Resolution.failed(
@@ -117,7 +135,7 @@ public final class DebugFrameResolver
             return Resolution.failed(
                 ToolResult.error("suspended thread has no stack frames").toJson()); //$NON-NLS-1$
         }
-        return Resolution.of(frames[Math.min(Math.max(frameIndex, 0), frames.length - 1)]);
+        return pickFrame(frames, frameIndex);
     }
 
     /**

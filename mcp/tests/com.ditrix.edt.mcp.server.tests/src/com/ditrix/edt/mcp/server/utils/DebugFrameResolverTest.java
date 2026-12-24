@@ -162,4 +162,45 @@ public class DebugFrameResolverTest
         assertNull("a successful resolution carries no error", res.error); //$NON-NLS-1$
         assertSame("the frameIndex-th frame of the thread must be returned", frame1, res.frame); //$NON-NLS-1$
     }
+
+    /**
+     * The frame picker behind both the {@code threadId} and the auto-resolved paths: an index past the
+     * last frame is refused, never clamped onto the last frame (a 3-frame stack asked for frame 7 used
+     * to answer with frame 2's variables).
+     */
+    @Test
+    public void testPickFrameRefusesAnIndexPastTheStack()
+    {
+        IStackFrame frame0 = mock(IStackFrame.class);
+        IStackFrame frame1 = mock(IStackFrame.class);
+        IStackFrame frame2 = mock(IStackFrame.class);
+        IStackFrame[] frames = {frame0, frame1, frame2};
+
+        DebugFrameResolver.Resolution past = DebugFrameResolver.pickFrame(frames, 7);
+        assertNull("an index past the stack must not resolve a frame", past.frame); //$NON-NLS-1$
+        assertEquals(ToolResult.error("frameIndex out of range (0..2)").toJson(), past.error); //$NON-NLS-1$
+
+        DebugFrameResolver.Resolution last = DebugFrameResolver.pickFrame(frames, 2);
+        assertSame("the last frame is still reachable by its own index", frame2, last.frame); //$NON-NLS-1$
+    }
+
+    /**
+     * The auto-resolved path (no frameRef, no threadId) once the single session is known: a suspended
+     * session's stack of three frames refuses frame 7 instead of answering with frame 2.
+     */
+    @Test
+    public void testAutoResolvedSessionRefusesAnIndexPastTheStack() throws DebugException
+    {
+        DebugSessionRegistry registry = DebugSessionRegistry.get();
+        IThread thread = mock(IThread.class);
+        IStackFrame frame2 = mock(IStackFrame.class);
+        when(thread.getStackFrames()).thenReturn(
+            new IStackFrame[] {mock(IStackFrame.class), mock(IStackFrame.class), frame2});
+        registry.injectSuspend("launch:AutoCfg", thread); //$NON-NLS-1$
+
+        DebugFrameResolver.Resolution past = DebugFrameResolver.resolveSnapshot(registry, "launch:AutoCfg", 7); //$NON-NLS-1$
+        assertNull("an index past the stack must not resolve a frame", past.frame); //$NON-NLS-1$
+        assertEquals(ToolResult.error("frameIndex out of range (0..2)").toJson(), past.error); //$NON-NLS-1$
+        assertSame(frame2, DebugFrameResolver.resolveSnapshot(registry, "launch:AutoCfg", 2).frame); //$NON-NLS-1$
+    }
 }

@@ -235,4 +235,39 @@ public class WaitForBreakToolTest
         assertTrue(result.contains("\"hit\":true")); //$NON-NLS-1$
         assertTrue(result.contains("\"applicationId\":\"launch:PreCfg\"")); //$NON-NLS-1$
     }
+
+    @Test
+    public void testExecuteOnAnEndedSessionAnswersTerminatedAtOnce()
+    {
+        // A session that ended (TERMINATE event or terminate_launch) is marked in the registry: a wait
+        // on its id answers "terminated" at once instead of waiting out the window as a "timeout".
+        DebugSessionRegistry registry = DebugSessionRegistry.get();
+        registry.clear();
+        registry.markEnded("launch:EndedCfg"); //$NON-NLS-1$
+
+        Map<String, String> params = new HashMap<>();
+        params.put("applicationId", "launch:EndedCfg"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("timeout", "20"); //$NON-NLS-1$ //$NON-NLS-2$
+        long started = System.currentTimeMillis();
+        String result = new WaitForBreakTool().execute(params);
+        long elapsed = System.currentTimeMillis() - started;
+
+        assertTrue(result, result.contains("\"hit\":false")); //$NON-NLS-1$
+        assertTrue(result, result.contains("\"reason\":\"terminated\"")); //$NON-NLS-1$
+        assertTrue("an ended session must not be waited on, took " + elapsed + " ms", elapsed < 5000L); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testExecuteOnAnUnknownIdStillTimesOut()
+    {
+        // An id nothing is known about keeps the benign timeout: it may belong to a session that is
+        // about to suspend before the listener saw it.
+        DebugSessionRegistry.get().clear();
+        Map<String, String> params = new HashMap<>();
+        params.put("applicationId", "launch:NeverSeenCfg"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("timeout", "1"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new WaitForBreakTool().execute(params);
+
+        assertTrue(result, result.contains("\"reason\":\"timeout\"")); //$NON-NLS-1$
+    }
 }

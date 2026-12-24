@@ -189,4 +189,88 @@ public class JUnitXmlParserTest
             // ok
         }
     }
+
+    /**
+     * YAxUnit writes an error of the suite itself (a failed before-all hook) as a direct child of
+     * {@code <testsuite>} and skips the suite's tests: the run is not passed, and the error is kept.
+     */
+    @Test
+    public void testSuiteLevelErrorFailsTheRun() throws Exception
+    {
+        String xml = "<?xml version=\"1.0\"?>"
+                + "<testsuites>"
+                + "  <testsuite name=\"OM_Orders\" tests=\"2\" failures=\"0\" errors=\"0\" skipped=\"2\">"
+                + "    <error message=\"BeforeAllTests: no connection\">suite trace</error>"
+                + "    <testcase classname=\"OM_Orders\" name=\"t1\"><skipped message=\"suite failed\"/></testcase>"
+                + "    <testcase classname=\"OM_Orders\" name=\"t2\"><skipped message=\"suite failed\"/></testcase>"
+                + "  </testsuite>"
+                + "</testsuites>";
+
+        JUnitTestResults r = parseXml(xml);
+
+        assertFalse("a suite-level error must fail the run", r.isPassed());
+        assertEquals(1, r.getSuiteErrorDetails().size());
+        assertEquals("OM_Orders", r.getSuiteErrorDetails().get(0).name);
+        assertEquals("BeforeAllTests: no connection", r.getSuiteErrorDetails().get(0).message);
+        assertEquals(0, r.getErrors());
+        assertEquals(2, r.getSkipped());
+        String md = JUnitMarkdownFormatter.format(r);
+        assertTrue(md, md.contains("**Result: FAILED**"));
+        assertTrue(md, md.contains("## Suite errors"));
+        assertTrue(md, md.contains("| Suite errors | 1 |"));
+    }
+
+    /**
+     * A test with a failed assertion and an error (an open transaction, say) is one failed test, not
+     * one failed and one broken, and both messages are kept.
+     */
+    @Test
+    public void testOneVerdictPerTestKeepsEveryMessage() throws Exception
+    {
+        String xml = "<?xml version=\"1.0\"?>"
+                + "<testsuite name=\"S\" tests=\"3\">"
+                + "  <testcase classname=\"OM_s\" name=\"t1\"/>"
+                + "  <testcase classname=\"OM_s\" name=\"t2\"/>"
+                + "  <testcase classname=\"OM_s\" name=\"t3\">"
+                + "    <failure message=\"expected 1\">assert trace</failure>"
+                + "    <error message=\"transaction left open\">tx trace</error>"
+                + "    <error message=\"second error\">more trace</error>"
+                + "  </testcase>"
+                + "</testsuite>";
+
+        JUnitTestResults r = parseXml(xml);
+
+        assertEquals(1, r.getFailures());
+        assertEquals(0, r.getErrors());
+        assertEquals(2, r.getPassed());
+        JUnitTestResults.TestCase failed = r.getFailureDetails().get(0);
+        assertEquals("expected 1", failed.message);
+        assertEquals("assert trace", failed.trace);
+        assertEquals(2, failed.more.size());
+        assertEquals("transaction left open", failed.more.get(0).message);
+        assertEquals("tx trace", failed.more.get(0).trace);
+        assertEquals("second error", failed.more.get(1).message);
+    }
+
+    /**
+     * A failure with a 1C stack frame followed by an error with none: each trace is compacted on its
+     * own, so the error is not cut off as the trailing dump of the failure's trace.
+     */
+    @Test
+    public void testAFramelessErrorAfterAFramedFailureStaysInTheReport() throws Exception
+    {
+        String xml = "<?xml version=\"1.0\"?>"
+                + "<testsuite name=\"S\" tests=\"1\">"
+                + "  <testcase classname=\"OM_s\" name=\"t1\">"
+                + "    <failure message=\"expected 1\">{CommonModule.OM_s.Module(12)}:Check();</failure>"
+                + "    <error message=\"transaction left open\">open transaction detail</error>"
+                + "  </testcase>"
+                + "</testsuite>";
+
+        String md = JUnitMarkdownFormatter.format(parseXml(xml));
+
+        assertTrue(md, md.contains("**Also:** transaction left open"));
+        assertTrue(md, md.contains("open transaction detail"));
+        assertTrue(md, md.contains("{CommonModule.OM_s.Module(12)}:Check();"));
+    }
 }

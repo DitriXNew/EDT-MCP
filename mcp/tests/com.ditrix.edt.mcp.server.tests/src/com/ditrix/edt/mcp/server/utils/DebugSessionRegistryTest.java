@@ -216,6 +216,25 @@ public class DebugSessionRegistryTest
             registry.hasSnapshot(MINTED_APP));
     }
 
+    /** One thread ending does not end the session; its debug target terminating does. */
+    @Test
+    public void testOnlyATargetTerminateMarksTheSessionEnded()
+    {
+        DebugSessionRegistry registry = DebugSessionRegistry.get();
+        registry.clear();
+        IDebugTarget target = mock(IDebugTarget.class);
+        IThread thread = mock(IThread.class);
+        when(thread.getDebugTarget()).thenReturn(target);
+        registry.injectSuspend(MINTED_APP, thread);
+
+        registry.handleEvent(new DebugEvent(thread, DebugEvent.TERMINATE));
+        assertFalse("a thread TERMINATE must not mark the session ended", registry.hasEnded(MINTED_APP)); //$NON-NLS-1$
+
+        registry.injectSuspend(MINTED_APP, thread);
+        registry.handleEvent(new DebugEvent(target, DebugEvent.TERMINATE));
+        assertTrue("a target TERMINATE marks the session ended", registry.hasEnded(MINTED_APP)); //$NON-NLS-1$
+    }
+
     @Test
     public void testResumeEventPurgeLeavesOtherApplicationsUntouched()
     {

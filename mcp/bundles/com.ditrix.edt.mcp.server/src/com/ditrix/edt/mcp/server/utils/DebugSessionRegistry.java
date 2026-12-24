@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -55,6 +56,15 @@ public final class DebugSessionRegistry // NOSONAR intentional singleton (Eclips
     private final Map<Long, String> threadAppId = new ConcurrentHashMap<>();
     /** stable frameRef → owning applicationId (for cleanup). */
     private final Map<Long, String> frameAppId = new ConcurrentHashMap<>();
+
+    /** Upper bound of {@link #endedIds}; the set is emptied when it is reached. */
+    private static final int MAX_ENDED_IDS = 256;
+
+    /**
+     * Application ids whose debug session ended (a TERMINATE event, or terminate_launch removing the
+     * launch) and have not suspended since, so a wait on such an id can say the session ended.
+     */
+    private final Set<String> endedIds = ConcurrentHashMap.newKeySet();
 
     private DebugSessionRegistry()
     {
@@ -156,19 +166,20 @@ public final class DebugSessionRegistry // NOSONAR intentional singleton (Eclips
             case DebugEvent.TERMINATE:
                 if (source instanceof IDebugTarget)
                 {
-                    onResumeOrTerminate(findApplicationIdFor((IDebugTarget) source));
+                    onTerminate(findApplicationIdFor((IDebugTarget) source));
                 }
                 else if (source instanceof IThread)
                 {
+                    // One thread ending does not end the session: its snapshot goes, no end mark.
                     onResumeOrTerminate(findApplicationIdFor((IThread) source));
                 }
                 else if (source instanceof ILaunch)
                 {
-                    onResumeOrTerminate(findApplicationIdFor((ILaunch) source));
+                    onTerminate(findApplicationIdFor((ILaunch) source));
                 }
                 // Same minted-key blind spot as RESUME — purge whatever
                 // the terminated thread/target/launch still owns, unconditionally.
-                purgeByEventSource(source, false);
+                purgeByEventSource(source, false, !(source instanceof IThread));
                 break;
             default:
                 break;
@@ -201,6 +212,12 @@ public final class DebugSessionRegistry // NOSONAR intentional singleton (Eclips
      */
     synchronized void purgeByEventSource(Object source, boolean onlyIfNotSuspended)
     {
+        purgeByEventSource(source, onlyIfNotSuspended, false);
+    }
+
+    /** As {@link #purgeByEventSource(Object, boolean)}; {@code ended} also marks each purged id as ended. */
+    private synchronized void purgeByEventSource(Object source, boolean onlyIfNotSuspended, boolean ended)
+    {
         if (source == null)
         {
             return;
@@ -230,6 +247,10 @@ public final class DebugSessionRegistry // NOSONAR intentional singleton (Eclips
         }
         for (String appId : stale)
         {
+            if (ended)
+            {
+                markEnded(appId);
+            }
             forgetApplication(appId);
         }
     }
@@ -382,6 +403,7 @@ public final class DebugSessionRegistry // NOSONAR intentional singleton (Eclips
         threadAppId.put(threadId, appId);
         SuspendSnapshot snapshot = new SuspendSnapshot(threadId, thread);
         snapshots.put(appId, snapshot);
+        endedIds.remove(appId);
         // notify any waiters
         notifyAll();
     }
@@ -389,6 +411,43 @@ public final class DebugSessionRegistry // NOSONAR intentional singleton (Eclips
     private synchronized void onResumeOrTerminate(String appId)
     {
         forgetApplication(appId);
+    }
+
+    private synchronized void onTerminate(String appId)
+    {
+        markEnded(appId);
+        forgetApplication(appId);
+    }
+
+    /**
+     * Records that the debug session of {@code appId} ended, so a later {@code wait_for_break} or
+     * {@code step} on that id answers {@code terminated} instead of waiting out its timeout. The mark
+     * is dropped when that id suspends again. No-op for a {@code null} id.
+     *
+     * @param appId the applicationId (real or synthetic) whose session ended
+     */
+    public void markEnded(String appId)
+    {
+        if (appId == null)
+        {
+            return;
+        }
+        if (endedIds.size() >= MAX_ENDED_IDS)
+        {
+            endedIds.clear();
+        }
+        endedIds.add(appId);
+    }
+
+    /**
+     * Whether the session of {@code appId} ended and has not suspended since.
+     *
+     * @param appId the applicationId (real or synthetic)
+     * @return {@code true} if a TERMINATE event or terminate_launch marked it ended
+     */
+    public boolean hasEnded(String appId)
+    {
+        return appId != null && endedIds.contains(appId);
     }
 
     /**
@@ -519,6 +578,7 @@ public final class DebugSessionRegistry // NOSONAR intentional singleton (Eclips
         threadAppId.put(threadId, appId);
         SuspendSnapshot snapshot = new SuspendSnapshot(threadId, thread);
         snapshots.put(appId, snapshot);
+        endedIds.remove(appId);
         notifyAll();
     }
 
@@ -832,6 +892,7 @@ public final class DebugSessionRegistry // NOSONAR intentional singleton (Eclips
     public synchronized void clear()
     {
         snapshots.clear();
+        endedIds.clear();
         threadsById.clear();
         framesById.clear();
         threadAppId.clear();
