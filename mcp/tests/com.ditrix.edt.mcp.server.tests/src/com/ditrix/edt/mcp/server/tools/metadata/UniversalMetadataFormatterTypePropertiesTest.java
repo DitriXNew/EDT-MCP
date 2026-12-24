@@ -232,8 +232,8 @@ public class UniversalMetadataFormatterTypePropertiesTest
         String full = f.format(object, true, EN);
         assertTrue(full, full.contains(row(property, first + rest + note)));
         String basic = f.format(object, false, EN);
-        assertTrue(basic, basic.contains(row(property, first + " [truncated: " + omitted + " omitted, "
-            + (20 + omitted) + " total. Use full: true for all types]" + note)));
+        assertTrue(basic, basic.contains(row(property, first + ", ... (" + omitted + " more) [truncated: "
+            + (20 + omitted) + " in total. Use full: true for all types]" + note)));
         assertFalse(basic, basic.contains(rest));
     }
 

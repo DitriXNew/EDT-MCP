@@ -7,7 +7,6 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.List;
-import java.util.StringJoiner;
 import java.util.function.Function;
 
 import com._1c.g5.v8.dt.mcore.DateFractions;
@@ -35,15 +34,9 @@ public final class MetadataTypeLabels
 
         <T> String format(List<T> types, Function<T, String> label)
         {
-            int total = types.size();
-            int shown = Math.min(total, limit);
-            StringJoiner text = new StringJoiner(", ");
-            for (int i = 0; i < shown; i++)
-            {
-                text.add(label.apply(types.get(i)));
-            }
-            return shown == total ? text.toString() : text + " [truncated: " + (total - shown) + " omitted, "
-                + total + " total. Use full: true for all types]";
+            String listing = Pagination.boundedListing(types.stream().map(label).toList(), limit);
+            return types.size() > limit
+                ? listing + " [truncated: " + types.size() + " in total. Use full: true for all types]" : listing;
         }
     }
 

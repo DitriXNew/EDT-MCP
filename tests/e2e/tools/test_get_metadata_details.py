@@ -78,7 +78,7 @@ def test_subscription_shows_event_handler_and_bounded_source_by_default():
     basic = call("get_metadata_details", args)
     assert_ok(basic)
     assert_contains(basic.text, "| Source | " + ", ".join(sources[:20])
-                    + " [truncated: 1 omitted, 21 total. Use full: true for all types] |\n"
+                    + ", ... (1 more) [truncated: 21 in total. Use full: true for all types] |\n"
                     "| Event | BeforeWrite |\n| Handler | CommonModule.Calc.Add |\n")
     assert_not_contains(basic.text, sources[-1])
     full = call("get_metadata_details", dict(args, full=True))
