@@ -1371,6 +1371,96 @@ public class BslModuleUtilsTest
         assertNull(BslModuleModels.readModule(resourceSet, MODULE_URI, false));
     }
 
+    /** A resource set whose module load throws {@code failure}. */
+    private static ResourceSet failingSet(RuntimeException failure)
+    {
+        ResourceSet resourceSet = mock(ResourceSet.class);
+        when(resourceSet.getResource(any(URI.class), org.mockito.ArgumentMatchers.anyBoolean()))
+            .thenAnswer(invocation -> { throw failure; }); // thenThrow would refill the stack
+        return resourceSet;
+    }
+
+    private static ResourceSet setWith(com._1c.g5.v8.dt.bsl.model.Module module)
+    {
+        var resource = new org.eclipse.emf.ecore.resource.impl.ResourceImpl(MODULE_URI);
+        resource.getContents().add(module);
+        ResourceSet resourceSet = mock(ResourceSet.class);
+        when(resourceSet.getResource(any(URI.class), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(resource);
+        return resourceSet;
+    }
+
+    @Test
+    public void testScopesWithoutAnIndexAreDroppedAndTheModuleIsReadInANewResourceSet()
+    {
+        var module = com._1c.g5.v8.dt.bsl.model.BslFactory.eINSTANCE.createModule();
+        NullPointerException stackless = new NullPointerException();
+        stackless.setStackTrace(new StackTraceElement[0]);
+        for (RuntimeException failure : List.of(HeadlessReadFixture.restartNpe(), stackless))
+        {
+            var sets = List.of(failingSet(failure), setWith(module)).iterator();
+            int[] drops = {0};
+            assertSame(module, BslModuleModels.readModule(sets::next, MODULE_URI, true, "P", name -> null, //$NON-NLS-1$
+                () -> ++drops[0] == 1));
+            assertEquals(1, drops[0]);
+            assertFalse("the second read needs its own resource set", sets.hasNext()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testAReadThatStillFailsAfterTheDropIsNotRepeatedAgain()
+    {
+        NullPointerException second = HeadlessReadFixture.restartNpe();
+        var sets = List.of(failingSet(HeadlessReadFixture.restartNpe()), failingSet(second)).iterator();
+        try
+        {
+            BslModuleModels.readModule(sets::next, MODULE_URI, true, "P", name -> null, () -> true); //$NON-NLS-1$
+            org.junit.Assert.fail("the second failure must reach the retrying dispatcher"); //$NON-NLS-1$
+        }
+        catch (NullPointerException thrown)
+        {
+            assertSame(second, thrown);
+        }
+    }
+
+    @Test
+    public void testAnyOtherFailureDropsNoScopesAndIsReadOnce()
+    {
+        for (RuntimeException failure : List.of(new IllegalStateException("parser blew up"), //$NON-NLS-1$
+            new NullPointerException("ours"))) //$NON-NLS-1$
+        {
+            ResourceSet only = failingSet(failure);
+            assertNull(BslModuleModels.readModule(List.of(only).iterator()::next, MODULE_URI, true, "P", //$NON-NLS-1$
+                name -> null, () -> { throw new AssertionError("scopes dropped for " + failure); })); //$NON-NLS-1$
+            org.mockito.Mockito.verify(only).getResource(any(URI.class), org.mockito.ArgumentMatchers.anyBoolean());
+        }
+    }
+
+    @Test
+    public void testProjectScopesAreDroppedForEveryProjectOfTheWorkspace()
+    {
+        var scopes = new com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider();
+        IProject base = mock(IProject.class);
+        IProject extension = mock(IProject.class);
+        var root = mock(org.eclipse.core.resources.IWorkspaceRoot.class);
+        var workspace = mock(org.eclipse.core.resources.IWorkspace.class);
+        when(extension.getWorkspace()).thenReturn(workspace);
+        when(workspace.getRoot()).thenReturn(root);
+        when(root.getProjects()).thenReturn(new IProject[] {base, extension});
+        for (IProject project : List.of(base, extension))
+        {
+            scopes.addPropertyScope(project, org.eclipse.xtext.scoping.IScope.NULLSCOPE);
+            scopes.addTypeItemScope(project, org.eclipse.xtext.scoping.IScope.NULLSCOPE);
+        }
+        assertTrue(BslScopeCaches.dropProjectScopes(extension, () -> scopes));
+        for (IProject project : List.of(base, extension))
+        {
+            assertNull(scopes.getPropertyScope(project));
+            assertNull(scopes.getTypeItemScope(project));
+        }
+        assertFalse(BslScopeCaches.dropProjectScopes(extension, () -> null));
+        assertFalse(BslScopeCaches.dropProjectScopes(extension, () -> { throw new NoSuchMethodError("gone"); })); //$NON-NLS-1$
+    }
+
     @Test
     public void testReadModuleAnswersNullForAnyOtherFailureEvenWhenRethrowing()
     {

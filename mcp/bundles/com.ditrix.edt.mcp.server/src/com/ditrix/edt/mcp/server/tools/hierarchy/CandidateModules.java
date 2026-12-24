@@ -26,6 +26,7 @@ import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.TransitiveConte
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
+import com.ditrix.edt.mcp.server.utils.BslScopeCaches;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.InOrderPool;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
@@ -467,10 +468,7 @@ public final class CandidateModules
     {
         try
         {
-            var services = org.eclipse.xtext.resource.IResourceServiceProvider.Registry.INSTANCE
-                .getResourceServiceProvider(uri);
-            var scopes = services == null ? null
-                : services.get(com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider.class);
+            var scopes = BslScopeCaches.provider(uri);
             if (scopes != null)
             {
                 scopes.clearScopes(module);
