@@ -23,11 +23,11 @@ Output contract (from formatCallersOutput / formatCalleesOutput):
   callers ->  "**Direction:** Callers (who calls this method)"
               "**Total references found:** <n>", or "at least <n> (...)" when the walk
               stopped at `limit` with candidate modules unread (exactTotal=true reads all)
-              then a table: "| # | fqn | moduleType | Method | Line | Call Code |"
+              then a table: "| # | fqn | moduleType | Method | Line | Call Code | Context |"
               or "No static callers found. ..." (the static-only scope) when n == 0.
   callees ->  "**Direction:** Callees (what this method calls)"
               "**Total calls found:** <n>"
-              then a table: "| # | Called Method | Line | Call Code |"
+              then a table: "| # | Called Method | Line | Call Code | Context |"
               or "No calls found in this method." when n == 0.
 
 Fixture truth (committed) — CommonModule.Calc at
@@ -780,11 +780,11 @@ LIMIT_SOURCE = """
 
 
 def _single_hop_rows(text):
-    """Data rows of the single-hop table (# | fqn | moduleType | Method | Line | Call Code)."""
+    """Data rows of the single-hop table (# | fqn | moduleType | Method | Line | Call Code | Context)."""
     rows = []
     for line in (text or "").splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("|") else []
-        if len(cells) == 6 and cells[0].isdigit():
+        if len(cells) == 7 and cells[0].isdigit():
             rows.append(cells)
     return rows
 
@@ -824,6 +824,48 @@ def test_depth_one_stops_at_the_limit_and_exact_total_walks_every_candidate():
     assert_not_contains(whole.text, "at least", "nothing was left unread")
     assert len(_single_hop_rows(whole.text)) == 3, \
         "three call sites, three rows, got:\n%s" % (whole.text or "")[:900]
+
+
+CONTEXT_SOURCE = """
+Процедура Probe1518() Экспорт
+\tДля Каждого Элемент Из Новый Массив Цикл
+\t\tCalc.Add(1, 1);
+\tКонецЦикла;
+\tПопытка
+\t\tCalc.Add(2, 2);
+\tИсключение
+\t\tCalc.Add(3, 3);
+\tКонецПопытки;
+\tCalc.Add(4, 4);
+КонецПроцедуры
+"""
+
+
+@e2e_test(tool="get_method_call_hierarchy", kind="write-metadata")
+def test_call_rows_say_whether_the_call_sits_in_a_loop_try_or_except():
+    """#1518: callers and callees rows end with a Context cell read from the call's enclosing
+    statements - loop, try, except, or '-' for a call outside them."""
+    _seed(OK_MODULE, CONTEXT_SOURCE, "Probe1518")
+    expected = {"Calc.Add(1, 1)": "loop", "Calc.Add(2, 2)": "try",
+                "Calc.Add(3, 3)": "except", "Calc.Add(4, 4)": "-"}
+
+    callers = call("get_method_call_hierarchy", {"projectName": PROJECT, "fqn": CALC,
+                                                 "methodName": "Add", "direction": "callers"})
+    assert_ok(callers, "callers of Calc.Add")
+    seen = {cells[5].strip("`"): cells[6] for cells in _single_hop_rows(callers.text)
+            if cells[3] == "Probe1518"}
+    assert seen == expected, "caller contexts %r, got:\n%s" % (seen, (callers.text or "")[:1200])
+
+    callees = call("get_method_call_hierarchy", {"projectName": PROJECT, "fqn": "CommonModule.OK",
+                                                 "methodName": "Probe1518", "direction": "callees"})
+    assert_ok(callees, "callees of OK.Probe1518")
+    rows = {}
+    for line in (callees.text or "").splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.startswith("|") else []
+        if len(cells) == 5 and cells[0].isdigit():
+            rows[cells[3].strip("`")] = cells[4]
+    for code, mark in expected.items():
+        assert rows.get(code) == mark, "callee %s should be %r, got:\n%s" % (code, mark, (callees.text or "")[:1200])
 
 
 @e2e_test(tool="get_method_call_hierarchy", kind="read")
@@ -1208,7 +1250,7 @@ def _sites1094(text):
         if not line.startswith("| "):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) == 6 and cells[0].isdigit():
+        if len(cells) == 7 and cells[0].isdigit():
             rows.append((_row_module(cells[1], cells[2]), cells[3], cells[4]))
     return set(rows)
 

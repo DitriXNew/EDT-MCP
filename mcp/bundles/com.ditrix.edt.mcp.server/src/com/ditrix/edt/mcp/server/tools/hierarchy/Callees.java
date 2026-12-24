@@ -102,6 +102,7 @@ final class Callees
         CalleeInfo callee = new CalleeInfo();
         callee.calledMethodName = calledName;
         callee.line = BslSourceLocations.getStartLine(obj);
+        callee.context = CallContext.of(obj);
 
         // Get source text around the invocation
         INode node = NodeModelUtils.findActualNodeFor(obj);
@@ -139,8 +140,8 @@ final class Callees
             return sb.toString();
         }
 
-        sb.append("| # | Called Method | Line | Call Code |\n"); //$NON-NLS-1$
-        sb.append("|---|--------------|------|-----------|\n"); //$NON-NLS-1$
+        sb.append("| # | Called Method | Line | Call Code | Context |\n"); //$NON-NLS-1$
+        sb.append("|---|--------------|------|-----------|---------|\n"); //$NON-NLS-1$
 
         int idx = 1;
         for (CalleeInfo callee : callees)
@@ -149,7 +150,8 @@ final class Callees
             sb.append(" | ").append(MarkdownUtils.escapeForTable(callee.calledMethodName)); //$NON-NLS-1$
             sb.append(" | ").append(callee.line > 0 ? String.valueOf(callee.line) : "-"); //$NON-NLS-1$ //$NON-NLS-2$
             sb.append(" | `").append(MarkdownUtils.escapeForTable( //$NON-NLS-1$
-                callee.callCode != null ? callee.callCode : "-")).append("` |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+                callee.callCode != null ? callee.callCode : "-")).append("` | ") //$NON-NLS-1$ //$NON-NLS-2$
+                .append(callee.context).append(" |\n"); //$NON-NLS-1$
         }
 
         return sb.toString();
@@ -162,5 +164,6 @@ final class Callees
         String calledMethodName;
         int line;
         String callCode;
+        String context = CallContext.NONE;
     }
 }
