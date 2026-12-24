@@ -88,3 +88,31 @@ def test_a_file_that_is_not_a_log_returns_none_of_its_content():
                      "not-a-log.env:%d Expected JSON ts and name properties" % len(first.encode("utf-8"))):
         assert_contains(result.text, expected)
     assert_no_diff()
+
+
+@e2e_test(tool="get_tech_log", kind="read")
+def test_a_window_with_a_utc_offset_is_converted_to_local_time():
+    """#1555: from/to with an explicit offset name an instant; the window is not read as local wall-clock time."""
+    import datetime
+    import tempfile
+    local = datetime.datetime(2026, 11, 15, 23, 43, 10)
+    instant = local.astimezone()  # the log's local time, on the machine that runs EDT and this test
+    hours = 6 if instant.utcoffset() == datetime.timedelta(hours=5) else 5
+    zone = datetime.timezone(datetime.timedelta(hours=hours))
+
+    def window(delta_from, delta_to):
+        return {"from": (instant + delta_from).astimezone(zone).isoformat(),
+                "to": (instant + delta_to).astimezone(zone).isoformat()}
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "offset.log"
+        path.write_bytes(b'{"ts":"2026-11-15T23:43:10.000000","duration":"1","name":"CALL"}\n')
+        around = call("get_tech_log", dict({"path": rooted(path)},
+                                           **window(datetime.timedelta(minutes=-3), datetime.timedelta(minutes=7))))
+        later = call("get_tech_log", dict({"path": rooted(path)},
+                                          **window(datetime.timedelta(hours=1), datetime.timedelta(hours=2))))
+    assert_ok(around, "a window around the event, written with an offset")
+    assert_contains(around.text, "events indexed: 1;", "the event inside the converted window is found")
+    assert_ok(later, "a window an hour after the event")
+    assert_contains(later.text, "events indexed: 0;", "a window after the event finds nothing")
+    assert_no_diff()

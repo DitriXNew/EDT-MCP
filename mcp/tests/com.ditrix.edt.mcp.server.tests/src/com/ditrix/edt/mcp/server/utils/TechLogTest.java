@@ -88,6 +88,23 @@ public class TechLogTest
         }
         finally { java.util.TimeZone.setDefault(previous); }
     }
+    @Test public void aWindowWithAnOffsetIsConvertedToLocalTimeNotCutOff() throws Exception
+    {
+        java.util.TimeZone previous = java.util.TimeZone.getDefault();
+        try
+        {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/Kyiv"));
+            assertEquals(java.time.LocalDateTime.parse("2026-11-16T02:51:03"), TechLogReader.time("2026-11-16T00:51:03Z"));
+            assertEquals(java.time.LocalDateTime.parse("2026-11-16T02:51:03"), TechLogReader.time("2026-11-16T05:51:03+05:00"));
+            assertEquals(java.time.LocalDateTime.parse("2026-11-16T02:51:03"), TechLogReader.time("2026-11-16T02:51:03"));
+            // The event is written at 23:43:10 local time, 21:43:10 UTC.
+            Path log = file(event("CALL", "1") + "\n");
+            assertEquals(1, TechLogReader.read(log, 1, 10, "2026-11-15T21:40:00Z", "2026-11-15T21:50:00Z").events.size());
+            assertEquals(0, TechLogReader.read(log, 1, 10, "2026-11-15T23:40:00Z", "2026-11-15T23:50:00Z").events.size());
+            assertEquals(1, TechLogReader.read(log, 1, 10, "2026-11-15T23:40:00", "2026-11-15T23:50:00").events.size());
+        }
+        finally { java.util.TimeZone.setDefault(previous); }
+    }
     @Test public void problemsOmitSubMillisecondSlowGroupsButKeepErrorsAndFullDetails() throws Exception
     {
         var index = TechLogReader.read(file(event("CALL", "999").replace("}", ",\"Context\":\"tiny-call\"}") + "\n"
