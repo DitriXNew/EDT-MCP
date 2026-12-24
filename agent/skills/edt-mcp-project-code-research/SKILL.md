@@ -32,6 +32,10 @@ authorization.
 3. Follow only the relationships needed using `go_to_definition`,
    `find_references`, `get_method_call_hierarchy`, `get_outgoing_structures`,
    or `get_symbol_info`.
+   To see which subscriptions fire for an object, call `find_references` with
+   `scope: metadata`. It lists events and handlers for subscriptions that
+   name the object or cover it through a type set. It skips the costly BSL
+   search on large projects and cannot prove the object is unused.
 4. `get_method_call_hierarchy` scans only one project's `<project>/src`.
    Inspect each relevant base/extension project separately and name any project
    left unsearched. Treat `get_outgoing_structures` as a heuristic lower bound,

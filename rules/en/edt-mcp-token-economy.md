@@ -81,6 +81,7 @@
 
 ### `find_references`
 
+- Narrow `scope` first. For event subscriptions use `scope: metadata`. This skips the BSL search, the slowest step on large projects. An empty result cannot prove the object is unused.
 - Default 100, max 500. Raise it only for refactoring that requires full coverage.
 - Supports **top-level objects only** (`Catalog.X`, `Document.Y`, `CommonModule.Z`). For nested objects it returns an error — go directly to `rename_metadata_object`/`delete_metadata`.
 

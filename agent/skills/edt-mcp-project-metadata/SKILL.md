@@ -28,6 +28,10 @@ edit metadata XML to bypass the structured surface.
    surface when needed.
 2. Use `find_references` only for targets supported by its current help; use the
    relevant mutation preview and bounded consumer checks for other targets.
+   To see which subscriptions fire for an object, call `find_references` with
+   `scope: metadata`. It lists events and handlers for subscriptions that
+   name the object or cover it through a type set. It skips the costly BSL
+   search on large projects and cannot prove the object is unused.
 3. Consult the current guide, preview destructive or cascading effects, then
    use the smallest `create_metadata`, `modify_metadata`,
    `rename_metadata_object`, `delete_metadata`, or `adopt_metadata_object`

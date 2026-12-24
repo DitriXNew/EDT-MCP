@@ -25,6 +25,7 @@ This section matters more than any table below. Use it to pick the right tool, t
 | "What is this project?" | `list_projects` -> `get_configuration_properties` | Basic onboarding |
 | "What errors are in the project?" | `get_problem_summary` **first**, then `get_project_errors` with filters | Summary is cheap, details are expensive |
 | "Where is X implemented / used?" | metadata object -> `find_references`; method -> `get_method_call_hierarchy`; arbitrary text -> `search_in_code` with `outputMode: count` first | Semantic search is more precise than grep |
+| Which event subscriptions fire for this object? | `find_references` with `scope: metadata` | The answer lists events and handlers for subscriptions that name the object directly or cover it through a type set. |
 | "Read method X of module Y" | `read_method_source` | **Never** load the whole module for a single method |
 | "Show me the whole module" | first `get_module_structure` (the map), then `read_module_source` only if you really need the whole file | Token economy |
 | "Modify code in a method" | `read_method_source` -> `write_module_source` with `mode: searchReplace` | See `edt-mcp-write-safety.md` |

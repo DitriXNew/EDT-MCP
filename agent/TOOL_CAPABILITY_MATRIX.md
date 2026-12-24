@@ -4,6 +4,11 @@ This matrix records only tools named by the shipped skills. The registered
 implementation, current MCP help/schema, and [`docs/tools/`](../docs/tools/)
 remain authoritative. The validator enforces agreement among them.
 
+To see which subscriptions fire for an object, call `find_references` with
+`scope: metadata`. It lists events and handlers for subscriptions that
+name the object or cover it through a type set. It skips the costly BSL
+search on large projects and cannot prove the object is unused.
+
 | Skill | Named tools |
 |---|---|
 | `edt-mcp-project-session` | `get_edt_version`, `list_projects`, `get_configuration_properties`, `get_problem_summary`, `list_subsystems`, `router_status`, `get_server_status`, `list_toolsets`, `enable_toolset`, `get_tool_guide` |
