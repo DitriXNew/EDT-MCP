@@ -396,6 +396,7 @@ final class ComparisonReport
         {
             return;
         }
+        collector.coverRoot();
         Deque<ComparisonNode> pending = new ArrayDeque<>();
         pushChildren(node, pending);
         while (!pending.isEmpty())

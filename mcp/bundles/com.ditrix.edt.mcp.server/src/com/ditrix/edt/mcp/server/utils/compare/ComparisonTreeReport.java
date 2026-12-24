@@ -11,6 +11,7 @@ import static com.ditrix.edt.mcp.server.utils.compare.ComparisonScopeReport.appe
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -551,8 +552,10 @@ public final class ComparisonTreeReport
         private final int limit;
         private final boolean changedOnly;
         private final List<Node> rows = new ArrayList<>();
-        /** Every top node's symlink on any side, lower-cased: what a requested scope entry is matched against. */
+        /** Every top node's symlink on any side, as EDT spells it: what a requested scope entry is matched against. */
         private final Set<String> symlinks = new HashSet<>();
+        /** The same symlinks keyed lower-cased, to give the right spelling of an entry that differs only by case. */
+        private final Map<String, String> spellings = new HashMap<>();
 
         private int total;
         private int matching;
@@ -656,28 +659,61 @@ public final class ComparisonTreeReport
         {
             if (symlink != null && !symlink.isEmpty())
             {
-                symlinks.add(symlink.toLowerCase(Locale.ROOT));
+                symlinks.add(symlink);
+                spellings.putIfAbsent(symlink.toLowerCase(Locale.ROOT), symlink);
             }
         }
 
         /**
+         * Records that the walk found the comparison's root, so a requested {@code Configuration}
+         * entry - the root itself, which the walk descends from but never accepts as a row - is
+         * not named as not found. Touches no row or counter.
+         */
+        public void coverRoot()
+        {
+            remember(ComparisonScopeBuilder.CONFIGURATION_SYMLINK);
+        }
+
+        /**
          * Whether a requested scope entry names a top node seen on any side, the node itself or an
-         * object nested in it. Names are compared case-insensitively, as 1C compares them.
+         * object nested in it. Names are compared exactly: EDT matches a scope entry against an
+         * object's name case-sensitively, so {@code Catalog.products} puts nothing in scope even
+         * though the node {@code Catalog.Products} stays in the tree.
          *
          * @param entry a requested scope entry
          * @return {@code true} when some top node is the entry or encloses it
          */
         boolean covers(String entry)
         {
-            String name = entry.toLowerCase(Locale.ROOT);
-            for (int dot = name.length(); dot > 0; dot = name.lastIndexOf('.', dot - 1))
+            for (int dot = entry.length(); dot > 0; dot = entry.lastIndexOf('.', dot - 1))
             {
-                if (symlinks.contains(name.substring(0, dot)))
+                if (symlinks.contains(entry.substring(0, dot)))
                 {
                     return true;
                 }
             }
             return false;
+        }
+
+        /**
+         * The spelling of an entry that differs from a top node, or from an object nested in one,
+         * only by case: the node's own spelling followed by the rest of the entry.
+         *
+         * @param entry a requested scope entry that {@link #covers} rejected
+         * @return the spelling EDT would have matched, or {@code null} when no node is that close
+         */
+        String spellingOf(String entry)
+        {
+            String name = entry.toLowerCase(Locale.ROOT);
+            for (int dot = name.length(); dot > 0; dot = name.lastIndexOf('.', dot - 1))
+            {
+                String node = spellings.get(name.substring(0, dot));
+                if (node != null)
+                {
+                    return node + entry.substring(dot);
+                }
+            }
+            return null;
         }
 
         /** @return every top node seen, whether or not it was kept */
@@ -849,7 +885,8 @@ public final class ComparisonTreeReport
      * Names the requested scope entries that match no top node on any side, once every top node
      * has been compared. A misspelled entry is a legal scope that selects nothing, so without this
      * line the other entries' result - "no differences" included - would read as an answer about
-     * it too. Only the requested entries the scope section prints are checked.
+     * it too. Only the requested entries the scope section prints are checked, and when the limit
+     * cut the request the line says how many names were left unchecked.
      *
      * @param out the report being assembled
      * @param scope the scope as the tree's own reading saw it (may be {@code null})
@@ -862,21 +899,43 @@ public final class ComparisonTreeReport
             return;
         }
         Set<String> missing = new LinkedHashSet<>();
+        Set<String> unchecked = new LinkedHashSet<>();
         for (ComparisonSide side : ComparisonSide.values())
         {
-            for (String entry : scope.requested(side))
+            List<String> requested = scope.requested(side);
+            for (String entry : requested)
             {
                 if (entry != null && !entry.isEmpty() && !collector.covers(entry))
                 {
                     missing.add(entry);
                 }
             }
+            if (scope.requestedTotal(side) > requested.size())
+            {
+                unchecked.add(requested.size() + " of " + scope.requestedTotal(side)); //$NON-NLS-1$
+            }
         }
         if (!missing.isEmpty())
         {
-            out.append("\nRequested but not found on any side: ") //$NON-NLS-1$
-                .append(MarkdownUtils.inlineCode(String.join(", ", missing))) //$NON-NLS-1$
-                .append(". These scope entries selected nothing; check the names with get_metadata_objects.\n"); //$NON-NLS-1$
+            out.append("\nRequested but not found on any side: "); //$NON-NLS-1$
+            String separator = ""; //$NON-NLS-1$
+            for (String entry : missing)
+            {
+                out.append(separator).append(MarkdownUtils.inlineCode(entry));
+                String spelling = collector.spellingOf(entry);
+                if (spelling != null)
+                {
+                    out.append(" (names are case-sensitive: ") //$NON-NLS-1$
+                        .append(MarkdownUtils.inlineCode(spelling)).append(')');
+                }
+                separator = ", "; //$NON-NLS-1$
+            }
+            out.append(". These scope entries selected nothing; check the names with get_metadata_objects.\n"); //$NON-NLS-1$
+        }
+        if (!unchecked.isEmpty())
+        {
+            out.append("\nOnly the first ").append(String.join(", ", unchecked)) //$NON-NLS-1$ //$NON-NLS-2$
+                .append(" requested names were checked for a match; raise limit to check the rest.\n"); //$NON-NLS-1$
         }
     }
 

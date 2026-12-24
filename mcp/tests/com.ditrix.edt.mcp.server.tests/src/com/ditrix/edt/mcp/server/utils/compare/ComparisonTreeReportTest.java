@@ -879,8 +879,9 @@ public class ComparisonTreeReportTest
     @Test
     public void aRequestedEntryThatMatchedNoTopNodeIsNamedBesideTheOthersResult()
     {
-        // Catalog.Products was compared and is identical; the misspelled Catalog.Prodcuts selected
-        // nothing. "No differences" is true of the first only, so the second must be named.
+        // Catalog.Products was compared and is identical; the misspelled Catalog.Prodcuts and the
+        // wrongly cased catalog.products selected nothing, since EDT matches names case-sensitively.
+        // "No differences" is true of the first only, so the other two must be named.
         ComparisonTreeReport.Collector collector = new ComparisonTreeReport.Collector(50, true);
         collector.accept(identical(1, "Catalog.Products")); //$NON-NLS-1$
         List<String> requested = List.of("catalog.products", "Catalog.Products.Form.ItemForm", //$NON-NLS-1$ //$NON-NLS-2$
@@ -889,7 +890,23 @@ public class ComparisonTreeReportTest
         String report = render(collector, new ComparisonScope(requested, requested, requested));
 
         assertContains(report, "no differences"); //$NON-NLS-1$
-        assertContains(report, "Requested but not found on any side: `Catalog.Prodcuts`."); //$NON-NLS-1$
+        assertContains(report, "Requested but not found on any side: `catalog.products` " //$NON-NLS-1$
+            + "(names are case-sensitive: `Catalog.Products`), `Catalog.Prodcuts`."); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aLimitThatCutTheRequestSaysHowManyNamesWereNotChecked()
+    {
+        // limit=1 keeps one requested name per side, so the other two were never matched: without
+        // the count, the missing "not found" line would read as "every name was found".
+        ComparisonTreeReport.Collector collector = new ComparisonTreeReport.Collector(1, true);
+        collector.accept(identical(1, "Catalog.Products")); //$NON-NLS-1$
+        List<String> requested = List.of("Catalog.Products", "Catalog.Prodcuts", "Catalog.Pricez"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+        String report = render(collector, new ComparisonScope(requested, requested, requested));
+
+        assertFalse(report, report.contains("Requested but not found")); //$NON-NLS-1$
+        assertContains(report, "Only the first 1 of 3 requested names were checked for a match"); //$NON-NLS-1$
     }
 
     @Test

@@ -103,7 +103,9 @@ everywhere.
 
 **Counters.** Total top nodes, how many differ, how many are conflicts, and how many are
 still being compared. Once every top node is compared, `Requested but not found on any side`
-names the scope entries that matched no top node: a misspelled name selects nothing.
+names the scope entries that matched no top node: a misspelled name selects nothing, and
+names match case-sensitively, so a wrongly cased entry is named with its right spelling.
+When `limit` cut the request, the report says how many names went unchecked.
 
 **`state` says what the TREE said when it was read, not what the poll said earlier.** The
 job waits for EDT to report the comparison finished, and EDT can start rebuilding after

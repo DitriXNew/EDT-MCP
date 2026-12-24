@@ -69,6 +69,7 @@ import com._1c.g5.v8.dt.compare.core.IComparisonManager;
 import com._1c.g5.v8.dt.compare.core.IComparisonSession;
 import com._1c.g5.v8.dt.compare.datasource.IComparisonDataSource;
 import com._1c.g5.v8.dt.compare.matching.MatchingStrategy;
+import com._1c.g5.v8.dt.compare.model.ComparisonFlags;
 import com._1c.g5.v8.dt.compare.model.ComparisonNode;
 import com._1c.g5.v8.dt.compare.model.ComparisonNodeStatus;
 import com._1c.g5.v8.dt.compare.model.ComparisonSide;
@@ -1076,6 +1077,35 @@ public class CompareConfigurationsToolTest
         ComparisonReport.collectTopNodes(root, collector);
 
         assertEquals(1, collector.getTotal());
+    }
+
+    /**
+     * The walk starts below the root and never accepts it as a row, yet a requested
+     * {@code Configuration} names that root: it must not be reported as not found.
+     */
+    @Test
+    public void testARequestedConfigurationRootIsNotNamedAsNotFound()
+    {
+        ComparisonNode root = mock(ComparisonNode.class);
+        TopComparisonNode top = mock(TopComparisonNode.class);
+        when(top.bmGetId()).thenReturn(Long.valueOf(1));
+        when(top.getMainSymlink()).thenReturn("Catalog.Products"); //$NON-NLS-1$
+        when(top.getOtherSymlink()).thenReturn("Catalog.Products"); //$NON-NLS-1$
+        when(top.getCommonAncestorSymlink()).thenReturn("Catalog.Products"); //$NON-NLS-1$
+        when(top.getComparisonFlags()).thenReturn(new ComparisonFlags());
+        when(top.getComparisonStatus()).thenReturn(ComparisonNodeStatus.FINISHED);
+        withChildren(root, top);
+        ComparisonTreeReport.Collector collector = new ComparisonTreeReport.Collector(100, true);
+        List<String> requested = List.of(ComparisonScopeBuilder.CONFIGURATION_SYMLINK, "Catalog.Products", //$NON-NLS-1$
+            "Catalog.Prodcuts"); //$NON-NLS-1$
+
+        ComparisonReport.collectTopNodes(root, collector);
+        String report = ComparisonTreeReport.render(
+            ComparisonReport.headerFor("cmp-1", movingRequest(), "finished", false), //$NON-NLS-1$ //$NON-NLS-2$
+            ComparisonTreeReport.ScopeSnapshot.copyOf(new ComparisonScope(requested, requested, requested), 100),
+            collector);
+
+        assertContains(report, "Requested but not found on any side: `Catalog.Prodcuts`."); //$NON-NLS-1$
     }
 
     // ======== The walk spends the heap, not the walking thread's stack ========
