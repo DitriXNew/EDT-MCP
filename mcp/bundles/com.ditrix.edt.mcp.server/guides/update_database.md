@@ -97,7 +97,7 @@ The caller can apply irreversible changes with `confirm=true` without a human co
 
 ## Result
 
-JSON with `project`, `applicationId`, `applicationName`, `updateType` (FULL/INCREMENTAL), `stateBefore`, `stateAfter` and a `message`. `terminatedClient: true` is present ONLY when a running client was actually terminated to free the infobase (absent on a preview, on opt-out, or when no client was running). A successful run reports `stateAfter = UPDATED`. If the application is already BEING_UPDATED the tool returns an error and you should wait.
+JSON with `project`, `applicationId`, `applicationName`, `updateType` (FULL/INCREMENTAL), `stateBefore`, `stateAfter` and a `message`. `terminatedClient: true` is present ONLY when a running client was actually terminated to free the infobase (absent on a preview, on opt-out, or when no client was running). A successful run reports `stateAfter = UPDATED`; any other `stateAfter` is an error with `mutationOutcomeUnknown: true` — the update ran, the infobase is not confirmed as updated — and names the next step. If the application is already BEING_UPDATED the tool returns an error and you should wait.
 
 ## Long-running updates and client timeouts
 
