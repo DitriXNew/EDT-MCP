@@ -73,4 +73,59 @@ public class DebugSessionEndTest
 
         assertFalse(registry.hasEnded("launch:AgainCfg")); //$NON-NLS-1$
     }
+
+    /**
+     * Relaunch under the same id: the previous session's end mark is still there, but the new session
+     * is live, so the wait goes on and returns a suspend that arrives in a later slice.
+     */
+    @Test
+    public void aLiveSessionWithAnOldEndMarkWaitsAndReturnsALaterSuspend() throws Exception
+    {
+        DebugSessionRegistry registry = DebugSessionRegistry.get();
+        String id = "launch:RelaunchCfg"; //$NON-NLS-1$
+        registry.markEnded(id);
+        Thread late = new Thread(() -> {
+            try
+            {
+                Thread.sleep(DebugSessionEnd.CHECK_INTERVAL_MS + 300);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            registry.injectSuspend(id, mock(IThread.class));
+        });
+        late.start();
+
+        DebugSessionEnd.Outcome outcome = DebugSessionEnd.await(registry, id, 5_000L,
+            DebugSessionEnd.endedDuringWait(registry, id, true, x -> true));
+        late.join();
+
+        assertEquals(DebugSessionEnd.State.SUSPENDED, outcome.state);
+    }
+
+    @Test
+    public void aLiveSessionWithAnOldEndMarkTimesOut() throws InterruptedException
+    {
+        DebugSessionRegistry registry = DebugSessionRegistry.get();
+        registry.markEnded("launch:StillRunsCfg"); //$NON-NLS-1$
+
+        DebugSessionEnd.Outcome outcome = DebugSessionEnd.await(registry, "launch:StillRunsCfg", //$NON-NLS-1$
+            DebugSessionEnd.CHECK_INTERVAL_MS * 2 + 100,
+            DebugSessionEnd.endedDuringWait(registry, "launch:StillRunsCfg", true, x -> true)); //$NON-NLS-1$
+
+        assertEquals(DebugSessionEnd.State.TIMEOUT, outcome.state);
+    }
+
+    @Test
+    public void aSessionThatStopsBeingLiveEndsTheWait()
+    {
+        DebugSessionRegistry registry = DebugSessionRegistry.get();
+        assertTrue(DebugSessionEnd.endedDuringWait(registry, "launch:GoneCfg", true, x -> false).getAsBoolean()); //$NON-NLS-1$
+        assertFalse("not live at the start and never marked: not known to have ended", //$NON-NLS-1$
+            DebugSessionEnd.endedDuringWait(registry, "launch:GoneCfg", false, x -> false).getAsBoolean()); //$NON-NLS-1$
+        registry.markEnded("launch:GoneCfg"); //$NON-NLS-1$
+        assertTrue(DebugSessionEnd.endedDuringWait(registry, "launch:GoneCfg", false, x -> false).getAsBoolean()); //$NON-NLS-1$
+    }
 }

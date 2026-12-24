@@ -193,13 +193,12 @@ public class StepTool implements IMcpTool
             else
             {
                 // The session can end during the step (the user closes the client, the run finishes):
-                // that ends the wait as terminated, not as a timeout to call again. A session that
-                // nothing showed as live before the step is judged by its end mark alone.
+                // that ends the wait as terminated, not as a timeout to call again.
                 String steppedId = appId;
                 boolean liveAtStart = DebugSessionEnd.isLive(steppedId);
                 DebugSessionEnd.Outcome outcome = DebugSessionEnd.await(registry, steppedId,
                     ToolWaitBudget.innerWaitMs(timeout * 1000L),
-                    () -> registry.hasEnded(steppedId) || liveAtStart && !DebugSessionEnd.isLive(steppedId));
+                    DebugSessionEnd.endedDuringWait(registry, steppedId, liveAtStart));
                 snapshot = outcome.snapshot;
                 ended = outcome.state == DebugSessionEnd.State.TERMINATED;
             }

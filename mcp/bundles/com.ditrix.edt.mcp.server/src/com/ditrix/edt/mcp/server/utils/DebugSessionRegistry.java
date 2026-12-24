@@ -170,7 +170,8 @@ public final class DebugSessionRegistry // NOSONAR intentional singleton (Eclips
                 }
                 else if (source instanceof IThread)
                 {
-                    onTerminate(findApplicationIdFor((IThread) source));
+                    // One thread ending does not end the session: its snapshot goes, no end mark.
+                    onResumeOrTerminate(findApplicationIdFor((IThread) source));
                 }
                 else if (source instanceof ILaunch)
                 {
@@ -178,7 +179,7 @@ public final class DebugSessionRegistry // NOSONAR intentional singleton (Eclips
                 }
                 // Same minted-key blind spot as RESUME — purge whatever
                 // the terminated thread/target/launch still owns, unconditionally.
-                purgeByEventSource(source, false, true);
+                purgeByEventSource(source, false, !(source instanceof IThread));
                 break;
             default:
                 break;

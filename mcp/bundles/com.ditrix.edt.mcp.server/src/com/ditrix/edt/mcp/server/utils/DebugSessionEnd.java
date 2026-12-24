@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 /**
  * Tells a wait on a debug session that ended apart from one that saw no suspend in time. Shared by
@@ -73,6 +74,28 @@ public final class DebugSessionEnd
     public static boolean hasEnded(DebugSessionRegistry registry, String applicationId)
     {
         return registry.hasEnded(applicationId) || DebugSessionRegistry.findTerminatedLaunch(applicationId) != null;
+    }
+
+    /**
+     * The check {@link #await} runs after each slice: the session ended during the wait. A live session
+     * never has, whatever mark an earlier session of the same id left. A session that is not live has
+     * ended if it was live when the wait began, or if a TERMINATE marked it since.
+     *
+     * @param registry the debug session registry
+     * @param applicationId the application id waited on
+     * @param liveAtStart whether the session was live when the wait began
+     * @return the check
+     */
+    public static BooleanSupplier endedDuringWait(DebugSessionRegistry registry, String applicationId,
+        boolean liveAtStart)
+    {
+        return endedDuringWait(registry, applicationId, liveAtStart, DebugSessionEnd::isLive);
+    }
+
+    static BooleanSupplier endedDuringWait(DebugSessionRegistry registry, String applicationId,
+        boolean liveAtStart, Predicate<String> live)
+    {
+        return () -> !live.test(applicationId) && (liveAtStart || registry.hasEnded(applicationId));
     }
 
     /**

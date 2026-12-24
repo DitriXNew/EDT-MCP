@@ -186,7 +186,7 @@ public class WaitForBreakTool implements IMcpTool
             String waitedId = applicationId;
             DebugSessionEnd.Outcome outcome = DebugSessionEnd.await(registry, waitedId,
                 ToolWaitBudget.innerWaitMs(timeout * 1000L),
-                () -> registry.hasEnded(waitedId) || liveAtStart && !DebugSessionEnd.isLive(waitedId));
+                DebugSessionEnd.endedDuringWait(registry, waitedId, liveAtStart));
             if (outcome.state != DebugSessionEnd.State.SUSPENDED)
             {
                 return notHit(applicationId, autoResolved, false,
