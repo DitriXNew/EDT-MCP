@@ -130,10 +130,16 @@ public final class JUnitMarkdownFormatter
         sb.append("| Passed | ").append(results.getPassed()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append("| Failed | ").append(results.getFailures()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append("| Errors | ").append(results.getErrors()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append("| Skipped | ").append(results.getSkipped()).append(" |\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append("| Skipped | ").append(results.getSkipped()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (!results.getSuiteErrorDetails().isEmpty())
+        {
+            sb.append("| Suite errors | ").append(results.getSuiteErrorDetails().size()).append(" |\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        sb.append('\n');
 
         sb.append(resultLine(noMatch, noneRan, results.isPassed()));
 
+        appendSection(sb, "Suite errors", results.getSuiteErrorDetails(), true); //$NON-NLS-1$
         appendSection(sb, "Failures", results.getFailureDetails(), true); //$NON-NLS-1$
         appendSection(sb, "Errors", results.getErrorDetails(), true); //$NON-NLS-1$
         appendSkippedSection(sb, results.getSkippedDetails());

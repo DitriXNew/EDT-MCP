@@ -40,7 +40,7 @@ public class GetVariablesTool implements IMcpTool
     private static final String COUNT = "count"; //$NON-NLS-1$
 
     public static final String NAME = "get_variables"; //$NON-NLS-1$
-    private static final long EVALUATION_WAIT_MS = 1_000L;
+    static final long EVALUATION_WAIT_MS = 1_000L;
 
     @Override
     public String getName()
@@ -132,28 +132,13 @@ public class GetVariablesTool implements IMcpTool
     static String serializeVariables(DebugSessionRegistry registry, IStackFrame frame, String expandPath,
         long waitMs) throws Exception
     {
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs);
-        IVariable[] variables = frame.getVariables();
-        while (evaluationPending(variables))
+        IVariable[] variables = awaitEvaluated(frame, waitMs);
+        if (variables == null)
         {
-            long left = deadline - System.nanoTime();
-            if (left <= 0)
-            {
-                return ToolResult.success().put(VARIABLES, List.of()).put(COUNT, 0)
-                    .put("pending", true).put("message", //$NON-NLS-1$ //$NON-NLS-2$
-                        "EDT is still evaluating local variables. Retry get_variables with the same " //$NON-NLS-1$
-                            + "frameRef or threadId while the thread remains suspended.").toJson(); //$NON-NLS-1$
-            }
-            try
-            {
-                TimeUnit.NANOSECONDS.sleep(Math.min(left, TimeUnit.MILLISECONDS.toNanos(25)));
-            }
-            catch (InterruptedException e)
-            {
-                Thread.currentThread().interrupt();
-                throw e;
-            }
-            variables = frame.getVariables();
+            return ToolResult.success().put(VARIABLES, List.of()).put(COUNT, 0)
+                .put("pending", true).put("message", //$NON-NLS-1$ //$NON-NLS-2$
+                    "EDT is still evaluating local variables. Retry get_variables with the same " //$NON-NLS-1$
+                        + "frameRef or threadId while the thread remains suspended.").toJson(); //$NON-NLS-1$
         }
         List<Map<String, Object>> vars;
         if (expandPath != null && !expandPath.isEmpty())
@@ -173,6 +158,36 @@ public class GetVariablesTool implements IMcpTool
             .put(VARIABLES, vars)
             .put(COUNT, vars.size())
             .toJson();
+    }
+
+    /**
+     * The frame's variables once EDT has evaluated them, waiting up to {@code waitMs}; {@code null} if
+     * the placeholder row ("evaluating local variables") is still there when the wait ends. Shared with
+     * {@code set_variable}, which would otherwise look a name up among the placeholders.
+     */
+    static IVariable[] awaitEvaluated(IStackFrame frame, long waitMs) throws Exception
+    {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs);
+        IVariable[] variables = frame.getVariables();
+        while (evaluationPending(variables))
+        {
+            long left = deadline - System.nanoTime();
+            if (left <= 0)
+            {
+                return null;
+            }
+            try
+            {
+                TimeUnit.NANOSECONDS.sleep(Math.min(left, TimeUnit.MILLISECONDS.toNanos(25)));
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                throw e;
+            }
+            variables = frame.getVariables();
+        }
+        return variables;
     }
 
     private static boolean evaluationPending(IVariable[] variables)

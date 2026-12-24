@@ -41,6 +41,7 @@ public final class JUnitTestResults
     private final List<TestCase> failureDetails = new ArrayList<>();
     private final List<TestCase> errorDetails = new ArrayList<>();
     private final List<TestCase> skippedDetails = new ArrayList<>();
+    private final List<TestCase> suiteErrorDetails = new ArrayList<>();
 
     public int getTotal()
     {
@@ -68,9 +69,19 @@ public final class JUnitTestResults
         return p < 0 ? 0 : p;
     }
 
+    /** A run passes only with no failed or broken test and no error recorded for a suite as a whole. */
     public boolean isPassed()
     {
-        return failures == 0 && errors == 0;
+        return failures == 0 && errors == 0 && suiteErrorDetails.isEmpty();
+    }
+
+    /**
+     * Errors recorded for a suite as a whole (a {@code <failure>} / {@code <error>} directly under
+     * {@code <testsuite>}), such as a failed before-all or after-all hook. They belong to no test.
+     */
+    public List<TestCase> getSuiteErrorDetails()
+    {
+        return Collections.unmodifiableList(suiteErrorDetails);
     }
 
     public List<TestCase> getFailureDetails()
@@ -114,5 +125,10 @@ public final class JUnitTestResults
     void addSkipped(TestCase tc)
     {
         skippedDetails.add(tc);
+    }
+
+    void addSuiteError(TestCase tc)
+    {
+        suiteErrorDetails.add(tc);
     }
 }

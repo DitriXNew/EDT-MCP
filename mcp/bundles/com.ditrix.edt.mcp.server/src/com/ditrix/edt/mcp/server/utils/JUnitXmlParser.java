@@ -15,6 +15,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
 
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 /**
@@ -73,6 +74,7 @@ public final class JUnitXmlParser
             // and return the fallback node counts {caseCount, failures, errors, skipped} // NOSONAR explanatory comment, not commented-out code
             // for producers that omit or misreport the testsuite attributes.
             int[] nodeCounts = countSuiteCases(suite, results);
+            collectSuiteErrors(suite, results);
 
             // Use the higher of attribute count vs node count to handle producers
             // that omit or misreport testsuite attributes.
@@ -115,24 +117,19 @@ public final class JUnitXmlParser
                     ? className + "." + testName //$NON-NLS-1$
                     : testName;
 
+            // One verdict per test: a failed assertion makes it failed, otherwise an error makes it broken.
+            // Every failure and error message of the test is kept, not only the first.
             NodeList failureNodes = testCase.getElementsByTagName("failure"); //$NON-NLS-1$
+            NodeList errorNodes = testCase.getElementsByTagName("error"); //$NON-NLS-1$
             if (failureNodes.getLength() > 0)
             {
                 nodeFailures++;
-                Element failure = (Element) failureNodes.item(0);
-                results.addFailure(new JUnitTestResults.TestCase(fullName,
-                        failure.getAttribute(MESSAGE),
-                        failure.getTextContent()));
+                results.addFailure(caseOf(fullName, failureNodes, errorNodes));
             }
-
-            NodeList errorNodes = testCase.getElementsByTagName("error"); //$NON-NLS-1$
-            if (errorNodes.getLength() > 0)
+            else if (errorNodes.getLength() > 0)
             {
                 nodeErrors++;
-                Element error = (Element) errorNodes.item(0);
-                results.addError(new JUnitTestResults.TestCase(fullName,
-                        error.getAttribute(MESSAGE),
-                        error.getTextContent()));
+                results.addError(caseOf(fullName, errorNodes, failureNodes));
             }
 
             NodeList skippedNodes = testCase.getElementsByTagName("skipped"); //$NON-NLS-1$
@@ -146,6 +143,56 @@ public final class JUnitXmlParser
             }
         }
         return new int[] {caseNodes.getLength(), nodeFailures, nodeErrors, nodeSkipped};
+    }
+
+    /**
+     * One test's outcome from all its {@code <failure>} / {@code <error>} elements: the message of the
+     * first {@code primary} element, and every element's text in the trace, the later ones headed by
+     * their own message.
+     */
+    private static JUnitTestResults.TestCase caseOf(String name, NodeList primary, NodeList others)
+    {
+        Element first = (Element) primary.item(0);
+        StringBuilder trace = new StringBuilder(first.getTextContent());
+        appendMore(trace, primary, 1);
+        appendMore(trace, others, 0);
+        return new JUnitTestResults.TestCase(name, first.getAttribute(MESSAGE), trace.toString());
+    }
+
+    private static void appendMore(StringBuilder trace, NodeList nodes, int from)
+    {
+        for (int k = from; k < nodes.getLength(); k++)
+        {
+            Element element = (Element) nodes.item(k);
+            trace.append("\n\n").append(element.getAttribute(MESSAGE)).append('\n') //$NON-NLS-1$
+                .append(element.getTextContent());
+        }
+    }
+
+    /**
+     * Records the {@code <failure>} / {@code <error>} elements that sit directly under a
+     * {@code <testsuite>}: errors of the suite itself (YAxUnit writes a failed before-all, after-all,
+     * before-suite or after-suite hook this way, and skips the suite's tests). They belong to no test
+     * case, so the suite's own counts do not include them.
+     */
+    private static void collectSuiteErrors(Element suite, JUnitTestResults results)
+    {
+        String suiteName = suite.getAttribute("name"); //$NON-NLS-1$
+        for (Node child = suite.getFirstChild(); child != null; child = child.getNextSibling())
+        {
+            if (child.getNodeType() != Node.ELEMENT_NODE)
+            {
+                continue;
+            }
+            String tag = child.getNodeName();
+            if ("error".equals(tag) || "failure".equals(tag)) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                Element element = (Element) child;
+                results.addSuiteError(new JUnitTestResults.TestCase(
+                    suiteName == null || suiteName.isEmpty() ? "(suite)" : suiteName, //$NON-NLS-1$
+                    element.getAttribute(MESSAGE), element.getTextContent()));
+            }
+        }
     }
 
     private static DocumentBuilder newSecureBuilder() throws Exception // NOSONAR propagates checked exceptions across the reflective boundary by design

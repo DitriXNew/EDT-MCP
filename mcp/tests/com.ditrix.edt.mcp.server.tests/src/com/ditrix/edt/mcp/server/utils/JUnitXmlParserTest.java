@@ -189,4 +189,63 @@ public class JUnitXmlParserTest
             // ok
         }
     }
+
+    /**
+     * YAxUnit writes an error of the suite itself (a failed before-all hook) as a direct child of
+     * {@code <testsuite>} and skips the suite's tests: the run is not passed, and the error is kept.
+     */
+    @Test
+    public void testSuiteLevelErrorFailsTheRun() throws Exception
+    {
+        String xml = "<?xml version=\"1.0\"?>"
+                + "<testsuites>"
+                + "  <testsuite name=\"OM_Orders\" tests=\"2\" failures=\"0\" errors=\"0\" skipped=\"2\">"
+                + "    <error message=\"BeforeAllTests: no connection\">suite trace</error>"
+                + "    <testcase classname=\"OM_Orders\" name=\"t1\"><skipped message=\"suite failed\"/></testcase>"
+                + "    <testcase classname=\"OM_Orders\" name=\"t2\"><skipped message=\"suite failed\"/></testcase>"
+                + "  </testsuite>"
+                + "</testsuites>";
+
+        JUnitTestResults r = parseXml(xml);
+
+        assertFalse("a suite-level error must fail the run", r.isPassed());
+        assertEquals(1, r.getSuiteErrorDetails().size());
+        assertEquals("OM_Orders", r.getSuiteErrorDetails().get(0).name);
+        assertEquals("BeforeAllTests: no connection", r.getSuiteErrorDetails().get(0).message);
+        assertEquals(0, r.getErrors());
+        assertEquals(2, r.getSkipped());
+        String md = JUnitMarkdownFormatter.format(r);
+        assertTrue(md, md.contains("**Result: FAILED**"));
+        assertTrue(md, md.contains("## Suite errors"));
+        assertTrue(md, md.contains("| Suite errors | 1 |"));
+    }
+
+    /**
+     * A test with a failed assertion and an error (an open transaction, say) is one failed test, not
+     * one failed and one broken, and both messages are kept.
+     */
+    @Test
+    public void testOneVerdictPerTestKeepsEveryMessage() throws Exception
+    {
+        String xml = "<?xml version=\"1.0\"?>"
+                + "<testsuite name=\"S\" tests=\"3\">"
+                + "  <testcase classname=\"OM_s\" name=\"t1\"/>"
+                + "  <testcase classname=\"OM_s\" name=\"t2\"/>"
+                + "  <testcase classname=\"OM_s\" name=\"t3\">"
+                + "    <failure message=\"expected 1\">assert trace</failure>"
+                + "    <error message=\"transaction left open\">tx trace</error>"
+                + "    <error message=\"second error\">more trace</error>"
+                + "  </testcase>"
+                + "</testsuite>";
+
+        JUnitTestResults r = parseXml(xml);
+
+        assertEquals(1, r.getFailures());
+        assertEquals(0, r.getErrors());
+        assertEquals(2, r.getPassed());
+        JUnitTestResults.TestCase failed = r.getFailureDetails().get(0);
+        assertEquals("expected 1", failed.message);
+        assertTrue(failed.trace, failed.trace.contains("transaction left open"));
+        assertTrue(failed.trace, failed.trace.contains("second error"));
+    }
 }

@@ -19,5 +19,6 @@ wait_for_break(timeout=5)
 
 **Gotchas.**
 - On a timeout `{"hit":false,"reason":"timeout"}` — this is NOT an error; call again to keep waiting. The launch is not killed.
+- `{"hit":false,"reason":"terminated"}` — the session ended (before or during the wait); start a new one with `launch`.
 - If several debug launches are active — auto-resolve returns an ambiguity; pass `applicationId` explicitly.
 - Auto-resolve ignores RUN launches (they do not suspend) — so a lone RUN session no longer "hijacks" auto-resolve.

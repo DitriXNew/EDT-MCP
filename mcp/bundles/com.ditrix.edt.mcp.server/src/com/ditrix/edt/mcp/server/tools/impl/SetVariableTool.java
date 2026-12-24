@@ -155,7 +155,15 @@ public class SetVariableTool implements IMcpTool
             }
             IStackFrame frame = fr.frame;
 
-            IVariable var = VariableSerializer.resolvePath(frame, variableName);
+            IVariable[] variables = GetVariablesTool.awaitEvaluated(frame, GetVariablesTool.EVALUATION_WAIT_MS);
+            if (variables == null)
+            {
+                return ToolResult.error("EDT is still evaluating the local variables of this frame; nothing " //$NON-NLS-1$
+                    + "was set. Retry set_variable with the same frameRef or threadId while the thread " //$NON-NLS-1$
+                    + "remains suspended.").toJson(); //$NON-NLS-1$
+            }
+            IVariable var = variableName == null || variableName.isEmpty() ? null
+                : VariableSerializer.resolvePath(variables, variableName);
             if (var == null)
             {
                 return ToolResult.error("variable not found: '" + variableName //$NON-NLS-1$
