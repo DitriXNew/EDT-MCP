@@ -82,29 +82,6 @@ public final class VariableSerializer
     }
 
     /**
-     * Serialises children of a single {@link IVariable} (used for {@code expandPath}).
-     */
-    public static List<Map<String, Object>> serializeChildren(IVariable parent,
-            DebugSessionRegistry registry) throws Exception
-    {
-        List<Map<String, Object>> out = new ArrayList<>();
-        if (parent == null)
-        {
-            return out;
-        }
-        IValue value = parent.getValue();
-        if (value == null || !value.hasVariables())
-        {
-            return out;
-        }
-        for (IVariable child : value.getVariables())
-        {
-            out.add(serializeVariable(child, registry));
-        }
-        return out;
-    }
-
-    /**
      * Builds a flat DTO for a single variable (no recursion into children).
      */
     public static Map<String, Object> serializeVariable(IVariable var,
@@ -175,54 +152,6 @@ public final class VariableSerializer
             dto.put("expandHint", name); //$NON-NLS-1$
         }
         return dto;
-    }
-
-    /**
-     * Walks {@code expandPath} (dot-separated names) starting from frame variables
-     * and returns the resolved {@link IVariable}, or {@code null} if not found.
-     */
-    public static IVariable resolvePath(IStackFrame frame, String expandPath) throws Exception
-    {
-        if (frame == null || expandPath == null || expandPath.isEmpty())
-        {
-            return null;
-        }
-        return resolvePath(frame.getVariables(), expandPath);
-    }
-
-    /** Resolves a path from the same settled snapshot that a caller inspected. */
-    public static IVariable resolvePath(IVariable[] variables, String expandPath) throws Exception
-    {
-        String[] parts = expandPath.split("\\."); //$NON-NLS-1$
-        IVariable[] current = variables == null ? new IVariable[0] : variables;
-        IVariable found = null;
-        for (String part : parts)
-        {
-            found = null;
-            for (IVariable v : current)
-            {
-                if (part.equalsIgnoreCase(v.getName()))
-                {
-                    found = v;
-                    break;
-                }
-            }
-            if (found == null)
-            {
-                return null;
-            }
-            IValue val = found.getValue();
-            if (val == null || !val.hasVariables())
-            {
-                // last segment is fine, otherwise nothing further to walk
-                current = new IVariable[0];
-            }
-            else
-            {
-                current = val.getVariables();
-            }
-        }
-        return found;
     }
 
     private static String safe(String s)

@@ -95,7 +95,7 @@ def test_no_session_returns_clear_actionable_sentinel():
 def test_guide_explains_pending_evaluation_without_fabricated_variables():
     r = call("get_tool_guide", {"toolName": "get_variables"})
     assert_ok(r, "pending-evaluation guide")
-    for text in ("pending", "one second", "empty variables list", "Retry"):
+    for text in ("pending", "five seconds", "empty variables list", "Retry"):
         assert_contains(r.text, text, "pending variables must remain distinguishable from an empty frame")
     assert_no_diff("reading the variables guide must leave project sources unchanged")
 

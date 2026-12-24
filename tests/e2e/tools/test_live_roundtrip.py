@@ -420,6 +420,8 @@ def test_live_debug_breakpoint_suspend_inspect_resume():
         assert_ok(gv, "read variables from the suspended frame")
         if (gv.structured or {}).get("success") is not True:
             _fail("get_variables must succeed on a live frame, got %r" % (gv.structured,))
+        if (gv.structured or {}).get("pending"):
+            _fail("the locals of a suspended frame must not stay pending, got %r" % (gv.structured,))
 
         # Release via the NO-ARGUMENT convenience path (the tool resolves the single
         # active launch and resumes its target). For a 1C target this exercises the
