@@ -230,6 +230,19 @@ public class PiiRedactorTest
     }
 
     @Test
+    public void setVariableAnswerIsClassifiedByItsVariableName()
+    {
+        // set_variable answers variableName + value, with no sibling "name".
+        String surname = "\u0418\u0432\u0430\u043d\u043e\u0432";
+        String json = "{\"success\":true,\"variableName\":\"\u0424\u0430\u043c\u0438\u043b\u0438\u044f\","
+            + "\"value\":\"" + surname + "\",\"type\":\"" + TYPE_STRING + "\"}";
+        PiiRuleSet rules = PiiRuleSet.of(nameRule("\u0444\u0430\u043c\u0438\u043b", PREFIX, true));
+        String out = PiiRedactor.apply(json, rules, SALT);
+        assertFalse(out, out.contains(surname));
+        assertTrue(out, out.contains(PREFIX + "#"));
+    }
+
+    @Test
     public void specialCategoryNameRuleFullMasks()
     {
         String json = dataJson(DIAGNOSIS_KEY, DIAGNOSIS_VALUE);

@@ -123,6 +123,13 @@ public class SetVariableTool implements IMcpTool
     }
 
     @Override
+    public boolean returnsInfobaseData()
+    {
+        // The read-back value comes from the running infobase, as in get_variables.
+        return true;
+    }
+
+    @Override
     public String execute(Map<String, String> params)
     {
         String argErr = JsonUtils.requireArguments(params, KEY_VARIABLE_NAME, KEY_VALUE);

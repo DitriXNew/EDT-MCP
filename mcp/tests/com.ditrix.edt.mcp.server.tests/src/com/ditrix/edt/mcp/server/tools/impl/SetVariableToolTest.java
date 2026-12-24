@@ -41,6 +41,12 @@ import com.google.gson.JsonParser;
 public class SetVariableToolTest
 {
     @Test
+    public void testIsFlaggedAsReturningInfobaseData()
+    {
+        assertTrue(new SetVariableTool().returnsInfobaseData());
+    }
+
+    @Test
     public void testSetFailurePrefersStatusExceptionMessage() throws Exception
     {
         IStatus status = new Status(IStatus.ERROR, "test", "Generic debug failure",
