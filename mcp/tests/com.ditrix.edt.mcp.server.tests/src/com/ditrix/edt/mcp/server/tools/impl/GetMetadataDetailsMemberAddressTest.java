@@ -135,10 +135,30 @@ public class GetMetadataDetailsMemberAddressTest
     }
 
     @Test
-    public void testOwnedSpreadsheetTemplateIsAMember()
+    public void testOwnedSpreadsheetTemplateIsRefusedWithItsType()
     {
-        assertMember(render("Catalog.Goods.Template.Invoice"), "Catalog.Goods");
+        goods.getTemplates().stream().filter(t -> "Invoice".equals(t.getName())).findFirst().orElseThrow() //$NON-NLS-1$
+            .setTemplateType(TemplateType.SPREADSHEET_DOCUMENT);
+        Rendered result = render("Catalog.Goods.Template.Invoice");
+        assertRefused(result);
+        assertEquals("'Catalog.Goods.Template.Invoice' is a template of type 'SpreadsheetDocument'; this view renders "
+            + "text and DCS templates only. Read its content with template_content or get_template_screenshot, "
+            + "its properties with assignable: true.", result.reason());
         assertMissing(render("Catalog.Goods.Template.NoSuch"));
+    }
+
+    @Test
+    public void testOwnedTemplateOfAnotherTypeNamesItAndPointsToItsProperties()
+    {
+        var picture = named(MdClassFactory.eINSTANCE.createTemplate(), "Logo");
+        picture.setTemplateType(TemplateType.BINARY_DATA);
+        goods.getTemplates().add(picture);
+        Rendered result = render("Catalog.Goods.Template.Logo");
+        assertRefused(result);
+        assertEquals("'Catalog.Goods.Template.Logo' is a template of type '" + TemplateType.BINARY_DATA.getLiteral()
+            + "'; this view renders text and DCS templates only. Read its properties with assignable: true.",
+            result.reason());
+        assertFalse(result.reason(), result.reason().contains("template_content")); //$NON-NLS-1$
     }
 
     @Test
