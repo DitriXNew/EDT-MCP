@@ -134,14 +134,55 @@ public class ImportConfigurationFromXmlValidationTest
     @Test
     public void testExternalDumpWithoutOptionsReachesRunner() throws Exception
     {
+        makeExternalDump();
+        assertImported(null, null);
+    }
+
+    @Test
+    public void testFolderWithNeitherRootIsRefusedBeforeTheImport() throws Exception
+    {
         Files.delete(dump.resolve("Configuration.xml"));
+        assertRefused("neither Configuration.xml nor an external-object XML file directly in it",
+            "Pass the folder that holds Configuration.xml");
+        assertEquals("an empty folder never reaches the import", 0, runner.calls);
+    }
+
+    @Test
+    public void testParentOfADumpNamesTheSubdirectoryThatHoldsIt() throws Exception
+    {
+        Path inner = Files.createDirectories(dump.resolve("Sales"));
+        Files.move(dump.resolve("Configuration.xml"), inner.resolve("Configuration.xml"));
+        assertRefused("neither Configuration.xml nor an external-object XML file directly in it",
+            "Subdirectories with a Configuration.xml: Sales.");
+        assertEquals(0, runner.calls);
+    }
+
+    @Test
+    public void testAnExportRootNamesTheFolderOneLevelDown() throws Exception
+    {
+        Files.delete(dump.resolve("Configuration.xml"));
+        Files.createDirectories(dump.resolve("ExternalDataProcessors"));
+        Files.writeString(dump.resolve("ExternalDataProcessors/Proc.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
+        assertRefused("neither Configuration.xml nor an external-object XML file directly in it",
+            "External-object roots are one level down: pass importPath with /ExternalDataProcessors.");
+        Files.createDirectories(dump.resolve("ExternalReports"));
+        Files.writeString(dump.resolve("ExternalReports/Report.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
+        assertRefused("pass importPath with /ExternalDataProcessors or /ExternalReports, one folder per import.");
+        assertEquals("an export root never reaches the import", 0, runner.calls);
+    }
+
+    @Test
+    public void testAnXmlFileAtTheTopCountsAsAnExternalRoot() throws Exception
+    {
+        Files.delete(dump.resolve("Configuration.xml"));
+        Files.writeString(dump.resolve("Proc.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
         assertImported(null, null);
     }
 
     @Test
     public void testExternalDumpAcceptsItsNature() throws Exception
     {
-        Files.delete(dump.resolve("Configuration.xml"));
+        makeExternalDump();
         params.put("projectNature", " " + EXTERNAL + " ");
         assertImported(null, null);
     }
@@ -149,7 +190,7 @@ public class ImportConfigurationFromXmlValidationTest
     @Test
     public void testExternalDumpRejectsConfigurationNatureWithDetectedId() throws Exception
     {
-        Files.delete(dump.resolve("Configuration.xml"));
+        makeExternalDump();
         params.put("projectNature", CONFIGURATION);
         assertRefused(CONFIGURATION, "external objects dump", EXTERNAL, "Omit projectNature");
     }
@@ -157,7 +198,7 @@ public class ImportConfigurationFromXmlValidationTest
     @Test
     public void testExternalDumpAcceptsBaseAndInheritsItsRuntime() throws Exception
     {
-        Files.delete(dump.resolve("Configuration.xml"));
+        makeExternalDump();
         String base = createBase("8.3.27").getName();
         params.put("baseProjectName", base);
         params.put("projectNature", EXTERNAL);
@@ -167,7 +208,7 @@ public class ImportConfigurationFromXmlValidationTest
     @Test
     public void testExternalDumpRefusesExplicitVersionWithBase() throws Exception
     {
-        Files.delete(dump.resolve("Configuration.xml"));
+        makeExternalDump();
         params.put("baseProjectName", createBase("8.3.27").getName());
         params.put("platformVersion", "8.3.24");
         assertRefused("8.3.24", "inherited from the base project", "Omit");
@@ -176,7 +217,7 @@ public class ImportConfigurationFromXmlValidationTest
     @Test
     public void testExternalDumpValidatesMissingBase() throws Exception
     {
-        Files.delete(dump.resolve("Configuration.xml"));
+        makeExternalDump();
         String missing = uniqueName();
         params.put("baseProjectName", missing);
         assertRefused(missing, "Project not found", "list_projects");
@@ -185,7 +226,7 @@ public class ImportConfigurationFromXmlValidationTest
     @Test
     public void testExternalDumpCanSpecifyRuntimeWithoutBase() throws Exception
     {
-        Files.delete(dump.resolve("Configuration.xml"));
+        makeExternalDump();
         params.put("projectNature", EXTERNAL);
         params.put("platformVersion", "8.3.27");
         assertImported("8.3.27", null);
@@ -423,5 +464,12 @@ public class ImportConfigurationFromXmlValidationTest
             IProgressMonitor monitor) { fail("ready project needs no restart"); }
         @Override
         public boolean hasDtProject(IProject project) { return true; }
+    }
+
+    /** An external-objects dump as EDT imports it: no Configuration.xml, one object root directly in the folder. */
+    private void makeExternalDump() throws Exception
+    {
+        Files.delete(dump.resolve("Configuration.xml"));
+        Files.writeString(dump.resolve("Proc.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
     }
 }
