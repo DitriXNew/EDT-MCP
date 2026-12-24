@@ -24,7 +24,7 @@ Read a 1C **technological log**, distinct from the infobase event log (`get_even
 
 ### Reading results
 
-Event times are local to the machine that wrote the log. A `from`/`to` with a UTC offset (`Z`, `+03:00`) is converted to this machine's local time; one without an offset is taken as local time. Capture start/stop times are displayed in the current machine's local zone with its UTC offset; the manifest keeps UTC instants. Chain offsets are measured from the selected anchor's start, including across pages.
+Event times are local to the machine that wrote the log. A `from`/`to` with a UTC offset (`Z`, `+03:00`) is converted to this machine's local time. A value without an offset is compared with the times in the log as they are written; for a log written on a machine in another time zone, pass `from`/`to` without an offset, in that log's own time. Capture start/stop times are displayed in the current machine's local zone with its UTC offset; the manifest keeps UTC instants. Chain offsets are measured from the selected anchor's start, including across pages.
 
 JSON values are strings, names are compared case-insensitively, UTF-8 BOM and escaped multiline values are supported. Unknown event kinds remain available through events. Unfinished final lines and rejected lines are counted separately; up to three are named by file, offset and reason, never quoted. Zip is read in place without extracting files. Discovery includes `.log`, `.log.zip` and platform size rotations such as `.log.1`/`.log.1.zip` recursively; the same filter applies to zip members, so capture manifests and other non-log files are skipped. A single file may be supplied explicitly.
 
