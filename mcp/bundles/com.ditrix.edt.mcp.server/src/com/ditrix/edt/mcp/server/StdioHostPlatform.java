@@ -3,7 +3,6 @@
 package com.ditrix.edt.mcp.server;
 
 import java.time.Duration;
-import java.util.concurrent.TimeUnit;
 
 import org.eclipse.core.resources.IWorkspace;
 import org.eclipse.core.resources.ResourcesPlugin;
@@ -19,6 +18,7 @@ import com._1c.g5.v8.dt.core.lifecycle.CoreServiceLifecycleUtils;
 import com._1c.g5.v8.dt.core.lifecycle.ServiceLifecycleJob;
 import com._1c.g5.wiring.ServiceInitialization;
 import com.ditrix.edt.mcp.server.transport.StdioPluginSupport;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 
 /** Platform operations used by the windowless application; no workbench API. */
 final class StdioHostPlatform implements StdioHostApplication.Runtime
@@ -69,11 +69,12 @@ final class StdioHostPlatform implements StdioHostApplication.Runtime
     }
     /** Waits until no job of the family is scheduled or running; {@code false} when the limit passed first. */
     static boolean awaitJobs(Object family, Duration limit) throws InterruptedException {
-        long deadline = System.nanoTime() + limit.toNanos();
+        BoundedJob.Deadline deadline = new BoundedJob.Deadline(limit.toMillis());
         // A finished job may have scheduled the next one, so the family is asked again.
         for (Job[] jobs = Job.getJobManager().find(family); jobs.length > 0; jobs = Job.getJobManager().find(family)) {
-            long left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
-            if (left <= 0 || !jobs[0].join(left, null)) { return false; }
+            long left = deadline.remainingMs();
+            // Zero would make join wait without a limit.
+            if (left == 0L || !jobs[0].join(left, null)) { return false; }
         }
         return true;
     }

@@ -79,9 +79,9 @@ def dump_threads(java, host, target):
     try:
         dump = subprocess.run([str(Path(java).parent / "jcmd"), str(host.pid), "Thread.print", "-l"],
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        target.write_bytes(dump.stdout)
     except (OSError, subprocess.TimeoutExpired) as error:
         return "no thread dump: " + type(error).__name__
-    target.write_bytes(dump.stdout)
     return "thread dump: " + target.name
 
 
