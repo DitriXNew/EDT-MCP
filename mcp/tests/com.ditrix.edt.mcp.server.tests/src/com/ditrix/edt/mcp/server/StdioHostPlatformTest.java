@@ -86,6 +86,7 @@ public class StdioHostPlatformTest
             waiter.interrupt();
             first.join();
             second.join();
+            waiter.join();
         }
     }
 
