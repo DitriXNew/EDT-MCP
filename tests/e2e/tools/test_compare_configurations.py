@@ -356,9 +356,14 @@ def test_a_misspelled_scope_entry_is_named_once_the_comparison_finished():
     assert_ok(first, "start a comparison scoped to a misspelled catalog name")
     job_id = _job_id(first)
     try:
-        if not _comparison_id(first) or "| state | finished |" not in first.text:
-            raise E2ESkip("the comparison did not finish within the start call's wait")
-        assert_contains(first.text, "Requested but not found on any side: `Catalog.Catalgo`",
+        text = first.text or ""
+        if "# Background job: running" in text:
+            raise E2ESkip("the comparison was still running after the start call's wait")
+        # A terminal job must carry the report: a failed or empty job is not a reason to skip.
+        assert_contains(text, "# Comparison:", "a terminal comparison job must carry its report")
+        if "| state | finished |" not in text:
+            raise E2ESkip("EDT was rebuilding the tree when the report read it")
+        assert_contains(text, "Requested but not found on any side: `Catalog.Catalgo`",
                         "a finished report must name the scope entry that selected nothing")
     finally:
         _finish(job_id)

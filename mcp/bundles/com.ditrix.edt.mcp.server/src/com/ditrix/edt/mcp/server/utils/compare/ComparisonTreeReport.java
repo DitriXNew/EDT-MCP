@@ -671,7 +671,8 @@ public final class ComparisonTreeReport
          * Whether a requested scope entry names a top node seen on any side, the node itself or an
          * object nested in it. Names are compared exactly: EDT matches a scope entry against an
          * object's name case-sensitively, so {@code Catalog.products} puts nothing in scope even
-         * though the node {@code Catalog.Products} stays in the tree.
+         * though the node {@code Catalog.Products} stays in the tree. The most specific node decides:
+         * when a nested node matches the entry only by case, an enclosing node does not cover it.
          *
          * @param entry a requested scope entry
          * @return {@code true} when some top node is the entry or encloses it
@@ -680,9 +681,14 @@ public final class ComparisonTreeReport
         {
             for (int dot = entry.length(); dot > 0; dot = entry.lastIndexOf('.', dot - 1))
             {
-                if (symlinks.contains(entry.substring(0, dot)))
+                String prefix = entry.substring(0, dot);
+                if (symlinks.contains(prefix))
                 {
                     return true;
+                }
+                if (spellings.containsKey(prefix.toLowerCase(Locale.ROOT)))
+                {
+                    return false;
                 }
             }
             return false;
@@ -697,10 +703,11 @@ public final class ComparisonTreeReport
          */
         String spellingOf(String entry)
         {
-            String name = entry.toLowerCase(Locale.ROOT);
-            for (int dot = name.length(); dot > 0; dot = name.lastIndexOf('.', dot - 1))
+            // Boundaries come from the entry itself and only the lookup key is lower-cased: a case
+            // mapping can change the length (U+0130 lower-cases to two chars), which would shift them.
+            for (int dot = entry.length(); dot > 0; dot = entry.lastIndexOf('.', dot - 1))
             {
-                String node = spellings.get(name.substring(0, dot));
+                String node = spellings.get(entry.substring(0, dot).toLowerCase(Locale.ROOT));
                 if (node != null)
                 {
                     return node + entry.substring(dot);

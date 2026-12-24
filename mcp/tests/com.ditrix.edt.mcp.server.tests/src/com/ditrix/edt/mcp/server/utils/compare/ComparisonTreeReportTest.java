@@ -898,6 +898,34 @@ public class ComparisonTreeReportTest
     }
 
     @Test
+    public void aNestedNameInTheWrongCaseIsNotCoveredByItsParent()
+    {
+        // EDT matches the form case-sensitively, so the wrongly cased entry selected nothing; the
+        // enclosing catalog node must not count it as found.
+        ComparisonTreeReport.Collector collector = new ComparisonTreeReport.Collector(50, false);
+        collector.accept(identical(1, "Catalog.Products")); //$NON-NLS-1$
+        collector.accept(identical(2, "Catalog.Products.Form.ItemForm")); //$NON-NLS-1$
+
+        String report = render(collector, requestedScope("Catalog.Products.Form.itemform")); //$NON-NLS-1$
+
+        assertContains(report, "Requested but not found on any side: `Catalog.Products.Form.itemform` " //$NON-NLS-1$
+            + "(names are case-sensitive: `Catalog.Products.Form.ItemForm`)."); //$NON-NLS-1$
+    }
+
+    @Test
+    public void aCaseMappingThatChangesTheLengthStillGivesTheSpelling()
+    {
+        // U+0130 lower-cases to two chars under Locale.ROOT, so offsets taken from the lower-cased
+        // entry would run past the original one.
+        ComparisonTreeReport.Collector collector = new ComparisonTreeReport.Collector(50, false);
+        collector.accept(identical(1, "Catalog.\u0130tems")); //$NON-NLS-1$
+
+        String report = render(collector, requestedScope("Catalog.\u0130TEMS")); //$NON-NLS-1$
+
+        assertContains(report, "(names are case-sensitive: `Catalog.\u0130tems`)"); //$NON-NLS-1$
+    }
+
+    @Test
     public void aLimitThatCutTheRequestSaysHowManyNamesWereNotChecked()
     {
         // limit=1 keeps one requested name per side, so the other two were never matched: without
