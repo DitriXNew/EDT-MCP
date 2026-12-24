@@ -503,6 +503,7 @@ public final class MetadataPropertyApplier
             ADJUSTABLE_BOOLEAN(MetadataValueWrite::applyAdjustableBoolean),
             /** A form attribute's {@code useAlways} checkboxes; the value is the list of plans. */
             USE_ALWAYS(MetadataPlanWrite::applyUseAlways),
+            SETTINGS_SAVED_DATA(SettingsSavedData::apply),
             /** A Field/Table dataPath validated by the same planner as creation (#728). */
             FORM_DATA_PATH(MetadataPlanWrite::applyFormDataPath),
             /** A field list (issue #740); the value is the list of field ids. */

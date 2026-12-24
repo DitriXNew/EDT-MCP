@@ -1472,3 +1472,84 @@ def test_clone_report_with_a_spreadsheet_form_attribute_owns_its_content():
         assert _sheet_text(TESTS_PROJECT, remote) == ["source-1395"], "the extension clone reads its own content"
         assert _read_bytes(_sheet_path(local)) == source_bytes
     _restoring_extension("a clone of a report with a spreadsheet form attribute", body)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# #1600: EDT computes a form's standard commands and its global command panel and never copies them. Inside one
+# project the copy kept naming the SOURCE form's nodes, so every such clone was refused.
+# ──────────────────────────────────────────────────────────────────────────────
+_COMMANDS_DOCUMENT = "\u0414\u043e\u043a\u0443\u043c\u0435\u043d\u04421600"         # Dokument1600
+_COMMANDS_FORM = "\u0424\u043e\u0440\u043c\u0430\u0421\u043f\u0438\u0441\u043a\u0430"   # FormaSpiska
+_COMMAND_NODES = {
+    "commandSource": ["FormCommandPanelGlobalCommands", "Form"],
+    "commandName": ["Form.StandardCommand.Close"],
+    "excludedCommands": ["CustomizeForm"],
+}
+
+
+def _commands_form_path(document):
+    return "src/Documents/%s/Forms/%s/Form.form" % (document, _COMMANDS_FORM)
+
+
+def _command_nodes(document):
+    root = _xml(_commands_form_path(document))
+    return {tag: [node.text for node in root.iter(tag)] for tag in _COMMAND_NODES}
+
+
+def _shown_item(kind, name, number, inner):
+    return ('<items xsi:type="form:%s"><name>%s</name><id>%d</id>%s</items>' % (kind, name, number, inner))
+
+
+def _seed_commands_document():
+    """The form XML is what the EDT editor stores for a command bar with the global commands group."""
+    _seed(("create_metadata", {"fqn": "Document." + _COMMANDS_DOCUMENT}, "seed the document"),
+          ("create_metadata", {"fqn": "Document.%s.Form.%s" % (_COMMANDS_DOCUMENT, _COMMANDS_FORM)}, "seed its form"))
+    shown = "<visible>true</visible><enabled>true</enabled><userVisible><common>true</common></userVisible>"
+    group = _shown_item("FormGroup", "E2EGlobal", 9001, shown + "<type>ButtonGroup</type>"
+                        '<extInfo xsi:type="form:ButtonGroupExtInfo"><commandSource>FormCommandPanelGlobalCommands'
+                        "</commandSource></extInfo>")
+    button = _shown_item("Button", "E2EClose", 9002, shown + "<type>CommandBarButton</type>"
+                         "<commandName>Form.StandardCommand.Close</commandName>")
+    bar = _shown_item("FormGroup", "E2EBar", 9003, group + button + shown + "<type>CommandBar</type>"
+                      '<extInfo xsi:type="form:CommandBarExtInfo"><commandSource>Form</commandSource></extInfo>')
+    path = os.path.join(PROJECT_DIR, *_commands_form_path(_COMMANDS_DOCUMENT).split("/"))
+    with open(path, encoding="utf-8") as stream:
+        text = stream.read()
+    assert text.count("</form:Form>") == 1, text
+    if "xmlns:xsi=" not in text:
+        text = text.replace("<form:Form ", '<form:Form xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ', 1)
+    with open(path, "w", encoding="utf-8", newline="") as stream:
+        stream.write(text.replace("</form:Form>", bar + "<excludedCommands>CustomizeForm</excludedCommands></form:Form>"))
+    assert_ok(clean_call({"projectName": PROJECT}), "load the command bar")
+    wait_for_project_ready()
+
+
+@e2e_test(tool="clone_metadata_object", kind="write-metadata")
+def test_clone_document_form_names_its_own_computed_commands():
+    """A form with the global commands group, a standard command button and an excluded standard command clones
+    inside one project and into the extension; the copy stores the same names, none of them of the source."""
+    def body():
+        _seed_commands_document()
+        settle_or_fail("the computed commands clone")
+        fqn = "Document." + _COMMANDS_DOCUMENT
+        assert _command_nodes(_COMMANDS_DOCUMENT) == _COMMAND_NODES, _command_nodes(_COMMANDS_DOCUMENT)
+        local = _COMMANDS_DOCUMENT + "\u041a\u043e\u043f\u0438\u044f"                 # Kopiya
+        data = _apply(_preview(fqn=fqn, newName=local), fqn=fqn, newName=local)
+        assert data["fqn"] == "Document." + local, data
+        assert _command_nodes(local) == _COMMAND_NODES, _command_nodes(local)
+
+        # A later export must write the same names: a dangling reference would drop them.
+        assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": "Document.%s.Form.%s.Button.E2EClose" % (
+            local, _COMMANDS_FORM), "properties": [{"name": "enabled", "value": False}]}), "rewrite the copied form")
+        wait_for_project_ready()
+        assert _command_nodes(local) == _COMMAND_NODES, _command_nodes(local)
+        assert _command_nodes(_COMMANDS_DOCUMENT) == _COMMAND_NODES, "the source form is unchanged"
+
+        settle_or_fail("the cross-project computed commands clone")
+        remote = "tests_" + _COMMANDS_DOCUMENT
+        preview = _settled_cross_preview(PROJECT, fqn=fqn, newName=remote, targetProjectName=TESTS_PROJECT)
+        data = _cross_apply(PROJECT, preview, TESTS_PROJECT, fqn=fqn, newName=remote, targetProjectName=TESTS_PROJECT)
+        assert data["fqn"] == "Document." + remote, data
+        root = _ext_xml(_commands_form_path(remote))
+        assert {tag: [node.text for node in root.iter(tag)] for tag in _COMMAND_NODES} == _COMMAND_NODES
+    _restoring_extension("a clone of a form with computed commands", body)

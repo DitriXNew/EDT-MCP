@@ -32,6 +32,7 @@ import org.eclipse.emf.ecore.EcorePackage;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.InternalEObject;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
@@ -83,6 +84,8 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier implem
     private IContainer schemaFolder;
     /** The BM namespace an object lives in; replaceable by tests. */
     Function<EObject, String> namespaceOf = NativeMetadataClone::engineId;
+    /** Test seam: the BM address of a model object. */
+    Function<EObject, URI> addressOf = EcoreUtil::getURI;
 
     /**
      * The captured resource policy and output hash; only text {@code .bsl} files are rewritten. The copier writes
@@ -304,6 +307,97 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier implem
         String targetAddress = topObjectFqnGenerator.generateExternalPropertyFqn(targetParent, reference);
         return targetAddress == null ? null
             : BmUriUtil.createTopBmObjectUri(bmModel.getEngine().getId(), targetAddress);
+    }
+
+    /**
+     * EDT computes some nodes of a form (its standard commands, the global command panel) and never copies them, so
+     * inside one project the copy would keep naming the source's node; point it at the copy's own.
+     */
+    @Override
+    protected void copyReference(EObject original, EReference from, EObject target, EReference to,
+        CopyContext context, boolean resolveProxies, boolean useOriginalReferences)
+    {
+        super.copyReference(original, from, target, to, context, resolveProxies, useOriginalReferences);
+        if (!to.isDerived() && !to.isTransient() && !to.isContainment())
+        {
+            retarget(target, to, ownComputedNodes(original, from, context.getCopies()));
+        }
+    }
+
+    /** The computed source nodes that {@code from} names, by address, each with a proxy of the copy's own one. */
+    private Map<URI, EObject> ownComputedNodes(EObject original, EReference from, Map<EObject, EObject> copies)
+    {
+        Object value = original.eGet(from);
+        Map<URI, EObject> own = new LinkedHashMap<>();
+        for (Object node : value instanceof List<?> many ? many : Collections.singletonList(value))
+        {
+            URI address = node instanceof EObject source ? ownComputedAddress(source, copies) : null;
+            if (address != null)
+            {
+                EObject proxy = EcoreUtil.create(((EObject)node).eClass());
+                ((InternalEObject)proxy).eSetProxyURI(address);
+                own.put(addressOf.apply((EObject)node), proxy);
+            }
+        }
+        return own;
+    }
+
+    /** Where the copy holds its own node for a computed node inside a copied owner; else null. */
+    private URI ownComputedAddress(EObject node, Map<EObject, EObject> copies)
+    {
+        boolean computed = false;
+        EObject child = node;
+        while (child != null && !copies.containsKey(child))
+        {
+            EReference feature = child.eContainmentFeature();
+            computed |= feature != null && feature.isTransient();
+            child = child.eContainer();
+        }
+        if (child == null || !computed)
+        {
+            return null;
+        }
+        URI owner = addressOf.apply(copies.get(child));
+        URI source = addressOf.apply(node);
+        String sourceOwner = path(addressOf.apply(child));
+        if (!BmUriUtil.isBmUri(owner) || !BmUriUtil.isBmUri(source) || !source.fragment().startsWith(sourceOwner))
+        {
+            return null;
+        }
+        return owner.trimFragment().appendFragment(path(owner) + source.fragment().substring(sourceOwner.length()));
+    }
+
+    /** The containment path of an address; a top object's is empty, so a child's path can follow it. */
+    private static String path(URI address)
+    {
+        String fragment = address.fragment();
+        return fragment == null || BmUriUtil.isTopObjectFragment(fragment) ? "" : fragment;
+    }
+
+    private void retarget(EObject target, EReference reference, Map<URI, EObject> own)
+    {
+        if (own.isEmpty())
+        {
+            return;
+        }
+        Object value = target.eGet(reference, false);
+        if (value instanceof List<?>)
+        {
+            @SuppressWarnings("unchecked")
+            List<EObject> nodes = (List<EObject>)value;
+            for (int i = 0; i < nodes.size(); i++)
+            {
+                EObject replacement = own.get(addressOf.apply(nodes.get(i)));
+                if (replacement != null)
+                {
+                    nodes.set(i, replacement);
+                }
+            }
+        }
+        else if (value instanceof EObject node && own.containsKey(addressOf.apply(node)))
+        {
+            target.eSet(reference, own.get(addressOf.apply(node)));
+        }
     }
 
     // Match IModelObjectCopySupport's configuration copier, which is private in EDT.

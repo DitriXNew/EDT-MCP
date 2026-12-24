@@ -645,6 +645,19 @@ public class AbstractMetadataFormatterTest
     // ==================== issue #1053: nested subsystem in a reference list ====================
 
     @Test
+    public void commandReferencesIncludeTheOwner()
+    {
+        var processor = MdClassFactory.eINSTANCE.createDataProcessor();
+        processor.setName("Import");
+        var command = MdClassFactory.eINSTANCE.createDataProcessorCommand();
+        command.setName("Open");
+        processor.getCommands().add(command);
+        String address = "DataProcessor.Import.Command.Open";
+        assertEquals(address, MetadataScalarValues.formatEObjectReference(command));
+        assertEquals(address, MetadataReferenceRows.mdObjectFqn(command));
+    }
+
+    @Test
     public void testFormatReferenceCollectionShowsANestedSubsystemByItsWholeChain()
     {
         // The compact reference table (formatReferenceCollection -> appendMdObjectRow) must address a

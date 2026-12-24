@@ -108,6 +108,7 @@ public final class MetadataPropertyPreparation
         {
             return switch (info.valueKind)
             {
+                case SETTINGS_SAVED_DATA -> SettingsSavedData.prepare(target, prop.get(KEY_VALUE), info, out);
                 case USE_ALWAYS -> MetadataScalarPreparation.prepareUseAlways(target, prop, info, out);
                 case REFERENCE -> MetadataReferencePreparation.prepareReference(ctx, target, name, value, info, out);
                 case MANY_REFERENCE -> MetadataReferencePreparation.prepareManyReference(ctx.scope, target, name, prop, info, out);

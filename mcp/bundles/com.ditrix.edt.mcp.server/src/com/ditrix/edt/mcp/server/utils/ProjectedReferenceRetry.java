@@ -9,6 +9,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -44,7 +45,7 @@ import com._1c.g5.v8.dt.ql.typesystem.IExpressionTypeChecker;
 import com._1c.g5.v8.dt.ql.typesystem.TypeDescriptionSource;
 import com.ditrix.edt.mcp.server.host.Log;
 
-/** EDT tests the stored type for parent enrichment. A projection has only an inferred type. */
+/** Retries unresolved members of projected references and adopted named type sets. */
 final class ProjectedReferenceRetry
 {
     private static final int MAX_PASSES = 8;
@@ -52,10 +53,14 @@ final class ProjectedReferenceRetry
     private final QlDcsResource resource;
     private final DbViewFieldComputer computer;
     private final CancelIndicator budget;
+    private final AdoptedQueryTypes adopted;
+    private final Map<CommonExpression, List<DbViewFieldFieldDef>> contributors = new IdentityHashMap<>();
     private final Map<CommonExpression, DbViewElement> original = new IdentityHashMap<>();
 
-    private ProjectedReferenceRetry(QlDcsResource resource, DbViewFieldComputer computer, CancelIndicator budget)
+    private ProjectedReferenceRetry(QlDcsResource resource, DbViewFieldComputer computer, CancelIndicator budget,
+        IExtensionProject extension, AdoptedQueryTypes.Lookup lookup)
     {
+        this.adopted = new AdoptedQueryTypes(extension, lookup, this::checkCanceled);
         this.resource = resource;
         this.computer = computer;
         this.budget = budget;
@@ -63,6 +68,12 @@ final class ProjectedReferenceRetry
 
     static List<Issue> retry(XtextResource resource, List<Issue> first, IResourceValidator validator,
         DbViewFieldComputer computer, CancelIndicator budget)
+    {
+        return retry(resource, first, validator, computer, budget, AdoptedQueryTypes::counterpart);
+    }
+
+    static List<Issue> retry(XtextResource resource, List<Issue> first, IResourceValidator validator,
+        DbViewFieldComputer computer, CancelIndicator budget, AdoptedQueryTypes.Lookup lookup)
     {
         if (first.isEmpty() || !(resource instanceof QlDcsResource ql)) return first;
         try
@@ -74,7 +85,7 @@ final class ProjectedReferenceRetry
                 || extension.getParent() == null)
                 return first;
             misses.sort(Comparator.comparing(Issue::getOffset, Comparator.nullsLast(Integer::compareTo)));
-            var retry = new ProjectedReferenceRetry(ql, computer, budget);
+            var retry = new ProjectedReferenceRetry(ql, computer, budget, extension, lookup);
             try
             {
                 retry.resolve(misses);
@@ -157,6 +168,13 @@ final class ProjectedReferenceRetry
                     members.addAll(chain);
                 return;
             }
+            if (member.getComputeDbView() instanceof UnresolvedDbView
+                && prefix.getComputeDbView() instanceof DbViewFieldFieldDef field
+                && AdoptedQueryTypes.declaration(field, prefix) != null)
+            {
+                members.addAll(chain);
+                return;
+            }
             node = prefix;
         }
     }
@@ -166,7 +184,54 @@ final class ProjectedReferenceRetry
         CommonExpression prefix = member.getSourceTable();
         if (!(prefix.getComputeDbView() instanceof DbViewFieldFieldDef field) || field.eIsProxy()) return;
         List<DbViewFieldFieldDef> matches = new ArrayList<>();
-        for (TypeItem item : checker.checkType(prefix, false).expressionTypeResult.getTypes())
+        var sources = contributors.getOrDefault(prefix, List.of(field));
+        var references = new LinkedHashSet<Type>();
+        List<DbViewFieldFieldDef> ordinary = new ArrayList<>();
+        for (var source : sources)
+        {
+            checkCanceled();
+            var declaration = source instanceof DbViewFieldFieldDefFromQuery ? null
+                : AdoptedQueryTypes.declaration(source, prefix);
+            if (declaration == null)
+            {
+                ordinary.add(source);
+                continue;
+            }
+            if (!adopted.collectReferences(declaration, references)) return;
+        }
+        if (ordinary.size() == sources.size())
+        {
+            resolveItems(member, checker.checkType(prefix, false).expressionTypeResult.getTypes(), matches);
+            // A repaired field can also expose members without a stored Ref on their owner.
+            if (matches.isEmpty() && original.containsKey(prefix)) compute(member, field, matches);
+        }
+        else
+        {
+            for (Type type : references)
+            {
+                checkCanceled();
+                var ref = referenceField(member, type);
+                if (ref == null) return;
+                compute(member, ref, matches);
+            }
+            for (var source : ordinary)
+            {
+                checkCanceled();
+                if (source.getType() != null) resolveItems(member, source.getType().getTypes(), matches);
+            }
+        }
+        if (matches.isEmpty()) return;
+        DbViewFieldFieldDef result = matches.size() == 1 ? matches.get(0) : merge(matches);
+        original.put(member, member.getComputeDbView());
+        if (matches.size() > 1) contributors.put(member, matches);
+        cache(member, result);
+    }
+
+    private void resolveItems(MultiPartCommonExpression member, List<TypeItem> items,
+        List<DbViewFieldFieldDef> matches)
+    {
+        CommonExpression prefix = member.getSourceTable();
+        for (TypeItem item : items)
         {
             checkCanceled();
             EObject resolved = EcoreUtil.resolve(item, prefix);
@@ -180,12 +245,6 @@ final class ProjectedReferenceRetry
             }
             else if (resolved instanceof Type) resolveType(member, resolved, matches);
         }
-        // A repaired field can also expose members without a stored Ref on their owner.
-        if (matches.isEmpty() && original.containsKey(prefix)) compute(member, field, matches);
-        if (matches.isEmpty()) return;
-        DbViewFieldFieldDef result = matches.size() == 1 ? matches.get(0) : merge(matches);
-        original.put(member, member.getComputeDbView());
-        cache(member, result);
     }
 
     private DbViewFieldFieldDef merge(List<DbViewFieldFieldDef> matches)
@@ -218,11 +277,17 @@ final class ProjectedReferenceRetry
 
     private void resolveType(MultiPartCommonExpression member, EObject type, List<DbViewFieldFieldDef> matches)
     {
-        if (type.eIsProxy()) return;
+        var ref = referenceField(member, type);
+        if (ref != null) compute(member, ref, matches);
+    }
+
+    private DbViewFieldFieldDef referenceField(MultiPartCommonExpression member, EObject type)
+    {
+        if (type.eIsProxy()) return null;
         var owner = EcoreUtil2.getContainerOfType(type, MdObject.class);
-        if (owner == null) return;
+        if (owner == null) return null;
         if (!(EcoreUtil.getObjectByType(owner.eContents(), DbViewPackage.Literals.BASIC_DB_VIEW_DEFS)
-            instanceof BasicDbViewDefs defs)) return;
+            instanceof BasicDbViewDefs defs)) return null;
         for (EObject child : defs.eContents())
         {
             checkCanceled();
@@ -234,11 +299,11 @@ final class ProjectedReferenceRetry
                     && ref.getType() != null && ref.getType().getTypes().size() == 1
                     && EcoreUtil.resolve(ref.getType().getTypes().get(0), member) == type)
                 {
-                    compute(member, ref, matches);
-                    return;
+                    return ref;
                 }
             }
         }
+        return null;
     }
 
     private void compute(MultiPartCommonExpression member, DbViewElement receiver, List<DbViewFieldFieldDef> matches)

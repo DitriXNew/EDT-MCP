@@ -56,6 +56,9 @@ from harness import (
     _fail,
     PROJECT,
     PROJECT_DIR,
+    EXT_OBJECTS_PROJECT,
+    EXT_OBJECTS_REL,
+    reset_fixture_rel,
     TESTS_PROJECT,
     TESTS_PROJECT_REL,
     REPO_ROOT,
@@ -5303,3 +5306,75 @@ def test_form_input_choice_lists_refuse_bad_paths_values_and_non_input888():
                       "properties": [{"name": property_name, "value": value}]})
         assert_error_quality(assert_error(result), names=names, suggests=suggests)
         assert_no_diff("refused form choice lists must change neither the form nor its metadata")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_settings_saved_data_paths():
+    attr = "SavedRows1502"
+    fqn = "Catalog.Catalog.Form.ItemForm.Attribute." + attr
+    _seed_form_attribute(attr)
+
+    def put(value):
+        return call("modify_metadata", {"projectName": PROJECT, "fqn": fqn,
+                    "properties": [{"name": "settingsSavedData", "value": value}]})
+
+    def paths():
+        block = _form_attribute_block(read_disk(_ITEM_FORM), attr)
+        assert block is not None
+        return [".".join(s.text for s in path.findall("segments"))
+                for path in block.findall("settingsSavedData")]
+
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": fqn,
+              "properties": [{"name": "type", "value": {"types": [{"kind": "ValueTable"}]}}]}))
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn + ".Column.Amount"}))
+    assert_ok(put(attr))
+    assert paths() == [attr]
+    assert_ok(put([attr + ".Amount"]))
+    assert paths() == [attr + ".Amount"]
+    assert_contains(_assignable_row(fqn, "settingsSavedData"), '["SavedRows1502.Amount"]')
+    refused = put("Other.Amount")
+    assert_contains(assert_error(refused), "'settingsSavedData' path 'Other.Amount' must name 'SavedRows1502'")
+    assert paths() == [attr + ".Amount"]
+    assert_ok(put([]))
+    assert paths() == []
+
+
+def _save_form_attribute(project, root, form, path):
+    name = "SavedData1502"
+    fqn = form + ".Attribute." + name
+    assert_ok(call("create_metadata", {"projectName": project, "fqn": fqn, "expectedNotExists": True}))
+    wait_for_project_ready()
+    assert_ok(call("modify_metadata", {"projectName": project, "fqn": fqn,
+              "properties": [{"name": "settingsSavedData", "value": name}]}))
+    block = _form_attribute_block(read_fixture_file(root, path), name)
+    assert block is not None and block.findtext("settingsSavedData/segments") == name
+    details = call("get_metadata_details", {"projectName": project, "objectFqns": [fqn], "assignable": True})
+    assert_ok(details)
+    assert_contains(details.text, '| settingsSavedData | SETTINGS_SAVED_DATA | ["SavedData1502"] |')
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_settings_saved_data_external_processor():
+    reset_fixture_rel(EXT_OBJECTS_REL)
+    try:
+        _save_form_attribute(EXT_OBJECTS_PROJECT, EXT_OBJECTS_REL, "ExternalDataProcessor.ExtProc.Form.MainForm",
+                             "src/ExternalDataProcessors/ExtProc/Forms/MainForm/Form.form")
+    finally:
+        reset_fixture_rel(EXT_OBJECTS_REL)
+        clean_call({"projectName": EXT_OBJECTS_PROJECT})
+    assert_no_diff_rel(EXT_OBJECTS_REL)
+    assert_no_diff("external form settings leave the base untouched")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_settings_saved_data_extension_processor():
+    owner = "DataProcessor.SavedSettings1502"
+    form = owner + ".Form.Main"
+    try:
+        for fqn in (owner, form):
+            assert_ok(call("create_metadata", {"projectName": TESTS_PROJECT, "fqn": fqn}))
+            wait_for_project_ready()
+        _save_form_attribute(TESTS_PROJECT, TESTS_PROJECT_REL, form,
+                             "src/DataProcessors/SavedSettings1502/Forms/Main/Form.form")
+    finally:
+        restore_extension_fixture("extension form settings")

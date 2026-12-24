@@ -1455,3 +1455,24 @@ def test_get_metadata_details_xdto_missing_package():
     assert_contains(result.text, "get_metadata_objects")
     assert_not_contains(result.text, "## XDTO content")
     assert_no_diff()
+
+
+@e2e_test(tool="get_metadata_details", kind="write-metadata")
+def test_functional_option_command_round_trip():
+    owner = "DataProcessor.Importer1582"
+    command = owner + ".Command.Open1582"
+    option = "FunctionalOption.Import1582"
+    for fqn in (owner, command, option):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), fqn)
+    for address in ("Обработка.Importer1582.Команда.Open1582", command):
+        assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": option,
+                  "properties": [{"name": "content", "value": [owner, address]}]}))
+        assert_contains(read_disk("src/FunctionalOptions/Import1582/Import1582.mdo"), command)
+        for mode in ("full", "assignable"):
+            result = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [option], mode: True})
+            assert_ok(result)
+            assert_contains(result.text, command)
+            assert_not_contains(result.text, "DataProcessorCommand.Open1582")
+        assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": option,
+                  "properties": [{"name": "content", "value": []}]}))
+        assert_not_contains(read_disk("src/FunctionalOptions/Import1582/Import1582.mdo"), command)

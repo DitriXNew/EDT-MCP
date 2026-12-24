@@ -163,6 +163,11 @@ public class ProjectStateCheckerTest
             ProjectStateChecker.determineSearchDependencies(base, environment);
 
         assertFalse(result.isDetermined());
+        assertEquals("EDT names no base project for extension 'Base.tests'", result.undeterminedReason()); //$NON-NLS-1$
+
+        when(environment.getOpenDtProjects()).thenReturn(Collections.singletonList(base));
+        assertEquals("EDT does not list open project 'Base.tests' among its projects", //$NON-NLS-1$
+            ProjectStateChecker.determineSearchDependencies(base, environment).undeterminedReason());
     }
 
     @Test

@@ -171,16 +171,22 @@ public final class UseAlwaysSupport
         return parseMembers(attributeName, value, out, example);
     }
 
+    static List<String> splitPath(String key)
+    {
+        List<String> segments = new ArrayList<>();
+        for (String part : key.split("\\.", -1)) //$NON-NLS-1$
+        {
+            segments.add(part.trim());
+        }
+        return segments;
+    }
+
     private static String parseMembers(String attributeName, JsonElement value, List<Request> out, String example)
     {
         for (Map.Entry<String, JsonElement> entry : value.getAsJsonObject().entrySet())
         {
             String key = entry.getKey();
-            List<String> segments = new ArrayList<>();
-            for (String part : key.split("\\.", -1)) //$NON-NLS-1$
-            {
-                segments.add(part.trim());
-            }
+            List<String> segments = splitPath(key);
             if (segments.size() < 2 || segments.contains("")) //$NON-NLS-1$
             {
                 return "'" + PROPERTY + PATH + key + "' must be '" + attributeName //$NON-NLS-1$ //$NON-NLS-2$
@@ -478,7 +484,7 @@ public final class UseAlwaysSupport
         return false;
     }
 
-    private static DataPath dataPath(List<String> segments)
+    static DataPath dataPath(List<String> segments)
     {
         DataPath path = FormFactory.eINSTANCE.createDataPath();
         path.getSegments().addAll(segments);

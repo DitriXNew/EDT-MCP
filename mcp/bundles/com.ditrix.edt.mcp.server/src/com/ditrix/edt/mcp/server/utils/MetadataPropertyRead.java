@@ -197,6 +197,10 @@ final class MetadataPropertyRead
         {
             return Rendered.of(MetadataMemberValues.render(feature.getName(), value).toString());
         }
+        if (kind == ValueKind.SETTINGS_SAVED_DATA)
+        {
+            return Rendered.array(SettingsSavedData.render(obj));
+        }
         if (kind == ValueKind.USE_ALWAYS)
         {
             String[] useAlways = UseAlwaysSupport.render(obj);

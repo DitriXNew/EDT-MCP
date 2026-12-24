@@ -14,6 +14,7 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 import com._1c.g5.v8.dt.mcore.ReferenceValue;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
+import com.ditrix.edt.mcp.server.utils.MetadataReferenceLabels;
 import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
 
 /** Renders a stable label for a metadata reference or a simple value wrapper. */
@@ -70,7 +71,8 @@ final class EObjectReferenceText
         if (eObj instanceof MdObject)
         {
             MdObject mdObj = (MdObject) eObj;
-            return mdObj.eClass().getName() + "." + mdObj.getName(); //$NON-NLS-1$
+            String address = MetadataReferenceLabels.memberAddress(mdObj);
+            return address != null ? address : mdObj.eClass().getName() + "." + mdObj.getName(); //$NON-NLS-1$
         }
 
         // Simple wrapper: show primary value

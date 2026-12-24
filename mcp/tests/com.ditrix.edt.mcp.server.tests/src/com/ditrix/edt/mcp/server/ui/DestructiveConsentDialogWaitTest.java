@@ -22,6 +22,15 @@ import org.mockito.InOrder;
 public class DestructiveConsentDialogWaitTest
 {
     @Test
+    public void batchDialogListsEvenTheLastDestructiveStep()
+    {
+        var names = java.util.stream.IntStream.range(0, 50).mapToObj(i -> "delete Catalog.C" + i).toList();
+        var preview = com.ditrix.edt.mcp.server.utils.ConsentPreview.listingAllNames("Batch", "Deletes", names);
+        var dialog = new DestructiveConsentDialog(null, "apply_metadata_changes", preview, 45);
+        assertTrue(dialog.buildPreviewText().contains("delete Catalog.C49"));
+    }
+
+    @Test
     public void theDialogNamesItsOwnWait()
     {
         assertEquals("Closes by itself after 45 s without an answer; the tool call is then refused.", //$NON-NLS-1$

@@ -37,7 +37,7 @@ final class MetadataBatchSteps
     }
 
     static String runSteps(Env env, MetadataChangeBatch batch, String hash, Map<Integer, String> scopeHashes,
-        Set<Integer> deferred, JobRun job, BooleanSupplier cancelled)
+        Set<Integer> covered, JobRun job, BooleanSupplier cancelled)
     {
         long readyMs = job.readyMs();
         BackgroundJobs.ProgressReporter progress = job.progress();
@@ -61,7 +61,9 @@ final class MetadataBatchSteps
             }
             else
             {
-                BatchConsentGrant grant = deferred.contains(step.index()) ? null : MetadataBatchConsent.grantFor(batch, step, batchId, hash);
+                BatchConsentGrant grant = covered.contains(step.index())
+                    ? new BatchConsentGrant(batchId, hash, step.toolName(), MetadataBatchForms.canonicalTargets(step))
+                    : null;
                 AbstractMetadataWriteTool.WriteRun run = new AbstractMetadataWriteTool.WriteRun(readyMs,
                     () -> beforeHandOff(progress, committed, stop, cancelled), cancelled, progress::retainSlot, grant,
                     !completed.isEmpty());

@@ -40,6 +40,7 @@ public final class ConsentPreview
     private final int totalCount;
     private final List<String> topNames;
     private final boolean namesLoggable;
+    private final boolean listsAllNames;
 
     /**
      * Creates a preview.
@@ -53,7 +54,19 @@ public final class ConsentPreview
      */
     public ConsentPreview(String title, String subtitle, int totalCount, List<String> topNames)
     {
-        this(title, subtitle, totalCount, topNames, true);
+        this(title, subtitle, totalCount, topNames, true, false);
+    }
+
+    /** A preview the dialog shows in full: one consent stands for every name in it. */
+    public static ConsentPreview listingAllNames(String title, String subtitle, List<String> names)
+    {
+        return new ConsentPreview(title, subtitle, names.size(), names, true, true);
+    }
+
+    /** @return whether the dialog lists every name instead of the first few and a count */
+    public boolean listsAllNames()
+    {
+        return listsAllNames;
     }
 
     /**
@@ -80,7 +93,7 @@ public final class ConsentPreview
     public static ConsentPreview withUnloggableNames(String title, String subtitle, int totalCount,
         List<String> topNames)
     {
-        return new ConsentPreview(title, subtitle, totalCount, topNames, false);
+        return new ConsentPreview(title, subtitle, totalCount, topNames, false, false);
     }
 
     /**
@@ -96,8 +109,9 @@ public final class ConsentPreview
     }
 
     private ConsentPreview(String title, String subtitle, int totalCount, List<String> topNames,
-        boolean namesLoggable)
+        boolean namesLoggable, boolean listsAllNames)
     {
+        this.listsAllNames = listsAllNames;
         this.title = title;
         this.subtitle = subtitle;
         this.totalCount = Math.max(0, totalCount);

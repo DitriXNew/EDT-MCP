@@ -161,7 +161,28 @@ public final class MetadataReferenceKinds
         return type != null && type.getName() != null && type.getName().contains("MapEntry"); //$NON-NLS-1$
     }
 
-    /** The data-type feature is a containment ref whose element type is the mcore TypeDescription. */
+    /** Type properties can be recognized even before a preceding create supplies the instance. */
+    public static boolean isTypeProperty(String normalizedFqn, String name)
+    {
+        if (FormModelNames.FEATURE_VALUE_TYPE.equalsIgnoreCase(name))
+        {
+            return true;
+        }
+        // A top-level enum such as StyleItem.type cannot contain a TypeDescription.
+        String[] parts = normalizedFqn == null ? new String[0] : normalizedFqn.split("\\.", 3);
+        return TypeProperties.NAMES.stream().anyMatch(key -> key.equalsIgnoreCase(name)
+            && (parts.length != 2 || MetadataTypeUtils.typeCanContain(parts[0], key)));
+    }
+
+    private static final class TypeProperties
+    {
+        static final java.util.List<String> NAMES = MdClassPackage.eINSTANCE.getEClassifiers().stream()
+            .filter(EClass.class::isInstance).map(EClass.class::cast)
+            .flatMap(type -> type.getEReferences().stream())
+            .filter(MetadataReferenceKinds::isTypeDescription)
+            .map(EReference::getName).distinct().toList();
+    }
+
     private static boolean isTypeDescription(EReference reference)
     {
         EClassifier type = reference.getEType();

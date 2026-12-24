@@ -11,7 +11,6 @@ import java.util.Collection;
 import org.eclipse.emf.ecore.EObject;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
-import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 
 /** Writes bounded reference tables and inline references. */
 final class MetadataReferenceRows
@@ -137,8 +136,7 @@ final class MetadataReferenceRows
      */
     static String mdObjectFqn(MdObject mdObj)
     {
-        return mdObj instanceof Subsystem ? EObjectReferenceText.formatReference(mdObj)
-            : mdObj.eClass().getName() + "." + mdObj.getName(); //$NON-NLS-1$
+        return EObjectReferenceText.formatReference(mdObj);
     }
 
     /**

@@ -66,7 +66,7 @@ final class MetadataBatchValidation
             else if (beneathCreated(createdKeys, fqn))
             {
                 // Below an owner an earlier step creates (generated form content included): the original
-                // model cannot show it, so it is previewed and consented when it runs, not in advance.
+                // model cannot show it, so batch consent must disclose the missing preview.
                 deleteOfCreated.add(step.index());
                 deferredDeletes.add(step.index());
             }

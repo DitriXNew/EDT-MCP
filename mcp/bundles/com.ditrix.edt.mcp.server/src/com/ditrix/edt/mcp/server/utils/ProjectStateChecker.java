@@ -1800,25 +1800,26 @@ public final class ProjectStateChecker
             if (openDtProjects == null || openDependentNatureProjects == null
                 || openExtensionNatureProjects == null)
             {
-                return SearchDependenciesResult.undetermined();
+                return SearchDependenciesResult.undetermined("EDT did not return its project list"); //$NON-NLS-1$
             }
             SearchDependencyScan scan = new SearchDependencyScan(base, env);
             if (!scan.register(openDtProjects) || !scan.collectExtensionNatureNames(openExtensionNatureProjects)
                 || !scan.resolveDependentBases(openDependentNatureProjects) || !scan.classifyExtensions()
                 || !scan.collectSearchProjects())
             {
-                return SearchDependenciesResult.undetermined();
+                return SearchDependenciesResult.undetermined(scan.reason);
             }
             Optional<Map<String, ProjectState>> readiness = scan.readiness();
             if (readiness.isEmpty())
             {
-                return SearchDependenciesResult.undetermined();
+                return SearchDependenciesResult.undetermined(scan.reason);
             }
             return SearchDependenciesResult.determined(scan.searchProjects, scan.extensionProjects, readiness.get());
         }
         catch (RuntimeException e)
         {
-            return SearchDependenciesResult.undetermined();
+            return SearchDependenciesResult.undetermined("the project lookup failed with " //$NON-NLS-1$
+                + e.getClass().getSimpleName());
         }
     }
 
@@ -1838,11 +1839,19 @@ public final class ProjectStateChecker
         private final List<IProject> searchProjects = new ArrayList<>();
         private final List<IProject> extensionProjects = new ArrayList<>();
         private final Set<String> searchProjectNames = new HashSet<>();
+        /** Why the last step answered {@code false}; the user reads it. */
+        private String reason;
 
         SearchDependencyScan(IProject base, CascadeEnvironment env)
         {
             this.base = base;
             this.env = env;
+        }
+
+        private boolean undetermined(String why)
+        {
+            reason = why;
+            return false;
         }
 
         /** Registers the open DT projects by name; a duplicate name is undeterminable. */
@@ -1853,7 +1862,7 @@ public final class ProjectStateChecker
                 String name = requiredProjectName(project);
                 if (registeredProjects.put(name, project) != null)
                 {
-                    return false;
+                    return undetermined("EDT lists project '" + name + "' twice"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
             }
             return true;
@@ -1867,9 +1876,10 @@ public final class ProjectStateChecker
             // can tell those two apart when the parent resolves to null.
             for (IProject extensionNatureProject : openExtensionNatureProjects)
             {
-                if (!extensionNatureProjectNames.add(requiredProjectName(extensionNatureProject)))
+                String name = requiredProjectName(extensionNatureProject);
+                if (!extensionNatureProjectNames.add(name))
                 {
-                    return false;
+                    return undetermined("the workspace lists extension '" + name + "' twice"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
             }
             return true;
@@ -1882,10 +1892,14 @@ public final class ProjectStateChecker
             {
                 String name = requiredProjectName(natureProject);
                 IProject registeredProject = registeredProjects.get(name);
-                if (registeredProject == null || resolvedDependentBases.containsKey(name)
-                    || unlinkedDependentNames.contains(name))
+                if (registeredProject == null)
                 {
-                    return false;
+                    return undetermined("EDT does not list open project '" + name //$NON-NLS-1$
+                        + "' among its projects"); //$NON-NLS-1$
+                }
+                if (resolvedDependentBases.containsKey(name) || unlinkedDependentNames.contains(name))
+                {
+                    return undetermined("the workspace lists project '" + name + "' twice"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
                 IProject resolvedBase = env.resolveBaseProject(registeredProject);
                 if (resolvedBase == null)
@@ -1911,7 +1925,7 @@ public final class ProjectStateChecker
                 // An extension cannot exist without its base, so null here means the runtime
                 // registration is currently unusable rather than "unrelated" - and a project
                 // the two views disagree about is not classifiable at all.
-                return false;
+                return undetermined("EDT names no base project for extension '" + name + "'"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             // An external-objects project is legitimately UNLINKED when created without
             // baseProjectName. Without a parent it has no base-configuration scope and can therefore hold
@@ -1926,14 +1940,16 @@ public final class ProjectStateChecker
                 // manifest can already say "no base" although the index still carries the
                 // references the project had while it was linked - excluding it then would
                 // drop indexed references AND report the scan complete.
-                return false;
+                return undetermined("project '" + name + "' has no base in EDT and is not ready"); //$NON-NLS-1$ //$NON-NLS-2$
             }
             // DECLARED: the manifest says this project HAS a base that the runtime could
             // not give us, so the registration is unusable - not an unrelated project.
             // UNREADABLE: nothing is proven either way. Only a manifest that provably
             // declares no base earns the unrelated shortcut, because a null runtime
             // parent ALSO means "parent not wired yet" or "parent not accessible".
-            return env.readDeclaredBaseProject(registeredProject) == DeclaredBaseProject.NONE;
+            return env.readDeclaredBaseProject(registeredProject) == DeclaredBaseProject.NONE
+                || undetermined("EDT names no base project for '" + name //$NON-NLS-1$
+                    + "', and its DT-INF/PROJECT.PMF names one or cannot be read"); //$NON-NLS-1$
         }
 
         /** Checks the extension-nature view against the dependent view and records each dependent's kind. */
@@ -1945,7 +1961,8 @@ public final class ProjectStateChecker
                 {
                     // The extension-nature view must be a subset of the already-validated dependent
                     // view. A mismatch means the supposedly single capture changed underneath us.
-                    return false;
+                    return undetermined("extension '" + extensionNatureProjectName //$NON-NLS-1$
+                        + "' has no base project"); //$NON-NLS-1$
                 }
             }
             for (String name : resolvedDependentBases.keySet())
@@ -1956,7 +1973,8 @@ public final class ProjectStateChecker
                 {
                     // False means either a genuine external-object project or a disappearing EDT
                     // registration. The permanent nature distinguishes those two cases.
-                    return false;
+                    return undetermined("EDT and the project files disagree whether '" + name //$NON-NLS-1$
+                        + "' is an extension"); //$NON-NLS-1$
                 }
                 extensionKinds.put(name, Boolean.valueOf(runtimeExtension));
             }
@@ -1994,14 +2012,15 @@ public final class ProjectStateChecker
                 {
                     // A runtime-dependent project missing from the permanent-nature view is not a
                     // safe basis for either source membership or extension classification.
-                    return false;
+                    return undetermined("EDT names a base for project '" + entry.getKey() //$NON-NLS-1$
+                        + "', but its .project has no extension or external-objects nature"); //$NON-NLS-1$
                 }
             }
             if (base.equals(resolvedBase))
             {
                 if (!searchProjectNames.add(entry.getKey()))
                 {
-                    return false;
+                    return undetermined("EDT lists project '" + entry.getKey() + "' twice"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
                 searchProjects.add(entry.getValue());
                 if (Boolean.TRUE.equals(extensionKinds.get(entry.getKey())))
@@ -2023,6 +2042,7 @@ public final class ProjectStateChecker
                 if (state == null || state.getState() == null
                     || readiness.put(name, state.getState()) != null)
                 {
+                    undetermined("EDT reports no single state for project '" + name + "'"); //$NON-NLS-1$ //$NON-NLS-2$
                     return Optional.empty();
                 }
             }
@@ -2112,10 +2132,12 @@ public final class ProjectStateChecker
         private final List<IProject> extensionProjects;
         private final Set<String> extensionProjectNames;
         private final Map<String, ProjectState> readiness;
+        private final String undeterminedReason;
 
         private SearchDependenciesResult(List<IProject> projects, List<IProject> extensionProjects,
-            Map<String, ProjectState> readiness)
+            Map<String, ProjectState> readiness, String undeterminedReason)
         {
+            this.undeterminedReason = undeterminedReason;
             this.projects = projects;
             this.extensionProjects = extensionProjects;
             this.extensionProjectNames = extensionProjects != null
@@ -2139,12 +2161,23 @@ public final class ProjectStateChecker
             return new SearchDependenciesResult(Collections.unmodifiableList(
                 new ArrayList<>(projects)), Collections.unmodifiableList(
                     new ArrayList<>(extensionProjects)), Collections.unmodifiableMap(
-                    new LinkedHashMap<>(readiness)));
+                    new LinkedHashMap<>(readiness)), null);
         }
 
         static SearchDependenciesResult undetermined()
         {
-            return new SearchDependenciesResult(null, null, null);
+            return undetermined("EDT project contexts are changing"); //$NON-NLS-1$
+        }
+
+        static SearchDependenciesResult undetermined(String reason)
+        {
+            return new SearchDependenciesResult(null, null, null, reason);
+        }
+
+        /** @return what kept the snapshot from being captured; {@code null} when it was */
+        public String undeterminedReason()
+        {
+            return undeterminedReason;
         }
 
         /** @return whether membership, extension classification, and readiness were captured */

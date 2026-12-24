@@ -2,7 +2,10 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
+import static com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.*;
 import static com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier.*;
+
+import java.util.List;
 
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
@@ -11,7 +14,6 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
-import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.platform.IEObjectProvider;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -19,6 +21,13 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 /** Checks that a reference can be re-fetched and assigned to its owning feature. */
 public final class MetadataReferenceCheckPreparation
 {
+    // Member classes offered by the functional option content picker.
+    private static final List<EClass> OPTION_MEMBERS = List.of(BASIC_COMMAND, DB_OBJECT_ATTRIBUTE,
+        REPORT_ATTRIBUTE, REPORT_TABULAR_SECTION_ATTRIBUTE, DATA_PROCESSOR_ATTRIBUTE,
+        DATA_PROCESSOR_TABULAR_SECTION_ATTRIBUTE, REGISTER_ATTRIBUTE, REGISTER_DIMENSION, REGISTER_RESOURCE,
+        ADDRESSING_ATTRIBUTE, BASIC_TABULAR_SECTION, TABULAR_SECTION_ATTRIBUTE, ACCOUNTING_FLAG,
+        EXT_DIMENSION_ACCOUNTING_FLAG, TABLE, FIELD, CUBE, DIMENSION_TABLE, DIMENSION, RESOURCE, FUNCTION);
+
     private MetadataReferenceCheckPreparation() { }
 
     public static String validateReferenceTarget(String prop, EStructuralFeature feature,
@@ -46,14 +55,15 @@ public final class MetadataReferenceCheckPreparation
             return ToolResult.error(MSG_REFERENCE_TARGET + fqn + MSG_FOR_PROP + prop + "' must be a " //$NON-NLS-1$
                 + "top-level object; references to members are not supported.").toJson(); //$NON-NLS-1$
         }
-        boolean isForm = MdClassPackage.Literals.BASIC_FORM.isSuperTypeOf(target.eClass());
+        boolean isForm = BASIC_FORM.isSuperTypeOf(target.eClass());
         boolean isTemplate = target instanceof BasicTemplate;
         boolean isField = TableFieldReferences.isFieldReference(feature, target);
-        if (!isForm && !isTemplate && !isField && !((IBmObject)target).bmIsTop())
+        boolean optionMember = feature == FUNCTIONAL_OPTION__CONTENT
+            && OPTION_MEMBERS.stream().anyMatch(type -> type.isSuperTypeOf(target.eClass()));
+        if (!isForm && !isTemplate && !isField && !optionMember && !((IBmObject)target).bmIsTop())
         {
             return ToolResult.error(MSG_REFERENCE_TARGET + fqn + MSG_FOR_PROP + prop + "' must be a " //$NON-NLS-1$
-                + "top-level object; references to members are not supported (forms and templates " //$NON-NLS-1$
-                + "are the supported member references because BM can re-fetch both by id).").toJson(); //$NON-NLS-1$
+                + "top-level object; references to members are not supported here.").toJson(); //$NON-NLS-1$
         }
         String fieldRefusal = isField ? TableFieldReferences.refusal(prop, owner, target, fqn) : null;
         if (fieldRefusal != null)
