@@ -881,15 +881,18 @@ public class ComparisonTreeReportTest
     {
         // Catalog.Products was compared and is identical; the misspelled Catalog.Prodcuts and the
         // wrongly cased catalog.products selected nothing, since EDT matches names case-sensitively.
-        // "No differences" is true of the first only, so the other two must be named.
+        // A result about the first is not one about the other two, so they must be named. The children
+        // of an object outside the scope are never compared and stay unfinished for good; they must
+        // not hold the line back once the comparison itself has finished.
         ComparisonTreeReport.Collector collector = new ComparisonTreeReport.Collector(50, true);
         collector.accept(identical(1, "Catalog.Products")); //$NON-NLS-1$
+        collector.accept(unfinished(2, "Catalog.Orders.Attribute.Number")); //$NON-NLS-1$
+        collector.accept(unfinished(3, "Catalog.Orders.Form.ItemForm")); //$NON-NLS-1$
         List<String> requested = List.of("catalog.products", "Catalog.Products.Form.ItemForm", //$NON-NLS-1$ //$NON-NLS-2$
             "Catalog.Prodcuts"); //$NON-NLS-1$
 
         String report = render(collector, new ComparisonScope(requested, requested, requested));
 
-        assertContains(report, "no differences"); //$NON-NLS-1$
         assertContains(report, "Requested but not found on any side: `catalog.products` " //$NON-NLS-1$
             + "(names are case-sensitive: `Catalog.Products`), `Catalog.Prodcuts`."); //$NON-NLS-1$
     }
@@ -910,12 +913,15 @@ public class ComparisonTreeReportTest
     }
 
     @Test
-    public void nothingIsNamedWhileATopNodeIsStillBeingCompared()
+    public void nothingIsNamedWhileTheComparisonIsStillBuilding()
     {
         ComparisonTreeReport.Collector collector = new ComparisonTreeReport.Collector(50, false);
-        collector.accept(unfinished(1, "Catalog.Products")); //$NON-NLS-1$
+        collector.accept(identical(1, "Catalog.Products")); //$NON-NLS-1$
 
-        String report = render(collector, requestedScope("Catalog.Prodcuts")); //$NON-NLS-1$
+        String report = ComparisonTreeReport.render(
+            new ComparisonTreeReport.Header("cmp-1", "TestConfiguration", "origin/main", "v1.0", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                "still building when the tree was read (HasUnfinishedChildren)", false), //$NON-NLS-1$
+            ComparisonTreeReport.ScopeSnapshot.copyOf(requestedScope("Catalog.Prodcuts"), 50), collector); //$NON-NLS-1$
 
         assertFalse(report, report.contains("Requested but not found")); //$NON-NLS-1$
     }

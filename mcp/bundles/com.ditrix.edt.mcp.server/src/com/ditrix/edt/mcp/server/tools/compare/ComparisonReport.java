@@ -339,7 +339,7 @@ final class ComparisonReport
     {
         if (treeStatus == ComparisonNodeStatus.FINISHED)
         {
-            return "finished"; //$NON-NLS-1$
+            return ComparisonTreeReport.Header.FINISHED;
         }
         if (treeStatus == null)
         {
@@ -396,7 +396,6 @@ final class ComparisonReport
         {
             return;
         }
-        collector.coverRoot();
         Deque<ComparisonNode> pending = new ArrayDeque<>();
         pushChildren(node, pending);
         while (!pending.isEmpty())

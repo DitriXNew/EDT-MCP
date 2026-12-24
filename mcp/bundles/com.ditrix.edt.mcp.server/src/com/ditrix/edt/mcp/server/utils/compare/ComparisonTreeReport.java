@@ -154,6 +154,9 @@ public final class ComparisonTreeReport
     /** Fixed facts about the run, rendered above the tree. */
     public static final class Header
     {
+        /** The state of a comparison whose tree has finished: every top node's name is known. */
+        public static final String FINISHED = "finished"; //$NON-NLS-1$
+
         private final String comparisonId;
         private final String projectName;
         private final String otherRevision;
@@ -665,16 +668,6 @@ public final class ComparisonTreeReport
         }
 
         /**
-         * Records that the walk found the comparison's root, so a requested {@code Configuration}
-         * entry - the root itself, which the walk descends from but never accepts as a row - is
-         * not named as not found. Touches no row or counter.
-         */
-        public void coverRoot()
-        {
-            remember(ComparisonScopeBuilder.CONFIGURATION_SYMLINK);
-        }
-
-        /**
          * Whether a requested scope entry names a top node seen on any side, the node itself or an
          * object nested in it. Names are compared exactly: EDT matches a scope entry against an
          * object's name case-sensitively, so {@code Catalog.products} puts nothing in scope even
@@ -817,7 +810,7 @@ public final class ComparisonTreeReport
         out.append(MarkdownUtils.keyValueTable("Field", "Value", summary)); //$NON-NLS-1$ //$NON-NLS-2$
 
         appendScope(out, scope, header.globalScope);
-        appendNodes(out, scope, collector);
+        appendNodes(out, scope, collector, Header.FINISHED.equals(header.state));
         return out.toString();
     }
 
@@ -829,8 +822,10 @@ public final class ComparisonTreeReport
      *     to tell a run that named objects from a whole-configuration run when nothing was
      *     compared
      * @param collector the accumulated tree
+     * @param finished whether the comparison itself has finished, so every top node is known
      */
-    private static void appendNodes(StringBuilder out, ScopeSnapshot scope, Collector collector)
+    private static void appendNodes(StringBuilder out, ScopeSnapshot scope, Collector collector,
+        boolean finished)
     {
         out.append("\n## Top objects\n\n"); //$NON-NLS-1$
         // The last two numbers are spelled with the STATES' own labels, the same text the rows
@@ -866,7 +861,7 @@ public final class ComparisonTreeReport
                 out.append("The comparison found no differences between the two revisions ") //$NON-NLS-1$
                     .append("and the working tree.\n"); //$NON-NLS-1$
             }
-            appendRequestedNotFound(out, scope, collector);
+            appendRequestedNotFound(out, scope, collector, finished);
             return;
         }
 
@@ -878,12 +873,14 @@ public final class ComparisonTreeReport
                 cell(node.getMainSymlink()), cell(node.getOtherSymlink()),
                 cell(node.getAncestorSymlink()), node.getChange().label(), node.getStatus()));
         }
-        appendRequestedNotFound(out, scope, collector);
+        appendRequestedNotFound(out, scope, collector, finished);
     }
 
     /**
-     * Names the requested scope entries that match no top node on any side, once every top node
-     * has been compared. A misspelled entry is a legal scope that selects nothing, so without this
+     * Names the requested scope entries that match no top node on any side, once the comparison
+     * has finished. Not once every top node has been compared: EDT builds nodes for every object
+     * of the requested types and never compares the children of those outside the scope, so those
+     * stay not compared for good while every top node's name is already known. A misspelled entry is a legal scope that selects nothing, so without this
      * line the other entries' result - "no differences" included - would read as an answer about
      * it too. Only the requested entries the scope section prints are checked, and when the limit
      * cut the request the line says how many names were left unchecked.
@@ -891,10 +888,12 @@ public final class ComparisonTreeReport
      * @param out the report being assembled
      * @param scope the scope as the tree's own reading saw it (may be {@code null})
      * @param collector the accumulated tree
+     * @param finished whether the comparison itself has finished
      */
-    private static void appendRequestedNotFound(StringBuilder out, ScopeSnapshot scope, Collector collector)
+    private static void appendRequestedNotFound(StringBuilder out, ScopeSnapshot scope, Collector collector,
+        boolean finished)
     {
-        if (collector.getTotal() == 0 || collector.getNotCompared() > 0 || !hasRequestedScope(scope))
+        if (collector.getTotal() == 0 || !finished || !hasRequestedScope(scope))
         {
             return;
         }
