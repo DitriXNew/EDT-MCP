@@ -525,7 +525,7 @@ public class WriteModuleSourceTool implements IMcpTool
             break;
         }
         // Answered inline: the record is not left behind to evict another owner's unread result.
-        jobs.discard(jobId);
+        BackgroundJobPolling.discardAnswered(jobs, jobId);
         return answer;
     }
 

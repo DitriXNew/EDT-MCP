@@ -132,6 +132,35 @@ public final class BackgroundJobPolling
     }
 
     /**
+     * Forgets an ended job whose outcome the current call answers with, once that answer is selected as the call's
+     * result. A call that ends any other way (a client cancellation above all) sends no such answer, so the record
+     * stays for get_job_status.
+     *
+     * @param jobs the registry of the job
+     * @param jobId job identifier
+     */
+    public static void discardAnswered(BackgroundJobs jobs, String jobId)
+    {
+        discardAnsweredBy(jobs, jobId, ExecutingToolCall.current());
+    }
+
+    /** As {@link #discardAnswered(BackgroundJobs, String)} for the given call. Package-visible for tests. */
+    static void discardAnsweredBy(BackgroundJobs jobs, String jobId, ActiveToolCall call)
+    {
+        if (call == null)
+        {
+            jobs.discard(jobId);
+            return;
+        }
+        call.whenSelected(() -> {
+            if (call.getOutcome() == ActiveToolCall.Outcome.RESULT)
+            {
+                jobs.discard(jobId);
+            }
+        });
+    }
+
+    /**
      * Wakes the waiting thread when its call is cancelled by the client while it waits. Runs on the selecting
      * thread, so it only interrupts; the job is cancelled on the waiting thread.
      */

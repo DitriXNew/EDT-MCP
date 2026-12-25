@@ -398,7 +398,8 @@ public class SearchInCodeTool implements IMcpTool
      * finishes in time answers exactly as an inline scan would; otherwise the caller gets the job id.
      * With every worker busy the job is queued (its budget covers the wait), so the call still returns
      * its jobId within {@code waitSeconds}. A stopping host answers with an error and runs nothing. A result handed
-     * back here leaves no record behind; only a job still running is left for polling.
+     * back here leaves no record behind; a job still running, or one whose call the client cancelled, is left for
+     * polling.
      */
     private String startOrInline(int waitSeconds, Supplier<String> scan)
     {
@@ -448,7 +449,7 @@ public class SearchInCodeTool implements IMcpTool
                 answer = BackgroundJobRenderer.render(latest);
                 break;
         }
-        jobs.discard(latest.getId());
+        BackgroundJobPolling.discardAnswered(jobs, latest.getId());
         return answer;
     }
 
