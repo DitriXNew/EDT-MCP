@@ -59,8 +59,8 @@ public class ListModulesTool implements IMcpTool
 
     /**
      * The {@code metadataType} values besides {@code all}: every metadata family whose {@code src/}
-     * folder can hold BSL modules (plus commonTemplates), in catalogue order. Shared with
-     * search_in_code through {@link MetadataTypeUtils#getModuleTypeFamilies()}.
+     * folder can hold BSL modules, in catalogue order. Shared with search_in_code through
+     * {@link MetadataTypeUtils#getModuleTypeFamilies()}.
      */
     static final List<String> METADATA_TYPES = MetadataTypeUtils.getModuleTypeFamilies().stream()
         .map(MetadataTypeUtils.MetadataTypeInfo::getConfigReferenceName)

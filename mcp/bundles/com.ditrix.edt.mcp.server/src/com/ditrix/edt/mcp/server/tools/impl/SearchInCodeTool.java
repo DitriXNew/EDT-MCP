@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -83,8 +85,18 @@ public class SearchInCodeTool implements IMcpTool
     /** Input param: seconds to wait inline before returning a job id. */
     private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
 
-    /** The metadataType families, shared with {@code list_modules}: module-bearing src folders and templates. */
-    private static final Set<MetadataTypeInfo> METADATA_TYPES = MetadataTypeUtils.getModuleTypeFamilies();
+    /**
+     * The metadataType families this tool accepts: the shared module-bearing families plus
+     * commonTemplates, which this tool alone searches for saved text templates. Kept in catalogue order.
+     */
+    private static final Set<MetadataTypeInfo> METADATA_TYPES = metadataTypes();
+
+    private static Set<MetadataTypeInfo> metadataTypes()
+    {
+        EnumSet<MetadataTypeInfo> types = EnumSet.copyOf(MetadataTypeUtils.getModuleTypeFamilies());
+        types.add(MetadataTypeInfo.COMMON_TEMPLATE);
+        return Collections.unmodifiableSet(types);
+    }
 
     /** Per-call wait used when the caller names none. */
     static final int DEFAULT_WAIT_SECONDS = 20;

@@ -5594,7 +5594,6 @@
             "filterCriteria",
             "settingsStorages",
             "externalDataSources",
-            "commonTemplates",
             "integrationServices",
             "bots",
             "webSocketClients"

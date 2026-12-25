@@ -100,13 +100,35 @@ public class ListModulesToolTest
             "constants", "chartsOfCharacteristicTypes", "chartsOfAccounts", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "chartsOfCalculationTypes", "accountingRegisters", "calculationRegisters", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "documentJournals", "sequences", "filterCriteria", "settingsStorages", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "externalDataSources", "commonTemplates", "integrationServices", "bots", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "webSocketClients" }; //$NON-NLS-1$
+            "externalDataSources", "integrationServices", "bots", "webSocketClients" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         for (String type : types)
         {
             assertTrue("metadataType enum must list '" + type + "'", //$NON-NLS-1$ //$NON-NLS-2$
                 schema.contains("\"" + type + "\"")); //$NON-NLS-1$ //$NON-NLS-2$
         }
+    }
+
+    @Test
+    public void testCommonTemplatesIsRefusedByListModulesButAcceptedBySearchInCode()
+    {
+        String schema = new ListModulesTool().getInputSchema();
+        assertFalse("list_modules must not offer commonTemplates", //$NON-NLS-1$
+            schema.contains("commonTemplates")); //$NON-NLS-1$
+
+        Map<String, String> params = new HashMap<>();
+        params.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("metadataType", "commonTemplates"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new ListModulesTool().execute(params);
+        assertTrue(result, result.contains("Unknown metadata type: commonTemplates")); //$NON-NLS-1$
+        int supported = result.indexOf("Supported:"); //$NON-NLS-1$
+        assertTrue(result, supported >= 0);
+        assertFalse(result, result.substring(supported).contains("commonTemplates")); //$NON-NLS-1$
+
+        // search_in_code still accepts it for its text-template mode.
+        String search = new SearchInCodeTool().execute(Map.of(
+            "projectName", "P", "query", "x", "metadataType", "commonTemplates")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertFalse(search, search.contains("Unknown metadataType")); //$NON-NLS-1$
+        assertTrue(search, search.contains("requires includeTextTemplates=true")); //$NON-NLS-1$
     }
 
     @Test

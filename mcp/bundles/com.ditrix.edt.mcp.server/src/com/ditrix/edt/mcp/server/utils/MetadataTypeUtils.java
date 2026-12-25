@@ -326,9 +326,9 @@ public final class MetadataTypeUtils
     /**
      * The top-level metadata kinds a folder-scoped code or module tool filters by, in catalogue order:
      * every kind whose {@code src/} folder can hold a BSL module (its own, a form's, a command's or a
-     * nested table's), plus commonTemplates, which holds none but scopes saved text templates. Shared by
-     * {@code list_modules} and {@code search_in_code} so their accepted {@code metadataType} families
-     * cannot drift apart.
+     * nested table's). Shared by {@code list_modules} and {@code search_in_code}; only a tool that
+     * scans something besides modules (such as {@code search_in_code}'s text templates) adds its own
+     * extra families.
      */
     private static final Set<MetadataTypeInfo> MODULE_TYPE_FAMILIES = Collections.unmodifiableSet(EnumSet.of(
         MetadataTypeInfo.CATALOG, MetadataTypeInfo.DOCUMENT, MetadataTypeInfo.COMMON_MODULE,
@@ -341,7 +341,7 @@ public final class MetadataTypeUtils
         MetadataTypeInfo.ACCOUNTING_REGISTER, MetadataTypeInfo.CALCULATION_REGISTER,
         MetadataTypeInfo.DOCUMENT_JOURNAL, MetadataTypeInfo.SEQUENCE, MetadataTypeInfo.FILTER_CRITERION,
         MetadataTypeInfo.SETTINGS_STORAGE, MetadataTypeInfo.EXTERNAL_DATA_SOURCE,
-        MetadataTypeInfo.COMMON_TEMPLATE, MetadataTypeInfo.INTEGRATION_SERVICE, MetadataTypeInfo.BOT,
+        MetadataTypeInfo.INTEGRATION_SERVICE, MetadataTypeInfo.BOT,
         MetadataTypeInfo.WEB_SOCKET_CLIENT));
 
     /**
@@ -759,7 +759,7 @@ public final class MetadataTypeUtils
 
     /**
      * The metadata-type families a folder-scoped code or module scan filters by: every top-level kind
-     * whose {@code src/} folder can hold a BSL module, plus commonTemplates. In catalogue order.
+     * whose {@code src/} folder can hold a BSL module. In catalogue order.
      *
      * @return the unmodifiable set of families, in catalogue order
      */
