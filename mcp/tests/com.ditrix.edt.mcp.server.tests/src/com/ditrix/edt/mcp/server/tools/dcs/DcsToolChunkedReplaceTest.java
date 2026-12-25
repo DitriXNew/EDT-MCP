@@ -125,6 +125,38 @@ public class DcsToolChunkedReplaceTest
         assertEquals(expected, chunked);
     }
 
+    @Test
+    public void testAChunkRefusedWhileTheModelIsComputedLeavesTheUploadToBeRetried()
+    {
+        String building = "Project is building: please wait and retry."; //$NON-NLS-1$
+        var previous = DcsDispatch.writeGate;
+        try
+        {
+            Recording tool = new Recording();
+            DcsDispatch.writeGate = project -> building;
+            String refusedFirst = tool.execute(chunkCall(null, DOC.substring(0, 20), 0, DOC.length()));
+            assertTrue(refusedFirst, ToolResult.isErrorPayload(refusedFirst) && refusedFirst.contains(building));
+            assertEquals("a refused first chunk does not read the model", 0, tool.probes); //$NON-NLS-1$
+
+            DcsDispatch.writeGate = project -> null;
+            String id = issued(tool.execute(chunkCall(null, DOC.substring(0, 20), 0, DOC.length())));
+            Map<String, String> last = chunkCall(id, DOC.substring(20), 20, DOC.length());
+            DcsDispatch.writeGate = project -> building;
+            String refusedLast = tool.execute(last);
+            assertTrue(refusedLast, ToolResult.isErrorPayload(refusedLast) && refusedLast.contains(building));
+            assertEquals(0, tool.commits.size());
+
+            DcsDispatch.writeGate = project -> null;
+            assertEquals("the same completing chunk commits after the refusal", "COMMITTED", tool.execute(last)); //$NON-NLS-1$
+            assertEquals(1, tool.commits.size());
+            assertEquals(DOC, JsonParser.parseString(tool.commits.get(0).get("body")).getAsJsonObject().get("xml").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        finally
+        {
+            DcsDispatch.writeGate = previous;
+        }
+    }
+
     /** #662 P2: a later chunk refused before it reaches the staging still ends its upload. */
     @Test
     public void testAChunkRefusedBeforeStagingStillDiscardsItsUpload()
