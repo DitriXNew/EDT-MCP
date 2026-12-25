@@ -37,7 +37,7 @@ final class PlatformTypeMarkdown
         StringBuilder sb = new StringBuilder();
         // The syntax helper carries what the model does not: the prose, and the return value of
         // methods the model records none for. Unavailable => every lookup is null and the output is
-        // exactly the model-only one. Read ONLY for 'detailed': the concise rendering drops every
+        // the model-only one with a note. Read ONLY for 'detailed': the concise rendering drops every
         // description anyway, and each lookup walks the doc tree and parses a page on the UI thread -
         // at limit 200 that is hundreds of page loads whose result is then thrown away. Issue #299.
         PlatformHelpService help;
@@ -69,7 +69,8 @@ final class PlatformTypeMarkdown
         else if (!filter.active())
         {
             // Constructors have no names. They must not mask a miss or consume a named result's limit.
-            count = PlatformMemberSections.appendConstructorsSection(sb, type, memberType, limit, count, useRussian);
+            count = PlatformMemberSections.appendConstructorsSection(sb, type, memberType, limit, count, useRussian,
+                help, typeName);
         }
 
         // Get context def for methods and properties
@@ -82,13 +83,15 @@ final class PlatformTypeMarkdown
                 useRussian, help, typeName);
         }
 
-        count = PlatformMemberSections.appendEventsSection(sb, type, filter, memberType, limit, count, useRussian);
+        count = PlatformMemberSections.appendEventsSection(sb, type, filter, memberType, limit, count, useRussian, help,
+            typeName);
 
         if (filter.active() && count == 0)
         {
             return filter.miss(memberType);
         }
 
+        PlatformMemberMarkdown.appendReadFailure(sb, help);
         if (count >= limit)
         {
             sb.append("\n*Results limited to ").append(limit).append(" items.*\n"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -133,12 +136,13 @@ final class PlatformTypeMarkdown
      */
     private static String helpNameFor(DocumentedType documented, Type type, PlatformHelpService help)
     {
-        String modelName = type.getName() != null ? type.getName() : type.getNameRu();
-        if (documented.helpName == null)
+        if (documented.helpName != null && help.documents(documented.helpName))
         {
-            return modelName;
+            return documented.helpName;
         }
-        return help.documents(documented.helpName) ? documented.helpName : modelName;
+        // The help spells a few English type names differently, while the Russian ones agree.
+        return type.getName() == null || (!help.documents(type.getName()) && help.documents(type.getNameRu()))
+            ? type.getNameRu() : type.getName();
     }
 
     /**

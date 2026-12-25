@@ -18,6 +18,9 @@ import com._1c.g5.v8.dt.mcore.TypeItem;
 /** Formats overloads, parameter lists and localized type names. */
 final class PlatformParameters
 {
+    /** The longest parameter text in a list of members; the encoding names of one stream method take 9000. */
+    static final int MAX_DESCRIPTION_CHARS = 2000;
+
     private PlatformParameters()
     {
     }
@@ -26,7 +29,8 @@ final class PlatformParameters
      * Appends the parameter sets (overloads) of a method, prefixing each with an
      * "Overload N" heading when more than one set is present.
      */
-    static void appendMethodParamSets(StringBuilder sb, EList<ParamSet> paramSets, boolean useRussian)
+    static void appendMethodParamSets(StringBuilder sb, EList<ParamSet> paramSets, boolean useRussian,
+        PlatformHelpPage page, String fullTextCall)
     {
         if (paramSets != null && !paramSets.isEmpty())
         {
@@ -37,7 +41,7 @@ final class PlatformParameters
                 {
                     sb.append("**Overload ").append(i + 1).append(":**\n"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
-                appendParamSetDocumentation(sb, ps, useRussian);
+                appendParamSetDocumentation(sb, ps.getParams(), i, useRussian, page, fullTextCall);
             }
         }
     }
@@ -63,15 +67,35 @@ final class PlatformParameters
     /**
      * Appends parameter set documentation.
      */
-    static void appendParamSetDocumentation(StringBuilder sb, ParamSet paramSet, boolean useRussian)
+    static void appendParamSetDocumentation(StringBuilder sb, EList<Parameter> params, int overload,
+        boolean useRussian, PlatformHelpPage page, String fullTextCall)
     {
-        EList<Parameter> params = paramSet.getParams();
         if (params != null && !params.isEmpty())
         {
             sb.append("**Parameters:**\n"); //$NON-NLS-1$
-            for (Parameter param : params)
+            appendParameters(sb, params, overload, useRussian, page, fullTextCall);
+        }
+    }
+
+    /**
+     * Appends one signature's parameters, each with its text from the help. The only place that does it: for a
+     * global function, a method, an event and a constructor alike.
+     *
+     * @param overload the position of the signature among the member's signatures
+     * @param page the member's help page
+     * @param fullTextCall the arguments that give a long text whole; {@code null} when this call already does
+     */
+    static void appendParameters(StringBuilder sb, EList<Parameter> params, int overload, boolean useRussian,
+        PlatformHelpPage page, String fullTextCall)
+    {
+        List<String> descriptions = page.parameterDescriptions(params, overload);
+        for (int i = 0; i < params.size(); i++)
+        {
+            appendParameterDocumentation(sb, params.get(i), useRussian);
+            if (descriptions.get(i) != null)
             {
-                appendParameterDocumentation(sb, param, useRussian);
+                PlatformHelpText.bounded(descriptions.get(i), MAX_DESCRIPTION_CHARS, fullTextCall).lines()
+                    .forEach(line -> sb.append(line.isEmpty() ? "" : "  ").append(line).append('\n')); //$NON-NLS-1$ //$NON-NLS-2$
             }
         }
     }

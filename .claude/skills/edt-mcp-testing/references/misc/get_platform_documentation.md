@@ -79,6 +79,8 @@ Parameter lines have this form:
 - `Name` (Type1 | Type2) - *optional*
 ```
 `*optional*` appears when the model records a default value.
+The help's text of the parameter follows on indented lines, one per list item, for methods, events, constructors
+and builtins alike. Over 2000 characters it ends with `*Cut: …*` unless `memberName` is the member's full name.
 Parameter direction is omitted because the model marks every parameter as out; use available method/parameter
 prose in detailed output (e.g. `InputString` / `ВвестиСтроку`), or consult the syntax helper when prose is absent.
 A trailing `*Results limited to N items.*` is appended only when the combined member count hits `limit`.

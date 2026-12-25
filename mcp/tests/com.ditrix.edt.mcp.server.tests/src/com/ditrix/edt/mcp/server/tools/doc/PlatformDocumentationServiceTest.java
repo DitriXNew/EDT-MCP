@@ -136,7 +136,7 @@ public class PlatformDocumentationServiceTest
     public void methodKeepsParametersAndReturnsWithoutDirectionClaims() throws Exception
     {
         StringBuilder result = new StringBuilder();
-        PlatformMemberMarkdown.appendMethodDocumentation(result, method(), true, PlatformHelpService.disabled(), "ValueTable"); //$NON-NLS-1$
+        PlatformMemberMarkdown.appendMethodDocumentation(result, method(), true, PlatformHelpService.disabled(), "ValueTable", false); //$NON-NLS-1$
         assertTrue(result.toString().contains("### Найти / Find")); //$NON-NLS-1$
         assertTrue(result.toString().contains("- `Значение` (Строка)\n")); //$NON-NLS-1$
         assertTrue(result.toString().contains("**Returns:** Строка")); //$NON-NLS-1$
@@ -150,7 +150,7 @@ public class PlatformDocumentationServiceTest
         EList<Parameter> params = list(parameter(true, true));
         when(ctor.getParams()).thenReturn(params);
         StringBuilder result = new StringBuilder();
-        PlatformMemberMarkdown.appendCtorDocumentation(result, ctor, 1, false);
+        PlatformMemberMarkdown.appendCtorDocumentation(result, ctor, 1, false, PlatformHelpService.disabled(), "Array", false); //$NON-NLS-1$
         assertTrue(result.toString().contains("### Constructor 1")); //$NON-NLS-1$
         assertTrue(result.toString().contains("- `Value` (String) - *optional*\n")); //$NON-NLS-1$
         assertFalse(result.toString().contains("*out")); //$NON-NLS-1$
@@ -164,7 +164,7 @@ public class PlatformDocumentationServiceTest
         when(event.getName()).thenReturn("OnChange"); //$NON-NLS-1$
         when(event.getParamSet()).thenReturn(params);
         StringBuilder result = new StringBuilder();
-        PlatformMemberMarkdown.appendEventDocumentation(result, event, false);
+        PlatformMemberMarkdown.appendEventDocumentation(result, event, false, PlatformHelpService.disabled(), "Form", false); //$NON-NLS-1$
         assertTrue(result.toString().contains("### OnChange")); //$NON-NLS-1$
         assertTrue(result.toString().contains("- `Value` (String)\n")); //$NON-NLS-1$
         assertFalse(result.toString().contains("*out")); //$NON-NLS-1$
@@ -261,7 +261,7 @@ public class PlatformDocumentationServiceTest
     }
 
     @Test
-    public void builtinMissingOrUnreadableHelpPreservesModelOnlyOutput() throws Exception
+    public void builtinWithoutPageStaysModelOnlyAndUnreadablePageIsNamed() throws Exception
     {
         Method method = method();
         String expected = renderBuiltin(method, false, PlatformHelpService.disabled());
@@ -271,7 +271,8 @@ public class PlatformDocumentationServiceTest
             assertEquals(expected, renderBuiltin(method, false, fixture.help(false)));
             when(fixture.provider.loadPage(fixture.path, Version.LATEST, "en")) //$NON-NLS-1$
                 .thenThrow(new java.io.IOException("Unavailable help page")); //$NON-NLS-1$
-            assertEquals(expected, renderBuiltin(method, false, fixture.help(false)));
+            assertEquals(expected + "\n*The platform help could not be read, so descriptions may be missing.*\n", //$NON-NLS-1$
+                renderBuiltin(method, false, fixture.help(false)));
         }
     }
 

@@ -7,12 +7,15 @@
 package com.ditrix.edt.mcp.server.tools.doc;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.platform.version.Version;
+import com.ditrix.edt.mcp.server.tools.doc.PlatformHelpTree.MemberKind;
 
 /**
  * Unit tests for {@link PlatformHelpService}'s HTML-to-text conversion (issue #299).
@@ -114,9 +117,8 @@ public class PlatformHelpServiceTest
         PlatformHelpService off = PlatformHelpService.disabled();
         assertTrue("the disabled instance must report itself unavailable", !off.isAvailable());
         assertNull(off.typeDescription("AccessToken"));
-        assertNull(off.memberDescription("AccessToken", "Sign"));
-        assertNull(off.methodReturnValue("AccessToken", "Sign"));
-        assertNull(off.methodParameterDescription("Global context", "InputString", -1, 0, "String")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertSame(PlatformHelpPage.NONE, off.memberPage("AccessToken", MemberKind.METHOD, "Sign", "Sign", 0));
+        assertFalse("what was not asked for did not fail", off.readFailed());
     }
 
     @Test
@@ -130,8 +132,10 @@ public class PlatformHelpServiceTest
         // version so every lookup short-circuited - proved nothing.)
         PlatformHelpService service = new PlatformHelpService(Version.LATEST, "en");
         assertNull(service.typeDescription("Z299NoSuchType"));
-        assertNull(service.memberDescription("Z299NoSuchType", "Z299NoSuchMember"));
-        assertNull(service.methodReturnValue("Z299NoSuchType", "Z299NoSuchMember"));
-        assertNull(service.methodParameterDescription("Z299NoSuchType", "Z299NoSuchMember", -1, 0, "Value")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        PlatformHelpPage page =
+            service.memberPage("Z299NoSuchType", MemberKind.METHOD, "Z299NoSuchMember", "Z299NoSuchMember", 0);
+        assertSame(PlatformHelpPage.NONE, page);
+        assertNull(page.description());
+        assertNull(page.returnValue());
     }
 }

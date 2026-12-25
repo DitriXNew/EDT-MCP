@@ -6,20 +6,45 @@
 
 package com.ditrix.edt.mcp.server.tools.doc;
 
+import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import com._1c.g5.v8.dt.platform.doc.PlatformDocProvider;
 import com._1c.g5.v8.dt.platform.doc.PlatformDocTree;
 import com._1c.g5.v8.dt.platform.doc.PlatformDocTreeNode;
 import com._1c.g5.v8.dt.platform.version.Version;
-import com.ditrix.edt.mcp.server.host.Log;
 
 /** Indexes syntax helper nodes by localized type and member names. */
 final class PlatformHelpTree
 {
+    /** The kinds of member pages, told apart by the folder the help files them in. */
+    enum MemberKind
+    {
+        METHOD("/methods/"), //$NON-NLS-1$
+        PROPERTY("/properties/"), //$NON-NLS-1$
+        EVENT("/events/"), //$NON-NLS-1$
+        CONSTRUCTOR("/ctors/"); //$NON-NLS-1$
+
+        private final String folder;
+
+        MemberKind(String folder)
+        {
+            this.folder = folder;
+        }
+
+        /** Whether the node is a page of this kind; a catalog only groups pages. */
+        private boolean owns(PlatformDocTreeNode node)
+        {
+            return !Boolean.TRUE.equals(node.getIsCatalog()) && node.getPath() != null
+                && node.getPath().toLowerCase(Locale.ROOT).contains(folder);
+        }
+    }
+
     private final Version version;
     private final PlatformHelpNames names;
 
@@ -38,9 +63,8 @@ final class PlatformHelpTree
     /** Cache of type name (lower-cased) to its doc node, per platform version. */
     private final Map<String, PlatformDocTreeNode> typeNodes = new HashMap<>();
 
-    /** Cache of "type#member" to its doc node: one member is asked for its description AND its
-     * return, and a subtree walk per question adds up to hundreds on a wide type. */
-    private final Map<String, PlatformDocTreeNode> memberNodes = new HashMap<>();
+    /** The member pages of each type node, read once: a wide type asks for hundreds of members. */
+    private final Map<PlatformDocTreeNode, List<PlatformDocTreeNode>> memberNodes = new HashMap<>();
 
     /**
      * Whether a node is the page of a TYPE rather than of one of some type's members.
@@ -73,10 +97,12 @@ final class PlatformHelpTree
     /**
      * Finds the doc node of a type, caching the result (the tree holds thousands of nodes and a
      * single documentation render asks for the same type many times over).
+     *
+     * @throws IOException when the tree of this platform version cannot be read
      */
-    PlatformDocTreeNode findTypeNode(String typeName)
+    PlatformDocTreeNode findTypeNode(String typeName) throws IOException
     {
-        if (typeName == null || typeName.isEmpty() || version == null || PlatformHelpService.docProvider() == null)
+        if (typeName == null || typeName.isEmpty())
         {
             return null;
         }
@@ -85,25 +111,14 @@ final class PlatformHelpTree
         {
             return typeNodes.get(key);
         }
-        PlatformDocTreeNode found = null;
-        try
+        PlatformDocProvider provider = PlatformHelpService.docProvider();
+        PlatformDocTree tree = provider == null || version == null ? null : provider.getTree(version);
+        // The platform answers a tree it failed to load with an empty one.
+        if (tree == null || children(tree.getRootNode()).isEmpty())
         {
-            PlatformDocTree tree = PlatformHelpService.docProvider().getTree(version);
-            if (tree != null && tree.getRootNode() != null)
-            {
-                found = findTypePage(tree, typeName);
-            }
+            throw new IOException("The platform help tree is not available"); //$NON-NLS-1$
         }
-        catch (Exception | LinkageError e) // NOSONAR optional enrichment, see valueOf
-        {
-            // LinkageError too, not just Exception. Every OTHER path into this walk goes through
-            // read(), which absorbs both because the platform.doc package is an OPTIONAL import - on
-            // an EDT that ships a binary-incompatible one, the first touch of a helper type raises
-            // NoClassDefFoundError. The `documents` probe calls this method DIRECTLY, outside read(),
-            // so without widening the catch here an Error would escape and turn a perfectly usable
-            // model-only lookup into a failed request.
-            Log.info("Platform help tree could not be walked: " + e); //$NON-NLS-1$
-        }
+        PlatformDocTreeNode found = findTypePage(tree, typeName);
         typeNodes.put(key, found);
         return found;
     }
@@ -115,48 +130,75 @@ final class PlatformHelpTree
         return found != null ? found : searchByName(tree.getRootNode(), typeName, 0, true);
     }
 
-    /** Finds a member node under the type's node, matching by the localized node name. */
-    PlatformDocTreeNode findMemberNode(String typeName, String memberName)
+    /**
+     * Finds the page of one member under its type's page. A type may have a method and a property of one name, so the
+     * kind has to agree; the platform's code tells apart two pages of one name. Constructors go by the code alone:
+     * their pages carry a title instead of a name.
+     *
+     * @param typeName the owning type
+     * @param kind the kind of the member
+     * @param name the English name, unused for a constructor
+     * @param nameRu the Russian name, unused for a constructor
+     * @param code the platform's code of the member
+     * @return the node, or {@code null} when the help has no page for the member
+     */
+    PlatformDocTreeNode findMemberNode(String typeName, MemberKind kind, String name, String nameRu, int code)
+        throws IOException
     {
         PlatformDocTreeNode typeNode = findTypeNode(typeName);
-        if (typeNode == null || memberName == null || memberName.isEmpty())
+        if (typeNode == null)
         {
             return null;
         }
-        String key = typeName.toLowerCase(Locale.ROOT) + '#' + memberName.toLowerCase(Locale.ROOT);
-        if (memberNodes.containsKey(key))
+        PlatformDocTreeNode named = null;
+        for (PlatformDocTreeNode node : memberNodes.computeIfAbsent(typeNode, PlatformHelpTree::memberPages))
         {
-            return memberNodes.get(key);
+            if (!kind.owns(node))
+            {
+                continue;
+            }
+            boolean sameCode = node.getId() != null && node.getId().getSubObjectCode() == code;
+            if (kind == MemberKind.CONSTRUCTOR)
+            {
+                if (sameCode)
+                {
+                    return node;
+                }
+            }
+            else if (names.nameMatches(node, name) || names.nameMatches(node, nameRu))
+            {
+                if (sameCode)
+                {
+                    return node;
+                }
+                named = named == null ? node : named;
+            }
         }
-        PlatformDocTreeNode found = searchMember(typeNode, memberName, 0);
-        memberNodes.put(key, found);
-        return found;
+        return named;
+    }
+
+    private static List<PlatformDocTreeNode> memberPages(PlatformDocTreeNode typeNode)
+    {
+        List<PlatformDocTreeNode> pages = new ArrayList<>();
+        collectMembers(typeNode, 0, pages);
+        return pages;
     }
 
     /**
-     * Bounded recursive search for a member page under a type's node. How deep a member sits varies:
-     * AccessToken keeps its methods one level down, Chart groups them further - so the whole subtree
-     * is searched rather than the nesting (or the localized name of the grouping catalogs) guessed.
+     * Bounded walk of the type's subtree. How deep a member sits varies: AccessToken keeps its methods one level
+     * down, Chart groups them further - so the nesting is not guessed.
      */
-    private PlatformDocTreeNode searchMember(PlatformDocTreeNode node, String memberName, int depth)
+    private static void collectMembers(PlatformDocTreeNode node, int depth, List<PlatformDocTreeNode> pages)
     {
         if (depth > MAX_MEMBER_SCAN_DEPTH)
         {
-            return null;
+            return;
         }
         for (PlatformDocTreeNode child : children(node))
         {
-            if (names.nameMatches(child, memberName) && !isTypePage(child))
-            {
-                return child;
-            }
-            PlatformDocTreeNode deeper = searchMember(child, memberName, depth + 1);
-            if (deeper != null)
-            {
-                return deeper;
-            }
+            pages.add(child);
+            collectMembers(child, depth + 1, pages);
         }
-        return null;
     }
 
     /**
