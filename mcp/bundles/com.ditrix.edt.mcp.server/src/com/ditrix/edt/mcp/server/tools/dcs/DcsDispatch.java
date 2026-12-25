@@ -34,7 +34,9 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.DcsAddress;
 import com.ditrix.edt.mcp.server.utils.DcsXmlChunkUpload;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 import com.ditrix.edt.mcp.server.utils.WrittenObjectMarkers;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -63,6 +65,16 @@ final class DcsDispatch
     {
         String reload = ProjectStateChecker.checkoutReloadErrorOrNull(projectName);
         return reload != null ? reload : ProjectStateChecker.modelBuildingErrorOrNull(projectName);
+    }
+
+    /**
+     * The answer to a name no project can have, asked before anything resolves the project: the workspace throws on
+     * it. Not a refusal of {@link #writeGate}, which keeps a chunked upload for a retry.
+     */
+    static String illegalNameErrorOrNull(String projectName)
+    {
+        return WorkspacePaths.projectNameProblem(projectName) == null ? null
+            : ToolResult.error(ProjectContext.notFoundMessage(projectName)).toJson();
     }
 
     record Call(String projectName, String rawFqn, String action, String type, String body,
@@ -96,6 +108,11 @@ final class DcsDispatch
 
         private String dispatchCall(DcsAddress address, Integer limit, int offset, long startedAtMs)
         {
+            String nameError = illegalNameErrorOrNull(projectName);
+            if (nameError != null)
+            {
+                return nameError;
+            }
             if (isMutation(action) && !Boolean.TRUE.equals(GATE_PASSED.get()))
             {
                 String refusal = writeGate.apply(projectName);

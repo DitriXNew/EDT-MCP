@@ -25,6 +25,7 @@ import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.DcsAddress;
 import com.ditrix.edt.mcp.server.utils.DcsXmlChunkUpload;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -157,6 +158,32 @@ public class DcsToolChunkedReplaceTest
         {
             DcsDispatch.writeGate = previous;
         }
+    }
+
+    /** The workspace throws on such a name, so it is answered before the production gate resolves the project. */
+    @Test
+    public void testAFirstChunkWithAnIllegalProjectNameIsAnswered()
+    {
+        Recording tool = new Recording();
+        Map<String, String> first = chunkCall(null, DOC.substring(0, 20), 0, DOC.length());
+        first.put("projectName", "bad/name"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(ToolResult.error(ProjectContext.notFoundMessage("bad/name")).toJson(), //$NON-NLS-1$
+            tool.execute(first));
+        assertEquals("nothing is read or staged for it", 0, tool.probes); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testALaterChunkWithAnIllegalProjectNameIsAnsweredAndEndsItsUpload()
+    {
+        Recording tool = new Recording();
+        String id = issued(tool.execute(chunkCall(null, DOC.substring(0, 20), 0, DOC.length())));
+        assertEquals(20, DcsXmlChunkUpload.SHARED.receivedChars(id));
+        Map<String, String> next = chunkCall(id, DOC.substring(20), 20, DOC.length());
+        next.put("projectName", "bad/name"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(ToolResult.error(ProjectContext.notFoundMessage("bad/name")).toJson(), //$NON-NLS-1$
+            tool.execute(next));
+        assertEquals("the refused chunk ends its upload", -1, DcsXmlChunkUpload.SHARED.receivedChars(id)); //$NON-NLS-1$
+        assertEquals(0, tool.commits.size());
     }
 
     /** The commit a completing chunk starts does not ask the write gate again: the same call has just passed it. */

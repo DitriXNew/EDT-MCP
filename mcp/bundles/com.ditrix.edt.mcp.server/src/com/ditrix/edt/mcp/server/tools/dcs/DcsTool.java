@@ -162,6 +162,11 @@ public class DcsTool implements IMcpTool
     String executeChunk(Map<String, String> params, DcsDispatch.Call call, DcsAddress address)
     {
         String projectName = call.projectName();
+        String nameError = DcsDispatch.illegalNameErrorOrNull(projectName);
+        if (nameError != null)
+        {
+            return nameError;
+        }
         // Before the staging: a refused chunk leaves the upload as it was, so the same chunk can be sent again.
         String refusal = DcsDispatch.writeGate.apply(projectName);
         if (refusal != null)

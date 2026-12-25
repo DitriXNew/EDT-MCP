@@ -41,6 +41,7 @@ import com.ditrix.edt.mcp.server.utils.WriteScope;
 import com.ditrix.edt.mcp.server.utils.DcsReplaceTestCatalogues;
 import com.ditrix.edt.mcp.server.utils.DcsAddress;
 import com.ditrix.edt.mcp.server.utils.DcsModelComparison;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -332,6 +333,27 @@ public class DcsToolTest
         {
             DcsDispatch.writeGate = production;
         }
+    }
+
+    @Test
+    public void testAnIllegalProjectNameIsAnsweredInARead()
+    {
+        var call = baseGet("Report.Sales#/dataSets/Sales", "dataSet"); //$NON-NLS-1$ //$NON-NLS-2$
+        call.put("projectName", "bad/name"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(ToolResult.error(ProjectContext.notFoundMessage("bad/name")).toJson(), //$NON-NLS-1$
+            new DcsTool().execute(call));
+    }
+
+    /** The workspace throws on such a name, so it is answered before the production gate resolves the project. */
+    @Test
+    public void testAnIllegalProjectNameIsAnsweredInAMutation()
+    {
+        var call = baseGet("Report.Sales#/dataSets/Sales", "dataSet"); //$NON-NLS-1$ //$NON-NLS-2$
+        call.put("projectName", "bad/name"); //$NON-NLS-1$ //$NON-NLS-2$
+        call.put("action", "update"); //$NON-NLS-1$ //$NON-NLS-2$
+        call.put("body", "{\"query\":\"SELECT 1\"}"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(ToolResult.error(ProjectContext.notFoundMessage("bad/name")).toJson(), //$NON-NLS-1$
+            new DcsTool().execute(call));
     }
 
     @Test
