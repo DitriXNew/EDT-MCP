@@ -1552,8 +1552,11 @@ public class MetadataReferenceService
             String sourcePath, boolean producedType)
         {
             EStructuralFeature feature = ref.getFeature();
-            String name = feature == null ? null : feature.getName();
-            String label = producedType ? "Type: " + (name == null ? "" : name) : name;
+            String label = feature == null ? null : feature.getName();
+            if (producedType)
+            {
+                label = "Type: " + (label == null ? "" : label);
+            }
             ReferenceInfo info = new ReferenceInfo(category, sourcePath, label, sourceObject);
             EventSubscription subscription = sourceSubscription(sourceObject, feature);
             if (subscription != null)

@@ -216,7 +216,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
     /** An IDE start; {@code download} is true only when the user accepted the download question. */
     String start(boolean rebuild, boolean download) { return indexJobs.request(false, rebuild, download).jobId(); }
 
-    static String reason(Throwable failure) {
+    static String failureReason(Throwable failure) {
         String message = failure.getMessage();
         return message == null || message.isBlank() ? failure.getClass().getSimpleName() : message;
     }
@@ -405,7 +405,7 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
         void closePrior() {
             if (priorVectors != null) {
                 try { priorVectors.close(); }
-                catch (IOException e) { progress("Cannot close previous vector reader: " + reason(e)); }
+                catch (IOException e) { progress("Cannot close previous vector reader: " + failureReason(e)); }
                 finally { priorVectors = null; }
             }
         }
@@ -474,14 +474,14 @@ final class KeywordSearchService implements SemanticSearchService, SemanticJobSo
             if (priorVectors == null) { return null; }
             KeywordIndex.PriorVector old;
             try { old = priorVectors.get(method.key()); }
-            catch (IOException e) { progress("Cannot reuse prior vector: " + reason(e)); return null; }
+            catch (IOException e) { progress("Cannot reuse prior vector: " + failureReason(e)); return null; }
             return old != null && old.embedHash().equals(MethodExtractor.hash(method.embedText())) ? old : null;
         }
 
         boolean stopping() { return stopReason != null; }
         // Classified by the exception, not by the stop flag: a real failure raised before a stop still counts.
         void failVector(IOException e) {
-            String reason = reason(e);
+            String reason = failureReason(e);
             vectorError = reason;
             if (stopped(e)) { vectorStopped = true; } else { vectorFailure = reason; }
         }
