@@ -114,7 +114,7 @@ public class TechLogTest
         {
             java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/London"));
             assertEquals(java.time.LocalDateTime.parse("2026-10-25T01:00"), TechLogReader.lowerBound("2026-10-25T00:30:00Z"));
-            assertEquals(java.time.LocalDateTime.parse("2026-10-25T02:00"), TechLogReader.upperBound("2026-10-25T01:30:00Z"));
+            assertEquals(java.time.LocalDateTime.parse("2026-10-25T01:59:59.999999999"), TechLogReader.upperBound("2026-10-25T01:30:00Z"));
             // A bound in the other occurrence, or outside the repeated hour, is converted as before.
             assertEquals(java.time.LocalDateTime.parse("2026-10-25T01:30"), TechLogReader.lowerBound("2026-10-25T01:30:00Z"));
             assertEquals(java.time.LocalDateTime.parse("2026-10-25T01:30"), TechLogReader.upperBound("2026-10-25T00:30:00Z"));
@@ -123,6 +123,9 @@ public class TechLogTest
             // Written at 01:20 in the second occurrence, 01:20Z: inside the instant window.
             Path log = file(event("CALL", "1").replace("2026-11-15T23:43:10", "2026-10-25T01:20:00") + "\n");
             assertEquals(1, TechLogReader.read(log, 1, 10, "2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z").events.size());
+            // 02:00 ends the repeated hour and is written once, as 02:00Z: after the window, so it stays out.
+            Path end = file(event("EXCP", "0").replace("2026-11-15T23:43:10", "2026-10-25T02:00:00") + "\n");
+            assertEquals(0, TechLogReader.read(end, 1, 10, "2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z").events.size());
             // A reversed instant window stays refused in either occurrence, although its widened bounds are in order.
             for (String[] w : new String[][] { { "2026-10-25T00:45:00Z", "2026-10-25T00:15:00Z" }, { "2026-10-25T01:45:00Z", "2026-10-25T01:15:00Z" } })
             {
