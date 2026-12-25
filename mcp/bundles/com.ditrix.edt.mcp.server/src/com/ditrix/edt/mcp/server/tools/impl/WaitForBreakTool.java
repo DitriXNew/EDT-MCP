@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.Map;
+import java.util.function.Consumer;
 
 import org.eclipse.debug.core.DebugException;
 import org.eclipse.debug.core.model.IDebugTarget;
@@ -62,6 +63,13 @@ public class WaitForBreakTool implements IMcpTool
 
     /** Hard cap on the wait window, leaving room for the HTTP response. */
     static final int MAX_TIMEOUT = ToolWaitBudget.MAX_DEBUG_WAIT_SECONDS;
+
+    /**
+     * Test seam: called with the session id whenever this tool starts waiting for a suspend, and
+     * {@code null} in production. It lets a test prove that an ended session is answered without any
+     * wait, which a wall-clock check cannot do when the call is queued behind other jobs.
+     */
+    static volatile Consumer<String> waitStarted; // NOSONAR a test seam, only ever replaced whole
 
     @Override
     public String getName()
@@ -128,6 +136,15 @@ public class WaitForBreakTool implements IMcpTool
             () -> executeBounded(params, timeout));
     }
 
+    private static void noteWaitStarted(String applicationId)
+    {
+        Consumer<String> seam = waitStarted;
+        if (seam != null)
+        {
+            seam.accept(applicationId);
+        }
+    }
+
     private String executeBounded(Map<String, String> params, int timeout)
     {
         String applicationId = JsonUtils.extractStringArgument(params, McpKeys.APPLICATION_ID);
@@ -173,6 +190,7 @@ public class WaitForBreakTool implements IMcpTool
         // snapshot machinery (frames/variables/eval/step) works unchanged.
         if (serverTarget != null && !registry.hasSnapshot(applicationId))
         {
+            noteWaitStarted(applicationId);
             return waitOnServerTarget(registry, serverTarget, applicationId, timeout, autoResolved);
         }
 
@@ -184,6 +202,7 @@ public class WaitForBreakTool implements IMcpTool
         try
         {
             String waitedId = applicationId;
+            noteWaitStarted(waitedId);
             DebugSessionEnd.Outcome outcome = DebugSessionEnd.await(registry, waitedId,
                 ToolWaitBudget.innerWaitMs(timeout * 1000L),
                 DebugSessionEnd.endedDuringWait(registry, waitedId, liveAtStart));

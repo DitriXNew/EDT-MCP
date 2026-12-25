@@ -14,7 +14,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.eclipse.debug.core.model.IStackFrame;
 import org.eclipse.debug.core.model.IThread;
@@ -241,33 +243,52 @@ public class WaitForBreakToolTest
     {
         // A session that ended (TERMINATE event or terminate_launch) is marked in the registry: a wait
         // on its id answers "terminated" at once instead of waiting out the window as a "timeout".
+        // "At once" is proved by the wait never starting, not by a clock: the call is scheduled as a
+        // job, and a busy runner can delay that by seconds while the answer itself is immediate.
         DebugSessionRegistry registry = DebugSessionRegistry.get();
         registry.clear();
         registry.markEnded("launch:EndedCfg"); //$NON-NLS-1$
+        List<String> waits = new CopyOnWriteArrayList<>();
+        WaitForBreakTool.waitStarted = waits::add;
+        try
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("applicationId", "launch:EndedCfg"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("timeout", "20"); //$NON-NLS-1$ //$NON-NLS-2$
+            String result = new WaitForBreakTool().execute(params);
 
-        Map<String, String> params = new HashMap<>();
-        params.put("applicationId", "launch:EndedCfg"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("timeout", "20"); //$NON-NLS-1$ //$NON-NLS-2$
-        long started = System.currentTimeMillis();
-        String result = new WaitForBreakTool().execute(params);
-        long elapsed = System.currentTimeMillis() - started;
-
-        assertTrue(result, result.contains("\"hit\":false")); //$NON-NLS-1$
-        assertTrue(result, result.contains("\"reason\":\"terminated\"")); //$NON-NLS-1$
-        assertTrue("an ended session must not be waited on, took " + elapsed + " ms", elapsed < 5000L); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(result, result.contains("\"hit\":false")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"reason\":\"terminated\"")); //$NON-NLS-1$
+            assertTrue("an ended session must not be waited on, waits: " + waits, waits.isEmpty()); //$NON-NLS-1$
+        }
+        finally
+        {
+            WaitForBreakTool.waitStarted = null;
+        }
     }
 
     @Test
     public void testExecuteOnAnUnknownIdStillTimesOut()
     {
         // An id nothing is known about keeps the benign timeout: it may belong to a session that is
-        // about to suspend before the listener saw it.
+        // about to suspend before the listener saw it. It is waited on, which also shows the wait seam
+        // the ended-session test relies on is reached.
         DebugSessionRegistry.get().clear();
-        Map<String, String> params = new HashMap<>();
-        params.put("applicationId", "launch:NeverSeenCfg"); //$NON-NLS-1$ //$NON-NLS-2$
-        params.put("timeout", "1"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new WaitForBreakTool().execute(params);
+        List<String> waits = new CopyOnWriteArrayList<>();
+        WaitForBreakTool.waitStarted = waits::add;
+        try
+        {
+            Map<String, String> params = new HashMap<>();
+            params.put("applicationId", "launch:NeverSeenCfg"); //$NON-NLS-1$ //$NON-NLS-2$
+            params.put("timeout", "1"); //$NON-NLS-1$ //$NON-NLS-2$
+            String result = new WaitForBreakTool().execute(params);
 
-        assertTrue(result, result.contains("\"reason\":\"timeout\"")); //$NON-NLS-1$
+            assertTrue(result, result.contains("\"reason\":\"timeout\"")); //$NON-NLS-1$
+            assertEquals(List.of("launch:NeverSeenCfg"), waits); //$NON-NLS-1$
+        }
+        finally
+        {
+            WaitForBreakTool.waitStarted = null;
+        }
     }
 }
