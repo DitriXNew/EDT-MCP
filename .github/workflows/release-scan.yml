@@ -1,0 +1,132 @@
+name: Release scan
+
+# Release against release, by hand, while a release is being prepared: a published version against
+# another, or a build of the current master against the latest release before the tag exists.
+# Pull requests and master pushes are scanned by the scan job of E2E 2026.2 (e2e-tests.yml).
+# Advisory like that job: findings are a warning and result.yaml in the release-scan artifact.
+# What the scanner checks and how to read the result: tests/release_scan/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Version to scan (X.Y.Z); empty means the latest release; master means a build of the current master"
+        required: false
+        type: string
+      baseline:
+        description: "Version to compare with (X.Y.Z or no); empty means the release before it, or the latest release for master"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  EDT_CHANNEL: "2026.2"
+  EDT_P2: "https://edt.1c.ru/downloads/releases/ruby/2026.2/"
+
+jobs:
+  scan:
+    name: Scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # EDT 2026.2 runs on Java 25.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Install Xvfb and the GTK runtime
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/microsoft-prod.list || true
+          sudo apt-get update || true
+          for p in libgtk-3-0t64 libxtst6 libgl1 libasound2t64 libsecret-1-0 libnss3 libwebkit2gtk-4.1-0 fonts-dejavu; do
+            sudo apt-get install -y --no-install-recommends "$p" 2>/dev/null || true
+          done
+          sudo apt-get install -y --no-install-recommends xvfb
+
+      # The channel is replaced in place on every EDT service release, so the served build is part of the key:
+      # a new build gets a fresh base instead of a stale one overlaid with new jars.
+      - name: EDT base cache key
+        id: edt
+        run: |
+          set -euo pipefail
+          build=$(bash .github/scripts/edt-pin.sh "$EDT_CHANNEL" "$EDT_P2")
+          echo "key=release-scan-edt-$EDT_CHANNEL-$build-${{ hashFiles('tests/release_scan/scanner/release.py') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the EDT base
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: tests/release_scan/cache/edt-${{ env.EDT_CHANNEL }}
+          key: ${{ steps.edt.outputs.key }}
+
+      - name: Set up Maven
+        if: inputs.release == 'master'
+        uses: ./.github/actions/setup-maven
+
+      - name: Build the plugin
+        if: inputs.release == 'master'
+        working-directory: mcp
+        env:
+          MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C -DskipTests
+
+      - name: Scan
+        shell: bash
+        env:
+          RELEASE: ${{ inputs.release }}
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          set -uo pipefail
+          args=(--edt-version "$EDT_CHANNEL" --java "$JAVA_HOME" --out scan)
+          if [ "$RELEASE" = master ]; then
+            name="master-${GITHUB_SHA::9}"
+            args+=(--site mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository --source . --name "$name")
+          else
+            name=""
+            args+=(--release "${RELEASE:-latest}")
+          fi
+          if [ -n "$BASELINE" ]; then
+            args+=(--baseline "$BASELINE")
+          fi
+          python3 tests/release_scan/scan.py "${args[@]}" 2>&1 | tee scan.log
+          code=${PIPESTATUS[0]}
+          result=$(ls scan/${name:-*}/result.yaml 2>/dev/null | head -n 1)
+          if [ -z "$result" ]; then
+            echo "::warning title=Release scan::The scan did not finish (exit code $code): see this step's log"
+          elif ! head -n 1 "$result" | grep -q '"result": "clean"'; then
+            echo "::warning title=Release scan::Problems found: see result.yaml in the release-scan artifact"
+          fi
+
+      # Saved whatever the scan found, so that a red run does not make the next one install EDT again.
+      - name: Save the EDT base
+        if: always() && steps.restore.outputs.cache-hit != 'true' && hashFiles(format('tests/release_scan/cache/edt-{0}/ready', env.EDT_CHANNEL)) != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: tests/release_scan/cache/edt-${{ env.EDT_CHANNEL }}
+          key: ${{ steps.edt.outputs.key }}
+
+      - name: Show the summary
+        if: always()
+        shell: bash
+        run: |
+          for f in scan/*/result.yaml; do
+            [ ! -f "$f" ] || { echo '```yaml'; cat "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+          [ ! -f scan.log ] || { echo '```text'; cat scan.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-scan
+          path: |
+            scan
+            scan.log
+          if-no-files-found: ignore
+          overwrite: true
