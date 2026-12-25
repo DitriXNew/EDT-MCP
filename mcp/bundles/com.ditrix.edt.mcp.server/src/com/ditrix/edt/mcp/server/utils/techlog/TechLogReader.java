@@ -135,8 +135,9 @@ public final class TechLogReader
      * A window bound converted to the local time the log is written in. When the clocks go back, the log writes
      * the repeated hour twice without an offset, so an instant in it cannot be told from the other occurrence:
      * a {@code from} in the first occurrence moves down to the start of the repeated hour, and a {@code to} in
-     * the second moves up to its end. The window then holds every event of the instant window, and at most some
-     * of the other occurrence; converted one by one, the two bounds could meet or cross.
+     * the second moves up to just before its end, which is written once and stays outside. The window then holds
+     * every event of the instant window, and at most some of the other occurrence; converted one by one, the two
+     * bounds could meet or cross.
      */
     static LocalDateTime bound(String value, boolean lower, ZoneId zone)
     {
@@ -149,7 +150,7 @@ public final class TechLogReader
         {
             boolean firstOccurrence = local.getOffset().equals(transition.getOffsetBefore());
             if (lower && firstOccurrence) return transition.getDateTimeAfter();
-            if (!lower && !firstOccurrence) return transition.getDateTimeBefore();
+            if (!lower && !firstOccurrence) return transition.getDateTimeBefore().minusNanos(1);
         }
         return local.toLocalDateTime();
     }
