@@ -14,9 +14,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.handly.xtext.ui.editor.IHandlyXtextDocument;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.contentassist.ContentAssistant;
@@ -36,6 +39,8 @@ import org.eclipse.xtext.ui.editor.XtextSourceViewer;
 import org.eclipse.xtext.ui.editor.model.IXtextDocument;
 
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.BslScopeCaches;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -233,6 +238,15 @@ public class GetContentAssistTool implements IMcpTool
         }
     }
 
+    /** Tells an empty list the engine really gave from one that hides a failure. */
+    static final class Outcome
+    {
+        /** The polling loop ended without a proposal. */
+        boolean empty;
+        /** The failure of the last computation, or {@code null} when it returned. */
+        Exception lastFailure;
+    }
+
     /**
      * Gets content assist proposals at the specified position.
      * Must run on UI thread to access editors.
@@ -265,16 +279,44 @@ public class GetContentAssistTool implements IMcpTool
                 + "'. Use list_modules to find the modules that exist.").toJson(); //$NON-NLS-1$
         }
 
-        final IFile targetFile = file;
+        // Xtext swallows the failure of a scope without an index, and the answer would be an empty success.
+        BslScopeCaches.dropScopesWithoutIndex(file.getProject());
 
+        return answerOnHost(file, outcome -> executeOnUiThread(file, request, outcome));
+    }
+
+    /** The work done in the editor; it records how the computation ended. */
+    interface EditorWork
+    {
+        String run(Outcome outcome) throws Exception; // NOSONAR the editor API declares it
+    }
+
+    /** Runs the editor work on the host and refuses an empty success that hides a failure. */
+    static String answerOnHost(IFile file, EditorWork work)
+    {
+        Outcome outcome = new Outcome();
+        String result = runOnHost(work, outcome);
+        // Checked here and not on the UI thread: finding the base project may take EDT locks.
+        boolean lostIndex = outcome.empty && BslScopeCaches.dropScopesWithoutIndex(file.getProject());
+        if (lostIndex)
+        {
+            // The scopes are gone now, and the editor work links the open module again.
+            outcome = new Outcome();
+            result = runOnHost(work, outcome);
+            lostIndex = outcome.empty && BslScopeCaches.dropScopesWithoutIndex(file.getProject());
+        }
+        return refuseHiddenFailure(result, outcome, ModuleAddressAnswer.ofFile(file).label(), lostIndex);
+    }
+
+    private static String runOnHost(EditorWork work, Outcome outcome)
+    {
         AtomicReference<String> resultRef = new AtomicReference<>();
 
         // Execute on UI thread
         ReadToolExecution.dispatch(() -> {
             try
             {
-                String result = executeOnUiThread(targetFile, request);
-                resultRef.set(result);
+                resultRef.set(work.run(outcome));
             }
             catch (Exception e)
             {
@@ -287,9 +329,38 @@ public class GetContentAssistTool implements IMcpTool
     }
 
     /**
+     * Replaces an empty success that hides a failure with an error.
+     *
+     * @param result the tool's answer
+     * @param outcome how the computation ended
+     * @param module the module as the answer names it
+     * @param lostIndex whether EDT's cached scopes had no index when the computation ended
+     * @return the answer, or the error
+     */
+    static String refuseHiddenFailure(String result, Outcome outcome, String module, boolean lostIndex)
+    {
+        if (!outcome.empty)
+        {
+            return result;
+        }
+        if (lostIndex)
+        {
+            return ToolResult.error("No proposals could be computed for module '" + module //$NON-NLS-1$
+                + "': EDT was rebuilding its index. Repeat the call.").toJson(); //$NON-NLS-1$
+        }
+        if (outcome.lastFailure != null)
+        {
+            return ToolResult.error("EDT failed to compute proposals for module '" + module + "': " //$NON-NLS-1$ //$NON-NLS-2$
+                + PlatformFailures.withoutObjectIdentity(PlatformFailures.describe(outcome.lastFailure))
+                + ". Check the module with get_project_errors, then try again; the EDT log has the details.").toJson(); //$NON-NLS-1$
+        }
+        return result;
+    }
+
+    /**
      * Executes content assist on UI thread.
      */
-    private String executeOnUiThread(IFile file, ContentAssistRequest request) throws Exception
+    private String executeOnUiThread(IFile file, ContentAssistRequest request, Outcome outcome) throws Exception
     {
         IWorkbenchWindow window = PlatformUI.getWorkbench().getActiveWorkbenchWindow();
         if (window == null)
@@ -329,11 +400,11 @@ public class GetContentAssistTool implements IMcpTool
             return ToolResult.error("Could not get document").toJson(); //$NON-NLS-1$
         }
         
-        return openAtLine(file, request, xtextEditor, sourceViewer, document);
+        return openAtLine(file, request, xtextEditor, sourceViewer, document, outcome);
     }
 
     private String openAtLine(IFile file, ContentAssistRequest request, XtextEditor xtextEditor,
-        ISourceViewer sourceViewer, IDocument document) throws Exception
+        ISourceViewer sourceViewer, IDocument document, Outcome outcome) throws Exception
     {
         // Calculate offset from line and column (1-based to 0-based)
         int offset;
@@ -376,6 +447,8 @@ public class GetContentAssistTool implements IMcpTool
                 "Xtext editor not ready for content assist (resource still loading). Please retry.").toJson(); //$NON-NLS-1$
         }
 
+        linkAgainAfterLostIndex(xtextSourceViewer.getXtextDocument());
+
         // Get content assist processor
         // We need to get it from the content assistant that's configured in the viewer
         ContentAssistant contentAssistant = (ContentAssistant) xtextSourceViewer.getContentAssistant();
@@ -402,12 +475,23 @@ public class GetContentAssistTool implements IMcpTool
             return ToolResult.error("No content assist processor for content type: " + contentType).toJson(); //$NON-NLS-1$
         }
 
-        ICompletionProposal[] proposals = computeStableProposals(processor, sourceViewer, offset);
+        ICompletionProposal[] proposals = computeStableProposals(processor, sourceViewer, offset, outcome);
 
         // Format results
         return formatProposals(proposals, request.maxProposals, request.proposalOffset,
                                request.containsFilter, request.extendedDocumentation,
                                request.line, request.column, ModuleAddressAnswer.ofFile(file));
+    }
+
+    /** Links the open module again, as EDT does when it opens an editor, but only when its scopes lost their index. */
+    static void linkAgainAfterLostIndex(IXtextDocument document)
+    {
+        if (document instanceof IHandlyXtextDocument open && Boolean.TRUE.equals(
+            open.tryReadOnly(BslScopeCaches::isLinkedWithoutIndex, () -> Boolean.FALSE)))
+        {
+            Log.info("An open BSL module was linked without an index; linking it again"); //$NON-NLS-1$
+            open.reconcile(true, new NullProgressMonitor());
+        }
     }
 
     /**
@@ -423,19 +507,29 @@ public class GetContentAssistTool implements IMcpTool
      * @param processor the content-assist processor for the content type at the offset
      * @param viewer the source viewer
      * @param offset the document offset to complete at
-     * @return the stabilized proposal array (never null; empty only if the position truly has none)
+     * @param outcome receives how the computation ended
+     * @return the stabilized proposal array (never null)
      */
     private ICompletionProposal[] computeStableProposals(IContentAssistProcessor processor,
-        ISourceViewer viewer, int offset)
+        ISourceViewer viewer, int offset, Outcome outcome)
     {
         long deadline = System.currentTimeMillis() + PROPOSAL_STABILIZE_TIMEOUT_MS;
-        ICompletionProposal[] best = safeCompute(processor, viewer, offset);
-        while (System.currentTimeMillis() < deadline) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
-        {
-            int bestCount = best.length;
+        return settle(() -> processor.computeCompletionProposals(viewer, offset), () -> {
             pumpUi(viewer);
             sleepQuietly(PROPOSAL_STABILIZE_POLL_MS);
-            ICompletionProposal[] next = safeCompute(processor, viewer, offset);
+        }, () -> System.currentTimeMillis() < deadline, outcome);
+    }
+
+    /** The loop of {@link #computeStableProposals} with the engine, the pause and the clock injected. */
+    static ICompletionProposal[] settle(Supplier<ICompletionProposal[]> engine, Runnable pause,
+        BooleanSupplier timeLeft, Outcome outcome)
+    {
+        ICompletionProposal[] best = safeCompute(engine, outcome);
+        while (timeLeft.getAsBoolean()) // NOSONAR intentional multiple loop exits; restructuring with flags would reduce readability
+        {
+            int bestCount = best.length;
+            pause.run();
+            ICompletionProposal[] next = safeCompute(engine, outcome);
             if (next.length > bestCount)
             {
                 best = next; // still warming - more proposals appeared; keep the larger set and retry
@@ -445,26 +539,29 @@ public class GetContentAssistTool implements IMcpTool
             {
                 break; // non-empty and no longer growing -> warmed and stable
             }
-            // still empty -> keep polling until the bound, then accept the (genuinely-empty) result
+            // still empty -> keep polling until the bound
         }
+        outcome.empty = best.length == 0;
         return best;
     }
 
     /**
      * Computes proposals once, never returning null and never throwing - a null result or an
      * exception becomes an empty array so the stabilization loop treats it as "not ready yet".
+     * The outcome keeps the failure of the last computation only.
      */
-    private static ICompletionProposal[] safeCompute(IContentAssistProcessor processor,
-        ISourceViewer viewer, int offset)
+    private static ICompletionProposal[] safeCompute(Supplier<ICompletionProposal[]> engine, Outcome outcome)
     {
         try
         {
-            ICompletionProposal[] proposals = processor.computeCompletionProposals(viewer, offset);
+            ICompletionProposal[] proposals = engine.get();
+            outcome.lastFailure = null;
             return proposals != null ? proposals : EMPTY_PROPOSALS;
         }
         catch (Exception e)
         {
             Log.error("Error computing content-assist proposals", e); //$NON-NLS-1$
+            outcome.lastFailure = e;
             return EMPTY_PROPOSALS;
         }
     }

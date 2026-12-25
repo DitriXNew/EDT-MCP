@@ -68,8 +68,8 @@ final class DcsDispatch
     }
 
     /**
-     * The answer to a name no project can have, asked before anything resolves the project: the workspace throws on
-     * it. Not a refusal of {@link #writeGate}, which keeps a chunked upload for a retry.
+     * The answer to a name no project can have, asked before a chunk reaches the staging: it ends the upload with
+     * this error, not with a project mismatch. Not a refusal of {@link #writeGate}, which keeps the upload for a retry.
      */
     static String illegalNameErrorOrNull(String projectName)
     {

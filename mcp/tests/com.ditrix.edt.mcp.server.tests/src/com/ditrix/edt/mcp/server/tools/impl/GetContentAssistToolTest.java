@@ -271,6 +271,148 @@ public class GetContentAssistToolTest
         assertTrue(result, result.contains("Invalid line or column number")); //$NON-NLS-1$
     }
 
+    /** The test has no workbench, so the call fails at the editor: the scopes must be gone by then. */
+    @Test
+    public void testScopesWithoutAnIndexAreDroppedBeforeTheEditorOpens() throws Exception
+    {
+        var scopes = new com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider();
+        var services = mock(org.eclipse.xtext.resource.IResourceServiceProvider.class);
+        when(services.get(com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider.class)).thenReturn(scopes);
+        var registry = org.eclipse.xtext.resource.IResourceServiceProvider.Registry.INSTANCE.getExtensionToFactoryMap();
+        Object previous = registry.put("bsl", services); //$NON-NLS-1$
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            var noIndex = com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe();
+            scopes.addPropertyScope(fixture.project(),
+                mock(org.eclipse.xtext.scoping.IScope.class, call -> { throw noIndex; }));
+
+            String result = fixture.call(new GetContentAssistTool(),
+                Map.of("fqn", "CommonModule.EnglishName", "line", "1", "column", "1")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue("the scope without an index is gone", scopes.getPropertyScope(fixture.project()) == null); //$NON-NLS-1$
+        }
+        finally
+        {
+            if (previous == null)
+            {
+                registry.remove("bsl"); //$NON-NLS-1$
+            }
+            else
+            {
+                registry.put("bsl", previous); //$NON-NLS-1$
+            }
+        }
+    }
+
+    /** Runs the loop over the given computations; a {@code RuntimeException} entry is thrown. */
+    private static GetContentAssistTool.Outcome settle(Object... computations)
+    {
+        var steps = java.util.List.of(computations).iterator();
+        var outcome = new GetContentAssistTool.Outcome();
+        settle(outcome, steps);
+        return outcome;
+    }
+
+    private static void settle(GetContentAssistTool.Outcome outcome, java.util.Iterator<Object> steps)
+    {
+        GetContentAssistTool.settle(() -> {
+            Object step = steps.next();
+            if (step instanceof RuntimeException failure)
+            {
+                throw failure;
+            }
+            return (ICompletionProposal[])step;
+        }, () -> { }, steps::hasNext, outcome);
+    }
+
+    @Test
+    public void testOnlyAModuleLinkedWithoutAnIndexIsLinkedAgain()
+    {
+        for (boolean lost : new boolean[] {true, false})
+        {
+            var document = mock(org.eclipse.handly.xtext.ui.editor.IHandlyXtextDocument.class,
+                call -> "tryReadOnly".equals(call.getMethod().getName()) ? Boolean.valueOf(lost) : null); //$NON-NLS-1$
+            GetContentAssistTool.linkAgainAfterLostIndex(document);
+            org.mockito.Mockito.verify(document, org.mockito.Mockito.times(lost ? 1 : 0))
+                .reconcile(org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.any());
+        }
+    }
+
+    @Test
+    public void testOnlyAnEmptyListThatHidesAFailureIsRefused()
+    {
+        ICompletionProposal[] none = {};
+        ICompletionProposal[] one = { proposal("Add") }; //$NON-NLS-1$
+        var failure = new IllegalStateException("scope broke"); //$NON-NLS-1$
+
+        String error = GetContentAssistTool.refuseHiddenFailure("ok", settle(none, failure), "M", false); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(error, error.contains("\"success\":false") && error.contains("scope broke") //$NON-NLS-1$ //$NON-NLS-2$
+            && error.contains("get_project_errors")); //$NON-NLS-1$
+        assertEquals("a later empty list is genuine", "ok", //$NON-NLS-1$ //$NON-NLS-2$
+            GetContentAssistTool.refuseHiddenFailure("ok", settle(failure, none), "M", false)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("proposals were found", "ok", GetContentAssistTool.refuseHiddenFailure("ok", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            settle(one, failure), "M", true)); //$NON-NLS-1$
+
+        error = GetContentAssistTool.refuseHiddenFailure("ok", settle(none, none), "M", true); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(error, error.contains("\"success\":false") && error.contains("Repeat the call")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** The host call around the polling loop: the engine's failure and the scopes lost during it reach the answer. */
+    @Test
+    public void testAFailureDuringTheComputationIsNotAnsweredAsAnEmptySuccess() throws Exception
+    {
+        var scopes = new com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider();
+        var services = mock(org.eclipse.xtext.resource.IResourceServiceProvider.class);
+        when(services.get(com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider.class)).thenReturn(scopes);
+        var registry = org.eclipse.xtext.resource.IResourceServiceProvider.Registry.INSTANCE.getExtensionToFactoryMap();
+        Object previous = registry.put("bsl", services); //$NON-NLS-1$
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            var file = fixture.project().getFile("src/CommonModules/EnglishName/Module.bsl"); //$NON-NLS-1$
+            var noIndex = com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe();
+            Object none = new ICompletionProposal[0];
+
+            String result = GetContentAssistTool.answerOnHost(file, outcome -> {
+                scopes.addPropertyScope(fixture.project(),
+                    mock(org.eclipse.xtext.scoping.IScope.class, call -> { throw noIndex; }));
+                settle(outcome, java.util.List.of(none).iterator()); // Xtext hides the failure
+                return "ok"; //$NON-NLS-1$
+            });
+            assertTrue(result, result.contains("Repeat the call")); //$NON-NLS-1$
+
+            int[] runs = {0};
+            result = GetContentAssistTool.answerOnHost(file, outcome -> {
+                if (++runs[0] == 1)
+                {
+                    scopes.addPropertyScope(fixture.project(),
+                        mock(org.eclipse.xtext.scoping.IScope.class, call -> { throw noIndex; }));
+                }
+                settle(outcome, java.util.List.of(none).iterator());
+                return "run " + runs[0]; //$NON-NLS-1$
+            });
+            assertEquals("computed again once the scopes are dropped", "run 2", result); //$NON-NLS-1$ //$NON-NLS-2$
+
+            Object failure = new IllegalStateException("scope broke"); //$NON-NLS-1$
+            result = GetContentAssistTool.answerOnHost(file, outcome -> {
+                settle(outcome, java.util.List.of(none, failure).iterator());
+                return "ok"; //$NON-NLS-1$
+            });
+            assertTrue(result, result.contains("scope broke")); //$NON-NLS-1$
+        }
+        finally
+        {
+            if (previous == null)
+            {
+                registry.remove("bsl"); //$NON-NLS-1$
+            }
+            else
+            {
+                registry.put("bsl", previous); //$NON-NLS-1$
+            }
+        }
+    }
+
     private static com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer module(String fqn, String moduleType)
     {
         return com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.of(

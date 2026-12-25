@@ -64,6 +64,7 @@ import com.ditrix.edt.mcp.server.utils.AdoptedModuleStateTestFixtures;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.MockLocations;
+import com.ditrix.edt.mcp.server.utils.MockWorkspace;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -92,7 +93,7 @@ public class WriteModuleSourceContentHashTest
     @Before
     public void setUp() throws Exception
     {
-        IWorkspace workspace = (IWorkspace) mock(Class.forName("org.eclipse.core.internal.resources.Workspace")); //$NON-NLS-1$
+        IWorkspace workspace = MockWorkspace.create();
         tree = new Tree(workspace);
         IWorkspaceRoot root = mock(IWorkspaceRoot.class);
         when(workspace.getRoot()).thenReturn(root);

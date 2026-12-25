@@ -59,6 +59,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.MockLocations;
+import com.ditrix.edt.mcp.server.utils.MockWorkspace;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
@@ -88,7 +89,7 @@ public class WriteModuleSourceReplaceAllTest
     @Before
     public void setUp() throws Exception
     {
-        IWorkspace workspace = (IWorkspace) mock(Class.forName("org.eclipse.core.internal.resources.Workspace")); //$NON-NLS-1$
+        IWorkspace workspace = MockWorkspace.create();
         tree = new Tree(workspace);
         IWorkspaceRoot root = mock(IWorkspaceRoot.class);
         when(workspace.getRoot()).thenReturn(root);

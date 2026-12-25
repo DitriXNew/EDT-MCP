@@ -69,6 +69,7 @@ import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.RefusalsTestAccess;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
 import com.ditrix.edt.mcp.server.utils.MockLocations;
+import com.ditrix.edt.mcp.server.utils.MockWorkspace;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -92,7 +93,7 @@ public class ModulePathCaseRoundTwoTest
         tree = new Tree();
         // Only the headless test runtime is redirected. Every singleton is restored in @After.
         // This drives execute() and its actual UI callback without starting a workbench.
-        IWorkspace workspace = (IWorkspace) mock(Class.forName("org.eclipse.core.internal.resources.Workspace"));
+        IWorkspace workspace = MockWorkspace.create();
         IWorkspaceRoot root = mock(IWorkspaceRoot.class);
         when(workspace.getRoot()).thenReturn(root);
         when(root.getProject(anyString())).thenReturn(tree.project);

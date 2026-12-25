@@ -1463,6 +1463,86 @@ public class BslModuleUtilsTest
             () -> { throw new NoSuchMethodError("gone"); })); //$NON-NLS-1$
     }
 
+    /** A cached scope whose every lookup throws {@code failure}. */
+    private static org.eclipse.xtext.scoping.IScope brokenScope(RuntimeException failure)
+    {
+        return mock(org.eclipse.xtext.scoping.IScope.class, call -> { throw failure; });
+    }
+
+    @Test
+    public void testScopesAreCheckedAndDroppedOnlyWhenTheyHaveNoIndex()
+    {
+        var scopes = new com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider();
+        var healthy = org.eclipse.xtext.scoping.IScope.NULLSCOPE;
+        NullPointerException stackless = new NullPointerException();
+        stackless.setStackTrace(new StackTraceElement[0]);
+        for (RuntimeException failure : List.of(HeadlessReadFixture.restartNpe(), stackless))
+        {
+            IProject own = mock(IProject.class);
+            scopes.addPropertyScope(own, brokenScope(failure));
+            scopes.addTypeItemScope(own, healthy);
+            assertTrue(BslScopeCaches.dropScopesWithoutIndex(own, project -> null, () -> scopes));
+            assertNull(scopes.getPropertyScope(own));
+            assertNull(scopes.getTypeItemScope(own));
+
+            // An extension's module is linked through its base project's scopes too.
+            IProject extension = mock(IProject.class);
+            IProject base = mock(IProject.class);
+            scopes.addPropertyScope(extension, healthy);
+            scopes.addTypeItemScope(base, brokenScope(failure));
+            assertTrue(BslScopeCaches.dropScopesWithoutIndex(extension, project -> base, () -> scopes));
+            assertNull(scopes.getPropertyScope(extension));
+            assertNull(scopes.getTypeItemScope(base));
+        }
+    }
+
+    @Test
+    public void testAModuleLinkedWithoutAnIndexIsRecognised()
+    {
+        var type = com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider.BslCachedScopeType.DELEGATE_LAZY_SCOPE_PROPERTY;
+        var server = new com._1c.g5.v8.dt.mcore.util.Environments(com._1c.g5.v8.dt.mcore.util.Environment.SERVER);
+        var client = new com._1c.g5.v8.dt.mcore.util.Environments(com._1c.g5.v8.dt.mcore.util.Environment.CLIENT);
+        var method = mock(com._1c.g5.v8.dt.bsl.model.Method.class);
+        when(method.environments()).thenReturn(client);
+        var module = mock(com._1c.g5.v8.dt.bsl.model.Module.class);
+        when(module.getUniqueName()).thenReturn("M"); //$NON-NLS-1$
+        when(module.environments()).thenReturn(server);
+        when(module.allMethods()).thenReturn(org.eclipse.emf.common.util.ECollections.singletonEList(method));
+        var errors = new org.eclipse.emf.common.util.BasicEList<org.eclipse.emf.ecore.resource.Resource.Diagnostic>();
+        var resource = mock(org.eclipse.xtext.resource.XtextResource.class);
+        when(resource.getErrors()).thenReturn(errors);
+        when(resource.getContents()).thenReturn(org.eclipse.emf.common.util.ECollections.singletonEList(module));
+        var scopes = new com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider();
+        scopes.addScope(module, client, type, org.eclipse.xtext.scoping.IScope.NULLSCOPE);
+        errors.add(new org.eclipse.xtext.diagnostics.ExceptionDiagnostic(new IllegalStateException("other"))); //$NON-NLS-1$
+        assertFalse(BslScopeCaches.isLinkedWithoutIndex(resource, () -> scopes));
+
+        scopes.addScope(module, client, type, brokenScope(HeadlessReadFixture.restartNpe()));
+        assertTrue("a scope of the module", BslScopeCaches.isLinkedWithoutIndex(resource, () -> scopes)); //$NON-NLS-1$
+
+        errors.add(new org.eclipse.xtext.diagnostics.ExceptionDiagnostic(HeadlessReadFixture.restartNpe()));
+        assertTrue("the failure of the link", BslScopeCaches.isLinkedWithoutIndex(resource, () -> null)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testScopesThatHaveAnIndexOrFailOtherwiseAreKept()
+    {
+        var scopes = new com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider();
+        for (var kept : List.of(org.eclipse.xtext.scoping.IScope.NULLSCOPE,
+            brokenScope(new IllegalStateException("other")), brokenScope(new NullPointerException("ours")))) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            IProject project = mock(IProject.class);
+            scopes.addPropertyScope(project, kept);
+            assertFalse(BslScopeCaches.dropScopesWithoutIndex(project, p -> null, () -> scopes));
+            assertSame(kept, scopes.getPropertyScope(project));
+        }
+        assertFalse("nothing is cached yet", //$NON-NLS-1$
+            BslScopeCaches.dropScopesWithoutIndex(mock(IProject.class), p -> null, () -> scopes));
+        assertFalse(BslScopeCaches.dropScopesWithoutIndex(mock(IProject.class), p -> null, () -> null));
+        assertFalse(BslScopeCaches.dropScopesWithoutIndex(mock(IProject.class), p -> null,
+            () -> { throw new NoSuchMethodError("gone"); })); //$NON-NLS-1$
+    }
+
     @Test
     public void testReadModuleAnswersNullForAnyOtherFailureEvenWhenRethrowing()
     {

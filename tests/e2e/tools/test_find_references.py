@@ -269,6 +269,16 @@ def test_missing_objectfqn_errors_and_names_param():
 
 
 @e2e_test(tool="find_references", kind="read")
+def test_project_name_with_a_separator_is_not_found():
+    """No project can have such a name; the answer is the one an unknown project gets."""
+    bogus = "bad/name"
+    r = call("find_references", {"projectName": bogus, "objectFqn": "Catalog.Catalog"})
+    e = assert_error(r, "a project name with a separator")
+    assert_error_quality(e, names=["Project not found: " + bogus], suggests=["list_projects"])
+    assert_no_diff("a rejected call must not change the project")
+
+
+@e2e_test(tool="find_references", kind="read")
 def test_nonexistent_project_errors_and_names_value():
     """Valid-shaped args but the project does not exist -> ProjectContext.exists()
     is false -> the shared ProjectContext.notFoundMessage:

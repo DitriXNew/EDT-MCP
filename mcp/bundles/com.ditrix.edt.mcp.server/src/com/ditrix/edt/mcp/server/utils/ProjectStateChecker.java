@@ -2061,22 +2061,8 @@ public final class ProjectStateChecker
      */
     public static SearchDependenciesResult awaitSearchScopeReady(String projectName, long budgetMs)
     {
-        if (projectName == null || projectName.isEmpty())
-        {
-            return SearchDependenciesResult.undetermined();
-        }
-        IProject project;
-        try
-        {
-            project = ProjectContext.of(projectName).project();
-        }
-        catch (RuntimeException e)
-        {
-            // A name the workspace cannot even form a handle for is the caller's validation error to
-            // report; the settle runs before that validation and must not pre-empt it.
-            return SearchDependenciesResult.undetermined();
-        }
-        return awaitSearchScopeReady(project, budgetMs, CascadeEnvironment.DEFAULT);
+        // No name, or one no project can have, is the caller's validation error to report: undetermined here.
+        return awaitSearchScopeReady(ProjectContext.of(projectName).project(), budgetMs, CascadeEnvironment.DEFAULT);
     }
 
     /**
