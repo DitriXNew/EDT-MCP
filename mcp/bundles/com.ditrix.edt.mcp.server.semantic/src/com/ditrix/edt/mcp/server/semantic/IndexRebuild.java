@@ -64,6 +64,7 @@ final class IndexRebuild
     private static final long CHECKPOINT_MS = 30_000;
 
     private final KeywordSearchService service;
+    private final IndexConfiguration config;
     private final SemanticHost host;
     private final FolderCorpus.Walker folderWalker;
     private final FolderCorpus.Opener folderOpener;
@@ -78,6 +79,7 @@ final class IndexRebuild
 
     IndexRebuild(KeywordSearchService service) {
         this.service = service;
+        config = new IndexConfiguration(service);
         host = service.host;
         folderWalker = service.folderWalker;
         folderOpener = service.folderOpener;
@@ -119,7 +121,7 @@ final class IndexRebuild
 
     void rebuild(Job job) throws IOException
     {
-        job.appliedSettings = service.indexingSettings();
+        job.appliedSettings = config.indexingSettings();
         var pass = new RebuildPass(job);
         if (!inventoryProjects(pass) || !scanFolderSources(pass)) { return; }
         recordFolderTotals(pass);
@@ -198,11 +200,11 @@ final class IndexRebuild
     private boolean scanFolderSources(RebuildPass p) throws IOException {
         for (Source source : List.of(Source.documentation, Source.tests)) {
             if (p.job.stopping()) { return false; }
-            var scan = FolderCorpus.scan(host, p.job.projectNames, source, service.configuredFolders(source), p.job::stopping, folderWalker);
+            var scan = FolderCorpus.scan(host, p.job.projectNames, source, config.configuredFolders(source), p.job::stopping, folderWalker);
             if (p.job.stopping()) { return false; }
             p.folders.put(source, scan);
-            p.manifest.put(source + CONFIG, service.folderConfig(source, p.job.projectNames));
-            p.manifest.put(source + SETTINGS, service.folderSettings(source));
+            p.manifest.put(source + CONFIG, config.folderConfig(source, p.job.projectNames));
+            p.manifest.put(source + SETTINGS, config.folderSettings(source));
             p.manifest.put(source + STAMP, scan.stamp());
             p.manifest.put(source + ":searched", scan.searched().toString());
             p.manifest.put(source + ":missing", summarize(scan.missing()));
@@ -225,7 +227,7 @@ final class IndexRebuild
 
     /** Reads the published generation, sets the progress rate and picks the build target. */
     private void loadPublished(RebuildPass p) throws IOException {
-        p.published = service.index(p.job.base);
+        p.published = config.index(p.job.base);
         p.previousManifest = p.published.manifest();
         Map<String, Long> priorCounts = priorCounts(p);
         Map<String, Long> fileSizes = new HashMap<>();
@@ -418,7 +420,7 @@ final class IndexRebuild
         // Incomplete enumeration is not proof of deletion.
         String previousVersion = p.existing ? p.previousManifest.data().get(FOLDER_CHUNKER_VERSION) : null;
         boolean sameChunker = FolderChunker.VERSION.equals(previousVersion);
-        if (p.existing && previousVersion != null && service.folderConfig(source, p.job.projectNames, previousVersion)
+        if (p.existing && previousVersion != null && config.folderConfig(source, p.job.projectNames, previousVersion)
             .equals(p.previousManifest.data().get(source + CONFIG))) {
             restoreIncompleteFiles(p, source, scan, current, sameChunker);
         }
@@ -846,7 +848,7 @@ final class IndexRebuild
         KeywordIndex.PriorText text) {
         if (saved == null || text == null) { return null; }
         String version = saved.data().get(FOLDER_CHUNKER_VERSION);
-        if (version == null || !service.folderConfig(source, projectNames, version).equals(saved.data().get(source + CONFIG))) { return null; }
+        if (version == null || !config.folderConfig(source, projectNames, version).equals(saved.data().get(source + CONFIG))) { return null; }
         return new FolderPrior(saved.data(), text, FolderChunker.VERSION.equals(version));
     }
 
@@ -896,7 +898,7 @@ final class IndexRebuild
             // A repeated mid-run change must not force another full job solely by
             // invalidating the starting stamp. Observe the final walk, but only
             // adopt its stamp if nothing outside this changed-file set moved.
-            var end = FolderCorpus.scan(host, job.projectNames, source, service.configuredFolders(source), job::stopping, folderWalker);
+            var end = FolderCorpus.scan(host, job.projectNames, source, config.configuredFolders(source), job::stopping, folderWalker);
             var endAddresses = end.files().stream().map(FolderCorpus.FileEntry::address)
                 .collect(java.util.stream.Collectors.toSet());
             // Do not hide a confirmed deletion behind the exhausted retry set.

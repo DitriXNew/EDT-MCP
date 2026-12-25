@@ -1568,12 +1568,12 @@ public class KeywordSearchServiceTest
     }
 
     @Test public void downloadEtaBecomesThePhaseEta() {
-        var download = KeywordSearchService.errorPhase(
+        var download = KeywordSearchService.Job.errorPhase(
             "Model preparation: downloading a.zip: 1/9 bytes; 4 bytes/s; ETA 2 s");
         assertEquals("Model preparation: downloading a.zip: 1/9 bytes; 4 bytes/s", download.state());
         assertEquals(Long.valueOf(2), download.etaSeconds());
         assertFalse(download.describe(), download.describe().contains("ETA unavailable"));
-        var other = KeywordSearchService.errorPhase("Sidecar/model preparation pending");
+        var other = KeywordSearchService.Job.errorPhase("Sidecar/model preparation pending");
         assertEquals("Sidecar/model preparation pending", other.state());
         assertNull(other.etaSeconds());
     }
