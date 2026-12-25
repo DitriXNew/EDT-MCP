@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -39,6 +40,10 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
@@ -348,6 +353,42 @@ public class SearchInCodeJobTest
         assertNotNull("another tool's unread result must survive fast searches", //$NON-NLS-1$
             small.get(other.getId()));
         assertEquals(Status.DONE, small.get(other.getId()).getStatus());
+    }
+
+    /** A queued job is ended by the cancelling call itself, so that call always sees it ended (#1370). */
+    @Test
+    public void searchInCode_cancelledCall_leavesTheCancelledJobReadable() throws Exception
+    {
+        BackgroundJobs busy = registry(1);
+        CountDownLatch hold = new CountDownLatch(1);
+        ActiveToolCall call = new ActiveToolCall(mock(ToolCallResponder.class), SearchInCodeTool.NAME, 1, null);
+        String jobId;
+        ServerRuntime server = mock(ServerRuntime.class);
+        when(server.getExecutingToolCall()).thenReturn(call);
+        Supplier<ServerRuntime> previous = ServerAccess.install(() -> server);
+        try
+        {
+            busy.start("other_tool", 60_000L, "busy", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                hold.await();
+                return "x"; //$NON-NLS-1$
+            });
+            SearchInCodeTool tool = new SearchInCodeTool(() -> {
+                // The client's cancellation is in before the search waits for its job.
+                call.select(ActiveToolCall.Outcome.CANCELLED, null);
+                return busy;
+            }, SearchInCodeTool.JOB_TIMEOUT_MS);
+            String answer = search(tool, "waitSeconds", "25"); //$NON-NLS-1$ //$NON-NLS-2$
+            Matcher id = Pattern.compile("[0-9a-f]{8}-[0-9a-f-]{27}").matcher(answer); //$NON-NLS-1$
+            assertTrue(answer, id.find());
+            jobId = id.group();
+        }
+        finally
+        {
+            ServerAccess.install(previous);
+            hold.countDown();
+        }
+        String status = new GetJobStatusTool(busy).execute(Map.of("jobId", jobId)); //$NON-NLS-1$
+        assertTrue(status, status.contains("| status | cancelled |")); //$NON-NLS-1$
     }
 
     @Test

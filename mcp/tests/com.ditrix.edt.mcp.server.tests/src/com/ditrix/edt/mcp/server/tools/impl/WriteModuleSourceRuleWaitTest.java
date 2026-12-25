@@ -19,6 +19,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -33,7 +34,12 @@ import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.MultiRule;
 import org.junit.After;
 import org.junit.Test;
+import org.mockito.Mockito;
 
+import com.ditrix.edt.mcp.server.execution.ActiveToolCall;
+import com.ditrix.edt.mcp.server.execution.ServerAccess;
+import com.ditrix.edt.mcp.server.execution.ServerRuntime;
+import com.ditrix.edt.mcp.server.execution.ToolCallResponder;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.impl.WriteModuleSourceTool.Landed;
@@ -450,6 +456,34 @@ public class WriteModuleSourceRuleWaitTest
         assertNotNull(jobs.get(id.group(1)));
         finish.countDown();
         assertEquals("answer", BackgroundJobPolling.await(jobs, id.group(1), 30).getResult()); //$NON-NLS-1$
+    }
+
+    /** The client gets no answer of a cancelled call: what became of its write stays readable under the job id. */
+    @Test
+    public void aCancelledCallLeavesTheOutcomeOfItsWriteReadable()
+    {
+        BackgroundJobs jobs = jobs();
+        ActiveToolCall call = new ActiveToolCall(Mockito.mock(ToolCallResponder.class), WriteModuleSourceTool.NAME, 1,
+            null);
+        ServerRuntime server = Mockito.mock(ServerRuntime.class);
+        Mockito.when(server.getExecutingToolCall()).thenReturn(call);
+        AtomicReference<String> jobId = new AtomicReference<>();
+        Supplier<ServerRuntime> previous = ServerAccess.install(() -> server);
+        try
+        {
+            assertEquals("the answer", WriteModuleSourceTool.runAsJob(jobs, 30, gate -> { //$NON-NLS-1$
+                jobId.set(jobs.running().get(0).getId());
+                return gate.enter() ? "the answer" : "refused"; //$NON-NLS-1$ //$NON-NLS-2$
+            }));
+            // The cancellation comes after the wait and before the answer is sent.
+            assertTrue(call.select(ActiveToolCall.Outcome.CANCELLED, null));
+        }
+        finally
+        {
+            ServerAccess.install(previous);
+        }
+        String status = new GetJobStatusTool(jobs).execute(Map.of("jobId", jobId.get())); //$NON-NLS-1$
+        assertTrue(status, status.contains("the answer")); //$NON-NLS-1$
     }
 
     // === the write pool is its own (#1341) ===

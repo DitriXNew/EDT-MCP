@@ -7,11 +7,13 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 
@@ -124,6 +126,65 @@ public class BackgroundJobPollingCancellationTest
             release.countDown();
             assertEquals("handed-over work is never recalled", Status.DONE, //$NON-NLS-1$
                 jobs.await(job.getId(), BUDGET_MS).getStatus());
+        }
+    }
+
+    @Test
+    public void aCancelledJobThatUnwindsAtOnceStaysReadable() throws Exception
+    {
+        AtomicReference<BackgroundJobs> registry = new AtomicReference<>();
+        AtomicReference<String> jobId = new AtomicReference<>();
+        // The stop's interrupt returns only when the worker has unwound: the cancelling call then sees the job ended.
+        try (BackgroundJobs jobs = new BackgroundJobs(4, 1, BUDGET_MS, work -> new Thread(work, "steps-through-a-stop") //$NON-NLS-1$
+        {
+            @Override
+            public void interrupt()
+            {
+                super.interrupt();
+                JobSnapshot stopped = registry.get().await(jobId.get(), BUDGET_MS);
+                while (stopped != null && stopped.isSlotHeld())
+                {
+                    Thread.onSpinWait();
+                    stopped = registry.get().get(jobId.get());
+                }
+            }
+        }))
+        {
+            registry.set(jobs);
+            CountDownLatch started = new CountDownLatch(1);
+            JobSnapshot job = jobs.start("search_in_code", BUDGET_MS, "Scanning", untilInterrupted(started, () -> { })); //$NON-NLS-1$ //$NON-NLS-2$
+            jobId.set(job.getId());
+            assertTrue(started.await(BUDGET_MS, TimeUnit.MILLISECONDS));
+            ActiveToolCall call = call();
+            call.select(ActiveToolCall.Outcome.CANCELLED, null);
+
+            assertEquals("the call sees the job already ended", Status.CANCELLED, //$NON-NLS-1$
+                BackgroundJobPolling.awaitFor(jobs, job.getId(), 25, call).getStatus());
+            BackgroundJobPolling.discardAnsweredBy(jobs, job.getId(), call);
+
+            JobSnapshot kept = jobs.get(job.getId());
+            assertNotNull("the client got no answer, so the outcome stays readable", kept); //$NON-NLS-1$
+            assertEquals(Status.CANCELLED, kept.getStatus());
+        }
+    }
+
+    @Test
+    public void onlyTheCallsOwnResultForgetsTheJob() throws Exception
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(20, 2))
+        {
+            for (ActiveToolCall.Outcome outcome : ActiveToolCall.Outcome.values())
+            {
+                JobSnapshot job = jobs.start("search_in_code", BUDGET_MS, "Scanning", progress -> "done"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                assertEquals(Status.DONE, jobs.await(job.getId(), BUDGET_MS).getStatus());
+                ActiveToolCall call = call();
+
+                BackgroundJobPolling.discardAnsweredBy(jobs, job.getId(), call);
+                assertNotNull("nothing is forgotten before the call has ended", jobs.get(job.getId())); //$NON-NLS-1$
+                call.select(outcome, null);
+
+                assertEquals(outcome.name(), outcome != ActiveToolCall.Outcome.RESULT, jobs.get(job.getId()) != null);
+            }
         }
     }
 
