@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.move;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -175,10 +176,141 @@ public class MovePlanTest
         fixture.file("src/Documents/Other/ObjectModule.bsl", "Old.SendOrderExtra();");
         var inventory = MoveInventory.capture(scope.projects(), () -> false);
         assertEquals(List.of(scope.source(), scope.target(), caller),
-            inventory.candidates(scope, List.of("SENDORDER"), () -> false));
+            inventory.candidates(scope, List.of("SENDORDER"), () -> false, file -> fail("unexpected " + file)));
         fixture.file("src/Documents/More/ObjectModule.bsl", "OLD.SENDORDER();");
         assertTrue(inventory.recheck(() -> false).contains("Document.More"));
         assertThrows(IllegalStateException.class, () -> MoveInventory.capture(scope.projects(), () -> true));
+    }
+
+    private static void write(IFile file, String text) throws Exception
+    {
+        file.setContents(new java.io.ByteArrayInputStream(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+            false, false, null);
+    }
+
+    /** The later timestamp keeps the check independent of the clock's resolution. */
+    private static void editOutsideEdt(IFile file)
+    {
+        var path = file.getLocation().toFile().toPath();
+        try
+        {
+            java.nio.file.Files.writeString(path, "Old.SendOrder(); // edited");
+            java.nio.file.Files.setLastModifiedTime(path,
+                java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 10_000));
+        }
+        catch (java.io.IOException e)
+        {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /** One edit per case: the two checks must agree on everything EDT itself changed. */
+    @Test
+    public void underTheRuleTheResourceTreeAloneShowsEveryEditMadeInEdt() throws Exception
+    {
+        IFile unrelated = fixture.file("src/Documents/Other/ObjectModule.bsl", "Run();");
+        IFile form = fixture.file("src/Documents/Other/Forms/Item/Form.form", "<form/>");
+        IFile owner = fixture.file("src/Documents/Other/Other.mdo", "<mdo/>");
+        IFile template = fixture.file("src/Documents/Other/Templates/Print/Template.txt", "text");
+        assertNoProblem(inventory());
+
+        var before = inventory();
+        write(template, "changed");
+        assertNoProblem(before);
+
+        before = inventory();
+        write(unrelated, "Old.SendOrder();");
+        assertProblem(before, "Document.Other");
+
+        before = inventory();
+        fixture.file("src/Documents/More/ObjectModule.bsl", "Old.SendOrder();");
+        assertProblem(before, "New module");
+
+        before = inventory();
+        unrelated.delete(true, null);
+        assertProblem(before, "Document.Other");
+
+        for (IFile metadata : List.of(form, owner))
+        {
+            before = inventory();
+            write(metadata, "<changed/>");
+            assertProblem(before, "form or metadata object changed");
+            before = inventory();
+            metadata.delete(true, null);
+            assertProblem(before, "form or metadata object changed");
+        }
+        before = inventory();
+        fixture.file("src/Documents/More/More.mdo", "<mdo/>");
+        assertProblem(before, "form or metadata object changed");
+    }
+
+    private MoveInventory inventory()
+    {
+        return MoveInventory.capture(scope.projects(), () -> false);
+    }
+
+    private static void assertNoProblem(MoveInventory before)
+    {
+        assertNull(before.recheck(() -> false));
+        assertNull(before.recheckUnderRule(System.nanoTime(), () -> false));
+    }
+
+    private static void assertProblem(MoveInventory before, String reason)
+    {
+        for (String problem : List.of(before.recheck(() -> false),
+            before.recheckUnderRule(System.nanoTime(), () -> false)))
+        {
+            assertTrue(problem, problem.contains(reason));
+        }
+    }
+
+    @Test
+    public void aDiskCheckThatIsNoLongerFreshIsRepeatedUnderTheRule() throws Exception
+    {
+        var before = inventory();
+        editOutsideEdt(caller);
+        assertTrue(before.recheck(() -> false).contains("Document.Orders"));
+        long stale = System.nanoTime() - MoveInventory.FRESH_NANOS - 1;
+        assertTrue(before.recheckUnderRule(stale, () -> false).contains("Document.Orders"));
+        assertTrue(before.recheckUnderRule(System.nanoTime(), () -> true).contains("interrupted"));
+    }
+
+    @Test
+    public void anEditMadeOutsideEdtDuringConsentStopsTheWriteBeforeTheRule() throws Exception
+    {
+        IFile unrelated = fixture.file("src/Documents/Other/ObjectModule.bsl", "Run();");
+        MoveOperation operation = new MoveOperation();
+        Request confirm = request(0, plan(request(0, null)).revision().hash());
+        var gate = WriteStartGate.of(() -> false, () -> { fail("unexpected write"); return false; }, 1);
+        String answer = operation.finish(confirm, plan(confirm), gate, consent -> {
+            editOutsideEdt(unrelated);
+            return ConsentDecision.ALLOW;
+        }, ignored -> { throw new AssertionError("the rule was taken"); });
+        var error = JsonParser.parseString(answer).getAsJsonObject().get("error").getAsString();
+        assertTrue(error, error.contains("Document.Other") && error.contains("Nothing was written"));
+        assertEquals(METHOD + REMAINING, MoveWrites.read(scope.source()).text());
+    }
+
+    /** One such module must not stop every move in the configuration, and must not go unmentioned either. */
+    @Test
+    public void aModuleSuppliedWithoutSourceTextIsListedAndOtherUnreadableBytesStopTheScan() throws Exception
+    {
+        IFile closed = fixture.file("src/CommonModules/Closed/Module.bsl", "");
+        closed.setContents(new java.io.ByteArrayInputStream(new byte[] { -1, -1, -1, 0x7F, 0, 2 }), false, false, null);
+        List<IFile> listed = new ArrayList<>();
+        assertEquals(List.of(scope.source(), scope.target(), caller),
+            inventory().candidates(scope, METHODS, () -> false, listed::add));
+        assertEquals(List.of(closed), listed);
+        var plan = plan(request(0, null));
+        plan.withoutSource(closed);
+        var page = page(plan);
+        assertTrue(page.get("canConfirm").getAsBoolean());
+        assertEquals(2, page.get("totalText").getAsInt());
+
+        closed.setContents(new java.io.ByteArrayInputStream(new byte[] { -1, -1, -1, 0x20 }), false, false, null);
+        var refusal = assertThrows(IllegalStateException.class,
+            () -> inventory().candidates(scope, METHODS, () -> false, listed::add));
+        assertTrue(refusal.getMessage(), refusal.getMessage().contains("CommonModule.Closed"));
     }
 
     @Test

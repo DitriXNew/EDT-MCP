@@ -63,7 +63,7 @@ final class MovePlan
         MoveInventory inventory = MoveInventory.capture(scope.projects(), expired);
         MovePlan plan = new MovePlan(request, scope, inventory);
         MoveCalls analyzer = new MoveCalls(scope, request.methods(), request.callersOnly());
-        for (IFile file : inventory.candidates(scope, request.methods(), expired))
+        for (IFile file : inventory.candidates(scope, request.methods(), expired, plan::withoutSource))
         {
             if (expired.getAsBoolean())
             {
@@ -90,6 +90,13 @@ final class MovePlan
             plan.checkEdits();
         }
         return plan;
+    }
+
+    void withoutSource(IFile file)
+    {
+        Map<String, Object> row = address(file);
+        row.put("reason", "This module is supplied without source text. Its calls cannot be read or changed.");
+        text.add(row);
     }
 
     void include(Saved before, MoveCalls.Result analysis, boolean endpoint)

@@ -183,8 +183,15 @@ public final class MoveOperation
         {
             return incomplete(request, "The move expired before saving. Preview again.");
         }
+        // The disk walk takes seconds on a large configuration: do it before the rule stops every other writer.
+        String changed = plan.inventory.recheck(monitor::isCanceled);
+        if (changed != null)
+        {
+            return plan.receipt(new MoveWrites.Result(changed + " Nothing was written.", false, List.of()));
+        }
+        long checkedAt = System.nanoTime();
         var result = MoveWrites.apply(changes, gate, plan.scope, () -> resolve.apply(request),
-            () -> plan.inventory.recheck(monitor::isCanceled));
+            () -> plan.inventory.recheckUnderRule(checkedAt, monitor::isCanceled));
         return plan.receipt(result);
     }
 
