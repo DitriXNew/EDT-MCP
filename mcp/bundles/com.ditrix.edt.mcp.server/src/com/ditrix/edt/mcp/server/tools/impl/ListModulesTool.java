@@ -57,11 +57,14 @@ public class ListModulesTool implements IMcpTool
     private static final String KEY_NAME_FILTER = "nameFilter"; //$NON-NLS-1$
     private static final String ALL = "all"; //$NON-NLS-1$
 
-    /** The {@code metadataType} values besides {@code all}: each names one folder under {@code src}. */
-    static final List<String> METADATA_TYPES = List.of("documents", "catalogs", "commonModules", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        "informationRegisters", "accumulationRegisters", "reports", "dataProcessors", "exchangePlans", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
-        "businessProcesses", "tasks", "constants", "commonCommands", "commonForms", "webServices", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-        "httpServices"); //$NON-NLS-1$
+    /**
+     * The {@code metadataType} values besides {@code all}: every metadata family whose {@code src/}
+     * folder can hold BSL modules, in catalogue order. Shared with search_in_code through
+     * {@link MetadataTypeUtils#getModuleTypeFamilies()}.
+     */
+    static final List<String> METADATA_TYPES = MetadataTypeUtils.getModuleTypeFamilies().stream()
+        .map(MetadataTypeUtils.MetadataTypeInfo::getConfigReferenceName)
+        .toList();
 
     @Override
     public String getName()

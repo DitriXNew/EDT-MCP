@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -321,6 +322,27 @@ public final class MetadataTypeUtils
             return russianNames[1];
         }
     }
+
+    /**
+     * The top-level metadata kinds a folder-scoped code or module tool filters by, in catalogue order:
+     * every kind whose {@code src/} folder can hold a BSL module (its own, a form's, a command's or a
+     * nested table's). Shared by {@code list_modules} and {@code search_in_code}; only a tool that
+     * scans something besides modules (such as {@code search_in_code}'s text templates) adds its own
+     * extra families.
+     */
+    private static final Set<MetadataTypeInfo> MODULE_TYPE_FAMILIES = Collections.unmodifiableSet(EnumSet.of(
+        MetadataTypeInfo.CATALOG, MetadataTypeInfo.DOCUMENT, MetadataTypeInfo.COMMON_MODULE,
+        MetadataTypeInfo.INFORMATION_REGISTER, MetadataTypeInfo.ACCUMULATION_REGISTER, MetadataTypeInfo.ENUM,
+        MetadataTypeInfo.REPORT, MetadataTypeInfo.DATA_PROCESSOR, MetadataTypeInfo.EXCHANGE_PLAN,
+        MetadataTypeInfo.BUSINESS_PROCESS, MetadataTypeInfo.TASK, MetadataTypeInfo.COMMON_COMMAND,
+        MetadataTypeInfo.COMMON_FORM, MetadataTypeInfo.WEB_SERVICE, MetadataTypeInfo.HTTP_SERVICE,
+        MetadataTypeInfo.CONSTANT, MetadataTypeInfo.CHART_OF_CHARACTERISTIC_TYPES,
+        MetadataTypeInfo.CHART_OF_ACCOUNTS, MetadataTypeInfo.CHART_OF_CALCULATION_TYPES,
+        MetadataTypeInfo.ACCOUNTING_REGISTER, MetadataTypeInfo.CALCULATION_REGISTER,
+        MetadataTypeInfo.DOCUMENT_JOURNAL, MetadataTypeInfo.SEQUENCE, MetadataTypeInfo.FILTER_CRITERION,
+        MetadataTypeInfo.SETTINGS_STORAGE, MetadataTypeInfo.EXTERNAL_DATA_SOURCE,
+        MetadataTypeInfo.INTEGRATION_SERVICE, MetadataTypeInfo.BOT,
+        MetadataTypeInfo.WEB_SOCKET_CLIENT));
 
     /**
      * Canonical English and Russian spellings of a NESTED structural FQN segment kind - the
@@ -733,6 +755,17 @@ public final class MetadataTypeUtils
         }
         MetadataTypeInfo info = DIR_LOOKUP.get(directoryName);
         return info != null ? info.englishSingular : null;
+    }
+
+    /**
+     * The metadata-type families a folder-scoped code or module scan filters by: every top-level kind
+     * whose {@code src/} folder can hold a BSL module. In catalogue order.
+     *
+     * @return the unmodifiable set of families, in catalogue order
+     */
+    public static Set<MetadataTypeInfo> getModuleTypeFamilies()
+    {
+        return MODULE_TYPE_FAMILIES;
     }
 
     /**

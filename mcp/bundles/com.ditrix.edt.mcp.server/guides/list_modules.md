@@ -8,7 +8,7 @@ List the BSL modules of an EDT project as a Markdown table. Each row is a module
 
 ## Parameter details
 - `projectName` (required) - EDT project name.
-- `metadataType` - type filter, default `all`. Accepted values: `all`, `documents`, `catalogs`, `commonModules`, `informationRegisters`, `accumulationRegisters`, `reports`, `dataProcessors`, `exchangePlans`, `businessProcesses`, `tasks`, `constants`, `commonCommands`, `commonForms`, `webServices`, `httpServices`. An unknown value is refused with the supported list.
+- `metadataType` - type filter, default `all`. Accepted values: `all`, `catalogs`, `documents`, `commonModules`, `informationRegisters`, `accumulationRegisters`, `enums`, `reports`, `dataProcessors`, `exchangePlans`, `businessProcesses`, `tasks`, `commonCommands`, `commonForms`, `webServices`, `httpServices`, `constants`, `chartsOfCharacteristicTypes`, `chartsOfAccounts`, `chartsOfCalculationTypes`, `accountingRegisters`, `calculationRegisters`, `documentJournals`, `sequences`, `filterCriteria`, `settingsStorages`, `externalDataSources`, `integrationServices`, `bots`, `webSocketClients`. An unknown value is refused with the supported list.
 - `fqn` - one object to list, e.g. `Catalog.Products` or `Справочник.Products`. The type token is bilingual; the object resolves by its programmatic **Name**, never by synonym. Combined with a `metadataType` of another kind, the call is refused.
 - `nameFilter` - case-insensitive substring of a row's `fqn moduleType` text (e.g. `.Form.` keeps form modules, `ManagerModule` keeps manager modules).
 - `limit` - max rows, default 200, clamped to 1000. A truncation notice is appended when results are capped.

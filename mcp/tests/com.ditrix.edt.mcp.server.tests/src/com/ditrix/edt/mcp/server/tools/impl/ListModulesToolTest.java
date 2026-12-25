@@ -93,14 +93,85 @@ public class ListModulesToolTest
         // switch handles (a mismatch would let a client send a value the tool rejects,
         // or omit one it accepts). "all" is the default whole-project scan.
         String schema = new ListModulesTool().getInputSchema();
-        String[] types = { "all", "documents", "catalogs", "commonModules", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "informationRegisters", "accumulationRegisters", "reports", "dataProcessors", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "exchangePlans", "businessProcesses", "tasks", "constants", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            "commonCommands", "commonForms", "webServices", "httpServices" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        String[] types = { "all", "catalogs", "documents", "commonModules", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "informationRegisters", "accumulationRegisters", "enums", "reports", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "dataProcessors", "exchangePlans", "businessProcesses", "tasks", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "commonCommands", "commonForms", "webServices", "httpServices", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "constants", "chartsOfCharacteristicTypes", "chartsOfAccounts", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "chartsOfCalculationTypes", "accountingRegisters", "calculationRegisters", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "documentJournals", "sequences", "filterCriteria", "settingsStorages", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "externalDataSources", "integrationServices", "bots", "webSocketClients" }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         for (String type : types)
         {
             assertTrue("metadataType enum must list '" + type + "'", //$NON-NLS-1$ //$NON-NLS-2$
                 schema.contains("\"" + type + "\"")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+    }
+
+    @Test
+    public void testCommonTemplatesIsRefusedByListModulesButAcceptedBySearchInCode()
+    {
+        String schema = new ListModulesTool().getInputSchema();
+        assertFalse("list_modules must not offer commonTemplates", //$NON-NLS-1$
+            schema.contains("commonTemplates")); //$NON-NLS-1$
+
+        Map<String, String> params = new HashMap<>();
+        params.put("projectName", "P"); //$NON-NLS-1$ //$NON-NLS-2$
+        params.put("metadataType", "commonTemplates"); //$NON-NLS-1$ //$NON-NLS-2$
+        String result = new ListModulesTool().execute(params);
+        assertTrue(result, result.contains("Unknown metadata type: commonTemplates")); //$NON-NLS-1$
+        int supported = result.indexOf("Supported:"); //$NON-NLS-1$
+        assertTrue(result, supported >= 0);
+        assertFalse(result, result.substring(supported).contains("commonTemplates")); //$NON-NLS-1$
+
+        // search_in_code still accepts it for its text-template mode.
+        String search = new SearchInCodeTool().execute(Map.of(
+            "projectName", "P", "query", "x", "metadataType", "commonTemplates")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertFalse(search, search.contains("Unknown metadataType")); //$NON-NLS-1$
+        assertTrue(search, search.contains("requires includeTextTemplates=true")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testMetadataTypeFiltersEveryModuleBearingKind() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            fixture.file("src/Enums/Choice/ManagerModule.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/ChartsOfAccounts/Accounts/ManagerModule.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/Sequences/Numbering/RecordSetModule.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/AccountingRegisters/Ledger/RecordSetModule.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/CalculationRegisters/Payroll/RecordSetModule.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/ChartsOfCharacteristicTypes/Kinds/ManagerModule.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/ChartsOfCalculationTypes/Rates/ManagerModule.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/DocumentJournals/Journal/ManagerModule.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/FilterCriteria/Filter/ManagerModule.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/SettingsStorages/Store/ManagerModule.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/ExternalDataSources/Source/Tables/T/ManagerModule.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/IntegrationServices/Service/Module.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/Bots/Bot/Module.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            fixture.file("src/WebSocketClients/Client/Module.bsl", ""); //$NON-NLS-1$ //$NON-NLS-2$
+            String[][] filters = {
+                { "enums", "Enum.Choice", "ManagerModule" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "chartsOfAccounts", "ChartOfAccounts.Accounts", "ManagerModule" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "sequences", "Sequence.Numbering", "RecordSetModule" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "accountingRegisters", "AccountingRegister.Ledger", "RecordSetModule" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "calculationRegisters", "CalculationRegister.Payroll", "RecordSetModule" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "chartsOfCharacteristicTypes", "ChartOfCharacteristicTypes.Kinds", "ManagerModule" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "chartsOfCalculationTypes", "ChartOfCalculationTypes.Rates", "ManagerModule" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "documentJournals", "DocumentJournal.Journal", "ManagerModule" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "filterCriteria", "FilterCriterion.Filter", "ManagerModule" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "settingsStorages", "SettingsStorage.Store", "ManagerModule" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "externalDataSources", "ExternalDataSource.Source.Table.T", "ManagerModule" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "integrationServices", "IntegrationService.Service", "Module" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "bots", "Bot.Bot", "Module" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                { "webSocketClients", "WebSocketClient.Client", "Module" } }; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            for (String[] filter : filters)
+            {
+                String result = fixture.call(new ListModulesTool(), Map.of("metadataType", filter[0])); //$NON-NLS-1$
+                String row = "| " + filter[1] + " | " + filter[2] + " |"; //$NON-NLS-1$ //$NON-NLS-2$
+                assertTrue(result, result.contains(row));
+                assertTrue(result, result.contains("**Total:** 1 modules")); //$NON-NLS-1$
+            }
         }
     }
 
@@ -200,6 +271,8 @@ public class ListModulesToolTest
         String result = new ListModulesTool().execute(params);
         assertTrue(result, result.contains("Unknown metadata type: gadgets")); //$NON-NLS-1$
         assertTrue(result, result.contains("commonModules")); //$NON-NLS-1$
+        assertTrue(result, result.contains("chartsOfAccounts")); //$NON-NLS-1$
+        assertTrue(result, result.contains("sequences")); //$NON-NLS-1$
     }
 
     @Test public void headlessReadResolvesTheNamedObjectInBmAndListsAllFromCoreFiles() throws Exception
