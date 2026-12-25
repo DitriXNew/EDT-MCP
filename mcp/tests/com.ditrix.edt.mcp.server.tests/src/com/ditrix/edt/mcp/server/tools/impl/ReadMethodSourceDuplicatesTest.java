@@ -186,7 +186,7 @@ public class ReadMethodSourceDuplicatesTest
         assertFalse(result, result.contains("duplicateDeclarations")); //$NON-NLS-1$
         assertFalse(result, result.contains("is declared")); //$NON-NLS-1$
         assertEquals("---\nprojectName: P\nfqn: CommonModule.Calc\nmoduleType: Module\ncontentHash: h1\nmethod: Другая\n" //$NON-NLS-1$
-            + "type: Procedure\nexport: false\nstartLine: 5\nendLine: 6\ntotalLines: 10\n---\n```bsl\nПроцедура Другая()\n" //$NON-NLS-1$
+            + "type: Procedure\nexport: false\nstartLine: 5\nendLine: 6\ndeclarationLine: 5\ntotalLines: 10\n---\n```bsl\nПроцедура Другая()\n" //$NON-NLS-1$
             + "КонецПроцедуры\n```\n", result); //$NON-NLS-1$
     }
 }

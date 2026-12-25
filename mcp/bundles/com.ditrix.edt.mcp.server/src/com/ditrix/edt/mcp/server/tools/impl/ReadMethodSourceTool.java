@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -33,6 +34,7 @@ import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslSyntaxChecker;
 import com.ditrix.edt.mcp.server.utils.BslPreamble;
 import com.ditrix.edt.mcp.server.utils.BslRegions;
 import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
@@ -71,6 +73,7 @@ public class ReadMethodSourceTool implements IMcpTool
     private static final String KEY_EXPORT = "export"; //$NON-NLS-1$
     private static final String KEY_START_LINE = "startLine"; //$NON-NLS-1$
     private static final String KEY_END_LINE = "endLine"; //$NON-NLS-1$
+    private static final String KEY_DECLARATION_LINE = "declarationLine"; //$NON-NLS-1$
     private static final String KEY_CONTENT_HASH = "contentHash"; //$NON-NLS-1$
     private static final String KEY_TOTAL_LINES = "totalLines"; //$NON-NLS-1$
     private static final String KEY_REGION = "region"; //$NON-NLS-1$
@@ -410,8 +413,8 @@ public class ReadMethodSourceTool implements IMcpTool
         {
             return null;
         }
-        return readMethodFromEmfText(method, projectName, modulePath, access.startLine(method),
-            access.endLine(method));
+        return readMethodFromEmfText(method, access.sourceText(method), projectName, modulePath,
+            access.startLine(method), access.endLine(method));
     }
 
     /** The text's corrected span of a model method, or {@code null} when there is no method, no text or no correction. */
@@ -477,7 +480,44 @@ public class ReadMethodSourceTool implements IMcpTool
         int from = Math.max(1, BslPreamble.findDocCommentStartLine(allLines, startLine));
         int to = Math.min(allLines.size(), access.endLine(method));
         return new LocatedMethod(method.getName(), method instanceof Function, method.isExport(),
-            from, to, BslRegions.findRegionForLine(allLines, startLine), access.footer(module, method));
+            from, declarationLine(allLines, startLine, to), to, BslRegions.findRegionForLine(allLines, startLine),
+            access.footer(module, method));
+    }
+
+    /**
+     * A line that starts with the Procedure / Function keyword, with an optional Async before it, in both dialects;
+     * BSL takes a no-break space for whitespace too.
+     */
+    private static final Pattern DECLARATION_KEYWORD = Pattern.compile(
+        "^[\\s\\u00A0]*(?:\u0410\u0441\u0438\u043D\u0445[\\s\\u00A0]+|Async[\\s\\u00A0]+)?(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)(?![\\p{L}\\p{N}_])", //$NON-NLS-1$
+        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    /**
+     * The Procedure / Function line of a method whose model node starts at {@code nodeStart}: the node also holds
+     * the method's directives and the comments between them, so the keyword line is found in the node's own text.
+     *
+     * @param allLines the module lines
+     * @param nodeStart the 1-based first line of the method node
+     * @param to the 1-based last line of the method
+     * @return the 1-based declaration line, or {@code nodeStart} when the text names no declaration
+     */
+    static int declarationLine(List<String> allLines, int nodeStart, int to)
+    {
+        if (nodeStart < 1 || nodeStart > to || to > allLines.size())
+        {
+            return nodeStart;
+        }
+        // The node is one method, so its first keyword line is the declaration, whatever follows the keyword:
+        // the model also accepts the name or the parenthesis on a later line, and Async on a line of its own.
+        List<String> scan = BslSyntaxChecker.maskLiteralsAndComments(allLines.subList(nodeStart - 1, to));
+        for (int i = 0; i < scan.size(); i++)
+        {
+            if (DECLARATION_KEYWORD.matcher(scan.get(i)).find())
+            {
+                return nodeStart + i;
+            }
+        }
+        return nodeStart;
     }
 
     /** The model's method with the end line its saved text gives, said so above the interception footer. */
@@ -486,7 +526,7 @@ public class ReadMethodSourceTool implements IMcpTool
     {
         LocatedMethod model = locateFromModel(access, module, method, allLines);
         String notice = "\n> " + BslMethodRecovery.recoveredSpanNotice(span) + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
-        return new LocatedMethod(model.name, model.function, model.export, model.from,
+        return new LocatedMethod(model.name, model.function, model.export, model.from, model.declaration,
             Math.min(allLines.size(), span.endLine + 1), model.region,
             model.footer == null ? notice : notice + model.footer);
     }
@@ -498,7 +538,7 @@ public class ReadMethodSourceTool implements IMcpTool
             : BslRegions.findRegionForLine(text.lines(), span.startLine + 1);
         String notice = recovered ? "\n> " + BslMethodRecovery.recoveredSpanNotice(span) + "\n" : null; //$NON-NLS-1$ //$NON-NLS-2$
         return new LocatedMethod(name, span.isFunction, text.exported(span), span.startLine + 1,
-            span.endLine + 1, region, notice);
+            span.declarationLine + 1, span.endLine + 1, region, notice);
     }
 
     /**
@@ -583,17 +623,20 @@ public class ReadMethodSourceTool implements IMcpTool
         final boolean function;
         final boolean export;
         final int from;
+        /** The Procedure / Function line, after the doc comment and directives that start at {@link #from}. */
+        final int declaration;
         final int to;
         final String region;
         final String footer;
 
-        LocatedMethod(String name, boolean function, boolean export, int from, int to, String region,
-            String footer)
+        LocatedMethod(String name, boolean function, boolean export, int from, int declaration, int to,
+            String region, String footer)
         {
             this.name = name;
             this.function = function;
             this.export = export;
             this.from = from;
+            this.declaration = declaration;
             this.to = to;
             this.region = region;
             this.footer = footer;
@@ -659,6 +702,10 @@ public class ReadMethodSourceTool implements IMcpTool
                 sb.append(SUMMARY_SEPARATOR).append(KEY_EXPORT);
             }
             sb.append(SUMMARY_SEPARATOR).append("lines ").append(method.from).append('-').append(method.to); //$NON-NLS-1$
+            if (method.declaration != method.from)
+            {
+                sb.append(SUMMARY_SEPARATOR).append("declared at ").append(method.declaration); //$NON-NLS-1$
+            }
             if (method.region != null)
             {
                 sb.append(SUMMARY_SEPARATOR).append("region ").append(method.region); //$NON-NLS-1$
@@ -683,6 +730,7 @@ public class ReadMethodSourceTool implements IMcpTool
             .put(KEY_EXPORT, method.export)
             .put(KEY_START_LINE, method.from)
             .put(KEY_END_LINE, method.to)
+            .put(KEY_DECLARATION_LINE, method.declaration)
             .put(KEY_TOTAL_LINES, allLines.size());
         if (method.region != null)
         {
@@ -784,10 +832,9 @@ public class ReadMethodSourceTool implements IMcpTool
      * Fallback: format method source from EMF getText() when file reading fails.
      * Note: getText() may include doc-comments, so line numbers may be inaccurate.
      */
-    private static String readMethodFromEmfText(Method method, String projectName, String modulePath,
-        int startLine, int endLine)
+    private static String readMethodFromEmfText(Method method, String sourceText, String projectName,
+        String modulePath, int startLine, int endLine)
     {
-        String sourceText = BslSourceLocations.getSourceText(method);
         String typeStr = method instanceof Function ? TYPE_FUNCTION : TYPE_PROCEDURE; //$NON-NLS-1$ //$NON-NLS-2$
 
         FrontMatter fm = FrontMatter.create()
@@ -798,6 +845,15 @@ public class ReadMethodSourceTool implements IMcpTool
             .put(KEY_EXPORT, method.isExport())
             .put(KEY_START_LINE, startLine)
             .put(KEY_END_LINE, endLine);
+        if (sourceText != null)
+        {
+            List<String> nodeLines = List.of(sourceText.split("\\r\\n|\\n|\\r", -1)); //$NON-NLS-1$
+            // The node text starts with the hidden text before the method (line break, blank lines, doc comment)
+            // and ends at endLine, so its lines are counted back from there; the line breaks are the ones the
+            // parser counts. A node with no keyword line gives startLine, never a line of the hidden text.
+            fm.put(KEY_DECLARATION_LINE, Math.max(startLine,
+                endLine - nodeLines.size() + declarationLine(nodeLines, 1, nodeLines.size())));
+        }
 
         StringBuilder sb = new StringBuilder();
         if (sourceText != null)
@@ -843,6 +899,12 @@ public class ReadMethodSourceTool implements IMcpTool
 
         /** @return the interception footer, or {@code null} */
         String footer(Module module, Method method);
+
+        /** @return the method node's own text, or {@code null}; read only when the module file cannot be */
+        default String sourceText(Method method)
+        {
+            return BslSourceLocations.getSourceText(method);
+        }
     }
 
     /** The production access to one resolved module file: the EDT BSL model and the workspace file. */

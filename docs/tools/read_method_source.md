@@ -30,8 +30,9 @@ Reads procedures or functions out of a BSL module by name - so you get the 40 li
 - One of `methodName` / `methodNames` is required. Both may be given: `methodName` is read first, then the list, in request order.
 
 ## What you get
-- `methodName` alone: Markdown with a YAML front-matter block (projectName, fqn, moduleType, `contentHash`, method, type, export flag, startLine/endLine, totalLines, and region) followed by the source in a ```bsl``` fence.
-- `methodNames`: ONE front-matter block for the module (projectName, fqn, moduleType, `contentHash`, totalLines, `methodsFound`, and `methodsNotFound` when any), then one `### <Name>` section per found method in request order: a summary line (`Function · export · lines 12-40 · region X`) and the ```bsl``` fence.
+- `methodName` alone: Markdown with a YAML front-matter block (projectName, fqn, moduleType, `contentHash`, method, type, export flag, startLine/endLine, `declarationLine`, totalLines, and region) followed by the source in a ```bsl``` fence.
+- `startLine` is where the doc comment and directives begin; `declarationLine` is the `Procedure` / `Function` line itself.
+- `methodNames`: ONE front-matter block for the module (projectName, fqn, moduleType, `contentHash`, totalLines, `methodsFound`, and `methodsNotFound` when any), then one `### <Name>` section per found method in request order: a summary line (`Function · export · lines 12-40 · declared at 15 · region X`; `declared at` only when a doc comment or directive comes first) and the ```bsl``` fence.
 - If a method participates in extension interception, that is noted below its code.
 - If the module declares the name more than once, the FIRST declaration is returned and a `> ... is declared N times` note lists every declaration's lines; the single-name answer also carries `duplicateDeclarations` (each `start-end`). Read another one with `read_module_source` `startLine`/`endLine`.
 
