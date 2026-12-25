@@ -6,6 +6,7 @@ import static com.ditrix.edt.mcp.server.tools.doc.PlatformHelpFixture.parameter;
 import static com.ditrix.edt.mcp.server.tools.doc.PlatformHelpFixture.section;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -15,6 +16,7 @@ import java.util.List;
 
 import org.eclipse.emf.common.util.BasicEList;
 import org.eclipse.emf.common.util.EList;
+import org.eclipse.xtext.resource.EObjectDescription;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.mcore.AbstractMethod;
@@ -27,6 +29,7 @@ import com._1c.g5.v8.dt.mcore.ParamSet;
 import com._1c.g5.v8.dt.mcore.Parameter;
 import com._1c.g5.v8.dt.mcore.Property;
 import com._1c.g5.v8.dt.mcore.Type;
+import com._1c.g5.v8.dt.platform.IEObjectProvider;
 import com._1c.g5.v8.dt.platform.version.Version;
 
 /** What the help adds to the members of a platform type (issue #1640). The pages are synthetic. */
@@ -218,6 +221,24 @@ public class PlatformMemberHelpTest
             render(true, null, "all", false);
             assertEquals("the tree, the type's page and the method's page, each once", 3, help.reads.get());
         }
+    }
+
+    @Test
+    public void aDeprecatedTwinDoesNotHideTheCurrentFunction()
+    {
+        Method twin = method("Unload", "Выгрузить", 61, params());
+        twin.setDeprecatedSince("8.2.10");
+        Method current = method("Unload", "Выгрузить", 61, params("Filter", "Отбор"));
+        Method retired = method("Old", "Старый", 62, params("Kind", "Вид"));
+        retired.setDeprecatedSince("8.3.1");
+        IEObjectProvider provider = mock(IEObjectProvider.class);
+        when(provider.getEObjectDescriptions(null)).thenReturn(List.of(
+            EObjectDescription.create("Unload", twin), EObjectDescription.create("Unload", current),
+            EObjectDescription.create("Old", retired)));
+        assertSame(current, PlatformBuiltinLookup.findBuiltinMethod(provider, "unload", null,
+            new PlatformNameIndex("unload")));
+        assertSame("a function that has only a deprecated entry is still found", retired,
+            PlatformBuiltinLookup.findBuiltinMethod(provider, "Old", null, new PlatformNameIndex("Old")));
     }
 
     private String render(boolean detailed, String memberName, String memberType, boolean russian)

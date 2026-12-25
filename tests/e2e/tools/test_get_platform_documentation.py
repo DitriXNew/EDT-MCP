@@ -748,9 +748,23 @@ def test_constructors_and_events_carry_the_platform_documentation():
 
 
 @e2e_test(tool="get_platform_documentation", kind="read")
+def test_a_global_function_with_a_deprecated_twin_keeps_its_parameters():
+    # The platform model lists UnloadEventLog twice, first a deprecated entry without parameters.
+    r = call("get_platform_documentation", {
+        "typeName": "UnloadEventLog", "category": "builtin", "responseFormat": "detailed"})
+    assert_ok(r, "UnloadEventLog")
+    lines = r.text.splitlines()
+    at = [i for i, ln in enumerate(lines) if ln.startswith("- `Filter` (Structure")]
+    assert at, "the current entry has a Filter parameter: " + r.text[:600]
+    assert [ln for ln in lines[at[0]:] if ln.startswith("  - StartDate")], "its keys are listed one per line"
+    assert_not_contains(r.text, "[OUTPUT TRUNCATED]", "the whole text fits into one answer")
+    assert_no_diff("a read tool must not touch the project")
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
 def test_a_long_parameter_text_is_cut_until_the_member_is_named_exactly():
-    # DataReader repeats a list of encoding names in every reading method.
-    note = "For the full text pass `memberName='ReadLine'`"
+    # DataReader repeats a list of encoding names in most of its methods.
+    note = "For the full text pass `memberName='ReadChars'`"
     whole_type = call("get_platform_documentation", {
         "typeName": "DataReader", "limit": 200, "responseFormat": "detailed"})
     assert_ok(whole_type, "DataReader")
@@ -758,12 +772,12 @@ def test_a_long_parameter_text_is_cut_until_the_member_is_named_exactly():
     assert_not_contains(whole_type.text, "[OUTPUT TRUNCATED]", "the whole type fits into one answer")
 
     one = call("get_platform_documentation", {
-        "typeName": "DataReader", "memberName": "ReadLine", "memberType": "method",
+        "typeName": "DataReader", "memberName": "ReadChars", "memberType": "method",
         "responseFormat": "detailed"})
-    assert_ok(one, "DataReader.ReadLine")
+    assert_ok(one, "DataReader.ReadChars")
     assert_not_contains(one.text, note, "the named member is whole")
-    body = one.text.split("### ReadLine /", 1)[1].split("\n### ", 1)[0]
-    assert len(body) > 4000, "the whole list of names is there, got %d characters" % len(body)
+    body = one.text.split("### ReadChars /", 1)[1].split("\n### ", 1)[0]
+    assert len(body) > 3000, "the whole list of names is there, got %d characters" % len(body)
     assert_no_diff("a read tool must not touch the project")
 
 
