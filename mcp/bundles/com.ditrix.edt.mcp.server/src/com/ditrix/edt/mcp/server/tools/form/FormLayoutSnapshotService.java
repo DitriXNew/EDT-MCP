@@ -25,6 +25,7 @@ import org.yaml.snakeyaml.Yaml;
 import com._1c.g5.v8.dt.mcore.UndefinedValue;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.EditorScreenshotHelper;
 import com.ditrix.edt.mcp.server.utils.FormEditorAddress;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe;
@@ -183,7 +184,7 @@ public class FormLayoutSnapshotService
                 EditorScreenshotHelper.resolveFormEditor(requested, PRODUCT);
             if (editor.getError() != null)
             {
-                return errorYaml(editor.getError());
+                return refusal(editor.getError());
             }
             Object wysiwygViewer = editor.getViewer();
             Object representation = editor.getRepresentation();
@@ -194,7 +195,7 @@ public class FormLayoutSnapshotService
                 ? checkShowElement(representation, showElement, renderMode(representation, modern), modern) : null;
             if (showError != null)
             {
-                return errorYaml(showError);
+                return refusal(showError);
             }
 
             if (refresh)
@@ -205,7 +206,7 @@ public class FormLayoutSnapshotService
             Object hippoLayForm = ReflectionUtils.getFieldValue(representation, HIPPO_LAY_FORM_FIELD);
             if (!(hippoLayForm instanceof EObject))
             {
-                return errorYaml("WYSIWYG layout model is not available"); //$NON-NLS-1$
+                return refusal("WYSIWYG layout model is not available"); //$NON-NLS-1$
             }
 
             Object hippoSession = ReflectionUtils.getFieldValue(representation, HIPPO_SESSION_FIELD);
@@ -213,7 +214,7 @@ public class FormLayoutSnapshotService
             Projections projections = projections(representation, modern, modeNow);
 
             if (modern && modeNow == NativeRenderMode.OFF && !projections.complete())
-                return errorYaml("EDT Java layout projections are unavailable. Reopen the form and retry.");
+                return refusal("EDT Java layout projections are unavailable. Reopen the form and retry.");
 
             List<Map<String, Object>> elements = collectElements((EObject)hippoLayForm, hippoSession,
                 projections, fullMode, warnings);
@@ -224,7 +225,7 @@ public class FormLayoutSnapshotService
                 shownElement = findElementWithBounds(elements, showElement);
                 if (shownElement == null)
                 {
-                    return errorYaml(shownElementDiagnosis(showElement, modern, modeNow));
+                    return refusal(shownElementDiagnosis(showElement, modern, modeNow));
                 }
             }
 
@@ -255,7 +256,7 @@ public class FormLayoutSnapshotService
         catch (Exception e)
         {
             Log.error("Failed to capture form layout snapshot", e); //$NON-NLS-1$
-            return errorYaml("Failed to capture form layout snapshot: " + e.getMessage()); //$NON-NLS-1$
+            return refusal("Failed to capture form layout snapshot: " + e.getMessage()); //$NON-NLS-1$
         }
     }
 
@@ -694,12 +695,15 @@ public class FormLayoutSnapshotService
         return new Yaml(options).dump(result);
     }
 
-    public String errorYaml(String message)
+    /**
+     * A refusal as a tool error: the dispatcher sets {@code isError} for it, so a client sees the call failed.
+     *
+     * @param message what went wrong and what to do
+     * @return the error payload
+     */
+    public String refusal(String message)
     {
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("success", false); //$NON-NLS-1$
-        result.put(McpKeys.ERROR, message);
-        return dumpYaml(result);
+        return ToolResult.error(message).toJson();
     }
 
     private Object convertFeatureValue(Object value)

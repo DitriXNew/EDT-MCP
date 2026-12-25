@@ -77,25 +77,25 @@ public class GetFormLayoutSnapshotTool implements IMcpTool, ActiveEditorFallback
 
         if (mode == null)
         {
-            return service.errorYaml("Invalid mode: " + rawMode + ". Expected 'compact' or 'full'."); //$NON-NLS-1$ //$NON-NLS-2$
+            return service.refusal("Invalid mode: " + rawMode + ". Expected 'compact' or 'full'."); //$NON-NLS-1$ //$NON-NLS-2$
         }
         boolean formRequested = fqn != null && !fqn.isEmpty();
         if (formRequested && (projectName == null || projectName.isEmpty()))
         {
-            return service.errorYaml("projectName is required when fqn is specified"); //$NON-NLS-1$
+            return service.refusal("projectName is required when fqn is specified"); //$NON-NLS-1$
         }
         FormEditorAddress target = formRequested
             ? FormEditorAddress.resolve(projectName, fqn, FormLayoutSnapshotService.PRODUCT) : null;
         if (target != null && !target.ok())
         {
-            return service.errorYaml(target.error());
+            return service.refusal(target.error());
         }
 
         AtomicReference<String> resultRef = new AtomicReference<>();
         if (!ReadToolExecution.dispatchRendering(() -> resultRef.set(service.captureLayoutSnapshot(projectName, target, refresh, mode,
             showElement))))
         {
-            return service.errorYaml("Display is not available"); //$NON-NLS-1$
+            return service.refusal("Display is not available"); //$NON-NLS-1$
         }
         return resultRef.get();
     }
