@@ -16,8 +16,10 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetPlan.Captured;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetPlan.Item;
 import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneSetPlan.Setup;
+import com.ditrix.edt.mcp.server.utils.MetadataAutoSort;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneIdentities;
 import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
+import com.ditrix.edt.mcp.server.utils.MetadataOrdering;
 import com.ditrix.edt.mcp.server.utils.MetadataSetReferences;
 import com.ditrix.edt.mcp.server.utils.NativeMetadataClone;
 import com.ditrix.edt.mcp.server.utils.PrefixRename;
@@ -41,6 +43,9 @@ record CloneSetCopy(Setup s, Captured current, PrefixRename rename, String targe
         MetadataCloneIdentities.validate(members);
         MetadataSetReferences.validateSet(members, s.sourceNamespace(), s.targetNamespace(), rename,
             tx::getObjectByUri);
+        MetadataAutoSort.Settings autosort = MetadataAutoSort.forAdditions(s.target());
+        current.items.stream().map(item -> MetadataClonePlan.collection(config, item.source)).distinct()
+            .forEach(list -> MetadataOrdering.keepAutosorted(config, list, autosort));
         return new CloneSetInventory().collect(tx, this, clones, dirty, projectName, warning);
     }
 

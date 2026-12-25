@@ -164,6 +164,58 @@ public class MetadataOrderingTest
     }
 
     @Test
+    public void createdObjectIsCommittedWhereAutosortKeepsIt()
+    {
+        var config = factory.createConfiguration();
+        EReference ref = MdClassPackage.Literals.CONFIGURATION__DOCUMENTS;
+        for (String name : List.of("QueryOrder", "Stock", "E2EProduced"))
+        {
+            var document = factory.createDocument();
+            document.setName(name);
+            config.getDocuments().add(document);
+        }
+        var created = config.getDocuments().get(2);
+        MetadataOrdering.positionCreated(config, ref, created, null, NO_AUTOSORT);
+        assertEquals(List.of("QueryOrder", "Stock", "E2EProduced"), documentNames(config));
+        MetadataOrdering.positionCreated(config, ref, created, null, autosort(true));
+        assertEquals(List.of("E2EProduced", "QueryOrder", "Stock"), documentNames(config));
+        MetadataOrdering.positionCreated(config, ref, created, null, autosort(false));
+        assertEquals(List.of("Stock", "QueryOrder", "E2EProduced"), documentNames(config));
+        assertSame(created, config.getDocuments().get(2));
+    }
+
+    @Test
+    public void autosortedCreationLeavesNothingForTheLaterPassToMove()
+    {
+        // Autosort re-sorts the whole list, so members that were out of order before the creation count too.
+        var config = factory.createConfiguration();
+        for (String name : List.of("Zulu", "Beta", "\u0410\u043B\u044C\u0444\u0430", "Alpha"))
+        {
+            var document = factory.createDocument();
+            document.setName(name);
+            config.getDocuments().add(document);
+        }
+        EReference ref = MdClassPackage.Literals.CONFIGURATION__DOCUMENTS;
+        MetadataOrdering.positionCreated(config, ref, config.getDocuments().get(3), null, autosort(true));
+        var again = new java.util.ArrayList<>(config.getDocuments());
+        again.sort(autosort(true).forCollection(ref).comparator());
+        assertEquals(again, config.getDocuments());
+        assertEquals(List.of("Alpha", "Beta", "Zulu", "\u0410\u043B\u044C\u0444\u0430"), documentNames(config));
+    }
+
+    private static final MetadataAutoSort.Settings NO_AUTOSORT = MetadataAutoSort.disabled();
+
+    private static MetadataAutoSort.Settings autosort(boolean ascending)
+    {
+        return ref -> new MetadataAutoSort.Policy(true, ascending, true, "topObjects");
+    }
+
+    private static List<String> documentNames(com._1c.g5.v8.dt.metadata.mdclass.Configuration config)
+    {
+        return config.getDocuments().stream().map(document -> document.getName()).toList();
+    }
+
+    @Test
     public void insertBoundsAndIdentityPreservingMove()
     {
         MetadataOrdering.validateInsertPosition(null, 0);
@@ -179,10 +231,10 @@ public class MetadataOrderingTest
         owner.getAttributes().add(a);
         owner.getAttributes().add(b);
         EReference ref = MdClassPackage.Literals.CATALOG__ATTRIBUTES;
-        MetadataOrdering.positionCreated(owner, ref, b, 1);
+        MetadataOrdering.positionCreated(owner, ref, b, 1, NO_AUTOSORT);
         assertEquals(List.of(b, a), owner.getAttributes());
         assertSame(owner, b.eContainer());
-        MetadataOrdering.positionCreated(owner, ref, a, null);
+        MetadataOrdering.positionCreated(owner, ref, a, null, NO_AUTOSORT);
         assertEquals(List.of(b, a), owner.getAttributes());
     }
 

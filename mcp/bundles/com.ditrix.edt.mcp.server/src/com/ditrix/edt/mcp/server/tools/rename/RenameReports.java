@@ -75,10 +75,7 @@ public final class RenameReports
             // awaitMarkers=false promises an immediate answer: no handler lookup either.
             String note = awaitMarkers ? boundedHandlerNote(renamed.projectName(), renamed.objectFqn(),
                 renamed.newName(), uiThread, remainingMillis(deadlineNanos)) : null;
-            if (note != null && !note.isEmpty())
-            {
-                answer = answer.stripTrailing() + "\n\n" + note + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
-            }
+            answer = withNote(answer, note);
         }
         catch (RuntimeException e)
         {
@@ -95,6 +92,13 @@ public final class RenameReports
             Log.warning("Could not build the marker report of the rename: " + e); //$NON-NLS-1$
         }
         return answer;
+    }
+
+    /** The answer with {@code note} as its last paragraph; unchanged without one. */
+    static String withNote(String answer, String note)
+    {
+        return note == null || note.isEmpty() ? answer
+            : answer.stripTrailing() + "\n\n" + note + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static ProjectMarkerDiff.Report markerReport(String projectName, boolean awaitMarkers, boolean uiThread,

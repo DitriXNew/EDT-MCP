@@ -35,7 +35,9 @@ import com.ditrix.edt.mcp.server.tools.metadata.clone.CloneTemplateSet.Member;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.CloneCallEvidence;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
+import com.ditrix.edt.mcp.server.utils.MetadataAutoSort;
 import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
+import com.ditrix.edt.mcp.server.utils.MetadataOrdering;
 import com.ditrix.edt.mcp.server.utils.NativeMetadataClone;
 import com.ditrix.edt.mcp.server.utils.WorkspaceModelWrite;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
@@ -214,6 +216,7 @@ final class CloneTemplateWrite
         }
         created.add(member.fqn);
         NativeMetadataClone.restoreSynonyms(member.source, clone);
+        MetadataOrdering.keepAutosorted(member.owner, member.feature, MetadataAutoSort.forAdditions(s.target()));
         addContent(resources, member, clone);
         owners.add(member.ownerFqn);
         exports.add(member.ownerFqn);

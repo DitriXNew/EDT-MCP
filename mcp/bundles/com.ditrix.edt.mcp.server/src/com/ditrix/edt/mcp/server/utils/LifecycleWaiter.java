@@ -255,7 +255,8 @@ public final class LifecycleWaiter
         void sleep(long ms) throws InterruptedException;
     }
 
-    private static boolean awaitQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs, long pollMs,
+    /** {@link #waitForQuiescence} with the poll interval, the abort and the clock given. */
+    static boolean awaitQuiescence(BooleanSupplier pending, long timeoutMs, long quietMs, long pollMs,
         BooleanSupplier abort, QuietClock clock)
     {
         long deadline = clock.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
@@ -282,7 +283,7 @@ public final class LifecycleWaiter
                 }
                 if (deadline - now <= 0)
                 {
-                    Log.info("Timeout waiting for the project to become ready (restart or build still pending)"); //$NON-NLS-1$
+                    Log.info("Timeout waiting for pending EDT work to end"); //$NON-NLS-1$
                     return false;
                 }
                 clock.sleep(Math.max(1L, Math.min(pollMs, TimeUnit.NANOSECONDS.toMillis(deadline - now) + 1)));

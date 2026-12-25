@@ -18,6 +18,7 @@ import org.eclipse.core.runtime.preferences.IScopeContext;
 import org.eclipse.emf.ecore.EReference;
 import org.junit.Test;
 import org.osgi.framework.Bundle;
+import org.osgi.framework.ServiceReference;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
@@ -94,6 +95,33 @@ public class MetadataAutoSortTest
         Bundle bundle = bundle(Bundle.UNINSTALLED, false);
         assertFalse(MetadataAutoSort.load(bundle, null, null)
             .forCollection(MdClassPackage.Literals.CONFIGURATION__CATALOGS).active());
+    }
+
+    /** Mockito cannot mock the framework's own interfaces here. */
+    private static <T> T proxy(Class<T> type, java.util.Map<String, Object> answers)
+    {
+        return type.cast(java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
+            (proxy, method, args) -> answers.get(method.getName())));
+    }
+
+    private static Bundle running(int state, String... services)
+    {
+        ServiceReference<?>[] references = java.util.Arrays.stream(services).map(name -> proxy(ServiceReference.class,
+            java.util.Map.of("getProperty", new String[] {name}))).toArray(ServiceReference<?>[]::new);
+        var answers = new java.util.HashMap<String, Object>(java.util.Map.of("getState", state));
+        answers.put("getRegisteredServices", services.length == 0 ? null : references);
+        return proxy(Bundle.class, answers);
+    }
+
+    @Test
+    public void onlyAStartedPluginWithItsSortServiceSorts()
+    {
+        String sort = "com.e1c.v8codestyle.autosort.ISortService";
+        assertTrue(MetadataAutoSort.isRunning(running(Bundle.ACTIVE, "other", sort)));
+        assertFalse(MetadataAutoSort.isRunning(running(Bundle.ACTIVE, "other")));
+        assertFalse(MetadataAutoSort.isRunning(running(Bundle.ACTIVE)));
+        assertFalse(MetadataAutoSort.isRunning(running(Bundle.STARTING, sort)));
+        assertFalse(MetadataAutoSort.isRunning(null));
     }
 
     @Test

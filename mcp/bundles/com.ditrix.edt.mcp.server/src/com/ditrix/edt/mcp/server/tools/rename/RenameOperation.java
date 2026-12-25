@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.rename;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import org.eclipse.swt.widgets.Display;
@@ -20,6 +21,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename.IRenameAction;
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename.RenameWork;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs.PreviewRequest;
+import com.ditrix.edt.mcp.server.utils.AutosortWait;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
@@ -40,6 +42,7 @@ public final class RenameOperation
     }
 
     private final RenameReports reports;
+    private final AutosortWait.Environment autosortEnvironment;
     private final java.util.function.UnaryOperator<String> lifecycle;
     private final java.util.function.Function<String, Boolean> registered;
     private final java.util.function.BiFunction<String, Boolean, String> uiLifecycle;
@@ -48,8 +51,10 @@ public final class RenameOperation
     public RenameOperation(RenameConfirmJobs confirms, ModuleMarkers.Environment markerEnvironment,
         RenameReports reports, java.util.function.UnaryOperator<String> lifecycle,
         java.util.function.Function<String, Boolean> registered,
-        java.util.function.BiFunction<String, Boolean, String> uiLifecycle, Preview preview)
+        java.util.function.BiFunction<String, Boolean, String> uiLifecycle, Preview preview,
+        AutosortWait.Environment autosortEnvironment)
     {
+        this.autosortEnvironment = autosortEnvironment;
         this.confirms = confirms;
         this.markerEnvironment = markerEnvironment;
         this.reports = reports;
@@ -134,7 +139,7 @@ public final class RenameOperation
             });
     }
 
-    private record Confirmed(String projectName, String objectFqn, String newName, long timeoutMs, boolean awaitMarkers)
+    record Confirmed(String projectName, String objectFqn, String newName, long timeoutMs, boolean awaitMarkers)
     {
     }
 
@@ -160,6 +165,7 @@ public final class RenameOperation
         // Not thread-safe and used by two bounded workers in turn: the LAST holder closes it, so a caller whose
         // wait expired never closes the build watch under a worker that still runs.
         SharedRelease observation = new SharedRelease(markers::close);
+        AtomicReference<AutosortWait> autosort = new AtomicReference<>(AutosortWait.none());
         try
         {
             IRenameAction withBaseline = (progress, monitor) -> {
@@ -180,24 +186,44 @@ public final class RenameOperation
                 {
                     Log.warning("Could not take the marker baseline of the rename: " + e); //$NON-NLS-1$
                 }
+                if (!uiThread)
+                {
+                    autosort.set(AutosortWait.beforeRename(autosortEnvironment, projectName, objectFqn, newName));
+                }
                 return action.rename(progress, monitor);
             };
             String result = RenameDeadline.runRenameBounded(objectFqn, newName, true,
                 timeoutMs, withBaseline, both(observation.hold(), slot.get()), budget);
             if (result == null || !result.startsWith(RenameReports.EXECUTED_PREFIX)) return result;
-            String report = ToolWaitBudget.call(RenameOptions.NAME + " report", //$NON-NLS-1$
-                MetadataCascadeBudget.RENAME_REPORT_TIMEOUT_MS,
-                () -> reports.appendConfirmReports(result,
-                    new RenameReports.RenamedObject(projectName, objectFqn, newName), awaitMarkers, uiThread, markers,
-                    ToolWaitBudget.innerWaitMs(MetadataCascadeBudget.RENAME_REPORT_WAIT_MS)),
-                false, observation.hold());
-            return ToolResult.isErrorPayload(report) ? result
-                + "\nValidation report did not complete within its budget; inspect get_project_errors.\n" : report; //$NON-NLS-1$
+            return report(request, result, autosort.get(), uiThread, markers, observation);
         }
         finally
         {
             observation.creatorHold().run();
         }
+    }
+
+    /** The answer of a rename that applied: autosort's order of its list first, then the reports. */
+    String report(Confirmed request, String result, AutosortWait autosort, boolean uiThread,
+        ProjectMarkerDiff.Observation markers, SharedRelease observation)
+    {
+        String report = ToolWaitBudget.call(RenameOptions.NAME + " report", //$NON-NLS-1$
+            MetadataCascadeBudget.RENAME_REPORT_TIMEOUT_MS,
+            () -> {
+                // Before the marker report, which then also covers the validation autosort's change starts.
+                // awaitMarkers=false promises an immediate answer: the note alone.
+                if (request.awaitMarkers())
+                {
+                    autosort.await(ToolWaitBudget.innerWaitMs(AutosortWait.BUDGET_MS),
+                        () -> ToolWaitBudget.innerWaitMs(1L) == 0L);
+                }
+                return reports.appendConfirmReports(RenameReports.withNote(result, autosort.note()),
+                    new RenameReports.RenamedObject(request.projectName(), request.objectFqn(), request.newName()),
+                    request.awaitMarkers(), uiThread, markers,
+                    ToolWaitBudget.innerWaitMs(MetadataCascadeBudget.RENAME_REPORT_WAIT_MS));
+            }, false, observation.hold());
+        return ToolResult.isErrorPayload(report) ? RenameReports.withNote(result, autosort.note())
+            + "\nValidation report did not complete within its budget; inspect get_project_errors.\n" : report; //$NON-NLS-1$
     }
 
     /** The rename work's end: the observation's hold, then the job's hold on the project. */

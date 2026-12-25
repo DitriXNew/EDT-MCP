@@ -34,6 +34,7 @@ import com.ditrix.edt.mcp.server.utils.FormElementWriter;
 import com.ditrix.edt.mcp.server.utils.FormGenerationSupport;
 import com.ditrix.edt.mcp.server.utils.FormValidationException;
 import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
+import com.ditrix.edt.mcp.server.utils.MetadataAutoSort;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataOrdering;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
@@ -277,7 +278,8 @@ final class CreateOwnedForm
                     ? (formOwner, mdForm) -> FormGenerationSupport.generate(formOwner, mdForm, formType,
                         svc.v8Project, generationLanguage(ctx)) : null);
             MetadataOrdering.positionCreated(txOwner, destination,
-                (MdObject)FormObjectWriter.findOwnedForm((MdObject)txOwner, formName), insertPosition);
+                (MdObject)FormObjectWriter.findOwnedForm((MdObject)txOwner, formName), insertPosition,
+                MetadataAutoSort.forAdditions(ctx.project));
             return contentFqn;
         }
 

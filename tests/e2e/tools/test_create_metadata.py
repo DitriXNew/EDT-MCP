@@ -64,6 +64,7 @@ from harness import (
     metadata_collection_order,
     metadata_collection_state,
     assert_autosort_notice,
+    assert_configuration_list_settled,
     autosort_descending,
     restore_extension_fixture,
     split_markdown_row,
@@ -100,6 +101,14 @@ def test_create_dcs_templates_export_empty_content_in_both_languages_665():
         read = call("dcs", {"projectName": PROJECT, "fqn": fqn, "action": "get", "type": "schema", "format": "xml"})
         assert_ok(read, "open newly created empty schema")
         assert read.structured and "DataCompositionSchema" in read.structured["xml"], read.structured
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
+def test_created_object_is_on_disk_in_its_autosorted_place_when_the_call_answers():
+    # E2EAutosorted sorts before the fixture's QueryOrder.
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Document.E2EAutosorted"}),
+              "create a document that sorts before an existing one")
+    assert_configuration_list_settled("documents", holds="E2EAutosorted")
 
 
 @e2e_test(tool="create_metadata", kind="write-metadata")

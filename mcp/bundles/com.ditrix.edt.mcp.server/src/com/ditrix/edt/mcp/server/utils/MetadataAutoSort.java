@@ -5,6 +5,7 @@
  */
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -23,9 +24,12 @@ import org.eclipse.core.runtime.preferences.IScopeContext;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.emf.ecore.EReference;
 import org.osgi.framework.Bundle;
+import org.osgi.framework.Constants;
+import org.osgi.framework.ServiceReference;
 
 import com._1c.g5.v8.dt.md.sort.MdObjectByNameComparator;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -37,11 +41,12 @@ public final class MetadataAutoSort
     private static final String TOP_OBJECTS = "topObjects";
     private static final String SUBORDINATE_OBJECTS = "subordinateObjects";
     private static final String AUTOSORT = "autosort";
+    private static final String SORT_SERVICE = "com.e1c.v8codestyle.autosort.ISortService";
 
     public static final String BUNDLE_ID = "com.e1c.v8codestyle.autosort";
     public static final String PLUGIN = "1C:Code style V8 (com.e1c.v8codestyle.autosort)";
     public static final String MAINTAINED = "The plugin maintains this list in alphabetical order.";
-    public static final String CREATED = "The plugin places the new object in its alphabetical position.";
+    public static final String CREATED = "The new object is in its alphabetical position.";
     public static final String REFUSED = "The plugin would move the object anyway and revert a manual position or order.";
     public static final String OUTPUT_DESCRIPTION = "When governed: plugin, governs, setting (human scope), order, effect, userAction; omitted otherwise.";
     private static final String UI_PATH = "Project > Properties > V8 > Metadata objects sort > Auto sort";
@@ -69,6 +74,23 @@ public final class MetadataAutoSort
         return bundle != null && bundle.getState() != Bundle.UNINSTALLED;
     }
 
+    /**
+     * Whether the plugin sorts at all in this EDT: it does so only through a service it registers when it starts,
+     * so an installed plugin that never started, or failed to, sorts nothing.
+     */
+    static boolean isRunning(Bundle bundle)
+    {
+        ServiceReference<?>[] services = bundle == null || bundle.getState() != Bundle.ACTIVE ? null
+            : bundle.getRegisteredServices();
+        return services != null && Arrays.stream(services).anyMatch(service ->
+            Arrays.asList((String[])service.getProperty(Constants.OBJECTCLASS)).contains(SORT_SERVICE));
+    }
+
+    public static boolean isRunning()
+    {
+        return isRunning(Platform.getBundle(BUNDLE_ID));
+    }
+
     public static Settings forProject(IProject project)
     {
         Bundle bundle = Platform.getBundle(BUNDLE_ID);
@@ -77,6 +99,20 @@ public final class MetadataAutoSort
             return disabled();
         }
         return load(bundle, Platform.getPreferencesService(), new ProjectScope(project));
+    }
+
+    /** {@link #forProject} for a write that adds objects: an unreadable policy orders nothing and stops nothing. */
+    public static Settings forAdditions(IProject project)
+    {
+        try
+        {
+            return forProject(project);
+        }
+        catch (IllegalStateException e)
+        {
+            Log.info("New objects are appended: " + e.getMessage()); //$NON-NLS-1$
+            return disabled();
+        }
     }
 
     static Settings load(Bundle bundle, IPreferencesService service, IScopeContext projectScope)

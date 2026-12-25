@@ -299,11 +299,63 @@ public final class MetadataOrdering
         }
     }
 
-    public static void positionCreated(EObject owner, EReference ref, MdObject child, Integer position)
+    /** Places a just-added child: at the requested position, or where autosort keeps it. */
+    public static void positionCreated(EObject owner, EReference ref, MdObject child, Integer position,
+        MetadataAutoSort.Settings autosort)
     {
         if (position != null)
         {
             members(owner, ref).move(position - 1, child);
+        }
+        else
+        {
+            keepAutosorted(owner, ref, autosort);
+        }
+    }
+
+    /**
+     * Leaves a list the caller's transaction added to in the order autosort keeps, if it governs the list. Autosort
+     * would otherwise reorder it after the answer and write the owner's file a second time.
+     */
+    public static void keepAutosorted(EObject owner, EReference ref, MetadataAutoSort.Settings autosort)
+    {
+        MetadataAutoSort.Policy policy = autosort.forCollection(ref);
+        if (policy.active())
+        {
+            EList<MdObject> members = members(owner, ref);
+            List<MdObject> ordered = new ArrayList<>(members);
+            ordered.sort(policy.comparator());
+            applyOrder(members, ordered);
+        }
+    }
+
+    /** Whether autosort would move nothing in {@code members}. */
+    public static boolean inOrder(List<MdObject> members, MetadataAutoSort.Policy policy)
+    {
+        Comparator<MdObject> comparator = policy.comparator();
+        for (int i = 1; i < members.size(); i++)
+        {
+            if (comparator.compare(members.get(i - 1), members.get(i)) > 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Moves the members of {@code list} into the order of {@code ordered}, a permutation of them. */
+    public static void applyOrder(EList<MdObject> list, List<MdObject> ordered)
+    {
+        List<MdObject> current = new ArrayList<>(list);
+        for (int i = 0; i < ordered.size(); i++)
+        {
+            int source = current.indexOf(ordered.get(i));
+            if (source != i)
+            {
+                // Use positions from the snapshot, avoiding BM's separate reference lookup.
+                list.move(i, source);
+                current.add(i, current.remove(source));
+            }
         }
     }
 

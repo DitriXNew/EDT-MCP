@@ -32,6 +32,7 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService.Session;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
+import com.ditrix.edt.mcp.server.utils.MetadataAutoSort;
 import com.ditrix.edt.mcp.server.utils.MetadataLanguageUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataOrdering;
@@ -175,17 +176,16 @@ final class CreateNestedSubsystem
         return CreationSynonyms.localeUnused(synonyms, code -> MetadataLanguageUtils.isDeclaredButUnused(config, code));
     }
 
-    private static void linkSubsystem(Subsystem owner, Subsystem newObject, Integer insertPosition)
+    private static void linkSubsystem(Subsystem owner, Subsystem newObject, Integer insertPosition,
+        MetadataAutoSort.Settings autosort)
     {
         // BOTH directions are written: the parent's 'subsystems' list and the child's
         // 'parentSubsystem'. They are two independent references (not an EMF eOpposite
         // pair), and EDT serializes BOTH - the parent lists the child by name, the child
         // names its parent by FQN - so setting only one leaves a half-linked pair on disk.
         owner.getSubsystems().add(newObject);
-        if (insertPosition != null)
-        {
-            owner.getSubsystems().move(insertPosition - 1, newObject);
-        }
+        MetadataOrdering.positionCreated(owner, MdClassPackage.Literals.SUBSYSTEM__SUBSYSTEMS, newObject,
+            insertPosition, autosort);
         newObject.setParentSubsystem(owner);
     }
 
@@ -240,7 +240,7 @@ final class CreateNestedSubsystem
                     CreationFeatures.applyScalarProps(newObject, props, synonyms);
                     String childFqn = ownerFqn + "." + eClass.getName() + "." + name; //$NON-NLS-1$ //$NON-NLS-2$
                     tx.attachTopObject((IBmObject)newObject, childFqn);
-                    linkSubsystem(owner, newObject, props.insertPosition);
+                    linkSubsystem(owner, newObject, props.insertPosition, bm.autosort);
                     factory.fillDefaultReferences(newObject);
                     // The properties beyond synonym / comment, by modify_metadata's own writer, after the
                     // factory defaults they replace (issue #930).

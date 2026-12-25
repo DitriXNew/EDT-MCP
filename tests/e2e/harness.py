@@ -13,6 +13,7 @@ Python stdlib only. No third-party dependencies.
 import base64
 import collections
 import contextlib
+import difflib
 import fnmatch
 import hashlib
 import http.client
@@ -2791,6 +2792,22 @@ def autosort_descending(state):
     return "autosort" in state and state["autosort"]["order"].startswith("descending,")
 
 
+def assert_configuration_list_settled(name, project_name=None, fixture_rel=None, holds=None):
+    """The answered write left this list of Configuration.mdo in autosort's order, if autosort governs it.
+
+    Call right after the write: the file is read once, before any other call, so a place that autosort corrects
+    after the answer (a second write of the file) fails here."""
+    text = read_fixture_file(fixture_rel or PROJECT_REL, "src/Configuration/Configuration.mdo")
+    names = re.findall(r"^  <%s>\w+\.([^<]+)</%s>" % (name, name), text, re.MULTILINE)
+    if holds is not None and holds not in names:
+        _fail("Configuration.mdo does not list %r in <%s> when the call answers: %r" % (holds, name, names))
+    state = metadata_collection_state(project_name or PROJECT, "Configuration." + name)
+    if "autosort" in state:
+        expected = sorted(names, key=str.casefold, reverse=autosort_descending(state))
+        if names != expected:
+            _fail("<%s> of Configuration.mdo when the call answered: %r, autosort keeps %r" % (name, names, expected))
+
+
 def metadata_collection_order(project_name, fqn):
     """Preserve stored order; get_metadata_objects is a presentation listing."""
     return metadata_collection_state(project_name, fqn)["order"]
@@ -4002,6 +4019,17 @@ def tree_snapshot(stable_for=0.75, timeout=8, fixture_rel=None):
     return previous
 
 
+def _changed_lines(before, after, limit=20, width=160):
+    """The lines two `git diff` texts differ in: '-' was only in the first, '+' is only in the second."""
+    compared = difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=0)
+    # The first two lines name the compared texts; "@@" ones only give positions inside a diff of a diff.
+    lines = [line for line in list(compared)[2:] if not line.startswith("@@")]
+    shown = [line if len(line) <= width else line[:width] + "..." for line in lines[:limit]]
+    if len(lines) > limit:
+        shown.append("... %d more changed line(s)" % (len(lines) - limit))
+    return "\n".join(shown)
+
+
 def assert_tree_unchanged(before, ctx="", fixture_rel=None):
     """The fixture's on-disk state is IDENTICAL to the given tree_snapshot() — the
     operation between the snapshot and this call must not have touched the project
@@ -4015,13 +4043,13 @@ def assert_tree_unchanged(before, ctx="", fixture_rel=None):
         deltas.append("status before:\n%s\nstatus after:\n%s"
                       % (before["status"][:400], after["status"][:400]))
     if after["diff"] != before["diff"]:
-        deltas.append("tracked diff changed (before %d chars, after %d chars)"
-                      % (len(before["diff"]), len(after["diff"])))
+        deltas.append("tracked diff changed (before %d chars, after %d chars):\n%s"
+                      % (len(before["diff"]), len(after["diff"]), _changed_lines(before["diff"], after["diff"])))
     for path in sorted(set(before["untracked"]) | set(after["untracked"])):
         if before["untracked"].get(path) != after["untracked"].get(path):
             deltas.append("untracked file changed: %s" % path)
     _fail("expected the operation to change NOTHING on disk (relative to the post-setup "
-          "snapshot) but it did [%s]:\n%s" % (ctx, "\n".join(deltas)[:700]))
+          "snapshot) but it did [%s]:\n%s" % (ctx, "\n".join(deltas)[:4000]))
 
 
 def assert_diff_contains(substr, ctx=""):
