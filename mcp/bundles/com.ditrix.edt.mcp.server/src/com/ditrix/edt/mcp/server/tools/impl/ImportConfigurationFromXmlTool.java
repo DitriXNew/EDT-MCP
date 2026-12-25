@@ -27,6 +27,7 @@ import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
 
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter;
 import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
@@ -579,6 +580,8 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         final IImportRunner runner;
         final IImportLifecycle lifecycle;
         final long startBudgetMs;
+        /** What the dump was found to be before the import, named in the answer; {@code null} when not known. */
+        BinaryToXmlConverter.DumpKind kind;
 
         ImportRequest(Path importPath, String projectName, Path location, String runtimeVersion,
             String baseProjectName, boolean outsideWorkspace, ImportDriver driver)
@@ -667,6 +670,8 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         }
 
         recheckSources(request);
+        // Read in the job, right before the import: the folder may have been replaced while the job was queued.
+        request.kind = BinaryToXmlConverter.dumpKind(request.importPath);
 
         // Immediately before the import: a cancellation that won until now leaves no project.
         if (!progress.tryCommit())
@@ -710,7 +715,36 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             throw new MarkedFailure(startFailure, ImportJobAnswers.MARKER_COMMITTED);
         }
         return renderImportAnswer(projectName, request.importPath, request.outsideWorkspace, outcome,
-            request.startBudgetMs, ProjectLocation.actual(project));
+            request.startBudgetMs, ProjectLocation.actual(project), request.kind);
+    }
+
+    /** The {@code dumpKind} value of the answer, or {@code null} when the kind is not known. */
+    static String dumpKindKey(BinaryToXmlConverter.DumpKind kind)
+    {
+        if (kind == null)
+        {
+            return null;
+        }
+        switch (kind)
+        {
+            case CONFIGURATION:
+                return "configuration"; //$NON-NLS-1$
+            case EXTENSION:
+                return "extension"; //$NON-NLS-1$
+            case EXTERNAL:
+                return "externalObjects"; //$NON-NLS-1$
+            default:
+                return null;
+        }
+    }
+
+    private static String dumpKindTitle(BinaryToXmlConverter.DumpKind kind)
+    {
+        if (kind == BinaryToXmlConverter.DumpKind.EXTENSION)
+        {
+            return "Extension"; //$NON-NLS-1$
+        }
+        return kind == BinaryToXmlConverter.DumpKind.EXTERNAL ? "External objects" : "Configuration"; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** Fails the job when, since the call was admitted, the name was taken or the location became unusable. */
@@ -1141,6 +1175,13 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
     static String renderImportAnswer(String projectName, Path importPath, boolean outsideWorkspace,
         StartOutcome outcome, long startBudgetMs, IPath path)
     {
+        return renderImportAnswer(projectName, importPath, outsideWorkspace, outcome, startBudgetMs, path, null);
+    }
+
+    /** The answer naming what the dump was: a main configuration, an extension or external objects. */
+    static String renderImportAnswer(String projectName, Path importPath, boolean outsideWorkspace,
+        StartOutcome outcome, long startBudgetMs, IPath path, BinaryToXmlConverter.DumpKind kind)
+    {
         long budgetSeconds = startBudgetMs / 1000L;
         String failure = startFailureMessage(projectName, outcome);
         if (failure != null)
@@ -1168,9 +1209,14 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         {
             fm.put("outsideWorkspace", true); //$NON-NLS-1$
         }
+        String kindKey = dumpKindKey(kind);
+        if (kindKey != null)
+        {
+            fm.put("dumpKind", kindKey); //$NON-NLS-1$
+        }
 
         StringBuilder body = new StringBuilder();
-        body.append("# Configuration imported from XML files\n\n"); //$NON-NLS-1$
+        body.append("# ").append(dumpKindTitle(kind)).append(" imported from XML files\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         body.append("- Project: ").append(projectName).append('\n'); //$NON-NLS-1$
         if (path != null)
         {

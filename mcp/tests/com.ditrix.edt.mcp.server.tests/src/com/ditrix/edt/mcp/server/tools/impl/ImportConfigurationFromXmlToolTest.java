@@ -92,6 +92,29 @@ public class ImportConfigurationFromXmlToolTest
     private static final long START_PROGRESS_WAIT_MS = 5_000;
 
     @Test
+    public void theAnswerNamesTheKindTheDumpWasFoundToBe()
+    {
+        // A folder without Configuration.xml is imported as external objects; the answer must say so instead of
+        // calling it a configuration.
+        String[][] kinds = {
+            {"CONFIGURATION", "configuration", "# Configuration imported"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            {"EXTENSION", "extension", "# Extension imported"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            {"EXTERNAL", "externalObjects", "# External objects imported"}}; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (String[] kind : kinds)
+        {
+            String answer = ImportConfigurationFromXmlTool.renderImportAnswer("Imported", //$NON-NLS-1$
+                java.nio.file.Paths.get("C:/dump"), false, new StartOutcome(StartPhase.STARTED, null), //$NON-NLS-1$
+                SHORT_START_BUDGET_MS, null, com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter.DumpKind.valueOf(kind[0]));
+            assertTrue(answer, answer.contains("\ndumpKind: " + kind[1] + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(answer, answer.contains(kind[2] + " from XML files\n")); //$NON-NLS-1$
+        }
+        String unknown = ImportConfigurationFromXmlTool.renderImportAnswer("Imported", //$NON-NLS-1$
+            java.nio.file.Paths.get("C:/dump"), false, new StartOutcome(StartPhase.STARTED, null), //$NON-NLS-1$
+            SHORT_START_BUDGET_MS);
+        assertFalse(unknown, unknown.contains("dumpKind")); //$NON-NLS-1$
+    }
+
+    @Test
     public void testName()
     {
         assertEquals("import_configuration_from_xml", new ImportConfigurationFromXmlTool().getName()); //$NON-NLS-1$

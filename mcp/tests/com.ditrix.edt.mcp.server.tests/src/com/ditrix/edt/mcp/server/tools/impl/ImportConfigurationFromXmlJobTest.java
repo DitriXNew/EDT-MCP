@@ -179,7 +179,7 @@ public class ImportConfigurationFromXmlJobTest
         String expected = ImportConfigurationFromXmlTool.renderImportAnswer(projectName,
             dump.toAbsolutePath().normalize(),
             WorkspacePaths.isOutsideWorkspace(dump.toAbsolutePath().normalize()), new StartOutcome(StartPhase.STARTED, null),
-            AMPLE_START_BUDGET_MS);
+            AMPLE_START_BUDGET_MS, null, com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter.dumpKind(dump));
         assertEquals(expected, answer);
         assertFalse(answer, answer.contains("Pending"));
         assertNull("the claim is gone when the answer is", ImportConfigurationFromXmlTool.importClaimedAt(projectName));
@@ -283,6 +283,21 @@ public class ImportConfigurationFromXmlJobTest
         assertTrue(done.getErrorMessage(), done.getErrorMessage().contains("Project already exists in workspace"));
         assertNull("a refusal before the commit carries no marker", done.getErrorMarker());
         assertEquals("the import never ran", 0, runner.runs.get());
+    }
+
+    @Test
+    public void aDumpReplacedWhileQueuedIsNamedAsItIsWhenImported() throws Exception
+    {
+        occupyWorkers();
+        String id = jobId(execute());
+        Files.delete(dump.resolve("Configuration.xml")); // a folder without it is read as external objects
+        blockerRelease.countDown();
+        JobSnapshot done = awaitJob(id);
+        assertEquals(done.getErrorMessage(), Status.DONE, done.getStatus());
+        String answer = String.valueOf(done.getResult());
+        assertTrue(answer, answer.contains("\ndumpKind: externalObjects\n")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("# External objects imported from XML files")); //$NON-NLS-1$
+        assertEquals("the import ran once", 1, runner.runs.get());
     }
 
     @Test

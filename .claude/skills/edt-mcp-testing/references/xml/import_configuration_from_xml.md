@@ -52,20 +52,29 @@ Mutation-safety notes (critical):
 - Mutate **through MCP** so the EDT model and disk stay in sync. A subsequent `-clean` redeploy (`pwsh D:\Soft\edt-redeploy.ps1`) drops unsaved in-memory edits; an MCP-driven import is persisted to the workspace by the close/open/refresh step, so it survives.
 - This tool has **no preview/confirm** parameter (unlike `rename_metadata_object` / `delete_metadata`, which return a preview without `confirm` and only apply with `confirm=true`). Every successful `import_configuration_from_xml` call mutates immediately — there is no dry-run.
 
-**Result.** JSON (`ResponseType.JSON`). The success envelope is built by `ToolResult.success().put("importPath", …).put("project", …).put("message", …)`. Representative shape **from source** (not a live run — see the do-not-run note):
+**Result.** Markdown with YAML front matter, built by `renderImportAnswer`. The same text comes back inline and, for a background run, as the terminal answer of `get_job_status`. Representative shape **from source** (not a live run — see the do-not-run note):
 
-```json
-{
-  "success": true,
-  "importPath": "D:\\WS\\tmp\\tc_xml_export",
-  "project": "TC_ImportProbe",
-  "message": "Configuration imported from XML files."
-}
+```markdown
+---
+tool: import_configuration_from_xml
+status: success
+project: TC_ImportProbe
+importPath: <root>/tmp/tc_xml_export
+state: ready
+projectReady: true
+dumpKind: configuration
+placement: workspace
+---
+# Configuration imported from XML files
+
+- Project: TC_ImportProbe
+- Placement: workspace
+...
 ```
 
-- `importPath` echoes the **normalized absolute** path actually used (`Paths.get(...).toAbsolutePath().normalize()`), which may differ from what you passed if you passed a relative path.
-- `project` echoes `projectName`.
-- `message` is the fixed literal `"Configuration imported from XML files."`.
+- `importPath` is the root form (`<root>/<relative path>`), not the absolute folder.
+- `state` is `ready` or `importing`; `projectReady` says whether EDT started the project.
+- `dumpKind` is `configuration`, `extension` or `externalObjects`, the kind the dump was found to be before the import. The heading names the same kind: `Configuration`, `Extension` or `External objects imported from XML files`. When the kind could not be read, `dumpKind` is absent and the heading says `Configuration`.
 
 Error shape **from source** (`ToolResult.error(...)` → `{success:false, error:<msg>}`; the MCP layer also marks the envelope `isError:true`):
 
