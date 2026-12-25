@@ -357,8 +357,8 @@ def test_cascade_rewrites_russian_named_module_reference_in_bsl():
 def _change_points(preview_text):
     """Parse the preview's Change Points table into one dict per row.
 
-    Columns: # | Type | Description | Line | Col | Default | Skippable | Project | FQN | Kind
-    (Kind is appended last, so the first nine positions are unchanged).
+    Columns: # | Type | Description | Line | Col | Default | Skippable | Project | FQN | Kind | Source
+    (Kind and Source are appended last, so the first nine positions are unchanged).
     Rows are identified by a numeric first cell, so the header and separator lines are
     skipped. Cells go through the harness' split_markdown_row — a description may carry
     an escaped '\\|', and a naive split on every pipe would shift every later column.
@@ -642,7 +642,7 @@ def test_required_disable_index_is_reported_as_applied_not_skipped():
         "confirm": False,
     })
     assert_ok(preview, "preview rename CommonModule.CascadeEn")
-    # | # | Type | Description | Line | Col | Default | Skippable | Project | FQN | Kind |
+    # | # | Type | Description | Line | Col | Default | Skippable | Project | FQN | Kind | Source |
     required = []
     for line in preview.text.splitlines():
         cells = split_markdown_row(line)
