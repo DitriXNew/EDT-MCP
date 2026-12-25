@@ -41,6 +41,10 @@ jobs:
       - name: Release workflow contract tests
         run: python3 .github/scripts/test_release_workflows.py -v
 
+      # No EDT and no network: what the release scan compares, confirms and writes (tests/release_scan/README.md).
+      - name: Release scan tests
+        run: python3 -m unittest discover -s tests/release_scan -p "test_*.py" -v
+
       # The MCP plugin is BUILT on 25: Tycho 5 needs Maven on JDK 21+, and tycho-surefire runs
       # the EDT 2026.2 platform bundles, which are Java 25. The bundle itself still compiles to
       # release 17 (mcp/bom/pom.xml), so one artifact keeps loading on EDT 2026.1.
