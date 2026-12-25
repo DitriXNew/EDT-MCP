@@ -26,7 +26,7 @@ final class RenameLeftovers
      * @param answer the executed rename's answer
      * @param renamed the rename it reports on
      * @param report the markers the rename added
-     * @return the answer, headed as incomplete when a new error names the old name
+     * @return the answer, headed as incomplete when a new error certainly names the old name
      */
     static String flag(String answer, RenamedObject renamed, ProjectMarkerDiff.Report report)
     {

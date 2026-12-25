@@ -11,7 +11,6 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.UnaryOperator;
-import java.util.regex.Pattern;
 
 import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
 import com.ditrix.edt.mcp.server.host.Log;
@@ -135,7 +134,7 @@ public final class ProjectMarkerDiff
 
         /**
          * @param identifier a 1C identifier
-         * @return how many of the new errors name it as a whole word, in any letter case
+         * @return how many of the new errors certainly name it ({@link DiagnosticNames})
          */
         public int newErrorsNaming(String identifier)
         {
@@ -143,10 +142,9 @@ public final class ProjectMarkerDiff
             {
                 return 0;
             }
-            Pattern word = Pattern.compile("(?<!\\w)" + Pattern.quote(identifier) + "(?!\\w)", //$NON-NLS-1$ //$NON-NLS-2$
-                Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS);
             return (int)newMarkers.stream()
-                .filter(entry -> entry.severity == MarkerSeverity.ERRORS && word.matcher(entry.message).find())
+                .filter(entry -> entry.severity == MarkerSeverity.ERRORS
+                    && DiagnosticNames.names(entry.message, identifier))
                 .count();
         }
     }

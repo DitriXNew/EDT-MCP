@@ -123,9 +123,9 @@ changes what the rename did.
 - Modules the rename did not rewrite are not re-validated by EDT after it: their markers (for
   example an undefined variable for a skipped reference) appear only after `revalidate_objects`, so the New
   markers table does not show them.
-- A new error that names the old name means that a reference was not rewritten. The heading is then
-  `# Rename Incomplete` instead of `# Rename Completed` and `oldNameErrorCount` counts these errors: the rename
-  is applied, correct the listed places. `errors` counts only failed refactorings.
+- A new error with the old name in quotes or in a dotted name means that a reference was not rewritten. The
+  heading is then `# Rename Incomplete` instead of `# Rename Completed` and `oldNameErrorCount` counts these
+  errors: the rename is applied, correct the listed places. `errors` counts only failed refactorings.
 - `markersIncomplete: true` means the list is not confirmed complete (`validationPending`,
   `validationUnobservable`, `readFailed`, `autoBuildDisabled`, `checksDisabled`, or `uiThread`): re-check with
   `get_project_errors`. Never read "no `newMarkerCount`" as "no new markers". With `checksDisabled` EDT skips the

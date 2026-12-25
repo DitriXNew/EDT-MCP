@@ -1240,6 +1240,11 @@ public class RenameMetadataObjectToolTest
             // Another name that only contains the old one, in both languages.
             confirmReportWithNewMarker("CommonModule.Price", "Tariff", errors, "Variable 'PriceList' is not defined"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             confirmReportWithNewMarker("CommonModule.Цены", "Прайс", errors, "Variable 'ЦеныНовые' is not defined"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            // The old name is an ordinary word of the text.
+            confirmReportWithNewMarker("CommonModule.Defined", "Known", errors, //$NON-NLS-1$ //$NON-NLS-2$
+                "Variable 'Missing' is not defined [Server]"), //$NON-NLS-1$
+            confirmReportWithNewMarker("CommonModule.Определена", "Известна", errors, //$NON-NLS-1$ //$NON-NLS-2$
+                "Переменная 'Нет' не определена [Сервер]"), //$NON-NLS-1$
             // Not an error, and a rename that changes only the letter case.
             confirmReportWithNewMarker("CommonModule.Price", "Tariff", //$NON-NLS-1$ //$NON-NLS-2$
                 com._1c.g5.v8.dt.validation.marker.MarkerSeverity.MINOR, "Parameter 'Price' is not described"), //$NON-NLS-1$
@@ -1248,6 +1253,7 @@ public class RenameMetadataObjectToolTest
         {
             assertTrue(answer, answer.contains("# Rename Completed: ")); //$NON-NLS-1$
             assertFalse(answer, answer.contains("oldNameErrorCount")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("newMarkerCount: 1\n")); //$NON-NLS-1$
         }
     }
 
