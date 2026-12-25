@@ -7,7 +7,6 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongFunction;
@@ -67,7 +66,8 @@ public final class BslIndexBuild
      */
     public static BuildWait bringUpToDate(long timeoutMs)
     {
-        return bringUpToDate(timeoutMs, BslIndexBuild::awaitPending, BslIndexBuild::buildChanges);
+        return bringUpToDate(new BoundedJob.Deadline(timeoutMs), BslIndexBuild::awaitPending,
+            BslIndexBuild::buildChanges);
     }
 
     /**
@@ -84,16 +84,15 @@ public final class BslIndexBuild
             job -> !job.belongsTo(ResourcesPlugin.FAMILY_AUTO_REFRESH));
     }
 
-    static BuildWait bringUpToDate(long timeoutMs, LongFunction<BuildWait> drain, LongFunction<BuildWait> build)
+    static BuildWait bringUpToDate(BoundedJob.Deadline deadline, LongFunction<BuildWait> drain,
+        LongFunction<BuildWait> build)
     {
-        long start = System.nanoTime();
-        BuildWait drained = drain.apply(timeoutMs);
+        BuildWait drained = drain.apply(deadline.remainingMs());
         if (drained != BuildWait.DRAINED)
         {
             return drained;
         }
-        long spent = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-        return build.apply(Math.max(0L, timeoutMs - spent));
+        return build.apply(deadline.remainingMs());
     }
 
     private static BuildWait buildChanges(long timeoutMs)
@@ -137,10 +136,16 @@ public final class BslIndexBuild
     public static String beforeCascade(long timeoutMs, LongFunction<BuildWait> update, LongFunction<String> settle,
         String cascade, String stateStatement)
     {
-        long start = System.nanoTime();
-        BuildWait updated = update.apply(timeoutMs);
+        return beforeCascade(timeoutMs, new BoundedJob.Deadline(timeoutMs), update, settle, cascade, stateStatement);
+    }
+
+    /** The clock seam: {@code deadline} is {@code timeoutMs} long. */
+    static String beforeCascade(long timeoutMs, BoundedJob.Deadline deadline, LongFunction<BuildWait> update,
+        LongFunction<String> settle, String cascade, String stateStatement)
+    {
+        BuildWait updated = update.apply(deadline.remainingMs());
         String refusal = updated != BuildWait.DRAINED ? refusal(updated, timeoutMs, cascade, stateStatement)
-            : settle.apply(Math.max(0L, timeoutMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)));
+            : settle.apply(deadline.remainingMs());
         if (refusal != null)
         {
             scheduleFollowUp();

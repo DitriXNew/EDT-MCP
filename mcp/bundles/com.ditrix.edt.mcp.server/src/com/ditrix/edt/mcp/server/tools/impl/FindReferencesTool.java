@@ -8,7 +8,6 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -17,6 +16,7 @@ import java.util.function.LongSupplier;
 import org.eclipse.swt.widgets.Display;
 
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.BslIndexBuild;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
@@ -231,14 +231,13 @@ public class FindReferencesTool implements IMcpTool
         // freeze EDT and stall the very derived-data work being awaited. The scan captures its own
         // fresh snapshot either way, so a skipped wait still reports the adopted copies it missed.
         boolean wait = !onUiThread.getAsBoolean();
-        long settleStart = nanoClock.getAsLong();
+        BoundedJob.Deadline settle = new BoundedJob.Deadline(SEARCH_SCOPE_SETTLE_TIMEOUT_MS, nanoClock);
         // The build first: it starts the checks the readiness wait covers. A metadata search reads no index.
         boolean indexPending = scope != Scope.METADATA
-            && !indexBuildWaiter.await(projectName, wait ? SEARCH_SCOPE_SETTLE_TIMEOUT_MS : 0L);
+            && !indexBuildWaiter.await(projectName, wait ? settle.remainingMs() : 0L);
         if (wait)
         {
-            searchScopeSettler.settle(projectName, Math.max(0L, SEARCH_SCOPE_SETTLE_TIMEOUT_MS
-                - TimeUnit.NANOSECONDS.toMillis(nanoClock.getAsLong() - settleStart)));
+            searchScopeSettler.settle(projectName, settle.remainingMs());
         }
 
         // Execute on UI thread

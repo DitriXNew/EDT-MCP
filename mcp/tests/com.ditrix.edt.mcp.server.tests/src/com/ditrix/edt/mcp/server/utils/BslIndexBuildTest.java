@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -46,24 +47,52 @@ import com.ditrix.edt.mcp.server.utils.BuildUtils.BuildWait;
  */
 public class BslIndexBuildTest
 {
+    /** A clock the steps move: what they leave of the budget is exact. */
+    private final AtomicLong nanos = new AtomicLong();
+
+    private void spend(long ms)
+    {
+        nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(ms));
+    }
+
+    private BoundedJob.Deadline deadline(long timeoutMs)
+    {
+        return new BoundedJob.Deadline(timeoutMs, nanos::get);
+    }
+
     @Test
     public void testThePendingBuildIsDrainedBeforeTheChangesAreBuiltFromTheSameBudget()
     {
         List<String> order = new ArrayList<>();
-        AtomicLong left = new AtomicLong(-1);
-        BuildWait outcome = BslIndexBuild.bringUpToDate(10_000, budget -> {
+        BuildWait outcome = BslIndexBuild.bringUpToDate(deadline(10_000), budget -> {
             order.add("drain:" + budget); //$NON-NLS-1$
-            assertTrue(InterruptiblePause.pause(300));
+            spend(300);
             return BuildWait.DRAINED;
         }, budget -> {
-            order.add("build"); //$NON-NLS-1$
-            left.set(budget);
+            order.add("build:" + budget); //$NON-NLS-1$
             return BuildWait.DRAINED;
         });
 
         assertEquals(BuildWait.DRAINED, outcome);
-        assertEquals(List.of("drain:10000", "build"), order); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("left " + left.get(), left.get() >= 0 && left.get() <= 9_750); //$NON-NLS-1$
+        assertEquals(List.of("drain:10000", "build:9700"), order); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
+    public void testTheSettleGetsExactlyWhatTheUpdateLeftAndNothingOfASpentBudget()
+    {
+        for (long[] spentAndLeft : new long[][] {{0, 10_000}, {4_000, 6_000}, {10_000, 0}, {12_000, 0}})
+        {
+            List<String> order = new ArrayList<>();
+            assertNull(BslIndexBuild.beforeCascade(10_000, deadline(10_000), budget -> {
+                order.add("update:" + budget); //$NON-NLS-1$
+                spend(spentAndLeft[0]);
+                return BuildWait.DRAINED;
+            }, budget -> {
+                order.add("settle:" + budget); //$NON-NLS-1$
+                return null;
+            }, "x", "y")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(List.of("update:10000", "settle:" + spentAndLeft[1]), order); //$NON-NLS-1$ //$NON-NLS-2$
+        }
     }
 
     @Test
@@ -73,7 +102,7 @@ public class BslIndexBuildTest
         {
             if (drained != BuildWait.DRAINED)
             {
-                assertEquals(drained, BslIndexBuild.bringUpToDate(1_000, budget -> drained, budget -> {
+                assertEquals(drained, BslIndexBuild.bringUpToDate(deadline(1_000), budget -> drained, budget -> {
                     fail("built after " + drained); //$NON-NLS-1$
                     return null;
                 }));
@@ -85,7 +114,7 @@ public class BslIndexBuildTest
     public void testAFailedBuildIsTheOutcome()
     {
         assertEquals(BuildWait.FAILED,
-            BslIndexBuild.bringUpToDate(1_000, budget -> BuildWait.DRAINED, budget -> BuildWait.FAILED));
+            BslIndexBuild.bringUpToDate(deadline(1_000), budget -> BuildWait.DRAINED, budget -> BuildWait.FAILED));
     }
 
     @Test
