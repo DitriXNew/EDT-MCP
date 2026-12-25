@@ -21,17 +21,16 @@ Success payload shape (GetContentAssistTool.formatProposals):
    "returnedProposals":R,     # == len(proposals)
    "proposals":[{"displayString": "...", "documentation"?: "..."}]}
 
-DOCUMENTED READINESS RACE (navigation/get_content_assist.md, the headline trap)
--------------------------------------------------------------------------------
-A *cold* or rapid back-to-back call can return totalProposals:0 / proposals:[]
-even at a perfectly valid position, because the just-opened editor's Xtext
-resource/index is not parsed yet (the reconciler runs asynchronously). This is
-explicitly "retry once after the editor is open", NOT a code bug. So the
-proposal-CONTENT assertions below first WARM the editor: _warm_for_proposals()
-re-calls the tool (bounded, no blind sleep) until totalProposals>0, then the test
-asserts the real fixture-specific content. The final assertion still FAILS if the
-tool is genuinely broken (always-empty), so mutation thinking holds; we only
-defeat the documented cold-index flake, we do not paper over a real no-op.
+READINESS (an empty answer is not always harmless)
+--------------------------------------------------
+A cold call can return totalProposals:0 at a valid position while the just-opened
+editor is still warming up. An empty answer that STAYS empty is a defect: EDT's
+cached scopes can lose their index, and then every call finds nothing until they
+are dropped. The tool drops them before it opens the editor, and answers an error
+that says "Repeat the call" when it finds that out only after computing.
+So the proposal-CONTENT assertions first call _warm_for_proposals(), which repeats
+the call (bounded, no blind sleep) on an empty answer and on that error. The final
+assertion still FAILS when the answer stays empty.
 
 The deterministic ECHO fields (success/file/line/column) are correct on EVERY
 successful call regardless of the race, so the shape test below does not warm.
@@ -90,18 +89,20 @@ APP_MODULE_TYPE = "\u041c\u043e\u0434\u0443\u043b\u044c\u0423\u043f\u0440\u0430\
 
 
 def _warm_for_proposals(args, ctx, tries=6):
-    """Defeat the DOCUMENTED cold-index readiness race (not a code bug): re-call the
-    SAME position until the editor's Xtext resource is parsed (totalProposals>0),
-    bounded (no blind sleep). Returns the first warm Result. If it never warms, the
-    last Result (totalProposals==0) is returned so the caller's content assertion
-    fails loudly — a genuinely broken (always-empty) tool is NOT hidden by this."""
+    """Re-call the SAME position until it has proposals, bounded (no blind sleep). The
+    tool's own "Repeat the call" error counts as not ready; any other error fails here.
+    If it never warms, that error fails here too, and an empty last Result is returned
+    so the caller's content assertion fails loudly: a lasting empty answer is a defect."""
     last = None
     for _ in range(tries):
         r = call("get_content_assist", args)
-        assert_ok(r, ctx)
         last = r
+        if r.is_error and "Repeat the call" in r.error_text():
+            continue
+        assert_ok(r, ctx)
         if r.structured and int(r.structured.get("totalProposals", 0)) > 0:
             return r
+    assert_ok(last, ctx)
     return last
 
 
@@ -110,8 +111,8 @@ def _warm_for_proposals(args, ctx, tries=6):
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="get_content_assist", kind="read")
 def test_success_shape_echoes_position_and_file():
-    """Deterministic-on-every-success contract (the echo fields do NOT depend on the
-    cold-index race). A successful call must carry success:true, the workspace-
+    """Deterministic-on-every-success contract (the echo fields do NOT depend on
+    readiness, see above). A successful call must carry success:true, the workspace-
     module address echo (fqn + moduleType, never a file path), the line/column we sent back
     verbatim, and the four count fields. A broken tool that mis-resolved the file or
     dropped the position would FAIL the file/line/column echo here."""
@@ -155,7 +156,7 @@ def test_resolves_module_own_method_add():
     THIS module, not just generic globals. We filter with contains=Add: a real engine
     returns at least one proposal whose displayString contains 'Add', and the filter
     drops the non-matching majority (filteredOut>0). A no-op/broken reader returns an
-    empty proposal list and FAILS. (Warmed to defeat the documented cold-index race.)"""
+    empty proposal list and FAILS. (Warmed, see READINESS above.)"""
     args = {
         "projectName": PROJECT,
         "fqn": CALC_MODULE,
@@ -169,7 +170,7 @@ def test_resolves_module_own_method_add():
     # The fixture method Add must be reachable: at least one returned proposal carries
     # "Add" in its displayString (e.g. "Add(A, B) : ..."). This is fixture-specific.
     assert int(s.get("totalProposals", 0)) > 0, \
-        "content assist returned zero proposals even after warming (editor index cold or tool broken)"
+        "content assist returned zero proposals even after warming (EDT's scopes have no index, or the tool is broken)"
     proposals = s.get("proposals") or []
     assert any("add" in (p.get("displayString") or "").lower() for p in proposals), \
         "the module's own exported method Add must appear among Add-filtered proposals: %r" % proposals
@@ -190,7 +191,7 @@ def test_resolves_local_variable_in_managed_app_module():
     is declared (line 7) and used inside Message(...) on line 10. Content assist on
     line 10 must surface that LOCAL var — it can only come from parsing this module's
     body (it is not a platform global). contains=Greeting isolates it; at least one
-    returned proposal carries 'Greeting'. (Warmed against the cold-index race.)"""
+    returned proposal carries 'Greeting'. (Warmed, see READINESS above.)"""
     # Line 10: `\tMessage(Greeting + ...` -> caret at col 16 sits just after "Greeting"
     # (tab=1, "Message"=2..8, '('=9, "Greeting"=10..17, ' '=18); col 16 is inside the name.
     args = {
@@ -207,7 +208,7 @@ def test_resolves_local_variable_in_managed_app_module():
         "the Russian kind token is echoed as the canonical English address: %r" % s
 
     assert int(s.get("totalProposals", 0)) > 0, \
-        "content assist returned zero proposals even after warming (cold index or broken tool)"
+        "content assist returned zero proposals even after warming (EDT's scopes have no index, or the tool is broken)"
     proposals = s.get("proposals") or []
     assert any("greeting" in (p.get("displayString") or "").lower() for p in proposals), \
         "the local variable Greeting (parsed from the module body) must be proposed: %r" % proposals
@@ -303,7 +304,7 @@ def test_extended_documentation_adds_documentation_field():
     `documentation` field (HTML->Markdown via CopyDown) when the proposal exposes
     additional info. We assert the field appears on at least one proposal AND that a
     default (extendedDocumentation omitted) call does NOT emit it — the two calls must
-    disagree, proving the flag is honoured. (Warmed against the cold-index race.)"""
+    disagree, proving the flag is honoured. (Warmed, see READINESS above.)"""
     base_args = {
         "projectName": PROJECT,
         "fqn": CALC_MODULE,
