@@ -79,6 +79,19 @@ public final class MetadataAutoSort
         return load(bundle, Platform.getPreferencesService(), new ProjectScope(project));
     }
 
+    /** {@link #forProject} for a creation: an unreadable policy orders nothing, and the answer's notice reports it. */
+    public static Settings forCreation(IProject project)
+    {
+        try
+        {
+            return forProject(project);
+        }
+        catch (IllegalStateException e)
+        {
+            return disabled();
+        }
+    }
+
     static Settings load(Bundle bundle, IPreferencesService service, IScopeContext projectScope)
     {
         if (bundle == null || bundle.getState() == Bundle.UNINSTALLED)

@@ -164,7 +164,8 @@ public final class CreateTopObject
                     req.typeSpecific.applyTo(newObject);
                     tx.attachTopObject((IBmObject)newObject, req.normFqn);
                     CreationFeatures.addToCollection(cfg, configFeatureName, newObject);
-                    MetadataOrdering.positionCreated(cfg, destination, newObject, req.props.insertPosition);
+                    MetadataOrdering.positionCreated(cfg, destination, newObject, req.props.insertPosition,
+                        bm.autosort.forCollection(destination));
                     content.initialize(tx, newObject, req, bm, templates);
                     return newObject.eClass();
                 });

@@ -481,17 +481,7 @@ public class SortMetadataTool extends AbstractMetadataWriteTool
         void apply()
         {
             EList<MdObject> list = MetadataOrdering.members(owner, ref);
-            List<MdObject> current = new ArrayList<>(list);
-            for (int i = 0; i < ordered.size(); i++)
-            {
-                int source = current.indexOf(ordered.get(i));
-                if (source != i)
-                {
-                    // Use positions from the snapshot, avoiding BM's separate reference lookup.
-                    list.move(i, source);
-                    current.add(i, current.remove(source));
-                }
-            }
+            MetadataOrdering.applyOrder(list, ordered);
             if (!new ArrayList<>(list).equals(ordered))
             {
                 throw new IllegalStateException("EDT did not apply order at '" + fqn + "': expected "

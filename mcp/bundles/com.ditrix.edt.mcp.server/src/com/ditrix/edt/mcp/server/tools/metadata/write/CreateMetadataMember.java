@@ -94,7 +94,8 @@ final class CreateMetadataMember
                     CreationFeatures.applyScalarProps(child, props, synonyms);
                     String attached = ReferencedTopObjects.attachFqn(ownerFqn, child.eClass(), target.childName);
                     ReferencedTopObjects.attachAndLink(tx, owner, target.feature, child, attached, bm.factory);
-                    MetadataOrdering.positionCreated(owner, target.feature, child, props.insertPosition);
+                    MetadataOrdering.positionCreated(owner, target.feature, child, props.insertPosition,
+                        bm.autosort.forCollection(target.feature));
                     childFqn[0] = attached;
                     parentFqn[0] = ownerFqn;
                     return null;
@@ -159,7 +160,8 @@ final class CreateMetadataMember
                         new MemberChildSpec(factory, elementType, owner, version, name, props,
                             synonyms, feature);
                     MdObject child = MemberInitialization.createMemberChild(spec);
-                    MetadataOrdering.positionCreated(owner, (EReference)feature, child, props.insertPosition);
+                    MetadataOrdering.positionCreated(owner, (EReference)feature, child, props.insertPosition,
+                        bm.autosort.forCollection((EReference)feature));
                     MetadataPropertyApplier.applyChanges(child, props.writerChanges, tx, normFqn);
                     fileOwnerFqn[0] = ReferencedTopObjects.fileOwnerFqn(owner);
                     createdFqn[0] = createdMemberAddress(parts[0], child, normFqn);

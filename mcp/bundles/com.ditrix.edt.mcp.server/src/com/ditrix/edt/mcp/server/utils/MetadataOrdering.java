@@ -299,11 +299,39 @@ public final class MetadataOrdering
         }
     }
 
-    public static void positionCreated(EObject owner, EReference ref, MdObject child, Integer position)
+    /**
+     * Places a just-added child: at the requested position, or where autosort keeps it. Autosort would
+     * otherwise reorder a governed list after the answer and write the owner's file a second time.
+     */
+    public static void positionCreated(EObject owner, EReference ref, MdObject child, Integer position,
+        MetadataAutoSort.Policy autosort)
     {
+        EList<MdObject> members = members(owner, ref);
         if (position != null)
         {
-            members(owner, ref).move(position - 1, child);
+            members.move(position - 1, child);
+        }
+        else if (autosort.active())
+        {
+            List<MdObject> ordered = new ArrayList<>(members);
+            ordered.sort(autosort.comparator());
+            applyOrder(members, ordered);
+        }
+    }
+
+    /** Moves the members of {@code list} into the order of {@code ordered}, a permutation of them. */
+    public static void applyOrder(EList<MdObject> list, List<MdObject> ordered)
+    {
+        List<MdObject> current = new ArrayList<>(list);
+        for (int i = 0; i < ordered.size(); i++)
+        {
+            int source = current.indexOf(ordered.get(i));
+            if (source != i)
+            {
+                // Use positions from the snapshot, avoiding BM's separate reference lookup.
+                list.move(i, source);
+                current.add(i, current.remove(source));
+            }
         }
     }
 

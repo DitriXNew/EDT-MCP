@@ -25,6 +25,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.platform.IEObjectProvider;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.MetadataAutoSort;
 import com.ditrix.edt.mcp.server.utils.MetadataWriteServices;
 
 /** Resolves the BM model, model factory and collection type for metadata creation. */
@@ -108,6 +109,8 @@ public final class CreationModel
         Version version;
         /** The project handed to the factory's type initializers (issue #644). */
         IV8Project v8Project;
+        /** Which lists autosort keeps in order, so that a creation commits them in that order. */
+        MetadataAutoSort.Settings autosort;
         /** Non-null when resolution failed: a JSON error to return verbatim. */
         String error;
 
@@ -140,6 +143,7 @@ public final class CreationModel
         ctx.version = shared.version;
         ctx.v8Project = shared.v8Project;
         ctx.bmModel = shared.model;
+        ctx.autosort = MetadataAutoSort.forCreation(project);
         return ctx;
     }
 
