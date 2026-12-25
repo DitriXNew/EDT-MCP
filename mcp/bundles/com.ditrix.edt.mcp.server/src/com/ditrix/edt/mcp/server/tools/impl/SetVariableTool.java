@@ -21,8 +21,10 @@ import com.ditrix.edt.mcp.server.protocol.JsonNumbers;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
 import com.ditrix.edt.mcp.server.utils.DebugFrameResolver;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
+import com.ditrix.edt.mcp.server.utils.FrameVariables;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.VariableSerializer;
 
@@ -154,16 +156,22 @@ public class SetVariableTool implements IMcpTool
                 return fr.error;
             }
             IStackFrame frame = fr.frame;
-
-            IVariable[] variables = GetVariablesTool.awaitEvaluated(frame, GetVariablesTool.EVALUATION_WAIT_MS);
-            if (variables == null)
+            if (!FrameVariables.isReadable(frame))
             {
-                return ToolResult.error("EDT is still evaluating the local variables of this frame; nothing " //$NON-NLS-1$
-                    + "was set. Retry set_variable with the same frameRef or threadId while the thread " //$NON-NLS-1$
-                    + "remains suspended.").toJson(); //$NON-NLS-1$
+                return ToolResult.error(GetVariablesTool.FRAME_OF_THE_OTHER_SIDE).toJson();
             }
-            IVariable var = variableName == null || variableName.isEmpty() ? null
-                : VariableSerializer.resolvePath(variables, variableName);
+
+            BoundedJob.Deadline deadline = new BoundedJob.Deadline(evaluationWaitMs());
+            IVariable var;
+            try
+            {
+                var = FrameVariables.resolve(FrameVariables.locals(frame, deadline), variableName, deadline);
+            }
+            catch (FrameVariables.StillEvaluatingException e)
+            {
+                return ToolResult.error(e.getMessage() + "; nothing was set. Retry set_variable with the same " //$NON-NLS-1$
+                    + "frameRef or threadId while the thread remains suspended.").toJson(); //$NON-NLS-1$
+            }
             if (var == null)
             {
                 return ToolResult.error("variable not found: '" + variableName //$NON-NLS-1$
@@ -200,6 +208,12 @@ public class SetVariableTool implements IMcpTool
             Log.error("Error in set_variable", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
+    }
+
+    /** How long the name lookup waits for the debugger; a seam for tests. */
+    long evaluationWaitMs()
+    {
+        return GetVariablesTool.EVALUATION_WAIT_MS;
     }
 
     /**

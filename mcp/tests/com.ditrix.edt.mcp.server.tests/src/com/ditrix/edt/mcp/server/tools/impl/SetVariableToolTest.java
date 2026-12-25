@@ -24,6 +24,7 @@ import org.eclipse.debug.core.model.IVariable;
 
 import com._1c.g5.v8.dt.debug.core.model.IBslVariable;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.utils.DebugFrameFixture;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 import com.google.gson.JsonParser;
 
@@ -175,28 +176,31 @@ public class SetVariableToolTest
         assertTrue(result.contains("stale frameRef")); //$NON-NLS-1$
     }
 
-    /**
-     * Right after a break EDT shows one placeholder row while it evaluates the locals: set_variable waits
-     * for the real variables, as get_variables does, instead of answering "variable not found".
-     */
+    private static SetVariableTool toolWaiting(long ms)
+    {
+        return new SetVariableTool()
+        {
+            @Override
+            long evaluationWaitMs()
+            {
+                return ms;
+            }
+        };
+    }
+
+    /** The name is looked up among the variables the debugger answers with, as in get_variables. */
     @Test
     public void testWaitsForTheLocalsBeforeLookingTheNameUp() throws Exception
     {
-        IStackFrame frame = mock(IStackFrame.class);
-        IBslVariable pending = mock(IBslVariable.class);
-        when(pending.isEvaluated()).thenReturn(false);
-        IBslVariable total = mock(IBslVariable.class);
-        when(total.isEvaluated()).thenReturn(true);
-        when(total.getName()).thenReturn("Total"); //$NON-NLS-1$
+        IBslVariable total = DebugFrameFixture.variable("Total"); //$NON-NLS-1$
         when(total.supportsValueModification()).thenReturn(false);
-        when(frame.getVariables()).thenReturn(new IVariable[] {pending}, new IVariable[] {total});
-        long frameRef = DebugSessionRegistry.get().registerFrame(frame);
+        long frameRef = DebugSessionRegistry.get().registerFrame(new DebugFrameFixture(total).frame);
 
         Map<String, String> params = new HashMap<>();
         params.put("frameRef", String.valueOf(frameRef)); //$NON-NLS-1$
         params.put("variableName", "Total"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("value", "0"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new SetVariableTool().execute(params);
+        String result = toolWaiting(60_000L).execute(params);
 
         // The name resolved after the wait: the answer is about the variable itself, not "not found".
         assertTrue(result, result.contains("read-only")); //$NON-NLS-1$
@@ -205,20 +209,16 @@ public class SetVariableToolTest
     @Test
     public void testStillEvaluatingAsksForARetryAndSetsNothing() throws Exception
     {
-        IStackFrame frame = mock(IStackFrame.class);
-        IBslVariable pending = mock(IBslVariable.class);
-        when(pending.isEvaluated()).thenReturn(false);
-        when(frame.getVariables()).thenReturn(new IVariable[] {pending});
-        long frameRef = DebugSessionRegistry.get().registerFrame(frame);
+        long frameRef = DebugSessionRegistry.get().registerFrame(
+            new DebugFrameFixture((IBslVariable[])null).frame);
 
         Map<String, String> params = new HashMap<>();
         params.put("frameRef", String.valueOf(frameRef)); //$NON-NLS-1$
         params.put("variableName", "Total"); //$NON-NLS-1$ //$NON-NLS-2$
         params.put("value", "0"); //$NON-NLS-1$ //$NON-NLS-2$
-        String result = new SetVariableTool().execute(params);
+        String result = toolWaiting(30L).execute(params);
 
         assertTrue(result, result.contains("still evaluating")); //$NON-NLS-1$
         assertTrue(result, result.contains("Retry set_variable")); //$NON-NLS-1$
-        verify(pending, never()).setValue(anyString());
     }
 }

@@ -10,22 +10,18 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.Mockito.atLeast;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
-import org.eclipse.debug.core.model.IStackFrame;
-import org.eclipse.debug.core.model.IVariable;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.debug.core.model.IBslVariable;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.utils.DebugFrameFixture;
 import com.ditrix.edt.mcp.server.utils.DebugSessionRegistry;
 import com.google.gson.JsonParser;
 
@@ -42,35 +38,28 @@ import com.google.gson.JsonParser;
  */
 public class GetVariablesToolTest
 {
+    /** One object among the locals used to keep the whole answer pending for good (#1585). */
     @Test
-    public void waitsForPendingEvaluationThenSerializesRealVariables() throws Exception
+    public void anObjectWithUnloadedMembersIsListed() throws Exception
     {
-        var frame = mock(IStackFrame.class);
-        var pending = mock(IBslVariable.class);
-        when(pending.isEvaluated()).thenReturn(false);
-        var real = mock(IBslVariable.class);
-        when(real.isEvaluated()).thenReturn(true);
-        when(real.getName()).thenReturn("Answer");
-        when(frame.getVariables()).thenReturn(
-            new IVariable[] {pending},
-            new IVariable[] {real});
-        String result = GetVariablesTool.serializeVariables(
-            DebugSessionRegistry.get(), frame, null, 1_000);
-        var json = JsonParser.parseString(result).getAsJsonObject();
-        assertEquals(1, json.get("count").getAsInt());
-        assertEquals("Answer", json.getAsJsonArray("variables").get(0).getAsJsonObject().get("name").getAsString());
+        IBslVariable order = DebugFrameFixture.variable("Order");
+        when(order.getValue().getReferenceTypeName()).thenReturn("Structure");
+        when(order.getValue().hasVariables()).thenReturn(true);
+
+        var json = JsonParser.parseString(GetVariablesTool.serializeVariables(
+            DebugSessionRegistry.get(), new DebugFrameFixture(order).frame, null, 60_000)).getAsJsonObject();
+
         assertFalse(json.has("pending"));
-        verify(frame, times(2)).getVariables();
-        verify(pending, never()).getName();
+        assertEquals(1, json.get("count").getAsInt());
+        var row = json.getAsJsonArray("variables").get(0).getAsJsonObject();
+        assertEquals("Order", row.get("name").getAsString());
+        assertTrue(row.get("hasChildren").getAsBoolean());
     }
 
     @Test
     public void stillPendingReturnsRetryHintInsteadOfFakeVariableEvenForExpandPath() throws Exception
     {
-        var frame = mock(IStackFrame.class);
-        var pending = mock(IBslVariable.class);
-        when(pending.isEvaluated()).thenReturn(false);
-        when(frame.getVariables()).thenReturn(new IVariable[] {pending});
+        var frame = new DebugFrameFixture((IBslVariable[])null).frame;
         for (String path : new String[] {null, "Answer.Child"})
         {
             String result = GetVariablesTool.serializeVariables(
@@ -81,8 +70,42 @@ public class GetVariablesToolTest
             assertEquals(0, json.get("count").getAsInt());
             assertTrue(json.get("message").getAsString().contains("Retry get_variables"));
         }
-        verify(frame, atLeast(2)).getVariables();
-        verify(pending, never()).getName();
+    }
+
+    @Test
+    public void anInterruptedWaitKeepsTheInterruptFlag() throws Exception
+    {
+        DebugFrameFixture silent = new DebugFrameFixture((IBslVariable[])null);
+        long frameRef = DebugSessionRegistry.get().registerFrame(silent.frame);
+        AtomicReference<String> result = new AtomicReference<>();
+        AtomicBoolean flag = new AtomicBoolean();
+        Thread caller = new Thread(() -> {
+            result.set(new GetVariablesTool().execute(Map.of("frameRef", String.valueOf(frameRef))));
+            flag.set(Thread.currentThread().isInterrupted());
+        });
+        caller.start();
+        silent.awaitAsked();
+        while (caller.isAlive() && caller.getState() != Thread.State.TIMED_WAITING)
+        {
+            Thread.onSpinWait();
+        }
+        caller.interrupt();
+        caller.join();
+
+        assertTrue(result.get(), result.get().contains("\"error\":\"interrupted\""));
+        assertTrue("the flag must survive the call", flag.get());
+    }
+
+    @Test
+    public void aFrameOfTheOtherSideIsRefusedInsteadOfAnEmptyList() throws Exception
+    {
+        var frame = new DebugFrameFixture().frame;
+        when(frame.isEnabled()).thenReturn(false);
+        long frameRef = DebugSessionRegistry.get().registerFrame(frame);
+
+        String result = new GetVariablesTool().execute(Map.of("frameRef", String.valueOf(frameRef)));
+
+        assertTrue(result, result.contains("only the frames of the stopped side are readable"));
     }
 
     @Test
