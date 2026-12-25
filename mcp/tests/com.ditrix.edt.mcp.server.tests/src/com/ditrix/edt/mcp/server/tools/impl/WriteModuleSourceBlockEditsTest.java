@@ -462,6 +462,31 @@ public class WriteModuleSourceBlockEditsTest
             + "Procedure B()\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
     }
 
+    /** An appended method keeps one blank line from the method above it, as insertAfter does; other text is not moved. */
+    @Test
+    public void anAppendedMethodKeepsOneBlankLineAboveIt() throws Exception
+    {
+        IFile file = tree.module("src/" + MODULE, "Function F() Export\n\tReturn 1;\nEndFunction\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        hashOf(write(Map.of("mode", "append", "source", "Procedure B()\nEndProcedure"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals("Function F() Export\n\tReturn 1;\nEndFunction\n\nProcedure B()\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
+        hashOf(write(Map.of("edits", "[{\"mode\":\"append\",\"source\":\"// Doc\\nProcedure C()\\nEndProcedure\"}]", //$NON-NLS-1$ //$NON-NLS-2$
+            "expectedHash", readHash()))); //$NON-NLS-1$
+        assertEquals("Function F() Export\n\tReturn 1;\nEndFunction\n\nProcedure B()\nEndProcedure\n\n// Doc\n" //$NON-NLS-1$
+            + "Procedure C()\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
+        // A comment or code of the module body is appended as it was.
+        hashOf(write(Map.of("mode", "append", "source", "// The end.", "expectedHash", readHash()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+        assertTrue(tree.text(file), tree.text(file).endsWith("EndProcedure\n// The end.\n")); //$NON-NLS-1$
+    }
+
+    /** A module that already ends with blank lines, or a source that starts with them, gets one blank line, not more. */
+    @Test
+    public void anAppendedMethodAfterBlankLinesGetsOnlyOne() throws Exception
+    {
+        IFile file = tree.module("src/" + MODULE, "Procedure A()\nEndProcedure\n\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        hashOf(write(Map.of("mode", "append", "source", "\n&AtServer\nProcedure B()\nEndProcedure\n"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals("Procedure A()\nEndProcedure\n\n&AtServer\nProcedure B()\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
+    }
+
     /**
      * A method written with its terminator on the declaration line is valid BSL the method scan cannot read: the
      * append is refused, so the next line edit is still judged by the boundary rule.
