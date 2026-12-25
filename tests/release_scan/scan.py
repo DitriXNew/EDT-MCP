@@ -305,7 +305,7 @@ def recheck(rep: dict, base: dict | None, run: object) -> tuple[dict, dict | Non
 
 def previous(args: argparse.Namespace, version: str, java: Path | None, prepared: object, built: object) -> dict | None:
     """The report of the version to compare with; None if no comparison was requested."""
-    if args.baseline == "no" or not (args.baseline or args.release or args.site):
+    if args.baseline == "no" or not (args.baseline or args.release or args.site or args.baseline_site):
         return None
     if args.baseline and args.baseline.endswith(".json"):
         path = Path(args.baseline)

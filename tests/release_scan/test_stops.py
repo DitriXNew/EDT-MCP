@@ -764,7 +764,7 @@ class Previous(unittest.TestCase):
             except scan.Unavailable as e:
                 return str(e)
 
-    def against(self, saved: dict | None, site: bool) -> tuple[str, list[str]]:
+    def against(self, saved: dict | None, site: bool, report_given: bool = True, own_site: bool = True) -> tuple[str, list[str]]:
         """--baseline report.json, with or without a baseline build to fall back on: (baseline version, what was scanned)."""
         seen: list[str] = []
         real, save = scan.scan, scan.save
@@ -775,7 +775,8 @@ class Previous(unittest.TestCase):
                 path = Path(d) / "report.json"
                 if saved is not None:
                     path.write_text(json.dumps(saved), encoding="utf-8")
-                args = argparse.Namespace(baseline=str(path), release=None, site=Path(d), baseline_site=Path(d) if site else None, baseline_name="master",
+                args = argparse.Namespace(baseline=str(path) if report_given else None, release=None, site=Path(d) if own_site else None,
+                                          baseline_site=Path(d) if site else None, baseline_name="master",
                                           baseline_source=None, out=Path(d), fresh=False, keep=False, quick=False)
                 try:
                     got = scan.previous(args, "pr", None, None, lambda site, name: Path(d))["version"]
@@ -793,6 +794,10 @@ class Previous(unittest.TestCase):
         other = {**rep("master-report", check("a")), "scanner": "0000000000000000"}
         self.assertEqual(self.against(other, True), ("master", ["master"]), "saved by another version of the scanner")
         self.assertIn("is missing", self.against(None, False)[0], "nothing to fall back on")
+
+    def test_a_baseline_build_alone_is_compared_with(self) -> None:
+        # an installed EDT (--edt) and --baseline-site, without --site, --release or --baseline
+        self.assertEqual(self.against(None, True, report_given=False, own_site=False), ("master", ["master"]))
 
     def test_a_baseline_report_cut_short_or_empty_is_not_used(self) -> None:
         down = rep("master-report", check("server.alive", "fail", cause="server-down"))
