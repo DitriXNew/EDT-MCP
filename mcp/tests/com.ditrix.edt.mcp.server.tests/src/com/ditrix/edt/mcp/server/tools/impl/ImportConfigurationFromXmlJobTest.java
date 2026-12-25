@@ -286,6 +286,21 @@ public class ImportConfigurationFromXmlJobTest
     }
 
     @Test
+    public void aDumpReplacedWhileQueuedIsNamedAsItIsWhenImported() throws Exception
+    {
+        occupyWorkers();
+        String id = jobId(execute());
+        Files.delete(dump.resolve("Configuration.xml")); // a folder without it is read as external objects
+        blockerRelease.countDown();
+        JobSnapshot done = awaitJob(id);
+        assertEquals(done.getErrorMessage(), Status.DONE, done.getStatus());
+        String answer = String.valueOf(done.getResult());
+        assertTrue(answer, answer.contains("\ndumpKind: externalObjects\n")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("# External objects imported from XML files")); //$NON-NLS-1$
+        assertEquals("the import ran once", 1, runner.runs.get());
+    }
+
+    @Test
     public void registryRejectionFreesTheClaimAndRunsNothing()
     {
         jobs.close();

@@ -357,7 +357,6 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
             // together with the job, so a duplicate is refused with the running job's id.
             ImportRequest request = new ImportRequest(importPath, projectName, location, runtimeVersion,
                 baseProjectName, outsideWorkspace, new ImportDriver(runner, lifecycle, startBudgetMs));
-            request.kind = BinaryToXmlConverter.dumpKind(importPath);
             StartedImport started = startClaimedImport(projectName, location, jobs, () -> jobs.startWithTimeoutMessages(
                 NAME, preCommitBudgetMs,
                 "Queued: import " + importPath.getFileName() + " into new project " + projectName + ".", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
@@ -671,6 +670,8 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
         }
 
         recheckSources(request);
+        // Read in the job, right before the import: the folder may have been replaced while the job was queued.
+        request.kind = BinaryToXmlConverter.dumpKind(request.importPath);
 
         // Immediately before the import: a cancellation that won until now leaves no project.
         if (!progress.tryCommit())
