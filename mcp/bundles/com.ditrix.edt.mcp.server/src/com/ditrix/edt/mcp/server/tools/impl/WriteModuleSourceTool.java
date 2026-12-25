@@ -4750,15 +4750,6 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
-     * The module's lines after {@code mode=append}: the current lines, then the source's. An EMPTY
-     * source appends nothing, so the write rewrites the module's current text - the no-op an adopted
-     * module's step is re-run with (#711). Package-visible for tests.
-     *
-     * @param originalLines the module's current lines
-     * @param source the appended text
-     * @return the new lines
-     */
-    /**
      * The source opens with a method: its first line that is not blank, a comment or a directive declares one.
      * Code of the module body, a region or a lone comment is appended as it is.
      */
@@ -4776,6 +4767,15 @@ public class WriteModuleSourceTool implements IMcpTool
         return false;
     }
 
+    /**
+     * The module's lines after {@code mode=append}: the current lines, then the source's. An EMPTY
+     * source appends nothing, so the write rewrites the module's current text - the no-op an adopted
+     * module's step is re-run with (#711). Package-visible for tests.
+     *
+     * @param originalLines the module's current lines
+     * @param source the appended text
+     * @return the new lines
+     */
     static List<String> appendLines(List<String> originalLines, String source)
     {
         List<String> appended = new ArrayList<>(originalLines);
