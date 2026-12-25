@@ -320,7 +320,8 @@ depends on nothing else in the workspace except the project's code language and 
 - every module of a project in which a module was added, renamed or removed, or whose code language or comment format changed;
 - every module after a change of scope or embedding model, after an update of the plugin or of
   EDT's BSL bundles, and for `semantic_index action=reindex`. A full reindex that was
-  stopped stays due: the next pass continues it.
+  stopped or failed, at any point after it was accepted, stays due, also after an EDT restart: the next
+  pass continues it.
 
 The pass still reads and hashes the saved file of every module twice, before and after the work, so that a
 module saved in between goes into the next refresh.

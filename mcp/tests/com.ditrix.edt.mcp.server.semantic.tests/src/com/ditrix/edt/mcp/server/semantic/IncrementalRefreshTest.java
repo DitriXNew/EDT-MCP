@@ -39,6 +39,7 @@ import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.State;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.MethodHit;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Readiness;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.SearchRequest;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Source;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.Visibility;
@@ -227,6 +228,145 @@ public class IncrementalRefreshTest
         assertEquals("The full read is complete", List.of(), parsedBy(service.autoRefresh()));
     }
 
+    @Test public void aReindexStoppedWhileItListsModulesIsStillOwed() throws Exception {
+        var published = manifest(false);
+        host.onEnumerate = this::stopRunning;
+        assertEquals(State.CANCELLED, finished(service.reindex()));
+        host.onEnumerate = () -> { };
+        assertEquals(List.of(), host.takeParsed());
+        assertEquals("The published index stays as it was", published, manifest(false));
+        assertEquals(Readiness.ready, service.status().coverage().readiness());
+
+        // It is owed after a restart too, until one full pass completes.
+        service.close();
+        open(provider, Map.of());
+        assertFullReadThenNone();
+    }
+
+    @Test public void aReindexStoppedWhileItScansFoldersIsStillOwed() throws Exception {
+        service.close();
+        var stop = new java.util.concurrent.atomic.AtomicBoolean();
+        var settings = SemanticSettings.from(Map.of("EDT_MCP_SEMANTIC_CACHE_DIR", cache.toString(),
+            "EDT_MCP_SEMANTIC_DOC_DIRS", temp.newFolder().toString()));
+        service = new KeywordSearchService(host, root, settings, System::currentTimeMillis,
+            new ProviderFactory.Selection(provider, ""), (start, visitor) -> {
+                if (stop.getAndSet(false)) { stopRunning(); }
+                java.nio.file.Files.walkFileTree(start, visitor);
+            });
+        assertEquals(List.of(), parsedBy(service.start()));
+        stop.set(true);
+        assertEquals(State.CANCELLED, finished(service.reindex()));
+        assertFalse("The folder scan stopped the job", stop.get());
+        assertEquals(List.of(), host.takeParsed());
+        assertFullReadThenNone();
+    }
+
+    @Test public void aFailedReindexIsStillOwed() throws Exception {
+        host.onEnumerate = () -> { throw new IllegalStateException("Source folder unavailable"); };
+        assertEquals(State.FAILED, finished(service.reindex()));
+        host.onEnumerate = () -> { };
+        assertFullReadThenNone();
+
+        try (var writer = new KeywordIndex(root, KeywordSearchService.WORKSPACE).new ProjectLock()) {
+            assertEquals("Another writer holds the index", State.FAILED, finished(service.reindex()));
+        }
+        assertFullReadThenNone();
+
+        // The project set changes while the pass runs: everything was read, nothing was published.
+        host.onLoad = address -> {
+            host.onLoad = other -> { };
+            host.put("late", GOODS, GOODS_TEXT);
+        };
+        assertEquals(State.FAILED, finished(service.reindex()));
+        host.projects.remove("late");
+        host.takeParsed();
+        assertFullReadThenNone();
+    }
+
+    @Test public void aReindexCancelledInTheQueueIsStillOwed() throws Exception {
+        var running = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        host.onEnumerate = () -> {
+            host.onEnumerate = () -> { };
+            running.countDown();
+            await(release);
+        };
+        String automatic = service.autoRefresh();
+        await(running);
+        String queued = service.reindex();
+        service.cancel(queued);
+        release.countDown();
+        assertEquals(List.of(), parsedBy(automatic));
+        assertEquals(State.CANCELLED, finished(queued));
+        assertFullReadThenNone();
+    }
+
+    @Test public void aReindexStoppedEarlyLeavesTheStagedCheckpointAlone() throws Exception {
+        keywordsOnly();
+        // An ordinary refresh left a checkpoint with carried-over modules: it cannot stand in for the full read.
+        host.edit("base", GOODS, text -> text.replace("FindProduct", "FindGoods"));
+        host.edit("ext", STOCK, text -> text.replace("НайтиОстаток", "НайтиРезерв"));
+        assertEquals(List.of("base/" + GOODS), stoppedAfter(1, service::autoRefresh));
+        var staged = manifest(true);
+        assertFalse(staged.isEmpty());
+        reindexStoppedAtOnce();
+        assertEquals(staged, manifest(true));
+        assertFullReadThenNone();
+
+        // A checkpoint of a full read stays good for the reindex that follows it.
+        var first = stoppedAfter(2, service::reindex);
+        staged = manifest(true);
+        reindexStoppedAtOnce();
+        assertEquals(staged, manifest(true));
+        var rest = new ArrayList<>(allModules());
+        rest.removeAll(first);
+        assertEquals(rest, parsedBy(service.autoRefresh()));
+        assertEquals(List.of(), parsedBy(service.autoRefresh()));
+    }
+
+    @Test public void aReindexStoppedAtPublicationIsPublishedWithoutReadingAgain() throws Exception {
+        var published = manifest(false);
+        var stopped = new java.util.concurrent.atomic.AtomicBoolean();
+        try (var listening = service.listen(() -> {
+            var job = service.latestJob(KeywordSearchService.WORKSPACE);
+            if (job != null && !stopped.get() && job.snapshot().progress().stream()
+                .anyMatch(entry -> entry.message().equals("Publishing generation"))) {
+                stopped.set(true);
+                service.cancel(job.id);
+            }
+        })) {
+            assertEquals(State.CANCELLED, finished(service.reindex()));
+        }
+        assertEquals(allModules(), host.takeParsed());
+        assertEquals(published, manifest(false));
+        assertEquals("The staged full read is complete", List.of(), parsedBy(service.autoRefresh()));
+        assertNotEquals(published, manifest(false));
+        host.edit("base", STOCK, text -> text + "\n");
+        assertEquals(List.of("base/" + STOCK), parsedBy(service.autoRefresh()));
+    }
+
+    @Test public void aClearedIndexOwesNothing() throws Exception {
+        reindexStoppedAtOnce();
+        assertEquals(State.DONE, finished(service.clearIndex()));
+        assertEquals(allModules(), parsedBy(service.start()));
+        assertEquals(List.of(), parsedBy(service.autoRefresh()));
+        try (var files = java.nio.file.Files.list(root)) {
+            assertTrue(files.allMatch(java.nio.file.Files::isDirectory));
+        }
+    }
+
+    @Test public void aReindexThatBuildsTheFirstIndexIsContinuedAndSettled() throws Exception {
+        keywordsOnly();
+        assertEquals(State.DONE, finished(service.clearIndex()));
+        var first = stoppedAfter(2, service::reindex);
+        var rest = new ArrayList<>(allModules());
+        rest.removeAll(first);
+        assertEquals(rest, parsedBy(service.start()));
+        assertEquals(List.of(), parsedBy(service.autoRefresh()));
+        host.edit("base", STOCK, text -> text + "\n");
+        assertEquals(List.of("base/" + STOCK), parsedBy(service.autoRefresh()));
+    }
+
     @Test public void aStoppedRefreshResumesWithoutReadingAnythingTwice() throws Exception {
         keywordsOnly();
         host.edit("base", GOODS, text -> text.replace("FindProduct", "FindGoods"));
@@ -250,6 +390,34 @@ public class IncrementalRefreshTest
         assertEquals("The module is unchanged, but its methods need vectors", List.of("base/" + STOCK), parsedBy(service.autoRefresh()));
         assertEquals(Integer.toString(documents), published("vectorCount"));
         assertSameAsReindex();
+    }
+
+    private void reindexStoppedAtOnce() throws Exception {
+        host.onEnumerate = this::stopRunning;
+        assertEquals(State.CANCELLED, finished(service.reindex()));
+        host.onEnumerate = () -> { };
+        assertEquals(List.of(), host.takeParsed());
+    }
+
+    private void assertFullReadThenNone() throws Exception {
+        assertEquals("The reindex is still owed", allModules(), parsedBy(service.autoRefresh()));
+        assertEquals("One full pass settles it", List.of(), parsedBy(service.autoRefresh()));
+    }
+
+    /** Cancels the running job from its own thread. */
+    private void stopRunning() { service.cancel(service.latestJob(KeywordSearchService.WORKSPACE).id); }
+
+    private State finished(String job) { return service.await(job, 60_000).state(); }
+
+    private static void await(java.util.concurrent.CountDownLatch latch) {
+        try { assertTrue(latch.await(30, java.util.concurrent.TimeUnit.SECONDS)); }
+        catch (InterruptedException e) { throw new IllegalStateException(e); }
+    }
+
+    private Map<String, String> manifest(boolean staged) throws IOException {
+        var index = new KeywordIndex(root, KeywordSearchService.WORKSPACE);
+        var manifest = (staged ? index.staging() : index).manifest();
+        return manifest == null ? Map.of() : manifest.data();
     }
 
     /** Compares the documents, their vectors and the ranked answers with those a full reindex gives. */
@@ -333,8 +501,7 @@ public class IncrementalRefreshTest
         var submitted = new java.util.concurrent.CountDownLatch(1);
         host.onLoad = address -> {
             if (host.parsed.size() < modules) { return; }
-            try { assertTrue(submitted.await(30, java.util.concurrent.TimeUnit.SECONDS)); }
-            catch (InterruptedException e) { throw new IllegalStateException(e); }
+            await(submitted);
             service.cancel(job.get());
         };
         job.set(start.call());
@@ -376,6 +543,7 @@ public class IncrementalRefreshTest
         final Map<String, String> metadata = new HashMap<>();
         final List<String> parsed = new CopyOnWriteArrayList<>();
         volatile Consumer<String> onLoad = address -> { };
+        volatile Runnable onEnumerate = () -> { };
         volatile String unavailable;
         volatile String encoding = "UTF-8";
 
@@ -398,6 +566,7 @@ public class IncrementalRefreshTest
         }
         @Override public List<String> workspaceProjects() { return List.copyOf(projects.keySet()); }
         @Override public ProjectModules enumerateModules(String project) {
+            onEnumerate.run();
             return new ProjectModules(codeLanguage(project), false, List.copyOf(projects.get(project).keySet()));
         }
         @Override public String codeLanguage(String project) { return languages.getOrDefault(project, "Russian"); }

@@ -61,7 +61,7 @@ final class IndexRebuild
     private static final String UNVERIFIED = "unverified";
     /** Names the code that made the stored methods; methods another version made are not carried over. */
     private static final String EXTRACTOR = "extractor";
-    /** Marks a staged full reindex: until one completes, no pass carries modules over. */
+    /** Marks a checkpoint of a full read: only such a checkpoint is continued while a reindex is owed. */
     private static final String FULL_READ = "fullRead";
     private static final int CHECKPOINT_MODULES = 256;
     private static final long CHECKPOINT_MS = 30_000;
@@ -178,6 +178,7 @@ final class IndexRebuild
         KeywordIndex target;
         boolean checkRemoteCap;
         KeywordIndex.Manifest saved;
+        boolean fullRead;
         boolean resume;
         Set<String> retryModules = Set.of();
         RemotePending remote;
@@ -336,9 +337,8 @@ final class IndexRebuild
     private void resumeCheckpoint(RebuildPass p) throws IOException {
         p.checkRemoteCap = p.job.automatic && vectors != null && vectors.provider.remote() && p.job.vectorError == null;
         p.saved = p.target.manifest();
-        if (p.existing && (p.job.force || p.saved != null && p.saved.data().containsKey(FULL_READ))) {
-            p.manifest.put(FULL_READ, "true");
-        }
+        p.fullRead = p.job.force || p.published.fullReadDue();
+        if (p.fullRead) { p.manifest.put(FULL_READ, "true"); }
         p.resume = !p.job.force && !p.checkRemoteCap && resumable(p.saved, p.manifest, p.projects, p.fingerprints, p.existing);
         if (p.resume) { adoptSavedCheckpoint(p); }
         else { p.fingerprints.clear(); }
@@ -405,8 +405,6 @@ final class IndexRebuild
     }
 
     private void prepareBuild(RebuildPass p) throws IOException {
-        // A full reindex stopped before its first checkpoint is still owed.
-        if (!p.resume && p.manifest.containsKey(FULL_READ)) { checkpoint(p.build, p.manifest, p.job, p.skipped, false, false); }
         if (p.resume && !p.retryModules.isEmpty()) {
             p.build.deleteModules(p.retryModules);
             p.job.vectorCount.set(p.build.vectorCount());
@@ -478,7 +476,7 @@ final class IndexRebuild
 
     /** Whether stored methods still equal what a fresh read gives for a module whose saved files did not change. */
     private static boolean reusesPublishedModules(RebuildPass p) {
-        return p.existing && !p.manifest.containsKey(FULL_READ)
+        return p.existing && !p.fullRead
             && java.util.Objects.equals(p.previousManifest.data().get(SCOPE), p.manifest.get(SCOPE))
             && java.util.Objects.equals(p.previousManifest.data().get(EXTRACTOR), p.manifest.get(EXTRACTOR))
             && !p.previousManifest.data().containsKey(DETAILS_PROBLEM)
@@ -791,9 +789,10 @@ final class IndexRebuild
         }
     }
 
-    /** Publishes the staged generation over the published one. */
+    /** Publishes the staged generation over the published one; a published full read settles the owed reindex. */
     private void publishGeneration(RebuildPass p) throws IOException {
         if (p.existing && !p.job.stopping()) {
+            p.manifest.remove(FULL_READ);
             // ProjectLock serializes writers. Lucene commits atomically replace the reader snapshot.
             boolean committed = p.published.publish(p.target, p.manifest, () -> {
                 p.job.progress("Publishing generation");
@@ -806,7 +805,8 @@ final class IndexRebuild
                 queryProblems.remove(p.job.base);
             }
             p.target.clear();
-        }
+        } else if (p.existing || !Boolean.parseBoolean(p.manifest.get(COMPLETE))) { return; }
+        if (p.fullRead) { p.published.fullReadDone(); }
     }
 
     private boolean resumable(KeywordIndex.Manifest saved, Map<String, String> next,
@@ -1251,7 +1251,8 @@ final class IndexRebuild
         manifest.put(SKIPPED_3, Integer.toString(skipped));
         manifest.put(COMPLETE, Boolean.toString(complete));
         if (complete) {
-            manifest.remove(FULL_READ);
+            // A staged one keeps the mark: a pass stopped at publication publishes it without reading again.
+            if (published) { manifest.remove(FULL_READ); }
             manifest.put(INDEXED_AT, Long.toString(System.currentTimeMillis()));
         }
         manifest.put(REASON, checkpointReason(job, skipped));

@@ -235,6 +235,8 @@ final class IndexJobs
                     changedFolderFiles.clear();
                 }
             }
+            // Recorded before anything can stop or fail, a cancel in the queue included.
+            if (job.force) { config.index(job.base).requireFullRead(); }
             if (job.stopping()) { result = State.CANCELLED; message = job.stopReason; return; }
             try (var lease = host.acquireLease(startupSettings.maximumRun(),
                 () -> job.stop("Maximum run time reached; resume with semantic_index action=start"))) {
@@ -266,6 +268,7 @@ final class IndexJobs
         try (var lock = index.new ProjectLock()) {
             if (job.clear) {
                 synchronized (ioLock) { index.staging().clear(); index.clear(); }
+                index.fullReadDone();
                 queryProblems.remove(job.base);
                 return true;
             }

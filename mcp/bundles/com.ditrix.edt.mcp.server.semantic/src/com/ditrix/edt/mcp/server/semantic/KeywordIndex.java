@@ -106,6 +106,16 @@ final class KeywordIndex
     private KeywordIndex(Path path) { this.path = path; }
     KeywordIndex staging() { return new KeywordIndex(path.resolveSibling(path.getFileName() + ".pending")); }
 
+    /** Present while a full reindex is owed: accepted, and no full read published since. */
+    private Path fullReadMark() { return path.resolveSibling(path.getFileName() + ".reindex"); }
+    boolean fullReadDue() { return Files.exists(fullReadMark()); }
+    /** Needs no lock: it must also hold when another writer has the index. */
+    void requireFullRead() throws IOException {
+        Files.createDirectories(path.getParent());
+        Files.write(fullReadMark(), new byte[0]);
+    }
+    void fullReadDone() throws IOException { Files.deleteIfExists(fullReadMark()); }
+
     // Serialize generation publication and clear across service lifetimes.
     final class ProjectLock implements AutoCloseable {
         private final NIOFSDirectory directory = new NIOFSDirectory(path);
