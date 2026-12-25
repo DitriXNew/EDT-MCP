@@ -538,23 +538,6 @@ public class MetadataReferenceService
         return separator + "event " + orNotSet(event) + separator + "handler " + orNotSet(handler);
     }
 
-    private static EventSubscription sourceSubscription(IBmObject object, EStructuralFeature feature)
-    {
-        if (object instanceof EventSubscription subscription
-            && feature == MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE)
-        {
-            return subscription;
-        }
-        // References to produced types originate on the subscription's contained source.
-        if (object instanceof TypeDescription source && feature == McorePackage.Literals.TYPE_DESCRIPTION__TYPES
-            && source.eContainingFeature() == MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE
-            && source.eContainer() instanceof EventSubscription subscription)
-        {
-            return subscription;
-        }
-        return null;
-    }
-
     private static String orNotSet(String value)
     {
         return value == null || value.isBlank() ? "(not set)" : value; //$NON-NLS-1$
@@ -1559,6 +1542,23 @@ public class MetadataReferenceService
                 }
                 addReference(info);
             }
+        }
+
+        private static EventSubscription sourceSubscription(IBmObject object, EStructuralFeature feature)
+        {
+            if (object instanceof EventSubscription subscription
+                && feature == MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE)
+            {
+                return subscription;
+            }
+            // References to produced types originate on the subscription's contained source.
+            if (object instanceof TypeDescription source && feature == McorePackage.Literals.TYPE_DESCRIPTION__TYPES
+                && source.eContainingFeature() == MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE
+                && source.eContainer() instanceof EventSubscription subscription)
+            {
+                return subscription;
+            }
+            return null;
         }
 
         private void collectProducedTypesReferences(IBmEngine engine, MdObject target)

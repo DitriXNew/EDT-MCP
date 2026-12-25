@@ -40,6 +40,7 @@ import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
 public final class ProjectStateChecker
 {
     private static final String PROJECT_2 = "Project '"; //$NON-NLS-1$
+    private static final String TWICE = "' twice"; //$NON-NLS-1$
 
     /** Poll interval while EDT is reopening project storage and registering BM models. */
     private static final long MODEL_REGISTRATION_POLL_MS = 50L;
@@ -1702,20 +1703,20 @@ public final class ProjectStateChecker
                 + base.getName() + "' while EDT project contexts were still changing. The participant " //$NON-NLS-1$
                 + "set did not stabilize, so no cascade was started. Please wait and retry."; //$NON-NLS-1$
         }
-    }
 
-    private static List<IProject> findUnsettledParticipants(List<IProject> discoveredParticipants,
-        Set<String> settledParticipantNames)
-    {
-        List<IProject> unsettledParticipants = new ArrayList<>();
-        for (IProject participant : discoveredParticipants)
+        private static List<IProject> findUnsettledParticipants(List<IProject> discoveredParticipants,
+            Set<String> settledParticipantNames)
         {
-            if (!settledParticipantNames.contains(participant.getName()))
+            List<IProject> unsettledParticipants = new ArrayList<>();
+            for (IProject participant : discoveredParticipants)
             {
-                unsettledParticipants.add(participant);
+                if (!settledParticipantNames.contains(participant.getName()))
+                {
+                    unsettledParticipants.add(participant);
+                }
             }
+            return unsettledParticipants;
         }
-        return unsettledParticipants;
     }
 
     /**
@@ -1862,7 +1863,7 @@ public final class ProjectStateChecker
                 String name = requiredProjectName(project);
                 if (registeredProjects.put(name, project) != null)
                 {
-                    return undetermined("EDT lists project '" + name + "' twice"); //$NON-NLS-1$ //$NON-NLS-2$
+                    return undetermined("EDT lists project '" + name + TWICE); //$NON-NLS-1$
                 }
             }
             return true;
@@ -1879,7 +1880,7 @@ public final class ProjectStateChecker
                 String name = requiredProjectName(extensionNatureProject);
                 if (!extensionNatureProjectNames.add(name))
                 {
-                    return undetermined("the workspace lists extension '" + name + "' twice"); //$NON-NLS-1$ //$NON-NLS-2$
+                    return undetermined("the workspace lists extension '" + name + TWICE); //$NON-NLS-1$
                 }
             }
             return true;
@@ -1899,7 +1900,7 @@ public final class ProjectStateChecker
                 }
                 if (resolvedDependentBases.containsKey(name) || unlinkedDependentNames.contains(name))
                 {
-                    return undetermined("the workspace lists project '" + name + "' twice"); //$NON-NLS-1$ //$NON-NLS-2$
+                    return undetermined("the workspace lists project '" + name + TWICE); //$NON-NLS-1$
                 }
                 IProject resolvedBase = env.resolveBaseProject(registeredProject);
                 if (resolvedBase == null)
@@ -2020,7 +2021,7 @@ public final class ProjectStateChecker
             {
                 if (!searchProjectNames.add(entry.getKey()))
                 {
-                    return undetermined("EDT lists project '" + entry.getKey() + "' twice"); //$NON-NLS-1$ //$NON-NLS-2$
+                    return undetermined("EDT lists project '" + entry.getKey() + TWICE); //$NON-NLS-1$
                 }
                 searchProjects.add(entry.getValue());
                 if (Boolean.TRUE.equals(extensionKinds.get(entry.getKey())))

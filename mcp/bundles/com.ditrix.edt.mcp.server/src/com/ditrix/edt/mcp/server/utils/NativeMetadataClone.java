@@ -331,7 +331,7 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier implem
         Map<URI, EObject> own = new LinkedHashMap<>();
         for (Object node : value instanceof List<?> many ? many : Collections.singletonList(value))
         {
-            URI address = node instanceof EObject source ? ownComputedAddress(source, copies) : null;
+            URI address = node instanceof EObject computed ? ownComputedAddress(computed, copies) : null;
             if (address != null)
             {
                 EObject proxy = EcoreUtil.create(((EObject)node).eClass());
@@ -358,13 +358,15 @@ public final class NativeMetadataClone extends AttachingModelObjectCopier implem
             return null;
         }
         URI owner = addressOf.apply(copies.get(child));
-        URI source = addressOf.apply(node);
+        URI nodeAddress = addressOf.apply(node);
         String sourceOwner = path(addressOf.apply(child));
-        if (!BmUriUtil.isBmUri(owner) || !BmUriUtil.isBmUri(source) || !source.fragment().startsWith(sourceOwner))
+        if (!BmUriUtil.isBmUri(owner) || !BmUriUtil.isBmUri(nodeAddress)
+            || !nodeAddress.fragment().startsWith(sourceOwner))
         {
             return null;
         }
-        return owner.trimFragment().appendFragment(path(owner) + source.fragment().substring(sourceOwner.length()));
+        return owner.trimFragment()
+            .appendFragment(path(owner) + nodeAddress.fragment().substring(sourceOwner.length()));
     }
 
     /** The containment path of an address; a top object's is empty, so a child's path can follow it. */

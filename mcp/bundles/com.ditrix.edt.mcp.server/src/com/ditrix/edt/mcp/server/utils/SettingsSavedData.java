@@ -7,7 +7,6 @@ import java.util.List;
 
 import org.eclipse.emf.ecore.EObject;
 
-import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.form.model.FormAttribute;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier.PreparedChange;
@@ -41,7 +40,7 @@ final class SettingsSavedData
             }
             String key = item.getAsString();
             List<String> path = resolve(attribute, key);
-            if (path == null)
+            if (path.isEmpty())
             {
                 return ToolResult.error("'settingsSavedData' path '" + key + "' must name '" + attribute.getName()
                     + "' or one of its columns ('" + attribute.getName() + ".<column>').").toJson();
@@ -56,25 +55,27 @@ final class SettingsSavedData
         return null;
     }
 
+    /** The path of {@code key}: the attribute, or the attribute and its column; empty when it names neither. */
     private static List<String> resolve(FormAttribute attribute, String key)
     {
         List<String> parts = UseAlwaysSupport.splitPath(key);
         String name = attribute.getName();
         if (!parts.get(0).equalsIgnoreCase(name) || parts.size() > 2 || parts.contains(""))
         {
-            return null;
+            return List.of();
         }
         if (parts.size() == 1)
         {
             return List.of(name);
         }
         EObject column = FormColumnLookup.findColumn(attribute, parts.get(1));
-        return column == null ? null : List.of(name, FormModelValues.stringFeature(column, FormModelNames.FEATURE_NAME));
+        return column == null ? List.of()
+            : List.of(name, FormModelValues.stringFeature(column, FormModelNames.FEATURE_NAME));
     }
 
     private record Plan(List<List<String>> paths) {}
 
-    static TypeChangeDefaults.Reset apply(PreparedChange change, EObject target, IBmTransaction tx)
+    static TypeChangeDefaults.Reset apply(PreparedChange change, EObject target)
     {
         FormAttribute attribute = (FormAttribute)target;
         var paths = ((Plan)change.scalarValue).paths();
