@@ -8,14 +8,17 @@ import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.Runnables;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight.CascadeSettler;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.BslIndexBuild;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.SharedRelease;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 
 /**
@@ -63,20 +66,35 @@ public final class RenameConfirmJobs
                 + " / get_project_errors which name exists before renaming again.", jobBudgetMs(timeoutMs), //$NON-NLS-1$
             OperationJob.Hold.project(projectName), Map.of());
         return OperationJob.run(jobs, call, waitSeconds, null, steps -> {
-            steps.reached("Draining the derived-data pipeline"); //$NON-NLS-1$
-            String building = settle(projectName);
-            if (building != null)
+            SharedRelease cascade = BslIndexBuild.cascadeCall();
+            try
             {
-                return building;
+                return settleAndApply(projectName, steps, cascade, apply);
             }
-            if (steps.cancelled())
+            finally
             {
-                return null;
+                cascade.creatorHold().run();
             }
-            steps.reached("Computing the change points on EDT's UI thread, then asking for consent where EDT asks for " //$NON-NLS-1$
-                + "it; nothing is renamed yet"); //$NON-NLS-1$
-            return apply.run(() -> steps.commit(COMMITTED), steps::retainSlot);
         }, job -> pending(job, objectFqn, newName));
+    }
+
+    private String settleAndApply(String projectName, OperationJob.Steps steps, SharedRelease cascade, Apply apply)
+    {
+        steps.reached("Draining the derived-data pipeline"); //$NON-NLS-1$
+        String building = settle(projectName);
+        if (building != null)
+        {
+            return building;
+        }
+        if (steps.cancelled())
+        {
+            return null;
+        }
+        steps.reached("Computing the change points on EDT's UI thread, then asking for consent where EDT asks for " //$NON-NLS-1$
+            + "it; nothing is renamed yet"); //$NON-NLS-1$
+        // The cascade ends before the report, whose wait for the validation then covers the follow-up build.
+        return apply.run(() -> steps.commit(COMMITTED),
+            () -> Runnables.inOrder(cascade.handOver(), steps.retainSlot()));
     }
 
     /** Drains the pipeline: a busy reference index can produce an incomplete cascade. */

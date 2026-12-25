@@ -21,7 +21,6 @@ import com.ditrix.edt.mcp.server.tools.rename.HostedRename.IRenameAction;
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename.RenameWork;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs.PreviewRequest;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
-import com.ditrix.edt.mcp.server.utils.BslIndexBuild;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
@@ -108,17 +107,8 @@ public final class RenameOperation
         AtomicBoolean registeredAtLateCheck = new AtomicBoolean();
         IRenameAction hosted = HostedRename.hostedAction(objectFqn, newName, confirm, ReadToolExecution::dispatch, !confirm ? rename
             : HostedRename.recheckedWork(() -> uiLifecycle.apply(projectName, registeredAtLateCheck.get()), rename));
-        IRenameAction action = (progress, monitor) -> {
-            try
-            {
-                return HeadlessRename.afterRename(hosted.rename(progress, monitor), progress, projectName, objectFqn,
-                    newName);
-            }
-            finally
-            {
-                BslIndexBuild.scheduleFollowUp();
-            }
-        };
+        IRenameAction action = (progress, monitor) -> HeadlessRename.afterRename(hosted.rename(progress, monitor),
+            progress, projectName, objectFqn, newName);
         // #1106: a project EDT is known to be restarting or starting is refused here, before a job is started
         // (which would first answer "accepted"). The settler asks again inside the job, and the confirm once
         // more right before the rename.

@@ -31,6 +31,7 @@ import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
 import com.ditrix.edt.mcp.server.utils.FormAttributeDeletion;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.SharedRelease;
 import com.ditrix.edt.mcp.server.utils.ToolWaitBudget;
 import com.ditrix.edt.mcp.server.utils.WriteExportBarrier;
 import com.ditrix.edt.mcp.server.utils.WriteScope;
@@ -464,6 +465,12 @@ public abstract class DeleteMetadataService extends AbstractMetadataWriteTool
                 return super.awaitDiskExport(params, removal, scope);
             }, scope.hasRecordedWriteOrExport());
         return DeleteExportReport.preserveBatchOutcome(params, result, scope.markErrorAfterRecordedWrite(completed));
+    }
+
+    @Override
+    protected SharedRelease cascadeCall(Map<String, String> params)
+    {
+        return DeleteRequest.requiresCascade(params) ? BslIndexBuild.cascadeCall() : null;
     }
 
     @Override

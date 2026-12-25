@@ -92,6 +92,8 @@ public final class BslIndexBuild
         {
             return drained;
         }
+        // A caller that stopped waiting has scheduled its follow-up already: no explicit build may come after it.
+        ToolWaitBudget.checkActive();
         return build.apply(deadline.remainingMs());
     }
 
@@ -123,8 +125,8 @@ public final class BslIndexBuild
 
     /**
      * Runs the pre-flight of a cascade whose callers EDT reads from the index: the update first, then
-     * {@code settle}, which waits for the checks that complete the index, with what is left of the budget. A
-     * caller that goes on must call {@link #scheduleFollowUp()} when it has finished.
+     * {@code settle}, which waits for the checks that complete the index, with what is left of the budget. Run it
+     * under the hold of {@link #cascadeCall()}.
      *
      * @param timeoutMs the budget of both steps together
      * @param update brings the index up to date; production is {@link #bringUpToDate(long)}
@@ -144,21 +146,25 @@ public final class BslIndexBuild
         LongFunction<String> settle, String cascade, String stateStatement)
     {
         BuildWait updated = update.apply(deadline.remainingMs());
-        String refusal = updated != BuildWait.DRAINED ? refusal(updated, timeoutMs, cascade, stateStatement)
+        return updated != BuildWait.DRAINED ? refusal(updated, timeoutMs, cascade, stateStatement)
             : settle.apply(deadline.remainingMs());
-        if (refusal != null)
-        {
-            scheduleFollowUp();
-        }
-        return refusal;
     }
 
     /**
-     * Schedules a build after an explicit one, ours or one of EDT's planning, so the changes made since then are
-     * indexed and checked. It is pending in the manual build family until it ends, so every wait for the workspace
-     * build covers it.
+     * Opens a call that runs {@link #beforeCascade}: from before its pre-flight until its cascade has ended, or is
+     * known never to start. Then a build is scheduled, so the changes made since the explicit ones, ours and those
+     * of EDT's planning, are indexed and checked. It is pending in the manual build family until it ends, so every
+     * wait for the workspace build covers it.
+     *
+     * @return the call's holds: the creator lets go on every exit, a cascade takes over with
+     *         {@link SharedRelease#handOver()}
      */
-    public static void scheduleFollowUp()
+    public static SharedRelease cascadeCall()
+    {
+        return new SharedRelease(BslIndexBuild::scheduleFollowUp);
+    }
+
+    private static void scheduleFollowUp()
     {
         if (BuildUtils.isAutoBuilding())
         {

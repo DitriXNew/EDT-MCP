@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -37,6 +38,7 @@ import org.eclipse.core.runtime.Status;
 import org.eclipse.core.runtime.jobs.Job;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BslIndexBuild.ChangeWatch;
 import com.ditrix.edt.mcp.server.utils.BslIndexBuild.FollowUpJob;
 import com.ditrix.edt.mcp.server.utils.BuildUtils.BuildWait;
@@ -204,6 +206,42 @@ public class BslIndexBuildTest
         assertNull(BslIndexBuild.beforeCascade(1_000, budget -> BuildWait.DRAINED, budget -> null, "x", "y")); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("busy", BslIndexBuild.beforeCascade(1_000, budget -> BuildWait.DRAINED, budget -> "busy", //$NON-NLS-1$ //$NON-NLS-2$
             "x", "y")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** The caller's exit schedules the follow-up; an explicit build after it would be followed by nothing. */
+    @Test
+    public void testAPreflightNobodyWaitsForAnyMoreDoesNotBuild() throws Exception
+    {
+        CountDownLatch abandoned = new CountDownLatch(1);
+        CountDownLatch ended = new CountDownLatch(1);
+        AtomicBoolean built = new AtomicBoolean();
+        String answer = ToolWaitBudget.call("test #1617 preflight", 100, () -> { //$NON-NLS-1$
+            BslIndexBuild.bringUpToDate(new BoundedJob.Deadline(60_000), budget -> {
+                boolean released = false;
+                while (!released)
+                {
+                    try
+                    {
+                        abandoned.await();
+                        released = true;
+                    }
+                    catch (InterruptedException e)
+                    {
+                        // EDT's own waits do not end with the caller's either.
+                    }
+                }
+                return BuildWait.DRAINED;
+            }, budget -> {
+                built.set(true);
+                return BuildWait.DRAINED;
+            });
+            return null;
+        }, false, ended::countDown);
+        abandoned.countDown();
+
+        assertTrue(answer, ToolResult.isErrorPayload(answer));
+        assertTrue(ended.await(30, TimeUnit.SECONDS));
+        assertFalse("an abandoned pre-flight built after its caller had left", built.get()); //$NON-NLS-1$
     }
 
     // ==================== the follow-up build ====================

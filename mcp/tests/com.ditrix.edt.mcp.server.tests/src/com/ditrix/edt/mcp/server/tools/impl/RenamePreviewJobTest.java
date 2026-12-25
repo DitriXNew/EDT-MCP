@@ -30,6 +30,7 @@ import com.ditrix.edt.mcp.server.tools.rename.RenameProgress;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.FollowUpBuildProbe;
 
 /** Exercises actual registry workers and deadlines without an EDT workbench. */
 public class RenamePreviewJobTest
@@ -315,6 +316,55 @@ public class RenamePreviewJobTest
             {
                 release.countDown();
             }
+        }
+    }
+
+    /** #1617: the pre-flight has built, so the preview owes a follow-up although its computation never starts. */
+    @Test
+    public void testACancellationDuringTheSettleIsStillFollowedByABuild() throws Exception
+    {
+        CountDownLatch settling = new CountDownLatch(1);
+        CountDownLatch cancelled = new CountDownLatch(1);
+        AtomicInteger computed = new AtomicInteger();
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 2); FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            RenameMetadataObjectTool tool = tool(jobs, (project, timeout) -> {
+                settling.countDown();
+                try
+                {
+                    cancelled.await();
+                }
+                catch (InterruptedException e)
+                {
+                    // the cancellation itself: the settle had already succeeded
+                }
+                return null;
+            });
+            String id = jobId(start(tool, "Catalog.FollowUp", "Cancelled", 0, 5_000, (progress, monitor) -> {
+                computed.incrementAndGet();
+                return PREVIEW;
+            }));
+            assertTrue(settling.await(5, TimeUnit.SECONDS));
+            followUp.assertNone("the pre-flight still runs");
+            jobs.cancel(id);
+            cancelled.countDown();
+
+            followUp.awaitOne();
+            assertEquals(0, computed.get());
+        }
+    }
+
+    @Test
+    public void testTheFollowUpBuildWaitsForThePreviewsOwnPlanning() throws Exception
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 2); FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            RenameMetadataObjectTool tool = tool(jobs, (project, timeout) -> null);
+            assertEquals(PREVIEW, start(tool, "Catalog.FollowUp", "Planned", 5, 5_000, (progress, monitor) -> {
+                followUp.assertNone("EDT still plans");
+                return PREVIEW;
+            }));
+            followUp.awaitOne();
         }
     }
 

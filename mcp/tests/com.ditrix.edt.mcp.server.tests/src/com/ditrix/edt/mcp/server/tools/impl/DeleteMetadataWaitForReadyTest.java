@@ -21,6 +21,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
+import com.ditrix.edt.mcp.server.utils.FollowUpBuildProbe;
 import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -946,5 +947,95 @@ public class DeleteMetadataWaitForReadyTest
         assertFalse(json.toString(), json.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals(BackgroundJobs.Status.CANCELLED, finished(json.get("jobId").getAsString()).getStatus()); //$NON-NLS-1$
         assertEquals("nothing handed over", 0, uiWork.get()); //$NON-NLS-1$
+    }
+
+    /** #1617: the pre-flight has built, so the delete owes a follow-up although its UI work never starts. */
+    @Test
+    public void aDeleteCancelledBetweenThePreflightAndTheHandOffIsStillFollowedByABuild()
+    {
+        preUiOpen = true;
+        try (FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            atHandOff = () -> {
+                followUp.assertNone("the call still runs"); //$NON-NLS-1$
+                jobs.cancel(runningJobId());
+            };
+            String jobId = json(delete(0).execute(confirm("5", "10"))).get("jobId").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertEquals(BackgroundJobs.Status.CANCELLED, finished(jobId).getStatus());
+
+            followUp.awaitOne();
+            assertEquals("nothing handed over", 0, uiWork.get()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void theFollowUpBuildWaitsForUiWorkThatOutlivesTheCallAndPrecedesTheExportWait() throws Exception
+    {
+        headless();
+        preUiOpen = true;
+        java.util.concurrent.CountDownLatch uiEnds = new java.util.concurrent.CountDownLatch(1);
+        try (FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            boundMs = 300L;
+            uiAnswer = () -> {
+                try
+                {
+                    uiEnds.await(30, java.util.concurrent.TimeUnit.SECONDS);
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+                return "{\"success\":true}"; //$NON-NLS-1$
+            };
+            finished(pendingJobId(delete(0).execute(confirm("5", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+            followUp.assertNone("EDT still deletes"); //$NON-NLS-1$
+            uiEnds.countDown();
+            followUp.awaitOne();
+        }
+        finally
+        {
+            uiEnds.countDown();
+        }
+        try (FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            boundMs = 30_000L;
+            uiAnswer = () -> "{\"success\":true}"; //$NON-NLS-1$
+            java.util.concurrent.atomic.AtomicReference<Throwable> late =
+                new java.util.concurrent.atomic.AtomicReference<>();
+            atExport = () -> {
+                try
+                {
+                    followUp.awaitOne();
+                }
+                catch (AssertionError e)
+                {
+                    late.set(e);
+                }
+            };
+            Map<String, String> direct = params(null);
+            direct.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+            delete(0).execute(direct);
+            assertEquals(null, late.get());
+            followUp.awaitOne();
+        }
+    }
+
+    /** A form member is deleted on its own content model: no pre-flight, so nothing to follow up. */
+    @Test
+    public void aDeleteWithoutACascadeSchedulesNoBuild()
+    {
+        headless();
+        boundMs = 30_000L;
+        uiAnswer = () -> "{\"success\":true}"; //$NON-NLS-1$
+        atExport = () -> { };
+        Map<String, String> member = params(null);
+        member.put("fqn", "Catalog.C.Form.F.Command.A"); //$NON-NLS-1$ //$NON-NLS-2$
+        try (FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            delete(0).execute(member);
+            assertEquals(1, uiWork.get());
+            followUp.assertNone("no cascade was planned"); //$NON-NLS-1$
+        }
     }
 }

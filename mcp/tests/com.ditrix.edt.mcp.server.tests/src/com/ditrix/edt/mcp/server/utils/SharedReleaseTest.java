@@ -46,6 +46,24 @@ public class SharedReleaseTest
         }
     }
 
+    @Test
+    public void aHandedOverHoldOutlivesTheCreatorsExitAndEndsWithTheWorker()
+    {
+        AtomicInteger released = new AtomicInteger();
+        SharedRelease shared = new SharedRelease(released::incrementAndGet);
+        Runnable worker = shared.handOver();
+        shared.creatorHold().run();
+        assertEquals("the worker still runs", 0, released.get());
+        worker.run();
+        assertEquals("the worker's end is enough", 1, released.get());
+
+        SharedRelease early = new SharedRelease(released::incrementAndGet);
+        early.handOver().run();
+        assertEquals("the creator's exit is not waited for", 2, released.get());
+        early.creatorHold().run();
+        assertEquals(2, released.get());
+    }
+
     /**
      * The rename report sequence with a real BoundedJob: the report envelope expires while its worker still uses
      * the observation, the caller exits, and the observation is closed only when the worker ends.

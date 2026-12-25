@@ -10,13 +10,16 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 
+import com.ditrix.edt.mcp.server.host.Runnables;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename.IRenameAction;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight.CascadeSettler;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
+import com.ditrix.edt.mcp.server.utils.BslIndexBuild;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.SharedRelease;
 import com.google.gson.JsonParser;
 
 /** Owns submission, attachment and place accounting for concurrent previews. */
@@ -346,6 +349,21 @@ public final class RenamePreviewJobs
     private String runPreview(PreviewRequest request, IRenameAction action, PreviewSubmission placed,
         long jobDeadlineNanos, BackgroundJobs.ProgressReporter progress) throws BackgroundJobs.MarkedFailure
     {
+        SharedRelease cascade = BslIndexBuild.cascadeCall();
+        try
+        {
+            return settleAndPreview(request, action, placed, jobDeadlineNanos, progress, cascade);
+        }
+        finally
+        {
+            cascade.creatorHold().run();
+        }
+    }
+
+    private String settleAndPreview(PreviewRequest request, IRenameAction action, PreviewSubmission placed,
+        long jobDeadlineNanos, BackgroundJobs.ProgressReporter progress, SharedRelease cascade)
+        throws BackgroundJobs.MarkedFailure
+    {
         progress.add("Draining the derived-data pipeline"); //$NON-NLS-1$
         String building = cascadeSettler.settle(request.projectName(), RenameOptions.SETTLE_TIMEOUT_MS);
         if (building != null)
@@ -368,7 +386,7 @@ public final class RenamePreviewJobs
             + "EDT's UI thread stays free"); //$NON-NLS-1$
         String result = RenameDeadline.runRenameBounded(request.objectFqn(), request.newName(), false,
             previewRenameBoundMs(jobDeadlineNanos, System.nanoTime(), request.timeoutMs()),
-            action, placed::endHandOff);
+            action, Runnables.inOrder(cascade.handOver(), placed::endHandOff));
         if (ToolResult.isErrorPayload(result))
         {
             String errorText = JsonParser.parseString(result).getAsJsonObject()

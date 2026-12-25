@@ -17,7 +17,6 @@ import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
-import com.ditrix.edt.mcp.server.utils.BslIndexBuild;
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.utils.FormAttributeUsage;
 import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
@@ -53,7 +52,7 @@ final class DeleteRequest
             false);
     }
 
-    private static boolean requiresCascade(Map<String, String> params)
+    static boolean requiresCascade(Map<String, String> params)
     {
         if (params.containsKey(MetadataDeleteBatch.OPERATIONS))
         {
@@ -85,21 +84,6 @@ final class DeleteRequest
     }
 
     String executeOnUiThread(Map<String, String> params)
-    {
-        try
-        {
-            return delete(params);
-        }
-        finally
-        {
-            if (requiresCascade(params))
-            {
-                BslIndexBuild.scheduleFollowUp();
-            }
-        }
-    }
-
-    private String delete(Map<String, String> params)
     {
         if (params.containsKey("operations"))
         {
