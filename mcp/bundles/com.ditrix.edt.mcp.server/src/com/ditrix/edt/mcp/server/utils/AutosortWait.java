@@ -118,11 +118,12 @@ public final class AutosortWait
         {
             return;
         }
-        long deadline = clock.nanoTime() + budgetMs * 1_000_000L;
+        // One deadline for the order, the queuing of the exports and their drain.
+        BoundedJob.Deadline deadline = new BoundedJob.Deadline(budgetMs, clock::nanoTime);
         try
         {
-            settled = LifecycleWaiter.awaitQuiescence(() -> !lists.stream().allMatch(environment::inOrder), budgetMs,
-                0L, POLL_MS, abort, clock) && exported((deadline - clock.nanoTime()) / 1_000_000L);
+            settled = LifecycleWaiter.awaitQuiescence(() -> !lists.stream().allMatch(environment::inOrder),
+                deadline.remainingMs(), 0L, POLL_MS, abort, clock) && exported(deadline);
         }
         catch (RuntimeException e)
         {
@@ -131,17 +132,18 @@ public final class AutosortWait
     }
 
     /** The plugin's commit queues its own export a moment later, so the owners are queued here before the drain. */
-    private boolean exported(long budgetMs)
+    private boolean exported(BoundedJob.Deadline deadline)
     {
         WriteScope scope = new WriteScope();
         AtomicBoolean queued = new AtomicBoolean(true);
         WriteScope.runWithScope(scope, () -> lists.forEach(list -> {
-            if (!environment.export(list))
+            if (deadline.remainingMs() == 0L || !environment.export(list))
             {
                 queued.set(false);
             }
         }));
-        return queued.get() && WriteExportBarrier.await(scope, budgetMs, environment.exports()).drained();
+        return queued.get()
+            && WriteExportBarrier.await(scope, deadline.remainingMs(), environment.exports()).drained();
     }
 
     /** One sentence while autosort's order is not confirmed on disk, else {@code null}. */

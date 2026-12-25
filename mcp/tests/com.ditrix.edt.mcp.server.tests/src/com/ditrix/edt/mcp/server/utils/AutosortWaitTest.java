@@ -61,6 +61,8 @@ public class AutosortWaitTest
         final List<String> calls = new ArrayList<>();
         List<SortedList> disturbed = List.of(new SortedList("P", "Configuration", Literals.CONFIGURATION__CATALOGS));
         long sortedAtMs;
+        long readMs;
+        long exportMs;
         boolean accepted = true;
         long drainMs;
         DiskExportState exportState = DiskExportState.DRAINED;
@@ -79,6 +81,7 @@ public class AutosortWaitTest
         public boolean inOrder(SortedList list)
         {
             calls.add("read");
+            clock.nowMs += readMs;
             return clock.nowMs >= sortedAtMs;
         }
 
@@ -87,6 +90,7 @@ public class AutosortWaitTest
         {
             calls.add("export " + list.ownerFqn());
             WriteScope.recordWrite(list.projectName());
+            clock.nowMs += exportMs;
             return accepted;
         }
 
@@ -161,6 +165,45 @@ public class AutosortWaitTest
         Edt refused = new Edt();
         refused.accepted = false;
         assertEquals(NOTE, refused.noteAfterWait(() -> false));
+    }
+
+    @Test
+    public void queuingTheExportsIsTakenOffTheDrain()
+    {
+        Edt edt = new Edt();
+        edt.sortedAtMs = 500L;
+        edt.exportMs = 1_500L;
+        assertNull(edt.noteAfterWait(() -> false));
+        assertTrue("500 ms for the order and 1500 ms for the queuing are spent: " + edt.drainMs,
+            edt.drainMs > 1_000L && edt.drainMs <= 3_000L);
+    }
+
+    @Test
+    public void queuingThatUsesUpTheBudgetLeavesTheNoteAndNoDrain()
+    {
+        for (long exportMs : new long[] {5_000L, 60_000L})
+        {
+            Edt edt = new Edt();
+            edt.exportMs = exportMs;
+            assertEquals(NOTE, edt.noteAfterWait(() -> false));
+            assertEquals(List.of("read", "export Configuration"), edt.calls);
+        }
+    }
+
+    @Test
+    public void nothingMoreIsQueuedOnceTheBudgetIsUsedUp()
+    {
+        Edt slowRead = new Edt();
+        slowRead.readMs = 6_000L;
+        assertEquals(NOTE, slowRead.noteAfterWait(() -> false));
+        assertEquals(List.of("read"), slowRead.calls);
+
+        Edt slowExport = new Edt();
+        slowExport.disturbed = List.of(new SortedList("P", "Catalog.A", Literals.CATALOG__ATTRIBUTES),
+            new SortedList("Ext", "Catalog.B", Literals.CATALOG__ATTRIBUTES));
+        slowExport.exportMs = 5_000L;
+        slowExport.noteAfterWait(() -> false);
+        assertEquals(List.of("read", "read", "export Catalog.A"), slowExport.calls);
     }
 
     @Test
