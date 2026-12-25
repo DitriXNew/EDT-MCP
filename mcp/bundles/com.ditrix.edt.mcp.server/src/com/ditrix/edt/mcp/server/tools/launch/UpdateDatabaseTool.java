@@ -2060,8 +2060,9 @@ public class UpdateDatabaseTool implements IMcpTool
     /**
      * Builds the answer after the update API returned. Only {@code stateAfter = UPDATED} is a success
      * with {@code action: "updated"}: any other state means the call ran but the infobase is not
-     * confirmed as updated, so the answer is an error marked {@code mutationOutcomeUnknown} with the
-     * next step. terminatedClient is emitted ONLY when a client was actually terminated (truthful;
+     * confirmed as updated, so the answer is an error with the next step, marked
+     * {@code mutationOutcomeUnknown} - or {@code mutationCommitted} when a client was terminated or the
+     * standalone server's ports were reassigned, since a confirmed change outranks the unknown outcome. terminatedClient is emitted ONLY when a client was actually terminated (truthful;
      * "swept but none / not confirmed" and opt-out are indistinguishable by absence — the
      * confirmationRequired idiom). Side-effect-free.
      */
@@ -2102,8 +2103,15 @@ public class UpdateDatabaseTool implements IMcpTool
         {
             result.put(KEY_PORTS_REASSIGNED, true);
         }
-        // The update API ran, so a state other than UPDATED leaves the infobase's outcome unknown.
-        return updated ? result.toJson() : MutationMarkers.markErrorWithUnknownMutationOutcome(result.toJson());
+        if (updated)
+        {
+            return result.toJson();
+        }
+        // The update API ran, so a state other than UPDATED leaves the infobase's outcome unknown - unless
+        // the call already terminated a client or rewrote the server configuration, which did change state.
+        return terminatedClient || portsReassigned
+            ? MutationMarkers.markErrorAfterMutation(result.toJson())
+            : MutationMarkers.markErrorWithUnknownMutationOutcome(result.toJson());
     }
 
     /**
