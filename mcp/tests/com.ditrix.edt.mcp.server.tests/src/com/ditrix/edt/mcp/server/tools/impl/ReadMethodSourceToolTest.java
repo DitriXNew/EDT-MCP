@@ -719,6 +719,18 @@ public class ReadMethodSourceToolTest
     }
 
     @Test
+    public void testTheNodeTextFallbackCountsTheHiddenTextBeforeTheMethodOnce()
+    {
+        // EDT gives the node text from its total offset: the line break after the previous method, a blank line
+        // and the doc comment come before the directive, while startLine is the first line that is not hidden.
+        CountingAccess access = emfAccess();
+        access.unreadable = true;
+        access.nodeText = "\n\n// Doc\n&AtServer\nProcedure Test()\nEndProcedure"; //$NON-NLS-1$
+        String answer = new ReadMethodSourceTool(access).readViaEmf(null, PROJECT, PATH, List.of("Test"), false); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("\nendLine: 10\ndeclarationLine: 9\n")); //$NON-NLS-1$
+    }
+
+    @Test
     public void testBothPathsAgreeOnTheSingleNameAnswerOfAnExportedMethod()
     {
         CountingAccess emf = emfAccess(true);
