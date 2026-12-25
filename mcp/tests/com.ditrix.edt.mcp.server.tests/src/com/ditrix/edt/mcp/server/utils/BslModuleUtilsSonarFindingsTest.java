@@ -20,10 +20,11 @@ import org.junit.Test;
 /** Stack depth regression and language preservation for the inline-pragma refusal. */
 public class BslModuleUtilsSonarFindingsTest
 {
-    // The expression shipped at eb616e1c is an independent compatibility oracle on short inputs.
+    // The expression shipped at eb616e1c is an independent compatibility oracle on short inputs, with a
+    // no-break space taken as whitespace, as BSL takes it.
     private static final Pattern LEGACY = Pattern.compile(
-        "^\\s*(?:&[\\p{L}\\p{N}_]+(?:\\([^)]*\\))?\\s+)+" //$NON-NLS-1$
-            + "(?:\u0410\u0441\u0438\u043D\u0445\\s+|Async\\s+)?(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)" //$NON-NLS-1$
+        "^[\\s\\u00A0]*(?:&[\\p{L}\\p{N}_]+(?:\\([^)]*\\))?[\\s\\u00A0]+)+" //$NON-NLS-1$
+            + "(?:\u0410\u0441\u0438\u043D\u0445[\\s\\u00A0]+|Async[\\s\\u00A0]+)?(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)" //$NON-NLS-1$
             + "(?![\\p{L}\\p{N}_])", //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 

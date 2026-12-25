@@ -486,10 +486,11 @@ public class ReadMethodSourceTool implements IMcpTool
 
     /**
      * A line that starts with the Procedure / Function keyword, with an optional Async before it, in both dialects;
-     * BSL takes a no-break space for whitespace too.
+     * BSL takes a no-break space for whitespace too. Directives may stand on the keyword's own line before it, as
+     * in {@code &Before("Base") Procedure Hook()}.
      */
-    private static final Pattern DECLARATION_KEYWORD = Pattern.compile(
-        "^[\\s\\u00A0]*(?:\u0410\u0441\u0438\u043D\u0445[\\s\\u00A0]+|Async[\\s\\u00A0]+)?(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)(?![\\p{L}\\p{N}_])", //$NON-NLS-1$
+    private static final Pattern DECLARATION_KEYWORD = Pattern.compile("^" + BslModuleUtils.BSL_SPACE + "*(?:" //$NON-NLS-1$ //$NON-NLS-2$
+        + BslModuleUtils.DIRECTIVE_PREFIX + ")*+" + BslModuleUtils.METHOD_KEYWORD, //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /**
