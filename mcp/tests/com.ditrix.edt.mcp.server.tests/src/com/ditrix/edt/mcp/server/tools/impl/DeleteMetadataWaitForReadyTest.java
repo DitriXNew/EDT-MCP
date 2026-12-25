@@ -8,6 +8,9 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.After;
@@ -62,6 +65,8 @@ public class DeleteMetadataWaitForReadyTest
     private volatile long budgetMs = -1L;
     /** A UI-thread bound override ({@code -1}: the tool's own). */
     private volatile long boundMs = -1L;
+    /** The clock of the UI-thread bound; a test that moves it does not depend on how fast the worker starts. */
+    private volatile java.util.function.LongSupplier boundClock = System::nanoTime;
     private volatile boolean onUiThread;
     /** Runs in the worker in place of the post-delete export wait ({@code null}: the real one). */
     private volatile Runnable atExport;
@@ -191,7 +196,7 @@ public class DeleteMetadataWaitForReadyTest
             {
                 // The real bound is at least a minute: a shorter override makes the bounded wait testable.
                 return boundMs > 0L ? new com.ditrix.edt.mcp.server.utils.ConsentOperationBudget(boundMs,
-                    com.ditrix.edt.mcp.server.host.HostKind.HEADLESS) : super.consentOperationBudget(params);
+                    com.ditrix.edt.mcp.server.host.HostKind.HEADLESS, boundClock) : super.consentOperationBudget(params);
             }
 
             @Override
@@ -969,26 +974,33 @@ public class DeleteMetadataWaitForReadyTest
     }
 
     @Test
-    public void theFollowUpBuildWaitsForUiWorkThatOutlivesTheCallAndPrecedesTheExportWait() throws Exception
+    public void theFollowUpBuildWaitsForUiWorkThatOutlivesTheCall() throws Exception
     {
         headless();
         preUiOpen = true;
-        java.util.concurrent.CountDownLatch uiEnds = new java.util.concurrent.CountDownLatch(1);
+        boundMs = 300L;
+        java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
+        boundClock = nanos::get;
+        CountDownLatch uiEntered = new CountDownLatch(1);
+        CountDownLatch uiEnds = new CountDownLatch(1);
+        uiAnswer = () -> {
+            uiEntered.countDown();
+            try
+            {
+                uiEnds.await(30, TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            return "{\"success\":true}"; //$NON-NLS-1$
+        };
         try (FollowUpBuildProbe followUp = new FollowUpBuildProbe())
         {
-            boundMs = 300L;
-            uiAnswer = () -> {
-                try
-                {
-                    uiEnds.await(30, java.util.concurrent.TimeUnit.SECONDS);
-                }
-                catch (InterruptedException e)
-                {
-                    Thread.currentThread().interrupt();
-                }
-                return "{\"success\":true}"; //$NON-NLS-1$
-            };
-            finished(pendingJobId(delete(0).execute(confirm("5", "0")))); //$NON-NLS-1$ //$NON-NLS-2$
+            String jobId = pendingJobId(delete(0).execute(confirm("5", "0"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue("the UI work never started", uiEntered.await(30, TimeUnit.SECONDS)); //$NON-NLS-1$
+            nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(300));
+            finished(jobId);
             followUp.assertNone("EDT still deletes"); //$NON-NLS-1$
             uiEnds.countDown();
             followUp.awaitOne();
@@ -997,27 +1009,36 @@ public class DeleteMetadataWaitForReadyTest
         {
             uiEnds.countDown();
         }
+    }
+
+    @Test
+    public void theFollowUpBuildPrecedesTheExportWait() throws Exception
+    {
+        headless();
+        preUiOpen = true;
+        boundMs = 30_000L;
+        uiAnswer = () -> "{\"success\":true}"; //$NON-NLS-1$
         try (FollowUpBuildProbe followUp = new FollowUpBuildProbe())
         {
-            boundMs = 30_000L;
-            uiAnswer = () -> "{\"success\":true}"; //$NON-NLS-1$
-            java.util.concurrent.atomic.AtomicReference<Throwable> late =
-                new java.util.concurrent.atomic.AtomicReference<>();
+            CompletableFuture<Void> scheduledByTheExport = new CompletableFuture<>();
             atExport = () -> {
                 try
                 {
                     followUp.awaitOne();
+                    scheduledByTheExport.complete(null);
                 }
                 catch (AssertionError e)
                 {
-                    late.set(e);
+                    scheduledByTheExport.completeExceptionally(e);
                 }
             };
             Map<String, String> direct = params(null);
             direct.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
             delete(0).execute(direct);
-            assertEquals(null, late.get());
-            followUp.awaitOne();
+
+            // Fails when the export hook never ran, too.
+            scheduledByTheExport.get(60, TimeUnit.SECONDS);
+            assertEquals(1, uiWork.get());
         }
     }
 
@@ -1026,7 +1047,7 @@ public class DeleteMetadataWaitForReadyTest
     public void aDeleteWithoutACascadeSchedulesNoBuild()
     {
         headless();
-        boundMs = 30_000L;
+        boundMs = 0L; // the direct hand-off: a follow-up would be scheduled before the call returns
         uiAnswer = () -> "{\"success\":true}"; //$NON-NLS-1$
         atExport = () -> { };
         Map<String, String> member = params(null);

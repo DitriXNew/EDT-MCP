@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -212,36 +213,54 @@ public class BslIndexBuildTest
     @Test
     public void testAPreflightNobodyWaitsForAnyMoreDoesNotBuild() throws Exception
     {
+        BoundedJob.Deadline phase = deadline(10_000);
+        CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch abandoned = new CountDownLatch(1);
         CountDownLatch ended = new CountDownLatch(1);
+        AtomicBoolean drained = new AtomicBoolean();
         AtomicBoolean built = new AtomicBoolean();
-        String answer = ToolWaitBudget.call("test #1617 preflight", 100, () -> { //$NON-NLS-1$
-            BslIndexBuild.bringUpToDate(new BoundedJob.Deadline(60_000), budget -> {
-                boolean released = false;
-                while (!released)
-                {
-                    try
-                    {
-                        abandoned.await();
-                        released = true;
-                    }
-                    catch (InterruptedException e)
-                    {
-                        // EDT's own waits do not end with the caller's either.
-                    }
-                }
-                return BuildWait.DRAINED;
-            }, budget -> {
-                built.set(true);
-                return BuildWait.DRAINED;
-            });
-            return null;
-        }, false, ended::countDown);
-        abandoned.countDown();
-
-        assertTrue(answer, ToolResult.isErrorPayload(answer));
-        assertTrue(ended.await(30, TimeUnit.SECONDS));
+        CompletableFuture<String> caller = CompletableFuture.supplyAsync(
+            () -> ToolWaitBudget.call("test #1617 preflight", 10_000, () -> { //$NON-NLS-1$
+                BslIndexBuild.bringUpToDate(new BoundedJob.Deadline(60_000, () -> 0L), budget -> {
+                    entered.countDown();
+                    drained.set(reached(abandoned));
+                    return BuildWait.DRAINED;
+                }, budget -> {
+                    built.set(true);
+                    return BuildWait.DRAINED;
+                });
+                return null;
+            }, false, phase, ended::countDown));
+        try
+        {
+            assertTrue("the pre-flight never ran", reached(entered)); //$NON-NLS-1$
+            spend(10_000);
+            assertEquals("observing the expiry wakes the caller", 0L, phase.remainingMs()); //$NON-NLS-1$
+            String answer = caller.get(30, TimeUnit.SECONDS);
+            assertTrue(answer, ToolResult.isErrorPayload(answer));
+            assertEquals("the abandoned pre-flight still runs", 1L, ended.getCount()); //$NON-NLS-1$
+        }
+        finally
+        {
+            abandoned.countDown();
+        }
+        assertTrue(reached(ended));
+        assertTrue("the pre-flight did not get as far as its build", drained.get()); //$NON-NLS-1$
         assertFalse("an abandoned pre-flight built after its caller had left", built.get()); //$NON-NLS-1$
+    }
+
+    /** The bound only ends a broken run; no result depends on it. */
+    private static boolean reached(CountDownLatch latch)
+    {
+        try
+        {
+            return latch.await(30, TimeUnit.SECONDS);
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     // ==================== the follow-up build ====================
