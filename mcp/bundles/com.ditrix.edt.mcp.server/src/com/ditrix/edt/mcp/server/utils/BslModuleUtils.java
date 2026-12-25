@@ -106,6 +106,19 @@ public final class BslModuleUtils
         "(?<![.\\p{L}\\p{N}_])(?:\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B|\u041A\u043E\u043D\u0435\u0446\u0424\u0443\u043D\u043A\u0446\u0438\u0438|EndProcedure|EndFunction)(?![\\p{L}\\p{N}_])", //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
+    /** BSL whitespace: a no-break space counts too. */
+    public static final String BSL_SPACE = "[\\s\\u00A0]"; //$NON-NLS-1$
+
+    /**
+     * One directive before a method keyword, with optional arguments, and the whitespace after it, as in
+     * {@code &Before("Base") }. A pattern decides itself whether the directives are required or optional.
+     */
+    public static final String DIRECTIVE_PREFIX = "&[\\p{L}\\p{N}_]+(?:\\([^)]*\\))?" + BSL_SPACE + "+"; //$NON-NLS-1$ //$NON-NLS-2$
+
+    /** The optional Async and the Procedure / Function keyword as a whole word, in both dialects. */
+    public static final String METHOD_KEYWORD = "(?:\u0410\u0441\u0438\u043D\u0445" + BSL_SPACE + "+|Async" + BSL_SPACE + "+)?" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        + "(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)(?![\\p{L}\\p{N}_])"; //$NON-NLS-1$
+
     /**
      * A declaration sharing its line with the pragma(s) that annotate it
      * ({@code &AtClient Procedure Added()}).
@@ -117,9 +130,7 @@ public final class BslModuleUtils
      */
     // A declaration cannot start with ampersand, so a complete pragma never needs to be given back.
     static final Pattern PRAGMA_ON_DECLARATION_LINE_PATTERN = Pattern.compile(
-        "^\\s*(?:&[\\p{L}\\p{N}_]+(?:\\([^)]*\\))?\\s+)++" // NOSONAR one anchored match of pragmas + keyword; BslModuleUtilsSonarFindingsTest pins it
-            + "(?:\u0410\u0441\u0438\u043D\u0445\\s+|Async\\s+)?(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)"
-            + "(?![\\p{L}\\p{N}_])", //$NON-NLS-1$
+        "^" + BSL_SPACE + "*(?:" + DIRECTIVE_PREFIX + ")++" + METHOD_KEYWORD, // NOSONAR one anchored match of pragmas + keyword; BslModuleUtilsSonarFindingsTest pins it //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /** Regex for region start (#Область / #Region) */

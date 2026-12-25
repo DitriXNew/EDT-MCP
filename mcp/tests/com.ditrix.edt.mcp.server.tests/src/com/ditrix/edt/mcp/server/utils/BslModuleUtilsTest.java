@@ -477,6 +477,17 @@ public class BslModuleUtilsTest
             "&AtClient &Deprecated Procedure Added()", //$NON-NLS-1$
             "EndProcedure"))); //$NON-NLS-1$
     }
+    /** BSL takes a no-break space for whitespace, so it separates a pragma from the keyword as well. */
+    @Test
+    public void testAPragmaSeparatedByANoBreakSpaceIsAlsoUnaddressable()
+    {
+        BslModuleUtils.Unaddressable found = BslModuleUtils.unaddressable(List.of(
+            "&AtClient\u00A0Procedure Added()", //$NON-NLS-1$
+            "EndProcedure")); //$NON-NLS-1$
+        assertEquals(0, found.line);
+        assertEquals("refused for what it is", "a pragma sharing its line with the declaration", found.what); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     @Test
     public void testAPragmaOnTheDeclarationLineIsReportedAsUnaddressable()
     {
