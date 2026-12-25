@@ -93,7 +93,8 @@ public class WriteModuleSourceNormalizationTest
         String current = "Procedure Anchor()\nEndProcedure\n"; //$NON-NLS-1$
         String[] modes = { "replace", "append", "replaceMethod", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "insertBefore", "insertAfter" }; //$NON-NLS-1$ //$NON-NLS-2$
-        int[] expected = { 3, 5, 3, 3, 6 };
+        // append spaces a method as insertAfter does, so its line lands one lower than the bare end of the module
+        int[] expected = { 3, 6, 3, 3, 6 };
         for (int i = 0; i < modes.length; i++)
         {
             boolean insert = modes[i].startsWith("insert"); //$NON-NLS-1$

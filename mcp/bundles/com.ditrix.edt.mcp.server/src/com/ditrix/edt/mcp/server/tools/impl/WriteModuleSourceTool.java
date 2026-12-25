@@ -3780,7 +3780,21 @@ public class WriteModuleSourceTool implements IMcpTool
             {
                 SourceNormalization fragment =
                     normalizeSourceInModule(current, current.size(), current.size(), edit.source, normalize);
-                return new Step(null, appendLines(current, fragment.source), fragment.characters);
+                List<String> added = splitSourceLines(fragment.source);
+                if (!startsWithMethod(added))
+                {
+                    return new Step(null, appendLines(current, fragment.source), fragment.characters);
+                }
+                // A method keeps one blank line from the code above it, as insertBefore and insertAfter do.
+                int left = blankRun(current, current.size())[0];
+                int first = 0;
+                while (first < added.size() && added.get(first).isBlank())
+                {
+                    first++;
+                }
+                int moved = left + (left > 0 ? 1 : 0) - first - current.size();
+                return new Step(null, BslMethodInsertion.insertMethodLines(current, current.size(), added),
+                    fragment.characters.shiftLines(moved));
             }
 
             case MODE_SEARCH_REPLACE:
@@ -4744,6 +4758,24 @@ public class WriteModuleSourceTool implements IMcpTool
      * @param source the appended text
      * @return the new lines
      */
+    /**
+     * The source opens with a method: its first line that is not blank, a comment or a directive declares one.
+     * Code of the module body, a region or a lone comment is appended as it is.
+     */
+    static boolean startsWithMethod(List<String> lines)
+    {
+        for (String line : lines)
+        {
+            String trimmed = line.strip();
+            if (trimmed.isEmpty() || trimmed.startsWith("//") || trimmed.startsWith("&")) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                continue;
+            }
+            return BslModuleUtils.METHOD_START_PATTERN.matcher(line).find();
+        }
+        return false;
+    }
+
     static List<String> appendLines(List<String> originalLines, String source)
     {
         List<String> appended = new ArrayList<>(originalLines);
