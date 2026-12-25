@@ -696,6 +696,11 @@ public class ReadMethodSourceToolTest
             List.of("&\u041D\u0430\u0421\u0435\u0440\u0432\u0435\u0440\u0435", "\u0424\u0443\u043D\u043A\u0446\u0438\u044F", "\u0426\u0435\u043B\u044C()", "\u041A\u043E\u043D\u0435\u0446\u0424\u0443\u043D\u043A\u0446\u0438\u0438"), 1, 4)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         assertEquals(3, ReadMethodSourceTool.declarationLine(
             List.of("&AtClient", "Async", "Procedure Target()", "EndProcedure"), 1, 4)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        // A no-break space is whitespace for BSL: as indentation, and between Async and the keyword.
+        assertEquals(2, ReadMethodSourceTool.declarationLine(
+            List.of("&AtServer", "\u00A0Procedure Target()", "EndProcedure"), 1, 3)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(2, ReadMethodSourceTool.declarationLine(
+            List.of("&AtClient", "Async\u00A0Procedure Target()", "EndProcedure"), 1, 3)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertEquals("a word that only starts with the keyword is not a declaration", 2, //$NON-NLS-1$
             ReadMethodSourceTool.declarationLine(List.of("ProcedureCount = 1;", "Function F()", "EndFunction"), 1, 3)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
