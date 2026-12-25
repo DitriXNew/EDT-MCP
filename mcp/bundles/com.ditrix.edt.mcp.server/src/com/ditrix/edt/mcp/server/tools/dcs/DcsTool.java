@@ -133,12 +133,26 @@ public class DcsTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
-        String result = DcsCommands.executeCall(this, params);
-        // Any refused chunked-upload call ends its upload, including a refusal returned before the
-        // chunk reached the staging (bad action, type, fqn, format, language or limit/offset).
-        DcsXmlChunkUpload.SHARED.discardIfRefused(JsonUtils.extractStringArgument(params, KEY_BODY), result);
-        return result;
+        try
+        {
+            String result = DcsCommands.executeCall(this, params);
+            // Any refused chunked-upload call ends its upload, including a refusal returned before the
+            // chunk reached the staging (bad action, type, fqn, format, language or limit/offset). The one
+            // exception is a chunk the write gate refused: nothing is wrong with it, and it is sent again.
+            if (!Boolean.TRUE.equals(CHUNK_WAITS.get()))
+            {
+                DcsXmlChunkUpload.SHARED.discardIfRefused(JsonUtils.extractStringArgument(params, KEY_BODY), result);
+            }
+            return result;
+        }
+        finally
+        {
+            CHUNK_WAITS.remove();
+        }
     }
+
+    /** Set while a chunk the write gate refused is answered, so its upload is kept for the retry. */
+    private static final ThreadLocal<Boolean> CHUNK_WAITS = new ThreadLocal<>();
 
     /**
      * One part of a chunked {@code replace type='schema'}: staged without writing anything, or, for the
@@ -148,13 +162,34 @@ public class DcsTool implements IMcpTool
     String executeChunk(Map<String, String> params, DcsDispatch.Call call, DcsAddress address)
     {
         String projectName = call.projectName();
+        // Before the staging: a refused chunk leaves the upload as it was, so the same chunk can be sent again.
+        String refusal = DcsDispatch.writeGate.apply(projectName);
+        if (refusal != null)
+        {
+            CHUNK_WAITS.set(Boolean.TRUE);
+            return ToolResult.error(refusal).toJson();
+        }
         var step = DcsXmlChunkUpload.SHARED.accept(
             new DcsXmlChunkUpload.Request(projectName, address.toString(),
                 call.action(), call.type(), address.hasPointer(), call.expectedHash(),
                 params.containsKey(McpKeys.LIMIT) || params.containsKey(KEY_OFFSET),
                 JsonParser.parseString(call.body()).getAsJsonObject()),
             () -> probeCurrentHash(projectName, address, call.language()));
-        return step.isComplete() ? commitAssembled(step.wholeDocumentParams(params)) : step.response();
+        if (!step.isComplete())
+        {
+            return step.response();
+        }
+        // This call has just passed the write gate, so the commit it starts does not ask again: a second
+        // question could only refuse it after the staging had been handed over.
+        DcsDispatch.GATE_PASSED.set(Boolean.TRUE);
+        try
+        {
+            return commitAssembled(step.wholeDocumentParams(params));
+        }
+        finally
+        {
+            DcsDispatch.GATE_PASSED.remove();
+        }
     }
 
     /** Commits an assembled chunked upload; a seam for tests, always the whole-document call. */

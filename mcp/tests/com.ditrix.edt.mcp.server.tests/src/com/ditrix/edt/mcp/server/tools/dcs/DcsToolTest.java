@@ -16,8 +16,10 @@ import static org.junit.Assert.assertTrue;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
@@ -300,6 +302,36 @@ public class DcsToolTest
         String result = new DcsTool().execute(params);
         assertTrue(result, ToolResult.isErrorPayload(result));
         assertTrue(result, result.contains("Pass only one of body.queryEdits and body.query"));
+    }
+
+    @Test
+    public void testAMutationIsRefusedWhileTheModelIsComputed()
+    {
+        // The metadata writers' gate runs before any EDT hand-off (the display included): a refused write
+        // reaches no model.
+        String building = "Project is building: the model or the reference index is still being computed. " //$NON-NLS-1$
+            + "Please wait and retry."; //$NON-NLS-1$
+        List<String> asked = new CopyOnWriteArrayList<>();
+        var production = DcsDispatch.writeGate;
+        DcsDispatch.writeGate = project -> {
+            asked.add(project);
+            return building;
+        };
+        try
+        {
+            String node = "Report.Sales#/dataSets/Sales"; //$NON-NLS-1$
+            var update = baseGet(node, "dataSet"); //$NON-NLS-1$
+            update.put("action", "update"); //$NON-NLS-1$ //$NON-NLS-2$
+            update.put("body", "{\"query\":\"SELECT 1\"}"); //$NON-NLS-1$ //$NON-NLS-2$
+            String refused = new DcsTool().execute(update);
+            assertTrue(refused, ToolResult.isErrorPayload(refused));
+            assertTrue(refused, refused.contains("still being computed")); //$NON-NLS-1$
+            assertEquals(List.of("AnyProject"), asked); //$NON-NLS-1$
+        }
+        finally
+        {
+            DcsDispatch.writeGate = production;
+        }
     }
 
     @Test

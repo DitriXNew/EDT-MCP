@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.dcs;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
@@ -20,6 +21,7 @@ import java.util.regex.Pattern;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.DcsAddress;
 import com.ditrix.edt.mcp.server.utils.DcsXmlChunkUpload;
@@ -123,6 +125,81 @@ public class DcsToolChunkedReplaceTest
 
         String chunked = new DcsTool().execute(chunkCall(null, blank, 0, blank.length()));
         assertEquals(expected, chunked);
+    }
+
+    @Test
+    public void testAChunkRefusedWhileTheModelIsComputedLeavesTheUploadToBeRetried()
+    {
+        String building = "Project is building: please wait and retry."; //$NON-NLS-1$
+        var previous = DcsDispatch.writeGate;
+        try
+        {
+            Recording tool = new Recording();
+            DcsDispatch.writeGate = project -> building;
+            String refusedFirst = tool.execute(chunkCall(null, DOC.substring(0, 20), 0, DOC.length()));
+            assertTrue(refusedFirst, ToolResult.isErrorPayload(refusedFirst) && refusedFirst.contains(building));
+            assertEquals("a refused first chunk does not read the model", 0, tool.probes); //$NON-NLS-1$
+
+            DcsDispatch.writeGate = project -> null;
+            String id = issued(tool.execute(chunkCall(null, DOC.substring(0, 20), 0, DOC.length())));
+            Map<String, String> last = chunkCall(id, DOC.substring(20), 20, DOC.length());
+            DcsDispatch.writeGate = project -> building;
+            String refusedLast = tool.execute(last);
+            assertTrue(refusedLast, ToolResult.isErrorPayload(refusedLast) && refusedLast.contains(building));
+            assertEquals(0, tool.commits.size());
+
+            DcsDispatch.writeGate = project -> null;
+            assertEquals("the same completing chunk commits after the refusal", "COMMITTED", tool.execute(last)); //$NON-NLS-1$
+            assertEquals(1, tool.commits.size());
+            assertEquals(DOC, JsonParser.parseString(tool.commits.get(0).get("body")).getAsJsonObject().get("xml").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        finally
+        {
+            DcsDispatch.writeGate = previous;
+        }
+    }
+
+    /** The commit a completing chunk starts does not ask the write gate again: the same call has just passed it. */
+    @Test
+    public void testTheCommitOfACompletingChunkDoesNotAskTheGateASecondTime()
+    {
+        String building = "Project is building: please wait and retry."; //$NON-NLS-1$
+        var previous = DcsDispatch.writeGate;
+        String application = System.getProperty("eclipse.application"); //$NON-NLS-1$
+        try
+        {
+            // The real commit path: only the hash probe is stubbed, and the headless host runs the work in place,
+            // so no display is needed on a build machine.
+            System.setProperty("eclipse.application", HostKind.APPLICATION_ID); //$NON-NLS-1$
+            DcsTool tool = new DcsTool()
+            {
+                @Override
+                DcsXmlChunkUpload.ProbeResult probeCurrentHash(String projectName, DcsAddress address, String language)
+                {
+                    return DcsXmlChunkUpload.ProbeResult.hash(HASH);
+                }
+            };
+            DcsDispatch.writeGate = project -> null;
+            String id = issued(tool.execute(chunkCall(null, DOC.substring(0, 20), 0, DOC.length())));
+            int[] asked = {0};
+            DcsDispatch.writeGate = project -> asked[0]++ == 0 ? null : building;
+            String result = tool.execute(chunkCall(id, DOC.substring(20), 20, DOC.length()));
+            assertEquals(result, 1, asked[0]);
+            assertFalse(result, result.contains(building));
+            assertNull(DcsDispatch.GATE_PASSED.get());
+        }
+        finally
+        {
+            DcsDispatch.writeGate = previous;
+            if (application == null)
+            {
+                System.clearProperty("eclipse.application"); //$NON-NLS-1$
+            }
+            else
+            {
+                System.setProperty("eclipse.application", application); //$NON-NLS-1$
+            }
+        }
     }
 
     /** #662 P2: a later chunk refused before it reaches the staging still ends its upload. */
