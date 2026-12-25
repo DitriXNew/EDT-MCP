@@ -108,9 +108,7 @@ def test_snapshot_common_form_returns_render_dependent_yaml():
         "projectName": PROJECT,
         "fqn": "CommonForm.Form",
     })
-    # TEXT/YAML tool: the protocol layer reports success (isError stays false even on
-    # the tool's own errors, fact 2). assert_ok only guards against a *protocol* error
-    # (e.g. an exception escaping execute), which must not happen for a valid call.
+    # A refusal is a tool error (fact 2), so assert_ok also fails if this valid call is refused.
     assert_ok(r, "snapshot CommonForm.Form")
     assert r.structured is None, \
         "TEXT tool must not populate structuredContent; got: %r" % (r.structured,)
@@ -200,7 +198,7 @@ def test_invalid_mode_enum_errors_actionably():
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
 def test_fqn_without_projectname_errors_clearly():
     """Conditional-required: fqn is specified but projectName is missing ->
-    execute() returns errorYaml("projectName is required when fqn is specified").
+    execute() refuses with "projectName is required when fqn is specified".
     Without projectName the tool cannot resolve which project owns the form."""
     r = call("get_form_layout_snapshot", {
         "fqn": "CommonForm.Form",
@@ -216,7 +214,7 @@ def test_fqn_without_projectname_errors_clearly():
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
 def test_nonexistent_project_errors_and_names_value():
     """Well-formed args but the project does not exist. FormEditorAddress.resolve ->
-    the shared project-not-found message, re-wrapped as errorYaml. The migrated message names
+    the shared project-not-found message, returned as a refusal. The migrated message names
     the bad project AND points the caller at list_projects to discover a valid one:
     "Project not found: <name>. Use list_projects to see available projects."."""
     bad = "NoSuchProject_ZZZ_e2e"
@@ -339,7 +337,6 @@ def test_show_element_on_a_non_default_page_has_bounds_in_java_render_and_is_ref
         "fqn": "CommonForm.Form",
         "showElement": "extrapagelabel",
     })
-    assert_ok(r, "snapshot with showElement")
     body = _normalized_body(r)
     assert "was not found" not in body, "an existing element must not be reported missing:\n%s" % body[:600]
 
@@ -353,6 +350,7 @@ def test_show_element_on_a_non_default_page_has_bounds_in_java_render_and_is_ref
         assert_no_diff("snapshotting a form is read-only; nothing may change on disk")
         return
 
+    assert_ok(r, "snapshot with showElement")
     assert "success: true" in body, (
         "in Java render mode every page is laid out, so the element must have bounds:\n%s" % body[:800])
     shown = re.search(r"shownElement: name: ExtraPageLabel " + _BOUNDS_RE, body)
