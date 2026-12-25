@@ -123,6 +123,16 @@ public class TechLogTest
             // Written at 01:20 in the second occurrence, 01:20Z: inside the instant window.
             Path log = file(event("CALL", "1").replace("2026-11-15T23:43:10", "2026-10-25T01:20:00") + "\n");
             assertEquals(1, TechLogReader.read(log, 1, 10, "2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z").events.size());
+            // A reversed instant window stays refused in either occurrence, although its widened bounds are in order.
+            for (String[] w : new String[][] { { "2026-10-25T00:45:00Z", "2026-10-25T00:15:00Z" }, { "2026-10-25T01:45:00Z", "2026-10-25T01:15:00Z" } })
+            {
+                try
+                {
+                    TechLogReader.read(log, 1, 10, w[0], w[1]);
+                    org.junit.Assert.fail("reversed window accepted: " + w[0] + " .. " + w[1]);
+                }
+                catch (IllegalArgumentException expected) { assertTrue(expected.getMessage(), expected.getMessage().contains("from must be <= to")); }
+            }
         }
         finally { java.util.TimeZone.setDefault(previous); }
     }

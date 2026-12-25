@@ -44,6 +44,7 @@ final class TechLogIndexCache
         List<Source> sources = sources(path, named, deadline);
         LocalDateTime lower = from == null || from.isBlank() ? LocalDateTime.MIN : TechLogReader.lowerBound(from);
         LocalDateTime upper = to == null || to.isBlank() ? LocalDateTime.MAX : TechLogReader.upperBound(to);
+        TechLogReader.requireOrdered(from, to);
         if (lower.isAfter(upper)) throw new IllegalArgumentException("from must be <= to; use ISO date-times.");
         String signature = path + sources.toString() + budgetMb + ":" + budgetSeconds + ":" + from + ":" + to;
         Index cached;

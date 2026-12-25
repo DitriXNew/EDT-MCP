@@ -119,6 +119,19 @@ public final class TechLogReader
     }
 
     /**
+     * Refuses a {@code from} after {@code to}. Two bounds with offsets are compared as instants: in a repeated
+     * hour their local times can cross either way, and the widened bounds no longer show a reversed window.
+     */
+    public static void requireOrdered(String from, String to)
+    {
+        if (from == null || from.isBlank() || to == null || to.isBlank()) return;
+        boolean reversed;
+        try { reversed = OffsetDateTime.parse(from).isAfter(OffsetDateTime.parse(to)); }
+        catch (java.time.format.DateTimeParseException e) { reversed = time(from).isAfter(time(to)); }
+        if (reversed) throw new IllegalArgumentException("from must be <= to; use ISO date-times.");
+    }
+
+    /**
      * A window bound converted to the local time the log is written in. When the clocks go back, the log writes
      * the repeated hour twice without an offset, so an instant in it cannot be told from the other occurrence:
      * a {@code from} in the first occurrence moves down to the start of the repeated hour, and a {@code to} in
