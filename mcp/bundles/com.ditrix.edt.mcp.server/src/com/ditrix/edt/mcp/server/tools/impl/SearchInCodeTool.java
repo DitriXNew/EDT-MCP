@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -84,23 +83,8 @@ public class SearchInCodeTool implements IMcpTool
     /** Input param: seconds to wait inline before returning a job id. */
     private static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
 
-    /**
-     * The metadataType families, in catalogue order: every top-level kind whose src folder can hold a BSL
-     * module (its own, a form's, a command's or a nested table's), plus commonTemplates, which holds none
-     * but scopes saved text templates. Names and folders come from {@link MetadataTypeUtils}.
-     */
-    private static final Set<MetadataTypeInfo> METADATA_TYPES = EnumSet.of(MetadataTypeInfo.CATALOG,
-        MetadataTypeInfo.DOCUMENT, MetadataTypeInfo.COMMON_MODULE, MetadataTypeInfo.INFORMATION_REGISTER,
-        MetadataTypeInfo.ACCUMULATION_REGISTER, MetadataTypeInfo.ENUM, MetadataTypeInfo.REPORT,
-        MetadataTypeInfo.DATA_PROCESSOR, MetadataTypeInfo.EXCHANGE_PLAN, MetadataTypeInfo.BUSINESS_PROCESS,
-        MetadataTypeInfo.TASK, MetadataTypeInfo.COMMON_COMMAND, MetadataTypeInfo.COMMON_FORM,
-        MetadataTypeInfo.WEB_SERVICE, MetadataTypeInfo.HTTP_SERVICE, MetadataTypeInfo.CONSTANT,
-        MetadataTypeInfo.CHART_OF_CHARACTERISTIC_TYPES, MetadataTypeInfo.CHART_OF_ACCOUNTS,
-        MetadataTypeInfo.CHART_OF_CALCULATION_TYPES, MetadataTypeInfo.ACCOUNTING_REGISTER,
-        MetadataTypeInfo.CALCULATION_REGISTER, MetadataTypeInfo.DOCUMENT_JOURNAL, MetadataTypeInfo.SEQUENCE,
-        MetadataTypeInfo.FILTER_CRITERION, MetadataTypeInfo.SETTINGS_STORAGE, MetadataTypeInfo.EXTERNAL_DATA_SOURCE,
-        MetadataTypeInfo.COMMON_TEMPLATE, MetadataTypeInfo.INTEGRATION_SERVICE, MetadataTypeInfo.BOT,
-        MetadataTypeInfo.WEB_SOCKET_CLIENT);
+    /** The metadataType families, shared with {@code list_modules}: module-bearing src folders and templates. */
+    private static final Set<MetadataTypeInfo> METADATA_TYPES = MetadataTypeUtils.getModuleTypeFamilies();
 
     /** Per-call wait used when the caller names none. */
     static final int DEFAULT_WAIT_SECONDS = 20;
