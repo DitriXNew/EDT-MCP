@@ -154,7 +154,7 @@ public class GuideCoverageTest
             .add(new DynamicEObjectImpl(columnClass));
 
         List<String> sections = new ArrayList<>();
-        for (String line : FormStructureReader.render("Catalog.X.Form.F", form, "en").split("\n")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (String line : FormStructureReader.render("Catalog.X.Form.F", form, "en", FormStructureReader.MAX_NODES).split("\n")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         {
             if (line.startsWith("## ")) //$NON-NLS-1$
             {

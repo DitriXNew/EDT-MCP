@@ -302,14 +302,23 @@ public class GetMetadataDetailsMemberAddressTest
     }
 
     @Test
-    public void testFormMemberAndHandlerKeepTheirOwnReasons()
+    public void testAMemberOrHandlerOfAMissingFormNamesTheForm()
     {
-        Rendered member = render("Catalog.Goods.Form.ItemForm.Attribute.Weight");
-        assertEquals("", member.body);
-        assertTrue(member.reason(), member.reason().contains("this addresses a form MEMBER"));
-        Rendered handler = render("Catalog.Goods.Form.ItemForm.Handler.OnOpen");
-        assertEquals("", handler.body);
-        assertTrue(handler.reason(), handler.reason().contains("event HANDLER"));
+        for (String member : new String[] { "Attribute.Weight", "Handler.OnOpen", "Field.Price.Handler.OnChange" })
+        {
+            Rendered result = render("Catalog.Goods.Form.ItemForm." + member);
+            assertEquals("", result.body);
+            assertTrue(result.reason(),
+                result.reason().contains("Form 'ItemForm' not found on owner 'Catalog.Goods'"));
+        }
+    }
+
+    @Test
+    public void testAHandlerHasNoSettableSchema()
+    {
+        Rendered result = render(scope(), "Catalog.Goods.Form.ItemForm.Handler.OnOpen", false, true, null);
+        assertEquals("", result.body);
+        assertTrue(result.reason(), result.reason().contains("no settable schema"));
     }
 
     @Test

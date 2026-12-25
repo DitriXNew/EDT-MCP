@@ -21,6 +21,7 @@ import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.DcsStructureReader;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.TemplateContentSupport;
 import com.ditrix.edt.mcp.server.utils.XdtoStructureReader;
 
@@ -49,7 +50,7 @@ final class MetadataContent
             }
         }
         XdtoStructureReader.MemberResult xdto = ids.xdto() == null ? null
-            : renderXdtoPackageStructure(ctx.bmModel, ids.xdto(), fqn, ctx.xdtoLimit, ctx.xdtoOffset);
+            : renderXdtoPackageStructure(ctx.bmModel, ids.xdto(), fqn, ctx.limit > 0 ? ctx.limit : Pagination.DEFAULT_LIMIT, ctx.offset);
         return new LazyContent(template, xdto == null ? null : xdto.text(), xdto == null ? null : xdto.error(),
             xdto == null || xdto.text() == null ? null : xdto.readAddress());
     }

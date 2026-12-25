@@ -3714,6 +3714,7 @@
           "type": "string"
         },
         "limit": {
+          "description": "Page of one object's content, max 1000: a form's elements (default: as many as fit), controlledMismatches or XDTO rows (default 100).",
           "type": "integer"
         },
         "objectFqns": {
@@ -3723,6 +3724,7 @@
           "type": "array"
         },
         "offset": {
+          "description": "Rows of that content to skip; a cut form names the next offset.",
           "type": "integer"
         },
         "projectName": {

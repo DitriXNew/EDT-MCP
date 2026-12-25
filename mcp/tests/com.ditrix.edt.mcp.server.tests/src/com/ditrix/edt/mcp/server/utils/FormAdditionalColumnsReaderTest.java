@@ -23,7 +23,7 @@ public class FormAdditionalColumnsReaderTest
             column.getTitle().put("en", "Computed amount");
             column.setValueType(ComposerDataTreeFake.form("Amount", "Number").getAttributes().get(0).getValueType());
             f.entry("Object", "Goods").getColumns().add(column);
-            String text = FormStructureReader.render("Catalog.Catalog.forms.ItemForm", f.form, "en");
+            String text = FormStructureReader.render("Catalog.Catalog.forms.ItemForm", f.form, "en", FormStructureReader.MAX_NODES);
             assertTrue(text, text.contains("## Additional columns"));
             assertTrue(text, text.contains("| Object | Object.Goods | Extra | Computed amount | Number |"));
             assertFalse(text, text.contains("## Attribute columns"));
@@ -39,7 +39,7 @@ public class FormAdditionalColumnsReaderTest
             assertTrue(render(f, 10).contains("## Additional columns"));
             f.owner.getAdditionalColumns().clear();
             assertFalse(render(f, 10).contains("## Additional columns"));
-            assertFalse(FormStructureReader.render("CommonForm.F", null, "en").contains("## Additional columns"));
+            assertFalse(FormStructureReader.render("CommonForm.F", null, "en", FormStructureReader.MAX_NODES).contains("## Additional columns"));
         }
     }
 

@@ -136,7 +136,7 @@ public final class OutputSizeGuard
      * {@link #LINE_BACKOFF_CHARS} of the cut, so a table row or code line is not left half-written; never splits a
      * surrogate pair.
      */
-    static String keptPart(String text, int keep)
+    public static String keptPart(String text, int keep)
     {
         int lineEnd = text.lastIndexOf('\n', keep);
         if (lineEnd > 0 && keep - lineEnd <= LINE_BACKOFF_CHARS)
@@ -161,7 +161,15 @@ public final class OutputSizeGuard
         return buildTruncationNotice(originalLength, budget, DEFAULT_ADVICE);
     }
 
-    private static String buildTruncationNotice(int originalLength, int budget, String narrowingAdvice)
+    /**
+     * {@link #buildTruncationNotice(int, int)} with a tool's own advice, for a tool that cuts its answer itself.
+     *
+     * @param originalLength the original content-text length in characters
+     * @param budget the budget the text was cut to
+     * @param narrowingAdvice how to get the rest
+     * @return the notice text
+     */
+    public static String buildTruncationNotice(int originalLength, int budget, String narrowingAdvice)
     {
         return String.format(java.util.Locale.ROOT, TRUNCATION_NOTICE, budget, originalLength, narrowingAdvice);
     }

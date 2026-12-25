@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.common.util.EMap;
@@ -149,10 +150,9 @@ public final class FormStructureReader
      * <p><b>Both walks that descend a form therefore use an explicit stack</b> and take this only
      * for the node cap it is: {@link #collectHandlers} for the Event-handlers section and
      * {@link #appendItem} for the item outline. Neither leans on the caller's {@code rowLimit} to
-     * keep it shallow, and that was never a bound to lean on: {@code get_metadata_details} renders
-     * a form through the three-argument {@link #render}, which hands down exactly this ceiling, so
-     * the shallow limit the comparison report happens to pass is one caller's choice and not a
-     * property of this reader. What is left is a cap on how many elements are LOOKED AT, honoured
+     * keep it shallow, and that was never a bound to lean on: {@link FormStructurePages}
+     * walks the whole form for {@code get_metadata_details}, so the shallow limit the comparison report
+     * happens to pass is one caller's choice and not a property of this reader. What is left is a cap on how many elements are LOOKED AT, honoured
      * identically by both walks, on a form of any depth.</p>
      */
     public static final int MAX_NODES = 5000;
@@ -173,9 +173,11 @@ public final class FormStructureReader
      * went on to state {@code _(no event handlers)_} about a form whose handler-bearing elements the
      * walk had never reached.</p>
      */
-    private static final String HANDLER_WALK_CUT_SHORT =
-        "the handler walk stopped after visiting " + MAX_NODES //$NON-NLS-1$
+    private static String handlerWalkCutShort(int nodeLimit)
+    {
+        return "the handler walk stopped after visiting " + nodeLimit //$NON-NLS-1$
             + " elements, so elements past that point were never looked at"; //$NON-NLS-1$
+    }
 
     /**
      * The Event-handlers section's line when the walk was cut short having found no handler.
@@ -184,13 +186,17 @@ public final class FormStructureReader
      * statement about the FORM, and nothing here observed the form - only the part of it the walk
      * got through.
      */
-    private static final String HANDLERS_NONE_FOUND_WALK_CUT_SHORT =
-        "_(no handler was found, but " + HANDLER_WALK_CUT_SHORT //$NON-NLS-1$
+    private static String handlersNoneFoundWalkCutShort(int nodeLimit)
+    {
+        return "_(no handler was found, but " + handlerWalkCutShort(nodeLimit) //$NON-NLS-1$
             + " - whether this form has event handlers is not established)_"; //$NON-NLS-1$
+    }
 
     /** The line printed under a handler table whose walk was cut short. */
-    private static final String HANDLERS_WALK_CUT_SHORT_NOTE =
-        "_(" + HANDLER_WALK_CUT_SHORT + " and their handlers are not in this table)_"; //$NON-NLS-1$ //$NON-NLS-2$
+    private static String handlersWalkCutShortNote(int nodeLimit)
+    {
+        return "_(" + handlerWalkCutShort(nodeLimit) + " and their handlers are not in this table)_"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
 
     private FormStructureReader()
     {
@@ -327,21 +333,11 @@ public final class FormStructureReader
      * lacks a feature. Pure aside from reading the supplied EObjects, which must still be inside the read
      * transaction when this runs.
      *
-     * @param formPath the (normalized) form FQN path, for the heading
-     * @param formModel the editable form model EObject (must still be inside the read transaction)
-     * @param language the resolved title/event language CODE (may be {@code null})
-     * @return the enriched Markdown document
-     */
-    public static String render(String formPath, EObject formModel, String language)
-    {
-        return render(formPath, formModel, language, MAX_NODES);
-    }
-
-    /**
-     * The same document, with every table and the item outline capped at {@code rowLimit} rows and
-     * every cap SAID where it bites.
+     * <p>Every table and the item outline are capped at {@code rowLimit} rows, and every cap is SAID
+     * where it bites. {@code get_metadata_details} pages the same document instead of capping it, see
+     * {@link FormStructurePages}.</p>
      *
-     * <p>This overload exists because a caller can own a row budget of its own. The comparison
+     * <p>The limit exists because a caller can own a row budget of its own. The comparison
      * report does: {@code get_comparison_node} promises "maximum rows per table" and prints a form
      * node's structure inside its own document, so without a cap here that promise held for the
      * report's own tables and quietly failed for the six this reader writes - a {@code limit} of 1
@@ -349,9 +345,7 @@ public final class FormStructureReader
      * an item outline of up to {@link #MAX_NODES} lines.</p>
      *
      * <p>{@link #MAX_NODES} stays the ceiling: it is the guard against a pathological form, not a
-     * caller preference, so a larger {@code rowLimit} does not raise it. The three-argument entry
-     * point passes exactly that ceiling, which is what the reader already applied, so the document
-     * it produces is unchanged.</p>
+     * caller preference, so a larger {@code rowLimit} does not raise it.</p>
      *
      * @param formPath the (normalized) form FQN path, for the heading
      * @param formModel the editable form model EObject (must still be inside the read transaction)
@@ -367,13 +361,98 @@ public final class FormStructureReader
         sb.append("# Form Structure: ").append(MetadataTypeUtils.toCanonicalEnglishFqn(formPath))
             .append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         renderItems(sb, formModel, language, limit);
-        renderAttributes(sb, formModel, language, limit);
-        renderAttributeColumns(sb, formModel, language, limit, false);
-        renderAttributeColumns(sb, formModel, language, limit, true);
-        renderCommands(sb, formModel, language, limit);
-        renderParameters(sb, formModel, limit);
-        renderEventHandlers(sb, formModel, language, limit);
+        for (Table table : tables(formModel, language, limit, MAX_NODES))
+        {
+            sb.append(table.text());
+        }
         return sb.toString();
+    }
+
+    /**
+     * One table section of the structure, kept by rows so that {@link FormStructurePages} can show part of it.
+     *
+     * @param title the section's heading
+     * @param header the table header with its separator line, or an empty string for a section without rows
+     * @param rows the rendered rows, each ending with a line end
+     * @param tail what follows the rows: a note, if any, and the blank line
+     */
+    public record Table(String title, String header, List<String> rows, String tail)
+    {
+        /** @return the whole section */
+        String text()
+        {
+            return "## " + title + "\n\n" + header + String.join("", rows) + tail; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
+
+    /** Every table section of the form in document order; {@code nodeLimit} bounds the handler walk. */
+    static List<Table> tables(EObject formModel, String language, int limit, int nodeLimit)
+    {
+        List<EObject> attributes = getReferenceList(formModel, FEATURE_ATTRIBUTES);
+        List<Table> tables = new ArrayList<>();
+        tables.add(attributesTable(attributes, language, limit));
+        addIfPresent(tables, attributeColumnsTable(attributes, language, limit, false));
+        // A model without this containment cannot contribute a row, so the attributes are not read again.
+        if (declaresAdditionalColumns(formModel))
+        {
+            addIfPresent(tables, attributeColumnsTable(attributes, language, limit, true));
+        }
+        tables.add(commandsTable(getReferenceList(formModel, FEATURE_FORM_COMMANDS), language, limit));
+        addIfPresent(tables, parametersTable(getReferenceList(formModel, FEATURE_PARAMETERS), limit));
+        tables.add(eventHandlersTable(formModel, FORM_OWNER_LABEL, language, limit, nodeLimit));
+        return tables;
+    }
+
+    /**
+     * The table sections of ONE form member: what the form's own tables say about it alone. An attribute
+     * gives its row and its columns, a command and a parameter their row, a visual item the handlers of its
+     * subtree; any other member has none.
+     *
+     * @param member the resolved form member
+     * @param language the title/event language CODE
+     * @param nodeLimit the bound of the handler walk
+     * @return the sections, possibly empty
+     */
+    static List<Table> memberTables(EObject member, String language, int nodeLimit)
+    {
+        List<EObject> only = List.of(member);
+        List<Table> tables = new ArrayList<>();
+        FormElementWriter.Kind kind = FormMemberKinds.addressableKind(member);
+        if (kind == FormElementWriter.Kind.ATTRIBUTE)
+        {
+            tables.add(attributesTable(only, language, Integer.MAX_VALUE));
+            addIfPresent(tables, attributeColumnsTable(only, language, Integer.MAX_VALUE, false));
+            addIfPresent(tables, attributeColumnsTable(only, language, Integer.MAX_VALUE, true));
+        }
+        else if (kind == FormElementWriter.Kind.COMMAND)
+        {
+            tables.add(commandsTable(only, language, 1));
+        }
+        else if (kind == FormElementWriter.Kind.PARAMETER)
+        {
+            tables.add(parametersTable(only, 1));
+        }
+        else if (kind != FormElementWriter.Kind.COLUMN)
+        {
+            tables.add(eventHandlersTable(member, nameOf(member), language, Integer.MAX_VALUE, nodeLimit));
+        }
+        return tables;
+    }
+
+    private static void addIfPresent(List<Table> tables, Table table)
+    {
+        if (table != null)
+        {
+            tables.add(table);
+        }
+    }
+
+    private static boolean declaresAdditionalColumns(EObject formModel)
+    {
+        EStructuralFeature attributes = formModel == null ? null
+            : formModel.eClass().getEStructuralFeature(FEATURE_ATTRIBUTES);
+        return attributes instanceof EReference
+            && ((EReference)attributes).getEReferenceType().getEStructuralFeature(FEATURE_ADDITIONAL_COLUMNS) != null;
     }
 
     /**
@@ -381,18 +460,14 @@ public final class FormStructureReader
      * a complete one.
      *
      * <p>It states the cap and nothing else. It deliberately does NOT tell the reader to raise a
-     * {@code limit}: this reader is called both from a tool that has such a parameter and from one
-     * whose only cap is the internal {@link #MAX_NODES} guard, and a remedy that exists in only one
-     * of the two callers would be wrong wherever it is not offered.</p>
+     * {@code limit}: past the internal {@link #MAX_NODES} guard a larger one changes nothing.</p>
      *
-     * @param sb the output buffer
      * @param what what was capped, as the sentence's subject
      * @param limit the cap that was reached
      */
-    private static void appendCapNote(StringBuilder sb, String what, int limit)
+    private static String capNote(String what, int limit)
     {
-        sb.append("\n_(").append(what).append(" truncated: only the first ").append(limit) //$NON-NLS-1$ //$NON-NLS-2$
-            .append(" are shown)_\n"); //$NON-NLS-1$
+        return "\n_(" + what + " truncated: only the first " + limit + " are shown)_\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     /**
@@ -449,18 +524,14 @@ public final class FormStructureReader
      * Renders the {@code ## Attributes} table (Name / Synonym / Type / Main / SavedData), or
      * {@code _(no attributes)_} when the form has no attributes.
      */
-    private static void renderAttributes(StringBuilder sb, EObject formModel, String language,
-        int limit)
+    private static Table attributesTable(List<EObject> attributes, String language, int limit)
     {
-        sb.append("## Attributes\n\n"); //$NON-NLS-1$
-        List<EObject> attributes = getReferenceList(formModel, FEATURE_ATTRIBUTES);
+        String title = "Attributes"; //$NON-NLS-1$
         if (attributes.isEmpty())
         {
-            sb.append("_(no attributes)_\n\n"); //$NON-NLS-1$
-            return;
+            return new Table(title, "", List.of(), "_(no attributes)_\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        sb.append(MarkdownUtils.tableHeader(
-            "Name", SYNONYM, "Type", "Main", "SavedData")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        List<String> rows = new ArrayList<>();
         int shown = Math.min(limit, attributes.size());
         for (int i = 0; i < shown; i++)
         {
@@ -469,35 +540,30 @@ public final class FormStructureReader
             {
                 continue;
             }
-            sb.append(MarkdownUtils.tableRow(nameOf(attribute), titleOf(attribute, language),
+            rows.add(MarkdownUtils.tableRow(nameOf(attribute), titleOf(attribute, language),
                 valueTypeOf(attribute), Boolean.toString(booleanFeature(attribute, FEATURE_MAIN)),
                 Boolean.toString(booleanFeature(attribute, FEATURE_SAVED_DATA))));
         }
-        if (shown < attributes.size())
-        {
-            appendCapNote(sb, "attributes", limit); //$NON-NLS-1$ // NOSONAR note text, not the FEATURE_ATTRIBUTES EMF feature
-        }
-        sb.append('\n');
+        return new Table(title, MarkdownUtils.tableHeader("Name", SYNONYM, "Type", "Main", "SavedData"), rows, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            (shown < attributes.size() ? capNote("attributes", limit) : "") + '\n'); //$NON-NLS-1$ //$NON-NLS-2$ // NOSONAR note text, not the FEATURE_ATTRIBUTES EMF feature
     }
 
     /**
-     * Renders the {@code ## Parameters} table (Name / Type / Key / Comment) - the form's
-     * {@code FormParameter} members - and NOTHING when the form declares none.
+     * The {@code ## Parameters} table (Name / Type / Key / Comment) - the form's
+     * {@code FormParameter} members - or {@code null} when the form declares none.
      *
      * <p>Conditional like {@code ## Attribute columns} rather than always-present like
      * {@code ## Attributes}: most forms declare no parameters, and an empty section would be
      * paid for on every form read. No language argument - a parameter has no title, only a
      * comment (issue #396).</p>
      */
-    private static void renderParameters(StringBuilder sb, EObject formModel, int limit)
+    private static Table parametersTable(List<EObject> parameters, int limit)
     {
-        List<EObject> parameters = getReferenceList(formModel, FEATURE_PARAMETERS);
         if (parameters.isEmpty())
         {
-            return;
+            return null;
         }
-        sb.append("## Parameters\n\n"); //$NON-NLS-1$
-        sb.append(MarkdownUtils.tableHeader("Name", "Type", "Key", "Comment")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        List<String> rows = new ArrayList<>();
         int shown = Math.min(limit, parameters.size());
         for (int i = 0; i < shown; i++)
         {
@@ -507,76 +573,50 @@ public final class FormStructureReader
                 continue;
             }
             Object comment = getValue(parameter, FEATURE_COMMENT);
-            sb.append(MarkdownUtils.tableRow(nameOf(parameter), valueTypeOf(parameter),
+            rows.add(MarkdownUtils.tableRow(nameOf(parameter), valueTypeOf(parameter),
                 Boolean.toString(booleanFeature(parameter, FEATURE_KEY_PARAMETER)),
                 comment instanceof String ? (String)comment : "")); //$NON-NLS-1$
         }
-        if (shown < parameters.size())
-        {
-            appendCapNote(sb, "parameters", limit); //$NON-NLS-1$ // NOSONAR note text, not the FEATURE_PARAMETERS EMF feature
-        }
-        sb.append('\n');
+        return new Table("Parameters", MarkdownUtils.tableHeader("Name", "Type", "Key", "Comment"), rows, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            (shown < parameters.size() ? capNote("parameters", limit) : "") + '\n'); //$NON-NLS-1$ //$NON-NLS-2$ // NOSONAR note text, not the FEATURE_PARAMETERS EMF feature
     }
 
     /**
-     * Renders the {@code ## Attribute columns} table for every COLLECTION attribute (ValueTable /
-     * ValueTree) that has columns - the only place a column is visible, since the attributes table shows
-     * just the owner's own type. The section is OMITTED entirely when no attribute has columns, so a form
-     * without collections renders exactly as before. Issue #295. With {@code additional} it renders the
+     * The {@code ## Attribute columns} table for every COLLECTION attribute (ValueTable / ValueTree) that
+     * has columns - the only place a column is visible, since the attributes table shows just the owner's
+     * own type - or {@code null} when no attribute has any. Issue #295. With {@code additional} it is the
      * {@code ## Additional columns} table instead: the columns of each attribute's additional-column
      * entries with their table path, under a row cap of its own (issue #737).
      *
-     * @param sb the output buffer
-     * @param formModel the form content model
+     * @param attributes the form attributes
      * @param language the language code for the title column
      * @param limit the row cap of this table
      * @param additional whether to render the additional columns rather than the direct ones
      */
-    private static void renderAttributeColumns(StringBuilder sb, EObject formModel, String language,
-        int limit, boolean additional)
+    private static Table attributeColumnsTable(List<EObject> attributes, String language, int limit,
+        boolean additional)
     {
-        // A model without this containment cannot contribute a row. Avoid an otherwise
-        // unbounded second attribute pass on older/synthetic models that only have direct columns.
-        EStructuralFeature attributes = formModel == null ? null
-            : formModel.eClass().getEStructuralFeature(FEATURE_ATTRIBUTES);
-        if (additional && (!(attributes instanceof EReference)
-            || ((EReference)attributes).getEReferenceType().getEStructuralFeature(FEATURE_ADDITIONAL_COLUMNS) == null))
-        {
-            return;
-        }
-        // ONE pass, into a buffer of its own. Whether the section exists at all is a claim about
-        // every attribute, so nothing can shorten the walk in the case where no attribute carries
-        // a column; what used to be paid for regardless was a LIST of the ones that do, built in
-        // full before the row cap could admit its first row. The cap now ends the pass, and the
-        // only rows held are the ones it admitted.
-        StringBuilder rows = new StringBuilder();
-        int[] shown = {0};
+        // ONE pass that the row cap ends: only the admitted rows are held.
+        List<String> rows = new ArrayList<>();
         boolean capped = false;
-        for (EObject attribute : getReferenceList(formModel, FEATURE_ATTRIBUTES))
+        for (EObject attribute : attributes)
         {
-            if (attribute != null && appendColumnRows(rows, attribute, additional, language, limit, shown))
+            if (attribute != null && appendColumnRows(rows, attribute, additional, language, limit))
             {
                 capped = true;
                 break;
             }
         }
-        if (shown[0] == 0)
+        if (rows.isEmpty())
         {
-            // No attribute carries a column, and that is the only thing this can mean: render
-            // clamps the limit to at least 1, so a form that has a column always produces a row
-            // before the cap can bite.
-            return;
+            return null;
         }
-        sb.append(additional ? "## Additional columns\n\n" : "## Attribute columns\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append(additional
-            ? MarkdownUtils.tableHeader("Attribute", "Table path", "Name", SYNONYM, "Type") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
-            : MarkdownUtils.tableHeader("Attribute", "Name", SYNONYM, "Type")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        sb.append(rows);
-        if (capped)
-        {
-            appendCapNote(sb, additional ? "additional columns" : "attribute columns", limit); //$NON-NLS-1$ //$NON-NLS-2$
-        }
-        sb.append('\n');
+        return additional
+            ? new Table("Additional columns", //$NON-NLS-1$
+                MarkdownUtils.tableHeader("Attribute", "Table path", "Name", SYNONYM, "Type"), rows, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                (capped ? capNote("additional columns", limit) : "") + '\n') //$NON-NLS-1$ //$NON-NLS-2$
+            : new Table("Attribute columns", MarkdownUtils.tableHeader("Attribute", "Name", SYNONYM, "Type"), rows, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                (capped ? capNote("attribute columns", limit) : "") + '\n'); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -585,8 +625,8 @@ public final class FormStructureReader
      *
      * @return whether the cap ended the pass (a further column existed but was not admitted)
      */
-    private static boolean appendColumnRows(StringBuilder rows, EObject attribute, boolean additional,
-        String language, int limit, int[] shown)
+    private static boolean appendColumnRows(List<String> rows, EObject attribute, boolean additional,
+        String language, int limit)
     {
         List<EObject> containers = additional
             ? getReferenceList(attribute, FEATURE_ADDITIONAL_COLUMNS) : Collections.singletonList(attribute);
@@ -598,17 +638,16 @@ public final class FormStructureReader
                 {
                     continue;
                 }
-                if (shown[0] >= limit)
+                if (rows.size() >= limit)
                 {
                     return true;
                 }
-                rows.append(additional
+                rows.add(additional
                     ? MarkdownUtils.tableRow(nameOf(attribute),
                         dataPathText(getSingleReference(container, "tablePath")), nameOf(column), //$NON-NLS-1$
                         titleOf(column, language), valueTypeOf(column))
                     : MarkdownUtils.tableRow(nameOf(attribute), nameOf(column),
                         titleOf(column, language), valueTypeOf(column)));
-                shown[0]++;
             }
         }
         return false;
@@ -618,17 +657,14 @@ public final class FormStructureReader
      * Renders the {@code ## Commands} table (Name / Title / Action handler), or {@code _(no commands)_}
      * when the form has no commands.
      */
-    private static void renderCommands(StringBuilder sb, EObject formModel, String language,
-        int limit)
+    private static Table commandsTable(List<EObject> commands, String language, int limit)
     {
-        sb.append("## Commands\n\n"); //$NON-NLS-1$
-        List<EObject> commands = getReferenceList(formModel, FEATURE_FORM_COMMANDS);
+        String title = "Commands"; //$NON-NLS-1$
         if (commands.isEmpty())
         {
-            sb.append("_(no commands)_\n\n"); //$NON-NLS-1$
-            return;
+            return new Table(title, "", List.of(), "_(no commands)_\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        sb.append(MarkdownUtils.tableHeader("Name", "Title", "Action handler")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        List<String> rows = new ArrayList<>();
         int shown = Math.min(limit, commands.size());
         for (int i = 0; i < shown; i++)
         {
@@ -637,14 +673,11 @@ public final class FormStructureReader
             {
                 continue;
             }
-            sb.append(MarkdownUtils.tableRow(nameOf(command), titleOf(command, language),
+            rows.add(MarkdownUtils.tableRow(nameOf(command), titleOf(command, language),
                 MarkdownUtils.cappedList(actionHandlerCells(command))));
         }
-        if (shown < commands.size())
-        {
-            appendCapNote(sb, "commands", limit); //$NON-NLS-1$
-        }
-        sb.append('\n');
+        return new Table(title, MarkdownUtils.tableHeader("Name", "Title", "Action handler"), rows, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            (shown < commands.size() ? capNote("commands", limit) : "") + '\n'); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -652,13 +685,13 @@ public final class FormStructureReader
      * to each event of the form root and every element, or {@code _(no event handlers)_} when none.
      *
      * <p>TWO independent bounds can narrow this section, and each is reported on its own. The
-     * caller's {@code limit} declines rows and is announced by {@link #appendCapNote}; the
+     * caller's {@code limit} declines rows and is announced by {@link #capNote}; the
      * walk's {@link #MAX_NODES} ceiling stops the traversal and is announced by
-     * {@link #HANDLERS_WALK_CUT_SHORT_NOTE}. Neither implies the other: a walk cut short usually
+     * {@link #handlersWalkCutShortNote}. Neither implies the other: a walk cut short usually
      * collects FEWER rows than the limit, so gating the report on the row cap - which is what this
      * section used to do - hid the walk's bound exactly in the cases where it mattered. The absence
      * sentence is therefore reserved for a walk that COMPLETED; a cut-short walk that found nothing
-     * says {@link #HANDLERS_NONE_FOUND_WALK_CUT_SHORT} instead, which claims nothing about the
+     * says {@link #handlersNoneFoundWalkCutShort} instead, which claims nothing about the
      * form.</p>
      *
      * <p><b>The row cap is applied by the WALK, not here.</b> It used to be applied here, over a
@@ -669,39 +702,70 @@ public final class FormStructureReader
      * thrown away. {@link HandlerRows} declines them as they are found instead, which is the same
      * bound the walk already puts on what it QUEUES, applied to what it KEEPS.</p>
      */
-    private static void renderEventHandlers(StringBuilder sb, EObject formModel, String language,
-        int limit)
+    private static Table eventHandlersTable(EObject root, String rootOwnerLabel, String language, int limit,
+        int nodeLimit)
     {
-        sb.append("## Event handlers\n\n"); //$NON-NLS-1$
+        String title = "Event handlers"; //$NON-NLS-1$
         HandlerRows handlers = new HandlerRows(limit);
         boolean[] walkCutShort = {false};
-        // collectHandlers walks the form root's 'items' AND its singular containments (the form-wide
-        // auto command bar, context menus, tooltips), so the whole element tree is covered from here. It
-        // shares the same MAX_NODES bound as the item-outline pass (its own fresh budget, since it is an
-        // independent walk) so the Event-handlers section honours the same cap on a pathological form.
-        collectHandlers(formModel, FORM_OWNER_LABEL, language, handlers, new int[] {MAX_NODES},
-            walkCutShort);
+        // collectHandlers walks the root's 'items' AND its singular containments (the form-wide auto
+        // command bar, context menus, tooltips), so the whole element tree is covered from here, under a
+        // node budget of its own.
+        collectHandlers(root, rootOwnerLabel, language, handlers, new int[] {nodeLimit}, walkCutShort);
         if (handlers.kept().isEmpty())
         {
-            sb.append(walkCutShort[0] ? HANDLERS_NONE_FOUND_WALK_CUT_SHORT
-                : "_(no event handlers)_").append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-            return;
+            return new Table(title, "", List.of(), (walkCutShort[0] ? handlersNoneFoundWalkCutShort(nodeLimit) //$NON-NLS-1$
+                : "_(no event handlers)_") + "\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        sb.append(MarkdownUtils.tableHeader("Element", "Event", "Handler")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        List<String> rows = new ArrayList<>(handlers.kept().size());
         for (String[] row : handlers.kept())
         {
-            sb.append(MarkdownUtils.tableRow(row[0], row[1], row[2]));
+            rows.add(MarkdownUtils.tableRow(row[0], row[1], row[2]));
         }
-        if (handlers.declined())
+        // The two notes are independent: both bounds can have bitten on one form.
+        return new Table(title, handlersHeader(), rows,
+            (handlers.declined() ? capNote("event handlers", limit) : "") //$NON-NLS-1$ //$NON-NLS-2$
+                + (walkCutShort[0] ? '\n' + handlersWalkCutShortNote(nodeLimit) + '\n' : "") + '\n'); //$NON-NLS-1$
+    }
+
+    private static String handlersHeader()
+    {
+        return MarkdownUtils.tableHeader("Element", "Event", "Handler"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+    }
+
+    /**
+     * The Event handlers table of ONE event of one element: every handler bound to it there (an extension
+     * form can hold a Before and an After one), or {@code null} when none is.
+     *
+     * @param container the form root, the item or the form command the event belongs to
+     * @param root whether {@code container} is the form root
+     * @param eventName the event, in either spelling; {@code Action} for a command
+     * @param language the event-name language CODE
+     * @return the table, or {@code null}
+     */
+    static Table eventTable(EObject container, boolean root, String eventName, String language)
+    {
+        String owner = root ? FORM_OWNER_LABEL : nameOf(container);
+        List<String> rows = new ArrayList<>();
+        if (FormMemberKinds.addressableKind(container) == FormElementWriter.Kind.COMMAND)
         {
-            appendCapNote(sb, "event handlers", limit); //$NON-NLS-1$
+            if (FormCommandAction.isActionToken(eventName))
+            {
+                String action = LANG_RU.equalsIgnoreCase(language) ? FormModelNames.RU_ACTION
+                    : FormModelNames.COMMAND_ACTION_EVENT;
+                actionHandlerCells(container).forEach(cell -> rows.add(MarkdownUtils.tableRow(owner, action, cell)));
+            }
         }
-        // NOT an 'else': the two bounds are independent and can both have bitten on one form.
-        if (walkCutShort[0])
+        else
         {
-            sb.append('\n').append(HANDLERS_WALK_CUT_SHORT_NOTE).append('\n');
+            for (EObject handler : FormEventBinding.findFormHandlers(container, eventName))
+            {
+                rows.add(MarkdownUtils.tableRow(owner,
+                    eventNameOf(getSingleReference(handler, FEATURE_EVENT), language),
+                    handlerCell(stringValue(getValue(handler, FEATURE_NAME)), FormEventCallType.callTypeLabelOf(handler))));
+            }
         }
-        sb.append('\n');
+        return rows.isEmpty() ? null : new Table("Event handlers", handlersHeader(), rows, "\n"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -717,9 +781,8 @@ public final class FormStructureReader
      * This walk used to re-enter itself once per element, and {@code budget} does not bound the DEPTH
      * it can reach - it bounds the number of elements VISITED. The bound that was offered instead was
      * the caller's {@code rowLimit}, which the comparison report keeps small; but the ordinary read
-     * does not go through the comparison report. {@code get_metadata_details} calls the
-     * three-argument {@link #render}, which passes {@link #MAX_NODES}, so a form nested that deep ran
-     * the rendering thread out of stack - and a {@code StackOverflowError} is not a truncated
+     * does not go through the comparison report: {@code get_metadata_details} walks
+     * the whole form, so a form nested that deep ran the rendering thread out of stack - and a {@code StackOverflowError} is not a truncated
      * outline: it is an {@link Error}, it escapes the {@code catch (Exception)} between here and the
      * caller, and the request came back with no result at all. Widening a catch to {@code Error} is
      * not the answer; not needing one is.
@@ -780,6 +843,14 @@ public final class FormStructureReader
     static void appendItem(StringBuilder sb, EObject item, int depth, String language,
         int[] budget, boolean[] truncated, Deque<PendingItem> pending)
     {
+        walkItems(item, depth, language, budget, truncated, pending,
+            current -> sb.append(itemLine(current.item, "  ".repeat(current.depth), language))); //$NON-NLS-1$
+    }
+
+    /** The outline's walk: hands {@code visit} every element of the subtree in the order the outline prints. */
+    static void walkItems(EObject item, int depth, String language, int[] budget, boolean[] truncated,
+        Deque<PendingItem> pending, Consumer<PendingItem> visit)
+    {
         pending.push(new PendingItem(item, depth));
         while (!pending.isEmpty())
         {
@@ -790,25 +861,22 @@ public final class FormStructureReader
                 continue;
             }
             budget[0]--;
-            appendItemLine(sb, current.item, current.depth, language);
+            visit.accept(current);
             pushOutlineChildren(current.item, current.depth, language, pending, budget, truncated);
         }
     }
 
     /**
-     * Writes the ONE outline line an element gets, indented to its own depth.
+     * The ONE outline line an element gets.
      *
-     * @param sb the output buffer
      * @param item the item whose line this is
-     * @param depth the indentation level
+     * @param indent the line's indentation
      * @param language the title language CODE
+     * @return the line with its line end
      */
-    private static void appendItemLine(StringBuilder sb, EObject item, int depth, String language)
+    static String itemLine(EObject item, String indent, String language)
     {
-        for (int i = 0; i < depth; i++)
-        {
-            sb.append("  "); //$NON-NLS-1$
-        }
+        StringBuilder sb = new StringBuilder(indent);
         sb.append("- ").append(escapeOutline(nameOf(item))); //$NON-NLS-1$
         sb.append(" (type: ").append(escapeOutline(typeOf(item))); //$NON-NLS-1$
         Integer id = idOf(item);
@@ -835,7 +903,7 @@ public final class FormStructureReader
         {
             sb.append(", ").append(escapeOutline(extras)); //$NON-NLS-1$
         }
-        sb.append(")\n"); //$NON-NLS-1$
+        return sb.append(")\n").toString(); //$NON-NLS-1$
     }
 
     /**
@@ -1972,7 +2040,7 @@ public final class FormStructureReader
      * Escapes a value for use inside a parenthesised outline line so a stray newline, '(' or ')' cannot
      * corrupt the nesting. The Markdown table cells go through {@link MarkdownUtils} separately.
      */
-    private static String escapeOutline(String text)
+    static String escapeOutline(String text)
     {
         if (text == null)
         {

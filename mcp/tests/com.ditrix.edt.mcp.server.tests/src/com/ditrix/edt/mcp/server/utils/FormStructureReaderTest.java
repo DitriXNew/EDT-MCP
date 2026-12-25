@@ -60,7 +60,7 @@ public class FormStructureReaderTest
         })
         {
             String heading = "# Form Structure: " + address[1] + "\n\n";
-            assertTrue(address[0], FormStructureReader.render(address[0], form, "en").startsWith(heading));
+            assertTrue(address[0], render(address[0], form, "en").startsWith(heading));
             assertTrue(address[0], FormStructureReader.render(address[0], form, "ru", 1).startsWith(heading));
         }
     }
@@ -81,7 +81,7 @@ public class FormStructureReaderTest
         }
         command.setAction(action);
         form.getFormCommands().add(command);
-        String md = FormStructureReader.render("CommonForm.F", form, "en");
+        String md = render("CommonForm.F", form, "en");
         String commands = md.substring(md.indexOf("## Commands"), md.indexOf("## Event handlers"));
         // A CommandHandlerExtension always holds a call type (its model default when none was set),
         // and the cell shows it after the name.
@@ -112,7 +112,7 @@ public class FormStructureReaderTest
         command.setAction(action);
         form.getFormCommands().add(command);
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en");
+        String md = render("CommonForm.F", form, "en");
         String commands = md.substring(md.indexOf("## Commands"), md.indexOf("## Event handlers"));
         assertTrue(commands, commands.contains("| ext_Print (Instead) |"));
         assertEquals("ext_Print", FormStructureReader.actionHandlerOf(command));
@@ -135,7 +135,7 @@ public class FormStructureReaderTest
         parameter.setName("Input");
         parameter.setValueType(manyTypes());
         form.getParameters().add(parameter);
-        String md = FormStructureReader.render("CommonForm.F", form, "en");
+        String md = render("CommonForm.F", form, "en");
         assertEquals(3, md.split("\\QType10 \u2026 (+3 more)\\E", -1).length - 1);
         assertFalse(md.contains("Type11"));
     }
@@ -299,7 +299,7 @@ public class FormStructureReaderTest
         addItem(group, field);
         addItem(form, group);
 
-        String md = FormStructureReader.render("Catalog.Products.Forms.ItemForm", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("Catalog.Products.Forms.ItemForm", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(md.startsWith("# Form Structure: Catalog.Products.Form.ItemForm")); //$NON-NLS-1$
         assertTrue(md.contains("## Items")); //$NON-NLS-1$
@@ -313,7 +313,7 @@ public class FormStructureReaderTest
     @Test
     public void testRenderEmptyFormSections()
     {
-        String md = FormStructureReader.render("CommonForm.Empty", newForm(), "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.Empty", newForm(), "en"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(md.contains("_(no items)_")); //$NON-NLS-1$
         assertTrue(md.contains("_(no attributes)_")); //$NON-NLS-1$
         assertTrue(md.contains("_(no commands)_")); //$NON-NLS-1$
@@ -326,7 +326,7 @@ public class FormStructureReaderTest
         addAttribute(form, newAttribute("Object")); //$NON-NLS-1$
         addCommand(form, newCommand("Recalculate", null, "Recalculate totals")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         // Attribute name appears as a table cell.
         assertTrue(md.contains("| Object |")); //$NON-NLS-1$
         // Command name + title appear as a table row.
@@ -344,7 +344,7 @@ public class FormStructureReaderTest
         addItem(bar, button);
         form.eSet(form.eClass().getEStructuralFeature("autoCommandBar"), bar); //$NON-NLS-1$
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(md.contains("_(no items)_")); //$NON-NLS-1$
         assertTrue(md.contains("- FormCommandBar (type: AutoCommandBar, id: -1)")); //$NON-NLS-1$
         assertTrue(md.contains("  - PrintButton (type: FormField, id: 3)")); //$NON-NLS-1$
@@ -364,7 +364,7 @@ public class FormStructureReaderTest
 
     private static String renderOf(EObject form)
     {
-        return FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        return render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static void setBarSetting(EObject owner, String feature, Object value)
@@ -501,7 +501,7 @@ public class FormStructureReaderTest
             newItem(MODEL.autoCommandBar, "OtherCommandBar", 9)); //$NON-NLS-1$
         addItem(form, withEmptyBar);
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(md.contains("  - ListCommandBar (type: AutoCommandBar, id: 6)")); //$NON-NLS-1$
         assertTrue(md.contains("    - ListButton (type: FormField, id: 7)")); //$NON-NLS-1$
         assertFalse(md.contains("OtherCommandBar")); //$NON-NLS-1$
@@ -520,7 +520,7 @@ public class FormStructureReaderTest
         addCommand(form, command);
         addCommand(form, newCommand("Unbound", null, null)); //$NON-NLS-1$
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         // The bound BSL procedure shows in the commands table; an unbound command shows empty.
         assertTrue(md.contains("| Print | Print form | PrintHandler |")); //$NON-NLS-1$
         assertTrue(md.contains("| Unbound |  |  |")); //$NON-NLS-1$
@@ -532,7 +532,7 @@ public class FormStructureReaderTest
         EObject form = newForm();
         addCommand(form, newCommand("Cmd|Name", null, "Title|with|pipes")); //$NON-NLS-1$ //$NON-NLS-2$
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         // A raw '|' in a cell would break the table; the shared builder escapes it.
         assertTrue(md.contains("Cmd\\|Name")); //$NON-NLS-1$
         assertFalse(md.contains("| Cmd|Name |")); //$NON-NLS-1$
@@ -550,7 +550,7 @@ public class FormStructureReaderTest
     {
         EObject form = buildRichForm();
 
-        String md = FormStructureReader.render(
+        String md = render(
             "Catalog.Products.Forms.ItemForm", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
 
         // Items: per-kind extras + visibility + dataPath on the field. NON-default enum literals are
@@ -586,7 +586,7 @@ public class FormStructureReaderTest
         addHandler(form, "OnOpen", null, "FormOnOpen"); //$NON-NLS-1$ //$NON-NLS-2$
         addExtensionHandler(form, "OnOpen", "ext_OnOpen", "Instead"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue(md, md.contains("| Element | Event | Handler |")); //$NON-NLS-1$
         assertTrue(md, md.contains("| (form) | OnOpen | FormOnOpen |\n")); //$NON-NLS-1$
@@ -643,7 +643,7 @@ public class FormStructureReaderTest
         standardButton.eSet(standardButton.eClass().getEStructuralFeature("commandName"), standard); //$NON-NLS-1$
         addItem(form, standardButton);
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(md, md.contains("command: Refresh")); //$NON-NLS-1$
         assertTrue(md, md.contains("standardCommand: SaveValues")); //$NON-NLS-1$
         assertFalse(md, md.contains("command: SaveValues")); //$NON-NLS-1$
@@ -658,7 +658,7 @@ public class FormStructureReaderTest
         setBoolean(field, "visible", true); //$NON-NLS-1$
         addItem(form, field);
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(md.contains("visible: false")); //$NON-NLS-1$
     }
 
@@ -671,7 +671,7 @@ public class FormStructureReaderTest
         addHandler(field, "OnChange", null, "QuantityOnChange"); //$NON-NLS-1$ //$NON-NLS-2$
         addItem(form, field);
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(md.contains("| Quantity | OnChange | QuantityOnChange |")); //$NON-NLS-1$
     }
 
@@ -682,7 +682,7 @@ public class FormStructureReaderTest
         EObject form = newForm();
         addItem(form, newItem(MODEL.formField, "Plain", 1)); //$NON-NLS-1$
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(md.contains("## Event handlers")); //$NON-NLS-1$
         assertTrue(md.contains("_(no event handlers)_")); //$NON-NLS-1$
     }
@@ -702,7 +702,7 @@ public class FormStructureReaderTest
             addItem(form, newItem(MODEL.formField, "F" + i, i)); //$NON-NLS-1$
         }
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(md.contains("item outline truncated")); //$NON-NLS-1$
         // The last node IS present in the outline (nothing was dropped).
         assertTrue(md.contains("- F" + (MAX_NODES - 1) + " (")); //$NON-NLS-1$ //$NON-NLS-2$
@@ -719,7 +719,7 @@ public class FormStructureReaderTest
             addItem(form, newItem(MODEL.formField, "F" + i, i)); //$NON-NLS-1$
         }
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(md.contains(
             "- _(item outline truncated: more than " + MAX_NODES + " nodes)_")); //$NON-NLS-1$ //$NON-NLS-2$
         // The node past the cap is dropped from the outline.
@@ -760,7 +760,7 @@ public class FormStructureReaderTest
     @Test
     public void testHandlerWalkCutShortDoesNotClaimTheFormHasNoHandlers()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWhoseLastElementIsPastTheHandlerWalkBound(), "en"); //$NON-NLS-1$
 
         // The form HAS a handler; the walk simply never reached it. Stating its absence is the one
@@ -772,7 +772,7 @@ public class FormStructureReaderTest
     @Test
     public void testHandlerWalkCutShortSaysTheWalkStopped()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWhoseLastElementIsPastTheHandlerWalkBound(), "en"); //$NON-NLS-1$
 
         assertTrue("the bound that bit must be named: " + md, md.contains( //$NON-NLS-1$
@@ -783,7 +783,7 @@ public class FormStructureReaderTest
     @Test
     public void testHandlerWalkCutShortSaysWhatIsNotEstablished()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWhoseLastElementIsPastTheHandlerWalkBound(), "en"); //$NON-NLS-1$
 
         assertTrue("and it must say the question is left open, not answered: " + md, //$NON-NLS-1$
@@ -811,7 +811,7 @@ public class FormStructureReaderTest
     @Test
     public void testHandlerWalkCutShortIsReportedUnderANonEmptyTable()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWithARootHandlerAndElementsPastTheBound(), "en"); //$NON-NLS-1$
 
         assertTrue("the table is short because the walk stopped, and it must say so: " + md, //$NON-NLS-1$
@@ -823,7 +823,7 @@ public class FormStructureReaderTest
     @Test
     public void testHandlerWalkCutShortIsReportedThoughNoRowWasDeclined()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWithARootHandlerAndElementsPastTheBound(), "en"); //$NON-NLS-1$
 
         // The point of the previous test: the ROW cap did not fire, so gating the walk's report on
@@ -835,7 +835,7 @@ public class FormStructureReaderTest
     @Test
     public void testHandlerWalkCutShortKeepsTheRowsItDidCollect()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWithARootHandlerAndElementsPastTheBound(), "en"); //$NON-NLS-1$
 
         assertTrue("what the walk DID reach is still reported: " + md, //$NON-NLS-1$
@@ -857,7 +857,7 @@ public class FormStructureReaderTest
             addItem(form, newItem(MODEL.formField, "F" + i, i)); //$NON-NLS-1$
         }
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse("nothing was declined, so no walk-cut note is due: " + md, //$NON-NLS-1$
             md.contains("the handler walk stopped")); //$NON-NLS-1$
     }
@@ -876,7 +876,7 @@ public class FormStructureReaderTest
             addItem(form, newItem(MODEL.formField, "F" + i, i)); //$NON-NLS-1$
         }
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("a walk that saw the whole form may state the absence: " + md, //$NON-NLS-1$
             md.contains("_(no event handlers)_")); //$NON-NLS-1$
     }
@@ -1198,7 +1198,7 @@ public class FormStructureReaderTest
      */
     private static String renderOnASmallStack(EObject form) throws Throwable
     {
-        return onASmallStack(() -> FormStructureReader.render("CommonForm.F", form, "en")); //$NON-NLS-1$ //$NON-NLS-2$
+        return onASmallStack(() -> render("CommonForm.F", form, "en")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -1388,7 +1388,7 @@ public class FormStructureReaderTest
     @Test
     public void testTheHandlerTableIsInTheWalksDepthFirstPreOrder()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWhoseHandlersSpellOutTheWalkOrder(), "en"); //$NON-NLS-1$
 
         assertTrue("the rows must come out in the order the walk visits the elements: " + md, //$NON-NLS-1$
@@ -1412,7 +1412,7 @@ public class FormStructureReaderTest
     @Test
     public void testTwoSingularContainmentsOnOneElementKeepTheirDeclarationOrder()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWhoseHandlersSpellOutTheWalkOrder(), "en"); //$NON-NLS-1$
 
         assertTrue("autoCommandBar is declared before contextMenu, so it is walked first: " + md, //$NON-NLS-1$
@@ -1428,7 +1428,7 @@ public class FormStructureReaderTest
     @Test
     public void testASubtreeIsFinishedBeforeTheNextSiblingIsReached()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWhoseHandlersSpellOutTheWalkOrder(), "en"); //$NON-NLS-1$
 
         assertTrue("depth-first: everything under A comes before B: " + md, //$NON-NLS-1$
@@ -1537,7 +1537,7 @@ public class FormStructureReaderTest
     @Test
     public void testTheItemOutlineIsInTheWalksDepthFirstPreOrder()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWhoseOutlineSpellsOutTheWalkOrder(), "en"); //$NON-NLS-1$
 
         assertTrue("the lines must come out in the order the walk visits the elements: " + md, //$NON-NLS-1$
@@ -1564,7 +1564,7 @@ public class FormStructureReaderTest
     @Test
     public void testOutlineSiblingsKeepTheirListOrder()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWhoseOutlineSpellsOutTheWalkOrder(), "en"); //$NON-NLS-1$
 
         assertTrue("G1 is added before G2, so it is printed first: " + md, //$NON-NLS-1$
@@ -1585,7 +1585,7 @@ public class FormStructureReaderTest
     @Test
     public void testAnOutlineSubtreeIsFinishedBeforeTheNextSiblingIsReached()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWhoseOutlineSpellsOutTheWalkOrder(), "en"); //$NON-NLS-1$
 
         assertTrue("depth-first: everything under TBar comes before TMenu: " + md, //$NON-NLS-1$
@@ -1601,7 +1601,7 @@ public class FormStructureReaderTest
     @Test
     public void testOutlineSingularContainmentsFollowTheItemsAndKeepTheirDeclarationOrder()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWhoseOutlineSpellsOutTheWalkOrder(), "en"); //$NON-NLS-1$
 
         assertTrue("items first, then autoCommandBar, then contextMenu: " + md, //$NON-NLS-1$
@@ -1620,7 +1620,7 @@ public class FormStructureReaderTest
     @Test
     public void testOutlineDepthIsCarriedPerNodeNotDerivedFromThePreviousLine()
     {
-        String md = FormStructureReader.render("CommonForm.F", //$NON-NLS-1$
+        String md = render("CommonForm.F", //$NON-NLS-1$
             formWhoseOutlineSpellsOutTheWalkOrder(), "en"); //$NON-NLS-1$
 
         assertTrue("B returns to column 0 straight after a depth-2 line: " + md, //$NON-NLS-1$
@@ -1651,7 +1651,7 @@ public class FormStructureReaderTest
             field.eSet(field.eClass().getEStructuralFeature("type"), distinct.getInstance()); //$NON-NLS-1$
             addItem(form, field);
 
-            String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+            String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
             // The rendered token is the literal's NAME, never its (lower-case) literal.
             assertTrue(md.contains("field: type=Vertical")); //$NON-NLS-1$
             assertFalse(md.contains("vertical")); //$NON-NLS-1$
@@ -1669,9 +1669,9 @@ public class FormStructureReaderTest
         EObject form = newForm();
         addHandler(form, "OnOpen", "ПриОткрытии", "ФормаПриОткрытии"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
-        String mdRu = FormStructureReader.render("CommonForm.F", form, "ru"); //$NON-NLS-1$ //$NON-NLS-2$
+        String mdRu = render("CommonForm.F", form, "ru"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(mdRu.contains("ПриОткрытии")); //$NON-NLS-1$
-        String mdEn = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String mdEn = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(mdEn.contains("| (form) | OnOpen | ")); //$NON-NLS-1$
     }
 
@@ -1929,7 +1929,7 @@ public class FormStructureReaderTest
         addAttribute(form, goods);
         addAttribute(form, newAttribute("Plain")); //$NON-NLS-1$
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertTrue("the section exists when an attribute has columns:\n" + md, //$NON-NLS-1$
             md.contains("## Attribute columns")); //$NON-NLS-1$
@@ -1950,7 +1950,7 @@ public class FormStructureReaderTest
         EObject form = newForm();
         addAttribute(form, newAttribute("Plain")); //$NON-NLS-1$
 
-        String md = FormStructureReader.render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
+        String md = render("CommonForm.F", form, "en"); //$NON-NLS-1$ //$NON-NLS-2$
 
         assertFalse("a form without a collection attribute must not pay for an empty section:\n" //$NON-NLS-1$
             + md, md.contains("## Attribute columns")); //$NON-NLS-1$
@@ -2320,6 +2320,12 @@ public class FormStructureReaderTest
         }
         assertEquals("the budget covers every element, so every handler is collected", //$NON-NLS-1$
             List.of("A0OnChange", "BOnChange"), handlers); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** The document as rich as the reader's own ceiling lets it be. */
+    private static String render(String formPath, EObject form, String language)
+    {
+        return FormStructureReader.render(formPath, form, language, FormStructureReader.MAX_NODES);
     }
 
     private static EObject newForm()

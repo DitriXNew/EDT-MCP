@@ -40,9 +40,20 @@ public final class FormEventBinding
             }
             return FormModelAccess.singleReference(container, FEATURE_ACTION);
         }
+        List<EObject> handlers = findFormHandlers(container, eventName);
+        return handlers.isEmpty() ? null : handlers.get(0);
+    }
+
+    /**
+     * Every handler bound to {@code eventName} (either spelling) on the form root or a form item: an
+     * extension form can hold several for one event. Empty for a form command, whose Action is no event.
+     */
+    static List<EObject> findFormHandlers(EObject container, String eventName)
+    {
+        List<EObject> found = new ArrayList<>();
         if (!FormHandlerContainers.bindsHandlers(container))
         {
-            return null;
+            return found;
         }
         EStructuralFeature evFeat = eventFeature(container);
         for (EObject handler : FormHandlerContainers.handlersAroundContainer(container))
@@ -52,10 +63,10 @@ public final class FormEventBinding
                 && (eventName.equalsIgnoreCase(FormModelValues.stringFeature((EObject)ev, FEATURE_NAME))
                     || eventName.equalsIgnoreCase(FormModelValues.stringFeature((EObject)ev, FEATURE_NAME_RU))))
             {
-                return handler;
+                found.add(handler);
             }
         }
-        return null;
+        return found;
     }
 
     private static EStructuralFeature eventFeature(EObject container)

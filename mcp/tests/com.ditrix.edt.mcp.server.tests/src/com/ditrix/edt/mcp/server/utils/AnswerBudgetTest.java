@@ -1,0 +1,61 @@
+/**
+ * MCP Server for EDT - Tests
+ * Copyright (C) 2026 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+package com.ditrix.edt.mcp.server.utils;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+/** The parts of one answer share its size: small ones whole, large ones cut (#1641). */
+public class AnswerBudgetTest
+{
+    @Test
+    public void testSmallPartsAreWholeAndLargeOnesShareTheRest()
+    {
+        assertArrayEquals(new int[] {45, 10, 45}, AnswerBudget.shares(new int[] {500, 10, 300}, 100));
+        assertArrayEquals(new int[] {30, 60, 10}, AnswerBudget.shares(new int[] {30, 500, 10}, 100));
+        assertArrayEquals(new int[] {3, 4}, AnswerBudget.shares(new int[] {3, 4}, 100));
+        assertArrayEquals(new int[] {50, 50}, AnswerBudget.shares(new int[] {50, 50}, 100));
+        assertArrayEquals(new int[] {0, 0}, AnswerBudget.shares(new int[] {5, 6}, -1));
+        assertArrayEquals(new int[0], AnswerBudget.shares(new int[0], 10));
+    }
+
+    @Test
+    public void testADocumentThatFitsIsTheSameInstance()
+    {
+        String text = "# A\n\ntext";
+        assertSame(text, AnswerBudget.fitSections(text, text.length()));
+    }
+
+    @Test
+    public void testOnlyTheLargeSectionIsCutAndSaysSo()
+    {
+        String large = "## Large\n\n" + "| row |\n".repeat(1000);
+        String text = "# Head\n\nintro\n\n" + large + "\n### Small\n\nlast row\n";
+        String cut = AnswerBudget.fitSections(text, 2000);
+        assertTrue("" + cut.length(), cut.length() <= 2000 && cut.length() > 1800);
+        assertTrue(cut, cut.startsWith("# Head\n\nintro\n\n## Large\n\n| row |\n"));
+        assertTrue(cut, cut.contains("| row |\n\n_(section cut: the first "));
+        assertTrue(cut, cut.contains(" of its " + (large.length() + 1) + " characters are shown)_\n"));
+        assertTrue(cut, cut.endsWith("### Small\n\nlast row\n"));
+    }
+
+    @Test
+    public void testACutCodeBlockIsClosedAndItsLinesAreNoHeadings()
+    {
+        String text = "## Query\n\n````\n" + "# not a heading\n```\n".repeat(500) + "````\n\n## After\n\nend\n";
+        String cut = AnswerBudget.fitSections(text, 1000);
+        assertTrue(cut, cut.length() <= 1000);
+        assertEquals("one cut section", cut.indexOf("section cut"), cut.lastIndexOf("section cut"));
+        assertTrue(cut, cut.contains("\n````\n\n_(section cut"));
+        assertTrue(cut, cut.endsWith("## After\n\nend\n"));
+        assertFalse(cut, cut.substring(cut.indexOf("_(section")).contains("not a heading"));
+    }
+}
