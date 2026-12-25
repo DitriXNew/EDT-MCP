@@ -1,0 +1,20 @@
+[
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1596", "title": "get_metadata_details: show the names that the next call needs", "checks": ["card.ws"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1590", "title": "A truncated or incomplete metadata answer looks complete", "checks": ["basic.FunctionalOption.*", "address.FunctionalOption.*"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1589", "title": "Project tools: scope, language or build state is ignored, yet the answer is successful", "checks": ["fresh.get_problem_summary", "fresh.get_project_errors"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1591", "title": "Configuration and extension: an answer about one project is presented as the whole object", "checks": ["ext.*"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/pull/1493", "title": "Fixed on master: an unknown protocol version is refused (issue 1380)", "checks": ["http.version"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/pull/1581", "title": "Fixed on master: a subscription shows its event and handler", "checks": ["basic.EventSubscription.*"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/pull/1495", "title": "Fixed on master: unresolved calls are named", "checks": ["calls.variable"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1617", "title": "The code index lags right after a write, and the answer reads as complete", "checks": ["rename.race", "rename.common_module", "rename.errors", "fresh.find_references"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1618", "title": "apply_quick_fix reports Applied when the module did not change", "checks": ["fix.apply"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1619", "title": "A wrong input is accepted silently", "checks": ["bp.beyond", "project.list_breakpoints", "project.list_configurations", "project.get_platform_documentation", "query.braces", "typo.list_projects.format", "typo.get_platform_documentation.language"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1620", "title": "assignable lists properties and values that modify_metadata does not accept", "checks": ["set.*.scale", "contract.crash.modify_metadata", "log.ClassCastException.MetadataPlanWrite.applyScalar", "current.*", "assignable.id", "set.template.type", "set.member.*", "card.journal.references"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1622", "title": "get_outgoing_structures does not name the called method", "checks": ["structures.target"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1623", "title": "get_form_layout_snapshot: a refusal comes without isError", "checks": ["flag.layout", "project.get_form_layout_snapshot", "unknown.get_form_layout_snapshot.fqn"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1621", "title": "Metadata cards are incomplete or misleading", "checks": ["flag.*", "address.*", "basic.*"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1624", "title": "import_configuration_from_xml: an unsupported platform version gives an internal error", "checks": ["import.format", "import.platform", "contract.crash.import_configuration_from_xml", "log.NullPointerException.ProjectLocation.importXml"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1625", "title": "get_check_description: severity and type differ from what EDT applies", "checks": ["check.*"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1626", "title": "apply_metadata_changes finds an unknown object kind only after earlier steps are written", "checks": ["batch.bad"]},
+  {"url": "https://github.com/DitriXNew/EDT-MCP/issues/1630", "title": "Tag decorations are refreshed outside the UI thread", "checks": ["log.SWTException.TagDecorationRefresh.schedule"]}
+]
