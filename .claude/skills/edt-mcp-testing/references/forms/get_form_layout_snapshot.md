@@ -92,13 +92,10 @@ Top-level keys are always, in order: `success`, `projectName`, `fqn`, `mode`, `f
   form's `ClientInterfaceVariant` (`TAXI` vs `VERSION8_5`) is its managed-form interface flavor.
   Neither controls per-element bounds — that is the render-mode/JVM-flag axis above. Don't
   conflate them when reasoning about a result.
-- **Output is YAML text, and the error contract is the unusual part.** Genuine failures come back
-  as a YAML body `{success: false, error: "<message>"}` produced by `errorYaml(...)`. Because the
-  tool is `ResponseType.TEXT` **and the body is YAML, not JSON**, the protocol's
-  `isJsonErrorPayload` check (which `JsonParser.parseString`s the body) does **not** match — so
-  these failures are delivered as a **normal text result whose YAML says `success: false`, and
-  `isError:true` is NOT set**. Assert on the YAML `success:`/`error:` fields, not on a JSON
-  `isError` flag. Error messages you can hit: `"projectName is required when fqn is
+- **Output is YAML text; a failure is a tool error.** A successful snapshot is YAML with
+  `success: true`. A refusal is built by `refusal(...)` as a `ToolResult.error` JSON payload, so
+  the protocol sets `isError:true` and the text is the message. Assert with `assert_error`, not on
+  a YAML `success:` field. Error messages you can hit: `"projectName is required when fqn is
   specified"`, `"Invalid mode: <x>. Expected 'compact' or 'full'."`, `"Display is not available"`,
   `"No active form editor page found. Specify fqn to open a form automatically."`,
   `"Form editor opened but WYSIWYG page is not available…"`, `"WYSIWYG viewer is not available"`,

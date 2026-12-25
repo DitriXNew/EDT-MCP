@@ -398,13 +398,9 @@ def test_eds_nested_form_unsupported_tools_are_refused_unchanged():
     assert_ok(_create(TF + ".Attribute.Real"), "an attribute for the template case")
     poll_disk_contains_all(TF_FILE, ["<name>Real</name>"], ctx="the attribute is on disk")
     before = _tree_hash()
-    # get_form_layout_snapshot cannot set isError: every refusal of it is a `success: false` YAML
-    # body (see test_get_form_layout_snapshot.py), and the nested-form refusal uses that same shape.
-    snap = call("get_form_layout_snapshot", {"projectName": PROJECT, "fqn": TF})
-    assert "success: false" in (snap.text or "") and "success: true" not in (snap.text or ""), \
-        "get_form_layout_snapshot on a nested form must fail: %r" % (snap.text or "")[:400]
-    assert "not supported" in " ".join((snap.text or "").split()), \
-        "the refusal names the unsupported nested form: %r" % (snap.text or "")[:400]
+    error = assert_error(call("get_form_layout_snapshot", {"projectName": PROJECT, "fqn": TF}),
+                         "get_form_layout_snapshot on a nested form")
+    assert "not supported" in " ".join(error.split()), "the refusal names the unsupported nested form: %r" % error[:400]
     assert_tree_unchanged(before, ctx="get_form_layout_snapshot refusal must write nothing")
     cases = (
         ("get_form_screenshot", {"fqn": TF}),

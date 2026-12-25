@@ -27,6 +27,7 @@ import com._1c.g5.v8.dt.form.model.FormFactory;
 import com._1c.g5.v8.dt.form.model.FormGroup;
 import com._1c.g5.v8.dt.form.model.ManagedFormGroupType;
 
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.form.FormLayoutSnapshotService;
 import com.ditrix.edt.mcp.server.utils.NativeRenderModeProbe.NativeRenderMode;
@@ -57,6 +58,19 @@ public class GetFormLayoutSnapshotToolTest
     public void testResponseTypeText()
     {
         assertEquals(ResponseType.TEXT, new GetFormLayoutSnapshotTool().getResponseType());
+    }
+
+    @Test
+    public void testARefusalIsAToolError()
+    {
+        // The dispatcher sets isError only for a ToolResult.error payload, so every refusal must be one.
+        GetFormLayoutSnapshotTool tool = new GetFormLayoutSnapshotTool();
+        String mode = tool.execute(Map.of("mode", "wide")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(mode, ToolResult.isErrorPayload(mode));
+        assertTrue(mode, mode.contains("Invalid mode: wide")); //$NON-NLS-1$
+        String project = tool.execute(Map.of("fqn", "CommonForm.Form")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(project, ToolResult.isErrorPayload(project));
+        assertTrue(project, project.contains("projectName is required")); //$NON-NLS-1$
     }
 
     @Test
