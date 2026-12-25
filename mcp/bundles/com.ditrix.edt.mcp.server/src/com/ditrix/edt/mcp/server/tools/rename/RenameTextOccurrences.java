@@ -46,7 +46,7 @@ final class RenameTextOccurrences
     private final Map<IFile, ModuleText> modules = new HashMap<>();
 
     /** A module's text and where its literals and comments are. */
-    private record ModuleText(String text, BslLiteralScanner.TextRegions regions)
+    private record ModuleText(BslModuleText.OffsetText source, BslLiteralScanner.TextRegions regions)
     {
     }
 
@@ -156,7 +156,8 @@ final class RenameTextOccurrences
         {
             for (TextEdit match : RenameEdits.getLeafEdits(edit))
             {
-                String found = classify(module.text(), module.regions(), target, match.getOffset());
+                String found = classify(module.source().text(), module.regions(), target,
+                    module.source().at(match.getOffset()));
                 // One index switches all edits of a leaf, so a single word cannot take the others with it.
                 kind = kind == null || kind.equals(found) ? found : KIND_CODE;
             }
@@ -211,13 +212,13 @@ final class RenameTextOccurrences
     {
         try
         {
-            String text = BslModuleText.readFileText(file);
-            return new ModuleText(text, BslLiteralScanner.regions(text));
+            BslModuleText.OffsetText source = BslModuleText.readOffsetText(file);
+            return new ModuleText(source, BslLiteralScanner.regions(source.text()));
         }
         catch (Exception e)
         {
             Log.warning("Could not read a module to classify its rename text matches: " + e); //$NON-NLS-1$
-            return new ModuleText("", BslLiteralScanner.regions("")); //$NON-NLS-1$ //$NON-NLS-2$
+            return new ModuleText(new BslModuleText.OffsetText("", 0), BslLiteralScanner.regions("")); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 }

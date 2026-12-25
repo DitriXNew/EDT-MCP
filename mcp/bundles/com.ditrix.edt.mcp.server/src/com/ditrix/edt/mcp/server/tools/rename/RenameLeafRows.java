@@ -76,7 +76,8 @@ final class RenameLeafRows
                 if (!leafEdits.isEmpty())
                 {
                     Module module = bmObj instanceof Module bslModule ? bslModule : null;
-                    addLeafEditChangePoints(change, leafIndex, scan, leafEdits, content, module, ctx);
+                    addLeafEditChangePoints(change, leafIndex, scan, leafEdits,
+                        new BslModuleText.OffsetText(content, 0), module, ctx);
                     scan.addedFallbackChange = true;
                 }
             }
@@ -104,7 +105,8 @@ final class RenameLeafRows
                 {
                     scan.fqn = resolvedFqn;
                 }
-                String content = BslModuleText.readFileText(file);
+                BslModuleText.OffsetText source = BslModuleText.readOffsetText(file);
+                String content = source.text();
                 TextEdit edit = RenameEdits.getChangeEdit(change);
                 if (content != null && !content.isEmpty() && edit != null)
                 {
@@ -112,7 +114,7 @@ final class RenameLeafRows
                     if (!leafEdits.isEmpty())
                     {
                         Module module = BslModuleModels.loadModule(file);
-                        addLeafEditChangePoints(change, leafIndex, scan, leafEdits, content, module, ctx);
+                        addLeafEditChangePoints(change, leafIndex, scan, leafEdits, source, module, ctx);
                         scan.addedFallbackChange = true;
                     }
                 }
@@ -129,12 +131,14 @@ final class RenameLeafRows
      * appends a change point carrying the leaf's shared global index and the refined fqn/project.
      */
     private static void addLeafEditChangePoints(Change change, int leafIndex, LeafScan scan, List<TextEdit> leafEdits,
-        String content, Module module, ScanContext ctx)
+        BslModuleText.OffsetText source, Module module, ScanContext ctx)
     {
+        String content = source.text();
         for (TextEdit leafEdit : leafEdits)
         {
-            int matchedLineNumber = RenameBslSource.computeLineNumber(content, leafEdit.getOffset());
-            int matchedColumnNumber = RenameBslSource.computeColumnNumber(content, leafEdit.getOffset());
+            int offset = source.at(leafEdit.getOffset());
+            int matchedLineNumber = RenameBslSource.computeLineNumber(content, offset);
+            int matchedColumnNumber = RenameBslSource.computeColumnNumber(content, offset);
             String matchedCodeContext = RenameBslSource.extractContext(content, matchedLineNumber);
             String matchedMethodName = RenameBslSource.resolveContainingMethod(module, content, matchedLineNumber);
             ctx.result().add(new ChangePoint(
@@ -142,7 +146,7 @@ final class RenameLeafRows
                 change.getName(), ctx.stateOf(change),
                 new CodeLocation(scan.fqn, scan.project, matchedLineNumber, matchedColumnNumber,
                     matchedCodeContext, matchedMethodName,
-                    RenameBslSource.sourceLine(content, leafEdit.getOffset(), leafEdit.getLength())), scan.signatureIdentity));
+                    RenameBslSource.sourceLine(content, offset, leafEdit.getLength())), scan.signatureIdentity));
         }
     }
 }

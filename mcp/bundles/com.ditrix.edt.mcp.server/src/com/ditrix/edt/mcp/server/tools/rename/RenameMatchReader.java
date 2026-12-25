@@ -91,9 +91,10 @@ final class RenameMatchReader
             int lineNumber = ((Number) RenameReflection.invokeNoArg(match, "getLineNumber")).intValue(); //$NON-NLS-1$
             String fqn = RenameBslSource.getBslFqn(file);
             String project = file.getProject().getName();
-            String content = BslModuleText.readFileText(file);
+            BslModuleText.OffsetText source = BslModuleText.readOffsetText(file);
+            String content = source.text();
             int fileOffset = ((Number) RenameReflection.invokeNoArg(match, "getFileOffset")).intValue(); //$NON-NLS-1$
-            int columnNumber = RenameBslSource.computeColumnNumber(content, fileOffset);
+            int columnNumber = RenameBslSource.computeColumnNumber(content, source.at(fileOffset));
             String codeContext = RenameBslSource.extractContext(content, lineNumber);
             String methodName = null;
             Module module = BslModuleModels.loadModule(file);
@@ -107,7 +108,7 @@ final class RenameMatchReader
             }
             return new ExactMatchInfo(file.getFullPath().toString(), fileOffset,
                 new CodeLocation(fqn, project, lineNumber, columnNumber, codeContext, methodName,
-                    RenameBslSource.sourceLine(content, fileOffset, textLength(match))));
+                    RenameBslSource.sourceLine(content, source.at(fileOffset), textLength(match))));
         }
         catch (Exception e)
         {

@@ -291,6 +291,21 @@ public class RenameTextKindTest
         assertNull(RenameBslSource.sourceLine("x", 9, 1));
     }
 
+    /** EDT counts a leading BOM as a character, so its offsets are one ahead of the decoded text. */
+    @Test
+    public void testAModuleWithABomHasTheSameRowsAsOneWithout() throws Exception
+    {
+        List<Change> plain = leaves(MODULE);
+        List<Change> marked = leaves("\uFEFF" + MODULE);
+        assertEquals(RenameEdits.getChangeEdit(plain.get(0)).getOffset() + 1,
+            RenameEdits.getChangeEdit(marked.get(0)).getOffset());
+        String preview = preview(new MetadataRenameService(), marked, 0, 0);
+        assertEquals(List.of(WORD, QUALIFIED, QUALIFIED, CODE, WORD), column(preview, 10));
+        assertEquals("4", column(preview, 5).get(0));
+        assertEquals(cells(preview(new MetadataRenameService(), plain, 0, 0)).stream().map(List::of).toList(),
+            cells(preview).stream().map(List::of).toList());
+    }
+
     // ==================== confirm ====================
 
     @Test
