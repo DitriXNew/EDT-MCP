@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.BitSet;
+import java.util.TreeSet;
 import java.util.function.Supplier;
 
 /** Shared BSL literal/comment walk for block checks and conservative source normalization. */
@@ -124,17 +125,58 @@ public final class BslLiteralScanner
     /** Positions in string data, including an ambiguous/unclosed literal's uncertain tail. */
     public static BitSet protectedCharacters(String text)
     {
-        BitSet strings = new BitSet(text.length());
+        return regions(text).literals;
+    }
+
+    /** Where a text holds string data and comments; an unclosed literal's uncertain tail is string data. */
+    public static final class TextRegions
+    {
+        private final BitSet literals;
+        private final BitSet comments;
+        /** The opening quote of every literal. */
+        private final TreeSet<Integer> quotes = new TreeSet<>();
+
+        private TextRegions(int length)
+        {
+            literals = new BitSet(length);
+            comments = new BitSet(length);
+        }
+
+        public boolean inComment(int offset)
+        {
+            return comments.get(offset);
+        }
+
+        /** The offset of the opening quote of the literal that holds {@code offset}, or -1 outside literals. */
+        public int literalStart(int offset)
+        {
+            Integer quote = literals.get(offset) ? quotes.floor(offset) : null;
+            return quote == null ? -1 : quote;
+        }
+    }
+
+    /** Finds the string data and the comments of a module's text. */
+    public static TextRegions regions(String text)
+    {
+        TextRegions regions = new TextRegions(text.length());
         Supplier<Cursor> input = input(text, null);
         long tail = uncertainTail(input);
-        walk(input.get(), new State(), true, tail, (cursor, value, literal, hidden) ->
+        State state = new State();
+        walk(input.get(), state, true, tail, (cursor, value, literal, hidden) ->
         {
+            int position = (int) cursor.position;
             if (literal)
             {
-                strings.set((int) cursor.position);
+                regions.literals.set(position);
+                regions.quotes.add(position >= tail ? (int) tail : (int) state.openedAt);
+            }
+            // Hidden outside a literal: a comment, a date or a continuation pipe. The first character tells.
+            else if (hidden && (value == '/' || position > 0 && regions.comments.get(position - 1)))
+            {
+                regions.comments.set(position);
             }
         });
-        return strings;
+        return regions;
     }
 
     static long uncertainTail(Supplier<Cursor> input)
