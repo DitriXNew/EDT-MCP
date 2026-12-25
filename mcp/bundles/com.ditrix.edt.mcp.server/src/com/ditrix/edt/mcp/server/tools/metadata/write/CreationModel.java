@@ -143,7 +143,7 @@ public final class CreationModel
         ctx.version = shared.version;
         ctx.v8Project = shared.v8Project;
         ctx.bmModel = shared.model;
-        ctx.autosort = MetadataAutoSort.forCreation(project);
+        ctx.autosort = MetadataAutoSort.forAdditions(project);
         return ctx;
     }
 

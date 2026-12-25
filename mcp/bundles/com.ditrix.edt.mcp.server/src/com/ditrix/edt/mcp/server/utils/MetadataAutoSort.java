@@ -26,6 +26,7 @@ import org.osgi.framework.Bundle;
 
 import com._1c.g5.v8.dt.md.sort.MdObjectByNameComparator;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -41,7 +42,7 @@ public final class MetadataAutoSort
     public static final String BUNDLE_ID = "com.e1c.v8codestyle.autosort";
     public static final String PLUGIN = "1C:Code style V8 (com.e1c.v8codestyle.autosort)";
     public static final String MAINTAINED = "The plugin maintains this list in alphabetical order.";
-    public static final String CREATED = "The plugin places the new object in its alphabetical position.";
+    public static final String CREATED = "The new object is in its alphabetical position.";
     public static final String REFUSED = "The plugin would move the object anyway and revert a manual position or order.";
     public static final String OUTPUT_DESCRIPTION = "When governed: plugin, governs, setting (human scope), order, effect, userAction; omitted otherwise.";
     private static final String UI_PATH = "Project > Properties > V8 > Metadata objects sort > Auto sort";
@@ -79,8 +80,8 @@ public final class MetadataAutoSort
         return load(bundle, Platform.getPreferencesService(), new ProjectScope(project));
     }
 
-    /** {@link #forProject} for a creation: an unreadable policy orders nothing, and the answer's notice reports it. */
-    public static Settings forCreation(IProject project)
+    /** {@link #forProject} for a write that adds objects: an unreadable policy orders nothing and stops nothing. */
+    public static Settings forAdditions(IProject project)
     {
         try
         {
@@ -88,6 +89,7 @@ public final class MetadataAutoSort
         }
         catch (IllegalStateException e)
         {
+            Log.info("New objects are appended: " + e.getMessage()); //$NON-NLS-1$
             return disabled();
         }
     }

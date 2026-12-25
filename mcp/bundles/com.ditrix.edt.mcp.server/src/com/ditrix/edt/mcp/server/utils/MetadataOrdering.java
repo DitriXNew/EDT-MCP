@@ -299,22 +299,32 @@ public final class MetadataOrdering
         }
     }
 
-    /**
-     * Places a just-added child: at the requested position, or where autosort keeps it. Autosort would
-     * otherwise reorder a governed list after the answer and write the owner's file a second time.
-     */
+    /** Places a just-added child: at the requested position, or where autosort keeps it. */
     public static void positionCreated(EObject owner, EReference ref, MdObject child, Integer position,
-        MetadataAutoSort.Policy autosort)
+        MetadataAutoSort.Settings autosort)
     {
-        EList<MdObject> members = members(owner, ref);
         if (position != null)
         {
-            members.move(position - 1, child);
+            members(owner, ref).move(position - 1, child);
         }
-        else if (autosort.active())
+        else
         {
+            keepAutosorted(owner, ref, autosort);
+        }
+    }
+
+    /**
+     * Leaves a list the caller's transaction added to in the order autosort keeps, if it governs the list. Autosort
+     * would otherwise reorder it after the answer and write the owner's file a second time.
+     */
+    public static void keepAutosorted(EObject owner, EReference ref, MetadataAutoSort.Settings autosort)
+    {
+        MetadataAutoSort.Policy policy = autosort.forCollection(ref);
+        if (policy.active())
+        {
+            EList<MdObject> members = members(owner, ref);
             List<MdObject> ordered = new ArrayList<>(members);
-            ordered.sort(autosort.comparator());
+            ordered.sort(policy.comparator());
             applyOrder(members, ordered);
         }
     }

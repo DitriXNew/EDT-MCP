@@ -64,6 +64,7 @@ from harness import (
     metadata_collection_order,
     metadata_collection_state,
     assert_autosort_notice,
+    assert_configuration_list_settled,
     autosort_descending,
     restore_extension_fixture,
     split_markdown_row,
@@ -104,18 +105,10 @@ def test_create_dcs_templates_export_empty_content_in_both_languages_665():
 
 @e2e_test(tool="create_metadata", kind="write-metadata")
 def test_created_object_is_on_disk_in_its_autosorted_place_when_the_call_answers():
-    # Sorts before the fixture's QueryOrder. Read once, without a poll: a place autosort corrects after the
-    # answer is a second write of Configuration.mdo that the caller never hears about.
-    state = metadata_collection_state(PROJECT, "Configuration.Documents")
-    created = call("create_metadata", {"projectName": PROJECT, "fqn": "Document.E2EAutosorted"})
-    disk = read_disk("src/Configuration/Configuration.mdo")
-    assert_ok(created, "create a document that sorts before an existing one")
-    expected = state["order"] + ["E2EAutosorted"]
-    if "autosort" in state:
-        expected = sorted(expected, key=str.casefold, reverse=autosort_descending(state))
-    actual = [(node.text or "").rsplit(".", 1)[-1] for node in ET.fromstring(disk)
-              if _xml_local(node.tag) == "documents"]
-    assert actual == expected, "Configuration.mdo when the call answered: %r, expected %r" % (actual, expected)
+    # E2EAutosorted sorts before the fixture's QueryOrder.
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Document.E2EAutosorted"}),
+              "create a document that sorts before an existing one")
+    assert_configuration_list_settled("documents", holds="E2EAutosorted")
 
 
 @e2e_test(tool="create_metadata", kind="write-metadata")

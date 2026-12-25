@@ -70,7 +70,7 @@ class SortMetadataDiagnosticsTest(unittest.TestCase):
         def call(tool, args):
             notice = dict(policy)
             if tool == "create_metadata":
-                notice["effect"] = "The plugin places the new object in its alphabetical position."
+                notice["effect"] = "The new object is in its alphabetical position."
                 return self.result({"success": True, "autosort": notice,
                                     "message": notice["effect"] + " " + action})
             if args.get("mode") in ("explicit", "move"):

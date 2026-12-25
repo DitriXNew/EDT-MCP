@@ -198,16 +198,16 @@ public class MetadataOrderingTest
         EReference ref = MdClassPackage.Literals.CONFIGURATION__DOCUMENTS;
         MetadataOrdering.positionCreated(config, ref, config.getDocuments().get(3), null, autosort(true));
         var again = new java.util.ArrayList<>(config.getDocuments());
-        again.sort(autosort(true).comparator());
+        again.sort(autosort(true).forCollection(ref).comparator());
         assertEquals(again, config.getDocuments());
         assertEquals(List.of("Alpha", "Beta", "Zulu", "\u0410\u043B\u044C\u0444\u0430"), documentNames(config));
     }
 
-    private static final MetadataAutoSort.Policy NO_AUTOSORT = MetadataAutoSort.disabled().forCollection(null);
+    private static final MetadataAutoSort.Settings NO_AUTOSORT = MetadataAutoSort.disabled();
 
-    private static MetadataAutoSort.Policy autosort(boolean ascending)
+    private static MetadataAutoSort.Settings autosort(boolean ascending)
     {
-        return new MetadataAutoSort.Policy(true, ascending, true, "topObjects");
+        return ref -> new MetadataAutoSort.Policy(true, ascending, true, "topObjects");
     }
 
     private static List<String> documentNames(com._1c.g5.v8.dt.metadata.mdclass.Configuration config)

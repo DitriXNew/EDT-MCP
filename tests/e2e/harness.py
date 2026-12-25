@@ -2792,6 +2792,22 @@ def autosort_descending(state):
     return "autosort" in state and state["autosort"]["order"].startswith("descending,")
 
 
+def assert_configuration_list_settled(name, project_name=None, fixture_rel=None, holds=None):
+    """The answered write left this list of Configuration.mdo in autosort's order, if autosort governs it.
+
+    Call right after the write: the file is read once, before any other call, so a place that autosort corrects
+    after the answer (a second write of the file) fails here."""
+    text = read_fixture_file(fixture_rel or PROJECT_REL, "src/Configuration/Configuration.mdo")
+    names = re.findall(r"^  <%s>\w+\.([^<]+)</%s>" % (name, name), text, re.MULTILINE)
+    if holds is not None and holds not in names:
+        _fail("Configuration.mdo does not list %r in <%s> when the call answers: %r" % (holds, name, names))
+    state = metadata_collection_state(project_name or PROJECT, "Configuration." + name)
+    if "autosort" in state:
+        expected = sorted(names, key=str.casefold, reverse=autosort_descending(state))
+        if names != expected:
+            _fail("<%s> of Configuration.mdo when the call answered: %r, autosort keeps %r" % (name, names, expected))
+
+
 def metadata_collection_order(project_name, fqn):
     """Preserve stored order; get_metadata_objects is a presentation listing."""
     return metadata_collection_state(project_name, fqn)["order"]

@@ -17,7 +17,6 @@ import java.util.function.Supplier;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
-import org.eclipse.emf.ecore.EReference;
 
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
@@ -185,9 +184,8 @@ final class CreateNestedSubsystem
         // pair), and EDT serializes BOTH - the parent lists the child by name, the child
         // names its parent by FQN - so setting only one leaves a half-linked pair on disk.
         owner.getSubsystems().add(newObject);
-        EReference subsystems = MdClassPackage.Literals.SUBSYSTEM__SUBSYSTEMS;
-        MetadataOrdering.positionCreated(owner, subsystems, newObject, insertPosition,
-            autosort.forCollection(subsystems));
+        MetadataOrdering.positionCreated(owner, MdClassPackage.Literals.SUBSYSTEM__SUBSYSTEMS, newObject,
+            insertPosition, autosort);
         newObject.setParentSubsystem(owner);
     }
 

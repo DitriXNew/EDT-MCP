@@ -23,9 +23,11 @@ import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.CloneCallEvidence;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.ContentHash;
+import com.ditrix.edt.mcp.server.utils.MetadataAutoSort;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneDestination;
 import com.ditrix.edt.mcp.server.utils.MetadataCloneEditors;
 import com.ditrix.edt.mcp.server.utils.MetadataClonePlan;
+import com.ditrix.edt.mcp.server.utils.MetadataOrdering;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.NativeMetadataClone;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
@@ -140,6 +142,8 @@ record CrossClone(IProject source, IProject target, String projectName, String t
                 + "' in '" + targetName + "'. Inspect the destination and choose an unused name.");
         }
         CloneValidation.validateClone(object, clone, name, sourceNamespace);
+        MetadataOrdering.keepAutosorted(config, MetadataClonePlan.collection(config, object),
+            MetadataAutoSort.forAdditions(target));
         Set<String> exports = new LinkedHashSet<>(copier.attachedTopFqns());
         exports.add(created);
         exports.addAll(MetadataClonePlan.collectTopFqns(MetadataClonePlan.graph(clone)));

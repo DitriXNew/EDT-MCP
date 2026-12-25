@@ -41,6 +41,7 @@ from harness import (
     assert_ok,
     assert_error,
     assert_error_quality,
+    assert_configuration_list_settled,
     assert_contains,
     assert_not_contains,
     assert_no_diff,
@@ -451,6 +452,26 @@ def test_nested_subsystem_adoption_adopts_its_parent_too():
         raise
     else:
         restore_extension_fixture("a nested-subsystem adoption")
+
+
+@e2e_test(tool="adopt_metadata_object", kind="write-metadata")
+def test_adopted_object_is_on_disk_in_its_autosorted_place_when_the_call_answers():
+    # E2EAutosorted sorts before the extension's own tests_ExtOnly.
+    fqn = "Catalog.E2EAutosorted"
+    try:
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "seed the base catalog")
+        wait_for_project_ready()
+        adopted = call("adopt_metadata_object", {"projectName": PROJECT, "fqn": fqn})
+        _assert_adopted(adopted, fqn, "adopt a catalog that sorts before an existing one")
+        assert_configuration_list_settled("catalogs", TESTS_PROJECT, TESTS_PROJECT_REL, holds="E2EAutosorted")
+    except E2ECallTimeout:
+        # NO cleanup here: the timed-out call may still be writing these very files.
+        raise
+    except BaseException:
+        restore_extension_fixture("the adoption of an autosorted catalog")
+        raise
+    else:
+        restore_extension_fixture("the adoption of an autosorted catalog")
 
 
 # Common pictures referenced by a newly adopted form (issue #539).

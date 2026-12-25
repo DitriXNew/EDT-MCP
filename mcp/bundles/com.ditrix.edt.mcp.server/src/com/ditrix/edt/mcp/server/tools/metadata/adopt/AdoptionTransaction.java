@@ -26,7 +26,9 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.AutosortedAdditions;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.MetadataAutoSort;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.ditrix.edt.mcp.server.utils.SubsystemUtils;
 import com.ditrix.edt.mcp.server.utils.WorkspaceModelWrite;
@@ -110,6 +112,8 @@ public final class AdoptionTransaction
         IExtensionProject target, List<String> requested)
     {
         Configuration root = configuration(tx, target);
+        AutosortedAdditions additions =
+            AutosortedAdditions.before(root, MetadataAutoSort.forAdditions(target.getProject()));
         List<EObject> copies;
         WriteScope.recordUndeterminable("model-object adopter may mutate before throwing", //$NON-NLS-1$
             Collections.singletonList(target.getProject().getName()));
@@ -128,6 +132,7 @@ public final class AdoptionTransaction
         }
         EObject copy = copies.get(0);
         EObject inTx = AdoptionCopies.resolve(tx, adopter, target, source, copy);
+        additions.settle(inTx);
         requested.addAll(dirtyFqns(inTx, root));
         return inTx;
     }

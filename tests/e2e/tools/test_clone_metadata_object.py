@@ -13,7 +13,7 @@ from harness import (
     module_address,
     module_file,
     clean_call,
-    call, assert_ok, assert_error, assert_error_quality, assert_contains,
+    assert_configuration_list_settled, call, assert_ok, assert_error, assert_error_quality, assert_contains,
     assert_no_diff, assert_tree_unchanged, tree_snapshot, read_disk,
     e2e_test, PROJECT, PROJECT_DIR, TESTS_PROJECT, wait_for_project_ready,
     E2ECallTimeout, EXT_OBJECTS_PROJECT, REPO_ROOT, TESTS_PROJECT_REL, assert_no_diff_rel, diff_rel,
@@ -120,6 +120,7 @@ def _top_roundtrip(kind, plural):
         assert all(not row["file"].endswith("/" + module) for row in preview["resources"]), preview
     data = _apply(preview, fqn=source, newName="E2ECloneNamed")
     # Disk checks precede read-back; the clone call itself owes the export drain.
+    assert_configuration_list_settled(plural[0].lower() + plural[1:], holds="E2ECloneNamed")
     root = _xml("src/%s/E2ECloneNamed/E2ECloneNamed.mdo" % plural)
     assert root.findtext("name") == "E2ECloneNamed"
     assert root.attrib["uuid"] != source_xml.attrib["uuid"]

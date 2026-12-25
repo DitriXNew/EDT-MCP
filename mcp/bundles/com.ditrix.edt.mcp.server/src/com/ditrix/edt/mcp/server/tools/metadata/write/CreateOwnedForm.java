@@ -279,7 +279,7 @@ final class CreateOwnedForm
                         svc.v8Project, generationLanguage(ctx)) : null);
             MetadataOrdering.positionCreated(txOwner, destination,
                 (MdObject)FormObjectWriter.findOwnedForm((MdObject)txOwner, formName), insertPosition,
-                MetadataAutoSort.forCreation(ctx.project).forCollection(destination));
+                MetadataAutoSort.forAdditions(ctx.project));
             return contentFqn;
         }
 
