@@ -305,7 +305,7 @@ public class KeywordSearchServiceTest
                 int before = host.modules.get();
                 var job = service.await(service.start(), 30000);
                 assertEquals(job.errorMessage(), State.DONE, job.state());
-                assertEquals(resume ? before : before + 1, host.modules.get());
+                assertEquals(before, host.modules.get());
                 assertEquals(2, opens.get());
                 var result = service.search(folderRequest("retainedneedle"));
                 assertEquals(1, result.total());
@@ -1162,7 +1162,7 @@ public class KeywordSearchServiceTest
         }
     }
 
-    @Test public void docOnlyRefreshReextractsMethodsButReusesVectors() throws Exception {
+    @Test public void docOnlyRefreshKeepsMethodsAndTheirVectors() throws Exception {
         var host = new Host(false);
         host.family = List.of("base");
         host.methodModules = 2;
@@ -1179,7 +1179,8 @@ public class KeywordSearchServiceTest
             provider.observed.clear();
             java.nio.file.Files.writeString(doc, "changednote longer");
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
-            assertEquals(4, host.modules.get());
+            assertEquals(2, host.modules.get());
+            assertTrue(service.status().coverage().message().contains("3/3 documents have vectors"));
             assertFalse(provider.observed.stream().anyMatch(t -> t.startsWith("d:") && t.contains("FindProduct")));
             assertTrue(provider.observed.stream().anyMatch(t -> t.startsWith("d:") && t.contains("changednote")));
         }
@@ -2650,6 +2651,7 @@ public class KeywordSearchServiceTest
             assertEquals(State.DONE, service.await(service.start(false, true), 30000).state());
             int before = host.modules.get();
             host.blockAt = before + 2;
+            host.customSource = "Procedure FindProduct(Name) Export\nEndProcedure\n";
             String automatic = service.autoRefresh();
             String explicit;
             try {
@@ -2678,6 +2680,7 @@ public class KeywordSearchServiceTest
             System::currentTimeMillis, new ProviderFactory.Selection(new VectorLayerTest.Provider(), ""))) {
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             host.blockAt = host.modules.get() + 2;
+            host.customSource = "Procedure FindProduct(Name) Export\nEndProcedure\n";
             String automatic = service.autoRefresh();
             String first;
             String second;
@@ -4204,7 +4207,7 @@ public class KeywordSearchServiceTest
             assertTrue(service.search(query).hits().isEmpty());
             assertEquals(State.DONE, service.await(service.start(), 30000).state());
             assertEquals("OfflineEdit", ((MethodHit)service.search(query).hits().get(0)).methodName());
-            assertEquals("A complete workspace pass reloads both modules, even with fingerprints", 2, host.modules.get());
+            assertEquals("Only the module edited while EDT was closed is parsed", 1, host.modules.get());
         }
     }
     @Test public void projectFilterBeforeAnyIndexNamesTheStartAction() throws Exception {

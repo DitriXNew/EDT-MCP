@@ -8,13 +8,17 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.eclipse.core.runtime.Platform;
 import org.eclipse.xtext.nodemodel.INode;
 import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
+import org.osgi.framework.Bundle;
+import org.osgi.framework.FrameworkUtil;
 import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.model.RegionPreprocessor;
 import com._1c.g5.v8.dt.bsl.documentation.comment.BslCommentUtils;
 import com._1c.g5.v8.dt.bsl.documentation.comment.BslDocumentationComment.Section;
+import com.ditrix.edt.mcp.server.semantic.api.SemanticHost;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticHost.SourceMethod;
 import com.ditrix.edt.mcp.server.semantic.api.SemanticSearchService.ModuleKind;
 
@@ -22,6 +26,21 @@ final class MethodExtractor
 {
     private record Region(String name, int start, int end) { }
     private record Declaration(int start, int end, String signature, String contentHash) { }
+
+    /**
+     * The versions of the bundles that turn a saved module into documents: this one, the host's, and EDT's BSL parser
+     * and comment parser. Stored documents equal a fresh extraction only while these stay the same.
+     */
+    static String identity(SemanticHost host)
+    {
+        return String.join(";", version(FrameworkUtil.getBundle(MethodExtractor.class)), version(FrameworkUtil.getBundle(host.getClass())),
+            version(Platform.getBundle("com._1c.g5.v8.dt.bsl")), version(FrameworkUtil.getBundle(BslCommentUtils.class)));
+    }
+
+    private static String version(Bundle bundle)
+    {
+        return bundle == null ? "" : bundle.getSymbolicName() + "_" + bundle.getVersion();
+    }
 
     static String sourceHash(Module module)
     {

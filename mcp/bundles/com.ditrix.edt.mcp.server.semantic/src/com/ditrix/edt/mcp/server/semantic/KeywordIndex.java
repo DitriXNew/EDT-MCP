@@ -23,6 +23,7 @@ import org.apache.lucene.search.DocIdSetIterator;
 import org.apache.lucene.search.TwoPhaseIterator;
 import org.apache.lucene.search.ScoreDoc;
 import org.apache.lucene.document.Field;
+import org.apache.lucene.document.SortedDocValuesField;
 import org.apache.lucene.document.StoredField;
 import org.apache.lucene.document.StringField;
 import org.apache.lucene.document.TextField;
@@ -36,6 +37,8 @@ import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.MatchAllDocsQuery;
 import org.apache.lucene.search.MatchNoDocsQuery;
 import org.apache.lucene.search.Query;
+import org.apache.lucene.search.Sort;
+import org.apache.lucene.search.SortField;
 import org.apache.lucene.search.TermInSetQuery;
 import org.apache.lucene.search.TermQuery;
 import org.apache.lucene.search.similarities.BM25Similarity;
@@ -81,6 +84,9 @@ final class KeywordIndex
     private static final String VISIBILITY = "visibility";
     private static final String EXACT = "exact";
     private static final String HEADING = "heading";
+    /** Where a document stands in the inventory: equal scores rank by it, however the index was assembled. */
+    private static final String ORDER = "order";
+    private static final Sort RANKING = new Sort(SortField.FIELD_SCORE, new SortField(ORDER, SortField.Type.STRING));
 
     private static final com.google.gson.Gson GSON = new com.google.gson.Gson();
     private static final List<String> LANGUAGES = List.of("ru", "en", "generic");
@@ -99,6 +105,16 @@ final class KeywordIndex
 
     private KeywordIndex(Path path) { this.path = path; }
     KeywordIndex staging() { return new KeywordIndex(path.resolveSibling(path.getFileName() + ".pending")); }
+
+    /** Present while a full reindex is owed: accepted, and no full read published since. */
+    private Path fullReadMark() { return path.resolveSibling(path.getFileName() + ".reindex"); }
+    boolean fullReadDue() { return Files.exists(fullReadMark()); }
+    /** Needs no lock: it must also hold when another writer has the index. */
+    void requireFullRead() throws IOException {
+        Files.createDirectories(path.getParent());
+        Files.write(fullReadMark(), new byte[0]);
+    }
+    void fullReadDone() throws IOException { Files.deleteIfExists(fullReadMark()); }
 
     // Serialize generation publication and clear across service lifetimes.
     final class ProjectLock implements AutoCloseable {
@@ -467,24 +483,37 @@ final class KeywordIndex
         // from their stored headers; no AST or provider access is needed.
         void restoreModules(KeywordIndex previous, Set<String> modules, boolean retainVectors, SemanticSettings.Scope scope,
             List<IndexedDocument> pending) throws IOException {
-            restoreModules(previous, modules, retainVectors, scope, pending, false);
+            restoreModules(previous, modules, retainVectors, scope, pending, null);
         }
 
-        // Verified unchanged modules can also supply the text for a missing vector.
-        void restoreModules(KeywordIndex previous, Set<String> modules, boolean retainVectors, SemanticSettings.Scope scope,
-            List<IndexedDocument> pending, boolean fillMissingVectors) throws IOException {
+        /**
+         * Copies unchanged modules from the published snapshot and returns the copied ones. With {@code needVectors} a
+         * module with a method that has no vector yet is left out, so that the pass embeds it in checkpointed batches.
+         */
+        Set<String> restoreVerifiedModules(KeywordIndex previous, Set<String> modules, SemanticSettings.Scope scope,
+            boolean needVectors) throws IOException {
+            var unembedded = new java.util.HashSet<String>();
+            restoreModules(previous, modules, true, scope, List.of(), needVectors ? unembedded : null);
+            deleteModules(unembedded);
+            var restored = new java.util.HashSet<>(modules);
+            restored.removeAll(unembedded);
+            return restored;
+        }
+
+        private void restoreModules(KeywordIndex previous, Set<String> modules, boolean retainVectors, SemanticSettings.Scope scope,
+            List<IndexedDocument> pending, Set<String> unembedded) throws IOException {
             if (modules.isEmpty()) { return; }
             deleteModules(modules);
             try (var source = new NIOFSDirectory(previous.path); var reader = DirectoryReader.open(source)) {
                 for (var leaf : reader.leaves()) {
-                    restoreLeaf(leaf.reader(), modules, retainVectors, scope, pending, fillMissingVectors);
+                    restoreLeaf(leaf.reader(), modules, retainVectors, scope, pending, unembedded);
                 }
             }
         }
 
         /** Restores the live documents of one segment that belong to the given modules. */
         private void restoreLeaf(org.apache.lucene.index.LeafReader leaf, Set<String> modules, boolean retainVectors,
-            SemanticSettings.Scope scope, List<IndexedDocument> pending, boolean fillMissingVectors) throws IOException {
+            SemanticSettings.Scope scope, List<IndexedDocument> pending, Set<String> unembedded) throws IOException {
             var live = leaf.getLiveDocs();
             var fields = leaf.storedFields();
             var values = DocValues.getBinary(leaf, HALF_VECTOR);
@@ -495,7 +524,7 @@ final class KeywordIndex
                 String address = chunk ? locator.get(SOURCE) + ":" + locator.get("path") : locator.get(PROJECT) + "/" + locator.get("path");
                 if (modules.contains(address)) {
                     if (chunk) { restoreChunk(fields.document(i), values, i, retainVectors, pending); }
-                    else { restoreMethod(fields.document(i), values, i, retainVectors, scope, pending, fillMissingVectors); }
+                    else if (!restoreMethod(fields.document(i), values, i, retainVectors, scope, unembedded != null)) { unembedded.add(address); }
                 }
             }
         }
@@ -512,9 +541,9 @@ final class KeywordIndex
             } else { pending.add(chunk); }
         }
 
-        /** Restores a method in scope from its stored fields, with its vector when kept; a method missing one may be queued instead. */
-        private void restoreMethod(Document old, org.apache.lucene.index.BinaryDocValues values, int i, boolean retainVectors,
-            SemanticSettings.Scope scope, List<IndexedDocument> pending, boolean fillMissingVectors) throws IOException {
+        /** Restores a method in scope from its stored fields, with its vector when kept; false when a needed vector is missing. */
+        private boolean restoreMethod(Document old, org.apache.lucene.index.BinaryDocValues values, int i, boolean retainVectors,
+            SemanticSettings.Scope scope, boolean needVector) throws IOException {
             var method = new MethodDocument(old.get(PROJECT), old.get("path"), old.get("name"),
                 number(old, ORDINAL), Boolean.parseBoolean(old.get(DUPLICATE)), old.get(CALL_PATH),
                 old.get("words"), old.get(SIGNATURE_2), old.get(DESCRIPTION), old.get("parameters"),
@@ -522,7 +551,7 @@ final class KeywordIndex
                 Boolean.parseBoolean(old.get(DEPRECATED)), old.get(REGIONS).isEmpty() ? List.of()
                     : List.of(old.get(REGIONS).split(" > ")), number(old, START), number(old, "end"),
                 old.get("hash"), old.get(LANGUAGE));
-            if (!scope.includes(method)) { return; }
+            if (!scope.includes(method)) { return true; }
             var doc = document(method, "");
             doc.removeFields(META_HASH);
             stored(doc, META_HASH, old.get(META_HASH));
@@ -530,12 +559,10 @@ final class KeywordIndex
                 doc.add(new BinaryDocValuesField(HALF_VECTOR, BytesRef.deepCopyOf(values.binaryValue())));
                 stored(doc, VECTOR_KEY, old.get(VECTOR_KEY));
             }
-            else if (fillMissingVectors && !"true".equals(old.get(TOKENIZER_REJECTED))) {
-                pending.add(method);
-                return;
-            }
+            else if (needVector && !"true".equals(old.get(TOKENIZER_REJECTED))) { return false; }
             if (retainVectors && "true".equals(old.get(TOKENIZER_REJECTED))) { indexed(doc, TOKENIZER_REJECTED, "true", true); }
             writer.addDocument(doc);
+            return true;
         }
 
         long tokenizerRejectedCount() throws IOException {
@@ -599,6 +626,7 @@ final class KeywordIndex
         indexed(d, MODULE, m.project() + "/" + m.path(), false);
         stored(d, "name", m.name());
         stored(d, "key", m.key());
+        order(d, Source.methods, m.project() + "\0" + m.path(), m.start());
         stored(d, EMBED_HASH, MethodExtractor.hash(m.embedText()));
         stored(d, META_HASH, MethodExtractor.hash(m.toString() + moduleFingerprint));
         stored(d, ORDINAL, Integer.toString(m.ordinal()));
@@ -636,6 +664,7 @@ final class KeywordIndex
         indexed(d, MODULE, m.address(), false);
         stored(d, "path", m.path());
         stored(d, "key", m.key());
+        order(d, m.source(), m.address(), m.start());
         stored(d, EMBED_HASH, MethodExtractor.hash(m.embedText()));
         stored(d, START, Integer.toString(m.start()));
         stored(d, "end", Integer.toString(m.end()));
@@ -651,6 +680,10 @@ final class KeywordIndex
             d.add(new TextField(lang, m.keywordText(), Field.Store.NO));
         }
         return d;
+    }
+
+    private static void order(Document doc, Source source, String file, int start) {
+        doc.add(new SortedDocValuesField(ORDER, new BytesRef(source.ordinal() + file + "\0" + String.format(java.util.Locale.ROOT, "%09d", start))));
     }
 
     private static void stored(Document doc, String field, String value) { doc.add(new StoredField(field, value)); }
@@ -825,7 +858,7 @@ final class KeywordIndex
         if (useHybrid) {
             var keywordCandidates = new BooleanQuery.Builder().add(queries.rest(), Occur.MUST)
                 .add(hybridCandidates, Occur.FILTER).build();
-            keyword = searcher.search(keywordCandidates, 100).scoreDocs;
+            keyword = searcher.search(keywordCandidates, 100, RANKING, true).scoreDocs;
             fuseInto(ranked, keyword, nearest);
         } else { ranked.addAll(List.of(nearest)); }
         final int omit = excludedDoc;
@@ -885,7 +918,7 @@ final class KeywordIndex
         int seen = 0;
         int bound = Math.min(all, request.offset() + request.limit() + 1);
         if (bound > 0) {
-            for (var score : searcher.search(rest, bound).scoreDocs) {
+            for (var score : searcher.search(rest, bound, RANKING, true).scoreDocs) {
                 if (score.doc == excludedDoc) { continue; }
                 int index = seen++;
                 if (index >= request.offset() && index < other && results.size() < request.limit()) {
@@ -898,21 +931,28 @@ final class KeywordIndex
 
     static ScoreDoc[] nearest(IndexSearcher searcher, Query filter, float[] query, int limit) throws IOException {
         var weight = searcher.createWeight(searcher.rewrite(filter), ScoreMode.COMPLETE_NO_SCORES, 1);
-        var order = java.util.Comparator.<ScoreDoc>comparingDouble(d -> d.score).reversed()
-            .thenComparingInt(d -> d.doc);
-        var best = new java.util.PriorityQueue<ScoreDoc>(limit, order.reversed());
+        var best = new java.util.PriorityQueue<Near>(limit, Near.RANKING.reversed());
         for (var leaf : searcher.getIndexReader().leaves()) {
             nearestInLeaf(weight, leaf, query, limit, best);
         }
-        return best.stream().sorted(order).toArray(ScoreDoc[]::new);
+        return best.stream().sorted(Near.RANKING).toArray(ScoreDoc[]::new);
+    }
+
+    /** A nearest document with its place in the inventory. */
+    private static final class Near extends ScoreDoc {
+        static final java.util.Comparator<Near> RANKING = java.util.Comparator.<Near>comparingDouble(d -> d.score).reversed()
+            .thenComparing(d -> d.order).thenComparingInt(d -> d.doc);
+        private final BytesRef order;
+        Near(int doc, float score, BytesRef order) { super(doc, score); this.order = order; }
     }
 
     /** Offers each live document of one segment that matches the filter and has a vector to the best queue. */
     private static void nearestInLeaf(org.apache.lucene.search.Weight weight, org.apache.lucene.index.LeafReaderContext leaf,
-        float[] query, int limit, java.util.PriorityQueue<ScoreDoc> best) throws IOException {
+        float[] query, int limit, java.util.PriorityQueue<Near> best) throws IOException {
         var scorer = weight.scorer(leaf);
         if (scorer == null) { return; }
         var values = DocValues.getBinary(leaf.reader(), HALF_VECTOR);
+        var orders = DocValues.getSorted(leaf.reader(), ORDER);
         var twoPhase = scorer.twoPhaseIterator();
         var docs = twoPhase == null ? scorer.iterator() : TwoPhaseIterator.asDocIdSetIterator(twoPhase);
         var live = leaf.reader().getLiveDocs();
@@ -921,7 +961,10 @@ final class KeywordIndex
             if (live != null && !live.get(doc) || !values.advanceExact(doc)) { continue; }
             var bytes = values.binaryValue();
             if (bytes.length != query.length * 2) { throw new IOException("Vector dimension mismatch"); }
-            offer(best, limit, leaf.docBase + doc, dot(query, bytes));
+            float dot = dot(query, bytes);
+            if (best.size() == limit && dot < best.peek().score) { continue; }
+            offer(best, limit, new Near(leaf.docBase + doc, dot,
+                orders.advanceExact(doc) ? BytesRef.deepCopyOf(orders.lookupOrd(orders.ordValue())) : new BytesRef()));
         }
     }
 
@@ -934,13 +977,13 @@ final class KeywordIndex
         return dot;
     }
 
-    /** Keeps a document among the best {@code limit}: a higher score wins, a tie goes to the lower id. */
-    private static void offer(java.util.PriorityQueue<ScoreDoc> best, int limit, int id, float dot) {
-        if (best.size() < limit || dot > best.peek().score
-            || dot == best.peek().score && id < best.peek().doc) {
-            if (best.size() == limit) { best.poll(); }
-            best.add(new ScoreDoc(id, dot));
+    /** Keeps a document among the best {@code limit}: a higher score wins, a tie goes to the earlier in the inventory. */
+    private static void offer(java.util.PriorityQueue<Near> best, int limit, Near candidate) {
+        if (best.size() == limit) {
+            if (Near.RANKING.compare(candidate, best.peek()) >= 0) { return; }
+            best.poll();
         }
+        best.add(candidate);
     }
 
     private static Map<Integer, Integer> ranks(ScoreDoc[] ranking) {
@@ -1049,7 +1092,7 @@ final class KeywordIndex
     private static void append(IndexSearcher searcher, Query query, int offset, int limit, boolean pinned, List<Hit> hits)
         throws IOException
     {
-        var found = searcher.search(query, offset + limit);
+        var found = searcher.search(query, offset + limit, RANKING, true);
         for (int i = offset; i < found.scoreDocs.length; i++) {
             appendHit(searcher, found.scoreDocs[i], pinned, "BM25", hits);
         }
