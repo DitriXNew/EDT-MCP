@@ -23,6 +23,7 @@ import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs;
 import com.ditrix.edt.mcp.server.tools.rename.RenameReports.HandlerNote;
 import com.ditrix.edt.mcp.server.tools.rename.RenameReports;
 import com.ditrix.edt.mcp.server.tools.rename.RenameTextPolicy;
+import com.ditrix.edt.mcp.server.utils.AutosortWait;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.FormHandlerHints;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
@@ -83,7 +84,8 @@ public class RenameMetadataObjectTool implements IMcpTool
         previews = new RenamePreviewJobs(cascadeSettler, jobs);
         RenameConfirmJobs confirms = new RenameConfirmJobs(cascadeSettler, jobs, this::unknownProjectOrNull);
         operation = new RenameOperation(confirms, markerEnvironment, reports, this::lifecycleRefusalOrNull,
-            this::registeredBeforeHandOffOrNull, this::uiThreadLifecycleRefusalOrNull, this::startOrAttachJob);
+            this::registeredBeforeHandOffOrNull, this::uiThreadLifecycleRefusalOrNull, this::startOrAttachJob,
+            AutosortWait.PLATFORM);
     }
 
     @Override

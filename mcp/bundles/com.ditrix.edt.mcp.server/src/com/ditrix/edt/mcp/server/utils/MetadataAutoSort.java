@@ -5,6 +5,7 @@
  */
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -23,6 +24,8 @@ import org.eclipse.core.runtime.preferences.IScopeContext;
 import org.eclipse.core.runtime.preferences.InstanceScope;
 import org.eclipse.emf.ecore.EReference;
 import org.osgi.framework.Bundle;
+import org.osgi.framework.Constants;
+import org.osgi.framework.ServiceReference;
 
 import com._1c.g5.v8.dt.md.sort.MdObjectByNameComparator;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
@@ -38,6 +41,7 @@ public final class MetadataAutoSort
     private static final String TOP_OBJECTS = "topObjects";
     private static final String SUBORDINATE_OBJECTS = "subordinateObjects";
     private static final String AUTOSORT = "autosort";
+    private static final String SORT_SERVICE = "com.e1c.v8codestyle.autosort.ISortService";
 
     public static final String BUNDLE_ID = "com.e1c.v8codestyle.autosort";
     public static final String PLUGIN = "1C:Code style V8 (com.e1c.v8codestyle.autosort)";
@@ -68,6 +72,23 @@ public final class MetadataAutoSort
     {
         Bundle bundle = Platform.getBundle(BUNDLE_ID);
         return bundle != null && bundle.getState() != Bundle.UNINSTALLED;
+    }
+
+    /**
+     * Whether the plugin sorts at all in this EDT: it does so only through a service it registers when it starts,
+     * so an installed plugin that never started, or failed to, sorts nothing.
+     */
+    static boolean isRunning(Bundle bundle)
+    {
+        ServiceReference<?>[] services = bundle == null || bundle.getState() != Bundle.ACTIVE ? null
+            : bundle.getRegisteredServices();
+        return services != null && Arrays.stream(services).anyMatch(service ->
+            Arrays.asList((String[])service.getProperty(Constants.OBJECTCLASS)).contains(SORT_SERVICE));
+    }
+
+    public static boolean isRunning()
+    {
+        return isRunning(Platform.getBundle(BUNDLE_ID));
     }
 
     public static Settings forProject(IProject project)

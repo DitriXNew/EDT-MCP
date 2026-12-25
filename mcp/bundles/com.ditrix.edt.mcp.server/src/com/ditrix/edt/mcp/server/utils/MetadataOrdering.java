@@ -329,6 +329,20 @@ public final class MetadataOrdering
         }
     }
 
+    /** Whether autosort would move nothing in {@code members}. */
+    public static boolean inOrder(List<MdObject> members, MetadataAutoSort.Policy policy)
+    {
+        Comparator<MdObject> comparator = policy.comparator();
+        for (int i = 1; i < members.size(); i++)
+        {
+            if (comparator.compare(members.get(i - 1), members.get(i)) > 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** Moves the members of {@code list} into the order of {@code ordered}, a permutation of them. */
     public static void applyOrder(EList<MdObject> list, List<MdObject> ordered)
     {

@@ -59,6 +59,7 @@ from harness import (
     module_file,
     rename_call,
     call,
+    assert_configuration_list_settled,
     assert_ok,
     assert_error,
     assert_error_quality,
@@ -174,6 +175,17 @@ def test_confirm_renames_common_module_and_readback_shows_new_name():
                        ctx="rename must update the Configuration.mdo reference to the new name on disk")
     poll_diff_contains("<name>Compute</name>",
                        ctx="rename must write the renamed object's own .mdo (<name>Compute</name>) on disk")
+
+
+@e2e_test(tool="rename_metadata_object", kind="write-metadata")
+def test_renamed_object_is_on_disk_in_its_autosorted_place_when_the_call_answers():
+    _settle_before_rename()  # executes a real rename - see the helper
+    # DrySignal stands fourth in the fixture; AutosortedFirst sorts before every module.
+    r = rename_call({"projectName": PROJECT, "objectFqn": "CommonModule.DrySignal", "newName": "AutosortedFirst",
+                     "confirm": True})
+    assert_ok(r, "rename a module so that its place in the list changes")
+    assert_configuration_list_settled("commonModules", holds="AutosortedFirst")
+    assert_not_contains(r.text, "is not confirmed on disk yet", "the order was on disk when the call answered")
 
 
 @e2e_test(tool="rename_metadata_object", kind="write-metadata")

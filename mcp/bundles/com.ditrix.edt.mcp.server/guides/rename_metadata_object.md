@@ -110,6 +110,9 @@ changes what the rename did.
 - `awaitMarkers=false` skips the wait, the read (`markersSkipped: true`) and the handlers note below; preview ignores it. The wait adds up
   to about 10 s to a confirm, and the closing read after it up to about 4 s more (about 14 s at worst); the
   rename's `timeout` does not cover it.
+- When autosort (1C:Code style V8) moves the renamed object in its list, the answer also waits up to about 5 s, within
+  the same 14 s, until the new order is on disk. If it says that the order is not confirmed yet, as it does with
+  `awaitMarkers=false`, the rename is complete but the named `.mdo` may still change: wait before you commit it.
 
 ## Handlers named after the old name
 
