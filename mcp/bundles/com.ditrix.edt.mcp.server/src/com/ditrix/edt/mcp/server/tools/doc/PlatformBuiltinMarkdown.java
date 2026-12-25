@@ -6,10 +6,13 @@
 
 package com.ditrix.edt.mcp.server.tools.doc;
 
+import java.util.List;
+
 import org.eclipse.emf.common.util.EList;
 
 import com._1c.g5.v8.dt.mcore.Method;
 import com._1c.g5.v8.dt.mcore.ParamSet;
+import com._1c.g5.v8.dt.mcore.Parameter;
 import com._1c.g5.v8.dt.mcore.TypeItem;
 import com.ditrix.edt.mcp.server.tools.doc.PlatformHelpTree.MemberKind;
 
@@ -99,20 +102,17 @@ final class PlatformBuiltinMarkdown
     private static void appendBuiltinParamSets(StringBuilder sb, EList<ParamSet> paramSets, boolean useRussian,
         PlatformHelpPage page)
     {
-        if (paramSets != null && !paramSets.isEmpty())
+        List<List<Parameter>> signatures = PlatformParameters.signatures(paramSets);
+        if (!signatures.isEmpty())
         {
             sb.append("## Parameters\n\n"); //$NON-NLS-1$
-            for (int i = 0; i < paramSets.size(); i++)
+            for (int i = 0; i < signatures.size(); i++)
             {
-                ParamSet ps = paramSets.get(i);
-                if (paramSets.size() > 1)
+                if (signatures.size() > 1)
                 {
                     sb.append("### Overload ").append(i + 1).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
                 }
-                if (ps.getParams() != null)
-                {
-                    PlatformParameters.appendParameters(sb, ps.getParams(), i, useRussian, page, null);
-                }
+                PlatformParameters.appendParameters(sb, signatures, i, useRussian, page, null);
                 sb.append("\n"); //$NON-NLS-1$
             }
         }

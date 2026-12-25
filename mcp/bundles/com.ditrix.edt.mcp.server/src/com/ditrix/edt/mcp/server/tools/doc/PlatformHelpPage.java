@@ -4,27 +4,36 @@ package com.ditrix.edt.mcp.server.tools.doc;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
+import com._1c.g5.v8.dt.mcore.DuallyNamedElement;
 import com._1c.g5.v8.dt.mcore.Parameter;
+import com._1c.g5.v8.dt.mcore.TypeItem;
 
 /** One syntax helper page: the texts of a type or a member, ready for Markdown. */
 final class PlatformHelpPage
 {
     /** The page of what the help does not document. */
-    static final PlatformHelpPage NONE = new PlatformHelpPage(id -> null);
+    static final PlatformHelpPage NONE = new PlatformHelpPage(id -> null, id -> null);
 
     private static final String PARAMETER = "parameter-"; //$NON-NLS-1$
 
     private final UnaryOperator<String> sections;
+    private final Function<String, Boolean> optional;
 
     /** The signatures, read on the first question about parameters. */
     private List<Variant> variants;
 
-    /** @param sections gives the HTML of a section by its id, or {@code null} */
-    PlatformHelpPage(UnaryOperator<String> sections)
+    /**
+     * @param sections gives the HTML of a section by its id, or {@code null}
+     * @param optional tells whether the parameter of this id is optional; {@code null} when that is unknown
+     */
+    PlatformHelpPage(UnaryOperator<String> sections, Function<String, Boolean> optional)
     {
         this.sections = sections;
+        this.optional = optional;
     }
 
     /** @return the prose about the type or the member, or {@code null} */
@@ -40,50 +49,89 @@ final class PlatformHelpPage
     }
 
     /**
-     * The texts of one signature's parameters. The help lists syntax variants in its own order, so the variant is
-     * found by its parameter names; a parameter without a namesake in it gets no text.
+     * The texts of one signature's parameters. The help lists syntax variants in its own order and leaves some out,
+     * so a variant is found by its parameters: no text is better than the text of another signature.
      *
-     * @param parameters the parameters of the signature
-     * @param overload the position of the signature among the member's signatures
+     * @param signatures the parameters of every signature of the member
+     * @param index which of the signatures to describe
      * @return one text per parameter, {@code null} where the help has none
      */
-    List<String> parameterDescriptions(List<Parameter> parameters, int overload)
+    List<String> parameterDescriptions(List<? extends List<Parameter>> signatures, int index)
     {
-        Variant variant = variantOf(parameters, overload);
+        List<Parameter> parameters = signatures.get(index);
+        List<Variant> found = variantsOf(signatures, index);
         List<String> texts = new ArrayList<>();
         for (int i = 0; i < parameters.size(); i++)
         {
-            int at = variant == null ? -1 : variant.indexOf(parameters.get(i), i);
-            texts.add(at < 0 ? null
-                : PlatformHelpText.toMarkdown(sections.apply(variant.prefix + PARAMETER + at + "-description"))); //$NON-NLS-1$
+            texts.add(commonText(found, parameters.get(i), i));
         }
         return texts;
     }
 
-    private Variant variantOf(List<Parameter> parameters, int overload)
+    /** What every variant says about the parameter; {@code null} when they differ or one is silent. */
+    private String commonText(List<Variant> found, Parameter parameter, int position)
     {
-        if (variants().size() == 1)
+        String common = null;
+        for (Variant variant : found)
         {
-            return variants.get(0);
+            int at = variant.indexOf(parameter, position);
+            String text = at < 0 ? null
+                : PlatformHelpText.toMarkdown(sections.apply(variant.prefix + PARAMETER + at + "-description")); //$NON-NLS-1$
+            if (text == null || (common != null && !common.equals(text)))
+            {
+                return null;
+            }
+            common = text;
         }
-        Variant best = null;
-        int likeness = 0;
-        boolean tie = false;
-        for (int i = 0; i < variants.size(); i++)
+        return common;
+    }
+
+    /** Whether the only signature of the page is not this one: the model gives two constructors one code. */
+    boolean describesAnother(List<Parameter> signature)
+    {
+        return variants().size() == 1 && variants.get(0).contradicts(signature);
+    }
+
+    /** The variant of a signature; several when the page does not tell them apart; none when it is not documented. */
+    private List<Variant> variantsOf(List<? extends List<Parameter>> signatures, int index)
+    {
+        List<Parameter> own = signatures.get(index);
+        if (signatures.size() == 1 && variants().size() == 1)
         {
-            int current = variants.get(i).likeness(parameters);
-            if (current > likeness || (current > 0 && current == likeness && i == overload))
+            // Nothing to confuse: a parameter that one side spells differently or lacks does not spoil the others.
+            return describesAnother(own) ? List.of() : variants;
+        }
+        int likeness = variants().stream().mapToInt(variant -> variant.likeness(own)).max().orElse(0);
+        if (likeness == 0)
+        {
+            return List.of();
+        }
+        List<Variant> alike = variants.stream().filter(variant -> variant.likeness(own) == likeness).toList();
+        List<List<Parameter>> rivals = new ArrayList<>();
+        for (int i = 0; i < signatures.size(); i++)
+        {
+            List<Parameter> other = signatures.get(i);
+            if (i != index && alike.stream().anyMatch(variant -> variant.likeness(other) >= likeness))
             {
-                best = variants.get(i);
-                likeness = current;
-                tie = false;
-            }
-            else if (current > 0 && current == likeness && variants.indexOf(best) != overload)
-            {
-                tie = true;
+                rivals.add(other);
             }
         }
-        return tie ? null : best;
+        if (alike.size() == 1 && rivals.isEmpty())
+        {
+            return alike;
+        }
+        // The same names: the types decide, then what is optional. The order and the page's codes are often wrong.
+        List<BiPredicate<Variant, List<Parameter>>> proofs = List.of(Variant::hasTypesOf,
+            (variant, signature) -> variant.hasTypesOf(signature) && variant.hasOptionalsOf(signature));
+        for (BiPredicate<Variant, List<Parameter>> proof : proofs)
+        {
+            List<Variant> proven = alike.stream().filter(variant -> proof.test(variant, own)).toList();
+            if (proven.size() == 1 && rivals.stream().noneMatch(rival -> proof.test(proven.get(0), rival)))
+            {
+                return proven;
+            }
+        }
+        return rivals.size() < alike.size() ? alike : List.of();
     }
 
     /** The page's signatures: the only one, or the numbered syntax variants. */
@@ -144,6 +192,67 @@ final class PlatformHelpPage
             return result;
         }
 
+        /** Whether the page has a parameter of quite another type in the place of one that it does not name. */
+        boolean contradicts(List<Parameter> parameters)
+        {
+            for (int i = 0; i < Math.min(names.size(), parameters.size()); i++)
+            {
+                String documented = names.get(i);
+                List<String> types = typesOf(i);
+                List<TypeItem> expected = parameters.get(i).getType();
+                if (indexOf(parameters.get(i), i) < 0
+                    && parameters.stream().noneMatch(parameter -> named(documented, parameter)) && !types.isEmpty()
+                    && !expected.isEmpty()
+                    && expected.stream().noneMatch(type -> types.stream().anyMatch(name -> named(name, type))))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** Whether every parameter has here exactly the types it has in the signature. */
+        boolean hasTypesOf(List<Parameter> parameters)
+        {
+            for (int i = 0; i < parameters.size(); i++)
+            {
+                int at = indexOf(parameters.get(i), i);
+                List<String> types = at < 0 ? List.of() : typesOf(at);
+                List<TypeItem> expected = parameters.get(i).getType();
+                if (types.isEmpty() || types.size() != expected.size()
+                    || !expected.stream().allMatch(type -> types.stream().anyMatch(name -> named(name, type))))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** Whether the same parameters are optional here and in the signature. */
+        boolean hasOptionalsOf(List<Parameter> parameters)
+        {
+            for (int i = 0; i < parameters.size(); i++)
+            {
+                Boolean documented = optional.apply(prefix + PARAMETER + indexOf(parameters.get(i), i));
+                if (documented == null || documented != parameters.get(i).isDefaultValue())
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private List<String> typesOf(int position)
+        {
+            List<String> types = new ArrayList<>();
+            String id = prefix + PARAMETER + position + "-type-"; //$NON-NLS-1$
+            for (String type = sections.apply(id + 0); type != null; type = sections.apply(id + types.size()))
+            {
+                types.add(folded(PlatformHelpService.toPlainText(type)));
+            }
+            return types;
+        }
+
         /** The documented place of a parameter: its own when the names agree there, else its only namesake. */
         int indexOf(Parameter parameter, int position)
         {
@@ -167,12 +276,11 @@ final class PlatformHelpPage
         }
     }
 
-    /** Pages in one language sometimes carry the parameter's name in the other. */
-    private static boolean named(String documented, Parameter parameter)
+    /** Pages in one language sometimes carry a name in the other. */
+    private static boolean named(String documented, DuallyNamedElement element)
     {
-        return !documented.isEmpty()
-            && (documented.equalsIgnoreCase(folded(parameter.getName()))
-                || documented.equalsIgnoreCase(folded(parameter.getNameRu())));
+        return !documented.isEmpty() && (documented.equalsIgnoreCase(folded(element.getName()))
+            || documented.equalsIgnoreCase(folded(element.getNameRu())));
     }
 
     /** The help writes some names with the dots, commas and spaces that the model leaves out. */

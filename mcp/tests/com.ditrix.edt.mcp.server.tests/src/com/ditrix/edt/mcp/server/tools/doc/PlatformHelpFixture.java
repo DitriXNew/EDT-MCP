@@ -104,10 +104,15 @@ final class PlatformHelpFixture implements AutoCloseable
     /** The markup of one parameter; {@code prefix} is empty or a syntax variant such as {@code sv-0-}. */
     static String parameter(String prefix, int index, String name, String description)
     {
+        return parameter(prefix, index, name, "Structure", description); //$NON-NLS-1$
+    }
+
+    static String parameter(String prefix, int index, String name, String type, String description)
+    {
         String id = prefix + "parameter-" + index; //$NON-NLS-1$
         return "<div class=\"parameter\"><div class=\"parameter-title\"><span id=\"" + id + "\" data-optional=\"1\">" //$NON-NLS-1$ //$NON-NLS-2$
             + name + "</span> (optional)</div><div class=\"parameter-content\"><div class=\"types\">Type: " //$NON-NLS-1$
-            + "<a href=\"v8help://x.html\" id=\"" + id + "-type-0\">Structure</a>.</div>" //$NON-NLS-1$ //$NON-NLS-2$
+            + "<a href=\"v8help://x.html\" id=\"" + id + "-type-0\">" + type + "</a>.</div>" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "<div class=\"description\" id=\"" + id + "-description\">" + description + "</div></div></div>"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 

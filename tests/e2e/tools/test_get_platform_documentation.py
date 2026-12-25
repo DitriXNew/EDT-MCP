@@ -748,6 +748,36 @@ def test_constructors_and_events_carry_the_platform_documentation():
 
 
 @e2e_test(tool="get_platform_documentation", kind="read")
+def test_an_overload_never_takes_the_text_of_another_one():
+    # The model and the help list the two overloads of CreateSet in different orders, under one parameter name.
+    for language, parameter, texts in (
+            ("en", "ConstantsSet", (("Array", "an array"), ("String", "a string"))),
+            ("ru", "НаборКонстант", (("Массив", "массив"), ("Строка", "строка")))):
+        r = call("get_platform_documentation", {
+            "typeName": "ConstantsManager", "memberName": "CreateSet", "language": language,
+            "responseFormat": "detailed"})
+        assert_ok(r, "ConstantsManager.CreateSet in " + language)
+        lines = r.text.splitlines()
+        for parameter_type, start in texts:
+            at = [i for i, ln in enumerate(lines) if ln.startswith("- `%s` (%s)" % (parameter, parameter_type))]
+            assert len(at) == 1, "one overload takes %s: %s" % (parameter_type, r.text)
+            assert lines[at[0] + 1].strip().lower().startswith(start), \
+                "the overload for %s has the text of its own type: %s" % (parameter_type, r.text)
+
+    # The platform gives the constructors by a file name and by a stream one code; its page describes the stream.
+    r = call("get_platform_documentation", {
+        "typeName": "ArchiveFileReader", "memberType": "constructor", "responseFormat": "detailed"})
+    assert_ok(r, "ArchiveFileReader constructors")
+    blocks = r.text.split("### Constructor ")[1:]
+    by_name = [b for b in blocks if "- `FileName`" in b]
+    by_stream = [b for b in blocks if "- `Stream`" in b]
+    assert len(by_name) == 1 and len(by_stream) == 1, "both constructors are listed: " + r.text
+    assert "stream" not in by_name[0].lower(), "not the text of the other constructor: " + by_name[0]
+    assert "\n  " in by_stream[0], "the documented constructor keeps its texts: " + by_stream[0]
+    assert_no_diff("a read tool must not touch the project")
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
 def test_a_global_function_with_a_deprecated_twin_keeps_its_parameters():
     # The platform model lists UnloadEventLog twice, first a deprecated entry without parameters.
     r = call("get_platform_documentation", {

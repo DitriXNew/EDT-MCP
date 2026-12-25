@@ -16,6 +16,7 @@ import java.util.List;
 
 import org.eclipse.emf.common.util.BasicEList;
 import org.eclipse.emf.common.util.EList;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.xtext.resource.EObjectDescription;
 import org.junit.Test;
 
@@ -116,6 +117,101 @@ public class PlatformMemberHelpTest
                 + "- `Mode` - *optional*\n  The mode with a file.\n"));
             assertTrue(text, text.contains("**Overload 3:**\n**Parameters:**\n- `Mode` - *optional*\n  The mode alone.\n"));
             assertTrue(text, text.contains("**Overload 4:**\n**Parameters:**\n- `Other` - *optional*\n\n"));
+        }
+    }
+
+    @Test
+    public void anUndocumentedOverloadTakesNoTextOfTheDocumentedOne() throws Exception
+    {
+        // The help has one signature of Open, and tells the two signatures of Find apart only by the type.
+        methods.add(method("Open", "Открыть", 32,
+            typed("Stream", "Поток", "Stream", "Поток", "Mode", "Режим", "Number", "Число"),
+            typed("FileName", "ИмяФайла", "String", "Строка", "Mode", "Режим", "Number", "Число")));
+        methods.add(method("Find", "Найти", 33, typed("Value", "Значение", "Number", "Число"),
+            typed("Value", "Значение", "String", "Строка")));
+        try (PlatformHelpFixture help = new PlatformHelpFixture())
+        {
+            help.type(7, "Mailbox", "Ящик",
+                help.member(7, "methods", 32, "Open", "Открыть",
+                    parameter("", 0, "FileName", "String", "The file.")
+                        + parameter("", 1, "Mode", "Number", "The mode of the file."),
+                    parameter("", 0, "ИмяФайла", "Строка", "Файл.")
+                        + parameter("", 1, "Режим", "Число", "Режим файла.")),
+                help.member(7, "methods", 33, "Find", "Найти", parameter("", 0, "Value", "String", "A text."),
+                    parameter("", 0, "Значение", "Строка", "Текст.")));
+            String en = render(true, null, "all", false);
+            assertTrue(en, en.contains("**Overload 1:**\n**Parameters:**\n- `Stream` (Stream) - *optional*\n"
+                + "- `Mode` (Number) - *optional*\n**Overload 2:**\n**Parameters:**\n"
+                + "- `FileName` (String) - *optional*\n  The file.\n"
+                + "- `Mode` (Number) - *optional*\n  The mode of the file.\n"));
+            assertTrue(en, en.contains("- `Value` (Number) - *optional*\n**Overload 2:**\n**Parameters:**\n"
+                + "- `Value` (String) - *optional*\n  A text.\n"));
+            String ru = render(true, null, "all", true);
+            assertTrue(ru, ru.contains("- `Поток` (Поток) - *optional*\n- `Режим` (Число) - *optional*\n**Overload 2:**"));
+            assertEquals(1, ru.split("Режим файла\\.", -1).length - 1);
+            assertTrue(ru, ru.contains("- `Значение` (Число) - *optional*\n**Overload 2:**\n**Parameters:**\n"
+                + "- `Значение` (Строка) - *optional*\n  Текст.\n"));
+        }
+    }
+
+    @Test
+    public void variantsOfTheSameNamesAreToldApartByTheTypes() throws Exception
+    {
+        // The help lists the variants of Put in the reverse order, and nothing tells those of Copy apart.
+        methods.add(method("Put", "Поместить", 34, typed("Value", "Значение", "Number", "Число"),
+            typed("Value", "Значение", "String", "Строка")));
+        ParamSet copy = typed("Data", "Данные", "String", "Строка", "Mode", "Режим", "Number", "Число");
+        methods.add(method("Copy", "Копировать", 35, copy, EcoreUtil.copy(copy)));
+        try (PlatformHelpFixture help = new PlatformHelpFixture())
+        {
+            help.type(7, "Mailbox", "Ящик",
+                help.member(7, "methods", 34, "Put", "Поместить",
+                    parameter("sv-0-", 0, "Value", "String", "A text.") + parameter("sv-1-", 0, "Value", "Number", "An index."),
+                    parameter("sv-0-", 0, "Значение", "Строка", "Текст.")
+                        + parameter("sv-1-", 0, "Значение", "Число", "Индекс.")),
+                help.member(7, "methods", 35, "Copy", "Копировать",
+                    parameter("sv-0-", 0, "Data", "String", "To a file.") + parameter("sv-0-", 1, "Mode", "Number", "The mode.")
+                        + parameter("sv-1-", 0, "Data", "String", "To memory.")
+                        + parameter("sv-1-", 1, "Mode", "Number", "The mode."), null));
+            String en = render(true, null, "all", false);
+            assertTrue(en, en.contains("- `Value` (Number) - *optional*\n  An index.\n**Overload 2:**\n"
+                + "**Parameters:**\n- `Value` (String) - *optional*\n  A text.\n"));
+            assertEquals("what both variants say is true for both signatures", 2,
+                en.split("- `Data` \\(String\\) - \\*optional\\*\n- `Mode` \\(Number\\) - \\*optional\\*\n  The mode\\.\n",
+                    -1).length - 1);
+            assertFalse(en, en.contains("To a file.") || en.contains("To memory."));
+            String ru = render(true, null, "all", true);
+            assertTrue(ru, ru.contains("- `Значение` (Число) - *optional*\n  Индекс.\n**Overload 2:**\n"
+                + "**Parameters:**\n- `Значение` (Строка) - *optional*\n  Текст.\n"));
+        }
+    }
+
+    @Test
+    public void theOnlySignatureKeepsItsTextsUnlessThePageDescribesAnotherOne() throws Exception
+    {
+        // The help spells the first name differently, has a parameter more, or describes another constructor.
+        methods.add(method("Show", "Показать", 36,
+            typed("Callback", "Оповещение", "String", "Строка", "Title", "Заголовок", "String", "Строка")));
+        methods.add(method("Search", "Искать", 37, typed("Name", "Имя", "String", "Строка")));
+        Ctor byName = McoreFactory.eINSTANCE.createCtor();
+        byName.setCode(43);
+        byName.getParams().addAll(typed("FileName", "ИмяФайла", "String", "Строка", "Password", "Пароль", "String",
+            "Строка").getParams());
+        ctors.add(byName);
+        try (PlatformHelpFixture help = new PlatformHelpFixture())
+        {
+            help.type(7, "Mailbox", "Ящик",
+                help.member(7, "methods", 36, "Show", "Показать", parameter("", 0, "Notify", "String", "The callback.")
+                    + parameter("", 1, "Title", "String", "The title."), null),
+                help.member(7, "methods", 37, "Search", "Искать", parameter("", 0, "Kind", "Number", "The kind.")
+                    + parameter("", 1, "Name", "String", "The name."), null),
+                help.member(7, "ctors", 43, "By stream", "По потоку", parameter("", 0, "Stream", "Stream", "The stream.")
+                    + parameter("", 1, "Password", "String", "The password of the stream.")
+                    + section("description", "Reads the stream."), null));
+            String text = render(true, null, "all", false);
+            assertTrue(text, text.contains("- `Callback` (String) - *optional*\n- `Title` (String) - *optional*\n  The title.\n"));
+            assertTrue(text, text.contains("- `Name` (String) - *optional*\n  The name.\n"));
+            assertFalse(text, text.contains("the stream"));
         }
     }
 
@@ -284,6 +380,22 @@ public class PlatformMemberHelpTest
         property.setNameRu(nameRu);
         property.setCode(code);
         return property;
+    }
+
+    /** One signature from an English and a Russian parameter name and an English and a Russian type name each. */
+    private static ParamSet typed(String... names)
+    {
+        ParamSet params = McoreFactory.eINSTANCE.createParamSet();
+        for (int i = 0; i < names.length; i += 4)
+        {
+            Parameter parameter = params(names[i], names[i + 1]).getParams().get(0);
+            Type type = McoreFactory.eINSTANCE.createType();
+            type.setName(names[i + 2]);
+            type.setNameRu(names[i + 3]);
+            parameter.getType().add(type);
+            params.getParams().add(parameter);
+        }
+        return params;
     }
 
     /** One signature from pairs of an English and a Russian parameter name. */

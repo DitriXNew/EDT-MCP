@@ -214,7 +214,7 @@ public final class PlatformHelpService
         try
         {
             PlatformDocPage page = docProvider().loadPage(path, version, language);
-            return page == null ? PlatformHelpPage.NONE : new PlatformHelpPage(page::getValue);
+            return page == null ? PlatformHelpPage.NONE : new PlatformHelpPage(page::getValue, id -> optional(page, id));
         }
         catch (FileNotFoundException e)
         {
@@ -225,6 +225,18 @@ public final class PlatformHelpService
         {
             failed(e);
             return PlatformHelpPage.NONE;
+        }
+    }
+
+    private static Boolean optional(PlatformDocPage page, String id)
+    {
+        try
+        {
+            return page.isOptional(id);
+        }
+        catch (LinkageError e) // NOSONAR EDT 2026.1 does not tell it
+        {
+            return null; // NOSONAR unknown is neither yes nor no
         }
     }
 

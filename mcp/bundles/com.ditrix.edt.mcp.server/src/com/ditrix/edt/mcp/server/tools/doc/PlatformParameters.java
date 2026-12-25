@@ -32,18 +32,29 @@ final class PlatformParameters
     static void appendMethodParamSets(StringBuilder sb, EList<ParamSet> paramSets, boolean useRussian,
         PlatformHelpPage page, String fullTextCall)
     {
-        if (paramSets != null && !paramSets.isEmpty())
+        List<List<Parameter>> signatures = signatures(paramSets);
+        for (int i = 0; i < signatures.size(); i++)
         {
-            for (int i = 0; i < paramSets.size(); i++)
+            if (signatures.size() > 1)
             {
-                ParamSet ps = paramSets.get(i);
-                if (paramSets.size() > 1)
-                {
-                    sb.append("**Overload ").append(i + 1).append(":**\n"); //$NON-NLS-1$ //$NON-NLS-2$
-                }
-                appendParamSetDocumentation(sb, ps.getParams(), i, useRussian, page, fullTextCall);
+                sb.append("**Overload ").append(i + 1).append(":**\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            appendParamSetDocumentation(sb, signatures, i, useRussian, page, fullTextCall);
+        }
+    }
+
+    /** The parameters of each signature of a member, in the model's order. */
+    static List<List<Parameter>> signatures(EList<ParamSet> paramSets)
+    {
+        List<List<Parameter>> signatures = new ArrayList<>();
+        if (paramSets != null)
+        {
+            for (ParamSet paramSet : paramSets)
+            {
+                signatures.add(paramSet.getParams() == null ? List.of() : paramSet.getParams());
             }
         }
+        return signatures;
     }
 
     /**
@@ -67,13 +78,13 @@ final class PlatformParameters
     /**
      * Appends parameter set documentation.
      */
-    static void appendParamSetDocumentation(StringBuilder sb, EList<Parameter> params, int overload,
+    static void appendParamSetDocumentation(StringBuilder sb, List<? extends List<Parameter>> signatures, int index,
         boolean useRussian, PlatformHelpPage page, String fullTextCall)
     {
-        if (params != null && !params.isEmpty())
+        if (!signatures.get(index).isEmpty())
         {
             sb.append("**Parameters:**\n"); //$NON-NLS-1$
-            appendParameters(sb, params, overload, useRussian, page, fullTextCall);
+            appendParameters(sb, signatures, index, useRussian, page, fullTextCall);
         }
     }
 
@@ -81,14 +92,16 @@ final class PlatformParameters
      * Appends one signature's parameters, each with its text from the help. The only place that does it: for a
      * global function, a method, an event and a constructor alike.
      *
-     * @param overload the position of the signature among the member's signatures
+     * @param signatures the parameters of every signature of the member
+     * @param index which of the signatures to append
      * @param page the member's help page
      * @param fullTextCall the arguments that give a long text whole; {@code null} when this call already does
      */
-    static void appendParameters(StringBuilder sb, EList<Parameter> params, int overload, boolean useRussian,
-        PlatformHelpPage page, String fullTextCall)
+    static void appendParameters(StringBuilder sb, List<? extends List<Parameter>> signatures, int index,
+        boolean useRussian, PlatformHelpPage page, String fullTextCall)
     {
-        List<String> descriptions = page.parameterDescriptions(params, overload);
+        List<Parameter> params = signatures.get(index);
+        List<String> descriptions = page.parameterDescriptions(signatures, index);
         for (int i = 0; i < params.size(); i++)
         {
             appendParameterDocumentation(sb, params.get(i), useRussian);

@@ -9,6 +9,7 @@ package com.ditrix.edt.mcp.server.tools.doc;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -297,15 +298,24 @@ public class PlatformDocumentationServiceTest
         when(method.getParamSet()).thenReturn(overloads);
         try (HelpFixture fixture = new HelpFixture(method))
         {
-            when(fixture.page.getValue("sv-0-parameter-0")).thenReturn("Value"); //$NON-NLS-1$ //$NON-NLS-2$
-            when(fixture.page.getValue("sv-0-parameter-0-description")).thenReturn("First overload."); //$NON-NLS-1$ //$NON-NLS-2$
-            when(fixture.page.getValue("sv-1-parameter-0")).thenReturn("Value"); //$NON-NLS-1$ //$NON-NLS-2$
-            when(fixture.page.getValue("sv-1-parameter-0-description")).thenReturn("Second overload."); //$NON-NLS-1$ //$NON-NLS-2$
+            // The help lists the variants in the reverse order; only the optional parameter tells them apart.
+            for (String variant : new String[] {"sv-0-", "sv-1-"}) //$NON-NLS-1$ //$NON-NLS-2$
+            {
+                when(fixture.page.getValue(variant + "parameter-0")).thenReturn("Value"); //$NON-NLS-1$ //$NON-NLS-2$
+                when(fixture.page.getValue(variant + "parameter-0-type-0")).thenReturn("String"); //$NON-NLS-1$ //$NON-NLS-2$
+            }
+            when(fixture.page.isOptional("sv-0-parameter-0")).thenReturn(true); //$NON-NLS-1$
+            when(fixture.page.isOptional("sv-1-parameter-0")).thenReturn(false); //$NON-NLS-1$
+            when(fixture.page.getValue("sv-0-parameter-0-description")).thenReturn("May be omitted."); //$NON-NLS-1$ //$NON-NLS-2$
+            when(fixture.page.getValue("sv-1-parameter-0-description")).thenReturn("Always needed."); //$NON-NLS-1$ //$NON-NLS-2$
             String result = renderBuiltin(method, false, fixture.help(false));
-            assertTrue(result.contains("- `Value` (String)\n  First overload.\n")); //$NON-NLS-1$
-            assertTrue(result.contains("- `Value` (String) - *optional*\n  Second overload.\n")); //$NON-NLS-1$
-            assertTrue(result.indexOf("First overload.") < result.indexOf("### Overload 2")); //$NON-NLS-1$ //$NON-NLS-2$
-            assertTrue(result.indexOf("Second overload.") > result.indexOf("### Overload 2")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(result, result.contains("- `Value` (String)\n  Always needed.\n\n### Overload 2\n")); //$NON-NLS-1$
+            assertTrue(result, result.contains("- `Value` (String) - *optional*\n  May be omitted.\n")); //$NON-NLS-1$
+
+            when(fixture.page.isOptional(anyString())).thenThrow(new NoSuchMethodError());
+            result = renderBuiltin(method, false, fixture.help(false));
+            assertFalse("without the proof there is no text", //$NON-NLS-1$
+                result.contains("Always needed.") || result.contains("May be omitted.")); //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 

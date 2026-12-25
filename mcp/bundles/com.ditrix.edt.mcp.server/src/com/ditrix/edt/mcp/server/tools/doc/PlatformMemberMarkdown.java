@@ -65,10 +65,14 @@ final class PlatformMemberMarkdown
         // Parameters directly from Ctor (not via ParamSet)
         EList<Parameter> params = ctor.getParams();
         PlatformHelpPage page = help.memberPage(typeName, MemberKind.CONSTRUCTOR, null, null, ctor.getCode());
+        if (params != null && page.describesAnother(params))
+        {
+            page = PlatformHelpPage.NONE;
+        }
         appendDescription(sb, page.description());
         if (params != null && !params.isEmpty())
         {
-            PlatformParameters.appendParamSetDocumentation(sb, params, 0, useRussian, page,
+            PlatformParameters.appendParamSetDocumentation(sb, List.of(params), 0, useRussian, page,
                 wholeTexts ? null : "`memberType='constructor'`"); //$NON-NLS-1$
         }
         else
@@ -197,14 +201,11 @@ final class PlatformMemberMarkdown
         appendDescription(sb, page.description());
 
         // Event handler parameters - use getParamSet() (via AbstractMethod)
-        EList<ParamSet> paramSets = event.getParamSet();
-        if (paramSets != null)
+        List<List<Parameter>> signatures = PlatformParameters.signatures(event.getParamSet());
+        for (int i = 0; i < signatures.size(); i++)
         {
-            for (int i = 0; i < paramSets.size(); i++)
-            {
-                PlatformParameters.appendParamSetDocumentation(sb, paramSets.get(i).getParams(), i, useRussian, page,
-                    fullTextCall(name, wholeTexts));
-            }
+            PlatformParameters.appendParamSetDocumentation(sb, signatures, i, useRussian, page,
+                fullTextCall(name, wholeTexts));
         }
     }
 }
