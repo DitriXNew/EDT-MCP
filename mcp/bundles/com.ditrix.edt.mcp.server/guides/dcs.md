@@ -104,7 +104,8 @@ while rest:
   body = {xmlChunk: part, offset: offset, totalChars: total}
   if id: body.uploadId = id
   r = dcs(replace schema, expectedHash=hash, body=body)
-  require r is not an error   # any refusal discards the upload: start again at offset 0, no uploadId
+  if r is the busy-model refusal: wait, send the same body again   # the upload is kept
+  require r is not an error   # any other refusal discards the upload: start again at offset 0, no uploadId
   if r is staged: id = r."Upload id"; offset = r."Next offset"
 # the chunk that reaches totalChars returns the normal replace result
 ```
@@ -114,7 +115,9 @@ runs exactly the whole-document `body.xml` replace below (its hash recheck, expo
 and returns its result. Earlier chunks
 answer `chunk staged, not written` with `Upload id`, `Received` and `Next offset`. The first chunk
 is checked against the current hash; every chunk must keep the same `projectName`, `fqn`,
-`expectedHash` and `totalChars` and start at the received length, else the upload is discarded. An
+`expectedHash` and `totalChars` and start at the received length, else the upload is discarded.
+A refusal while EDT reloads a checkout or computes the model comes before staging and keeps the
+upload: wait and send the same chunk with its `uploadId`. An
 `offset:0` chunk with its `uploadId` restarts that upload: it must keep the `projectName` and `fqn`
 (another one discards the upload) but may carry a new `expectedHash` and `totalChars`. An id that is
 not in progress (finished, refused, expired, or never issued) is refused at any offset, so after a
