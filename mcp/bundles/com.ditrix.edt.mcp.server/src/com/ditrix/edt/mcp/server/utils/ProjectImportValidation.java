@@ -88,12 +88,11 @@ public final class ProjectImportValidation
     public static String validateConfigurationBase(String baseProjectName, String label,
         AtomicReference<IProject> resolved)
     {
-        if (WorkspacePaths.projectNameProblem(baseProjectName) != null
-            || !ProjectContext.of(baseProjectName).exists())
+        ProjectContext base = ProjectContext.of(baseProjectName);
+        if (!base.exists())
         {
             return ProjectContext.notFoundMessage(baseProjectName);
         }
-        ProjectContext base = ProjectContext.of(baseProjectName);
         if (!base.isOpen())
         {
             return "Base project '" + baseProjectName + "' is closed. Open it in EDT first."; //$NON-NLS-1$ //$NON-NLS-2$

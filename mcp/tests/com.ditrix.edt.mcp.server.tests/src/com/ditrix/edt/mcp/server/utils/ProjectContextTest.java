@@ -44,6 +44,27 @@ public class ProjectContextTest
     }
 
     @Test
+    public void testANameNoProjectCanHaveIsAProjectThatDoesNotExist()
+    {
+        for (String name : new String[] {"bad/name", "/", ".", ".."}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        {
+            ProjectContext ctx = ProjectContext.of(name);
+            assertNull(name, ctx.project());
+            assertEquals(name, ctx.name());
+            assertFalse(name, ctx.exists());
+            assertFalse(name, ctx.isOpen());
+        }
+    }
+
+    @Test
+    public void testALegalUnknownNameKeepsItsHandle()
+    {
+        ProjectContext ctx = ProjectContext.of("NoSuchProject"); //$NON-NLS-1$
+        assertEquals("NoSuchProject", ctx.project().getName()); //$NON-NLS-1$
+        assertFalse(ctx.exists());
+    }
+
+    @Test
     public void testExistsAndIsOpenAreFalseWithoutProject()
     {
         // exists()/isOpen() must never NPE on the empty context.

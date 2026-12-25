@@ -66,14 +66,16 @@ public final class ProjectContext
     /**
      * Resolves a project handle by name. A {@code null}/empty name short-circuits
      * to an empty context (no workspace access) whose {@link #exists()} is
-     * {@code false}; callers treat that the same as "not found".
+     * {@code false}; callers treat that the same as "not found". A name no
+     * project can have ({@code a/b}) gives the same: the workspace has no handle for it.
      *
      * @param projectName the MCP project name argument (may be {@code null})
      * @return a context wrapping the resolved handle (never {@code null})
      */
     public static ProjectContext of(String projectName)
     {
-        IProject resolved = (projectName == null || projectName.isEmpty())
+        IProject resolved = (projectName == null || projectName.isEmpty()
+            || WorkspacePaths.projectNameProblem(projectName) != null)
             ? null
             : workspaceRoot().getProject(projectName);
         return new ProjectContext(projectName, resolved);

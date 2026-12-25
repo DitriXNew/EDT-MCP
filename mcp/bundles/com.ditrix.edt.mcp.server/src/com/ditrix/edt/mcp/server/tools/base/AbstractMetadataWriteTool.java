@@ -19,7 +19,6 @@ import java.util.function.Supplier;
 
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.core.resources.IProject;
-import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
 
 import com.ditrix.edt.mcp.server.utils.EdtAccess;
@@ -1559,7 +1558,7 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
     private ProjectContext resolveProjectRoot(String projectName, boolean allowNoConfiguration)
     {
         return resolveProjectRoot(projectName,
-            ResourcesPlugin.getWorkspace().getRoot().getProject(projectName), allowNoConfiguration);
+            com.ditrix.edt.mcp.server.utils.ProjectContext.of(projectName).project(), allowNoConfiguration);
     }
 
     /** The same write gate with an already-resolved project, for lifecycle snapshot tests. */

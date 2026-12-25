@@ -298,8 +298,7 @@ public final class WorkspaceProjectImport
         {
             return null;
         }
-        boolean present = WorkspacePaths.projectNameProblem(base) == null && ProjectContext.of(base).exists();
-        if (!present)
+        if (!ProjectContext.of(base).exists())
         {
             return "The " + folder.kind().label() + " '" + folder.name() //$NON-NLS-1$ //$NON-NLS-2$
                 + "' declares Base-Project '" + base + "' (DT-INF/PROJECT.PMF), which is not in the workspace. " //$NON-NLS-1$ //$NON-NLS-2$

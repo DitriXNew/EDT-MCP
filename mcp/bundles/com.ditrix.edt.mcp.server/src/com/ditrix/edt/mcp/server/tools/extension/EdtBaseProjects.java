@@ -23,7 +23,6 @@ import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectImportValidation;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import com.ditrix.edt.mcp.server.utils.UnsavedModelContexts;
-import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -92,7 +91,7 @@ final class EdtBaseProjects implements BaseProjects
     @Override
     public String baseRefusal(String base)
     {
-        if (WorkspacePaths.projectNameProblem(base) != null || !ProjectContext.of(base).exists())
+        if (!ProjectContext.of(base).exists())
         {
             return baseNotFoundMessage(base);
         }
