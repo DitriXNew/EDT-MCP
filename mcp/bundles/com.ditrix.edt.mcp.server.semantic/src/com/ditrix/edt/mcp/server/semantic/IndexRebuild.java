@@ -28,8 +28,8 @@ import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.VECTOR_IDE
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.VECTOR_REASON;
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.VECTOR_REASON_KIND;
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.VECTOR_STORAGE;
+import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.failureReason;
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.indexedProjects;
-import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.reason;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -105,7 +105,7 @@ final class IndexRebuild
             // previously unavailable provider, even if it opened
             // the breaker.
             job.vectorUnavailable = unavailableBeforeCheck != null
-                && (e instanceof ModelStore.ModelUnavailable || unavailableBeforeCheck.equals(reason(e)));
+                && (e instanceof ModelStore.ModelUnavailable || unavailableBeforeCheck.equals(failureReason(e)));
             throw e;
         }
     }
@@ -286,7 +286,7 @@ final class IndexRebuild
                 cache.register(root);
                 if (p.job.vectorError == null) { recordVectorIdentity(p); }
             } catch (IOException e) {
-                p.job.vectorError = reason(e);
+                p.job.vectorError = failureReason(e);
                 if (!p.job.vectorUnavailable) { p.job.failVector(e); }
             }
         } else { p.job.vectorError = providerReason; }
@@ -315,7 +315,7 @@ final class IndexRebuild
                     p.job.priorVectors = p.published.new PriorVectors();
                 }
             } catch (IOException e) {
-                p.job.progress("Cannot reuse published vectors: " + reason(e));
+                p.job.progress("Cannot reuse published vectors: " + failureReason(e));
             }
         }
     }
@@ -964,7 +964,7 @@ final class IndexRebuild
             // EDT can assert while resolving a module's BSL context. ForkJoinTask may copy
             // the assertion without its message. Keep the original diagnostic in the skip report.
             var detail = failure.getCause() instanceof AssertionError cause ? cause : failure;
-            throw new IllegalStateException("EDT module load failed: " + reason(detail), failure);
+            throw new IllegalStateException("EDT module load failed: " + failureReason(detail), failure);
         }
     }
 

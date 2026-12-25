@@ -11,7 +11,7 @@ import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.RETRY_SETT
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.SIDECAR_MODEL_PREPARATION_PENDING;
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.STAMP;
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.WORKSPACE;
-import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.reason;
+import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.failureReason;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -250,7 +250,7 @@ final class IndexJobs
             message = "Previous semantic index writer is still stopping; retry later.";
         } catch (Throwable e) { // NOSONAR record the failed state; an Error is rethrown below
             result = State.FAILED;
-            message = reason(e);
+            message = failureReason(e);
             if (e instanceof Error error) { throw error; }
         } finally {
             finishJob(job, result, message);
@@ -301,7 +301,7 @@ final class IndexJobs
             if (result == State.DONE && !job.clear && !job.automatic && !job.stopping() && !service.draining
                 && vectors != null && job.vectorError == null && job.vectorCount.get() > 0) {
                 try { vectors.provider.prewarmQuery(); }
-                catch (RuntimeException e) { job.progress("Query pre-warm deferred: " + reason(e)); }
+                catch (RuntimeException e) { job.progress("Query pre-warm deferred: " + failureReason(e)); }
             }
             Job queuedNext = job.followUp.get();
             if (queuedNext != null) { active.replace(job.base, job, queuedNext); }
@@ -316,7 +316,7 @@ final class IndexJobs
     /** Prunes the vector cache after a run; a failure is noted on the job. */
     private void pruneCacheAfter(Job job) {
         try { cache.automaticPrune(); }
-        catch (IOException e) { job.progress("Cache maintenance deferred: " + reason(e)); }
+        catch (IOException e) { job.progress("Cache maintenance deferred: " + failureReason(e)); }
     }
 
     /** Prepares the sidecar model, then rebuilds with vectors; a preparation failure is recorded on the job. */

@@ -17,8 +17,8 @@ import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.VECTOR_IDE
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.VECTOR_STORAGE;
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.WORKSPACE;
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.denseNotes;
+import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.failureReason;
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.indexedProjects;
-import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.reason;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -208,7 +208,7 @@ final class IndexSearch
     private String keywordFallbackRoute(IOException e, BooleanSupplier superseded, String script, String codeScript, boolean hybrid) {
         if (Thread.currentThread().isInterrupted()) { throw new java.util.concurrent.CancellationException(); }
         checkSuperseded(superseded);
-        String route = KEYWORD_ONLY_BM_25 + reason(e) + QUERY_SCRIPT + script + CODE_SCRIPT + codeScript
+        String route = KEYWORD_ONLY_BM_25 + failureReason(e) + QUERY_SCRIPT + script + CODE_SCRIPT + codeScript
             + "; requested route " + (hybrid ? "hybrid" : "dense");
         if (e instanceof EmbeddingProvider.QueryNotReady notReady) {
             if (notReady.startup()) { route = "Keyword-only (BM25): the query model is starting; repeat the call in a few seconds"; }
