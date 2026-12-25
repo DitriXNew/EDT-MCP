@@ -1544,23 +1544,6 @@ public class MetadataReferenceService
             }
         }
 
-        private static EventSubscription sourceSubscription(IBmObject object, EStructuralFeature feature)
-        {
-            if (object instanceof EventSubscription subscription
-                && feature == MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE)
-            {
-                return subscription;
-            }
-            // References to produced types originate on the subscription's contained source.
-            if (object instanceof TypeDescription source && feature == McorePackage.Literals.TYPE_DESCRIPTION__TYPES
-                && source.eContainingFeature() == MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE
-                && source.eContainer() instanceof EventSubscription subscription)
-            {
-                return subscription;
-            }
-            return null;
-        }
-
         private void collectProducedTypesReferences(IBmEngine engine, MdObject target)
         {
             MdTypes producedTypes = MdClassUtil.getProducedTypes(target);
@@ -1581,6 +1564,23 @@ public class MetadataReferenceService
                     collectBackReferences(engine, (IBmObject) typeItem, true);
                 }
             }
+        }
+
+        private static EventSubscription sourceSubscription(IBmObject object, EStructuralFeature feature)
+        {
+            if (object instanceof EventSubscription subscription
+                && feature == MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE)
+            {
+                return subscription;
+            }
+            // References to produced types originate on the subscription's contained source.
+            if (object instanceof TypeDescription source && feature == McorePackage.Literals.TYPE_DESCRIPTION__TYPES
+                && source.eContainingFeature() == MdClassPackage.Literals.EVENT_SUBSCRIPTION__SOURCE
+                && source.eContainer() instanceof EventSubscription subscription)
+            {
+                return subscription;
+            }
+            return null;
         }
 
         private void collectPredefinedItemsReferences(IBmEngine engine, MdObject target)
