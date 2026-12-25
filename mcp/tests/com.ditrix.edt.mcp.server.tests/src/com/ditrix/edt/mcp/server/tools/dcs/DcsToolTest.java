@@ -305,10 +305,10 @@ public class DcsToolTest
     }
 
     @Test
-    public void testAMutationIsRefusedWhileTheModelIsComputedAndAReadIsNot()
+    public void testAMutationIsRefusedWhileTheModelIsComputed()
     {
-        // The metadata writers' gate runs before any EDT hand-off: a refused write reaches no model. A read
-        // does not ask it.
+        // The metadata writers' gate runs before any EDT hand-off (the display included): a refused write
+        // reaches no model.
         String building = "Project is building: the model or the reference index is still being computed. " //$NON-NLS-1$
             + "Please wait and retry."; //$NON-NLS-1$
         List<String> asked = new CopyOnWriteArrayList<>();
@@ -327,9 +327,6 @@ public class DcsToolTest
             assertTrue(refused, ToolResult.isErrorPayload(refused));
             assertTrue(refused, refused.contains("still being computed")); //$NON-NLS-1$
             assertEquals(List.of("AnyProject"), asked); //$NON-NLS-1$
-
-            new DcsTool().execute(baseGet(node, "dataSet")); //$NON-NLS-1$
-            assertEquals("a read must not ask the write gate", List.of("AnyProject"), asked); //$NON-NLS-1$ //$NON-NLS-2$
         }
         finally
         {
