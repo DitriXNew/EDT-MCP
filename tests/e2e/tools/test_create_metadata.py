@@ -3073,6 +3073,16 @@ def test_missing_fqn_is_error():
 
 
 @e2e_test(tool="create_metadata", kind="write-metadata")
+def test_project_name_with_a_separator_is_not_found():
+    """No project can have such a name; the answer is the one an unknown project gets."""
+    bogus = "bad/name"
+    r = call("create_metadata", {"projectName": bogus, "fqn": "Catalog.E2EShouldNotExist"})
+    e = assert_error(r, "a project name with a separator")
+    assert_error_quality(e, names=["Project not found: " + bogus], suggests=["list_projects"])
+    assert_no_diff("a rejected create must not change the project")
+
+
+@e2e_test(tool="create_metadata", kind="write-metadata")
 def test_nonexistent_project_is_error():
     bogus = "NoSuchProject_ZZZ_e2e"
     r = call("create_metadata", {"projectName": bogus, "fqn": "Catalog.E2EShouldNotExist"})

@@ -473,6 +473,16 @@ def test_empty_object_fqns_array_is_error():
 
 
 @e2e_test(tool="get_metadata_details", kind="read")
+def test_project_name_with_a_separator_is_not_found():
+    """No project can have such a name; the answer is the one an unknown project gets."""
+    bogus = "bad/name"
+    r = call("get_metadata_details", {"projectName": bogus, "objectFqns": ["Catalog.Catalog"]})
+    e = assert_error(r, "a project name with a separator")
+    assert_error_quality(e, names=["Project not found: " + bogus], suggests=["list_projects"])
+    assert_no_diff("a rejected call must not change the project")
+
+
+@e2e_test(tool="get_metadata_details", kind="read")
 def test_nonexistent_project_is_error():
     bogus = "NoSuchProject_zzz"
     r = call("get_metadata_details", {
