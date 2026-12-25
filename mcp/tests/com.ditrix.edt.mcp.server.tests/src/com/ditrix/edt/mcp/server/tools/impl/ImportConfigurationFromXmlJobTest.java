@@ -179,7 +179,7 @@ public class ImportConfigurationFromXmlJobTest
         String expected = ImportConfigurationFromXmlTool.renderImportAnswer(projectName,
             dump.toAbsolutePath().normalize(),
             WorkspacePaths.isOutsideWorkspace(dump.toAbsolutePath().normalize()), new StartOutcome(StartPhase.STARTED, null),
-            AMPLE_START_BUDGET_MS);
+            AMPLE_START_BUDGET_MS, null, com.ditrix.edt.mcp.server.utils.BinaryToXmlConverter.dumpKind(dump));
         assertEquals(expected, answer);
         assertFalse(answer, answer.contains("Pending"));
         assertNull("the claim is gone when the answer is", ImportConfigurationFromXmlTool.importClaimedAt(projectName));
