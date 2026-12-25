@@ -26,6 +26,7 @@ import static com.ditrix.edt.mcp.server.tools.dcs.DcsXmlArguments.validateFormat
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.UnaryOperator;
 
 import com.ditrix.edt.mcp.server.tools.dcs.DcsWriteValidation.ValidationScope;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
@@ -42,6 +43,24 @@ import com.google.gson.JsonParser;
 final class DcsDispatch
 {
     private DcsDispatch() { }
+
+    /**
+     * The gate a mutation asks before any EDT hand-off, with the project name; {@code null} admits the write.
+     * Replaceable by tests only.
+     */
+    static volatile UnaryOperator<String> writeGate = DcsDispatch::writeGateError; // NOSONAR a test seam, only ever replaced whole
+
+    /**
+     * The gate of the metadata writers: a project this server just switched to another branch still holds the
+     * previous branch's model until EDT reloads it, and a DCS write now would be exported over the checked-out
+     * files (#922); while EDT computes the model, the natural-key lookup of an upsert reads a model the other
+     * writers refuse to touch.
+     */
+    static String writeGateError(String projectName)
+    {
+        String reload = ProjectStateChecker.checkoutReloadErrorOrNull(projectName);
+        return reload != null ? reload : ProjectStateChecker.modelBuildingErrorOrNull(projectName);
+    }
 
     record Call(String projectName, String rawFqn, String action, String type, String body,
         String expectedHash, String language, String format)
@@ -74,6 +93,14 @@ final class DcsDispatch
 
         private String dispatchCall(DcsAddress address, Integer limit, int offset, long startedAtMs)
         {
+            if (isMutation(action))
+            {
+                String refusal = writeGate.apply(projectName);
+                if (refusal != null)
+                {
+                    return ToolResult.error(refusal).toJson();
+                }
+            }
             var display = ReadToolExecution.defaultDisplayExecutor();
             if (display == null)
             {
@@ -96,13 +123,6 @@ final class DcsDispatch
             }
             else if (isMutation(action))
             {
-                // A project this server just switched to another branch still holds the previous branch's model until
-                // EDT reloads it; a DCS write now would be exported over the checked-out files (#922).
-                String reload = ProjectStateChecker.checkoutReloadErrorOrNull(projectName);
-                if (reload != null)
-                {
-                    return ToolResult.error(reload).toJson();
-                }
                 JsonObject parsedBody = ACTION_REMOVE.equals(action) ? null
                     : JsonParser.parseString(body).getAsJsonObject();
                 WriteScope writeScope = new WriteScope();
