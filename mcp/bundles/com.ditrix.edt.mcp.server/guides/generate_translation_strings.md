@@ -14,6 +14,7 @@ Generates translation strings (`.lstr` / `.trans` / `.dict`) for a 1C configurat
 - **collectInterface** (boolean, optional, default true) - collect interface keys (the `.lstr` strings).
 - **collectModel** (boolean, optional, default true) - collect model keys (the `.trans` strings).
 - **collectModelType** (string, optional, default `ANY`) - how model strings are collected; see the Modes section below.
+- A call that collects nothing (`collectInterface` false, and `collectModel` false or `collectModelType` `NONE`) is refused.
 - **fillUpType** (string, optional, default `NOT_FILLUP`) - how new keys are pre-filled; see the Modes section below.
 - **providerId** (string, optional) - translation provider ID, used **only** when `fillUpType=FROM_PROVIDER`. Required in that case; call `get_translation_project_info` to list available providers (e.g. `com.e1c.langtool.history.externalTranslationProvider`).
 

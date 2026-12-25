@@ -76,6 +76,7 @@ For a LOOSE `objects` fragment the offset is NOT known - the entry may start on 
 
 ## Gotchas
 - A `Checks skipped` line names each project whose checks EDT skips (setting `Disable massive checks computation`, or `-DdisableProjectChecks`): problems may be missing there, so an empty answer is not a clean project. With the setting on, `revalidate_objects` with `objects` still checks the objects you name.
+- A `Still building (markers may be incomplete)` line, on a call without `projectName`, names each project EDT is still building; a named project that is building is refused instead.
 - Markers whose location cannot be resolved are NOT dropped: without an `objects` filter they appear with a `<unresolved: project>` placeholder (a trailing warning counts them); with an `objects` filter they are excluded (membership cannot be tested) and a separate warning counts them. Run `clean_project` / `revalidate_objects` to refresh stale markers.
 - `severity` matches exactly; to see everything at or above a level, omit it and read the `Check code` / severity yourself, or call once per band.
 - The `objects` match is a substring of the location, so an overly short fragment can over-match, and a MISSPELT entry silently matches nothing and reads exactly like a clean object. That is inherent to a substring filter: when you need to know whether the object exists, use `objectFqns`.

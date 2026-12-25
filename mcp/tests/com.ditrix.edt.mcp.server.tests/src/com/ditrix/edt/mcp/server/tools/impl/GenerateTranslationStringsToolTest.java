@@ -186,4 +186,15 @@ public class GenerateTranslationStringsToolTest
         });
         assertTrue(result, result.contains("waitSeconds must be an integer from 0 to 45")); //$NON-NLS-1$
     }
+
+    @Test
+    public void aCallThatCollectsNothingIsRefused()
+    {
+        assertNull(GenerateTranslationStringsTool.nothingToCollectError(true, false, "NONE")); //$NON-NLS-1$
+        assertNull(GenerateTranslationStringsTool.nothingToCollectError(false, true, "ANY")); //$NON-NLS-1$
+        String off = GenerateTranslationStringsTool.nothingToCollectError(false, false, "ANY"); //$NON-NLS-1$
+        assertTrue(off, off.contains("Nothing to collect: collectInterface is false and collectModel is false")); //$NON-NLS-1$
+        String none = GenerateTranslationStringsTool.nothingToCollectError(false, true, "none"); //$NON-NLS-1$
+        assertTrue(none, none.contains("collectModelType is NONE")); //$NON-NLS-1$
+    }
 }

@@ -339,7 +339,7 @@ final class ComparisonReport
     {
         if (treeStatus == ComparisonNodeStatus.FINISHED)
         {
-            return "finished"; //$NON-NLS-1$
+            return ComparisonTreeReport.Header.FINISHED;
         }
         if (treeStatus == null)
         {

@@ -141,6 +141,10 @@ public final class ProjectProblems
             final Set<String> finalObjects = ObjectScopeFilter.variants(objects, exactScope);
 
             IProject indexProject = MarkerRows.indexProject(projectName);
+            // Read BEFORE the markers: a build that ends while they are collected still left them
+            // incomplete, and reading the state afterwards would drop the warning.
+            List<String> stillBuilding = projectName == null || projectName.isEmpty()
+                ? ProblemWarnings.stillBuilding() : List.of();
             Set<String> moduleIds = modules.objectIds();
             Map<IProject, List<Marker>> markersByProject = MarkerRows.groupMarkersByProject(markerManager,
                 projectName, indexProject, finalSeverityFilter, moduleIds);
@@ -184,6 +188,7 @@ public final class ProjectProblems
             // A named module that was never written is a provable miss, not a clean module.
             modules.appendWithoutFileNote(md);
             ProblemWarnings.appendSkippedChecks(md, SkippedChecks.of(projectName));
+            ProblemWarnings.appendStillBuilding(md, stillBuilding);
 
             return md.toString();
         }

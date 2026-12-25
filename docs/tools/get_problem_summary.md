@@ -37,6 +37,7 @@ Without any of the parameters above except `projectName`: Markdown with an **Ove
 
 ## Notes & gotchas
 - A `Checks skipped` line names each project whose checks EDT skips (setting `Disable massive checks computation`, or `-DdisableProjectChecks`): problems may be missing there, so an empty answer is not a clean project. With the setting on, `revalidate_objects` with `objects` still checks the objects you name.
+- A `Still building (markers may be incomplete)` line, on a call without `projectName`, names each project EDT is still building; a named project that is building is refused instead.
 - Counts only - it never lists the individual problems. Follow up with `get_project_errors` for the detailed markers (file, line, message), or `get_markers` for bookmarks/tasks.
 - The severities are EDT's own marker severities, not a simple error/warning split.
 - There is no "new since" filter: EDT re-creates every marker of a module each time it re-validates it, so a marker's time says when it was last checked, not when the problem appeared. To see what an edit changed, compare a `groupBy` summary taken before and after it.

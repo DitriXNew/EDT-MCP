@@ -164,6 +164,11 @@ public class GenerateTranslationStringsTool implements IMcpTool
         {
             return opts.error;
         }
+        String nothing = nothingToCollectError(collectInterface, collectModel, opts.collectModelType);
+        if (nothing != null)
+        {
+            return nothing;
+        }
 
         try
         {
@@ -257,6 +262,22 @@ public class GenerateTranslationStringsTool implements IMcpTool
         // Apply defaults for optional parameters.
         if (storageId == null || storageId.isEmpty()) storageId = DEFAULT_STORAGE_ID;
         return validateModelOptions(storageId, collectModelType, fillUpType, providerId);
+    }
+
+    /**
+     * The refusal for a call that collects nothing: interface strings off, and model strings off or
+     * in mode NONE. Language Tool would run and report success over an untouched dictionary.
+     */
+    static String nothingToCollectError(boolean collectInterface, boolean collectModel, String collectModelType)
+    {
+        if (collectInterface || collectModel && !"NONE".equalsIgnoreCase(collectModelType)) //$NON-NLS-1$
+        {
+            return null;
+        }
+        return ToolResult.error("Nothing to collect: " + COLLECT_INTERFACE + " is false and " //$NON-NLS-1$ //$NON-NLS-2$
+            + (collectModel ? COLLECT_MODEL_TYPE + " is NONE" : COLLECT_MODEL + " is false") //$NON-NLS-1$ //$NON-NLS-2$
+            + ", so no string would be generated. Enable " + COLLECT_INTERFACE + " or " + COLLECT_MODEL //$NON-NLS-1$ //$NON-NLS-2$
+            + " with a " + COLLECT_MODEL_TYPE + " other than NONE.").toJson(); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static Options validateModelOptions(String storageId, String collectModelType,

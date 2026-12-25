@@ -342,6 +342,34 @@ def test_releasing_a_finished_comparison_frees_the_slot():
     assert_no_diff("releasing a comparison must not touch the project")
 
 
+@e2e_test(tool="compare_configurations", kind="action")
+def test_a_misspelled_scope_entry_is_named_once_the_comparison_finished():
+    """A misspelled name is a legal scope that selects nothing, so the finished report has to
+    name it. EDT still builds a node for every object of the requested type and never compares
+    the children of those outside the scope: they stay "not compared yet" for good, and the line
+    must not wait for them.
+
+    Mutation check: gate the line on the not-compared counter instead of the comparison state
+    and it never appears here.
+    """
+    first = _start(scope=["Catalog.Catalgo"], waitSeconds=25)
+    assert_ok(first, "start a comparison scoped to a misspelled catalog name")
+    job_id = _job_id(first)
+    try:
+        text = first.text or ""
+        if "# Background job: running" in text:
+            raise E2ESkip("the comparison was still running after the start call's wait")
+        # A terminal job must carry the report: a failed or empty job is not a reason to skip.
+        assert_contains(text, "# Comparison:", "a terminal comparison job must carry its report")
+        if "| state | finished |" not in text:
+            raise E2ESkip("EDT was rebuilding the tree when the report read it")
+        assert_contains(text, "Requested but not found on any side: `Catalog.Catalgo`",
+                        "a finished report must name the scope entry that selected nothing")
+    finally:
+        _finish(job_id)
+    assert_no_diff("a scoped comparison must not touch the project")
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # ERROR QUALITY — nothing is started, so nothing needs cancelling
 # ──────────────────────────────────────────────────────────────────────────────
