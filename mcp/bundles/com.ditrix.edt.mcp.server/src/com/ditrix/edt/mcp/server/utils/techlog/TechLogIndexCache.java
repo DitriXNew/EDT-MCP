@@ -3,7 +3,6 @@
 package com.ditrix.edt.mcp.server.utils.techlog;
 
 import static com.ditrix.edt.mcp.server.utils.techlog.TechLogReader.CACHE_WEIGHT;
-import static com.ditrix.edt.mcp.server.utils.techlog.TechLogReader.time;
 import static com.ditrix.edt.mcp.server.utils.techlog.TechLogSources.capture;
 import static com.ditrix.edt.mcp.server.utils.techlog.TechLogSources.sources;
 
@@ -43,8 +42,9 @@ final class TechLogIndexCache
         Path path = TechLogSources.realPath(named);
         long deadline = System.nanoTime() + budgetSeconds * 1_000_000_000L;
         List<Source> sources = sources(path, named, deadline);
-        LocalDateTime lower = bound(from, LocalDateTime.MIN);
-        LocalDateTime upper = bound(to, LocalDateTime.MAX);
+        LocalDateTime lower = from == null || from.isBlank() ? LocalDateTime.MIN : TechLogReader.lowerBound(from);
+        LocalDateTime upper = to == null || to.isBlank() ? LocalDateTime.MAX : TechLogReader.upperBound(to);
+        TechLogReader.requireOrdered(from, to);
         if (lower.isAfter(upper)) throw new IllegalArgumentException("from must be <= to; use ISO date-times.");
         String signature = path + sources.toString() + budgetMb + ":" + budgetSeconds + ":" + from + ":" + to;
         Index cached;
@@ -63,11 +63,6 @@ final class TechLogIndexCache
         }
         cache(signature, index, generation);
         return index.with(capture(named));
-    }
-
-    private static LocalDateTime bound(String value, LocalDateTime fallback)
-    {
-        return value == null || value.isBlank() ? fallback : time(value);
     }
 
     private static void cache(String signature, Index index, long generation)
