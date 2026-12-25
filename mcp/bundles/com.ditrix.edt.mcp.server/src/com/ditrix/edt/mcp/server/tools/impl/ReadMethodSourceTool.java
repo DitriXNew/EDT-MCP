@@ -844,10 +844,12 @@ public class ReadMethodSourceTool implements IMcpTool
             .put(KEY_END_LINE, endLine);
         if (sourceText != null)
         {
-            List<String> nodeLines = List.of(sourceText.split("\\R", -1)); //$NON-NLS-1$
+            List<String> nodeLines = List.of(sourceText.split("\\r\\n|\\n|\\r", -1)); //$NON-NLS-1$
             // The node text starts with the hidden text before the method (line break, blank lines, doc comment)
-            // and ends at endLine, so its lines are counted back from there.
-            fm.put(KEY_DECLARATION_LINE, endLine - nodeLines.size() + declarationLine(nodeLines, 1, nodeLines.size()));
+            // and ends at endLine, so its lines are counted back from there; the line breaks are the ones the
+            // parser counts. A node with no keyword line gives startLine, never a line of the hidden text.
+            fm.put(KEY_DECLARATION_LINE, Math.max(startLine,
+                endLine - nodeLines.size() + declarationLine(nodeLines, 1, nodeLines.size())));
         }
 
         StringBuilder sb = new StringBuilder();

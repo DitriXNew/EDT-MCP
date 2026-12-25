@@ -740,6 +740,29 @@ public class ReadMethodSourceToolTest
     }
 
     @Test
+    public void testTheNodeTextFallbackCountsOnlyTheLineBreaksTheParserCounts()
+    {
+        // U+2028 in a string literal is not a line break for the parser, so it moves nothing.
+        CountingAccess access = emfAccess();
+        access.unreadable = true;
+        access.nodeText = "\n\n// Doc\n&AtServer\nProcedure Test() X = \"a\u2028b\";\nEndProcedure"; //$NON-NLS-1$
+        String answer = new ReadMethodSourceTool(access).readViaEmf(null, PROJECT, PATH, List.of("Test"), false); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("\nendLine: 10\ndeclarationLine: 9\n")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheNodeTextFallbackWithNoKeywordLineGivesTheStartLine()
+    {
+        CountingAccess access = emfAccess();
+        access.unreadable = true;
+        access.nodeText = "\n\n// Doc\n&AtServer\nTest()\nEndProcedure"; //$NON-NLS-1$
+        String answer = new ReadMethodSourceTool(access).readViaEmf(null, PROJECT, PATH, List.of("Test"), false); //$NON-NLS-1$
+        java.util.regex.Matcher start = java.util.regex.Pattern.compile("\nstartLine: (\\d+)\n").matcher(answer); //$NON-NLS-1$
+        assertTrue(answer, start.find());
+        assertTrue(answer, answer.contains("\ndeclarationLine: " + start.group(1) + "\n")); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    @Test
     public void testBothPathsAgreeOnTheSingleNameAnswerOfAnExportedMethod()
     {
         CountingAccess emf = emfAccess(true);
