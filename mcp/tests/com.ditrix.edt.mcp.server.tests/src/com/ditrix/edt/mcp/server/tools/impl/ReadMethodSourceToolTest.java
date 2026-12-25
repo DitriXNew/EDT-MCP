@@ -733,6 +733,44 @@ public class ReadMethodSourceToolTest
     }
 
     @Test
+    public void testTheDeclarationLineFollowsDirectivesOnTheKeywordLine()
+    {
+        // A directive may stand before the keyword on its own line; the declaration is that line, not the first one.
+        assertEquals(2, ReadMethodSourceTool.declarationLine(
+            List.of("&AtServer", "&Before(\"Base\") Procedure Hook()", "EndProcedure"), 1, 3)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals(2, ReadMethodSourceTool.declarationLine(
+            List.of("&\u041D\u0430\u0421\u0435\u0440\u0432\u0435\u0440\u0435", //$NON-NLS-1$
+                "&\u041F\u0435\u0440\u0435\u0434(\"Base\") \u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430 Hook()", //$NON-NLS-1$
+                "\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B"), 1, 3)); //$NON-NLS-1$
+        assertEquals(1, ReadMethodSourceTool.declarationLine(
+            List.of("&AtClient Async Procedure Hook()", "EndProcedure"), 1, 2)); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("a directive alone is not a declaration", 3, ReadMethodSourceTool.declarationLine( //$NON-NLS-1$
+            List.of("&AtServer", "&Before(\"Base\")", "Procedure Hook()", "EndProcedure"), 1, 4)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    @Test
+    public void testADirectiveOnTheKeywordLineIsFoundOnBothModelPaths()
+    {
+        // The text scan refuses such a method by name, so only the model reads it: from the module file, and from
+        // the node's own text when the file cannot be read.
+        CountingAccess model = new CountingAccess();
+        model.lines = List.of("&AtServer", "&Before(\"Base\") Procedure Test()", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Module module = BslFactory.eINSTANCE.createModule();
+        Procedure test = BslFactory.eINSTANCE.createProcedure();
+        test.setName("Test"); //$NON-NLS-1$
+        module.getMethods().add(test);
+        model.spans.put(test, new int[] { 1, 3 });
+        model.module = module;
+        String file = new ReadMethodSourceTool(model).readViaEmf(null, PROJECT, PATH, List.of("Test"), false); //$NON-NLS-1$
+        assertTrue(file, file.contains("\nstartLine: 1\nendLine: 3\ndeclarationLine: 2\n")); //$NON-NLS-1$
+        CountingAccess node = emfAccess();
+        node.unreadable = true;
+        node.nodeText = "&AtServer\n&Before(\"Base\") Procedure Test()\nEndProcedure"; //$NON-NLS-1$
+        String fallback = new ReadMethodSourceTool(node).readViaEmf(null, PROJECT, PATH, List.of("Test"), false); //$NON-NLS-1$
+        assertTrue(fallback, fallback.contains("\nstartLine: 8\nendLine: 10\ndeclarationLine: 9\n")); //$NON-NLS-1$
+    }
+
+    @Test
     public void testTheNodeTextFallbackCountsTheHiddenTextBeforeTheMethodOnce()
     {
         // EDT gives the node text from its total offset: the line break after the previous method, a blank line
