@@ -291,6 +291,91 @@ public class MovePlanTest
         assertEquals(METHOD + REMAINING, MoveWrites.read(scope.source()).text());
     }
 
+    private java.nio.file.Path createOutsideEdt(String path)
+    {
+        try
+        {
+            var file = fixture.project().getLocation().toFile().toPath().resolve(path);
+            java.nio.file.Files.createDirectories(file.getParent());
+            return java.nio.file.Files.writeString(file, "Old.SendOrder();");
+        }
+        catch (java.io.IOException e)
+        {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    private static void deleteOutsideEdt(java.nio.file.Path path)
+    {
+        try
+        {
+            java.nio.file.Files.delete(path);
+        }
+        catch (java.io.IOException e)
+        {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * EDT has no resource for these files yet, so only a listing of the disk can find them. The rule is held as in the
+     * write, which also keeps Eclipse from refreshing the project in the background between two assertions.
+     */
+    @Test(timeout = 60_000)
+    public void aFileCreatedOutsideEdtIsFoundByEveryDiskCheckIncludingThePreview() throws Exception
+    {
+        var workspace = fixture.project().getWorkspace();
+        workspace.run(monitor -> checkFilesCreatedOutsideEdt(), workspace.getRoot(), 0, null);
+    }
+
+    private void checkFilesCreatedOutsideEdt() throws org.eclipse.core.runtime.CoreException
+    {
+        fixture.file("src/Documents/Orders/Forms/Item/Form.form", "<form/>");
+        var before = inventory();
+        createOutsideEdt("src/Documents/Orders/Notes.txt");
+        assertNoProblem(before);
+        for (String path : List.of("src/Documents/Orders/ObjectModule.bsl", "src/Documents/Orders/Orders.mdo",
+            "src/Documents/Orders/Forms/Item/Other.form", "src/Documents/Orders/Forms/Item/MODULE.BSL",
+            "src/Documents/Fresh/ObjectModule.bsl", "src/CommonModules/Fresh/Ext/Module.bsl"))
+        {
+            var file = createOutsideEdt(path);
+            long stale = System.nanoTime() - MoveInventory.FRESH_NANOS - 1;
+            for (String problem : java.util.Arrays.asList(before.recheck(() -> false),
+                before.recheckUnderRule(stale, () -> false)))
+            {
+                assertTrue(path + ": " + problem, problem != null && problem.contains("not in EDT yet"));
+            }
+            var refusal = assertThrows(path, IllegalStateException.class, this::inventory);
+            assertTrue(refusal.getMessage(), refusal.getMessage().contains("not in EDT yet"));
+            deleteOutsideEdt(file);
+            if (path.contains("Fresh"))
+            {
+                // An empty folder is refused as well: what it will hold is not known.
+                assertTrue(before.recheck(() -> false).contains("Fresh"));
+                for (var folder = file.getParent(); folder.toString().contains("Fresh"); folder = folder.getParent())
+                {
+                    deleteOutsideEdt(folder);
+                }
+            }
+            assertNoProblem(before);
+        }
+    }
+
+    @Test
+    public void aCallerCreatedOutsideEdtDuringConsentStopsTheWriteBeforeTheRule() throws Exception
+    {
+        MoveOperation operation = new MoveOperation();
+        Request confirm = request(0, plan(request(0, null)).revision().hash());
+        var gate = WriteStartGate.of(() -> false, () -> { fail("unexpected write"); return false; }, 1);
+        String answer = operation.finish(confirm, plan(confirm), gate, consent -> {
+            createOutsideEdt("src/Documents/Fresh/ObjectModule.bsl");
+            return ConsentDecision.ALLOW;
+        }, ignored -> { throw new AssertionError("no check saw the new caller"); });
+        var error = JsonParser.parseString(answer).getAsJsonObject().get("error").getAsString();
+        assertTrue(error, error.contains("Fresh") && error.contains("Nothing was written"));
+        assertEquals(METHOD + REMAINING, MoveWrites.read(scope.source()).text());
+    }
+
     /** One such module must not stop every move in the configuration, and must not go unmentioned either. */
     @Test
     public void aModuleSuppliedWithoutSourceTextIsListedAndOtherUnreadableBytesStopTheScan() throws Exception

@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -21,7 +22,11 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
+import org.eclipse.core.filesystem.EFS;
+import org.eclipse.core.filesystem.IFileStore;
+import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IResourceProxy;
@@ -69,9 +74,9 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
                     }
                 }))
                 {
-                    throw Refusals.state("Incomplete source inventory in " + project.getName()
-                        + ". Check the source folder and retry.");
+                    throw incomplete(project);
                 }
+                requireNothingNewOnDisk(folder, expired);
             }
             catch (CoreException e)
             {
@@ -85,6 +90,73 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
             stamps.put(file, file.getModificationStamp());
         }
         return new MoveInventory(projects, stamps, metadata);
+    }
+
+    private static IllegalStateException incomplete(IProject project)
+    {
+        return Refusals.state("Incomplete source inventory in " + project.getName()
+            + ". Check the source folder and retry.");
+    }
+
+    /** The resource tree holds only what EDT has read, so a caller created by another program needs a disk listing. */
+    private static void requireNothingNewOnDisk(IFolder source, BooleanSupplier expired) throws CoreException
+    {
+        List<IFolder> folders = new ArrayList<>();
+        source.accept(proxy -> {
+            if (proxy.getType() != IResource.FOLDER)
+            {
+                return false;
+            }
+            folders.add((IFolder)proxy.requestResource());
+            return true;
+        }, IResource.NONE);
+        InOrderPool.forEachInOrder(folders, MoveInventory::newOnDisk, expired, InOrderPool.defaultThreads(),
+            "MCP-move-disk", (index, found) -> {
+                if (found == null)
+                {
+                    throw incomplete(source.getProject());
+                }
+                if (!found.isEmpty())
+                {
+                    throw Refusals.state(found);
+                }
+            });
+    }
+
+    /** @return the refusal for a module, form, metadata object or folder EDT has not read yet, otherwise empty */
+    private static String newOnDisk(IFolder folder)
+    {
+        try
+        {
+            Set<String> known = new HashSet<>();
+            for (IResource member : folder.members(IContainer.INCLUDE_HIDDEN | IContainer.INCLUDE_TEAM_PRIVATE_MEMBERS))
+            {
+                known.add(member.getName());
+            }
+            IFileStore store = EFS.getStore(folder.getLocationURI());
+            for (String name : store.childNames(EFS.NONE, null))
+            {
+                if (known.contains(name))
+                {
+                    continue;
+                }
+                boolean scanned = isScanned(name);
+                // The platform's own check applies the project's resource filters: EDT never reads a filtered file.
+                if ((scanned || store.getChild(name).fetchInfo().isDirectory())
+                    && !folder.isSynchronized(IResource.DEPTH_ONE))
+                {
+                    return (scanned ? label(folder.getFile(name))
+                        : folder.getProject().getName() + " / " + folder.getFolder(name).getProjectRelativePath())
+                        + " is on disk but not in EDT yet. Refresh the project and preview again.";
+                }
+            }
+            return "";
+        }
+        catch (CoreException e)
+        {
+            throw Refusals.state("Cannot list " + folder.getProject().getName() + " / "
+                + folder.getProjectRelativePath() + ". Refresh the project and preview again.");
+        }
     }
 
     /** @param withoutSource receives each module supplied without source text: nobody can read or edit its calls */
@@ -165,6 +237,12 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
         }
     }
 
+    /** Whether a file with this name can hold a call or change how one is bound. */
+    private static boolean isScanned(String name)
+    {
+        return isMetadata(name) || name.toLowerCase(Locale.ROOT).endsWith(".bsl");
+    }
+
     private static boolean isMetadata(String name)
     {
         String lower = name.toLowerCase(Locale.ROOT);
@@ -174,10 +252,21 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
     /**
      * Compares every file with the disk, including previously irrelevant files and newly added callers. It costs
      * seconds on a large configuration, so the write runs it just before it waits for the workspace rule.
+     * Nothing locks the disk against other programs: a file they create or edit after this check is not seen
+     * unless EDT refreshes it before the write.
      */
     String recheck(BooleanSupplier expired)
     {
-        MoveInventory current = capture(projects, expired);
+        MoveInventory current;
+        try
+        {
+            current = capture(projects, expired);
+        }
+        catch (IllegalStateException refusal)
+        {
+            if (!(refusal instanceof Refusals.Marker)) throw refusal;
+            return refusal.getMessage();
+        }
         if (!metadata.equals(current.metadata()))
         {
             return METADATA_CHANGED;
@@ -197,7 +286,7 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
 
     /**
      * Under the workspace rule nobody can change the resource tree, so comparing it in memory covers every edit made
-     * in EDT since the scan. An edit outside EDT is found by {@link #recheck}: run it again when it is no longer fresh.
+     * in EDT since the scan. A change outside EDT is found by {@link #recheck}: run it again when it is no longer fresh.
      */
     String recheckUnderRule(long diskCheckedAt, BooleanSupplier expired)
     {
@@ -240,7 +329,7 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
     private static String compare(IResourceProxy proxy, Map<IFile, Long> left)
     {
         boolean owner = isMetadata(proxy.getName());
-        if (!owner && !proxy.getName().toLowerCase(Locale.ROOT).endsWith(".bsl"))
+        if (!isScanned(proxy.getName()))
         {
             return null;
         }
