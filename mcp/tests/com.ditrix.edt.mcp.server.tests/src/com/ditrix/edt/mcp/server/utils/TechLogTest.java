@@ -105,6 +105,27 @@ public class TechLogTest
         }
         finally { java.util.TimeZone.setDefault(previous); }
     }
+    @Test public void aWindowOverTheRepeatedHourKeepsTheEventsOfBothOccurrences() throws Exception
+    {
+        // In London the clocks go back at 02:00 BST on 2026-10-25, so 01:00-02:00 is written twice. 00:30Z is 01:30
+        // in the first occurrence and 01:30Z is 01:30 in the second; converted one by one, the window was empty.
+        java.util.TimeZone previous = java.util.TimeZone.getDefault();
+        try
+        {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/London"));
+            assertEquals(java.time.LocalDateTime.parse("2026-10-25T01:00"), TechLogReader.lowerBound("2026-10-25T00:30:00Z"));
+            assertEquals(java.time.LocalDateTime.parse("2026-10-25T02:00"), TechLogReader.upperBound("2026-10-25T01:30:00Z"));
+            // A bound in the other occurrence, or outside the repeated hour, is converted as before.
+            assertEquals(java.time.LocalDateTime.parse("2026-10-25T01:30"), TechLogReader.lowerBound("2026-10-25T01:30:00Z"));
+            assertEquals(java.time.LocalDateTime.parse("2026-10-25T01:30"), TechLogReader.upperBound("2026-10-25T00:30:00Z"));
+            assertEquals(java.time.LocalDateTime.parse("2026-10-25T03:00"), TechLogReader.upperBound("2026-10-25T03:00:00Z"));
+            assertEquals(java.time.LocalDateTime.parse("2026-10-25T01:30"), TechLogReader.lowerBound("2026-10-25T01:30"));
+            // Written at 01:20 in the second occurrence, 01:20Z: inside the instant window.
+            Path log = file(event("CALL", "1").replace("2026-11-15T23:43:10", "2026-10-25T01:20:00") + "\n");
+            assertEquals(1, TechLogReader.read(log, 1, 10, "2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z").events.size());
+        }
+        finally { java.util.TimeZone.setDefault(previous); }
+    }
     @Test public void problemsOmitSubMillisecondSlowGroupsButKeepErrorsAndFullDetails() throws Exception
     {
         var index = TechLogReader.read(file(event("CALL", "999").replace("}", ",\"Context\":\"tiny-call\"}") + "\n"

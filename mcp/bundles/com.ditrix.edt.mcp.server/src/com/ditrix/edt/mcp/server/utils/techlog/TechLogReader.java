@@ -12,6 +12,8 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.zone.ZoneOffsetTransition;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -102,6 +104,41 @@ public final class TechLogReader
         // An explicit offset names an instant: convert it to the local time the log is written in, not drop it.
         try { return OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime(); }
         catch (java.time.format.DateTimeParseException e) { return LocalDateTime.parse(value); }
+    }
+
+    /** The {@code from} bound of a window in the log's clock: {@link #time}, widened over a repeated hour. */
+    public static LocalDateTime lowerBound(String value)
+    {
+        return bound(value, true, ZoneId.systemDefault());
+    }
+
+    /** The {@code to} bound of a window in the log's clock: {@link #time}, widened over a repeated hour. */
+    public static LocalDateTime upperBound(String value)
+    {
+        return bound(value, false, ZoneId.systemDefault());
+    }
+
+    /**
+     * A window bound converted to the local time the log is written in. When the clocks go back, the log writes
+     * the repeated hour twice without an offset, so an instant in it cannot be told from the other occurrence:
+     * a {@code from} in the first occurrence moves down to the start of the repeated hour, and a {@code to} in
+     * the second moves up to its end. The window then holds every event of the instant window, and at most some
+     * of the other occurrence; converted one by one, the two bounds could meet or cross.
+     */
+    static LocalDateTime bound(String value, boolean lower, ZoneId zone)
+    {
+        OffsetDateTime instant;
+        try { instant = OffsetDateTime.parse(value); }
+        catch (java.time.format.DateTimeParseException e) { return LocalDateTime.parse(value); }
+        ZonedDateTime local = instant.atZoneSameInstant(zone);
+        ZoneOffsetTransition transition = zone.getRules().getTransition(local.toLocalDateTime());
+        if (transition != null && transition.isOverlap())
+        {
+            boolean firstOccurrence = local.getOffset().equals(transition.getOffsetBefore());
+            if (lower && firstOccurrence) return transition.getDateTimeAfter();
+            if (!lower && !firstOccurrence) return transition.getDateTimeBefore();
+        }
+        return local.toLocalDateTime();
     }
 
     public static Map<String, String> parse(String line)
