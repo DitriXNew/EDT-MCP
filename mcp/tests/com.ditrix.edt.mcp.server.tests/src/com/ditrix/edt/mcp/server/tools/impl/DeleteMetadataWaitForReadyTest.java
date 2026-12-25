@@ -46,6 +46,8 @@ public class DeleteMetadataWaitForReadyTest
     private volatile String outsideRefusal = REFUSAL;
     private volatile boolean outsideOpen;
     private volatile boolean closedThroughoutWait;
+    /** Keeps the lifecycle closed until the test opens it. */
+    private volatile java.util.concurrent.CountDownLatch opened = new java.util.concurrent.CountDownLatch(0);
     private volatile String preUiAnswer;
     private final AtomicInteger registryAsked = new AtomicInteger();
     private final BackgroundJobs jobs = new BackgroundJobs(20, 4);
@@ -127,7 +129,7 @@ public class DeleteMetadataWaitForReadyTest
                     outsideWaitReads.incrementAndGet();
                     return outsideOpen ? null : outsideRefusal;
                 }
-                return closedReads < 0 || read <= closedReads ? REFUSAL : null;
+                return closedReads < 0 || read <= closedReads || opened.getCount() != 0 ? REFUSAL : null;
             }
 
             @Override
@@ -437,7 +439,9 @@ public class DeleteMetadataWaitForReadyTest
     {
         String sync = delete(0).execute(params(null));
         gateCalls.set(0);
+        opened = new java.util.concurrent.CountDownLatch(1);
         String jobId = pendingJobId(delete(8).execute(params("10", "0"))); //$NON-NLS-1$ //$NON-NLS-2$
+        opened.countDown();
         BackgroundJobs.JobSnapshot done = finished(jobId);
         assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
         assertEquals("get_job_status carries the sync answer verbatim", sync, String.valueOf(done.getResult())); //$NON-NLS-1$
@@ -895,8 +899,20 @@ public class DeleteMetadataWaitForReadyTest
         atExport = () -> {
             // no workspace in a unit test
         };
-        uiAnswer = () -> ToolResult.error("Consent was denied.").toJson(); //$NON-NLS-1$
+        java.util.concurrent.CountDownLatch answered = new java.util.concurrent.CountDownLatch(1);
+        uiAnswer = () -> {
+            try
+            {
+                assertTrue(answered.await(30, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            return ToolResult.error("Consent was denied.").toJson(); //$NON-NLS-1$
+        };
         String jobId = pendingJobId(delete(0).execute(confirmOnly("0"))); //$NON-NLS-1$
+        answered.countDown();
         BackgroundJobs.JobSnapshot done = finished(jobId);
         assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
         assertTrue(progressHas(done, "ended without a recorded commit")); //$NON-NLS-1$
