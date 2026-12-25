@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.rename;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import org.eclipse.core.resources.IFile;
@@ -26,24 +28,6 @@ final class RenameBslSource
 {
     private RenameBslSource()
     {
-    }
-
-    /**
-     * Resolves the containing method name for a line, preferring the BSL AST (when a module is
-     * available) and falling back to the regex-based text search, matching the original order.
-     */
-    static String resolveContainingMethod(Module module, String content, int lineNumber)
-    {
-        String methodName = null;
-        if (module != null)
-        {
-            methodName = findContainingMethodAst(module, lineNumber);
-        }
-        if (methodName == null)
-        {
-            methodName = findContainingMethodText(content, lineNumber);
-        }
-        return methodName;
     }
 
     static String getBslFqn(IFile file)
@@ -177,21 +161,26 @@ final class RenameBslSource
         return sb.toString();
     }
 
-    /** Uses BSL AST (via BslModuleUtils + Xtext NodeModel) to find the method containing the given line. */
-    static String findContainingMethodAst(Module module, int lineNumber)
+    /** The methods of a module in model order, by the BSL AST; none without a model. */
+    static List<RenameModules.MethodLines> methodLines(Module module)
     {
+        if (module == null)
+        {
+            return List.of();
+        }
         // A syntax error inside a body can end EDT's method node before its terminator.
         BslMethodRecovery.TextScan text = BslMethodRecovery.scanParsedText(module);
+        List<RenameModules.MethodLines> methods = new ArrayList<>();
         for (Method method : module.allMethods())
         {
             int startLine = BslSourceLocations.getStartLine(method);
-            int endLine = BslMethodRecovery.endLine(method, text);
-            if (startLine > 0 && lineNumber >= startLine && lineNumber <= endLine)
+            if (startLine > 0)
             {
-                return BslMethodDescription.buildSignature(method);
+                methods.add(new RenameModules.MethodLines(startLine, BslMethodRecovery.endLine(method, text),
+                    BslMethodDescription.buildSignature(method)));
             }
         }
-        return null;
+        return methods;
     }
 
     /** Fallback: regex-based method search using BslModuleUtils patterns. */

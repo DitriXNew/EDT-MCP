@@ -24,7 +24,6 @@ import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.ExactMatchIn
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.LeafScan;
 import com.ditrix.edt.mcp.server.tools.rename.MetadataRenameService.ScanContext;
 import com.ditrix.edt.mcp.server.utils.BmObjectAddress;
-import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
 
 /** Maps a native leaf to the source rows shown in its preview. */
@@ -77,7 +76,7 @@ final class RenameLeafRows
                 {
                     Module module = bmObj instanceof Module bslModule ? bslModule : null;
                     addLeafEditChangePoints(change, leafIndex, scan, leafEdits,
-                        new BslModuleText.OffsetText(content, 0), module, ctx);
+                        new RenameModules.ModuleSource(new BslModuleText.OffsetText(content, 0), () -> module), ctx);
                     scan.addedFallbackChange = true;
                 }
             }
@@ -92,7 +91,8 @@ final class RenameLeafRows
      * Extracts line/column/context for a source-file change, refining scan.fqn/project and adding one
      * change point per leaf edit. Swallows extraction errors exactly as before (logs only).
      */
-    static void scanSourceFileChange(Change change, int leafIndex, LeafScan scan, ScanContext ctx)
+    static void scanSourceFileChange(Change change, int leafIndex, LeafScan scan, ScanContext ctx,
+        RenameModules modules)
     {
         try
         {
@@ -105,16 +105,14 @@ final class RenameLeafRows
                 {
                     scan.fqn = resolvedFqn;
                 }
-                BslModuleText.OffsetText source = BslModuleText.readOffsetText(file);
-                String content = source.text();
+                RenameModules.ModuleSource module = modules.of(file);
                 TextEdit edit = RenameEdits.getChangeEdit(change);
-                if (content != null && !content.isEmpty() && edit != null)
+                if (!module.source.text().isEmpty() && edit != null)
                 {
                     List<TextEdit> leafEdits = RenameEdits.getLeafEdits(edit);
                     if (!leafEdits.isEmpty())
                     {
-                        Module module = BslModuleModels.loadModule(file);
-                        addLeafEditChangePoints(change, leafIndex, scan, leafEdits, source, module, ctx);
+                        addLeafEditChangePoints(change, leafIndex, scan, leafEdits, module, ctx);
                         scan.addedFallbackChange = true;
                     }
                 }
@@ -131,16 +129,16 @@ final class RenameLeafRows
      * appends a change point carrying the leaf's shared global index and the refined fqn/project.
      */
     private static void addLeafEditChangePoints(Change change, int leafIndex, LeafScan scan, List<TextEdit> leafEdits,
-        BslModuleText.OffsetText source, Module module, ScanContext ctx)
+        RenameModules.ModuleSource module, ScanContext ctx)
     {
-        String content = source.text();
+        String content = module.source.text();
         for (TextEdit leafEdit : leafEdits)
         {
-            int offset = source.at(leafEdit.getOffset());
+            int offset = module.source.at(leafEdit.getOffset());
             int matchedLineNumber = RenameBslSource.computeLineNumber(content, offset);
             int matchedColumnNumber = RenameBslSource.computeColumnNumber(content, offset);
             String matchedCodeContext = RenameBslSource.extractContext(content, matchedLineNumber);
-            String matchedMethodName = RenameBslSource.resolveContainingMethod(module, content, matchedLineNumber);
+            String matchedMethodName = module.methodAt(matchedLineNumber);
             ctx.result().add(new ChangePoint(
                 leafIndex, MetadataRenameService.BSL_REF, scan.kind,
                 change.getName(), ctx.stateOf(change),

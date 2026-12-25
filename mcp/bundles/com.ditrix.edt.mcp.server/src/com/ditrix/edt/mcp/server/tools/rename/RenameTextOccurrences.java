@@ -43,7 +43,7 @@ final class RenameTextOccurrences
     private RenameTextTarget target;
     /** One verdict per leaf, so the policy, the rows and the signature cannot disagree. */
     private final Map<Change, String> kinds = new IdentityHashMap<>();
-    private final Map<IFile, ModuleText> modules = new HashMap<>();
+    private final Map<IFile, ModuleText> texts = new HashMap<>();
 
     /** A module's text and where its literals and comments are. */
     private record ModuleText(BslModuleText.OffsetText source, BslLiteralScanner.TextRegions regions)
@@ -150,7 +150,7 @@ final class RenameTextOccurrences
         IFile file = RenameEdits.getIFile(leaf);
         TextEdit edit = RenameEdits.getChangeEdit(leaf);
         ModuleText module = file == null || edit == null || target == null ? null
-            : modules.computeIfAbsent(file, RenameTextOccurrences::read);
+            : texts.computeIfAbsent(file, this::read);
         String kind = null;
         if (module != null)
         {
@@ -214,11 +214,11 @@ final class RenameTextOccurrences
         return index;
     }
 
-    private static ModuleText read(IFile file)
+    private ModuleText read(IFile file)
     {
         try
         {
-            BslModuleText.OffsetText source = BslModuleText.readOffsetText(file);
+            BslModuleText.OffsetText source = service.modules.of(file).source;
             return new ModuleText(source, BslLiteralScanner.regions(source.text()));
         }
         catch (Exception e)

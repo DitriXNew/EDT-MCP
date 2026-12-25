@@ -35,6 +35,7 @@ import com._1c.g5.v8.dt.refactoring.core.INativeChangeRefactoringItem;
 import com._1c.g5.v8.dt.refactoring.core.IRefactoring;
 import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import com.ditrix.edt.mcp.server.utils.BslLiteralScanner;
+import com.ditrix.edt.mcp.server.utils.BslTestModules;
 
 /** The kinds of rename text matches, what each policy does to them, and how a preview pages over them. */
 public class RenameTextKindTest
@@ -325,6 +326,75 @@ public class RenameTextKindTest
         assertEquals("4", column(preview, 5).get(0));
         assertEquals(cells(preview(new MetadataRenameService(), plain, 0, 0)).stream().map(List::of).toList(),
             cells(preview).stream().map(List::of).toList());
+    }
+
+    /** Every pass of a preview takes the text and the methods of a module from one read and one load. */
+    @Test
+    public void testAModuleIsReadAndLoadedOnceHoweverManyMatchesItHolds() throws Exception
+    {
+        List<String> lines = new ArrayList<>(List.of("Procedure LoadAll() Export"));
+        lines.addAll(java.util.Collections.nCopies(30, "    // Stores"));
+        lines.addAll(List.of("EndProcedure", "", "Function FillTotals(A)"));
+        lines.addAll(java.util.Collections.nCopies(30, "    // Catalog.Stores"));
+        lines.add("EndFunction");
+        List<Change> leaves = leaves(String.join("\r\n", lines));
+        IFile file = (IFile)leaves.get(0).getAffectedObjects()[0];
+        MetadataRenameService service = new MetadataRenameService();
+        List<IFile> loads = new ArrayList<>();
+        service.modules.loader = loaded -> {
+            loads.add(loaded);
+            return BslTestModules.parse(lines);
+        };
+
+        FileMatch match = new FileMatch(file, 36, 0);
+        java.lang.reflect.Method read = RenameMatchReader.class.getDeclaredMethod("createFileExactMatchInfo", Object.class);
+        read.setAccessible(true);
+        for (int i = 0; i < 3; i++)
+        {
+            assertEquals("Function FillTotals(A)", ((MetadataRenameService.ExactMatchInfo)read.invoke(service.matches, match)).methodName);
+        }
+        String preview = preview(service, leaves, 0, 0);
+        assertEquals(60, column(preview, 1).size());
+        assertEquals(30, preview.lines().filter(line -> line.contains(" \u2014 `Procedure LoadAll() Export` \u00B7 ")).count());
+        assertEquals(30, preview.lines().filter(line -> line.contains(" \u2014 `Function FillTotals(A)` \u00B7 ")).count());
+
+        assertEquals(List.of(file), loads);
+        org.mockito.Mockito.verify(file, org.mockito.Mockito.times(1)).getContents();
+    }
+
+    /** The accessors of EDT's text-search match the reader calls. */
+    public static final class FileMatch
+    {
+        private final IFile file;
+        private final int line;
+        private final int offset;
+
+        FileMatch(IFile file, int line, int offset)
+        {
+            this.file = file;
+            this.line = line;
+            this.offset = offset;
+        }
+
+        public IFile getFile()
+        {
+            return file;
+        }
+
+        public int getLineNumber()
+        {
+            return line;
+        }
+
+        public int getFileOffset()
+        {
+            return offset;
+        }
+
+        public int getTextLength()
+        {
+            return 6;
+        }
     }
 
     // ==================== confirm ====================

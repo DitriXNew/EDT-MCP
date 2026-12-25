@@ -58,7 +58,8 @@ public class MetadataRenameService
     final RenameChanges changes = new RenameChanges(this);
     final RenameSignature signature = new RenameSignature(this);
     final RenameXtext xtext = new RenameXtext(this);
-    final RenameMatchReader matches = new RenameMatchReader();
+    final RenameModules modules = new RenameModules();
+    final RenameMatchReader matches = new RenameMatchReader(modules);
 
     /** MCP operation name used in actionable preflight refusals. */
     static final String TOOL_NAME = "rename_metadata_object"; //$NON-NLS-1$

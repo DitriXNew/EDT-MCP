@@ -225,7 +225,7 @@ final class RenameChanges
         }
         else
         {
-            RenameLeafRows.scanSourceFileChange(change, leafIndex, scan, ctx);
+            RenameLeafRows.scanSourceFileChange(change, leafIndex, scan, ctx, service.modules);
         }
 
         if (scan.addedFallbackChange)

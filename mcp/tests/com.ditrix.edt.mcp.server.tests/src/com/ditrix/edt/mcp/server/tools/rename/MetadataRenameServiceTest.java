@@ -735,7 +735,7 @@ public class MetadataRenameServiceTest
 
     @Test public void unreadableExactMatchesAreCountedAndMarkdownCellsStayOnOneLine() throws Exception
     {
-        var service = new RenameMatchReader();
+        var service = new RenameMatchReader(new RenameModules());
         var method = RenameMatchReader.class.getDeclaredMethod("createFileExactMatchInfo", Object.class);
         method.setAccessible(true);
         assertNull(method.invoke(service, new BrokenExactMatch()));

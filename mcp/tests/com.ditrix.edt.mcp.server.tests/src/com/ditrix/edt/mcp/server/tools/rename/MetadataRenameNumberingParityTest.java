@@ -180,7 +180,8 @@ public class MetadataRenameNumberingParityTest
         Object ctx = newScanContext(rows, counter);
         method(RenameLeafRows.class, "addLeafEditChangePoints").invoke(new MetadataRenameService(), //$NON-NLS-1$
             new NullChange("leaf"), Integer.valueOf(7), newLeafScan(), edits,
-            new com.ditrix.edt.mcp.server.utils.BslModuleText.OffsetText(content, 0), null, ctx);
+            new RenameModules.ModuleSource(
+                new com.ditrix.edt.mcp.server.utils.BslModuleText.OffsetText(content, 0), () -> null), ctx);
 
         assertEquals(3, rows.size());
         for (Object row : rows)
