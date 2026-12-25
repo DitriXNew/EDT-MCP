@@ -458,7 +458,7 @@ public class ReadMethodSourceToolTest
         + "projectName: P\n" + ADDRESS_FRONT_MATTER + "contentHash: h1\n" //$NON-NLS-1$
         + "totalLines: 10\nmethodsFound: 2\nmethodsNotFound: [\"Nope\"]\n---\n" //$NON-NLS-1$
         + "### Test\nProcedure · export · lines 8-10\n" + TEST_FENCE //$NON-NLS-1$
-        + "\n### Add\nFunction · export · lines 2-5 · region Public\n" + ADD_FENCE; //$NON-NLS-1$
+        + "\n### Add\nFunction · export · lines 2-5 · declared at 3 · region Public\n" + ADD_FENCE; //$NON-NLS-1$
 
     /** {@link #LINES} with the Export modifiers removed: the non-exported twin of the module. */
     private static final List<String> LINES_NOT_EXPORTED = List.of(
@@ -639,10 +639,41 @@ public class ReadMethodSourceToolTest
         String viaText = new ReadMethodSourceTool(text).readViaText(null, PROJECT, PATH, names, true);
         assertEquals(viaText, new ReadMethodSourceTool(emf).readViaEmf(null, PROJECT, PATH, names, true));
         assertTrue(viaText, viaText.contains("### Test\nProcedure · lines 8-10\n")); //$NON-NLS-1$
-        assertTrue(viaText, viaText.contains("### Add\nFunction · lines 2-5 · region Public\n")); //$NON-NLS-1$
+        assertTrue(viaText, viaText.contains("### Add\nFunction · lines 2-5 · declared at 3 · region Public\n")); //$NON-NLS-1$
         // The single-name answer of both paths agrees too.
         assertEquals(new ReadMethodSourceTool(emf).readViaEmf(null, PROJECT, PATH, List.of("Add"), false), //$NON-NLS-1$
             new ReadMethodSourceTool(text).readViaText(null, PROJECT, PATH, List.of("Add"), false)); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheDeclarationLineFollowsTheDocCommentOnBothPaths()
+    {
+        // startLine is where the doc comment begins; declarationLine is the Function line an agent quotes or
+        // sets a breakpoint on. A method with no preamble declares on its first line.
+        String viaEmf = new ReadMethodSourceTool(emfAccess(true)).readViaEmf(null, PROJECT, PATH, List.of("Add"), false); //$NON-NLS-1$
+        String viaText = new ReadMethodSourceTool(new CountingAccess()).readViaText(null, PROJECT, PATH,
+            List.of("Add"), false); //$NON-NLS-1$
+        assertEquals(viaEmf, viaText);
+        assertTrue(viaText, viaText.contains("\nstartLine: 2\nendLine: 5\ndeclarationLine: 3\n")); //$NON-NLS-1$
+        String test = new ReadMethodSourceTool(new CountingAccess()).readViaText(null, PROJECT, PATH,
+            List.of("Test"), false); //$NON-NLS-1$
+        assertTrue(test, test.contains("\nstartLine: 8\nendLine: 10\ndeclarationLine: 8\n")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheDeclarationLineSkipsTheDirectivesAModelNodeStartsWith()
+    {
+        // The model node of a method holds its directives, so the keyword line is found inside it.
+        List<String> lines = List.of(
+            "// Recalculates.", //$NON-NLS-1$
+            "&AtServer", //$NON-NLS-1$
+            "// Runs on the server.", //$NON-NLS-1$
+            "Procedure Recalculate()", //$NON-NLS-1$
+            "EndProcedure"); //$NON-NLS-1$
+        assertEquals(4, ReadMethodSourceTool.declarationLine(lines, 2, 5));
+        assertEquals(4, ReadMethodSourceTool.declarationLine(lines, 4, 5));
+        assertEquals("no declaration in the node: its first line", 2, //$NON-NLS-1$
+            ReadMethodSourceTool.declarationLine(List.of("a", "b", "c"), 2, 3)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
     @Test
@@ -727,7 +758,7 @@ public class ReadMethodSourceToolTest
         access.footers.put(method(access, "Add"), "\n> Intercepted by Ext.Add\n"); //$NON-NLS-1$ //$NON-NLS-2$
         String result = new ReadMethodSourceTool(access).readViaEmf(null, PROJECT, PATH,
             List.of("Add", "Test"), true); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue(result, result.contains("---\n### Add\nFunction · export · lines 2-5 · region Public\n" //$NON-NLS-1$
+        assertTrue(result, result.contains("---\n### Add\nFunction · export · lines 2-5 · declared at 3 · region Public\n" //$NON-NLS-1$
             + ADD_FENCE + "\n> Intercepted by Ext.Add\n\n### Test\nProcedure · export · lines 8-10\n")); //$NON-NLS-1$
         assertEquals(result, 1, count(result, "Intercepted")); //$NON-NLS-1$
     }
@@ -790,7 +821,7 @@ public class ReadMethodSourceToolTest
     public void testLegacySingleNameOutputIsUnchangedButForTheExportFlag()
     {
         String expected = "---\nprojectName: P\n" + ADDRESS_FRONT_MATTER + "contentHash: h1\n" //$NON-NLS-1$
-            + "method: add\ntype: Function\nexport: true\nstartLine: 2\nendLine: 5\ntotalLines: 10\n" //$NON-NLS-1$
+            + "method: add\ntype: Function\nexport: true\nstartLine: 2\nendLine: 5\ndeclarationLine: 3\ntotalLines: 10\n" //$NON-NLS-1$
             + "region: Public\n---\n" + ADD_FENCE; //$NON-NLS-1$
         // The text path echoes the requested spelling, as it always did. The one change: the
         // export flag is now read (it used to be false for every one-line declaration).
@@ -804,7 +835,7 @@ public class ReadMethodSourceToolTest
         CountingAccess access = emfAccess();
         access.footers.put(method(access, "Test"), "\n> Intercepted by Ext.Test\n"); //$NON-NLS-1$ //$NON-NLS-2$
         String expected = "---\nprojectName: P\n" + ADDRESS_FRONT_MATTER + "contentHash: h1\n" //$NON-NLS-1$
-            + "method: Test\ntype: Procedure\nexport: true\nstartLine: 8\nendLine: 10\ntotalLines: 10\n---\n" //$NON-NLS-1$
+            + "method: Test\ntype: Procedure\nexport: true\nstartLine: 8\nendLine: 10\ndeclarationLine: 8\ntotalLines: 10\n---\n" //$NON-NLS-1$
             + TEST_FENCE + "\n> Intercepted by Ext.Test\n"; //$NON-NLS-1$
         assertEquals(expected, new ReadMethodSourceTool(access).readViaEmf(null, PROJECT, PATH,
             List.of("TEST"), false)); //$NON-NLS-1$
@@ -833,7 +864,7 @@ public class ReadMethodSourceToolTest
         String result = tool.readViaEmf(null, PROJECT, PATH, List.of("остаток", "Add", "aftertail", "Nope"), true);
         assertTrue(result, result.contains("methodsFound: 3\n"));
         assertTrue(result, result.contains("methodsNotFound: [\"Nope\"]"));
-        assertTrue(result, result.contains("### Остаток\nFunction · export · lines 12-15 · region Служебная\n"
+        assertTrue(result, result.contains("### Остаток\nFunction · export · lines 12-15 · declared at 13 · region Служебная\n"
             + "```bsl\n// Documentation\nФункция Остаток() Экспорт\n    Возврат 42;\nКонецФункции\n```\n"));
         assertTrue(result, result.contains("### AfterTail\nProcedure · lines 17-18\n"));
         assertTrue(result, result.indexOf("### Остаток") < result.indexOf("### Add")
@@ -899,9 +930,9 @@ public class ReadMethodSourceToolTest
             String multi = new ReadMethodSourceTool(access).readViaEmf(null, PROJECT, PATH,
                 List.of(text.spans().get(4).name, marked, text.spans().get(1).name, text.spans().get(2).name), true);
             assertTrue(multi, multi.contains("methodsFound: 4\n"));
-            assertTrue(multi, multi.contains("### " + marked + "\nFunction · lines 1-12\n"));
-            assertTrue(multi, multi.contains("### " + text.spans().get(1).name + "\nProcedure · lines 14-24\n"));
-            assertTrue(multi, multi.contains("### " + text.spans().get(2).name + "\nFunction · lines 26-35\n"));
+            assertTrue(multi, multi.contains("### " + marked + "\nFunction · lines 1-12 · declared at 3\n"));
+            assertTrue(multi, multi.contains("### " + text.spans().get(1).name + "\nProcedure · lines 14-24 · declared at 15\n"));
+            assertTrue(multi, multi.contains("### " + text.spans().get(2).name + "\nFunction · lines 26-35 · declared at 27\n"));
             assertTrue(multi, multi.contains("### " + text.spans().get(4).name + "\nProcedure · export · lines 45-46\n"));
         }
     }

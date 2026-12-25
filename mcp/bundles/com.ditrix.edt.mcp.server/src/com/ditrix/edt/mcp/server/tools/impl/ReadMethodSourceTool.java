@@ -71,6 +71,7 @@ public class ReadMethodSourceTool implements IMcpTool
     private static final String KEY_EXPORT = "export"; //$NON-NLS-1$
     private static final String KEY_START_LINE = "startLine"; //$NON-NLS-1$
     private static final String KEY_END_LINE = "endLine"; //$NON-NLS-1$
+    private static final String KEY_DECLARATION_LINE = "declarationLine"; //$NON-NLS-1$
     private static final String KEY_CONTENT_HASH = "contentHash"; //$NON-NLS-1$
     private static final String KEY_TOTAL_LINES = "totalLines"; //$NON-NLS-1$
     private static final String KEY_REGION = "region"; //$NON-NLS-1$
@@ -477,7 +478,27 @@ public class ReadMethodSourceTool implements IMcpTool
         int from = Math.max(1, BslPreamble.findDocCommentStartLine(allLines, startLine));
         int to = Math.min(allLines.size(), access.endLine(method));
         return new LocatedMethod(method.getName(), method instanceof Function, method.isExport(),
-            from, to, BslRegions.findRegionForLine(allLines, startLine), access.footer(module, method));
+            from, declarationLine(allLines, startLine, to), to, BslRegions.findRegionForLine(allLines, startLine),
+            access.footer(module, method));
+    }
+
+    /**
+     * The Procedure / Function line of a method whose model node starts at {@code nodeStart}: the node also holds
+     * the method's directives and the comments between them, so the keyword line is found in the node's own text.
+     *
+     * @param allLines the module lines
+     * @param nodeStart the 1-based first line of the method node
+     * @param to the 1-based last line of the method
+     * @return the 1-based declaration line, or {@code nodeStart} when the text names no declaration
+     */
+    static int declarationLine(List<String> allLines, int nodeStart, int to)
+    {
+        if (nodeStart < 1 || nodeStart > to || to > allLines.size())
+        {
+            return nodeStart;
+        }
+        List<BslModuleUtils.MethodSpan> spans = BslModuleUtils.findMethodSpansViaText(allLines.subList(nodeStart - 1, to));
+        return spans.isEmpty() ? nodeStart : nodeStart + spans.get(0).declarationLine;
     }
 
     /** The model's method with the end line its saved text gives, said so above the interception footer. */
@@ -486,7 +507,7 @@ public class ReadMethodSourceTool implements IMcpTool
     {
         LocatedMethod model = locateFromModel(access, module, method, allLines);
         String notice = "\n> " + BslMethodRecovery.recoveredSpanNotice(span) + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
-        return new LocatedMethod(model.name, model.function, model.export, model.from,
+        return new LocatedMethod(model.name, model.function, model.export, model.from, model.declaration,
             Math.min(allLines.size(), span.endLine + 1), model.region,
             model.footer == null ? notice : notice + model.footer);
     }
@@ -498,7 +519,7 @@ public class ReadMethodSourceTool implements IMcpTool
             : BslRegions.findRegionForLine(text.lines(), span.startLine + 1);
         String notice = recovered ? "\n> " + BslMethodRecovery.recoveredSpanNotice(span) + "\n" : null; //$NON-NLS-1$ //$NON-NLS-2$
         return new LocatedMethod(name, span.isFunction, text.exported(span), span.startLine + 1,
-            span.endLine + 1, region, notice);
+            span.declarationLine + 1, span.endLine + 1, region, notice);
     }
 
     /**
@@ -583,17 +604,20 @@ public class ReadMethodSourceTool implements IMcpTool
         final boolean function;
         final boolean export;
         final int from;
+        /** The Procedure / Function line, after the doc comment and directives that start at {@link #from}. */
+        final int declaration;
         final int to;
         final String region;
         final String footer;
 
-        LocatedMethod(String name, boolean function, boolean export, int from, int to, String region,
-            String footer)
+        LocatedMethod(String name, boolean function, boolean export, int from, int declaration, int to,
+            String region, String footer)
         {
             this.name = name;
             this.function = function;
             this.export = export;
             this.from = from;
+            this.declaration = declaration;
             this.to = to;
             this.region = region;
             this.footer = footer;
@@ -659,6 +683,10 @@ public class ReadMethodSourceTool implements IMcpTool
                 sb.append(SUMMARY_SEPARATOR).append(KEY_EXPORT);
             }
             sb.append(SUMMARY_SEPARATOR).append("lines ").append(method.from).append('-').append(method.to); //$NON-NLS-1$
+            if (method.declaration != method.from)
+            {
+                sb.append(SUMMARY_SEPARATOR).append("declared at ").append(method.declaration); //$NON-NLS-1$
+            }
             if (method.region != null)
             {
                 sb.append(SUMMARY_SEPARATOR).append("region ").append(method.region); //$NON-NLS-1$
@@ -683,6 +711,7 @@ public class ReadMethodSourceTool implements IMcpTool
             .put(KEY_EXPORT, method.export)
             .put(KEY_START_LINE, method.from)
             .put(KEY_END_LINE, method.to)
+            .put(KEY_DECLARATION_LINE, method.declaration)
             .put(KEY_TOTAL_LINES, allLines.size());
         if (method.region != null)
         {

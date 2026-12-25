@@ -507,7 +507,7 @@ def test_legacy_method_name_shape_is_unchanged():
     assert_ok(r, "read_method_source methodName=Add")
     expected = (r'---\nprojectName: TestConfiguration\nfqn: CommonModule\.Calc\nmoduleType: Module\n'
                 r'contentHash: "?[0-9a-f]{16}"?\nmethod: Add\ntype: Function\nexport: true\n'
-                r'startLine: 1\nendLine: 3\ntotalLines: 7\n---\n'
+                r'startLine: 1\nendLine: 3\ndeclarationLine: 1\ntotalLines: 7\n---\n'
                 r'```bsl\nФункция Add\(A, B\) Экспорт\n\tВозврат A \+ B;\nКонецФункции\n```\n')
     assert re.match(expected, r.text or ""), "legacy shape changed:\n%s" % (r.text or "")[:600]
     assert_not_contains(r.text, "methodsFound", "methodName alone must not switch to sections")
@@ -565,8 +565,8 @@ def test_extension_markers_inside_expressions_read_each_method_to_its_terminator
         multi = call("read_method_source", {**args, "methodNames": ["БезМаркеров", "Расш_ЭтоЗавершен", "Расш_Вызвать"]})
         assert_ok(multi, "read several methods of a module with markers")
         assert_contains(multi.text, "methodsFound: 3")
-        assert_contains(multi.text, "### Расш_ЭтоЗавершен\nFunction · lines 1-10\n")
-        assert_contains(multi.text, "### Расш_Вызвать\nProcedure · lines 12-22\n")
+        assert_contains(multi.text, "### Расш_ЭтоЗавершен\nFunction · lines 1-10 · declared at 3\n")
+        assert_contains(multi.text, "### Расш_Вызвать\nProcedure · lines 12-22 · declared at 13\n")
         assert_contains(multi.text, "\tБ);\nКонецПроцедуры\n```")
         assert_contains(multi.text, "### БезМаркеров\nProcedure · export · lines 24-25\n")
     assert_no_diff("restored the original Calc module after reading methods with markers")
