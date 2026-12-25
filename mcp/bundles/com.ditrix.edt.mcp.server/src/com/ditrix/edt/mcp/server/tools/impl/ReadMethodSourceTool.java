@@ -33,6 +33,7 @@ import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BslModuleModels;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
+import com.ditrix.edt.mcp.server.utils.BslSyntaxChecker;
 import com.ditrix.edt.mcp.server.utils.BslPreamble;
 import com.ditrix.edt.mcp.server.utils.BslRegions;
 import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
@@ -411,8 +412,8 @@ public class ReadMethodSourceTool implements IMcpTool
         {
             return null;
         }
-        return readMethodFromEmfText(method, projectName, modulePath, access.startLine(method),
-            access.endLine(method));
+        return readMethodFromEmfText(method, access.sourceText(method), projectName, modulePath,
+            access.startLine(method), access.endLine(method));
     }
 
     /** The text's corrected span of a model method, or {@code null} when there is no method, no text or no correction. */
@@ -497,8 +498,19 @@ public class ReadMethodSourceTool implements IMcpTool
         {
             return nodeStart;
         }
-        List<BslModuleUtils.MethodSpan> spans = BslModuleUtils.findMethodSpansViaText(allLines.subList(nodeStart - 1, to));
-        return spans.isEmpty() ? nodeStart : nodeStart + spans.get(0).declarationLine;
+        // The node is one method, so its first keyword line is the declaration. The model also accepts the
+        // name or the parenthesis on a later line, which the text path's span scan does not.
+        List<String> scan = BslSyntaxChecker.maskLiteralsAndComments(allLines.subList(nodeStart - 1, to));
+        for (int i = 0; i < scan.size(); i++)
+        {
+            String line = scan.get(i);
+            if (BslModuleUtils.METHOD_START_PATTERN.matcher(line).find()
+                || BslModuleUtils.UNADDRESSABLE_DECLARATION_PATTERN.matcher(line).find())
+            {
+                return nodeStart + i;
+            }
+        }
+        return nodeStart;
     }
 
     /** The model's method with the end line its saved text gives, said so above the interception footer. */
@@ -813,10 +825,9 @@ public class ReadMethodSourceTool implements IMcpTool
      * Fallback: format method source from EMF getText() when file reading fails.
      * Note: getText() may include doc-comments, so line numbers may be inaccurate.
      */
-    private static String readMethodFromEmfText(Method method, String projectName, String modulePath,
-        int startLine, int endLine)
+    private static String readMethodFromEmfText(Method method, String sourceText, String projectName,
+        String modulePath, int startLine, int endLine)
     {
-        String sourceText = BslSourceLocations.getSourceText(method);
         String typeStr = method instanceof Function ? TYPE_FUNCTION : TYPE_PROCEDURE; //$NON-NLS-1$ //$NON-NLS-2$
 
         FrontMatter fm = FrontMatter.create()
@@ -827,6 +838,11 @@ public class ReadMethodSourceTool implements IMcpTool
             .put(KEY_EXPORT, method.isExport())
             .put(KEY_START_LINE, startLine)
             .put(KEY_END_LINE, endLine);
+        if (sourceText != null)
+        {
+            List<String> nodeLines = List.of(sourceText.split("\\R", -1)); //$NON-NLS-1$
+            fm.put(KEY_DECLARATION_LINE, startLine - 1 + declarationLine(nodeLines, 1, nodeLines.size()));
+        }
 
         StringBuilder sb = new StringBuilder();
         if (sourceText != null)
@@ -872,6 +888,12 @@ public class ReadMethodSourceTool implements IMcpTool
 
         /** @return the interception footer, or {@code null} */
         String footer(Module module, Method method);
+
+        /** @return the method node's own text, or {@code null}; read only when the module file cannot be */
+        default String sourceText(Method method)
+        {
+            return BslSourceLocations.getSourceText(method);
+        }
     }
 
     /** The production access to one resolved module file: the EDT BSL model and the workspace file. */

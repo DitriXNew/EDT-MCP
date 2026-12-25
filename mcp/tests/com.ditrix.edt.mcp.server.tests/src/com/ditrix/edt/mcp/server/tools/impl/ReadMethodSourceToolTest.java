@@ -509,6 +509,8 @@ public class ReadMethodSourceToolTest
         final Map<Method, String> footers = new HashMap<>();
         List<String> lines = LINES;
         Module module;
+        boolean unreadable;
+        String nodeText;
         int loads;
         int resolves;
         int reads;
@@ -534,10 +536,20 @@ public class ReadMethodSourceToolTest
         }
 
         @Override
-        public List<String> readLines(IFile f)
+        public List<String> readLines(IFile f) throws java.io.IOException
         {
             reads++;
+            if (unreadable)
+            {
+                throw new java.io.IOException("unreadable"); //$NON-NLS-1$
+            }
             return lines;
+        }
+
+        @Override
+        public String sourceText(Method method)
+        {
+            return nodeText;
         }
 
         @Override
@@ -674,6 +686,36 @@ public class ReadMethodSourceToolTest
         assertEquals(4, ReadMethodSourceTool.declarationLine(lines, 4, 5));
         assertEquals("no declaration in the node: its first line", 2, //$NON-NLS-1$
             ReadMethodSourceTool.declarationLine(List.of("a", "b", "c"), 2, 3)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        // The model accepts the parenthesis on a later line; the text path's span scan does not.
+        assertEquals(2, ReadMethodSourceTool.declarationLine(
+            List.of("&AtServer", "Procedure Target", "()", "EndProcedure"), 1, 4)); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+    }
+
+    @Test
+    public void testAnAnnotatedSplitDeclarationIsFoundOnTheModelPath()
+    {
+        CountingAccess access = new CountingAccess();
+        access.lines = List.of("&AtServer", "Procedure Test", "()", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        Module module = BslFactory.eINSTANCE.createModule();
+        Procedure test = BslFactory.eINSTANCE.createProcedure();
+        test.setName("Test"); //$NON-NLS-1$
+        module.getMethods().add(test);
+        access.spans.put(test, new int[] { 1, 4 });
+        access.module = module;
+        String answer = new ReadMethodSourceTool(access).readViaEmf(null, PROJECT, PATH, List.of("Test"), false); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("\nstartLine: 1\nendLine: 4\ndeclarationLine: 2\n")); //$NON-NLS-1$
+    }
+
+    @Test
+    public void testTheNodeTextFallbackGivesTheDeclarationLine()
+    {
+        // The module file cannot be read, so the answer comes from the model node's own text.
+        CountingAccess access = emfAccess();
+        access.unreadable = true;
+        access.nodeText = "&AtServer\nProcedure Test()\nEndProcedure"; //$NON-NLS-1$
+        String answer = new ReadMethodSourceTool(access).readViaEmf(null, PROJECT, PATH, List.of("Test"), false); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("\nstartLine: 8\nendLine: 10\ndeclarationLine: 9\n")); //$NON-NLS-1$
+        assertTrue(answer, answer.contains("Procedure Test()")); //$NON-NLS-1$
     }
 
     @Test
