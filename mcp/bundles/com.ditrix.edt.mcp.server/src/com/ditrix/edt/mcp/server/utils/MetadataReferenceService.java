@@ -1544,21 +1544,27 @@ public class MetadataReferenceService
                 {
                     continue;
                 }
-                EStructuralFeature feature = ref.getFeature();
-                String name = feature == null ? null : feature.getName();
-                String label = producedType ? "Type: " + (name == null ? "" : name) : name;
-                ReferenceInfo info = new ReferenceInfo(category, sourcePath, label, sourceObject);
-                EventSubscription subscription = sourceSubscription(sourceObject, feature);
-                if (subscription != null)
-                {
-                    info.detail = eventAndHandler("; ", subscription.getEvent(), subscription.getHandler());
-                }
-                else if (!producedType && sourceObject instanceof ObjectRights rights)
-                {
-                    info.detail = rightsDetail(rights);
-                }
-                addReference(info);
+                addReference(backReference(ref, sourceObject, category, sourcePath, producedType));
             }
+        }
+
+        private ReferenceInfo backReference(IBmCrossReference ref, IBmObject sourceObject, String category,
+            String sourcePath, boolean producedType)
+        {
+            EStructuralFeature feature = ref.getFeature();
+            String name = feature == null ? null : feature.getName();
+            String label = producedType ? "Type: " + (name == null ? "" : name) : name;
+            ReferenceInfo info = new ReferenceInfo(category, sourcePath, label, sourceObject);
+            EventSubscription subscription = sourceSubscription(sourceObject, feature);
+            if (subscription != null)
+            {
+                info.detail = eventAndHandler("; ", subscription.getEvent(), subscription.getHandler());
+            }
+            else if (!producedType && sourceObject instanceof ObjectRights rights)
+            {
+                info.detail = rightsDetail(rights);
+            }
+            return info;
         }
 
         private void collectProducedTypesReferences(IBmEngine engine, MdObject target)
