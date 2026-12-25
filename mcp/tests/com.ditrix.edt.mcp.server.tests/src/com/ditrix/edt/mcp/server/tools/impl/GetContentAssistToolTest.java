@@ -327,21 +327,34 @@ public class GetContentAssistToolTest
     }
 
     @Test
+    public void testOnlyAModuleLinkedWithoutAnIndexIsLinkedAgain()
+    {
+        for (boolean lost : new boolean[] {true, false})
+        {
+            var document = mock(org.eclipse.handly.xtext.ui.editor.IHandlyXtextDocument.class,
+                call -> "tryReadOnly".equals(call.getMethod().getName()) ? Boolean.valueOf(lost) : null); //$NON-NLS-1$
+            GetContentAssistTool.linkAgainAfterLostIndex(document);
+            org.mockito.Mockito.verify(document, org.mockito.Mockito.times(lost ? 1 : 0))
+                .reconcile(org.mockito.ArgumentMatchers.eq(true), org.mockito.ArgumentMatchers.any());
+        }
+    }
+
+    @Test
     public void testOnlyAnEmptyListThatHidesAFailureIsRefused()
     {
         ICompletionProposal[] none = {};
         ICompletionProposal[] one = { proposal("Add") }; //$NON-NLS-1$
         var failure = new IllegalStateException("scope broke"); //$NON-NLS-1$
 
-        String error = GetContentAssistTool.refuseHiddenFailure("ok", settle(none, failure), "M", () -> false); //$NON-NLS-1$ //$NON-NLS-2$
+        String error = GetContentAssistTool.refuseHiddenFailure("ok", settle(none, failure), "M", false); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(error, error.contains("\"success\":false") && error.contains("scope broke") //$NON-NLS-1$ //$NON-NLS-2$
             && error.contains("get_project_errors")); //$NON-NLS-1$
         assertEquals("a later empty list is genuine", "ok", //$NON-NLS-1$ //$NON-NLS-2$
-            GetContentAssistTool.refuseHiddenFailure("ok", settle(failure, none), "M", () -> false)); //$NON-NLS-1$ //$NON-NLS-2$
+            GetContentAssistTool.refuseHiddenFailure("ok", settle(failure, none), "M", false)); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("proposals were found", "ok", GetContentAssistTool.refuseHiddenFailure("ok", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            settle(one, failure), "M", () -> { throw new AssertionError("scopes checked"); })); //$NON-NLS-1$ //$NON-NLS-2$
+            settle(one, failure), "M", true)); //$NON-NLS-1$
 
-        error = GetContentAssistTool.refuseHiddenFailure("ok", settle(none, none), "M", () -> true); //$NON-NLS-1$ //$NON-NLS-2$
+        error = GetContentAssistTool.refuseHiddenFailure("ok", settle(none, none), "M", true); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(error, error.contains("\"success\":false") && error.contains("Repeat the call")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -367,6 +380,18 @@ public class GetContentAssistToolTest
                 return "ok"; //$NON-NLS-1$
             });
             assertTrue(result, result.contains("Repeat the call")); //$NON-NLS-1$
+
+            int[] runs = {0};
+            result = GetContentAssistTool.answerOnHost(file, outcome -> {
+                if (++runs[0] == 1)
+                {
+                    scopes.addPropertyScope(fixture.project(),
+                        mock(org.eclipse.xtext.scoping.IScope.class, call -> { throw noIndex; }));
+                }
+                settle(outcome, java.util.List.of(none).iterator());
+                return "run " + runs[0]; //$NON-NLS-1$
+            });
+            assertEquals("computed again once the scopes are dropped", "run 2", result); //$NON-NLS-1$ //$NON-NLS-2$
 
             Object failure = new IllegalStateException("scope broke"); //$NON-NLS-1$
             result = GetContentAssistTool.answerOnHost(file, outcome -> {

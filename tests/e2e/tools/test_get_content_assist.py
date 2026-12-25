@@ -26,8 +26,8 @@ READINESS (an empty answer is not always harmless)
 A cold call can return totalProposals:0 at a valid position while the just-opened
 editor is still warming up. An empty answer that STAYS empty is a defect: EDT's
 cached scopes can lose their index, and then every call finds nothing until they
-are dropped. The tool drops them before it opens the editor, and answers an error
-that says "Repeat the call" when it finds that out only after computing.
+are dropped. The tool drops them, links the open module again and computes once
+more; it answers an error that says "Repeat the call" when that finds nothing too.
 So the proposal-CONTENT assertions first call _warm_for_proposals(), which repeats
 the call (bounded, no blind sleep) on an empty answer and on that error. The final
 assertion still FAILS when the answer stays empty.

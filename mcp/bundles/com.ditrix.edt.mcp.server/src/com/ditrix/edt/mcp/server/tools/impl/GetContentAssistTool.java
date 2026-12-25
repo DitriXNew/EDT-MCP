@@ -19,6 +19,7 @@ import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.handly.xtext.ui.editor.IHandlyXtextDocument;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.contentassist.ContentAssistant;
@@ -293,8 +294,23 @@ public class GetContentAssistTool implements IMcpTool
     /** Runs the editor work on the host and refuses an empty success that hides a failure. */
     static String answerOnHost(IFile file, EditorWork work)
     {
-        AtomicReference<String> resultRef = new AtomicReference<>();
         Outcome outcome = new Outcome();
+        String result = runOnHost(work, outcome);
+        // Checked here and not on the UI thread: finding the base project may take EDT locks.
+        boolean lostIndex = outcome.empty && BslScopeCaches.dropScopesWithoutIndex(file.getProject());
+        if (lostIndex)
+        {
+            // The scopes are gone now, and the editor work links the open module again.
+            outcome = new Outcome();
+            result = runOnHost(work, outcome);
+            lostIndex = outcome.empty && BslScopeCaches.dropScopesWithoutIndex(file.getProject());
+        }
+        return refuseHiddenFailure(result, outcome, ModuleAddressAnswer.ofFile(file).label(), lostIndex);
+    }
+
+    private static String runOnHost(EditorWork work, Outcome outcome)
+    {
+        AtomicReference<String> resultRef = new AtomicReference<>();
 
         // Execute on UI thread
         ReadToolExecution.dispatch(() -> {
@@ -309,9 +325,7 @@ public class GetContentAssistTool implements IMcpTool
             }
         });
 
-        // Checked here and not on the UI thread: finding the base project may take EDT locks.
-        return refuseHiddenFailure(resultRef.get(), outcome, ModuleAddressAnswer.ofFile(file).label(),
-            () -> BslScopeCaches.dropScopesWithoutIndex(file.getProject()));
+        return resultRef.get();
     }
 
     /**
@@ -320,22 +334,19 @@ public class GetContentAssistTool implements IMcpTool
      * @param result the tool's answer
      * @param outcome how the computation ended
      * @param module the module as the answer names it
-     * @param droppedDeadScopes checks EDT's cached scopes; asked only when nothing was found
+     * @param lostIndex whether EDT's cached scopes had no index when the computation ended
      * @return the answer, or the error
      */
-    static String refuseHiddenFailure(String result, Outcome outcome, String module,
-        BooleanSupplier droppedDeadScopes)
+    static String refuseHiddenFailure(String result, Outcome outcome, String module, boolean lostIndex)
     {
         if (!outcome.empty)
         {
             return result;
         }
-        if (droppedDeadScopes.getAsBoolean())
+        if (lostIndex)
         {
-            // EDT does not link an open module again, so a complete next answer must not be promised.
             return ToolResult.error("No proposals could be computed for module '" + module //$NON-NLS-1$
-                + "': EDT was rebuilding its index. Repeat the call. If variables assigned without Var are missing " //$NON-NLS-1$
-                + "from the next answer, the module's editor in EDT must be closed first.").toJson(); //$NON-NLS-1$
+                + "': EDT was rebuilding its index. Repeat the call.").toJson(); //$NON-NLS-1$
         }
         if (outcome.lastFailure != null)
         {
@@ -436,6 +447,8 @@ public class GetContentAssistTool implements IMcpTool
                 "Xtext editor not ready for content assist (resource still loading). Please retry.").toJson(); //$NON-NLS-1$
         }
 
+        linkAgainAfterLostIndex(xtextSourceViewer.getXtextDocument());
+
         // Get content assist processor
         // We need to get it from the content assistant that's configured in the viewer
         ContentAssistant contentAssistant = (ContentAssistant) xtextSourceViewer.getContentAssistant();
@@ -468,6 +481,17 @@ public class GetContentAssistTool implements IMcpTool
         return formatProposals(proposals, request.maxProposals, request.proposalOffset,
                                request.containsFilter, request.extendedDocumentation,
                                request.line, request.column, ModuleAddressAnswer.ofFile(file));
+    }
+
+    /** Links the open module again, as EDT does when it opens an editor, but only when its scopes lost their index. */
+    static void linkAgainAfterLostIndex(IXtextDocument document)
+    {
+        if (document instanceof IHandlyXtextDocument open && Boolean.TRUE.equals(
+            open.tryReadOnly(BslScopeCaches::isLinkedWithoutIndex, () -> Boolean.FALSE)))
+        {
+            Log.info("An open BSL module was linked without an index; linking it again"); //$NON-NLS-1$
+            open.reconcile(true, new NullProgressMonitor());
+        }
     }
 
     /**

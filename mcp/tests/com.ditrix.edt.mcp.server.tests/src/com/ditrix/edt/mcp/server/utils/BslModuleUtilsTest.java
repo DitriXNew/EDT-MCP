@@ -1497,6 +1497,34 @@ public class BslModuleUtilsTest
     }
 
     @Test
+    public void testAModuleLinkedWithoutAnIndexIsRecognised()
+    {
+        var type = com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider.BslCachedScopeType.DELEGATE_LAZY_SCOPE_PROPERTY;
+        var server = new com._1c.g5.v8.dt.mcore.util.Environments(com._1c.g5.v8.dt.mcore.util.Environment.SERVER);
+        var client = new com._1c.g5.v8.dt.mcore.util.Environments(com._1c.g5.v8.dt.mcore.util.Environment.CLIENT);
+        var method = mock(com._1c.g5.v8.dt.bsl.model.Method.class);
+        when(method.environments()).thenReturn(client);
+        var module = mock(com._1c.g5.v8.dt.bsl.model.Module.class);
+        when(module.getUniqueName()).thenReturn("M"); //$NON-NLS-1$
+        when(module.environments()).thenReturn(server);
+        when(module.allMethods()).thenReturn(org.eclipse.emf.common.util.ECollections.singletonEList(method));
+        var errors = new org.eclipse.emf.common.util.BasicEList<org.eclipse.emf.ecore.resource.Resource.Diagnostic>();
+        var resource = mock(org.eclipse.xtext.resource.XtextResource.class);
+        when(resource.getErrors()).thenReturn(errors);
+        when(resource.getContents()).thenReturn(org.eclipse.emf.common.util.ECollections.singletonEList(module));
+        var scopes = new com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider();
+        scopes.addScope(module, client, type, org.eclipse.xtext.scoping.IScope.NULLSCOPE);
+        errors.add(new org.eclipse.xtext.diagnostics.ExceptionDiagnostic(new IllegalStateException("other"))); //$NON-NLS-1$
+        assertFalse(BslScopeCaches.isLinkedWithoutIndex(resource, () -> scopes));
+
+        scopes.addScope(module, client, type, brokenScope(HeadlessReadFixture.restartNpe()));
+        assertTrue("a scope of the module", BslScopeCaches.isLinkedWithoutIndex(resource, () -> scopes)); //$NON-NLS-1$
+
+        errors.add(new org.eclipse.xtext.diagnostics.ExceptionDiagnostic(HeadlessReadFixture.restartNpe()));
+        assertTrue("the failure of the link", BslScopeCaches.isLinkedWithoutIndex(resource, () -> null)); //$NON-NLS-1$
+    }
+
+    @Test
     public void testScopesThatHaveAnIndexOrFailOtherwiseAreKept()
     {
         var scopes = new com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider();
