@@ -271,6 +271,40 @@ public class GetContentAssistToolTest
         assertTrue(result, result.contains("Invalid line or column number")); //$NON-NLS-1$
     }
 
+    /** The test has no workbench, so the call fails at the editor: the scopes must be gone by then. */
+    @Test
+    public void testScopesWithoutAnIndexAreDroppedBeforeTheEditorOpens() throws Exception
+    {
+        var scopes = new com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider();
+        var services = mock(org.eclipse.xtext.resource.IResourceServiceProvider.class);
+        when(services.get(com._1c.g5.v8.dt.bsl.scoping.BslCachedScopeProvider.class)).thenReturn(scopes);
+        var registry = org.eclipse.xtext.resource.IResourceServiceProvider.Registry.INSTANCE.getExtensionToFactoryMap();
+        Object previous = registry.put("bsl", services); //$NON-NLS-1$
+        try (var fixture = new com.ditrix.edt.mcp.server.utils.HeadlessReadFixture())
+        {
+            var noIndex = com.ditrix.edt.mcp.server.utils.HeadlessReadFixture.restartNpe();
+            scopes.addPropertyScope(fixture.project(),
+                mock(org.eclipse.xtext.scoping.IScope.class, call -> { throw noIndex; }));
+
+            String result = fixture.call(new GetContentAssistTool(),
+                Map.of("fqn", "CommonModule.EnglishName", "line", "1", "column", "1")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+
+            assertTrue(result, result.contains("\"success\":false")); //$NON-NLS-1$
+            assertTrue("the scope without an index is gone", scopes.getPropertyScope(fixture.project()) == null); //$NON-NLS-1$
+        }
+        finally
+        {
+            if (previous == null)
+            {
+                registry.remove("bsl"); //$NON-NLS-1$
+            }
+            else
+            {
+                registry.put("bsl", previous); //$NON-NLS-1$
+            }
+        }
+    }
+
     private static com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer module(String fqn, String moduleType)
     {
         return com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.of(

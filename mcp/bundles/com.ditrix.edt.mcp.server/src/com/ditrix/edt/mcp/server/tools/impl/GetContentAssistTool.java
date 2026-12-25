@@ -36,6 +36,7 @@ import org.eclipse.xtext.ui.editor.XtextSourceViewer;
 import org.eclipse.xtext.ui.editor.model.IXtextDocument;
 
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.BslScopeCaches;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -264,6 +265,9 @@ public class GetContentAssistTool implements IMcpTool
                 + "' has no source file in project '" + projectName //$NON-NLS-1$
                 + "'. Use list_modules to find the modules that exist.").toJson(); //$NON-NLS-1$
         }
+
+        // Xtext swallows the failure of a scope without an index, and the answer would be an empty success.
+        BslScopeCaches.dropScopesWithoutIndex(file.getProject());
 
         final IFile targetFile = file;
 
