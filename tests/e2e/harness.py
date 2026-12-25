@@ -13,6 +13,7 @@ Python stdlib only. No third-party dependencies.
 import base64
 import collections
 import contextlib
+import difflib
 import fnmatch
 import hashlib
 import http.client
@@ -4002,6 +4003,17 @@ def tree_snapshot(stable_for=0.75, timeout=8, fixture_rel=None):
     return previous
 
 
+def _changed_lines(before, after, limit=20, width=160):
+    """The lines two `git diff` texts differ in: '-' was only in the first, '+' is only in the second."""
+    compared = difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=0)
+    # The first two lines name the compared texts; "@@" ones only give positions inside a diff of a diff.
+    lines = [line for line in list(compared)[2:] if not line.startswith("@@")]
+    shown = [line if len(line) <= width else line[:width] + "..." for line in lines[:limit]]
+    if len(lines) > limit:
+        shown.append("... %d more changed line(s)" % (len(lines) - limit))
+    return "\n".join(shown)
+
+
 def assert_tree_unchanged(before, ctx="", fixture_rel=None):
     """The fixture's on-disk state is IDENTICAL to the given tree_snapshot() — the
     operation between the snapshot and this call must not have touched the project
@@ -4015,13 +4027,13 @@ def assert_tree_unchanged(before, ctx="", fixture_rel=None):
         deltas.append("status before:\n%s\nstatus after:\n%s"
                       % (before["status"][:400], after["status"][:400]))
     if after["diff"] != before["diff"]:
-        deltas.append("tracked diff changed (before %d chars, after %d chars)"
-                      % (len(before["diff"]), len(after["diff"])))
+        deltas.append("tracked diff changed (before %d chars, after %d chars):\n%s"
+                      % (len(before["diff"]), len(after["diff"]), _changed_lines(before["diff"], after["diff"])))
     for path in sorted(set(before["untracked"]) | set(after["untracked"])):
         if before["untracked"].get(path) != after["untracked"].get(path):
             deltas.append("untracked file changed: %s" % path)
     _fail("expected the operation to change NOTHING on disk (relative to the post-setup "
-          "snapshot) but it did [%s]:\n%s" % (ctx, "\n".join(deltas)[:700]))
+          "snapshot) but it did [%s]:\n%s" % (ctx, "\n".join(deltas)[:4000]))
 
 
 def assert_diff_contains(substr, ctx=""):
