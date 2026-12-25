@@ -170,7 +170,7 @@ public class MetadataRenameContainedTargetTest
     @Test
     public void testAContainedTargetWithExactMatchesNamesItsOwner() throws Exception
     {
-        Object location = constructor("CodeLocation").newInstance(OWNER, PROJECT, 41, 9, "BSL module context", null); //$NON-NLS-1$
+        Object location = constructor("CodeLocation").newInstance(OWNER, PROJECT, 41, 9, "BSL module context", null, null); //$NON-NLS-1$
         Object exact = constructor("ExactMatchInfo").newInstance("/TestConfiguration/list.form", 16, location); //$NON-NLS-1$ //$NON-NLS-2$
         String preview = preview(refactorings(change(contained(LIST_URI))), Map.of("match", exact)); //$NON-NLS-1$
         assertEquals(ADDRESS, row(preview, 0)[8]);
@@ -222,6 +222,8 @@ public class MetadataRenameContainedTargetTest
         assertEquals(Integer.valueOf(match.getTextOffset()), field(exact, "matchOffset")); //$NON-NLS-1$
         assertEquals(Integer.valueOf(2), field(exact, "lineNumber")); //$NON-NLS-1$
         assertEquals(Integer.valueOf(6), field(exact, "columnNumber")); //$NON-NLS-1$
+        assertEquals("FROM Catalog.Goods", field(exact, "sourceLine")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("C", query.substring(match.getTextOffset(), match.getTextOffset() + match.getTextLength())); //$NON-NLS-1$
     }
 
     @Test
@@ -275,7 +277,7 @@ public class MetadataRenameContainedTargetTest
         IBmObject owner = top("Catalog.Goods"); //$NON-NLS-1$
         when(target.bmGetTopObject()).thenReturn(owner);
         Object location = constructor("CodeLocation").newInstance("Catalog.Goods", PROJECT, 41, 9, //$NON-NLS-1$ //$NON-NLS-2$
-            "BSL module context", null); //$NON-NLS-1$
+            "BSL module context", null, null); //$NON-NLS-1$
         Object exact = constructor("ExactMatchInfo").newInstance( //$NON-NLS-1$
             "/TestConfiguration/src/Catalogs/Goods/ObjectModule.bsl", 16, location); //$NON-NLS-1$
         String preview = preview(refactorings(change(target)), Map.of("bsl", exact)); //$NON-NLS-1$
@@ -321,7 +323,7 @@ public class MetadataRenameContainedTargetTest
     {
         IBmObject target = top("CommonForm.F.Form"); //$NON-NLS-1$
         Object location = constructor("CodeLocation").newInstance("CommonForm.F", PROJECT, 41, 9, //$NON-NLS-1$ //$NON-NLS-2$
-            "BSL module context", null); //$NON-NLS-1$
+            "BSL module context", null, null); //$NON-NLS-1$
         Object exact = constructor("ExactMatchInfo").newInstance( //$NON-NLS-1$
             "/TestConfiguration/src/CommonForms/F/Module.bsl", 16, location); //$NON-NLS-1$
         String preview = preview(refactorings(change(target)), Map.of("bsl", exact)); //$NON-NLS-1$
@@ -456,8 +458,8 @@ public class MetadataRenameContainedTargetTest
     private static String preview(List<IRefactoring> refactorings, Map<String, ?> exactMatches) throws Exception
     {
         return (String)method(RenamePreview.class, "renderPreview", String.class, String.class, //$NON-NLS-1$
-            java.util.Collection.class, int.class, Map.class, List.class).invoke(new MetadataRenameService().preview,
-                "Catalog.Goods", "Items", refactorings, 0, exactMatches, List.of()); //$NON-NLS-1$ //$NON-NLS-2$
+            java.util.Collection.class, RenamePreviewPage.class, Map.class, List.class).invoke(new MetadataRenameService().preview,
+                "Catalog.Goods", "Items", refactorings, RenamePreviewPage.first(0), exactMatches, List.of()); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static String[] row(String preview, int index)
@@ -516,6 +518,11 @@ public class MetadataRenameContainedTargetTest
         public int getTextOffset()
         {
             return 16;
+        }
+
+        public int getTextLength()
+        {
+            return 1;
         }
     }
 }

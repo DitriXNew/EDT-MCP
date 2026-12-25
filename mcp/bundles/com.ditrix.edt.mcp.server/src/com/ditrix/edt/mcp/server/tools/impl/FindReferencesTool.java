@@ -16,6 +16,10 @@ import java.util.function.LongSupplier;
 import org.eclipse.swt.widgets.Display;
 
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.BoundedJob;
+import com.ditrix.edt.mcp.server.utils.BslIndexBuild;
+import com.ditrix.edt.mcp.server.utils.BuildUtils;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -50,12 +54,22 @@ public class FindReferencesTool implements IMcpTool
         SearchDependenciesResult settle(String projectName, long budgetMs);
     }
 
+    /** The bounded wait for the build that indexes written modules; production is {@link #awaitIndexBuild}. */
+    interface IndexBuildWaiter
+    {
+        /** @return whether every pending workspace build has ended well */
+        boolean await(String projectName, long budgetMs);
+    }
+
     /** The bounded reference search itself; production is {@link MetadataReferenceService#findReferences}. */
     interface ReferenceSearch
     {
-        String find(String projectName, String objectFqn, ReferenceSearchBound bound, Scope scope);
+        /** @param indexPending whether modules written lately may be missing from the BSL index */
+        String find(String projectName, String objectFqn, ReferenceSearchBound bound, Scope scope,
+            boolean indexPending);
     }
 
+    private final IndexBuildWaiter indexBuildWaiter;
     private final SearchScopeSettler searchScopeSettler;
     private final Consumer<Runnable> uiRunner;
     /** Whether the calling thread is the SWT UI thread; there the settle must not sleep. */
@@ -66,27 +80,47 @@ public class FindReferencesTool implements IMcpTool
 
     public FindReferencesTool()
     {
-        this(ProjectStateChecker::awaitSearchScopeReady, ReadToolExecution::dispatch,
-            () -> Display.getCurrent() != null);
+        this(FindReferencesTool::awaitIndexBuild, ProjectStateChecker::awaitSearchScopeReady,
+            ReadToolExecution::dispatch, () -> Display.getCurrent() != null, FindReferencesTool::search,
+            System::nanoTime);
     }
 
     FindReferencesTool(SearchScopeSettler searchScopeSettler, Consumer<Runnable> uiRunner,
         BooleanSupplier onUiThread)
     {
-        this(searchScopeSettler, uiRunner, onUiThread,
-            (projectName, objectFqn, bound, scope) -> new MetadataReferenceService().findReferences(projectName,
-                objectFqn, bound, scope),
+        this((projectName, budgetMs) -> true, searchScopeSettler, uiRunner, onUiThread, FindReferencesTool::search,
             System::nanoTime);
     }
 
-    FindReferencesTool(SearchScopeSettler searchScopeSettler, Consumer<Runnable> uiRunner,
-        BooleanSupplier onUiThread, ReferenceSearch referenceSearch, LongSupplier nanoClock)
+    FindReferencesTool(IndexBuildWaiter indexBuildWaiter, SearchScopeSettler searchScopeSettler,
+        Consumer<Runnable> uiRunner, BooleanSupplier onUiThread, ReferenceSearch referenceSearch,
+        LongSupplier nanoClock)
     {
+        this.indexBuildWaiter = indexBuildWaiter;
         this.searchScopeSettler = searchScopeSettler;
         this.uiRunner = uiRunner;
         this.onUiThread = onUiThread;
         this.referenceSearch = referenceSearch;
         this.nanoClock = nanoClock;
+    }
+
+    private static String search(String projectName, String objectFqn, ReferenceSearchBound bound, Scope scope,
+        boolean indexPending)
+    {
+        return new MetadataReferenceService().findReferences(projectName, objectFqn, bound, scope, indexPending);
+    }
+
+    /** An unknown project is the caller's error to report at once, not a build to wait for. */
+    private static boolean awaitIndexBuild(String projectName, long budgetMs)
+    {
+        return !ProjectContext.of(projectName).exists()
+            || BslIndexBuild.awaitPending(budgetMs) == BuildUtils.BuildWait.DRAINED;
+    }
+
+    /** Package-visible so a headless test can prove what the public constructor wired. */
+    IndexBuildWaiter indexBuildWaiter()
+    {
+        return indexBuildWaiter;
     }
 
     /** Package-visible so a headless test can prove what the public constructor wired. */
@@ -196,9 +230,14 @@ public class FindReferencesTool implements IMcpTool
         // bridge dispatches on its caller's thread, which can be the UI thread: sleeping there would
         // freeze EDT and stall the very derived-data work being awaited. The scan captures its own
         // fresh snapshot either way, so a skipped wait still reports the adopted copies it missed.
-        if (!onUiThread.getAsBoolean())
+        boolean wait = !onUiThread.getAsBoolean();
+        BoundedJob.Deadline settle = new BoundedJob.Deadline(SEARCH_SCOPE_SETTLE_TIMEOUT_MS, nanoClock);
+        // The build first: it starts the checks the readiness wait covers. A metadata search reads no index.
+        boolean indexPending = scope != Scope.METADATA
+            && !indexBuildWaiter.await(projectName, wait ? settle.remainingMs() : 0L);
+        if (wait)
         {
-            searchScopeSettler.settle(projectName, SEARCH_SCOPE_SETTLE_TIMEOUT_MS);
+            searchScopeSettler.settle(projectName, settle.remainingMs());
         }
 
         // Execute on UI thread
@@ -209,8 +248,8 @@ public class FindReferencesTool implements IMcpTool
             {
                 String result = com.ditrix.edt.mcp.server.host.HostKind.current() == com.ditrix.edt.mcp.server.host.HostKind.HEADLESS
                     ? ReadToolExecution.read(projectName, NAME,
-                        () -> referenceSearch.find(projectName, objectFqn, bound, scope))
-                    : referenceSearch.find(projectName, objectFqn, bound, scope);
+                        () -> referenceSearch.find(projectName, objectFqn, bound, scope, indexPending))
+                    : referenceSearch.find(projectName, objectFqn, bound, scope, indexPending);
                 resultRef.set(result);
             }
             catch (Exception e)

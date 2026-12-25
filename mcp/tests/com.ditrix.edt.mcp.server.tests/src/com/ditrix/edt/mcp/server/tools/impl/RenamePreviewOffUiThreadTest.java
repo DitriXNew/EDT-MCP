@@ -10,6 +10,8 @@ import static org.junit.Assert.*;
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
 import com.ditrix.edt.mcp.server.tools.rename.RenameDeadline;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewPage;
+import com.ditrix.edt.mcp.server.tools.rename.RenameTextPolicy;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -193,7 +195,8 @@ public class RenamePreviewOffUiThreadTest
     /** A preview of the rename Catalog.Products -> Goods with the default options and the given cascade bound. */
     private static RenamePreviewJobs.PreviewRequest preview(long timeoutMs)
     {
-        return new RenamePreviewJobs.PreviewRequest("Demo", "Catalog.Products", "Goods", false, 20, timeoutMs);
+        return new RenamePreviewJobs.PreviewRequest("Demo", "Catalog.Products", "Goods", RenameTextPolicy.DEFAULT,
+            new RenamePreviewPage(0, 20), timeoutMs);
     }
 
     private static void assertStopped(String answer)

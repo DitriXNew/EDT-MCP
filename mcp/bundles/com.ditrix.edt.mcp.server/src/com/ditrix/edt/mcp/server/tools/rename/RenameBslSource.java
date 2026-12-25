@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.tools.rename;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import org.eclipse.core.resources.IFile;
@@ -15,6 +17,7 @@ import org.eclipse.ltk.core.refactoring.Change;
 import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.refactoring.core.ltk.BmObjectTextContentChange;
+import com.ditrix.edt.mcp.server.protocol.Utf16Boundaries;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
@@ -25,24 +28,6 @@ final class RenameBslSource
 {
     private RenameBslSource()
     {
-    }
-
-    /**
-     * Resolves the containing method name for a line, preferring the BSL AST (when a module is
-     * available) and falling back to the regex-based text search, matching the original order.
-     */
-    static String resolveContainingMethod(Module module, String content, int lineNumber)
-    {
-        String methodName = null;
-        if (module != null)
-        {
-            methodName = findContainingMethodAst(module, lineNumber);
-        }
-        if (methodName == null)
-        {
-            methodName = findContainingMethodText(content, lineNumber);
-        }
-        return methodName;
     }
 
     static String getBslFqn(IFile file)
@@ -120,6 +105,44 @@ final class RenameBslSource
         return normalizedOffset - lastLineBreak;
     }
 
+    /** The most characters of a source line one table cell shows. */
+    static final int SOURCE_LINE_CHARS = 120;
+
+    private static final String CUT = "\u2026"; //$NON-NLS-1$
+
+    /**
+     * The line that holds a match, trimmed and cut to {@link #SOURCE_LINE_CHARS} with the match kept inside;
+     * an ellipsis marks each cut end.
+     */
+    static String sourceLine(String content, int offset, int length)
+    {
+        if (offset < 0 || offset > content.length())
+        {
+            return null;
+        }
+        int start = content.lastIndexOf('\n', offset - 1) + 1;
+        int lineEnd = content.indexOf('\n', offset);
+        int end = lineEnd < 0 ? content.length() : lineEnd;
+        while (start < offset && Character.isWhitespace(content.charAt(start)))
+        {
+            start++;
+        }
+        while (end > offset && Character.isWhitespace(content.charAt(end - 1)))
+        {
+            end--;
+        }
+        int from = start;
+        int to = end;
+        if (end - start > SOURCE_LINE_CHARS)
+        {
+            int before = Math.max(0, (SOURCE_LINE_CHARS - length) / 2);
+            from = Math.max(start, Math.min(offset - before, end - SOURCE_LINE_CHARS));
+            from = Utf16Boundaries.safeEndAtOrBefore(content, start, from);
+            to = Utf16Boundaries.safeEndAtOrBefore(content, from, from + SOURCE_LINE_CHARS);
+        }
+        return (from > start ? CUT : "") + content.substring(from, to).replace('\t', ' ') + (to < end ? CUT : ""); //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
     static String extractContext(String content, int lineNumber)
     {
         String[] lines = content.split("\n", -1); //$NON-NLS-1$
@@ -138,21 +161,26 @@ final class RenameBslSource
         return sb.toString();
     }
 
-    /** Uses BSL AST (via BslModuleUtils + Xtext NodeModel) to find the method containing the given line. */
-    static String findContainingMethodAst(Module module, int lineNumber)
+    /** The methods of a module in model order, by the BSL AST; none without a model. */
+    static List<RenameModules.MethodLines> methodLines(Module module)
     {
+        if (module == null)
+        {
+            return List.of();
+        }
         // A syntax error inside a body can end EDT's method node before its terminator.
         BslMethodRecovery.TextScan text = BslMethodRecovery.scanParsedText(module);
+        List<RenameModules.MethodLines> methods = new ArrayList<>();
         for (Method method : module.allMethods())
         {
             int startLine = BslSourceLocations.getStartLine(method);
-            int endLine = BslMethodRecovery.endLine(method, text);
-            if (startLine > 0 && lineNumber >= startLine && lineNumber <= endLine)
+            if (startLine > 0)
             {
-                return BslMethodDescription.buildSignature(method);
+                methods.add(new RenameModules.MethodLines(startLine, BslMethodRecovery.endLine(method, text),
+                    BslMethodDescription.buildSignature(method)));
             }
         }
-        return null;
+        return methods;
     }
 
     /** Fallback: regex-based method search using BslModuleUtils patterns. */

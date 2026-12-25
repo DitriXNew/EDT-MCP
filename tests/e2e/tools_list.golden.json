@@ -6367,7 +6367,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Rename a metadata object or member and rewrite the references EDT RESOLVES for it. CASCADES ACROSS THE WHOLE CONFIGURATION - BSL, forms, roles, subsystems - but a reference the refactoring cannot resolve (a dynamically built name) is left pointing at the old name. Two-phase: call once WITHOUT confirm to see the edit scope, then again with confirm=true to apply. A long call continues as a background job - poll get_job_status, never repeat a running confirm. Parameters and examples: get_tool_guide('rename_metadata_object').",
+    "description": "Rename a metadata object or member and rewrite the references EDT RESOLVES for it. CASCADES ACROSS THE WHOLE CONFIGURATION - BSL, forms, roles, subsystems - but a reference the refactoring cannot resolve (a dynamically built name) is left pointing at the old name. It ALSO REPLACES TEXT: whole-word matches of the old name in query texts, other string literals and comments. By default an ordinary word in a comment or an NStr text is left alone. Two-phase: call once WITHOUT confirm to see the edit scope, then again with confirm=true to apply. If the old name is an ordinary word (Stores, Items, Price), first read EVERY preview row whose Kind starts with 'text-' (its Source is the line; page with offset while the answer gives nextOffset) and pass the wrong ones in disableIndices. Pass textOccurrences=include only to replace the ordinary words too; do not pass exclude to protect comments - it also leaves the old name in query texts, which then fail at run time. A long call continues as a background job - poll get_job_status, never repeat a running confirm. Parameters and examples: get_tool_guide('rename_metadata_object').",
     "inputSchema": {
       "properties": {
         "awaitMarkers": {
@@ -6377,6 +6377,7 @@
           "type": "boolean"
         },
         "disableIndices": {
+          "description": "Comma-separated '#' indices of preview rows to leave unchanged, e.g. '2,3,5': only rows with Skippable yes, and only together with expectedHash.",
           "type": "string"
         },
         "expectedHash": {
@@ -6384,6 +6385,7 @@
           "type": "string"
         },
         "maxResults": {
+          "description": "Preview only: the most rows on a page (default 20; 0 = as many as fit in one answer).",
           "type": "integer"
         },
         "newName": {
@@ -6392,12 +6394,17 @@
         "objectFqn": {
           "type": "string"
         },
+        "offset": {
+          "description": "Preview only: how many rows to skip (default 0). Pass the answer's nextOffset, with the other arguments unchanged, to read the next page.",
+          "type": "integer"
+        },
         "projectName": {
           "type": "string"
         },
         "textOccurrences": {
-          "description": "include (default) keeps EDT's whole-word text matches enabled; exclude disables module-file text leaves in both preview and confirm. Use the same value for both calls so contentHash matches.",
+          "description": "Which module text matches of the old name are REPLACED. qualified (default): Kind text-qualified (Catalog.Stores, CatalogRef.Stores) and text-code (the name alone in code or a string, such as query text), but not text-word (the name alone in a comment or an NStr text). include: all three. exclude: none, so query texts keep the old name. Use the same value for preview and confirm.",
           "enum": [
+            "qualified",
             "include",
             "exclude"
           ],

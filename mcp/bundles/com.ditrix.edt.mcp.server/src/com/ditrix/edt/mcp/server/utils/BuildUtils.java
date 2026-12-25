@@ -141,13 +141,13 @@ public final class BuildUtils
     /**
      * The job families of the Eclipse workspace build, in the order {@link #awaitWorkspaceBuild}
      * joins them. The build is what runs EDT's Xtext builder ({@code xtextBuilder} in every EDT
-     * project's {@code .project}), and that builder is the only writer of the BSL index the
-     * reference finder of a rename reads.
+     * project's {@code .project}). That builder writes a changed module's entry of the BSL index and
+     * schedules the check that completes it.
      */
     static final List<Object> WORKSPACE_BUILD_FAMILIES =
         List.of(ResourcesPlugin.FAMILY_AUTO_BUILD, ResourcesPlugin.FAMILY_MANUAL_BUILD);
 
-    /** How a {@link #awaitWorkspaceBuild} ended. Only {@link #DRAINED} lets a rename read the index. */
+    /** How a {@link #awaitWorkspaceBuild} ended. */
     public enum BuildWait
     {
         /** No workspace build was sleeping, waiting or running at the end of a full pass. */
@@ -192,8 +192,9 @@ public final class BuildUtils
      * interrupted, which reschedules it and is waited for) or with an error status is
      * {@link BuildWait#FAILED}: its index may be stale.
      * <p>
-     * What this cannot see: changes no build was scheduled for (automatic building off, see
-     * {@link #isAutoBuilding()}), and a build that ended canceled or failed BEFORE this wait began.
+     * What this cannot see: changes no build is scheduled for (automatic building off, see
+     * {@link #isAutoBuilding()}, or an automatic build Eclipse skipped), and a build that ended canceled or
+     * failed BEFORE this wait began. {@link BslIndexBuild#bringUpToDate} covers them.
      *
      * @param timeoutMs how long to wait at most
      * @return the outcome; only {@link BuildWait#DRAINED} means no workspace build is pending
@@ -710,8 +711,7 @@ public final class BuildUtils
     }
 
     /**
-     * Whether Eclipse's "Build Automatically" is on. When it is off, writing a module schedules no
-     * build at all, so a rename reads the index of the user's last build.
+     * Whether Eclipse's "Build Automatically" is on. When it is off, writing a module schedules no build.
      *
      * @return {@code true} when the workspace builds automatically, or when that cannot be read
      */

@@ -32,6 +32,7 @@ import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.Runnables;
 import com.ditrix.edt.mcp.server.protocol.GsonProvider;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
@@ -50,6 +51,7 @@ import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.PendingInterrupt;
 import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.SharedRelease;
 import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
 import com.ditrix.edt.mcp.server.utils.Refusals;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
@@ -404,6 +406,15 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         {
             this(readyWaitMs, beforeHandOff, cancelled, handOffHold, null);
         }
+
+        /** The same run whose bounded hand-off also takes over {@code cascade} until the UI work has ended. */
+        WriteRun handingOver(SharedRelease cascade)
+        {
+            return new WriteRun(readyWaitMs, beforeHandOff, cancelled, () -> {
+                Runnable own = handOffHold.get();
+                return own == null ? cascade.handOver() : Runnables.inOrder(cascade.handOver(), own);
+            }, consentGrant, precededByCommit, afterUiWork);
+        }
     }
 
     /**
@@ -467,6 +478,24 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
         {
             return preMutationRefusal(lifecycle);
         }
+        SharedRelease cascade = cascadeCall(params);
+        if (cascade == null)
+        {
+            return preflightAndWrite(params, projectName, gated, run);
+        }
+        try
+        {
+            return preflightAndWrite(params, projectName, gated, run.handingOver(cascade));
+        }
+        finally
+        {
+            cascade.creatorHold().run();
+        }
+    }
+
+    private String preflightAndWrite(Map<String, String> params, String projectName, List<String> gated,
+        WriteRun run)
+    {
         String preUiError = beforeUiThreadOrError(params);
         if (preUiError != null)
         {
@@ -1360,6 +1389,18 @@ public abstract class AbstractMetadataWriteTool implements IMcpTool
      * @return an error message, or {@code null} to continue
      */
     protected String beforeUiThreadOrError(Map<String, String> params)
+    {
+        return null;
+    }
+
+    /**
+     * What a cascade call holds from before its pre-flight until its UI-thread work has ended or is known never to
+     * start; {@code null} (the default) for a call without one.
+     *
+     * @param params the tool parameters
+     * @return the call's holds, or {@code null}
+     */
+    protected SharedRelease cascadeCall(Map<String, String> params)
     {
         return null;
     }

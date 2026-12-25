@@ -93,13 +93,17 @@ def _settled_preview(**options):
 
     Repeats the preview (bounded by _SETTLE_PREVIEW_SECONDS) until the seeded reference row is present
     AND two consecutive previews carry the same contentHash, and returns the later one."""
+    return _settle(lambda: _preview(**options), lambda text: _has_seeded_reference(_rows(text)))
+
+
+def _settle(take_preview, has_seeded_reference):
     start = time.time()
     history = []
     previous = None
     while True:
-        preview = _preview(**options)
+        preview = take_preview()
         content_hash = _frontmatter_value(preview, "contentHash")
-        has_reference = _has_seeded_reference(_rows(preview))
+        has_reference = has_seeded_reference(preview)
         history.append((round(time.time() - start), content_hash, has_reference))
         if has_reference and content_hash == previous:
             return preview
@@ -116,20 +120,26 @@ def _rows(text):
     for line in text.splitlines():
         cells = split_markdown_row(line)
         if len(cells) >= 9 and cells[0].isdigit():
-            assert len(cells) == 10, "Kind must be appended to the nine existing columns: " + line
+            assert len(cells) == 11, "Kind and Source must follow the nine first columns: " + line
             rows.append(dict(index=int(cells[0]), type=cells[1], line=cells[3], default=cells[5],
-                             skippable=cells[6], fqn=cells[8], kind=cells[9]))
+                             skippable=cells[6], fqn=cells[8], kind=cells[9], source=cells[10]))
     return rows
+
+
+def _is_text(row):
+    return row["kind"].startswith("text-")
 
 
 def _text_indices(rows):
     """Distinct '#' indices of the text rows; asserts each sits on a seeded comment/literal line."""
     seeded = _seeded_text_lines()
     for row in rows:
-        if row["kind"] == "text":
+        if _is_text(row):
             assert row["line"].isdigit() and int(row["line"]) in seeded, (
                 "a text row must point at a seeded comment or literal line %s: %r" % (sorted(seeded), row))
-    return {row["index"] for row in rows if row["kind"] == "text"}
+            assert _SOURCE_LINES[int(row["line"]) - 1].strip() in row["source"], (
+                "the Source cell must show the matched line: %r" % row)
+    return {row["index"] for row in rows if _is_text(row)}
 
 
 def _text_lines(rows):
@@ -137,7 +147,7 @@ def _text_lines(rows):
 
     Which seeded occurrences are text points depends on the EDT version (2026.2.0 reports the comment
     but not the string literal), so the expectation is taken from the preview, bounded by the seed."""
-    lines = {_SOURCE_LINES[int(row["line"]) - 1].strip() for row in rows if row["kind"] == "text"}
+    lines = {_SOURCE_LINES[int(row["line"]) - 1].strip() for row in rows if _is_text(row)}
     assert lines, "the seed must yield at least one text occurrence: %r" % rows
     return lines
 
@@ -234,22 +244,22 @@ def test_wait_zero_returns_a_job_whose_hash_confirms_with_an_unknown_index():
 def test_text_rows_have_kind_counters_context_and_a_footer_listing_their_indices():
     with _seed_modules():
         before = tree_snapshot()
-        preview = _settled_preview()
+        preview = _settled_preview(textOccurrences="include")
         rows = _rows(preview)
         text_indices = _text_indices(rows)
         text_lines = _text_lines(rows)
         reference_indices = {row["index"] for row in rows if row["kind"] == "reference"}
-        assert len(text_indices) == len({row["line"] for row in rows if row["kind"] == "text"}), (
+        assert len(text_indices) == len({row["line"] for row in rows if _is_text(row)}), (
             "each reported text line holds one whole-word match, so one change point:\n" + preview)
         assert len(reference_indices) == 1, "one semantic reference leaf:\n" + preview
         assert _frontmatter_value(preview, "textChanges") == str(len(text_indices))
         assert _frontmatter_value(preview, "referenceChanges") == "1"
-        assert_contains(preview, "Kind: text", "text code-context blocks must label their kind")
+        assert_contains(preview, "Kind: text-word", "text code-context blocks must label their kind")
         for line in text_lines:
             assert_contains(preview, line, "context must show each reported whole-word text hit")
         footer = _footer_lists(preview, text_indices)
         assert_contains(footer, "pass them in disableIndices", "include points at disableIndices")
-        assert all(row["default"] == "✅" for row in rows if row["kind"] == "text")
+        assert all(row["default"] == "✅" for row in rows if _is_text(row))
         assert_tree_unchanged(before, "the text-aware preview is read-only")
 
 
@@ -261,7 +271,7 @@ def test_exclude_disables_text_in_both_walks_and_preserves_comment_and_literal_o
         text_indices = _text_indices(rows)
         _text_lines(rows)
         assert _frontmatter_value(preview, "textChanges") == str(len(text_indices))
-        assert all(row["default"] == "❌" for row in rows if row["kind"] == "text")
+        assert all(row["default"] == "❌" for row in rows if _is_text(row))
         assert all(row["default"] == "✅" for row in rows if row["kind"] == "reference")
         footer = _footer_lists(preview, text_indices)
         assert_contains(footer, "textOccurrences=exclude has already switched them off",
@@ -288,22 +298,23 @@ def test_exclude_disables_text_in_both_walks_and_preserves_comment_and_literal_o
 
 
 @e2e_test(tool="rename_metadata_object", kind="write-metadata")
-def test_default_include_rewrites_reference_comment_and_literal():
+def test_include_rewrites_reference_comment_and_literal():
     with _seed_modules():
-        preview = _settled_preview()
+        preview = _settled_preview(textOccurrences="include")
         text_lines = _text_lines(_rows(preview))
         untouched = {_SOURCE_LINES[number - 1].strip() for number in _seeded_text_lines()} - text_lines
         result = rename_call({
             "projectName": PROJECT, "objectFqn": "CommonModule." + _TARGET,
-            "newName": _RENAMED, "confirm": True, "disableIndices": "1000000",
+            "newName": _RENAMED, "confirm": True, "textOccurrences": "include",
+            "disableIndices": "1000000",
             "expectedHash": _frontmatter_value(preview, "contentHash"),
         })
-        assert_ok(result, "default include confirm")
+        assert_ok(result, "include confirm")
         _assert_renamed_object()
         disk = poll_disk_contains("src/" + _USER_PATH, _RENAMED + ".Marker()", timeout=30,
                                   ctx="semantic reference must be renamed")
         for line in text_lines:
-            assert_contains(disk, _renamed(line), "default include must rename every reported text hit")
+            assert_contains(disk, _renamed(line), "include must rename every reported text hit")
             assert_not_contains(disk, line, "a reported text hit must not survive an include confirm")
         for line in untouched:
             assert_contains(disk, line, "a seeded line the preview did not list must stay unchanged")

@@ -227,7 +227,7 @@ public class MetadataRenameMemberKindsTest
         IMdRefactoringService service = mock(IMdRefactoringService.class);
         when(service.createMdObjectRenameRefactoring(same(target), anyString()))
             .thenReturn(Collections.emptyList());
-        MetadataRenameService rename = new MetadataRenameService(false, ignored -> null);
+        MetadataRenameService rename = new MetadataRenameService(RenameTextPolicy.DEFAULT, ignored -> null);
         rename.control.useMonitor(new NullProgressMonitor());
 
         String result = new MdClassRename(rename).createMdClassRename(null, "DataProcessor.Proc.Command.Open", "OpenRenamed", //$NON-NLS-1$ //$NON-NLS-2$

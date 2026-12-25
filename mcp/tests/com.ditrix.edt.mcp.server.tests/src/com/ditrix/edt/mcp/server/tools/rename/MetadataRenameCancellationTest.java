@@ -263,8 +263,8 @@ public class MetadataRenameCancellationTest
     private static String preview(MetadataRenameService service, List<IRefactoring> tree) throws Exception
     {
         return (String)method(RenamePreview.class, "renderPreview", String.class, String.class, Collection.class,
-            int.class, Map.class, List.class).invoke(service.preview, "CommonModule.Old", "New", tree,
-                0, Map.of(), List.of());
+            RenamePreviewPage.class, Map.class, List.class).invoke(service.preview, "CommonModule.Old", "New", tree,
+                RenamePreviewPage.first(0), Map.of(), List.of());
     }
 
     private static Method method(Class<?> owner, String name, Class<?>... parameters) throws Exception

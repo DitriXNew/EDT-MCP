@@ -49,10 +49,10 @@ public final class HeadlessRename
             if (queued.get() && !export.drained())
                 return WriteExportBarrier.notConfirmedAfterMutation(projectName, export.pendingProject() != null
                     ? BuildUtils.DiskExportState.PENDING : BuildUtils.DiskExportState.UNOBSERVABLE);
-            return RenamePreflight.withAutoBuildNote(finishHeadlessRename(projectName, objectFqn, newName, renamed,
-                queued.get(), export.drained(), externalObjects), BuildUtils.isAutoBuilding());
+            return RenamePreflight.withSkippedChecksNote(finishHeadlessRename(projectName, objectFqn, newName, renamed,
+                queued.get(), export.drained(), externalObjects), () -> RenamePreflight.skippedChecks(projectName));
         }
-        return RenamePreflight.withAutoBuildNote(renamed, BuildUtils.isAutoBuilding());
+        return RenamePreflight.withSkippedChecksNote(renamed, () -> RenamePreflight.skippedChecks(projectName));
     }
 
     public static String finishHeadlessRename(String projectName, String oldFqn, String newName, String result,

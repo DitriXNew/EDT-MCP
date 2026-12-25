@@ -42,33 +42,37 @@ final class DeleteRequest
 
     String beforeUiThreadOrError(Map<String, String> params)
     {
-        if (params.containsKey(MetadataDeleteBatch.OPERATIONS))
+        if (!requiresCascade(params))
         {
             return null;
+        }
+        String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
+        return ToolWaitBudget.call(TOOL_NAME + " preflight", SETTLE_TIMEOUT_MS, //$NON-NLS-1$
+            () -> service.cascadeSettler.settle(projectName, ToolWaitBudget.innerWaitMs(MetadataCascadeBudget.SETTLE_WAIT_MS)),
+            false);
+    }
+
+    static boolean requiresCascade(Map<String, String> params)
+    {
+        if (params.containsKey(MetadataDeleteBatch.OPERATIONS))
+        {
+            return false;
         }
         String projectName = JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME);
         String fqn = JsonUtils.extractStringArgument(params, "fqn"); //$NON-NLS-1$
         if (projectName == null || projectName.isEmpty() || fqn == null || fqn.isEmpty())
         {
-            return null;
+            return false;
         }
-
-        String normFqn = MetadataTypeUtils.normalizeFqn(fqn);
         try
         {
-            if (!DeleteRequest.requiresCascade(normFqn))
-            {
-                return null;
-            }
+            return requiresCascade(MetadataTypeUtils.normalizeFqn(fqn));
         }
         catch (RuntimeException e)
         {
             // Preserve the existing UI-thread validation/error path for a malformed specialized FQN.
-            return null;
+            return false;
         }
-        return ToolWaitBudget.call(TOOL_NAME + " preflight", SETTLE_TIMEOUT_MS, //$NON-NLS-1$
-            () -> service.cascadeSettler.settle(projectName, ToolWaitBudget.innerWaitMs(MetadataCascadeBudget.SETTLE_WAIT_MS)),
-            false);
     }
 
     private static boolean requiresCascade(String normFqn)

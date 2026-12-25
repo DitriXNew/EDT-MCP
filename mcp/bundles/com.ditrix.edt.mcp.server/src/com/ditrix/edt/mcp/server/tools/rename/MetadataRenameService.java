@@ -58,7 +58,8 @@ public class MetadataRenameService
     final RenameChanges changes = new RenameChanges(this);
     final RenameSignature signature = new RenameSignature(this);
     final RenameXtext xtext = new RenameXtext(this);
-    final RenameMatchReader matches = new RenameMatchReader();
+    final RenameModules modules = new RenameModules();
+    final RenameMatchReader matches = new RenameMatchReader(modules);
 
     /** MCP operation name used in actionable preflight refusals. */
     static final String TOOL_NAME = "rename_metadata_object"; //$NON-NLS-1$
@@ -69,7 +70,8 @@ public class MetadataRenameService
     /** Reflective method name: file accessor on a modified element / search match. */
     static final String GET_FILE = "getFile"; //$NON-NLS-1$
 
-    final boolean excludeTextOccurrences;
+    final RenameTextOccurrences texts = new RenameTextOccurrences(this);
+    final RenameTextPolicy textPolicy;
     final java.util.function.BiFunction<IProject, Collection<IProject>, RenameEditorGuard.Verification> verifyEditors;
 
     /**
@@ -79,28 +81,28 @@ public class MetadataRenameService
      */
     final RenameControl control = new RenameControl();
 
-    /** Default preserves EDT's checked text occurrences. */
+    /** The tool's default text policy. */
     public MetadataRenameService()
     {
-        this(false);
+        this(RenameTextPolicy.DEFAULT);
     }
 
     /** Per-call policy; each adapter action owns its own service instance. */
-    public MetadataRenameService(boolean excludeTextOccurrences)
+    public MetadataRenameService(RenameTextPolicy textPolicy)
     {
-        this(excludeTextOccurrences, RenameEditorGuard::verify);
+        this(textPolicy, RenameEditorGuard::verify);
     }
 
-    MetadataRenameService(boolean excludeTextOccurrences, java.util.function.Function<IProject, String> editorRefusal)
+    MetadataRenameService(RenameTextPolicy textPolicy, java.util.function.Function<IProject, String> editorRefusal)
     {
-        this(excludeTextOccurrences, (project, dependents) ->
+        this(textPolicy, (project, dependents) ->
             new RenameEditorGuard.Verification(List.copyOf(dependents), editorRefusal.apply(project)));
     }
 
-    MetadataRenameService(boolean excludeTextOccurrences,
+    MetadataRenameService(RenameTextPolicy textPolicy,
         java.util.function.BiFunction<IProject, Collection<IProject>, RenameEditorGuard.Verification> verifyEditors)
     {
-        this.excludeTextOccurrences = excludeTextOccurrences;
+        this.textPolicy = textPolicy;
         this.verifyEditors = verifyEditors;
     }
 
@@ -245,7 +247,7 @@ public class MetadataRenameService
     /**
      * Immutable holder for the source-location coordinates of a preview row / exact match:
      * the owning object FQN and project plus the (1-based) line/column, the surrounding code
-     * snippet and the containing method name. Bundled so the {@link ChangePoint} and
+     * snippet, the containing method name and the matched line itself. Bundled so the {@link ChangePoint} and
      * {@link ExactMatchInfo} constructors stay within the parameter limit while reading the
      * same values in the same order. A "no location" instance uses {@code -1}/{@code null}.
      */
@@ -257,9 +259,11 @@ public class MetadataRenameService
         final int columnNumber;
         final String codeContext;
         final String methodName;
+        /** The matched source line, cut to one table cell. */
+        final String sourceLine;
 
         CodeLocation(String fqn, String project, int lineNumber, int columnNumber, String codeContext,
-            String methodName)
+            String methodName, String sourceLine)
         {
             this.fqn = fqn;
             this.project = project;
@@ -267,12 +271,13 @@ public class MetadataRenameService
             this.columnNumber = columnNumber;
             this.codeContext = codeContext;
             this.methodName = methodName;
+            this.sourceLine = sourceLine;
         }
 
         /** Location carrying only fqn/project (no line/column/context/method). */
         static CodeLocation of(String fqn, String project)
         {
-            return new CodeLocation(fqn, project, -1, -1, null, null);
+            return new CodeLocation(fqn, project, -1, -1, null, null, null);
         }
     }
 
@@ -324,6 +329,7 @@ public class MetadataRenameService
         final int columnNumber;
         final String codeContext;
         final String methodName;
+        final String sourceLine;
         final ChangePointIdentity signatureIdentity;
 
         ChangePoint(int index, String type, String kind, String description, ChangePointState state,
@@ -342,6 +348,7 @@ public class MetadataRenameService
             this.columnNumber = location.columnNumber;
             this.codeContext = location.codeContext;
             this.methodName = location.methodName;
+            this.sourceLine = location.sourceLine;
             this.signatureIdentity = signatureIdentity;
         }
     }
@@ -354,6 +361,7 @@ public class MetadataRenameService
         final int columnNumber;
         final String codeContext;
         final String methodName;
+        final String sourceLine;
         final String fqn;
         final String project;
 
@@ -365,6 +373,7 @@ public class MetadataRenameService
             this.columnNumber = location.columnNumber;
             this.codeContext = location.codeContext;
             this.methodName = location.methodName;
+            this.sourceLine = location.sourceLine;
             this.fqn = location.fqn;
             this.project = location.project;
         }
@@ -379,6 +388,8 @@ public class MetadataRenameService
     {
         String fqn;
         String project;
+        /** The kind every row of the leaf shows. */
+        String kind = RenameTextOccurrences.KIND_REFERENCE;
         boolean addedFallbackChange;
         ChangePointIdentity signatureIdentity;
 
@@ -457,6 +468,8 @@ public class MetadataRenameService
     static final class DisableOutcome
     {
         int textOccurrencesSkipped = -1;
+        /** The text matches the rename changes and leaves; {@code null} when nothing counted them. */
+        RenameTextCounts texts;
         private enum Status
         {
             /**

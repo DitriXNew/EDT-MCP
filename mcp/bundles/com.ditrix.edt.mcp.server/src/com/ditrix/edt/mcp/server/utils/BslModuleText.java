@@ -85,6 +85,26 @@ public final class BslModuleText
         return readFileText(file, false);
     }
 
+    /**
+     * A module's text and how the offsets EDT reports for the file map to it: EDT's BSL lexer reads a leading BOM
+     * as a character, so in a file that has one every offset of the model, of a text match and of a text edit
+     * counts it, while {@code text} starts after it.
+     */
+    public record OffsetText(String text, int skipped)
+    {
+        /** The place in {@code text} of an offset EDT reported. */
+        public int at(int edtOffset)
+        {
+            return edtOffset - skipped;
+        }
+    }
+
+    /** Reads a module together with the shift of EDT's offsets in it. */
+    public static OffsetText readOffsetText(IFile file) throws Exception
+    {
+        return decode(open(file), file, false);
+    }
+
     /** Strict decoding prevents a read/edit/write cycle from replacing malformed source bytes. */
     public static String readFileText(IFile file, boolean strict) throws Exception
     {
@@ -107,6 +127,11 @@ public final class BslModuleText
     }
 
     private static String decodeText(InputStream rawIs, IFile file, boolean strict) throws Exception
+    {
+        return decode(rawIs, file, strict).text();
+    }
+
+    private static OffsetText decode(InputStream rawIs, IFile file, boolean strict) throws Exception
     {
         try (InputStream input = new BufferedInputStream(rawIs))
         {
@@ -142,7 +167,7 @@ public final class BslModuleText
                 {
                     content.append(buffer, 0, read);
                 }
-                return content.toString();
+                return new OffsetText(content.toString(), isUtf8Bom ? 1 : 0);
             }
         }
     }

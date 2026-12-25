@@ -210,6 +210,7 @@ final class RenameChanges
         boolean isBslReferenceChange = RenameBslSource.isBslReferenceChange(change, currentFqn);
         boolean isFullTextSearchChange = RenameBslSource.isFullTextSearchSourceFileChange(change);
         LeafScan scan = new LeafScan(currentFqn, currentProject);
+        scan.kind = service.texts.kindOf(change);
         scan.signatureIdentity = RenameEdits.changePointIdentity(change);
         List<ExactMatchInfo> exactMatchInfos = RenameReferenceMatches.findExactMatchInfos(change, ctx.exactMatches());
         RenameReferenceMatches.logPreviewMapping(change, scan.fqn, scan.project, exactMatchInfos.size());
@@ -224,7 +225,7 @@ final class RenameChanges
         }
         else
         {
-            RenameLeafRows.scanSourceFileChange(change, leafIndex, scan, ctx);
+            RenameLeafRows.scanSourceFileChange(change, leafIndex, scan, ctx, service.modules);
         }
 
         if (scan.addedFallbackChange)
@@ -242,7 +243,7 @@ final class RenameChanges
         // the leaf consume two, shifting every later index away from walkLeafChanges() and
         // pointing disableIndices at a different change point than the caller saw. (issue #388)
         ctx.result().add(new ChangePoint(
-            leafIndex, MetadataRenameService.BSL_REF, RenameTextOccurrences.changeKind(change),
+            leafIndex, MetadataRenameService.BSL_REF, scan.kind,
             change.getName(), ctx.stateOf(change), CodeLocation.of(scan.fqn, scan.project),
             scan.signatureIdentity));
     }

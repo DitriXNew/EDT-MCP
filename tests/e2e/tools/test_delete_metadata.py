@@ -2084,3 +2084,28 @@ def test_confirm_deletes_style_item_with_verified_directory_cleanup():
     assert_contains(details.text, "## Errors", "deleted style item must no longer resolve in the model")
     assert_contains(details.text, fqn)
     assert_not_contains(details.text, "**Origin:**", "deleted object must not render")
+
+
+@e2e_test(tool="delete_metadata", kind="write-metadata")
+def test_a_caller_written_just_before_blocks_the_delete():
+    """#1617: the delete reads its BSL callers from the index a rename reads, so a module written right before it
+    must be reported at once, on the preview and on the confirm."""
+    target = _uncalled_module("E2EУдаляемый1617")
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule.E2EDelUser1617"}),
+              "create the caller module")
+    assert_ok(call("write_module_source", {
+        "projectName": PROJECT, "fqn": "CommonModule.E2EDelUser1617", "mode": "create", "awaitMarkers": False,
+        "source": "Procedure Use() Export\n\tE2EУдаляемый1617.Выполнить1();\nEndProcedure\n"}), "write the caller")
+    preview = call("delete_metadata", {"projectName": PROJECT, "fqn": target})
+    assert_ok(preview, "preview right after the write")
+    assert preview.structured.get("blockingReferencesCount") == 1, "%r" % (preview.structured,)
+    assert_ok(call("write_module_source", {
+        "projectName": PROJECT, "fqn": "CommonModule.E2EDelUser1617", "mode": "append", "awaitMarkers": False,
+        "source": "Procedure UseAgain() Export\n\tE2EУдаляемый1617.Выполнить1();\nEndProcedure\n"}),
+        "write the caller again")
+    refused = call("delete_metadata", {"projectName": PROJECT, "confirm": True,
+                                       "fqn": "ОбщийМодуль.E2EУдаляемый1617"})
+    assert_error(refused, "the caller written right before the confirm blocks the delete")
+    rows = [row.get("referencingObject") for row in refused.structured.get("blockingReferences") or []]
+    assert rows == ["CommonModules/E2EDelUser1617/Module.bsl"] * 2, "both calls block: %r" % (refused.structured,)
+    assert_contains(_list_commonmodules(), "E2EУдаляемый1617", "the module is still there")

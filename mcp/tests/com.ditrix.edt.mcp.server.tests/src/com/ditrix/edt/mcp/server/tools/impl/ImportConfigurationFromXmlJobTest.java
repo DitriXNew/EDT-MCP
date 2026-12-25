@@ -301,7 +301,9 @@ public class ImportConfigurationFromXmlJobTest
     public void runnerFailureAfterEntryPublishesUnknownMarker() throws Exception
     {
         runner.failure = new IllegalStateException("importer exploded");
+        runner.block = true;
         String id = jobId(executeWithWait("0"));
+        runner.release.countDown();
         JobSnapshot done = awaitJob(id);
         assertEquals(Status.FAILED, done.getStatus());
         assertEquals("mutationOutcomeUnknown", done.getErrorMarker());
@@ -434,14 +436,14 @@ public class ImportConfigurationFromXmlJobTest
         {
             runs.incrementAndGet();
             entered.countDown();
-            if (failure != null)
-            {
-                throw failure;
-            }
             if (block)
             {
                 assertTrue("the blocked import must be released by the test",
                     release.await(SANE_WAIT_MS, TimeUnit.MILLISECONDS));
+            }
+            if (failure != null)
+            {
+                throw failure;
             }
         }
     }

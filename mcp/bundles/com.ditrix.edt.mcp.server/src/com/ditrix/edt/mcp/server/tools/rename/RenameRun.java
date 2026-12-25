@@ -12,10 +12,16 @@ package com.ditrix.edt.mcp.server.tools.rename;
  * @param confirm {@code false} previews, {@code true} applies
  * @param disableRequest what the caller asked to skip: the preview '#' indices of optional change points
  * @param expectedHash the preview's optimistic-lock token; required when applying disableIndices
- * @param maxResults cap on the change points listed in the preview (0 = no limit)
+ * @param page the change points the preview lists
  * @param progress the sink the rename publishes its {@link RenameProgress.Phase} to
  */
-public record RenameRun(boolean confirm, DisableRequest disableRequest, String expectedHash, int maxResults,
+public record RenameRun(boolean confirm, DisableRequest disableRequest, String expectedHash, RenamePreviewPage page,
     RenameProgress progress)
 {
+    /** A run whose preview starts at the first change point. */
+    RenameRun(boolean confirm, DisableRequest disableRequest, String expectedHash, int maxResults,
+        RenameProgress progress)
+    {
+        this(confirm, disableRequest, expectedHash, RenamePreviewPage.first(maxResults), progress);
+    }
 }

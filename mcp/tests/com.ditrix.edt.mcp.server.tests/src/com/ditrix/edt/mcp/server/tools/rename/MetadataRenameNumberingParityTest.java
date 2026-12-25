@@ -179,7 +179,9 @@ public class MetadataRenameNumberingParityTest
         List<Object> rows = new ArrayList<>();
         Object ctx = newScanContext(rows, counter);
         method(RenameLeafRows.class, "addLeafEditChangePoints").invoke(new MetadataRenameService(), //$NON-NLS-1$
-            new NullChange("leaf"), Integer.valueOf(7), newLeafScan(), edits, content, null, ctx); //$NON-NLS-1$
+            new NullChange("leaf"), Integer.valueOf(7), newLeafScan(), edits,
+            new RenameModules.ModuleSource(
+                new com.ditrix.edt.mcp.server.utils.BslModuleText.OffsetText(content, 0), () -> null), ctx);
 
         assertEquals(3, rows.size());
         for (Object row : rows)
@@ -671,7 +673,7 @@ public class MetadataRenameNumberingParityTest
     {
         Object location = onlyConstructor(nested("CodeLocation")) //$NON-NLS-1$
             .newInstance("Fqn", "Project", Integer.valueOf(line), Integer.valueOf(column), //$NON-NLS-1$ //$NON-NLS-2$
-                "context", "Method"); //$NON-NLS-1$ //$NON-NLS-2$
+                "context", "Method", "source"); //$NON-NLS-1$ //$NON-NLS-2$
         return onlyConstructor(nested("ExactMatchInfo")) //$NON-NLS-1$
             .newInstance(filePath, Integer.valueOf(offset), location);
     }
@@ -681,7 +683,7 @@ public class MetadataRenameNumberingParityTest
     {
         return onlyConstructor(nested("CodeLocation")) //$NON-NLS-1$
             .newInstance(fqn, project, Integer.valueOf(line), Integer.valueOf(column),
-                "context", "Method"); //$NON-NLS-1$ //$NON-NLS-2$
+                "context", "Method", "source"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static Object newChangePoint(int index, String description, Object location)
@@ -700,7 +702,7 @@ public class MetadataRenameNumberingParityTest
         List<?> edtBslPreviewChanges) throws Exception
     {
         return (String)method(RenamePreview.class, "renderPreview").invoke(service.preview, //$NON-NLS-1$
-            "CommonModule." + oldName, "New", refactorings, Integer.valueOf(maxResults), //$NON-NLS-1$ //$NON-NLS-2$
+            "CommonModule." + oldName, "New", refactorings, RenamePreviewPage.first(maxResults), //$NON-NLS-1$ //$NON-NLS-2$
             Map.of(), edtBslPreviewChanges);
     }
 

@@ -77,7 +77,7 @@ public class AgentTextOwnersTest
         excluded(MASTER, "did not finish within ", "tools/base/AbstractMetadataWriteTool.java", //$NON-NLS-1$ //$NON-NLS-2$
             "utils/ApplicationSupport.java", "tools/compare/ComparisonJob.java", //$NON-NLS-1$ //$NON-NLS-2$
             "tools/infobase/StandaloneDeletion.java", "tools/metadata/write/DeleteMetadataDeadline.java", //$NON-NLS-1$ //$NON-NLS-2$
-            "tools/fileexport/FileExportPreparation.java", "tools/rename/RenamePreflight.java", "tools/rename/RenameOutcome.java"), //$NON-NLS-1$ //$NON-NLS-2$
+            "tools/fileexport/FileExportPreparation.java", "utils/BslIndexBuild.java", "tools/rename/RenameOutcome.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "so it read nothing and changed nothing; retrying is safe", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(MASTER, "did not START within ", "tools/impl/CleanProjectTool.java", "tools/metadata/write/DeleteMetadataDeadline.java", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             "tools/rename/RenameOutcome.java"), //$NON-NLS-1$
@@ -194,7 +194,7 @@ public class AgentTextOwnersTest
         excluded(STATE, "the BSL UI plugin is not started", "tools/doc/PlatformHelpService.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "state: not started yet", "tools/impl/ImportExistingProjectTool.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "project whose context is not started", "utils/ProjectStateChecker.java"), //$NON-NLS-1$ //$NON-NLS-2$
-        excluded(STATE, "(EDT is still starting), so it cannot run", "tools/rename/RenamePreflight.java"), //$NON-NLS-1$ //$NON-NLS-2$
+        excluded(STATE, "(EDT is still starting), so it cannot run", "utils/BslIndexBuild.java"), //$NON-NLS-1$ //$NON-NLS-2$
         excluded(STATE, "The standalone server is not running.", "tools/impl/StandaloneServerTool.java", //$NON-NLS-1$ //$NON-NLS-2$
             "utils/InfobaseSessionSupport.java"), //$NON-NLS-1$
         excluded(STATE, "no application (or could not run)", "utils/ApplicationSupport.java"), //$NON-NLS-1$ //$NON-NLS-2$

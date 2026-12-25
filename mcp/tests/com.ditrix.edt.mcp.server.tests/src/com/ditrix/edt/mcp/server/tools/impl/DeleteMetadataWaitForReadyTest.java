@@ -8,6 +8,9 @@ import static org.junit.Assert.assertTrue;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.After;
@@ -21,6 +24,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.MetadataDeleteBatch;
+import com.ditrix.edt.mcp.server.utils.FollowUpBuildProbe;
 import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -46,6 +50,8 @@ public class DeleteMetadataWaitForReadyTest
     private volatile String outsideRefusal = REFUSAL;
     private volatile boolean outsideOpen;
     private volatile boolean closedThroughoutWait;
+    /** Keeps the lifecycle closed until the test opens it. */
+    private volatile java.util.concurrent.CountDownLatch opened = new java.util.concurrent.CountDownLatch(0);
     private volatile String preUiAnswer;
     private final AtomicInteger registryAsked = new AtomicInteger();
     private final BackgroundJobs jobs = new BackgroundJobs(20, 4);
@@ -59,6 +65,8 @@ public class DeleteMetadataWaitForReadyTest
     private volatile long budgetMs = -1L;
     /** A UI-thread bound override ({@code -1}: the tool's own). */
     private volatile long boundMs = -1L;
+    /** The clock of the UI-thread bound; a test that moves it does not depend on how fast the worker starts. */
+    private volatile java.util.function.LongSupplier boundClock = System::nanoTime;
     private volatile boolean onUiThread;
     /** Runs in the worker in place of the post-delete export wait ({@code null}: the real one). */
     private volatile Runnable atExport;
@@ -127,7 +135,7 @@ public class DeleteMetadataWaitForReadyTest
                     outsideWaitReads.incrementAndGet();
                     return outsideOpen ? null : outsideRefusal;
                 }
-                return closedReads < 0 || read <= closedReads ? REFUSAL : null;
+                return closedReads < 0 || read <= closedReads || opened.getCount() != 0 ? REFUSAL : null;
             }
 
             @Override
@@ -188,7 +196,7 @@ public class DeleteMetadataWaitForReadyTest
             {
                 // The real bound is at least a minute: a shorter override makes the bounded wait testable.
                 return boundMs > 0L ? new com.ditrix.edt.mcp.server.utils.ConsentOperationBudget(boundMs,
-                    com.ditrix.edt.mcp.server.host.HostKind.HEADLESS) : super.consentOperationBudget(params);
+                    com.ditrix.edt.mcp.server.host.HostKind.HEADLESS, boundClock) : super.consentOperationBudget(params);
             }
 
             @Override
@@ -437,7 +445,9 @@ public class DeleteMetadataWaitForReadyTest
     {
         String sync = delete(0).execute(params(null));
         gateCalls.set(0);
+        opened = new java.util.concurrent.CountDownLatch(1);
         String jobId = pendingJobId(delete(8).execute(params("10", "0"))); //$NON-NLS-1$ //$NON-NLS-2$
+        opened.countDown();
         BackgroundJobs.JobSnapshot done = finished(jobId);
         assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
         assertEquals("get_job_status carries the sync answer verbatim", sync, String.valueOf(done.getResult())); //$NON-NLS-1$
@@ -895,8 +905,20 @@ public class DeleteMetadataWaitForReadyTest
         atExport = () -> {
             // no workspace in a unit test
         };
-        uiAnswer = () -> ToolResult.error("Consent was denied.").toJson(); //$NON-NLS-1$
+        java.util.concurrent.CountDownLatch answered = new java.util.concurrent.CountDownLatch(1);
+        uiAnswer = () -> {
+            try
+            {
+                assertTrue(answered.await(30, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            return ToolResult.error("Consent was denied.").toJson(); //$NON-NLS-1$
+        };
         String jobId = pendingJobId(delete(0).execute(confirmOnly("0"))); //$NON-NLS-1$
+        answered.countDown();
         BackgroundJobs.JobSnapshot done = finished(jobId);
         assertEquals(BackgroundJobs.Status.DONE, done.getStatus());
         assertTrue(progressHas(done, "ended without a recorded commit")); //$NON-NLS-1$
@@ -930,5 +952,111 @@ public class DeleteMetadataWaitForReadyTest
         assertFalse(json.toString(), json.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals(BackgroundJobs.Status.CANCELLED, finished(json.get("jobId").getAsString()).getStatus()); //$NON-NLS-1$
         assertEquals("nothing handed over", 0, uiWork.get()); //$NON-NLS-1$
+    }
+
+    /** #1617: the pre-flight has built, so the delete owes a follow-up although its UI work never starts. */
+    @Test
+    public void aDeleteCancelledBetweenThePreflightAndTheHandOffIsStillFollowedByABuild()
+    {
+        preUiOpen = true;
+        try (FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            atHandOff = () -> {
+                followUp.assertNone("the call still runs"); //$NON-NLS-1$
+                jobs.cancel(runningJobId());
+            };
+            String jobId = json(delete(0).execute(confirm("5", "10"))).get("jobId").getAsString(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertEquals(BackgroundJobs.Status.CANCELLED, finished(jobId).getStatus());
+
+            followUp.awaitOne();
+            assertEquals("nothing handed over", 0, uiWork.get()); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void theFollowUpBuildWaitsForUiWorkThatOutlivesTheCall() throws Exception
+    {
+        headless();
+        preUiOpen = true;
+        boundMs = 300L;
+        java.util.concurrent.atomic.AtomicLong nanos = new java.util.concurrent.atomic.AtomicLong();
+        boundClock = nanos::get;
+        CountDownLatch uiEntered = new CountDownLatch(1);
+        CountDownLatch uiEnds = new CountDownLatch(1);
+        uiAnswer = () -> {
+            uiEntered.countDown();
+            try
+            {
+                uiEnds.await(30, TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            return "{\"success\":true}"; //$NON-NLS-1$
+        };
+        try (FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            String jobId = pendingJobId(delete(0).execute(confirm("5", "0"))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue("the UI work never started", uiEntered.await(30, TimeUnit.SECONDS)); //$NON-NLS-1$
+            nanos.addAndGet(TimeUnit.MILLISECONDS.toNanos(300));
+            finished(jobId);
+            followUp.assertNone("EDT still deletes"); //$NON-NLS-1$
+            uiEnds.countDown();
+            followUp.awaitOne();
+        }
+        finally
+        {
+            uiEnds.countDown();
+        }
+    }
+
+    @Test
+    public void theFollowUpBuildPrecedesTheExportWait() throws Exception
+    {
+        headless();
+        preUiOpen = true;
+        boundMs = 30_000L;
+        uiAnswer = () -> "{\"success\":true}"; //$NON-NLS-1$
+        try (FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            CompletableFuture<Void> scheduledByTheExport = new CompletableFuture<>();
+            atExport = () -> {
+                try
+                {
+                    followUp.awaitOne();
+                    scheduledByTheExport.complete(null);
+                }
+                catch (AssertionError e)
+                {
+                    scheduledByTheExport.completeExceptionally(e);
+                }
+            };
+            Map<String, String> direct = params(null);
+            direct.put("confirm", "true"); //$NON-NLS-1$ //$NON-NLS-2$
+            delete(0).execute(direct);
+
+            // Fails when the export hook never ran, too.
+            scheduledByTheExport.get(60, TimeUnit.SECONDS);
+            assertEquals(1, uiWork.get());
+        }
+    }
+
+    /** A form member is deleted on its own content model: no pre-flight, so nothing to follow up. */
+    @Test
+    public void aDeleteWithoutACascadeSchedulesNoBuild()
+    {
+        headless();
+        boundMs = 0L; // the direct hand-off: a follow-up would be scheduled before the call returns
+        uiAnswer = () -> "{\"success\":true}"; //$NON-NLS-1$
+        atExport = () -> { };
+        Map<String, String> member = params(null);
+        member.put("fqn", "Catalog.C.Form.F.Command.A"); //$NON-NLS-1$ //$NON-NLS-2$
+        try (FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            delete(0).execute(member);
+            assertEquals(1, uiWork.get());
+            followUp.assertNone("no cascade was planned"); //$NON-NLS-1$
+        }
     }
 }

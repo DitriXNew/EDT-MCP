@@ -10,8 +10,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.SortedSet;
-import java.util.TreeSet;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.ltk.core.refactoring.Change;
@@ -42,7 +40,7 @@ final class RenamePreview
      * numbers, and code context snippets (±3 lines + containing method name).
      */
     String buildPreview(IProject project, String objectFqn, String newName, MdObject targetObject,
-        Collection<IRefactoring> refactorings, int maxResults)
+        Collection<IRefactoring> refactorings, RenamePreviewPage page)
     {
         // The two Xtext passes run with NO BM read of ours open (#975): they may hand work to EDT's
         // UI thread (DefaultRefactoringDocumentProvider asks it for an open editor's document), while
@@ -55,7 +53,7 @@ final class RenamePreview
         return service.readBoundary(project, "Render metadata rename preview", () -> {
             Map<String, ExactMatchInfo> exactMatches = exactMatchesOf(exact);
             List<ChangePoint> edtBslPreviewChanges = edtBslPreviewChangesOf(edtChange, exactMatches);
-            return renderPreview(objectFqn, newName, refactorings, maxResults,
+            return renderPreview(objectFqn, newName, refactorings, page,
                 exactMatches, edtBslPreviewChanges) + crossReferenceNote();
         });
     }
@@ -88,16 +86,16 @@ final class RenamePreview
      * @param objectFqn the FQN being renamed
      * @param newName the new programmatic Name
      * @param refactorings the refactorings EDT created for the rename
-     * @param maxResults cap on the change points listed (0 = no limit)
+     * @param page the change-point rows to list
      * @param exactMatches the mdclass exact-match data, or an empty map
      * @param edtBslPreviewChanges the mdclass supplemental BSL change points, or an empty list
      * @return the Markdown preview report
      */
     String renderPreview(String objectFqn, String newName,
-        Collection<IRefactoring> refactorings, int maxResults,
+        Collection<IRefactoring> refactorings, RenamePreviewPage page,
         Map<String, ExactMatchInfo> exactMatches, List<ChangePoint> edtBslPreviewChanges)
     {
-        new RenameTextOccurrences(service).applyTextOccurrencePolicy(refactorings);
+        service.texts.applyPolicy(objectFqn, refactorings);
         // Phase 1: collect all changes and problems
         List<ChangePoint> allChanges = new ArrayList<>();
         List<String> allProblems = new ArrayList<>();
@@ -106,7 +104,15 @@ final class RenamePreview
         applyEdtBslPreviewData(allChanges, edtBslPreviewChanges);
 
         long enabledCount = allChanges.stream().filter(c -> c.enabled).count();
-        int shown = (maxResults > 0) ? Math.min(allChanges.size(), maxResults) : allChanges.size();
+        // Problems belong to the plan, not to a page: listed once, on the first page.
+        StringBuilder problems = new StringBuilder();
+        if (page.offset() == 0)
+        {
+            RenamePreviewMarkdown.appendProblemsSection(problems, allProblems);
+        }
+        int from = page.start(allChanges.size());
+        int to = RenamePreviewMarkdown.pageEnd(allChanges, page, problems.length());
+        List<ChangePoint> rows = allChanges.subList(from, to);
 
         // Phase 2: build markdown with YAML frontmatter
         StringBuilder sb = new StringBuilder();
@@ -116,28 +122,16 @@ final class RenamePreview
         // refuses only requested indices whose rows cannot be proven to denote the same leaf.
         String contentHash = service.signature.changePointContentHash(refactorings);
         PreviewSummary summary = new PreviewSummary(objectFqn, newName, allChanges.size(), enabledCount,
-            allProblems.size(), exactMatches.size(), shown, contentHash,
-            allChanges.stream().filter(c -> "reference".equals(c.kind)).map(c -> c.index).distinct().count(), //$NON-NLS-1$
-            allChanges.stream().filter(c -> "text".equals(c.kind)).map(c -> c.index).distinct().count()); //$NON-NLS-1$
+            allProblems.size(), exactMatches.size(), from, to, contentHash,
+            allChanges.stream().filter(c -> RenameTextOccurrences.KIND_REFERENCE.equals(c.kind)).map(c -> c.index)
+                .distinct().count(), service.texts.count(refactorings), service.textPolicy);
         RenamePreviewMarkdown.appendFrontmatter(sb, summary);
-        RenamePreviewMarkdown.appendChangePointsTable(sb, allChanges, shown);
-        RenamePreviewMarkdown.appendCodeContext(sb, allChanges, shown);
-        RenamePreviewMarkdown.appendProblemsSection(sb, allProblems);
-        boolean hasUnverifiableRows = allChanges.subList(0, shown).stream()
-            .anyMatch(changePoint -> !RenameSignature.hasStableIdentity(changePoint));
-        RenamePreviewMarkdown.appendFooter(sb, hasUnverifiableRows);
-        SortedSet<Integer> textIndices = new TreeSet<>();
-        allChanges.stream().filter(c -> "text".equals(c.kind)).forEach(c -> textIndices.add(c.index)); //$NON-NLS-1$
-        if (!textIndices.isEmpty())
-        {
-            sb.append("> Text occurrences (whole-word matches of the old name that EDT's text search kept, " //$NON-NLS-1$
-                + "such as comments) are change points ") //$NON-NLS-1$
-                .append(RenameReport.join(textIndices, index -> "#" + index)) //$NON-NLS-1$
-                .append(service.excludeTextOccurrences
-                    ? "; textOccurrences=exclude has already switched them off, and a confirm with " //$NON-NLS-1$
-                        + "the same textOccurrences leaves them untouched.\n" //$NON-NLS-1$
-                    : "; pass them in disableIndices with this preview's contentHash to leave them untouched.\n"); //$NON-NLS-1$
-        }
+        RenamePreviewMarkdown.appendChangePointsTable(sb, rows, allChanges.size() - to);
+        RenamePreviewMarkdown.appendCodeContext(sb, rows);
+        sb.append(problems);
+        RenamePreviewMarkdown.appendFooter(sb,
+            rows.stream().anyMatch(changePoint -> !RenameSignature.hasStableIdentity(changePoint)));
+        RenamePreviewMarkdown.appendTextFooter(sb, service.textPolicy, allChanges);
 
         return sb.toString();
     }
@@ -219,7 +213,8 @@ final class RenamePreview
                     edt.lineNumber,
                     edt.columnNumber,
                     edt.codeContext,
-                    edt.methodName),
+                    edt.methodName,
+                    edt.sourceLine),
                 original.signatureIdentity));
         }
     }

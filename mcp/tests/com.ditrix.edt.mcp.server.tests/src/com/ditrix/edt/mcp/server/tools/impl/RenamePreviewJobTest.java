@@ -10,9 +10,12 @@ import static org.junit.Assert.*;
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewPage;
+import com.ditrix.edt.mcp.server.tools.rename.RenameTextPolicy;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -27,6 +30,7 @@ import com.ditrix.edt.mcp.server.tools.rename.RenameProgress;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
+import com.ditrix.edt.mcp.server.utils.FollowUpBuildProbe;
 
 /** Exercises actual registry workers and deadlines without an EDT workbench. */
 public class RenamePreviewJobTest
@@ -171,11 +175,15 @@ public class RenamePreviewJobTest
                     return PREVIEW;
                 };
                 start(tool, "Catalog.Products", "Goods", 0, 5_000, blocked);
-                String error = start(tool, "Catalog.Products", "Goods", true, 20, 0, 5_000, blocked);
-                assertTrue(error, error.contains("different textOccurrences or maxResults"));
+                String error = start(tool, "Catalog.Products", "Goods", RenameTextPolicy.EXCLUDE,
+                    new RenamePreviewPage(0, 20), 0, 5_000, blocked);
+                assertTrue(error, error.contains("different textOccurrences, maxResults or offset"));
                 assertTrue(error.contains("get_job_status"));
-                assertTrue(start(tool, "Catalog.Products", "Goods", false, 0, 0, 5_000, blocked)
-                    .contains("different textOccurrences or maxResults"));
+                for (RenamePreviewPage other : List.of(new RenamePreviewPage(0, 0), new RenamePreviewPage(20, 20)))
+                {
+                    assertTrue(start(tool, "Catalog.Products", "Goods", RenameTextPolicy.DEFAULT, other, 0, 5_000,
+                        blocked).contains("different textOccurrences, maxResults or offset"));
+                }
             }
             finally
             {
@@ -311,6 +319,55 @@ public class RenamePreviewJobTest
         }
     }
 
+    /** #1617: the pre-flight has built, so the preview owes a follow-up although its computation never starts. */
+    @Test
+    public void testACancellationDuringTheSettleIsStillFollowedByABuild() throws Exception
+    {
+        CountDownLatch settling = new CountDownLatch(1);
+        CountDownLatch cancelled = new CountDownLatch(1);
+        AtomicInteger computed = new AtomicInteger();
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 2); FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            RenameMetadataObjectTool tool = tool(jobs, (project, timeout) -> {
+                settling.countDown();
+                try
+                {
+                    cancelled.await();
+                }
+                catch (InterruptedException e)
+                {
+                    // the cancellation itself: the settle had already succeeded
+                }
+                return null;
+            });
+            String id = jobId(start(tool, "Catalog.FollowUp", "Cancelled", 0, 5_000, (progress, monitor) -> {
+                computed.incrementAndGet();
+                return PREVIEW;
+            }));
+            assertTrue(settling.await(5, TimeUnit.SECONDS));
+            followUp.assertNone("the pre-flight still runs");
+            jobs.cancel(id);
+            cancelled.countDown();
+
+            followUp.awaitOne();
+            assertEquals(0, computed.get());
+        }
+    }
+
+    @Test
+    public void testTheFollowUpBuildWaitsForThePreviewsOwnPlanning() throws Exception
+    {
+        try (BackgroundJobs jobs = new BackgroundJobs(10, 2); FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            RenameMetadataObjectTool tool = tool(jobs, (project, timeout) -> null);
+            assertEquals(PREVIEW, start(tool, "Catalog.FollowUp", "Planned", 5, 5_000, (progress, monitor) -> {
+                followUp.assertNone("EDT still plans");
+                return PREVIEW;
+            }));
+            followUp.awaitOne();
+        }
+    }
+
     private static RenameMetadataObjectTool tool(BackgroundJobs jobs,
         RenamePreflight.CascadeSettler settler) throws Exception
     {
@@ -323,17 +380,17 @@ public class RenamePreviewJobTest
     private static String start(RenameMetadataObjectTool tool, String fqn, String name, int wait,
         long timeout, HostedRename.IRenameAction action) throws Exception
     {
-        return start(tool, fqn, name, false, 20, wait, timeout, action);
+        return start(tool, fqn, name, RenameTextPolicy.DEFAULT, new RenamePreviewPage(0, 20), wait, timeout, action);
     }
 
-    private static String start(RenameMetadataObjectTool tool, String fqn, String name, boolean exclude,
-        int maxResults, int wait, long timeout, HostedRename.IRenameAction action) throws Exception
+    private static String start(RenameMetadataObjectTool tool, String fqn, String name, RenameTextPolicy policy,
+        RenamePreviewPage page, int wait, long timeout, HostedRename.IRenameAction action) throws Exception
     {
         Method method = RenameMetadataObjectTool.class.getDeclaredMethod("startOrAttachJob",
             RenamePreviewJobs.PreviewRequest.class, int.class, HostedRename.IRenameAction.class);
         method.setAccessible(true);
         return (String)method.invoke(tool,
-            new RenamePreviewJobs.PreviewRequest("Demo", fqn, name, exclude, maxResults, timeout), wait, action);
+            new RenamePreviewJobs.PreviewRequest("Demo", fqn, name, policy, page, timeout), wait, action);
     }
 
     private static String jobId(String answer)

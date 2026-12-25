@@ -12,6 +12,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
+import com._1c.g5.v8.dt.validation.marker.MarkerSeverity;
 import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Entry;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers.Reason;
@@ -129,6 +130,22 @@ public final class ProjectMarkerDiff
         public int newMarkerCount()
         {
             return newMarkers == null ? -1 : newMarkers.size();
+        }
+
+        /**
+         * @param identifier a 1C identifier
+         * @return how many of the new errors certainly name it ({@link DiagnosticNames})
+         */
+        public int newErrorsNaming(String identifier)
+        {
+            if (unread || newMarkers == null)
+            {
+                return 0;
+            }
+            return (int)newMarkers.stream()
+                .filter(entry -> entry.severity == MarkerSeverity.ERRORS
+                    && DiagnosticNames.names(entry.message, identifier))
+                .count();
         }
     }
 

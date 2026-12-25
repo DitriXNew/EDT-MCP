@@ -53,6 +53,18 @@ public final class SharedRelease
         return creator;
     }
 
+    /**
+     * Passes the creator's hold to a worker: from here the worker's end is what counts, not the creator's exit.
+     *
+     * @return the worker's hold; idempotent
+     */
+    public Runnable handOver()
+    {
+        Runnable worker = hold();
+        creator.run();
+        return worker;
+    }
+
     /** @return whether the release ran */
     public synchronized boolean isReleased()
     {

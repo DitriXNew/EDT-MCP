@@ -17,6 +17,7 @@ import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
 import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
 import com.ditrix.edt.mcp.server.utils.BslTestModules;
 
@@ -36,7 +37,8 @@ public class RenameBslSourceTest
             assertTrue("EDT ends the method before its terminator", modelEnd < 11);
 
             // Line 11 is in the body after the marker, which EDT's method node no longer covers.
-            assertEquals(BslMethodDescription.buildSignature(marked), RenameBslSource.findContainingMethodAst(module, 11));
+            assertEquals(BslMethodDescription.buildSignature(marked), new RenameModules.ModuleSource(
+                new BslModuleText.OffsetText("", 0), () -> module).methodAt(11));
         }
     }
 }

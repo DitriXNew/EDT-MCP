@@ -10,6 +10,8 @@ import static org.junit.Assert.*;
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewPage;
+import com.ditrix.edt.mcp.server.tools.rename.RenameTextPolicy;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.HashMap;
@@ -135,8 +137,6 @@ public class RenamePreviewAdmissionTest
         String guide = new RenameMetadataObjectTool().getGuide();
         assertTrue(guide.contains("Each whole-word match is its own leaf with its own '#' index"));
         assertFalse(guide.contains("all sharing one '#' index"));
-        assertTrue(guide.contains("a confirm applies them unless you skip them with disableIndices or "
-            + "`textOccurrences: exclude`"));
     }
 
     private static long ms(long millis)
@@ -174,7 +174,8 @@ public class RenamePreviewAdmissionTest
         Method method = RenameMetadataObjectTool.class.getDeclaredMethod("startOrAttachJob",
             RenamePreviewJobs.PreviewRequest.class, int.class, HostedRename.IRenameAction.class);
         method.setAccessible(true);
-        return (String)method.invoke(tool, new RenamePreviewJobs.PreviewRequest("Demo", fqn, name, false, 20, 5_000L), 0,
+        return (String)method.invoke(tool, new RenamePreviewJobs.PreviewRequest("Demo", fqn, name, RenameTextPolicy.DEFAULT,
+            new RenamePreviewPage(0, 20), 5_000L), 0,
             action);
     }
 }

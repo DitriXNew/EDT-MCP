@@ -1194,6 +1194,69 @@ public class RenameMetadataObjectToolTest
         assertFalse(answer, answer.contains("CommonModules/U/Module.bsl")); //$NON-NLS-1$
     }
 
+    private String confirmReportWithNewMarker(String objectFqn, String newName,
+        com._1c.g5.v8.dt.validation.marker.MarkerSeverity severity, String message)
+    {
+        MarkerPlatform platform = new MarkerPlatform();
+        platform.reads.add(new ArrayList<>());
+        platform.reads.add(java.util.Arrays.asList(new com.ditrix.edt.mcp.server.utils.ModuleMarkers.Entry(severity,
+            "undefined-variable", "u", message, Integer.valueOf(2), //$NON-NLS-1$ //$NON-NLS-2$
+            new com.ditrix.edt.mcp.server.utils.ModuleMarkers.Entry.Place("CommonModules/U/Module.bsl", null, null, //$NON-NLS-1$
+                null))));
+        com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation observation =
+            com.ditrix.edt.mcp.server.utils.ProjectMarkerDiff.Observation.of(platform);
+        observation.takeBaseline("Demo", p -> p); //$NON-NLS-1$
+        String executed = "---\naction: executed\nerrors: 0\n---\n\n# Rename Completed: `" + objectFqn + "` → `" //$NON-NLS-1$ //$NON-NLS-2$
+            + newName + "`\n\n## Performed\n\n- Demo\n"; //$NON-NLS-1$
+        return toolWith(platform, (p, f, n) -> "").reports.appendConfirmReports(executed, "Demo", objectFqn, newName, //$NON-NLS-1$ //$NON-NLS-2$
+            true, false, observation);
+    }
+
+    @Test
+    public void testANewErrorNamingTheOldNameIsNotAPlainSuccess()
+    {
+        com._1c.g5.v8.dt.validation.marker.MarkerSeverity errors =
+            com._1c.g5.v8.dt.validation.marker.MarkerSeverity.ERRORS;
+        for (String[] rename : new String[][] {{"CommonModule.Prices", "Tariffs", "Prices"}, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            {"ОбщийМодуль.Цены", "Прайс", "цены"}}) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            String answer = confirmReportWithNewMarker(rename[0], rename[1], errors,
+                "Variable '" + rename[2] + "' is not defined [Server]"); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(answer, answer.startsWith("---\naction: executed\n")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("newMarkerCount: 1\noldNameErrorCount: 1\n---\n")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("# Rename Incomplete: `" + rename[0] + "` → `" + rename[1] //$NON-NLS-1$ //$NON-NLS-2$
+                + "`\n\n**The old name is still in use:** the rename was applied, but 1 new error(s) name `")); //$NON-NLS-1$
+            assertFalse(answer, answer.contains("Rename Completed")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("## Performed\n\n- Demo")); //$NON-NLS-1$
+        }
+    }
+
+    @Test
+    public void testOtherNewMarkersLeaveTheRenameCompleted()
+    {
+        com._1c.g5.v8.dt.validation.marker.MarkerSeverity errors =
+            com._1c.g5.v8.dt.validation.marker.MarkerSeverity.ERRORS;
+        List<String> answers = List.of(
+            // Another name that only contains the old one, in both languages.
+            confirmReportWithNewMarker("CommonModule.Price", "Tariff", errors, "Variable 'PriceList' is not defined"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            confirmReportWithNewMarker("CommonModule.Цены", "Прайс", errors, "Variable 'ЦеныНовые' is not defined"), //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            // The old name is an ordinary word of the text.
+            confirmReportWithNewMarker("CommonModule.Defined", "Known", errors, //$NON-NLS-1$ //$NON-NLS-2$
+                "Variable 'Missing' is not defined [Server]"), //$NON-NLS-1$
+            confirmReportWithNewMarker("CommonModule.Определена", "Известна", errors, //$NON-NLS-1$ //$NON-NLS-2$
+                "Переменная 'Нет' не определена [Сервер]"), //$NON-NLS-1$
+            // Not an error, and a rename that changes only the letter case.
+            confirmReportWithNewMarker("CommonModule.Price", "Tariff", //$NON-NLS-1$ //$NON-NLS-2$
+                com._1c.g5.v8.dt.validation.marker.MarkerSeverity.MINOR, "Parameter 'Price' is not described"), //$NON-NLS-1$
+            confirmReportWithNewMarker("CommonModule.price", "Price", errors, "Variable 'Price' is not defined")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        for (String answer : answers)
+        {
+            assertTrue(answer, answer.contains("# Rename Completed: ")); //$NON-NLS-1$
+            assertFalse(answer, answer.contains("oldNameErrorCount")); //$NON-NLS-1$
+            assertTrue(answer, answer.contains("newMarkerCount: 1\n")); //$NON-NLS-1$
+        }
+    }
+
     @Test
     public void testConfirmReportsSkippedReadsNothing()
     {

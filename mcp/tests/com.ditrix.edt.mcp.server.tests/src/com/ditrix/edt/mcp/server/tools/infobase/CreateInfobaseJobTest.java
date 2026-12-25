@@ -118,14 +118,18 @@ public class CreateInfobaseJobTest
     public void theJobsRecordAndPollKeepNoCredential()
     {
         InfobaseJob job = InfobaseCreation.job(ARGUMENTS, jobs, 0, true);
+        // Held until the pending answer is there: a job that has already failed answers its error, without a jobId.
+        CountDownLatch answered = new CountDownLatch(1);
         String pending;
         try (var caller = LocationScrubber.asCaller(ARGUMENTS.values()))
         {
             pending = job.run(steps -> {
                 steps.commit("Creating or registering the infobase."); //$NON-NLS-1$
+                held(answered);
                 return ToolResult.error("association refused").toJson(); //$NON-NLS-1$
             });
         }
+        answered.countDown();
         String id = JsonParser.parseString(pending).getAsJsonObject().get("jobId").getAsString(); //$NON-NLS-1$
         JobSnapshot failed = BackgroundJobPolling.poll(jobs, id, 30);
         assertEquals(BackgroundJobs.Status.FAILED, failed.getStatus());

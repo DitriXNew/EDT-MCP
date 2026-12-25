@@ -37,6 +37,7 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
+import com.ditrix.edt.mcp.server.utils.FollowUpBuildProbe;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -223,6 +224,54 @@ public class RenameConfirmJobsTest
         assertTrue(jobs.running().isEmpty());
     }
 
+    /** #1617: the pre-flight has built, so the call owes a follow-up although its rename never starts. */
+    @Test
+    public void aCancellationDuringTheSettleIsStillFollowedByABuild() throws Exception
+    {
+        CountDownLatch settling = new CountDownLatch(1);
+        AtomicInteger applied = new AtomicInteger();
+        RenameConfirmJobs confirms = new RenameConfirmJobs((project, timeout) -> {
+            settling.countDown();
+            await(release);
+            return null;
+        }, jobs, name -> null);
+        try (FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            String id = jobId(confirms.submit(PROJECT, FQN, NEW_NAME, TIMEOUT_MS, 0, (commit, slot) -> {
+                applied.incrementAndGet();
+                return null;
+            }));
+            await(settling);
+            followUp.assertNone("the pre-flight still runs"); //$NON-NLS-1$
+
+            assertEquals(CancellationOutcome.CANCELLED, jobs.cancel(id).getOutcome());
+            release.countDown();
+
+            followUp.awaitOne();
+            assertEquals(0, applied.get());
+        }
+    }
+
+    /** The report waits for the validation, so the follow-up build must be pending by then, and not before. */
+    @Test
+    public void theFollowUpBuildComesAfterTheCascadeAndBeforeTheReport() throws Exception
+    {
+        RenameConfirmJobs confirms = new RenameConfirmJobs((project, timeout) -> null, jobs, name -> null);
+        try (FollowUpBuildProbe followUp = new FollowUpBuildProbe())
+        {
+            String answer = confirms.submit(PROJECT, FQN, NEW_NAME, TIMEOUT_MS, 30, (commit, slot) -> {
+                Runnable cascadeEnded = slot.get();
+                followUp.assertNone("the cascade still runs"); //$NON-NLS-1$
+                cascadeEnded.run();
+                followUp.awaitOne();
+                return "reported"; //$NON-NLS-1$
+            });
+
+            assertEquals("reported", answer); //$NON-NLS-1$
+            followUp.awaitOne();
+        }
+    }
+
     /** The confirm as production runs it, with {@code lastCheck} as the plan's last guard before the apply. */
     private String confirm(int waitSeconds, Supplier<String> lastCheck)
     {
@@ -255,7 +304,7 @@ public class RenameConfirmJobsTest
         };
         try
         {
-            return new RenameExecution(new MetadataRenameService(false, ignored -> null)).performRename(null, FQN,
+            return new RenameExecution(new MetadataRenameService(RenameTextPolicy.DEFAULT, ignored -> null)).performRename(null, FQN,
                 NEW_NAME, new RenameRun(true, DisableRequest.parse(null), null, 0, progress),
                 new RenameExecution.ApplyPlan(List.of(refactoring), "metadata object", List.of(), restoring)); //$NON-NLS-1$
         }
