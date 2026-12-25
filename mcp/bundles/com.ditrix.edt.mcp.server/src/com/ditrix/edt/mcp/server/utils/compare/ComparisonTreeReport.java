@@ -943,26 +943,32 @@ public final class ComparisonTreeReport
         }
         if (!missing.isEmpty())
         {
-            out.append("\nRequested but not found on any side: "); //$NON-NLS-1$
-            String separator = ""; //$NON-NLS-1$
-            for (String entry : missing)
-            {
-                out.append(separator).append(MarkdownUtils.inlineCode(entry));
-                String spelling = collector.spellingOf(entry);
-                if (spelling != null)
-                {
-                    out.append(" (names are case-sensitive: ") //$NON-NLS-1$
-                        .append(MarkdownUtils.inlineCode(spelling)).append(')');
-                }
-                separator = ", "; //$NON-NLS-1$
-            }
-            out.append(". These scope entries selected nothing; check the names with get_metadata_objects.\n"); //$NON-NLS-1$
+            appendMissing(out, missing, collector);
         }
         if (!unchecked.isEmpty())
         {
             out.append("\nOnly the first ").append(String.join(", ", unchecked)) //$NON-NLS-1$ //$NON-NLS-2$
                 .append(" requested names were checked for a match; raise limit to check the rest.\n"); //$NON-NLS-1$
         }
+    }
+
+    /** Names the {@code missing} scope entries, each with the tree's own spelling when only the case differs. */
+    private static void appendMissing(StringBuilder out, Set<String> missing, Collector collector)
+    {
+        out.append("\nRequested but not found on any side: "); //$NON-NLS-1$
+        String separator = ""; //$NON-NLS-1$
+        for (String entry : missing)
+        {
+            out.append(separator).append(MarkdownUtils.inlineCode(entry));
+            String spelling = collector.spellingOf(entry);
+            if (spelling != null)
+            {
+                out.append(" (names are case-sensitive: ") //$NON-NLS-1$
+                    .append(MarkdownUtils.inlineCode(spelling)).append(')');
+            }
+            separator = ", "; //$NON-NLS-1$
+        }
+        out.append(". These scope entries selected nothing; check the names with get_metadata_objects.\n"); //$NON-NLS-1$
     }
 
     /**

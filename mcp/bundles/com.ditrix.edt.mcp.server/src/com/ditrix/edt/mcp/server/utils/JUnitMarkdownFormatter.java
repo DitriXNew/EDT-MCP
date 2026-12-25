@@ -210,20 +210,7 @@ public final class JUnitMarkdownFormatter
         }
         if (withTrace && tc.trace != null)
         {
-            // Surface the failing source location so the caller can chain
-            // straight into set_breakpoint / read_module_source.
-            FrameLocation loc = firstUserFrameLocation(tc.trace);
-            if (loc != null)
-            {
-                sb.append("**Location:** fqn `").append(loc.address.fqn()) //$NON-NLS-1$
-                    .append("`, moduleType `").append(loc.address.kind().token()) //$NON-NLS-1$
-                    .append("`, line ").append(loc.line); //$NON-NLS-1$
-                if (loc.extension != null && !loc.extension.isEmpty())
-                {
-                    sb.append(" (extension: ").append(loc.extension).append(')'); //$NON-NLS-1$
-                }
-                sb.append("\n"); //$NON-NLS-1$
-            }
+            appendLocation(sb, tc.trace);
         }
         if (withTrace)
         {
@@ -238,6 +225,27 @@ public final class JUnitMarkdownFormatter
                 appendTrace(sb, more);
             }
         }
+    }
+
+    /**
+     * Surfaces the failing source location of {@code trace}, when it names one, so the caller can chain
+     * straight into set_breakpoint / read_module_source.
+     */
+    private static void appendLocation(StringBuilder sb, String trace)
+    {
+        FrameLocation loc = firstUserFrameLocation(trace);
+        if (loc == null)
+        {
+            return;
+        }
+        sb.append("**Location:** fqn `").append(loc.address.fqn()) //$NON-NLS-1$
+            .append("`, moduleType `").append(loc.address.kind().token()) //$NON-NLS-1$
+            .append("`, line ").append(loc.line); //$NON-NLS-1$
+        if (loc.extension != null && !loc.extension.isEmpty())
+        {
+            sb.append(" (extension: ").append(loc.extension).append(')'); //$NON-NLS-1$
+        }
+        sb.append("\n"); //$NON-NLS-1$
     }
 
     /** Appends one diagnostic's compacted trace, compacted on its own so no other trace is cut with it. */

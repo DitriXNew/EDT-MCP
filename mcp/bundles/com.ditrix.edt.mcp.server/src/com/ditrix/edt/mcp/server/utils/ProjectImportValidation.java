@@ -232,23 +232,7 @@ public final class ProjectImportValidation
                 // The hint is optional; the refusal stands without it.
             }
         }
-        List<String> nested = new ArrayList<>();
-        try (DirectoryStream<Path> entries = Files.newDirectoryStream(importPath))
-        {
-            for (Path entry : entries)
-            {
-                // A link that leads out of the Allowed roots is not probed, so the hint says nothing about its target.
-                Path configuration = entry.resolve("Configuration.xml"); //$NON-NLS-1$
-                if (AllowedRoots.contains(configuration) && Files.isRegularFile(configuration))
-                {
-                    nested.add(entry.getFileName().toString());
-                }
-            }
-        }
-        catch (IOException | DirectoryIteratorException | SecurityException e)
-        {
-            // The hint is optional; the refusal stands without it.
-        }
+        List<String> nested = nestedConfigurations(importPath);
         StringBuilder message = new StringBuilder("importPath holds neither Configuration.xml nor an " //$NON-NLS-1$
             + "external-object XML file directly in it: ").append(importPath).append('.'); //$NON-NLS-1$
         if (!external.isEmpty())
@@ -269,6 +253,29 @@ public final class ProjectImportValidation
                 .append(String.join(", ", nested.subList(0, Math.min(nested.size(), 5)))).append('.'); //$NON-NLS-1$
         }
         return message.toString();
+    }
+
+    /** The names of the subdirectories that hold a Configuration.xml; those found so far when the listing fails. */
+    private static List<String> nestedConfigurations(Path importPath)
+    {
+        List<String> nested = new ArrayList<>();
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(importPath))
+        {
+            for (Path entry : entries)
+            {
+                // A link that leads out of the Allowed roots is not probed, so the hint says nothing about its target.
+                Path configuration = entry.resolve("Configuration.xml"); //$NON-NLS-1$
+                if (AllowedRoots.contains(configuration) && Files.isRegularFile(configuration))
+                {
+                    nested.add(entry.getFileName().toString());
+                }
+            }
+        }
+        catch (IOException | DirectoryIteratorException | SecurityException e)
+        {
+            // The hint is optional; the refusal stands without it.
+        }
+        return nested;
     }
 
     /**

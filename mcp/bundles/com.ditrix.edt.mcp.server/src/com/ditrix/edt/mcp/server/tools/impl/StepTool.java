@@ -178,12 +178,7 @@ public class StepTool implements IMcpTool
                     LaunchConfigUtils.LAUNCH_POLL_INTERVAL_MS);
                 if (reSuspended == null)
                 {
-                    return ToolResult.success()
-                        .put("hit", false) //$NON-NLS-1$
-                        .put(KEY_REASON, serverTarget.target.isTerminated() ? DebugSessionEnd.REASON_TERMINATED
-                            : REASON_TIMEOUT)
-                        .put(McpKeys.APPLICATION_ID, appId)
-                        .put(KEY_THREAD_ID, threadId)
+                    return notSuspended(serverTarget.target.isTerminated(), appId, threadId)
                         .put("serverTarget", true) //$NON-NLS-1$
                         .toJson();
                 }
@@ -204,12 +199,7 @@ public class StepTool implements IMcpTool
             }
             if (snapshot == null)
             {
-                return ToolResult.success()
-                    .put("hit", false) //$NON-NLS-1$
-                    .put(KEY_REASON, ended ? DebugSessionEnd.REASON_TERMINATED : REASON_TIMEOUT)
-                    .put(McpKeys.APPLICATION_ID, appId)
-                    .put(KEY_THREAD_ID, threadId)
-                    .toJson();
+                return notSuspended(ended, appId, threadId).toJson();
             }
             return WaitForBreakTool.buildSnapshotResponse(snapshot, registry, appId, false,
                 serverTarget != null);
@@ -224,6 +214,16 @@ public class StepTool implements IMcpTool
             Log.error("Error in step", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson(); //$NON-NLS-1$
         }
+    }
+
+    /** The answer of a step after which the thread did not suspend again: the session ended, or the wait ran out. */
+    private static ToolResult notSuspended(boolean ended, String appId, long threadId)
+    {
+        return ToolResult.success()
+            .put("hit", false) //$NON-NLS-1$
+            .put(KEY_REASON, ended ? DebugSessionEnd.REASON_TERMINATED : REASON_TIMEOUT)
+            .put(McpKeys.APPLICATION_ID, appId)
+            .put(KEY_THREAD_ID, threadId);
     }
 
     /**

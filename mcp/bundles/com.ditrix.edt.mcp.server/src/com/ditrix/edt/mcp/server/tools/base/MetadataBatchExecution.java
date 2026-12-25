@@ -26,13 +26,8 @@ final class MetadataBatchExecution
         MetadataBatchSteps.JobRun job)
     {
         long readyMs = job.readyMs();
-        BackgroundJobs.ProgressReporter progress = job.progress();
-        AtomicBoolean committed = job.committed();
-        AtomicBoolean stop = job.stop();
         List<MetadataChangeBatch.Step> steps = batch.steps();
-        BooleanSupplier cancelled = () -> committed.get()
-            ? stop.get() || progress.remainingMillis() <= 0L
-            : progress.isCancellationRequested() || progress.remainingMillis() <= 0L;
+        BooleanSupplier cancelled = cancellation(job);
         String refusal = awaitReady(env, batch, steps.get(0), readyMs, cancelled);
         if (refusal != null)
         {
@@ -88,6 +83,17 @@ final class MetadataBatchExecution
             }
         }
         return MetadataBatchSteps.runSteps(env, batch, hash, scopeHashes, plan.covered(), job, cancelled);
+    }
+
+    /** Whether the job must stop: after a committed step its own stop flag decides, before that the cancel request. */
+    private static BooleanSupplier cancellation(MetadataBatchSteps.JobRun job)
+    {
+        BackgroundJobs.ProgressReporter progress = job.progress();
+        AtomicBoolean committed = job.committed();
+        AtomicBoolean stop = job.stop();
+        return () -> committed.get()
+            ? stop.get() || progress.remainingMillis() <= 0L
+            : progress.isCancellationRequested() || progress.remainingMillis() <= 0L;
     }
 
     private static String awaitReady(Env env, MetadataChangeBatch batch, MetadataChangeBatch.Step first,
