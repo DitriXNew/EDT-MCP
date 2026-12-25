@@ -54,7 +54,7 @@ final class RenameMatchReader
                 {
                     IFile file = (IFile) RenameReflection.invokeNoArg(match, MetadataRenameService.GET_FILE);
                     int fileOffset = ((Number) RenameReflection.invokeNoArg(match, "getFileOffset")).intValue(); //$NON-NLS-1$
-                    int textLength = ((Number) RenameReflection.invokeNoArg(match, "getTextLength")).intValue(); //$NON-NLS-1$
+                    int textLength = textLength(match);
                     result.put(RenameEdits.getFileMatchKey(file, fileOffset, textLength), info);
                 }
             }
@@ -66,7 +66,7 @@ final class RenameMatchReader
                     long objectId = ((Number) RenameReflection.invokeNoArg(match, "getObjectId")).longValue(); //$NON-NLS-1$
                     EStructuralFeature feature = (EStructuralFeature) RenameReflection.invokeNoArg(match, "getFeature"); //$NON-NLS-1$
                     int textOffset = ((Number) RenameReflection.invokeNoArg(match, "getTextOffset")).intValue(); //$NON-NLS-1$
-                    int textLength = ((Number) RenameReflection.invokeNoArg(match, "getTextLength")).intValue(); //$NON-NLS-1$
+                    int textLength = textLength(match);
                     result.put(RenameEdits.getModelMatchKey(objectId, feature, textOffset, textLength), info);
                 }
             }
@@ -106,12 +106,18 @@ final class RenameMatchReader
                 methodName = RenameBslSource.findContainingMethodText(content, lineNumber);
             }
             return new ExactMatchInfo(file.getFullPath().toString(), fileOffset,
-                new CodeLocation(fqn, project, lineNumber, columnNumber, codeContext, methodName));
+                new CodeLocation(fqn, project, lineNumber, columnNumber, codeContext, methodName,
+                    RenameBslSource.sourceLine(content, fileOffset, textLength(match))));
         }
         catch (Exception e)
         {
             return droppedMatch("getFile/getLineNumber/getFileOffset", e);
         }
+    }
+
+    private static int textLength(Object match)
+    {
+        return ((Number) RenameReflection.invokeNoArg(match, "getTextLength")).intValue(); //$NON-NLS-1$
     }
 
     private ExactMatchInfo createModelExactMatchInfo(Object match)
@@ -141,7 +147,8 @@ final class RenameMatchReader
             String project = object instanceof IBmObject bmObject ? bmObject.bmGetEngine().getId() : null;
             String fqn = object instanceof IBmObject bmObject ? BmObjectAddress.topFqnOrNull(bmObject) : null;
             return new ExactMatchInfo(null, textOffset,
-                new CodeLocation(fqn, project, lineNumber, columnNumber, RenameBslSource.extractContext(content, lineNumber), null));
+                new CodeLocation(fqn, project, lineNumber, columnNumber, RenameBslSource.extractContext(content, lineNumber), null,
+                    RenameBslSource.sourceLine(content, textOffset, textLength(match))));
         }
         catch (Exception e)
         {

@@ -130,7 +130,7 @@ final class MdClassRename
                 // document, save or reconcile), and a BM read held meanwhile keeps a UI-thread write
                 // transaction waiting for its resource locks - each thread would wait for the other.
                 return (java.util.function.Supplier<String>)() -> service.preview.buildPreview(project, objectFqn, newName,
-                    targetObject, refactorings, run.maxResults());
+                    targetObject, refactorings, run.page());
             }
             else
             {

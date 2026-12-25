@@ -45,11 +45,11 @@ public final class RenamePreviewJobs
     private final BackgroundJobs jobs;
 
     /**
-     * A requested rename preview: the rename, its options ({@code excludeText}, {@code maxResults}) and the
+     * A requested rename preview: the rename, its options ({@code textPolicy}, {@code page}) and the
      * caller's cascade bound {@code timeoutMs}.
      */
-    public record PreviewRequest(String projectName, String objectFqn, String newName, boolean excludeText,
-        int maxResults, long timeoutMs)
+    public record PreviewRequest(String projectName, String objectFqn, String newName, RenameTextPolicy textPolicy,
+        RenamePreviewPage page, long timeoutMs)
     {
     }
 
@@ -72,18 +72,18 @@ public final class RenamePreviewJobs
     {
         private final BackgroundJobs owner;
         private final String target;
-        private final boolean excludeText;
-        private final int maxResults;
+        private final RenameTextPolicy textPolicy;
+        private final RenamePreviewPage page;
         private String jobId; // guarded by PREVIEW_JOBS_LOCK; set right after the job is admitted
         private int handOffsInFlight; // guarded by this
         private boolean released; // guarded by this
 
-        PreviewSubmission(BackgroundJobs owner, String target, boolean excludeText, int maxResults)
+        PreviewSubmission(BackgroundJobs owner, String target, RenameTextPolicy textPolicy, RenamePreviewPage page)
         {
             this.owner = owner;
             this.target = target;
-            this.excludeText = excludeText;
-            this.maxResults = maxResults;
+            this.textPolicy = textPolicy;
+            this.page = page;
         }
 
         /**
@@ -157,8 +157,6 @@ public final class RenamePreviewJobs
         String projectName = request.projectName();
         String objectFqn = request.objectFqn();
         String newName = request.newName();
-        boolean excludeText = request.excludeText();
-        int maxResults = request.maxResults();
         long timeoutMs = request.timeoutMs();
         String target = RenamePreviewIdentity.previewTarget(projectName, objectFqn, newName);
         String key = RenamePreviewIdentity.previewKey(projectName, objectFqn, newName, timeoutMs);
@@ -173,11 +171,11 @@ public final class RenamePreviewJobs
                 SUBMISSION_JOBS.entrySet().removeIf(entry -> entry.getValue().releaseIfIdle());
                 PreviewSubmission submission = SUBMISSION_JOBS.get(key);
                 started = findRunningJob(submission);
-                if (started != null && (submission.excludeText != excludeText
-                    || submission.maxResults != maxResults))
+                if (started != null && (submission.textPolicy != request.textPolicy()
+                    || !submission.page.equals(request.page())))
                 {
                     return ToolResult.error("A preview of this rename is already running with " //$NON-NLS-1$
-                        + "different textOccurrences or maxResults in job '" + started.getId() //$NON-NLS-1$
+                        + "different textOccurrences, maxResults or offset in job '" + started.getId() //$NON-NLS-1$
                         + "'. Poll get_job_status with that jobId, then retry with the desired " //$NON-NLS-1$
                         + "options when it finishes.").toJson(); //$NON-NLS-1$
                 }
@@ -312,8 +310,8 @@ public final class RenamePreviewJobs
     private JobSnapshot launch(String key, String target, PreviewRequest request, IRenameAction action)
     {
         JobSnapshot started = null;
-        PreviewSubmission placed = new PreviewSubmission(jobs, target, request.excludeText(),
-            request.maxResults());
+        PreviewSubmission placed = new PreviewSubmission(jobs, target, request.textPolicy(),
+            request.page());
         long jobBudgetMs = RenameOptions.SETTLE_TIMEOUT_MS + request.timeoutMs() + PREVIEW_JOB_MARGIN_MS;
         long jobDeadlineNanos = System.nanoTime() + jobBudgetMs * 1_000_000L;
         // Placed under the admission lock before start, so the limit count and the

@@ -42,7 +42,7 @@ public class MetadataRenamePreviewReadBoundaryTest
     @Test
     public void testTheXtextPassesRunWithNoReadOfOursOpenAndTheRenderInsideOne() throws Exception
     {
-        MetadataRenameService service = new MetadataRenameService(false, ignored -> null);
+        MetadataRenameService service = new MetadataRenameService(RenameTextPolicy.DEFAULT, ignored -> null);
         List<String> seen = new ArrayList<>();
         service.xtextPasses = new MetadataRenameService.XtextPasses()
         {
@@ -85,7 +85,7 @@ public class MetadataRenamePreviewReadBoundaryTest
     @Test
     public void testThePreviewIsTheRenderOfThePassesOutput() throws Exception
     {
-        MetadataRenameService service = new MetadataRenameService(false, ignored -> null);
+        MetadataRenameService service = new MetadataRenameService(RenameTextPolicy.DEFAULT, ignored -> null);
         service.xtextPasses = new MetadataRenameService.XtextPasses()
         {
             @Override
@@ -107,12 +107,12 @@ public class MetadataRenamePreviewReadBoundaryTest
             new RenameRun(false, DisableRequest.parse(null), null, 0, new RenameProgress()), mdService(refactorings));
 
         Method render = RenamePreview.class.getDeclaredMethod("renderPreview", String.class, String.class,
-            Collection.class, int.class, Map.class, List.class);
+            Collection.class, RenamePreviewPage.class, Map.class, List.class);
         render.setAccessible(true);
         // ... followed by the fixed mdclass note on the reference updates the rows cannot list (#994).
         assertEquals("The preview must be exactly the render of what the passes produced",
-            render.invoke(new MetadataRenameService().preview, "DataProcessor.Old", "New", refactorings, 0,
-                Map.of(), List.of()) + RenamePreview.crossReferenceNote(), preview);
+            render.invoke(new MetadataRenameService().preview, "DataProcessor.Old", "New", refactorings,
+                RenamePreviewPage.first(0), Map.of(), List.of()) + RenamePreview.crossReferenceNote(), preview);
         verify(target, never()).getTemplates();
         verify(refactorings.get(0), never()).perform();
     }
@@ -160,7 +160,7 @@ public class MetadataRenamePreviewReadBoundaryTest
         List<IRefactoring> groups = refactorings();
         RenameProgress progress = new RenameProgress();
         String refusal = "An affected project has unsaved edits";
-        var service = new MetadataRenameService(false, ignored -> {
+        var service = new MetadataRenameService(RenameTextPolicy.DEFAULT, ignored -> {
             assertEquals(RenameProgress.Phase.CHECKING_SAFETY, progress.getPhase());
             return refusal;
         });
@@ -189,7 +189,7 @@ public class MetadataRenamePreviewReadBoundaryTest
         IProject project = mock(IProject.class);
         when(project.getName()).thenReturn("DirtyCatalogProject");
         IMdRefactoringService nativePlanner = mock(IMdRefactoringService.class);
-        var service = new MetadataRenameService(false, p -> "Project '" + p.getName()
+        var service = new MetadataRenameService(RenameTextPolicy.DEFAULT, p -> "Project '" + p.getName()
             + "' has unsaved changes; nothing was renamed or saved.");
         for (boolean confirm : List.of(false, true))
         {
@@ -206,7 +206,7 @@ public class MetadataRenamePreviewReadBoundaryTest
         var project = mock(IProject.class);
         var planner = mock(IMdRefactoringService.class);
         var checks = new java.util.concurrent.atomic.AtomicInteger();
-        var service = new MetadataRenameService(false, p -> checks.getAndIncrement() == 0 ? null
+        var service = new MetadataRenameService(RenameTextPolicy.DEFAULT, p -> checks.getAndIncrement() == 0 ? null
             : "Project 'NewDependency' has unsaved changes; nothing was renamed or saved.");
         var owner = mock(DataProcessor.class);
         when(owner.eClass()).thenReturn(org.eclipse.emf.ecore.EcoreFactory.eINSTANCE.createEClass());
@@ -227,7 +227,7 @@ public class MetadataRenamePreviewReadBoundaryTest
         List<IRefactoring> groups = refactorings();
         var planner = mdService(groups);
         var progress = new RenameProgress();
-        var service = new MetadataRenameService(false, (base, retained) -> {
+        var service = new MetadataRenameService(RenameTextPolicy.DEFAULT, (base, retained) -> {
             if (progress.getPhase() == RenameProgress.Phase.CHECKING_SAFETY)
             {
                 assertTrue("The old dependency must be checked even after it drops out of discovery",
@@ -257,7 +257,7 @@ public class MetadataRenamePreviewReadBoundaryTest
     @Test
     public void testAStoppedPreviewNeverStartsEdtsNativePass()
     {
-        MetadataRenameService service = new MetadataRenameService(false, ignored -> null);
+        MetadataRenameService service = new MetadataRenameService(RenameTextPolicy.DEFAULT, ignored -> null);
         service.control.useMonitor(cancelled());
         IMdRefactoringService mdService = mdService(refactorings());
 
@@ -270,7 +270,7 @@ public class MetadataRenamePreviewReadBoundaryTest
     @Test
     public void testAPreviewStoppedDuringEdtsNativePassIsAStopNotAnError()
     {
-        MetadataRenameService service = new MetadataRenameService(false, ignored -> null);
+        MetadataRenameService service = new MetadataRenameService(RenameTextPolicy.DEFAULT, ignored -> null);
         IProgressMonitor monitor = new NullProgressMonitor();
         service.control.useMonitor(monitor);
         IMdRefactoringService mdService = mock(IMdRefactoringService.class);
@@ -288,7 +288,7 @@ public class MetadataRenamePreviewReadBoundaryTest
     @Test
     public void testAFailedNativePassThatWasNotStoppedIsReported()
     {
-        MetadataRenameService service = new MetadataRenameService(false, ignored -> null);
+        MetadataRenameService service = new MetadataRenameService(RenameTextPolicy.DEFAULT, ignored -> null);
         IMdRefactoringService mdService = mock(IMdRefactoringService.class);
         when(mdService.createMdObjectRenameRefactoring(any(), any()))
             .thenThrow(new NullPointerException("fParticipants"));

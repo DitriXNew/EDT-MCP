@@ -22,6 +22,7 @@ import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs;
 import com.ditrix.edt.mcp.server.tools.rename.RenameReports.HandlerNote;
 import com.ditrix.edt.mcp.server.tools.rename.RenameReports;
+import com.ditrix.edt.mcp.server.tools.rename.RenameTextPolicy;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.FormHandlerHints;
 import com.ditrix.edt.mcp.server.utils.ModuleMarkers;
@@ -97,8 +98,15 @@ public class RenameMetadataObjectTool implements IMcpTool
         return "Rename a metadata object or member and rewrite the references EDT RESOLVES for it. " //$NON-NLS-1$
             + "CASCADES ACROSS THE WHOLE CONFIGURATION - BSL, forms, roles, subsystems - but a reference " //$NON-NLS-1$
             + "the refactoring cannot resolve (a dynamically built name) is left pointing at the old " //$NON-NLS-1$
-            + "name. Two-phase: call once WITHOUT confirm to " //$NON-NLS-1$
-            + "see the edit scope, then again with confirm=true to apply. A long call continues " //$NON-NLS-1$
+            + "name. It ALSO REPLACES TEXT: whole-word matches of the old name in query texts, other string " //$NON-NLS-1$
+            + "literals and comments. By default an ordinary word in a comment or an NStr text is left alone. " //$NON-NLS-1$
+            + "Two-phase: call once WITHOUT confirm to " //$NON-NLS-1$
+            + "see the edit scope, then again with confirm=true to apply. If the old name is an ordinary word " //$NON-NLS-1$
+            + "(Stores, Items, Price), first read EVERY preview row whose Kind starts with 'text-' (its Source is the " //$NON-NLS-1$
+            + "line; page with offset while the answer gives nextOffset) and pass the wrong ones in disableIndices. " //$NON-NLS-1$
+            + "Pass textOccurrences=include only to replace the ordinary words too; do not pass exclude to protect " //$NON-NLS-1$
+            + "comments - it also leaves the old name in query texts, which then fail at run time. " //$NON-NLS-1$
+            + "A long call continues " //$NON-NLS-1$
             + "as a background job - poll get_job_status, never repeat a running confirm. Parameters and examples: " //$NON-NLS-1$
             + "get_tool_guide('rename_metadata_object')."; //$NON-NLS-1$
     }
@@ -128,24 +136,28 @@ public class RenameMetadataObjectTool implements IMcpTool
                 + "project since the rename began, plus the note on handlers of a renamed form element " //$NON-NLS-1$
                 + "(default true); false returns at once and skips both.") //$NON-NLS-1$
             .stringProperty("disableIndices", //$NON-NLS-1$
-                "Comma-separated preview '#' indices of OPTIONAL change points to skip, e.g. '2,3,5'. " //$NON-NLS-1$
-                + "Entries that cannot be an index at all - not whole numbers, or negative - are " //$NON-NLS-1$
-                + "refused before anything runs; an index the current preview simply does not have " //$NON-NLS-1$
-                + "is reported back as unknown instead.") //$NON-NLS-1$
+                "Comma-separated '#' indices of preview rows to leave unchanged, e.g. '2,3,5': only rows with " //$NON-NLS-1$
+                + "Skippable yes, and only together with expectedHash.") //$NON-NLS-1$
             .stringProperty("expectedHash", //$NON-NLS-1$
                 "Optimistic-lock token from the preview's contentHash; required when confirm=true " //$NON-NLS-1$
                 + "and disableIndices is non-empty.") //$NON-NLS-1$
-            .integerProperty("maxResults", //$NON-NLS-1$
-                "Max change points shown in the preview (default 20; 0 = no limit).") //$NON-NLS-1$
+            .integerProperty(RenameOptions.KEY_MAX_RESULTS,
+                "Preview only: the most rows on a page (default " + RenameOptions.DEFAULT_MAX_RESULTS //$NON-NLS-1$
+                + "; 0 = as many as fit in one answer).") //$NON-NLS-1$
+            .integerProperty(RenameOptions.KEY_OFFSET,
+                "Preview only: how many rows to skip (default 0). Pass the answer's nextOffset, with the other " //$NON-NLS-1$
+                + "arguments unchanged, to read the next page.") //$NON-NLS-1$
             .integerProperty(RenameOptions.KEY_WAIT_SECONDS,
                 "How long this call waits before returning a jobId (default " //$NON-NLS-1$
                 + RenameOptions.DEFAULT_WAIT_SECONDS + ", accepts 0.." + RenameOptions.MAX_WAIT_SECONDS //$NON-NLS-1$
                 + "; 0 returns immediately). Poll get_job_status for the preview with its contentHash, or for " //$NON-NLS-1$
                 + "the confirm's report.", 0, RenameOptions.MAX_WAIT_SECONDS) //$NON-NLS-1$
             .enumProperty(RenameOptions.KEY_TEXT_OCCURRENCES,
-                "include (default) keeps EDT's whole-word text matches enabled; exclude disables " //$NON-NLS-1$
-                + "module-file text leaves in both preview and confirm. Use the same value for " //$NON-NLS-1$
-                + "both calls so contentHash matches.", "include", "exclude") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "Which module text matches of the old name are REPLACED. qualified (default): Kind text-qualified " //$NON-NLS-1$
+                + "(Catalog.Stores, CatalogRef.Stores) and text-code (the name alone in code or a string, such as " //$NON-NLS-1$
+                + "query text), but not text-word (the name alone in a comment or an NStr text). include: all three. " //$NON-NLS-1$
+                + "exclude: none, so query texts keep the old name. Use the same value for preview and confirm.", //$NON-NLS-1$
+                RenameTextPolicy.QUALIFIED.id(), RenameTextPolicy.INCLUDE.id(), RenameTextPolicy.EXCLUDE.id())
             .integerProperty(RenameOptions.KEY_TIMEOUT,
                 "Bounds the server-side computation, not the HTTP call (default " //$NON-NLS-1$
                 + RenameOptions.DEFAULT_RENAME_TIMEOUT_SECONDS + ", clamped to " + RenameOptions.MIN_RENAME_TIMEOUT_SECONDS //$NON-NLS-1$

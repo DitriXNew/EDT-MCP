@@ -25,10 +25,10 @@ rename_metadata_object(
 - `confirm` omitted ⇒ defaults to `false` ⇒ **preview only, nothing is written**.
 - `objectFqn` accepts a top-level object (`Catalog.Catalog`) or a member `Type.Name.Kind.Name` (nested: `...TabularSection.T.Attribute.A`). It resolves through the shared `MetadataNodeResolver.resolveAddress` (exact, no yo retry), so every member kind the metadata tools address is a target - Attribute, TabularSection, Dimension, Resource, Command, Form (the form OBJECT `Catalog.X.Form.ItemForm`), Template, EnumValue, ... - with EN + RU kind tokens, singular or plural, and the member NAME matched case-insensitively. ExternalDataSource members are refused; an odd number of segments (`Catalog.X.Attribute`) is refused, never read as the owner (issue #994).
 - `objectFqn` **also** accepts a managed-form ELEMENT: `Catalog.Catalog.Form.ItemForm.<Kind>.Name` or `CommonForm.F.<Kind>.Name` (Kind = Attribute / Command / Field / Button / Group / Decoration / Table), plus an attribute column as `...Form.ItemForm.Attribute.Rows.Column.Price`. `FormMemberAddress.parse` recognizes the shape and `MetadataRenameService` routes it to the form branch **before** the mdclass lookup. Refused with their own messages: an event-handler FQN (`...Handler.OnOpen`, `...Command.X.Handler.Action`), a bare `...Column.C` without its owning attribute, a designer-owned `AutoCommandBar`/`ContextMenu`/`ExtendedTooltip` addressed directly (rename the OWNING element — its auto children follow), and a `newName` already taken by a sibling.
-- `maxResults` (integer, default 20, `0` = no limit) caps how many change points the preview *table* shows; the YAML `totalChanges` still reports the full count.
+- `maxResults` (integer, default 20, `0` = as many rows as fit in one answer) and `offset` (default 0) choose the page of change-point rows; `nextOffset` in the YAML names the next page and is absent on the last one. `totalChanges`, the text counts, the footer and `contentHash` always cover the whole plan.
 - **Preview and confirm run as background jobs** (#803, #1080). The call waits up to `waitSeconds` (default 45, accepted 0..45). A call that finishes within the wait is answered inline, byte-identical to the job's Result. Otherwise the answer starts with `**Pending:**` and carries a `jobId`: poll `get_job_status(jobId=..., waitSeconds=45)` until `# Background job: done`, and take the preview (its `contentHash` and `#` indices) from the `## Result` section. A failed preview job carries the stage-named timeout advice under `## Error`. `waitSeconds=0` returns the jobId at once. A running confirm holds the project: a second confirm is refused with `blockingJobId`, and `cancel_job` is refused once EDT starts applying. In e2e, route every call through `harness.rename_call(...)`, which follows a Pending answer to its Result.
 - `timeout` (default 374, clamped 60..374) bounds the server-side computation, not the HTTP call. For a preview the job budget is settle (60 s) + `timeout` + a 30 s margin, so its stage-named error fires before the job's own deadline. EDT may finish a confirmed rename after its timeout: verify the model before retrying.
-- `textOccurrences` (`include` default / `exclude`): EDT's full-text participant adds each whole-word match of the old name its text search keeps (comments; string literals and unresolved names depending on the EDT version) as its own change point (`Kind: text`), one per match. `exclude` switches those points off in both the preview and the confirm. Pass the same value to both calls, because it is part of `contentHash`.
+- `textOccurrences` (`qualified` default / `include` / `exclude`): EDT's full-text participant adds each whole-word match of the old name its text search keeps as its own change point. `Kind: text-qualified` is the name after the target's type or owner (`Catalog.X`, `CatalogRef.X`, `Owner.Member`; `Calc.Sum` for a common module), `text-code` the name alone in code or a string literal, `text-word` the name alone in a comment or an `NStr` text. `qualified` leaves only `text-word` alone, `include` replaces all three, `exclude` none. Pass the same value to both calls, because it is part of `contentHash`.
 
 Phase 2 — apply (DESTRUCTIVE; explicit-request-only):
 ```
@@ -69,6 +69,11 @@ totalChanges: 5
 enabledChanges: 5
 referenceChanges: 2
 textChanges: 1
+textQualified: 1
+textCode: 0
+textWord: 0
+textOccurrences: qualified
+textLeftAlone: 0
 problems: 0
 debugExactMatches: 2
 contentHash: 3f2a...
@@ -80,12 +85,12 @@ contentHash: 3f2a...
 
 ## Change Points
 
-| # | Type | Description | Line | Col | Default | Skippable | Project | FQN | Kind |
-|---|------|-------------|------|-----|---------|-----------|---------|-----|------|
-| 0 | rename | Rename attribute | — | — | ✅ | no | TestConfiguration | Catalog.Catalog | rename |
-| 1 | bslRef | Update reference | 12 | 9 | ✅ | yes | TestConfiguration | CommonModule.OK | reference |
-| 2 | bslRef | Update reference | 34 | 15 | ✅ | yes | TestConfiguration | Catalog.Catalog.Form.ItemForm.Form | reference |
-| 3 | bslRef | Text occurrence | 40 | 8 | ✅ | yes | TestConfiguration | CommonModule.OK | text |
+| # | Type | Description | Line | Col | Default | Skippable | Project | FQN | Kind | Source |
+|---|------|-------------|------|-----|---------|-----------|---------|-----|------|--------|
+| 0 | rename | Rename attribute | — | — | ✅ | no | TestConfiguration | Catalog.Catalog | rename | — |
+| 1 | bslRef | Update reference | 12 | 9 | ✅ | yes | TestConfiguration | CommonModule.OK | reference | `Item = Catalogs.Catalog.FindByAttribute(...);` |
+| 2 | bslRef | Update reference | 34 | 15 | ✅ | yes | TestConfiguration | Catalog.Catalog.Form.ItemForm.Form | reference | `Object.Attribute = 1;` |
+| 3 | bslRef | Text occurrence | 40 | 8 | ✅ | yes | TestConfiguration | CommonModule.OK | text-qualified | `// See Catalog.Catalog.Attribute` |
 
 ## Code Context
 
@@ -103,10 +108,10 @@ Kind: reference
 
 > To execute, call with `confirm=true`.
 > Use `disableIndices='1,2,3'` to skip change points by their `#` index (optional only; one index may span several context rows - skipping it skips them all).
-> Text occurrences (whole-word matches of the old name that EDT's text search kept, such as comments) are change points #3; pass them in disableIndices with this preview's contentHash to leave them untouched.
+> Text occurrences (whole-word matches of the old name that EDT's text search kept, such as query text and comments) are change points #3; pass them in disableIndices with this preview's contentHash to leave them untouched.
 ```
 
-The footer line is omitted when there are no text points; under `textOccurrences: exclude` it says instead that `textOccurrences=exclude` has already switched them off. Kind is the LAST column, so a parser that reads the first nine cells by position keeps working.
+The footer line is omitted when there are no text points; under `textOccurrences: exclude` it says instead that `textOccurrences=exclude` has already switched them off. Under `qualified` a second line, `> Left alone: N text match(es) ...`, names the `text-word` points. Kind and Source are the LAST columns, so a parser that reads the first nine cells by position keeps working.
 
 Apply (`confirm=true`):
 ```markdown
@@ -115,6 +120,9 @@ action: executed
 objectFqn: Catalog.Catalog.Attribute.Attribute
 newName: AttributeRenamed
 disabledCount: 0
+textOccurrencesSkipped: 0
+textReplaced: 1
+textLeftAlone: 0
 performedCount: 1
 errors: 0
 ---
@@ -124,14 +132,17 @@ errors: 0
 ## Performed
 
 - Rename Catalog.Catalog.Attribute.Attribute to AttributeRenamed
+
+**Text matches of the old name:** replaced 1 (text-qualified 1); left alone 0.
 ```
 
 Field/shape notes (from source):
 - **`action`** — `preview` vs `executed`; the YAML is the quickest programmatic discriminator.
-- **`totalChanges` vs the table** — `totalChanges` is the full leaf count; the table is clamped to `maxResults` (a trailing `| ... | _N more_ |` row and a "_Showing X of Y_" line appear when clamped). `enabledChanges` counts leaves enabled by default.
+- **`totalChanges` vs the table** — `totalChanges` is the full leaf count; the table is clamped to `maxResults` (a trailing `| ... | _N more_ |` row, `nextOffset` and "showing A-B of N" appear while rows are left). `enabledChanges` counts leaves enabled by default.
 - **`#` index** — global, stable across preview→execute (one per leaf change; composites get no index). This is exactly what `disableIndices` consumes.
 - **Type** — `rename` for the core metadata rename leaf (non-optional), `bslRef` for a code/form/query reference edit.
-- **Kind** (last column, and a `Kind:` line in each code-context block) — `rename`, `reference` or `text`. `text` is asserted only for a module-file leaf carrying EDT's full-text marker; model-side text edits (DCS / dynamic-list query content) stay `reference`. `referenceChanges` / `textChanges` count distinct leaf indices of those kinds, including rows hidden by `maxResults`. Under `textOccurrences: exclude` the executed report adds `textOccurrencesSkipped: N`, separate from `disabledCount`.
+- **Kind** (and a `Kind:` line in each code-context block) — `rename`, `reference`, `text-qualified`, `text-code` or `text-word`. A text kind is asserted only for a module-file leaf carrying EDT's full-text marker; model-side text edits (DCS / dynamic-list query content) stay `reference`. `referenceChanges` / `textChanges` count distinct leaf indices, including rows on other pages. The executed report always carries `textReplaced` / `textLeftAlone`; under `qualified` and `exclude` also `textOccurrencesSkipped: N`, separate from `disabledCount`.
+- **Source** (last column) — the matched line, trimmed, at most 120 characters around the match.
 - **`problems`** — count of `IRefactoringProblem`s (e.g. `CleanReferenceProblem`); a non-empty **Problems** section lists `referencingFqn → feature | objectFqn`. Treat any problem as a stop-and-investigate signal.
 - **`debugExactMatches`** — diagnostic count from the full-text-search exact-match pipeline; informational only.
 - Apply: **`performedCount`** = refactorings successfully `perform()`ed, **`errors`** = failed ones (each listed under `## Errors` as `<title>: <message>`), **`disabledCount`** = how many change points the request LEFT switched off (not the size of the `disableIndices` set; a leaf that arrived disabled and was named counts too). **`notSkippableIndices`** / **`unsupportedIndices`** / **`unknownIndices`** are emitted only when non-empty, as YAML flow sequences (`[1, 99]`); **`unparsedCount`** is a plain number. Together they account for every requested entry that did not result in a skip: required by the refactoring, unskippable by this tool, matching nothing, or not a whole number. The unparsable entries are COUNTED, never echoed - showing caller text produced nine defects over seven review rounds (controls, non-characters, surrogates, backtick, FORMAT, line/paragraph separators, grapheme joiners, broken ZWJ emoji, literal-vs-real escape ambiguity). Empty/whitespace-only entries count as formatting; identical indices written twice count once.

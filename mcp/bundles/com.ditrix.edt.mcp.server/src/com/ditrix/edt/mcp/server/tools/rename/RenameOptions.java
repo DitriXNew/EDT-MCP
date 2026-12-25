@@ -71,6 +71,9 @@ public final class RenameOptions
 
     public static final String KEY_WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
     public static final String KEY_TEXT_OCCURRENCES = "textOccurrences"; //$NON-NLS-1$
+    public static final String KEY_MAX_RESULTS = "maxResults"; //$NON-NLS-1$
+    public static final String KEY_OFFSET = "offset"; //$NON-NLS-1$
+    public static final int DEFAULT_MAX_RESULTS = 20;
     /**
      * Default wait of both phases: the transport-safe maximum the other job tools use. A preview or
      * confirm that finishes within it is answered inline exactly as before the job path existed, so
@@ -131,6 +134,26 @@ public final class RenameOptions
     static Integer waitSeconds(Map<String, String> params)
     {
         return BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS);
+    }
+
+    static RenamePreviewPage page(Map<String, String> params)
+    {
+        return new RenamePreviewPage(Math.max(0, JsonUtils.extractIntArgument(params, KEY_OFFSET, 0)),
+            Math.max(0, JsonUtils.extractIntArgument(params, KEY_MAX_RESULTS, DEFAULT_MAX_RESULTS)));
+    }
+
+    /** The requested text policy, the default when the caller names none, or {@code null} for an unknown one. */
+    static RenameTextPolicy textPolicy(Map<String, String> params)
+    {
+        return params.containsKey(KEY_TEXT_OCCURRENCES)
+            ? RenameTextPolicy.of(JsonUtils.extractStringArgument(params, KEY_TEXT_OCCURRENCES)) : RenameTextPolicy.DEFAULT;
+    }
+
+    static String textPolicyError(Map<String, String> params)
+    {
+        return ToolResult.error("textOccurrences must be 'qualified', 'include' or 'exclude' (default '" //$NON-NLS-1$
+            + RenameTextPolicy.DEFAULT.id() + "'), but was '" //$NON-NLS-1$
+            + JsonUtils.extractStringArgument(params, KEY_TEXT_OCCURRENCES) + "'. Nothing was renamed.").toJson(); //$NON-NLS-1$
     }
 
     private static String validateTarget(String objectFqn, String newName, DisableRequest disableRequest,

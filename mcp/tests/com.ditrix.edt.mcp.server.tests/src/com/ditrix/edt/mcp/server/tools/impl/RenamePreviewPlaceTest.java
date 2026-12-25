@@ -11,6 +11,8 @@ import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
 import com.ditrix.edt.mcp.server.tools.rename.RenameDeadline;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewPage;
+import com.ditrix.edt.mcp.server.tools.rename.RenameTextPolicy;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.Map;
@@ -643,7 +645,8 @@ public class RenamePreviewPlaceTest
         Method method = RenameMetadataObjectTool.class.getDeclaredMethod("startOrAttachJob",
             RenamePreviewJobs.PreviewRequest.class, int.class, HostedRename.IRenameAction.class);
         method.setAccessible(true);
-        return (String)method.invoke(tool, new RenamePreviewJobs.PreviewRequest("Demo", fqn, name, false, 20, timeoutMs),
+        return (String)method.invoke(tool, new RenamePreviewJobs.PreviewRequest("Demo", fqn, name, RenameTextPolicy.DEFAULT,
+            new RenamePreviewPage(0, 20), timeoutMs),
             wait, action);
     }
 

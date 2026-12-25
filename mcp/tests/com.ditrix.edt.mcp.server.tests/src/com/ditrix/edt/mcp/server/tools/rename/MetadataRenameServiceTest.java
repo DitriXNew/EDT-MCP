@@ -115,7 +115,7 @@ public class MetadataRenameServiceTest
             .thenThrow(new NullPointerException(
                 "Cannot invoke \"IBmModel.getId()\" because \"model\" is null")); //$NON-NLS-1$
 
-        String json = new MdClassRename(new MetadataRenameService(false, ignored -> null)).prepareMdClassRename(project,
+        String json = new MdClassRename(new MetadataRenameService(RenameTextPolicy.DEFAULT, ignored -> null)).prepareMdClassRename(project,
             "CommonModule.Calc", "Calculator", object, new RenameRun(false, null, null, 0, null), //$NON-NLS-1$ //$NON-NLS-2$
             refactoringService, resolution);
 

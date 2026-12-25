@@ -70,7 +70,7 @@ final class RenameSignature
     {
         // Lock the per-call policy even when no text leaf exists or EDT already disabled it.
         StringBuilder signature = new StringBuilder("textOccurrences=") //$NON-NLS-1$
-            .append(service.excludeTextOccurrences ? "exclude" : "include").append(HASH_POINT_SEPARATOR); //$NON-NLS-1$ //$NON-NLS-2$
+            .append(service.textPolicy.id()).append(HASH_POINT_SEPARATOR);
         boolean first = true;
         for (ChangePoint changePoint : changePoints)
         {

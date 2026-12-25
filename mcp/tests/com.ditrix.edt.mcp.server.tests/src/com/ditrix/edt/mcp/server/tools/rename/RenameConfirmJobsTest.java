@@ -255,7 +255,7 @@ public class RenameConfirmJobsTest
         };
         try
         {
-            return new RenameExecution(new MetadataRenameService(false, ignored -> null)).performRename(null, FQN,
+            return new RenameExecution(new MetadataRenameService(RenameTextPolicy.DEFAULT, ignored -> null)).performRename(null, FQN,
                 NEW_NAME, new RenameRun(true, DisableRequest.parse(null), null, 0, progress),
                 new RenameExecution.ApplyPlan(List.of(refactoring), "metadata object", List.of(), restoring)); //$NON-NLS-1$
         }

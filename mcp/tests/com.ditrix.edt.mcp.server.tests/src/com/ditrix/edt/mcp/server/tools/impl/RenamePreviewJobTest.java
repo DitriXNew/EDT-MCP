@@ -10,9 +10,12 @@ import static org.junit.Assert.*;
 import com.ditrix.edt.mcp.server.tools.rename.HostedRename;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight;
 import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewJobs;
+import com.ditrix.edt.mcp.server.tools.rename.RenamePreviewPage;
+import com.ditrix.edt.mcp.server.tools.rename.RenameTextPolicy;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -171,11 +174,15 @@ public class RenamePreviewJobTest
                     return PREVIEW;
                 };
                 start(tool, "Catalog.Products", "Goods", 0, 5_000, blocked);
-                String error = start(tool, "Catalog.Products", "Goods", true, 20, 0, 5_000, blocked);
-                assertTrue(error, error.contains("different textOccurrences or maxResults"));
+                String error = start(tool, "Catalog.Products", "Goods", RenameTextPolicy.EXCLUDE,
+                    new RenamePreviewPage(0, 20), 0, 5_000, blocked);
+                assertTrue(error, error.contains("different textOccurrences, maxResults or offset"));
                 assertTrue(error.contains("get_job_status"));
-                assertTrue(start(tool, "Catalog.Products", "Goods", false, 0, 0, 5_000, blocked)
-                    .contains("different textOccurrences or maxResults"));
+                for (RenamePreviewPage other : List.of(new RenamePreviewPage(0, 0), new RenamePreviewPage(20, 20)))
+                {
+                    assertTrue(start(tool, "Catalog.Products", "Goods", RenameTextPolicy.DEFAULT, other, 0, 5_000,
+                        blocked).contains("different textOccurrences, maxResults or offset"));
+                }
             }
             finally
             {
@@ -323,17 +330,17 @@ public class RenamePreviewJobTest
     private static String start(RenameMetadataObjectTool tool, String fqn, String name, int wait,
         long timeout, HostedRename.IRenameAction action) throws Exception
     {
-        return start(tool, fqn, name, false, 20, wait, timeout, action);
+        return start(tool, fqn, name, RenameTextPolicy.DEFAULT, new RenamePreviewPage(0, 20), wait, timeout, action);
     }
 
-    private static String start(RenameMetadataObjectTool tool, String fqn, String name, boolean exclude,
-        int maxResults, int wait, long timeout, HostedRename.IRenameAction action) throws Exception
+    private static String start(RenameMetadataObjectTool tool, String fqn, String name, RenameTextPolicy policy,
+        RenamePreviewPage page, int wait, long timeout, HostedRename.IRenameAction action) throws Exception
     {
         Method method = RenameMetadataObjectTool.class.getDeclaredMethod("startOrAttachJob",
             RenamePreviewJobs.PreviewRequest.class, int.class, HostedRename.IRenameAction.class);
         method.setAccessible(true);
         return (String)method.invoke(tool,
-            new RenamePreviewJobs.PreviewRequest("Demo", fqn, name, exclude, maxResults, timeout), wait, action);
+            new RenamePreviewJobs.PreviewRequest("Demo", fqn, name, policy, page, timeout), wait, action);
     }
 
     private static String jobId(String answer)

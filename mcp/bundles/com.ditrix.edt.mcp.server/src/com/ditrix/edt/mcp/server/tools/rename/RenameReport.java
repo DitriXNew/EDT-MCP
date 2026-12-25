@@ -79,6 +79,12 @@ final class RenameReport
         {
             sb.append("textOccurrencesSkipped: ").append(disableOutcome.textOccurrencesSkipped).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
+        RenameTextCounts texts = disableOutcome.texts;
+        if (texts != null)
+        {
+            sb.append("textReplaced: ").append(texts.changed()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            sb.append("textLeftAlone: ").append(texts.left()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
         if (!notSkippable.isEmpty())
         {
             sb.append("notSkippableIndices: ").append(formatIndexList(notSkippable)).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -100,6 +106,8 @@ final class RenameReport
 
         appendReportList(sb, "Performed", performed); //$NON-NLS-1$
         appendReportList(sb, "Errors", errors); //$NON-NLS-1$
+
+        appendTextMatches(sb, texts, errors.isEmpty());
 
         if (disableOutcome.disabledCount() > 0)
         {
@@ -134,6 +142,25 @@ final class RenameReport
         // with one. A branch for it would describe a state that can no longer happen.
 
         return sb.toString();
+    }
+
+    /** Says what happened to the text matches; silent when the plan had none. */
+    private static void appendTextMatches(StringBuilder sb, RenameTextCounts texts, boolean applied)
+    {
+        if (texts == null || texts.changed() + texts.left() == 0)
+        {
+            return;
+        }
+        sb.append("**Text matches of the old name:** ") //$NON-NLS-1$
+          .append(applied ? "replaced " : "selected for replacement (see Errors for what failed) ") //$NON-NLS-1$ //$NON-NLS-2$
+          .append(texts.describeChanged())
+          .append("; left alone ").append(texts.describeLeft()).append(".\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (texts.leftOf(RenameTextOccurrences.KIND_WORD) > 0)
+        {
+            sb.append("_A `text-word` match is the old name as an ordinary word of a comment or an NStr text. " //$NON-NLS-1$
+                + "`search_in_code` for the old name lists what is left; `textOccurrences=include` would have " //$NON-NLS-1$
+                + "replaced these too._\n\n"); //$NON-NLS-1$
+        }
     }
 
     private static void appendReportList(StringBuilder sb, String heading, List<String> values)

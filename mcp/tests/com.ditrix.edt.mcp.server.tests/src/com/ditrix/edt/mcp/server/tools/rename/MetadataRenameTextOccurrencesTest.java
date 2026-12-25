@@ -37,16 +37,16 @@ public class MetadataRenameTextOccurrencesTest
     @Test
     public void testKindsCountersAndFooterAreClassifiedPerLeaf() throws Exception
     {
-        String preview = preview(new MetadataRenameService(), tree(), 0);
-        assertTrue(row(preview, 0).endsWith("| rename |"));
-        assertTrue(row(preview, 1).endsWith("| text |"));
-        assertTrue(row(preview, 2).endsWith("| reference |"));
+        String preview = preview(service(false), tree(), 0);
+        assertEquals("rename", cell(preview, 0, KIND));
+        assertEquals("text-code", cell(preview, 1, KIND));
+        assertEquals("reference", cell(preview, 2, KIND));
         assertTrue(preview.contains("referenceChanges: 1\n"));
         assertTrue(preview.contains("textChanges: 1\n"));
         assertTrue(preview.contains("are change points #1; pass them in disableIndices"));
         assertTrue(row(preview, 1).contains("\u2705"));
-        assertTrue(preview.contains("| FQN | Kind |\n"));
-        assertEquals(10, row(preview, 1).split("\\|", -1).length - 2);
+        assertTrue(preview.contains("| FQN | Kind | Source |\n"));
+        assertEquals(11, row(preview, 1).split("\\|", -1).length - 2);
     }
 
     @Test
@@ -62,10 +62,10 @@ public class MetadataRenameTextOccurrencesTest
         List<IRefactoring> tree = refactorings(nativeItem(modelText));
         MetadataRenameService service = service(true);
         // Some supported EDT versions mark this model class too; it still stays a reference.
-        method(RenameTextOccurrences.class, "applyTextOccurrencePolicy", Collection.class).invoke(new RenameTextOccurrences(service), tree);
+        service.texts.applyPolicy("CommonModule.Old", tree);
         assertEquals("Exclusion must preserve the model leaf's original state", enabledBefore, modelText.isEnabled());
         String preview = preview(service, tree, 0);
-        assertTrue(row(preview, 0).endsWith("| reference |"));
+        assertEquals("reference", cell(preview, 0, KIND));
         assertTrue(preview.contains("textChanges: 0\n"));
         assertFalse(preview.contains("> Text occurrences"));
     }
@@ -94,17 +94,17 @@ public class MetadataRenameTextOccurrencesTest
     @Test
     public void testCrossFlagHashPairsAreRefusedInBothDirections() throws Exception
     {
-        String includeHash = frontmatter(preview(new MetadataRenameService(), tree(), 0), "contentHash");
+        String includeHash = frontmatter(preview(service(false), tree(), 0), "contentHash");
         String excludeHash = frontmatter(preview(service(true), tree(), 0), "contentHash");
         assertNotEquals(includeHash, excludeHash);
         assertTrue(performUntilHashGuard(service(true), tree(), includeHash).contains("preview is stale"));
-        assertTrue(performUntilHashGuard(new MetadataRenameService(), tree(), excludeHash).contains("preview is stale"));
+        assertTrue(performUntilHashGuard(service(false), tree(), excludeHash).contains("preview is stale"));
     }
 
     @Test
     public void testKindEntersSignatureEvenWhenAllOtherFieldsAndIdentityStayTheSame() throws Exception
     {
-        MetadataRenameService service = new MetadataRenameService();
+        MetadataRenameService service = service(false);
         List<?> points = points(service, tree());
         Method sign = method(RenameSignature.class, "changePointSignature", List.class);
         String before = ContentHash.of((String)sign.invoke(service.signature, points));
@@ -123,7 +123,7 @@ public class MetadataRenameTextOccurrencesTest
             Change excludeLeaf = hasText ? new TextLeaf() : new NullChange("reference");
             includeLeaf.setEnabled(false);
             excludeLeaf.setEnabled(false);
-            String includeHash = frontmatter(preview(new MetadataRenameService(),
+            String includeHash = frontmatter(preview(service(false),
                 refactorings(nativeItem(includeLeaf)), 0), "contentHash");
             String excludeHash = frontmatter(preview(service(true),
                 refactorings(nativeItem(excludeLeaf)), 0), "contentHash");
@@ -132,29 +132,29 @@ public class MetadataRenameTextOccurrencesTest
     }
 
     @Test
-    public void testKindColumnIsLastAndEscapedAndEachContextBlockLabelsItsKind() throws Exception
+    public void testKindCellIsEscapedAndEachContextBlockLabelsItsKind() throws Exception
     {
         Object point = pointWithContext("text|marker");
         StringBuilder row = new StringBuilder();
         method(RenamePreviewMarkdown.class, "appendChangePointRow", StringBuilder.class, point.getClass())
-            .invoke(new MetadataRenameService(), row, point);
-        assertTrue(row.toString(), row.toString().endsWith("| text\\|marker |\n"));
+            .invoke(service(false), row, point);
+        assertTrue(row.toString(), row.toString().endsWith("| text\\|marker | `// Old` |\n"));
         StringBuilder context = new StringBuilder();
-        method(RenamePreviewMarkdown.class, "appendCodeContext", StringBuilder.class, List.class, int.class)
-            .invoke(new MetadataRenameService(), context, List.of(point), 1);
+        method(RenamePreviewMarkdown.class, "appendCodeContext", StringBuilder.class, List.class)
+            .invoke(service(false), context, List.of(point));
         assertTrue(context.toString(), context.toString().contains("Kind: text\\|marker\n\n```bsl"));
     }
 
     @Test
     public void testCountersAndTextIndicesCoverRowsHiddenByMaxResults() throws Exception
     {
-        String preview = preview(new MetadataRenameService(), tree(), 1);
+        String preview = preview(service(false), tree(), 1);
         assertFalse(preview.contains("| 1 | bslRef"));
         assertTrue(preview.contains("textChanges: 1\n"));
         assertTrue(preview.contains("referenceChanges: 1\n"));
         assertTrue(preview.contains("are change points #1;"));
         String overflow = preview.lines().filter(line -> line.startsWith("| ... |")).findFirst().orElseThrow();
-        assertEquals(10, overflow.split("\\|", -1).length - 2);
+        assertEquals(11, overflow.split("\\|", -1).length - 2);
     }
 
     @Test
@@ -162,7 +162,7 @@ public class MetadataRenameTextOccurrencesTest
     {
         MetadataRenameService service = service(true);
         List<IRefactoring> tree = tree();
-        int skipped = (Integer)method(RenameTextOccurrences.class, "applyTextOccurrencePolicy", Collection.class).invoke(new RenameTextOccurrences(service), tree);
+        int skipped = service.texts.applyPolicy("CommonModule.Old", tree);
         assertEquals(1, skipped);
         Class<?> outcomeType = nested("DisableOutcome");
         Constructor<?> ctor = outcomeType.getDeclaredConstructor(DisableRequest.class);
@@ -188,7 +188,7 @@ public class MetadataRenameTextOccurrencesTest
         when(composite.getChildren()).thenReturn(new Change[] {child});
         String preview = preview(service(true), refactorings(nativeItem(composite)), 0);
         assertTrue(child.isEnabled());
-        assertTrue(row(preview, 0).endsWith("| reference |"));
+        assertEquals("reference", cell(preview, 0, KIND));
     }
 
     @Test
@@ -220,9 +220,9 @@ public class MetadataRenameTextOccurrencesTest
         assertTrue(reference.isEnabled());
     }
 
-    private static MetadataRenameService service(boolean exclude) throws Exception
+    private static MetadataRenameService service(boolean exclude)
     {
-        return MetadataRenameService.class.getConstructor(boolean.class).newInstance(exclude);
+        return new MetadataRenameService(exclude ? RenameTextPolicy.EXCLUDE : RenameTextPolicy.INCLUDE);
     }
 
     private static List<IRefactoring> tree()
@@ -277,8 +277,8 @@ public class MetadataRenameTextOccurrencesTest
     private static String preview(MetadataRenameService service, List<IRefactoring> tree, int max) throws Exception
     {
         return (String)method(RenamePreview.class, "renderPreview", String.class, String.class, Collection.class,
-            int.class, Map.class, List.class).invoke(service.preview, "CommonModule.Old", "New", tree,
-                max, Map.of(), List.of());
+            RenamePreviewPage.class, Map.class, List.class).invoke(service.preview, "CommonModule.Old", "New", tree,
+                RenamePreviewPage.first(max), Map.of(), List.of());
     }
 
     private static String performUntilHashGuard(MetadataRenameService service, List<IRefactoring> tree,
@@ -300,7 +300,7 @@ public class MetadataRenameTextOccurrencesTest
     {
         Constructor<?> locationCtor = nested("CodeLocation").getDeclaredConstructors()[0];
         locationCtor.setAccessible(true);
-        Object location = locationCtor.newInstance("CommonModule.Old", "Demo", 2, 1, "// Old\n", "Caller");
+        Object location = locationCtor.newInstance("CommonModule.Old", "Demo", 2, 1, "// Old\n", "Caller", "// Old");
         Constructor<?> identityCtor = nested("ChangePointIdentity").getDeclaredConstructors()[0];
         identityCtor.setAccessible(true);
         Object identity = identityCtor.newInstance("stable");
@@ -310,6 +310,14 @@ public class MetadataRenameTextOccurrencesTest
         Constructor<?> pointCtor = nested("ChangePoint").getDeclaredConstructors()[0];
         pointCtor.setAccessible(true);
         return pointCtor.newInstance(1, "bslRef", kind, "description", state, location, identity);
+    }
+
+    /** The Kind column, counted from the empty cell before the first pipe. */
+    private static final int KIND = 10;
+
+    private static String cell(String preview, int index, int column)
+    {
+        return row(preview, index).split("\\|", -1)[column].trim();
     }
 
     private static String row(String preview, int index)

@@ -60,7 +60,7 @@ final class RenameExecution
         Collection<IProject> planningProjects = plan.planningProjects();
         Supplier<String> beforeApply = plan.beforeApply();
         int textOccurrencesSkipped = ReadToolExecution.readOnHost(project, "Prepare rename text policy",
-            () -> new RenameTextOccurrences(service).applyTextOccurrencePolicy(refactorings));
+            () -> service.texts.applyPolicy(objectFqn, refactorings));
         String hashError = ReadToolExecution.readOnHost(project, "Check rename preview hash",
             () -> service.signature.expectedHashError(refactorings, disableRequest, expectedHash));
         if (hashError != null)
@@ -125,7 +125,7 @@ final class RenameExecution
     }
 
     /** Admits and applies the rename; runs under the workspace root. */
-    private static String apply(IProject project, String objectFqn, String newName, RenameRun run, Applied plan)
+    private String apply(IProject project, String objectFqn, String newName, RenameRun run, Applied plan)
     {
         Collection<IRefactoring> refactorings = plan.refactorings();
         DisableRequest disableRequest = run.disableRequest();
@@ -158,6 +158,9 @@ final class RenameExecution
                 RenameSelection.applyDisableIndices(refactorings, disableRequest.indices(), disableOutcome); return null;
             });
         }
+
+        disableOutcome.texts = ReadToolExecution.readOnHost(project, "Count rename text matches",
+            () -> service.texts.count(refactorings));
 
         List<String> performed = new ArrayList<>();
         List<String> errors = new ArrayList<>();

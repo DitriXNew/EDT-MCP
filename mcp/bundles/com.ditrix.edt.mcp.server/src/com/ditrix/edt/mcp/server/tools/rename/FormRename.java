@@ -110,7 +110,7 @@ final class FormRename
             }
             if (!run.confirm())
             {
-                return service.preview.renderPreview(normFqn, newName, refactorings, run.maxResults(),
+                return service.preview.renderPreview(normFqn, newName, refactorings, run.page(),
                     Collections.emptyMap(), Collections.emptyList());
             }
             return new RenameExecution(service).performRename(project, normFqn, newName, run,

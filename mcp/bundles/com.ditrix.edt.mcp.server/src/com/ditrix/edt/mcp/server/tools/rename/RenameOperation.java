@@ -74,7 +74,7 @@ public final class RenameOperation
         boolean awaitMarkers = JsonUtils.extractBooleanArgument(params, RenameOptions.KEY_AWAIT_MARKERS, true);
         String disableIndicesStr = JsonUtils.extractStringArgument(params, "disableIndices"); //$NON-NLS-1$
         String expectedHash = JsonUtils.extractStringArgument(params, "expectedHash"); //$NON-NLS-1$
-        final int maxResults = Math.max(0, JsonUtils.extractIntArgument(params, "maxResults", 20)); //$NON-NLS-1$
+        final RenamePreviewPage page = RenameOptions.page(params);
 
         // Parse disable indices. An entry that is not an index is KEPT as a fact rather than thrown
         // away at the split, because the refusal below has to be able to count it: a value discarded
@@ -92,21 +92,17 @@ public final class RenameOperation
             return BackgroundJobPolling.waitSecondsError(RenameOptions.KEY_WAIT_SECONDS,
                 params.get(RenameOptions.KEY_WAIT_SECONDS), RenameOptions.DEFAULT_WAIT_SECONDS, RenameOptions.MAX_WAIT_SECONDS);
         }
-        String textOccurrences = params.containsKey(RenameOptions.KEY_TEXT_OCCURRENCES)
-            ? JsonUtils.extractStringArgument(params, RenameOptions.KEY_TEXT_OCCURRENCES) : "include"; //$NON-NLS-1$
-        if (!"include".equals(textOccurrences) && !"exclude".equals(textOccurrences)) //$NON-NLS-1$ //$NON-NLS-2$
+        final RenameTextPolicy textPolicy = RenameOptions.textPolicy(params);
+        if (textPolicy == null)
         {
-            return ToolResult.error("textOccurrences must be 'include' or 'exclude' " //$NON-NLS-1$
-                + "(default 'include'), but was '" + textOccurrences //$NON-NLS-1$
-                + "'. Nothing was renamed.").toJson(); //$NON-NLS-1$ //$NON-NLS-1$
+            return RenameOptions.textPolicyError(params);
         }
-        boolean excludeText = "exclude".equals(textOccurrences); //$NON-NLS-1$
         long timeoutMs = RenameOptions.resolveRenameTimeoutMs(params);
 
         // Resolve the workbench only INSIDE the bounded action. Settling, the hand-off and the
         // unchanged EDT pipeline all belong to the registry worker, never the HTTP caller.
-        RenameWork rename = (progress, monitor) -> new MetadataRenameService(excludeText).rename(projectName,
-            objectFqn, newName, new RenameRun(confirm, disableRequest, expectedHash, maxResults, progress), monitor);
+        RenameWork rename = (progress, monitor) -> new MetadataRenameService(textPolicy).rename(projectName,
+            objectFqn, newName, new RenameRun(confirm, disableRequest, expectedHash, page, progress), monitor);
         // #1106: the confirm's rename is dispatched to the UI thread and may wait there while a restart begins, so
         // the cheap UI-thread lifecycle re-check runs inside that body, right before the rename.
         AtomicBoolean registeredAtLateCheck = new AtomicBoolean();
@@ -133,7 +129,7 @@ public final class RenameOperation
         }
         if (!confirm)
         {
-            PreviewRequest request = new PreviewRequest(projectName, objectFqn, newName, excludeText, maxResults,
+            PreviewRequest request = new PreviewRequest(projectName, objectFqn, newName, textPolicy, page,
                 timeoutMs);
             return preview.submit(request, waitSeconds.intValue(), action);
         }

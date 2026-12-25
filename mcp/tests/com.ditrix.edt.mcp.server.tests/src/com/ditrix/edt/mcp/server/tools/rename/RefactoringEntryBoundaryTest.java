@@ -56,7 +56,7 @@ public class RefactoringEntryBoundaryTest
                 entries[0]++;
                 throw new IllegalStateException("Target removed after preparation");
             });
-            String result = new MdClassRename(new MetadataRenameService(false, ignored -> null)).prepareMdClassRename(fixture.project(),
+            String result = new MdClassRename(new MetadataRenameService(RenameTextPolicy.DEFAULT, ignored -> null)).prepareMdClassRename(fixture.project(),
                 "CommonModule.EnglishName", "Renamed", fixture.config.getCommonModules().get(0),
                 new RenameRun(false, null, null, 0, null), service, BmModelResolver.resolve(fixture.project()));
             assertEquals(1, entries[0]);
@@ -136,7 +136,7 @@ public class RefactoringEntryBoundaryTest
                 com.ditrix.edt.mcp.server.utils.MetadataScope.class, String.class, String.class,
                 RenameRun.class, FormElementWriter.FormMemberRef.class);
             String fqn = "CommonForm.BoundaryForm.Group.Before";
-            String result = (String)invoke(rename, new FormRename(new MetadataRenameService(false, ignored -> null)), fixture.project(),
+            String result = (String)invoke(rename, new FormRename(new MetadataRenameService(RenameTextPolicy.DEFAULT, ignored -> null)), fixture.project(),
                 com.ditrix.edt.mcp.server.utils.MetadataScope.ofConfiguration(fixture.config), fqn, "After",
                 new RenameRun(false, null, null, 0, null), FormMemberAddress.parse(fqn));
             assertEquals(1, entries[0]);

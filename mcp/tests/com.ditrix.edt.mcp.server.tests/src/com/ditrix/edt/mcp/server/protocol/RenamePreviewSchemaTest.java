@@ -28,7 +28,7 @@ public class RenamePreviewSchemaTest
         String wait = properties.getAsJsonObject("waitSeconds").get("description").getAsString();
         assertTrue(wait, wait.contains("default 45"));
         assertTrue(wait.contains("0..45"));
-        assertEquals("[\"include\",\"exclude\"]",
+        assertEquals("[\"qualified\",\"include\",\"exclude\"]",
             properties.getAsJsonObject("textOccurrences").get("enum").toString());
         assertTrue(properties.getAsJsonObject("timeout").get("description").getAsString()
             .contains("cannot keep the call alive"));
@@ -55,7 +55,7 @@ public class RenamePreviewSchemaTest
         String guide = new RenameMetadataObjectTool().getGuide();
         for (String phrase : new String[] {"waitSeconds", "cannot keep the call alive", "get_job_status",
             "textOccurrences", "referenceChanges", "textChanges", "textOccurrencesSkipped",
-            "model-side", "enabled by default", "case-insensitive", "waitSeconds: 0"})
+            "text-qualified", "text-code", "text-word", "nextOffset", "textLeftAlone", "model-side", "case-insensitive", "waitSeconds: 0"})
         {
             assertTrue("Guide must explain: " + phrase, guide.contains(phrase));
         }
