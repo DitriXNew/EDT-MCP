@@ -85,7 +85,7 @@ Return the detailed properties of one or more 1C metadata objects. By default yo
   for the owner; a missing member says `Object not found`. XDTO member addresses read the member's content,
   not an assignable view.
 
-- One answer holds 100,000 characters. When the objects of a call do not fit together, the small ones and the `## Errors` table stay whole, a large form gives a shorter page, and any other large object is cut by sections: each cut section says how much of it is shown, and the closing `[OUTPUT TRUNCATED]` notice names the objects shown in part and those not shown at all, with the call that reads them.
+- One answer holds 100,000 characters. When the objects of a call do not fit together, the small ones stay whole, the `## Errors` table keeps every address and cuts reasons, a large form gives a shorter first page (or an excerpt that starts no pages and names the call to read it alone), and any other large object is cut by sections: each cut section says how much of it is shown, and the closing `[OUTPUT TRUNCATED]` notice names the objects shown in part and those not shown at all, with the call that reads them.
 
 ## Large forms
 

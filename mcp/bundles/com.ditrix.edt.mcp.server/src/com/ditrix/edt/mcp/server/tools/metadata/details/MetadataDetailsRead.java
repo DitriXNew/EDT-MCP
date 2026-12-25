@@ -100,8 +100,7 @@ public final class MetadataDetailsRead
         {
             parts.add(readPart(fqn, failures, ctx.withFormRoom(alone, alone)));
         }
-        String errors = failures.isEmpty() ? "" : MetadataResolution.formatFailures(failures); //$NON-NLS-1$
-        return DetailsAnswer.join(head, parts, errors,
+        return DetailsAnswer.join(head, parts, failures,
             (fqn, room) -> readPart(fqn, new ArrayList<>(), ctx.withFormRoom(alone,
                 room - MetadataDetailsView.SECTION_SEPARATOR.length())));
     }

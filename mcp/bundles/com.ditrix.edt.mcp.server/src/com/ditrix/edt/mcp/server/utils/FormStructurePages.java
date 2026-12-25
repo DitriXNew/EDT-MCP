@@ -27,7 +27,8 @@ import com.google.gson.JsonObject;
  * <p>A document that fits is the whole one. Otherwise the element tree is paged: the first page holds
  * every table section and as many elements as there is room for, and each next page goes on with the
  * elements. A table that alone is too large for the first page goes on after the last element, so one
- * chain of offsets reaches everything. The model objects must be read inside their transaction.</p>
+ * chain of offsets reaches everything. An answer without room for the tables of that first page is an
+ * excerpt, which starts no chain. The model objects must be read inside their transaction.</p>
  */
 public final class FormStructurePages
 {
@@ -42,6 +43,9 @@ public final class FormStructurePages
 
     /** Room for the note under a table that is not shown whole. */
     private static final int TABLE_NOTE_CHARS = 200;
+
+    /** A first page has at least this much room for elements beside its tables. */
+    private static final int LEAST_ELEMENTS_CHARS = 1_000;
 
     private static final int LONGEST_NAME = 300;
 
@@ -251,18 +255,25 @@ public final class FormStructurePages
 
         String render()
         {
-            if (offset >= total)
+            if (offset > 0 && offset >= total)
             {
-                return doc.heading() + totals() + " (no elements at offset " + offset //$NON-NLS-1$
-                    + ")\n\nFirst page: `" + arguments(0) + "`.\n\n"; //$NON-NLS-1$ //$NON-NLS-2$
+                return doc.heading() + totals() + " (no " + (total == nodes.size() ? "elements" : "rows") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                    + " at offset " + offset + ")\n\nFirst page: `" + arguments(0) + "`.\n\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             }
-            String tables = offset == 0 ? firstPageTables() : ""; //$NON-NLS-1$
-            int room = page.room() - doc.heading().length() - tables.length() - lead(total - offset - 1).length()
-                - "## Items\n\n\n".length(); //$NON-NLS-1$
+            String tables = offset == 0 ? tables(shown, false) : ""; //$NON-NLS-1$
+            String lead = lead(total - offset - 1);
+            // The later pages count on the tables of a whole first page, so only one that has them starts the chain.
+            boolean excerpt = offset == 0 && page.room() < page.pageChars()
+                && roomBeside(tables, lead) < LEAST_ELEMENTS_CHARS;
+            if (excerpt)
+            {
+                tables = tables(rowsWithin(page.room()), true);
+                lead = excerptLead(nodes.size());
+            }
             StringBuilder items = new StringBuilder();
             StringBuilder more = new StringBuilder();
-            int count = fill(items, more, room);
-            StringBuilder sb = new StringBuilder(doc.heading()).append(lead(count));
+            int count = fill(items, more, roomBeside(tables, lead), excerpt ? nodes.size() : total);
+            StringBuilder sb = new StringBuilder(doc.heading()).append(excerpt ? excerptLead(count) : lead(count));
             if (items.length() > 0)
             {
                 sb.append("## Items\n\n").append(items).append('\n'); //$NON-NLS-1$
@@ -270,8 +281,14 @@ public final class FormStructurePages
             return sb.append(tables).append(more).toString();
         }
 
-        /** Fills the page from {@link #offset} on: elements, then the rows of the tables that go on. */
-        private int fill(StringBuilder items, StringBuilder more, int room)
+        private int roomBeside(String tables, String lead)
+        {
+            return page.room() - doc.heading().length() - tables.length() - lead.length()
+                - "## Items\n\n\n".length(); //$NON-NLS-1$
+        }
+
+        /** Fills the page from {@link #offset} up to {@code end}: elements, then the rows of the tables that go on. */
+        private int fill(StringBuilder items, StringBuilder more, int room, int end)
         {
             int part = Math.max(200, room / 3);
             if (offset > 0 && offset < nodes.size())
@@ -280,7 +297,7 @@ public final class FormStructurePages
             }
             int count = 0;
             int table = -1;
-            while (offset + count < total && (page.limit() <= 0 || count < page.limit()))
+            while (offset + count < end && (page.limit() <= 0 || count < page.limit()))
             {
                 int row = offset + count;
                 boolean element = row < nodes.size();
@@ -360,9 +377,9 @@ public final class FormStructurePages
             return rows;
         }
 
-        private String firstPageTables()
+        /** The table sections with the first {@code here} rows of each. */
+        private String tables(int[] here, boolean excerpt)
         {
-            int[] here = page.room() < page.pageChars() ? rowsWithin(page.room()) : shown;
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < here.length; i++)
             {
@@ -379,8 +396,7 @@ public final class FormStructurePages
                     sb.append(table.header()).append(String.join("", table.rows().subList(0, here[i]))).append('\n'); //$NON-NLS-1$
                 }
                 sb.append("_(").append(here[i]).append(" of ").append(all).append(" rows shown; ") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    // Only a smaller room than a lone document has cuts more than the pages account for.
-                    .append(here[i] < shown[i] ? "read this address alone for the rest: `" + arguments(0) + '`' //$NON-NLS-1$
+                    .append(excerpt ? "read this address alone for the rest: `" + arguments(0) + '`' //$NON-NLS-1$
                         : "the rest: offset=" + offsetOf(i)) //$NON-NLS-1$
                     .append(")_\n").append(table.tail()); //$NON-NLS-1$
             }
@@ -394,6 +410,15 @@ public final class FormStructurePages
             return rest == 0 ? "**Elements:** " + elements //$NON-NLS-1$
                 : "**Rows:** " + total + " (" + elements + " elements, then " + rest //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + " table rows the first page has no room for)"; //$NON-NLS-1$
+        }
+
+        /** Says that this is not a page of the chain, and the call that starts it. */
+        private String excerptLead(int count)
+        {
+            String elements = nodes.isEmpty() ? "" //$NON-NLS-1$
+                : "**Elements:** " + (cutShort ? "more than " : "") + nodes.size() + " (" + count + " shown)\n\n"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+            return elements + "An excerpt: the other objects of this call leave no room for the first page. " //$NON-NLS-1$
+                + "Read it alone: `" + arguments(0) + "`.\n\n"; //$NON-NLS-1$ //$NON-NLS-2$
         }
 
         /** What this page shows, and the call for the rest. */

@@ -18,6 +18,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -389,17 +390,163 @@ public class MetadataDetailsFormPagesTest
             text.contains("read this address alone for the rest: `{\"objectFqns\":[\"CommonForm.Big\"]}`"));
     }
 
+    /** Whatever shares the first call, its answer leads to every element and every row exactly once. */
+    @Test
+    public void testNoCompanyLosesOrRepeatsAnElementOrARow()
+    {
+        Random random = new Random(1649);
+        int chains = 0;
+        int excerpts = 0;
+        for (int i = 0; i < 60; i++)
+        {
+            int[] size = fillAtRandom(random);
+            String[] company = new String[1 + random.nextInt(10)];
+            java.util.Arrays.fill(company, BIG);
+            int limit = random.nextInt(4) == 0 ? 200 + random.nextInt(800) : 0;
+            String answer = read(0, limit, company);
+            assertTrue("" + answer.length(), answer.length() <= CAP);
+            assertTrue(answer.contains("# Form Structure: "));
+            assertFalse(answer, answer.contains("at offset 0"));
+            for (String text : answer.split("(?=# Form Structure: )"))
+            {
+                if (!text.startsWith("# Form Structure: "))
+                {
+                    continue;
+                }
+                if (text.contains("Read it alone: `"))
+                {
+                    excerpts++;
+                    assertEquals(null, next(text));
+                    assertTrue("an excerpt shows rows or elements", text.contains("\n- ") || rows(text).size() > 0);
+                    text = read(0, limit, BIG);
+                }
+                Map<String, String> parents = new LinkedHashMap<>();
+                Set<String> rows = new HashSet<>();
+                while (text != null)
+                {
+                    collect(text, parents);
+                    for (String row : rows(text))
+                    {
+                        assertTrue("listed twice: " + row, rows.add(row));
+                    }
+                    JsonObject next = next(text);
+                    chains += next == null ? 0 : 1;
+                    text = next == null ? null : read(next.get("offset").getAsInt(), limit, BIG);
+                }
+                assertEquals("elements, round " + i, size[0], parents.size());
+                assertEquals("rows, round " + i, size[1], rows.size());
+            }
+        }
+        assertTrue(chains + " and " + excerpts, chains > 50 && excerpts > 10);
+    }
+
+    @Test
+    public void testAFormOfTablesOnlyShowsThemInAnyCompany()
+    {
+        for (int i = 0; i < 1000; i++)
+        {
+            FormAttribute attribute = F.createFormAttribute();
+            attribute.setName("OnlyAttribute" + i);
+            form.getAttributes().add(attribute);
+        }
+        String text = read(BIG, BIG, BIG);
+        assertFalse(text, text.contains("at offset 0"));
+        assertEquals(3, text.split("\\| OnlyAttribute0 \\|", -1).length - 1);
+    }
+
+    @Test
+    public void testEveryFailedAddressStaysNamed()
+    {
+        fill(100, 10);
+        for (int failed : new int[] {300, 900, 1500})
+        {
+            List<String> fqns = new ArrayList<>(List.of(BIG));
+            for (int i = 0; i < failed; i++)
+            {
+                fqns.add("Catalog.Missing" + i);
+            }
+            String text = read(fqns.toArray(new String[0]));
+            assertTrue("" + text.length(), text.length() <= CAP);
+            for (String fqn : fqns.subList(1, fqns.size()))
+            {
+                assertTrue(fqn, text.contains("| " + fqn + " |"));
+            }
+            assertTrue(text.contains("# Form Structure: CommonForm.Big") || text.contains("NOT SHOWN AT ALL"));
+        }
+    }
+
+    @Test
+    public void testEveryRequestedObjectIsShownOrNamed()
+    {
+        Random random = new Random(1650);
+        for (int i = 0; i < 40; i++)
+        {
+            int count = 1 + random.nextInt(i % 4 == 0 ? 700 : 40);
+            List<DetailsAnswer.Part> parts = new ArrayList<>();
+            List<String[]> failures = new ArrayList<>();
+            for (int j = 0; j < count; j++)
+            {
+                String fqn = "XDTOPackage.P" + j + ".Property.\"" + "n".repeat(random.nextInt(60)) + '"';
+                boolean failed = random.nextInt(3) == 0;
+                parts.add(new DetailsAnswer.Part(fqn, failed ? "" : "## Object: " + fqn + "\n\n"
+                    + "## Section\n\n| a row |\n".repeat(random.nextInt(random.nextInt(3) == 0 ? 3000 : 20)), fqn, false));
+                if (failed)
+                {
+                    failures.add(new String[] {fqn, "r".repeat(random.nextInt(400))});
+                }
+            }
+            String text = join(parts, failures);
+            assertTrue("" + text.length(), text.length() <= CAP);
+            for (DetailsAnswer.Part part : parts)
+            {
+                String fqn = part.fqn();
+                assertTrue(fqn, text.contains("## Object: " + fqn + "\n") || text.contains("| " + fqn + " |")
+                    || text.contains('"' + fqn.replace("\"", "\\\"") + '"'));
+            }
+        }
+    }
+
+    @Test
+    public void testAddressesWhoseNamesAloneDoNotFitAreCounted()
+    {
+        List<DetailsAnswer.Part> parts = new ArrayList<>();
+        List<String[]> failures = new ArrayList<>();
+        for (int i = 0; i < 3000; i++)
+        {
+            String fqn = "Catalog.N" + i + "n".repeat(60) + ".";
+            parts.add(new DetailsAnswer.Part("Good" + fqn, "## Good" + fqn + "\n\ntext\n", null, false));
+            parts.add(new DetailsAnswer.Part("Bad" + fqn, "", null, false));
+            failures.add(new String[] {"Bad" + fqn, "a | reason"});
+        }
+        String text = join(parts, failures);
+        assertTrue("" + text.length(), text.length() <= CAP);
+        assertTrue("the notice is whole", text.contains("[OUTPUT TRUNCATED]") && text.endsWith("separately."));
+        for (String[] kind : new String[][] {{"GoodCatalog\\.N", " and (\\d+) more, requested after them"},
+            {"BadCatalog\\.N", "_\\((\\d+) more addresses failed, requested after these"}})
+        {
+            Matcher counted = Pattern.compile(kind[1]).matcher(text);
+            assertTrue(kind[1], counted.find());
+            assertEquals(3000, text.split(kind[0], -1).length - 1 + Integer.parseInt(counted.group(1)));
+        }
+    }
+
+    private static String join(List<DetailsAnswer.Part> parts, List<String[]> failures)
+    {
+        return DetailsAnswer.join("# H\n\n", parts, failures,
+            (fqn, room) -> { throw new AssertionError("nothing here has pages"); });
+    }
+
     @Test
     public void testALargeDocumentIsCutBySectionsNotAtItsEnd()
     {
         String text = "# Role Rights: Role.R\n\n## Properties\n\nshort\n\n## Rights matrix\n\n"
             + "| a | b |\n".repeat(20_000) + "\n## RLS templates\n\nlast\n";
         String joined = DetailsAnswer.join("# H\n\n", List.of(new DetailsAnswer.Part("Role.R", text, null, false)),
-            "## Errors\n\nrow\n", (fqn, room) -> { throw new AssertionError("a role has no pages"); });
+            List.<String[]> of(new String[] {"Role.No", "gone"}), (fqn, room) -> { throw new AssertionError("a role has no pages"); });
         assertTrue("" + joined.length(), joined.length() <= CAP);
         assertTrue(joined.contains("## RLS templates\n\nlast\n"));
         assertTrue(joined.contains("characters are shown)_"));
-        assertTrue(joined.contains("## Errors\n\nrow\n"));
+        assertTrue(joined.contains("| Role.No | ERROR | gone |\n"));
         String notice = joined.substring(joined.indexOf("[OUTPUT TRUNCATED]"));
         assertTrue(notice, notice.contains("roleObjectOffset"));
         assertFalse("a lone object is not told to be read alone", notice.contains("in a call of its own"));
@@ -445,6 +592,50 @@ public class MetadataDetailsFormPagesTest
             }
             form.getItems().add(group);
         }
+    }
+
+    /** Replaces the form's content; returns the number of its elements and of its table rows. */
+    private int[] fillAtRandom(Random random)
+    {
+        form.getAttributes().clear();
+        form.getItems().clear();
+        int attributes = random.nextInt(random.nextBoolean() ? 2500 : 50);
+        for (int i = 0; i < attributes; i++)
+        {
+            FormAttribute attribute = F.createFormAttribute();
+            attribute.setName("A" + i + "a".repeat(random.nextInt(60)));
+            form.getAttributes().add(attribute);
+        }
+        int elements = random.nextInt(4) == 0 ? 0 : random.nextInt(1500);
+        int handlers = 0;
+        boolean bound = random.nextBoolean();
+        FormGroup group = null;
+        for (int i = 0; i < elements; i++)
+        {
+            if (group == null || random.nextInt(20) == 0)
+            {
+                FormGroup inner = F.createFormGroup();
+                inner.setName("G" + i);
+                (group == null || random.nextBoolean() ? form.getItems() : group.getItems()).add(inner);
+                group = inner;
+                continue;
+            }
+            FormField field = field("F" + i);
+            field.getTitle().put("en", "t".repeat(random.nextInt(200)));
+            if (bound)
+            {
+                field.getHandlers().add(handler(F.createEventHandler(), "H" + i, "OnChange", RU_ON_CHANGE));
+                handlers++;
+            }
+            group.getItems().add(field);
+        }
+        return new int[] {elements, attributes + handlers};
+    }
+
+    /** The table rows of a page, without the header and separator lines. */
+    private static List<String> rows(String text)
+    {
+        return text.lines().filter(line -> line.matches("\\| (A\\d|F\\d+ \\| OnChange).*")).toList();
     }
 
     private static FormField field(String name)

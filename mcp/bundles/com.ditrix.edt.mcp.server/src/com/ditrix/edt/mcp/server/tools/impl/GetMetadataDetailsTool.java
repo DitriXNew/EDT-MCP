@@ -121,9 +121,7 @@ public class GetMetadataDetailsTool implements IMcpTool
         // request is clamped to 0 downstream. Ignored in full mode.
         int roleObjectOffset = JsonUtils.extractIntArgument(params, "roleObjectOffset", 0); //$NON-NLS-1$
         boolean controlledMismatches = JsonUtils.extractBooleanArgument(params, "controlledMismatches", false);
-        // 0 stands for "not given"; a given limit is at least one row.
-        int given = JsonUtils.extractIntArgument(params, McpKeys.LIMIT, Integer.MIN_VALUE);
-        int limit = given == Integer.MIN_VALUE ? 0 : Math.max(1, given);
+        int limit = pageLimit(params);
         int offset = JsonUtils.extractIntArgument(params, "offset", 0);
 
         // Validate required parameters
@@ -155,5 +153,13 @@ public class GetMetadataDetailsTool implements IMcpTool
         return ReadToolExecution.dispatchReadTool(projectName, "Error getting metadata details", //$NON-NLS-1$
             () -> MetadataDetailsRead.getMetadataDetailsInternal(projectName, fqns, options, page),
             e -> ToolResult.error(PlatformFailures.describe(e)).toJson());
+    }
+
+    /** The given page size, at least one row, or 0 when none is given. */
+    static int pageLimit(Map<String, String> params)
+    {
+        // Only an absent or unusable value follows the default, so two defaults tell it from any given one.
+        int given = JsonUtils.extractIntArgument(params, McpKeys.LIMIT, 1);
+        return given == JsonUtils.extractIntArgument(params, McpKeys.LIMIT, 2) ? Math.max(1, given) : 0;
     }
 }

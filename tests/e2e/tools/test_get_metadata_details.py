@@ -154,6 +154,10 @@ def test_adopted_type_cells_and_mismatch_report_use_current_base_qualifiers():
         row = next(line for line in report.text.splitlines() if line.startswith("| " + fqn + " | type |"))
         assert_contains(row, "Number(10, 2, Signed) (Checked)")
         assert_contains(row, "| Number(15, 2, Signed) | MISMATCH |")
+        least = call("get_metadata_details", {**args, "limit": -2147483648})
+        assert_ok(least)
+        rows = [line for line in least.text.splitlines() if line.startswith("| Catalog.Catalog")]
+        assert len(rows) == 1, "a given limit is at least one row: %r" % rows
         later = call("get_metadata_details", {**args, "objectFqns": [fqn], "offset": 1, "limit": 1})
         assert_ok(later)
         assert_contains(later.text, "no rows at offset 1")
@@ -864,7 +868,9 @@ def test_form_elements_are_paged_by_limit_and_offset_1641():
     past = _form_page(offset=len(names))
     assert_contains(past, "**Elements:** %d (no elements at offset %d)" % (len(names), len(names)))
     assert_contains(past, "First page: `", "an offset past the end says where to start")
-    assert_contains(_form_page(limit=0, offset=-1), "(showing 1-1 of %d;" % len(names), "a given limit is at least one")
+    for least in (0, -2147483648):
+        assert_contains(_form_page(limit=least, offset=-1), "(showing 1-1 of %d;" % len(names),
+                        "a given limit is at least one")
     assert_no_diff("paging is read-only")
 
 
@@ -912,6 +918,12 @@ def _seed_big_form(groups, fields):
 def test_a_big_form_is_read_to_its_end_1641():
     _seed_big_form(30, 30)
     form = "Catalog.Catalog.Form.ItemForm"
+    # Failed addresses in any number stay named, and leave the form its place.
+    missing = ["Catalog.NoSuch1649x%d" % i for i in range(700)]
+    text = _form_page(fqns=[form] + missing)
+    assert_contains(text, "# Form Structure: " + form)
+    assert [fqn for fqn in missing if "| %s | ERROR |" % fqn not in text] == [], "every failed address is named"
+
     text = _form_page(fqns=(form, "Catalog.Catalog", "Catalog.NoSuch1641"))
     assert_contains(text, "## Catalog: Catalog", "a big form must not push the next object out")
     assert_contains(text, "| Catalog.NoSuch1641 | ERROR |", "nor the errors")
@@ -1592,9 +1604,10 @@ def test_get_metadata_details_xdto_large_package_pagination():
     empty = _xdto_details(pkg, limit=1, offset=2147483647)
     assert_contains(empty, "no rows at offset 2147483647")
     assert_not_contains(empty, "#### Earlier000")
-    clamped = _xdto_details(pkg, limit=0, offset=-1)
-    assert_contains(clamped, "showing 1-1 of 124")
-    assert_contains(clamped, "#### Earlier000")
+    for least in (0, -2147483648):
+        clamped = _xdto_details(pkg, limit=least, offset=-1)
+        assert_contains(clamped, "showing 1-1 of 124")
+        assert_contains(clamped, "#### Earlier000")
     assert read_disk(rel) == before_content, "paging must not rewrite the seeded package"
     assert diff() == before_diff, "paging must leave the post-setup fixture diff unchanged"
 

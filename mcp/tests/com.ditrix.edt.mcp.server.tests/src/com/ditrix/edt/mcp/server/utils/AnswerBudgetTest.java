@@ -11,6 +11,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Random;
+
 import org.junit.Test;
 
 /** The parts of one answer share its size: small ones whole, large ones cut (#1641). */
@@ -45,6 +47,36 @@ public class AnswerBudgetTest
         assertTrue(cut, cut.contains("| row |\n\n_(section cut: the first "));
         assertTrue(cut, cut.contains(" of its " + (large.length() + 1) + " characters are shown)_\n"));
         assertTrue(cut, cut.endsWith("### Small\n\nlast row\n"));
+    }
+
+    @Test
+    public void testManySmallSectionsStayWithinTheBudget()
+    {
+        String cut = AnswerBudget.fitSections(("## H\n" + "a short line\n".repeat(10)).repeat(1000), 10_000);
+        assertTrue("" + cut.length(), cut.length() <= 10_000 && cut.length() > 8_500);
+        assertTrue(cut, cut.contains("sections left out"));
+    }
+
+    @Test
+    public void testNoDocumentOutgrowsItsBudget()
+    {
+        Random random = new Random(1641);
+        for (int i = 0; i < 3000; i++)
+        {
+            StringBuilder sb = new StringBuilder();
+            for (int j = random.nextInt(random.nextInt(10) == 0 ? 200 : 8); j >= 0; j--)
+            {
+                sb.append("#".repeat(random.nextInt(6))).append(' ').append("h".repeat(random.nextInt(300))).append('\n');
+                String fence = "`".repeat(random.nextInt(3) == 0 ? 3 + random.nextInt(60) : 0);
+                sb.append(fence).append('\n').append("| line \ud83d\ude00 |\n".repeat(random.nextInt(100)));
+                sb.append(random.nextBoolean() ? fence + "\n" : "");
+            }
+            int budget = random.nextInt(random.nextBoolean() ? 300 : sb.length() + 10);
+            String cut = AnswerBudget.fitSections(sb.toString(), budget);
+            assertTrue(cut.length() + " for " + budget, cut.length() <= budget);
+            assertTrue("a cut says so", cut.contentEquals(sb) || budget < 200 || cut.contains(" cut: ")
+                || cut.contains(" left out"));
+        }
     }
 
     @Test
