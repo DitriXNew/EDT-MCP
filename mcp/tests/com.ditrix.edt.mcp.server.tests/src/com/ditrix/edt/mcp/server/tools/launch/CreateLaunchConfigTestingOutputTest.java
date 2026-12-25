@@ -40,6 +40,7 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.Activator;
 import com.ditrix.edt.mcp.server.utils.LaunchConfigUtils;
+import com.ditrix.edt.mcp.server.utils.MockWorkspace;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
 import com.google.gson.JsonObject;
@@ -59,7 +60,7 @@ public class CreateLaunchConfigTestingOutputTest
         when(project.exists()).thenReturn(true);
         when(project.isOpen()).thenReturn(true);
         when(project.hasNature("com._1c.g5.v8.dt.core.V8ConfigurationNature")).thenReturn(true);
-        IWorkspace workspace = (IWorkspace)mock(Class.forName("org.eclipse.core.internal.resources.Workspace"));
+        IWorkspace workspace = MockWorkspace.create();
         IWorkspaceRoot root = mock(IWorkspaceRoot.class);
         when(workspace.getRoot()).thenReturn(root);
         when(root.getProject("TestingProject")).thenReturn(project);
