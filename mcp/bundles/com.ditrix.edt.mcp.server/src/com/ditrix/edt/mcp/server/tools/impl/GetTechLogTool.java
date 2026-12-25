@@ -29,6 +29,11 @@ public class GetTechLogTool implements IMcpTool
     private static final String DETAILS = "details";
     private static final String CHAIN = "chain";
     private static final String EVENTS = "events";
+    private static final String EVENT = "event";
+    private static final String PROPERTY = "property";
+    private static final String MIN_DURATION_MS = "minDurationMs";
+    private static final String CONTAINS = "contains";
+    private static final String SESSION = "session";
 
     public static final String NAME = "get_tech_log";
     @Override public String getName() { return NAME; }
@@ -42,15 +47,15 @@ public class GetTechLogTool implements IMcpTool
         return JsonSchemaBuilder.object()
             .enumProperty("mode", "Default summary; describe needs no path.", "describe", SUMMARY, DETAILS, CHAIN, EVENTS)
             .stringProperty("path", AllowedRoots.describe("JSON .log/.log.zip file or directory; required except describe."))
-            .stringProperty("event", "Event reference in describe, exact event filter in events.")
-            .stringProperty("property", "Property reference in describe; property name for contains in events.")
+            .stringProperty(EVENT, "Event reference in describe, exact event filter in events.")
+            .stringProperty(PROPERTY, "Property reference in describe; property name for contains in events.")
             .stringProperty("profile", "Capture profile reference in describe.")
             .stringProperty("problem", "Problem reference in describe; ids come from summary.")
             .stringProperty("groupId", "Group id from summary; required in details.")
             .stringProperty("occurrenceId", "Occurrence id from details/events; required in chain.")
-            .integerProperty("minDurationMs", "Minimum event duration in milliseconds; default 0.")
-            .stringProperty("contains", "Case-insensitive substring in property; events only.")
-            .stringProperty("session", "Exact SessionID filter; events only.")
+            .integerProperty(MIN_DURATION_MS, "Minimum event duration in milliseconds; default 0.")
+            .stringProperty(CONTAINS, "Case-insensitive substring in property; events only.")
+            .stringProperty(SESSION, "Exact SessionID filter; events only.")
             .stringProperty("from", "ISO completion/interval lower bound; no timezone means platform local time.")
             .stringProperty("to", "ISO interval upper bound; same clock as log timestamps.")
             .integerProperty(McpKeys.LIMIT, "Page size, default 100, maximum 1000.")
@@ -74,15 +79,15 @@ public class GetTechLogTool implements IMcpTool
         {
             String mode = value(JsonUtils.extractStringArgument(params, "mode"), SUMMARY);
             String path = JsonUtils.extractStringArgument(params, "path");
-            String event = JsonUtils.extractStringArgument(params, "event");
-            String property = JsonUtils.extractStringArgument(params, "property");
+            String event = JsonUtils.extractStringArgument(params, EVENT);
+            String property = JsonUtils.extractStringArgument(params, PROPERTY);
             String profile = JsonUtils.extractStringArgument(params, "profile");
             String problem = JsonUtils.extractStringArgument(params, "problem");
             String groupId = JsonUtils.extractStringArgument(params, "groupId");
             String occurrenceId = JsonUtils.extractStringArgument(params, "occurrenceId");
-            int minDuration = JsonNumbers.extractStrictInt(params, "minDurationMs", 0, 0, Integer.MAX_VALUE);
-            String contains = JsonUtils.extractStringArgument(params, "contains");
-            String session = JsonUtils.extractStringArgument(params, "session");
+            int minDuration = JsonNumbers.extractStrictInt(params, MIN_DURATION_MS, 0, 0, Integer.MAX_VALUE);
+            String contains = JsonUtils.extractStringArgument(params, CONTAINS);
+            String session = JsonUtils.extractStringArgument(params, SESSION);
             String from = JsonUtils.extractStringArgument(params, "from");
             String to = JsonUtils.extractStringArgument(params, "to");
             int limit = Pagination.clampLimit(JsonNumbers.extractStrictInt(params, McpKeys.LIMIT, 100, 1, Integer.MAX_VALUE), Pagination.MAX_LIMIT);
@@ -176,11 +181,11 @@ public class GetTechLogTool implements IMcpTool
     {
         if (mode.equals(EVENTS)) return null;
         List<String> given = new ArrayList<>();
-        if (present(event)) given.add("event");
-        if (minDuration > 0) given.add("minDurationMs");
-        if (present(session)) given.add("session");
-        if (present(property)) given.add("property");
-        if (present(contains)) given.add("contains");
+        if (present(event)) given.add(EVENT);
+        if (minDuration > 0) given.add(MIN_DURATION_MS);
+        if (present(session)) given.add(SESSION);
+        if (present(property)) given.add(PROPERTY);
+        if (present(contains)) given.add(CONTAINS);
         if (given.isEmpty()) return null;
         return String.join(", ", given) + (given.size() == 1 ? " applies" : " apply") + " in mode=events only; "
             + mode + " reads every event in the from/to window. Narrow it with from/to, or call mode=events with "

@@ -161,42 +161,7 @@ public class SetVariableTool implements IMcpTool
                 return ToolResult.error(GetVariablesTool.FRAME_OF_THE_OTHER_SIDE).toJson();
             }
 
-            BoundedJob.Deadline deadline = new BoundedJob.Deadline(evaluationWaitMs());
-            IVariable var;
-            try
-            {
-                var = FrameVariables.resolve(FrameVariables.locals(frame, deadline), variableName, deadline);
-            }
-            catch (FrameVariables.StillEvaluatingException e)
-            {
-                return ToolResult.error(e.getMessage() + "; nothing was set. Retry set_variable with the same " //$NON-NLS-1$
-                    + "frameRef or threadId while the thread remains suspended.").toJson(); //$NON-NLS-1$
-            }
-            if (var == null)
-            {
-                return ToolResult.error("variable not found: '" + variableName //$NON-NLS-1$
-                    + "'. Use get_variables to list the variables visible in this frame " //$NON-NLS-1$
-                    + "(use a dot-separated path to reach a nested member).").toJson(); //$NON-NLS-1$
-            }
-
-            if (!var.supportsValueModification())
-            {
-                return ToolResult.error("variable '" + variableName //$NON-NLS-1$
-                    + "' is read-only and cannot be modified in this frame.").toJson(); //$NON-NLS-1$
-            }
-
-            String setErr = setValueBounded(var, variableName, value);
-            if (setErr != null)
-            {
-                return setErr;
-            }
-
-            Map<String, Object> dto = VariableSerializer.serializeVariable(var, registry);
-            return ToolResult.success()
-                .put(KEY_VARIABLE_NAME, variableName)
-                .put(KEY_VALUE, dto.get(KEY_VALUE))
-                .put(KEY_TYPE, dto.get(KEY_TYPE))
-                .toJson();
+            return setInFrame(registry, frame, variableName, value);
         }
         catch (InterruptedException e)
         {
@@ -208,6 +173,48 @@ public class SetVariableTool implements IMcpTool
             Log.error("Error in set_variable", e); //$NON-NLS-1$
             return ToolResult.error(e.getMessage()).toJson();
         }
+    }
+
+    /** Finds {@code variableName} in the frame, sets it and answers with the value read back, or with the refusal. */
+    private String setInFrame(DebugSessionRegistry registry, IStackFrame frame, String variableName, String value)
+        throws Exception
+    {
+        BoundedJob.Deadline deadline = new BoundedJob.Deadline(evaluationWaitMs());
+        IVariable var;
+        try
+        {
+            var = FrameVariables.resolve(FrameVariables.locals(frame, deadline), variableName, deadline);
+        }
+        catch (FrameVariables.StillEvaluatingException e)
+        {
+            return ToolResult.error(e.getMessage() + "; nothing was set. Retry set_variable with the same " //$NON-NLS-1$
+                + "frameRef or threadId while the thread remains suspended.").toJson(); //$NON-NLS-1$
+        }
+        if (var == null)
+        {
+            return ToolResult.error("variable not found: '" + variableName //$NON-NLS-1$
+                + "'. Use get_variables to list the variables visible in this frame " //$NON-NLS-1$
+                + "(use a dot-separated path to reach a nested member).").toJson(); //$NON-NLS-1$
+        }
+
+        if (!var.supportsValueModification())
+        {
+            return ToolResult.error("variable '" + variableName //$NON-NLS-1$
+                + "' is read-only and cannot be modified in this frame.").toJson(); //$NON-NLS-1$
+        }
+
+        String setErr = setValueBounded(var, variableName, value);
+        if (setErr != null)
+        {
+            return setErr;
+        }
+
+        Map<String, Object> dto = VariableSerializer.serializeVariable(var, registry);
+        return ToolResult.success()
+            .put(KEY_VARIABLE_NAME, variableName)
+            .put(KEY_VALUE, dto.get(KEY_VALUE))
+            .put(KEY_TYPE, dto.get(KEY_TYPE))
+            .toJson();
     }
 
     /** How long the name lookup waits for the debugger; a seam for tests. */
