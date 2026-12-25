@@ -82,7 +82,8 @@ final class RenameReport
         RenameTextCounts texts = disableOutcome.texts;
         if (texts != null)
         {
-            sb.append("textReplaced: ").append(texts.changed()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            // After a failure nothing proves which of the selected matches were written.
+            sb.append(errors.isEmpty() ? "textReplaced: " : "textSelected: ").append(texts.changed()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             sb.append("textLeftAlone: ").append(texts.left()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         if (!notSkippable.isEmpty())

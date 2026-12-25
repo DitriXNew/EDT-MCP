@@ -347,7 +347,12 @@ public class RenameTextKindTest
         }
         assertTrue(report, report.contains("replaced 2 (text-qualified 2); left alone 3 (text-code 1, text-word 2)."));
         assertTrue(report, report.contains("`textOccurrences=include`"));
-        assertFalse(report(outcome, List.of("failed")).contains(" replaced 2"));
+
+        String failed = report(outcome, List.of("failed"));
+        assertTrue(failed, failed.contains("textSelected: 2\ntextLeftAlone: 3\n"));
+        assertTrue(failed, failed.contains("selected for replacement (see Errors for what failed) 2 (text-qualified 2)"));
+        assertFalse(failed, failed.contains("textReplaced"));
+        assertFalse(failed, failed.contains(" replaced 2"));
     }
 
     @Test
