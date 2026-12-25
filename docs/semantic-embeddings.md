@@ -91,7 +91,7 @@ Use `sources=["documentation"]` or `sources=["tests"]` for separate searches, or
 Method filters do not affect folder hits, which include a path, line range, titles and excerpt; scenario
 hits also include tags. Run `semantic_index action=start` to reconcile file changes, or wait for the
 ten-minute automatic walk (subject to the 30-minute per-workspace job limit). Changing folder preferences or scope marks the published index incomplete until a matching pass is published.
-Known cost: even a doc-only change re-extracts every module's AST; unchanged vectors are reused from cache.
+A doc-only change parses no modules: their methods and vectors are carried over (see [Indexing notes](#indexing-notes)).
 Tags remain searchable in chunk text; there is no tag filter parameter.
 The Gherkin step catalogue is out of scope.
 In headless mode use the `EDT_MCP_SEMANTIC_DOC_DIRS` and
@@ -311,6 +311,19 @@ retained approximately 19.7 MB of heap for its offset index (197 bytes per entry
 
 Indexing covers all open EDT projects in the workspace (configurations, extensions and external objects), and serves committed partial results during
 the first run. A rebuild preserves the complete searchable index until its replacement is committed.
+An automatic refresh and `semantic_index action=start` parse only the modules that need it and carry the
+others over from the published index with their vectors. A module is carried over when its fingerprint
+matches: the SHA-256 of the saved module file, of its text and of the `.mdo` next to it. A stored method
+depends on nothing else in the workspace except the project's code language and comment format. A pass still parses:
+
+- a module that was skipped or only partly extracted last time, or that has methods without vectors;
+- every module of a project in which a module was added, renamed or removed, or whose code language or comment format changed;
+- every module after a change of scope or embedding model, after an update of the plugin or of
+  EDT's BSL bundles, and for `semantic_index action=reindex`. A full reindex that was
+  stopped stays due: the next pass continues it.
+
+The pass still reads and hashes the saved file of every module twice, before and after the work, so that a
+module saved in between goes into the next refresh.
 Stopped jobs can resume fingerprint-matched checkpoints with `semantic_index action=start`.
 Unavailable modules are counted as skipped; a finished scan can report ready with skipped modules, but the workspace indicator shows incomplete coverage. Changing scope or configured folders marks the published index incomplete until a matching pass is published.
 EDT's documentation-comment parser can log an ERROR and fall back to the old comment parser

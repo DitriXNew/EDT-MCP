@@ -290,7 +290,7 @@ indicator in the status bar; the full machine-readable report is
 
 | Action | Where | What it removes | What the next pass costs |
 | --- | --- | --- | --- |
-| Start indexing | Panel, status-bar menu, `semantic_index action=start` | Nothing | Reconciles the projects and folders with the index, reusing unchanged entries and cached vectors; applies changed scope, folders and project set. |
+| Start indexing | Panel, status-bar menu, `semantic_index action=start` | Nothing | Reconciles the projects and folders with the index, parsing only new and changed modules and reusing unchanged entries and cached vectors; applies changed scope, folders and project set. |
 | Full reindex | Panel, status-bar menu, `action=reindex` | Nothing until the new index is published | Re-reads every module; vectors come from the shared cache. |
 | Clear workspace index | Status-bar menu, `action=clearIndex` | This workspace's index (search is empty until the next pass) | A full pass; vectors come from the shared cache. |
 | Clear shared cache | General tab, status-bar menu | The cache files of every workspace | Texts already in a workspace index keep their vectors; the rest are embedded again. |
@@ -317,7 +317,8 @@ with `semantic_index action=status`, poll with `get_job_status`, or
 stop with `cancel_job`. A subsequent start can resume a matching
 checkpoint. Keyword and vector coverage may be partial while work runs.
 
-After an index exists, saved project changes trigger incremental refresh. Configured documentation/test folders are also checked periodically
+After an index exists, saved project changes trigger incremental refresh: it parses the changed modules and carries
+the others over ([what is parsed again](semantic-embeddings.md#indexing-notes)). Configured documentation/test folders are also checked periodically
 (the normal walk interval is ten minutes, with a per-workspace automatic
 folder-job limit of one per 30 minutes). Automatic refreshes wait while a project is loading or building
 or a model-changing tool runs, for at most three minutes. Explicit start reconciles changes without waiting.

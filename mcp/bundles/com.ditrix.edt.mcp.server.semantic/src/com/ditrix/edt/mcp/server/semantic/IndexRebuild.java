@@ -29,7 +29,6 @@ import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.VECTOR_REA
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.VECTOR_REASON_KIND;
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.VECTOR_STORAGE;
 import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.failureReason;
-import static com.ditrix.edt.mcp.server.semantic.KeywordSearchService.indexedProjects;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -60,6 +59,10 @@ final class IndexRebuild
     private static final String CANARY_TEXTS = "canaryTexts";
     private static final String SKIPPED_2 = "Skipped ";
     private static final String UNVERIFIED = "unverified";
+    /** Names the code that made the stored methods; methods another version made are not carried over. */
+    private static final String EXTRACTOR = "extractor";
+    /** Marks a staged full reindex: until one completes, no pass carries modules over. */
+    private static final String FULL_READ = "fullRead";
     private static final int CHECKPOINT_MODULES = 256;
     private static final long CHECKPOINT_MS = 30_000;
 
@@ -221,6 +224,7 @@ final class IndexRebuild
         p.manifest.put(FOLDER_CHUNKER_VERSION, FolderChunker.VERSION);
         p.manifest.put("base", p.job.base);
         p.manifest.put(SCOPE, service.effectiveSettings().scope().name());
+        p.manifest.put(EXTRACTOR, MethodExtractor.identity(host));
         p.manifest.put(GENERATION, UUID.randomUUID().toString());
         p.manifest.put(TOTAL, Integer.toString(p.total));
     }
@@ -332,6 +336,9 @@ final class IndexRebuild
     private void resumeCheckpoint(RebuildPass p) throws IOException {
         p.checkRemoteCap = p.job.automatic && vectors != null && vectors.provider.remote() && p.job.vectorError == null;
         p.saved = p.target.manifest();
+        if (p.existing && (p.job.force || p.saved != null && p.saved.data().containsKey(FULL_READ))) {
+            p.manifest.put(FULL_READ, "true");
+        }
         p.resume = !p.job.force && !p.checkRemoteCap && resumable(p.saved, p.manifest, p.projects, p.fingerprints, p.existing);
         if (p.resume) { adoptSavedCheckpoint(p); }
         else { p.fingerprints.clear(); }
@@ -393,11 +400,13 @@ final class IndexRebuild
         restoreSkippedModules(p);
         boolean complete = !p.job.stopping();
         if (complete && !p.existing) { complete = p.job.beginPublication(); }
-        checkpoint(p.build, p.manifest, p.job, p.processed, p.skipped, complete, !p.existing);
+        checkpoint(p.build, p.manifest, p.job, p.skipped, complete, !p.existing);
         return true;
     }
 
     private void prepareBuild(RebuildPass p) throws IOException {
+        // A full reindex stopped before its first checkpoint is still owed.
+        if (!p.resume && p.manifest.containsKey(FULL_READ)) { checkpoint(p.build, p.manifest, p.job, p.skipped, false, false); }
         if (p.resume && !p.retryModules.isEmpty()) {
             p.build.deleteModules(p.retryModules);
             p.job.vectorCount.set(p.build.vectorCount());
@@ -409,7 +418,7 @@ final class IndexRebuild
         p.job.vectorCount.set(p.build.vectorCount());
         p.manifest.put(VECTOR_COUNT, Long.toString(p.job.vectorCount.get()));
         if (!p.existing && !p.resume && p.previousManifest == null) {
-            checkpoint(p.build, p.manifest, p.job, p.processed, p.skipped, false, true);
+            checkpoint(p.build, p.manifest, p.job, p.skipped, false, true);
         }
     }
 
@@ -467,24 +476,31 @@ final class IndexRebuild
         }
     }
 
+    /** Whether stored methods still equal what a fresh read gives for a module whose saved files did not change. */
     private static boolean reusesPublishedModules(RebuildPass p) {
-        return !p.resume && p.existing && !p.job.force
-            && !indexedProjects(p.previousManifest).equals(p.projects.keySet())
+        return p.existing && !p.manifest.containsKey(FULL_READ)
             && java.util.Objects.equals(p.previousManifest.data().get(SCOPE), p.manifest.get(SCOPE))
+            && java.util.Objects.equals(p.previousManifest.data().get(EXTRACTOR), p.manifest.get(EXTRACTOR))
             && !p.previousManifest.data().containsKey(DETAILS_PROBLEM)
             && java.util.Objects.equals(p.previousManifest.data().get(VECTOR_IDENTITY), p.manifest.get(VECTOR_IDENTITY));
     }
 
+    /** Carries the unchanged modules over from the published generation; the pass parses the rest. */
     private void restoreReusableModules(RebuildPass p) throws IOException {
-        verifyReusableModules(p.previousManifest, p.manifest, p.projects, p.fingerprints);
-        var reuse = new java.util.HashSet<String>();
-        for (var address : p.fingerprints.keySet()) {
-            String key = address.project() + "/" + address.path();
-            reuse.add(key);
+        var reusable = new LinkedHashMap<ModuleAddress, SemanticHost.ModuleFingerprint>();
+        verifyReusableModules(p.previousManifest, p.manifest, p.projects, reusable, p.job::stopping);
+        // Nothing is lost: the next pass finds the same modules in the published generation.
+        if (p.job.stopping()) { return; }
+        var addresses = reusable.keySet().stream().map(ModuleAddress::key).collect(java.util.stream.Collectors.toSet());
+        var restored = p.build.restoreVerifiedModules(p.published, addresses, service.effectiveSettings().scope(),
+            p.job.vectorError == null && vectors != null);
+        reusable.forEach((address, fingerprint) -> {
+            String key = address.key();
+            if (!restored.contains(key)) { return; }
+            p.fingerprints.put(address, fingerprint);
             p.manifest.put(KeywordIndex.FINGERPRINT + key, p.previousManifest.data().get(KeywordIndex.FINGERPRINT + key));
             p.manifest.put(KeywordIndex.DOCS + key, p.previousManifest.data().get(KeywordIndex.DOCS + key));
-        }
-        p.build.restoreModules(p.published, reuse, true, service.effectiveSettings().scope(), p.pending, p.job.vectorError == null && vectors != null);
+        });
     }
 
     private boolean indexModules(RebuildPass p) throws IOException {
@@ -515,6 +531,8 @@ final class IndexRebuild
 
     private static void countIndexedModule(RebuildPass p, String project, String path) {
         p.processed++;
+        // Only parsed modules bring the next checkpoint closer.
+        p.lastProcessed++;
         p.skipped += p.manifest.containsKey(KeywordIndex.SKIPPED + project + "/" + path) ? 1 : 0;
         String countKey = KeywordIndex.DOCS + project + "/" + path;
         p.job.rate.get().resume(countKey, Long.parseLong(p.manifest.getOrDefault(countKey, "0")));
@@ -540,7 +558,7 @@ final class IndexRebuild
     private String extractMethods(RebuildPass p, String project, SemanticHost.ProjectModules modules, String path, String key) {
         var fingerprint = host.moduleFingerprint(project, path);
         if (fingerprint != null) {
-            p.manifest.put(key, fingerprint.sourceBytesHash() + ":" + fingerprint.metadataHash());
+            p.manifest.put(key, recorded(fingerprint));
         }
         var module = loadModuleForRebuild(project, path);
         if (fingerprint != null && module != null
@@ -590,7 +608,7 @@ final class IndexRebuild
     /** Writes an intermediate checkpoint and restarts the checkpoint interval at the given processed count. */
     private void checkpointAt(RebuildPass p, int processedMark) throws IOException {
         p.skipped += markChanged(p.recent, p.fingerprints, p.build, p.manifest, p.job);
-        checkpoint(p.build, p.manifest, p.job, p.processed, p.skipped, false, !p.existing);
+        checkpoint(p.build, p.manifest, p.job, p.skipped, false, !p.existing);
         p.recent.clear();
         p.lastCheckpoint = clock.getAsLong();
         p.lastProcessed = processedMark;
@@ -803,17 +821,21 @@ final class IndexRebuild
 
         if (saved.data().keySet().stream().filter(k -> k.startsWith(KeywordIndex.DOCS)).count()
             != Long.parseLong(saved.data().getOrDefault(PROCESSED, "0"))) { return false; }
-        verifyReusableModules(saved, next, projects, fingerprints);
+        verifyReusableModules(saved, next, projects, fingerprints, () -> false);
         return true;
     }
 
     // Each project's inventory includes its dialect and comment format. A changed
     // inventory cannot reuse its old documents, but does not invalidate siblings.
     private void verifyReusableModules(KeywordIndex.Manifest saved, Map<String, String> next,
-        Map<String, SemanticHost.ProjectModules> projects, Map<ModuleAddress, SemanticHost.ModuleFingerprint> fingerprints) {
+        Map<String, SemanticHost.ProjectModules> projects, Map<ModuleAddress, SemanticHost.ModuleFingerprint> fingerprints,
+        java.util.function.BooleanSupplier stopping) {
         for (var project : projects.entrySet()) {
             if (!java.util.Objects.equals(saved.data().get(MODULES + project.getKey()), next.get(MODULES + project.getKey()))) { continue; }
             for (String path : project.getValue().paths()) {
+                if (stopping.getAsBoolean()) { return; }
+                // A module the resumed checkpoint already holds is verified.
+                if (next.containsKey(KeywordIndex.FINGERPRINT + project.getKey() + "/" + path)) { continue; }
                 verifyReusableModule(saved, project.getKey(), path, fingerprints);
             }
         }
@@ -831,9 +853,14 @@ final class IndexRebuild
         SemanticHost.ModuleFingerprint current;
         try { current = host.moduleFingerprint(project, path); }
         catch (RuntimeException e) { current = null; }
-        if (current != null && value.equals(current.sourceBytesHash() + ":" + current.metadataHash())) {
+        if (current != null && value.equals(recorded(current))) {
             fingerprints.put(new ModuleAddress(project, path), current);
         }
+    }
+
+    /** A fingerprint as the manifest stores it; the text hash tells a changed file encoding from the same bytes. */
+    private static String recorded(SemanticHost.ModuleFingerprint fingerprint) {
+        return fingerprint.sourceBytesHash() + ":" + fingerprint.sourceTextHash() + ":" + fingerprint.metadataHash();
     }
 
     private record FolderPrior(Map<String, String> data, KeywordIndex.PriorText text, boolean sameChunker) {
@@ -955,7 +982,10 @@ final class IndexRebuild
         manifest.put(source + ":problems", summarize(problems));
     }
 
-    private record ModuleAddress(String project, String path) { }
+    private record ModuleAddress(String project, String path) {
+        /** The address as manifest keys and stored documents name it. */
+        String key() { return project + "/" + path; }
+    }
 
     private Module loadModuleForRebuild(String project, String path) {
         try {
@@ -1206,7 +1236,7 @@ final class IndexRebuild
     }
 
     private void checkpoint(KeywordIndex.Build build, Map<String, String> manifest, Job job,
-        int processed, int skipped, boolean complete, boolean published) throws IOException
+        int skipped, boolean complete, boolean published) throws IOException
     {
         if (vectors != null && job.vectorError == null && manifest.containsKey(VECTOR_IDENTITY)) {
             try { vectors.requireCurrentEpoch(manifest.get(VECTOR_IDENTITY)); }
@@ -1215,10 +1245,15 @@ final class IndexRebuild
         recordVectorReason(manifest, job);
         job.tokenizerRejected.set(build.tokenizerRejectedCount());
         manifest.put(KeywordIndex.TOKENIZER_REJECTED, Long.toString(job.tokenizerRejected.get()));
-        manifest.put(PROCESSED, Integer.toString(processed));
+        // Modules carried over count at once, so a stopped pass resumes from everything this checkpoint holds.
+        long processed = manifest.keySet().stream().filter(k -> k.startsWith(KeywordIndex.DOCS)).count();
+        manifest.put(PROCESSED, Long.toString(processed));
         manifest.put(SKIPPED_3, Integer.toString(skipped));
         manifest.put(COMPLETE, Boolean.toString(complete));
-        if (complete) { manifest.put(INDEXED_AT, Long.toString(System.currentTimeMillis())); }
+        if (complete) {
+            manifest.remove(FULL_READ);
+            manifest.put(INDEXED_AT, Long.toString(System.currentTimeMillis()));
+        }
         manifest.put(REASON, checkpointReason(job, skipped));
         for (Source source : List.of(Source.documentation, Source.tests)) { recountFiles(manifest, source); }
         build.checkpoint(manifest);
