@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -29,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.xtext.resource.IReferenceDescription;
@@ -40,6 +42,7 @@ import org.eclipse.xtext.util.IAcceptor;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
+import com._1c.g5.v8.dt.bm.xtext.IResourceDescriptionRepository;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.CascadeEnvironment;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectStateResult;
@@ -167,6 +170,62 @@ public class BslReferenceSearchTest
         verify(finder, never()).findAllReferences(any(), any(), any(), any());
         assertEquals(new LinkedHashSet<>(Arrays.asList(baseURI, extensionURI)),
             asSet(sources.getValue()));
+    }
+
+    /** Issue #1651: unpacking the index of every project of a large workspace, twice, used up the whole budget. */
+    @Test
+    public void theScopeIsReadFromTheStoreOfItsOwnProjectsWithoutWalkingTheWorkspaceIndex()
+    {
+        IProject base = project("Base"); //$NON-NLS-1$
+        URI baseURI = platformURI("Base", "src/CommonModules/Base/Module.bsl"); //$NON-NLS-1$ //$NON-NLS-2$
+        IResourceDescriptions index = mock(IResourceDescriptions.class);
+        IResourceDescriptionRepository repository = mock(IResourceDescriptionRepository.class);
+        when(repository.getAllResourceUris(base)).thenReturn(List.of(baseURI));
+        IResourceServiceProvider provider = mock(IResourceServiceProvider.class);
+        when(provider.get(IResourceDescriptions.class)).thenReturn(index);
+        when(provider.get(IResourceDescriptionRepository.class)).thenReturn(repository);
+        RecordedSources finder = new RecordedSources();
+        List<Runnable> workspaceReads = new ArrayList<>();
+        BslReferenceSearch search = new BslReferenceSearch(provider, finder).withWorkspaceRead(workspaceReads::add);
+
+        search.findReferences(base, List.of(), ignored -> { }, new NullProgressMonitor(), stableEnvironment(base));
+
+        assertEquals(List.of(baseURI), finder.sources);
+        verify(index, never()).getAllResourceDescriptions();
+        verify(repository, times(2)).getAllResourceUris(base);
+        verify(repository, never()).getOpenProjects();
+        assertTrue(workspaceReads.isEmpty());
+
+        // A list that changes between the two passes is not a scope: the whole workspace, inside the given read.
+        finder.sources = null;
+        when(repository.getAllResourceUris(base)).thenReturn(List.of(baseURI)).thenReturn(List.of());
+        search.findReferences(base, List.of(), ignored -> { }, new NullProgressMonitor(), stableEnvironment(base));
+        assertNull(finder.sources);
+        assertEquals(1, workspaceReads.size());
+        assertFalse(finder.workspace);
+        workspaceReads.get(0).run();
+        assertTrue(finder.workspace);
+    }
+
+    private static final class RecordedSources implements BslReferenceSearch.Finder
+    {
+        private List<URI> sources;
+        private boolean workspace;
+
+        @Override
+        public void findReferences(Iterable<URI> targets, Iterable<URI> sourceURIs,
+            IAcceptor<IReferenceDescription> acceptor, IProgressMonitor monitor)
+        {
+            sources = new ArrayList<>();
+            sourceURIs.forEach(sources::add);
+        }
+
+        @Override
+        public void findAllReferences(Iterable<URI> targets, IAcceptor<IReferenceDescription> acceptor,
+            IProgressMonitor monitor)
+        {
+            workspace = true;
+        }
     }
 
     @Test

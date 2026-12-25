@@ -22,9 +22,8 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
  * Tests for {@link FindReferencesTool}.
  * <p>
  * Covers tool metadata, the input schema, and the argument-validation
- * sentinels that return before any Eclipse/EDT access. Reference search runs
- * on the UI thread via {@code PlatformUI.getWorkbench()} and needs a live
- * workbench, so it is covered by the E2E suite, not here.
+ * sentinels that return before any Eclipse/EDT access. The reference search
+ * needs a live model, so it is covered by the E2E suite, not here.
  * <p>
  * Bilingual note: the Russian-to-English FQN normalization lives in the shared
  * {@code MetadataTypeUtils.normalizeFqn} and is exhaustively tested in
@@ -99,7 +98,7 @@ public class FindReferencesToolTest
         assertTrue(guide.contains("synonym")); //$NON-NLS-1$
         assertTrue(guide.contains("**References shown:** N")); //$NON-NLS-1$
         assertTrue(guide.contains("**Search stopped early:**")); //$NON-NLS-1$
-        assertTrue(guide.contains("45 s time budget")); //$NON-NLS-1$
+        assertTrue(guide.contains("**Search still running:**")); //$NON-NLS-1$
         assertFalse(guide.contains("limit*10")); //$NON-NLS-1$
     }
 

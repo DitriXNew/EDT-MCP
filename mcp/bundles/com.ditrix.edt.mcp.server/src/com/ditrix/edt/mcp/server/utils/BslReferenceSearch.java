@@ -7,6 +7,8 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.function.Consumer;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -98,11 +100,27 @@ public final class BslReferenceSearch
 
     private final IResourceServiceProvider provider;
     private final Finder finder;
+    private final Consumer<Runnable> workspaceRead;
 
     BslReferenceSearch(IResourceServiceProvider provider, Finder finder)
     {
+        this(provider, finder, Runnable::run);
+    }
+
+    private BslReferenceSearch(IResourceServiceProvider provider, Finder finder, Consumer<Runnable> workspaceRead)
+    {
         this.provider = provider;
         this.finder = finder;
+        this.workspaceRead = workspaceRead;
+    }
+
+    /**
+     * This search for a caller that holds no model read. EDT's walk over the whole workspace index opens a model
+     * read of its own and leaves it open when the walk is stopped, so the fallback runs inside {@code read}.
+     */
+    BslReferenceSearch withWorkspaceRead(Consumer<Runnable> read)
+    {
+        return new BslReferenceSearch(provider, finder, read);
     }
 
     /** Bind the finder and index to the same BSL injector. A missing finder means an incomplete scan. */
@@ -154,6 +172,13 @@ public final class BslReferenceSearch
             .findReferences(baseProject, targetURIs, acceptor, monitor, before);
     }
 
+    /** Searches only {@code modules}: a head start, never proof that no other module refers to the targets. */
+    void findReferencesIn(Collection<URI> modules, Iterable<URI> targetURIs,
+        IAcceptor<IReferenceDescription> acceptor, IProgressMonitor monitor)
+    {
+        finder.findReferences(targetURIs, modules, acceptor, monitor);
+    }
+
     boolean findReferences(IProject baseProject, Iterable<URI> targetURIs,
         IAcceptor<IReferenceDescription> acceptor, IProgressMonitor monitor, SearchDependenciesResult before)
     {
@@ -202,7 +227,7 @@ public final class BslReferenceSearch
         Log.info("BSL reference scan: scoped source enumeration unavailable for project '" //$NON-NLS-1$
             + projectName + "' (" + scope.failureReason() //$NON-NLS-1$
             + "); using complete workspace Xtext index fallback."); //$NON-NLS-1$
-        finder.findAllReferences(targetURIs, acceptor, monitor);
+        workspaceRead.accept(() -> finder.findAllReferences(targetURIs, acceptor, monitor));
         return stable && stillStableAfterSearch(baseProject, before, environment);
     }
 

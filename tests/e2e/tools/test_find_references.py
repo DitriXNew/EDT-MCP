@@ -88,6 +88,7 @@ from harness import (
     assert_not_contains,
     assert_no_diff,
     e2e_test,
+    settle_or_fail,
     PROJECT,
     TESTS_PROJECT,
     EXT_OBJECTS_PROJECT,
@@ -774,3 +775,84 @@ def test_a_caller_written_or_renamed_just_before_is_listed_at_once():
                            "newName": "E2ETarget1617", "confirm": True, "awaitMarkers": False}), "rename the target")
     lines, incomplete = rows("CommonModule.E2ETarget1617", "search right after the rename")
     assert incomplete or lines.count("Line") == 3, "rename: rows [%s] and no Scan incomplete note" % lines
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# THE SEARCH AS A BACKGROUND JOB (#1651)
+# ──────────────────────────────────────────────────────────────────────────────
+
+_RUNNING_RE = re.compile(r"\*\*Search still running:\*\* it continues in background job `([0-9a-f-]{36})`")
+
+
+@e2e_test(tool="find_references", kind="read")
+def test_wait_zero_answers_a_job_that_delivers_the_inline_answer():
+    """waitSeconds=0 answers what is found so far and a jobId; get_job_status then delivers the same text an
+    inline call answers. The loop absorbs a search that wins the race, so the running answer is really seen."""
+    args = {"projectName": PROJECT, "objectFqn": "CommonModule.Calc"}
+    running = None
+    for _ in range(20):
+        r = call("find_references", dict(args, waitSeconds=0))
+        assert_ok(r, "waitSeconds=0")
+        found = _RUNNING_RE.search(r.text)
+        if found:
+            running = r.text
+            break
+    assert running is not None, "no running answer in 20 zero-wait calls; the job was never observed"
+    assert_contains(running, "**References found so far:** ", "the running answer counts what it has")
+    assert_not_contains(running, "**Total references found:**", "a running search claims no total")
+    assert_contains(running, "Poll `get_job_status` with `jobId=\"%s\"`" % found.group(1), "how to get the answer")
+    status = call("get_job_status", {"jobId": found.group(1), "waitSeconds": 40})
+    assert_ok(status, "poll the reference search")
+    assert_contains(status.text, "# Background job: done", "the small fixture is searched within the wait")
+    inline = call("find_references", args)
+    assert_ok(inline, "inline call")
+    assert_contains(inline.text, "**Total references found:** 3", "the inline answer is complete")
+    assert status.text.split("\n## Result\n\n", 1)[1] == inline.text, \
+        "the job answers other text than the call:\n%s\n---\n%s" % (status.text, inline.text)
+    assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="find_references", kind="read")
+def test_wait_seconds_outside_the_range_is_refused():
+    for bad in (46, -1):
+        r = call("find_references", {"projectName": PROJECT, "objectFqn": "CommonModule.Calc", "waitSeconds": bad})
+        e = assert_error(r, "waitSeconds=%s" % bad)
+        assert_error_quality(e, names=["waitSeconds", str(bad)], suggests=["0 to 45"])
+    assert_no_diff("an invalid call must not touch the project on disk")
+
+
+@e2e_test(tool="find_references", kind="write-metadata")
+def test_an_extension_without_its_base_leaves_no_search_incomplete():
+    """#1468: an extension whose base project is gone stays ready in EDT and names no base. It is no gap of a
+    search in another project, and a search for its own object covers the extension alone."""
+    base, short = "E2E1468Base", "E2E1468Ext"
+    orphan = base + "." + short
+
+    def remove(name):
+        call("delete_project", {"projectName": name, "deleteContent": True, "confirm": True})
+
+    remove(orphan)
+    remove(base)
+    try:
+        assert_ok(call("create_project", {"projectKind": "configuration", "name": base}), "create the base")
+        assert_ok(call("create_project", {"projectKind": "extension", "name": short, "baseProjectName": base,
+                                          "prefix": "e_"}), "create the extension")
+        wait_for_named_projects_ready({base, orphan}, ctx="the scratch pair")
+        assert_ok(call("create_metadata", {"projectName": orphan, "fqn": "CommonModule.e_Own1468"}),
+                  "the extension's own module")
+        assert_ok(call("delete_project", {"projectName": base, "deleteContent": True, "confirm": True}),
+                  "delete the base and leave the extension")
+        states = wait_for_named_projects_ready({orphan, PROJECT, TESTS_PROJECT}, ctx="the orphan extension")
+        assert states.get(orphan) == "ready" and base not in states, states
+        for project, fqn in ((orphan, "CommonModule.e_Own1468"), (PROJECT, "CommonModule.Calc"),
+                             (TESTS_PROJECT, "CommonModule.tests_MathHelper"),
+                             (TESTS_PROJECT, "ОбщийМодуль.Calc")):
+            r = call("find_references", {"projectName": project, "objectFqn": fqn})
+            assert_ok(r, "%s in %s" % (fqn, project))
+            assert_not_contains(r.text, "**Scan incomplete:**", "%s in %s" % (fqn, project))
+            assert_contains(r.text, "**Total references found:** ", "%s in %s" % (fqn, project))
+    finally:
+        remove(orphan)
+        remove(base)
+        settle_or_fail("the scratch projects of #1468 are removed")
+    assert_no_diff("the scratch projects must not touch the fixture")

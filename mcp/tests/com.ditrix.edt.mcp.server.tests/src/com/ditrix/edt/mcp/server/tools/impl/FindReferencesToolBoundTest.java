@@ -17,19 +17,30 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.AfterClass;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.tools.base.OperationJob;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
 import com.ditrix.edt.mcp.server.utils.MetadataReferenceService;
 import com.ditrix.edt.mcp.server.utils.ReferenceSearchBound;
 
 /**
  * Issue #931: the tool hands the reference search a REAL bound - the clamped {@code limit} and a time
- * budget counted from the start of the call, so the pre-scan readiness wait is paid out of the same
- * budget instead of extending the call past the client's transport timeout.
+ * budget counted from the start of its job, so the pre-scan readiness wait is paid out of the same
+ * budget and the search reports what it found before the job itself is ended.
  */
 public class FindReferencesToolBoundTest
 {
     private static final long SETTLE_NANOS = TimeUnit.SECONDS.toNanos(10);
+
+    private static final BackgroundJobs JOBS = new BackgroundJobs(32, 2);
+
+    @AfterClass
+    public static void closeJobs()
+    {
+        JOBS.close();
+    }
 
     private static final class Probe
     {
@@ -44,11 +55,11 @@ public class FindReferencesToolBoundTest
                 settles++;
                 now.addAndGet(SETTLE_NANOS);
                 return null;
-            }, Runnable::run, () -> false, (projectName, objectFqn, bound, scope, indexPending) -> {
+            }, (projectName, objectFqn, bound, scope, indexPending, progress) -> {
                 bounds.add(bound);
                 scopes.add(scope);
                 return "ok"; //$NON-NLS-1$
-            }, now::get);
+            }, () -> JOBS, now::get);
         }
 
         ReferenceSearchBound run(String limit)
@@ -94,7 +105,9 @@ public class FindReferencesToolBoundTest
         ReferenceSearchBound bound = new Probe().run("50"); //$NON-NLS-1$
         assertTrue(bound.isBounded());
         assertEquals(50, bound.limit());
-        assertEquals(ReferenceSearchBound.TIME_BUDGET_MS, bound.budgetMillis());
+        assertTrue("the budget of the job less the reserve for the report: " + bound.budgetMillis(), //$NON-NLS-1$
+            bound.budgetMillis() <= OperationJob.DEFAULT_BUDGET_MS - FindReferencesTool.REPORT_RESERVE_MS
+                && bound.budgetMillis() > OperationJob.DEFAULT_BUDGET_MS - 2 * FindReferencesTool.REPORT_RESERVE_MS);
     }
 
     @Test
@@ -109,12 +122,12 @@ public class FindReferencesToolBoundTest
 
     /** The budget starts before the readiness wait, so the wait is spent out of it. */
     @Test
-    public void theTimeBudgetCountsFromTheStartOfTheCallIncludingTheSettle()
+    public void theTimeBudgetCountsFromTheStartOfTheSearchIncludingTheSettle()
     {
         Probe probe = new Probe();
         long start = probe.now.get();
         ReferenceSearchBound bound = probe.run("10"); //$NON-NLS-1$
-        long budget = TimeUnit.MILLISECONDS.toNanos(ReferenceSearchBound.TIME_BUDGET_MS);
+        long budget = TimeUnit.MILLISECONDS.toNanos(bound.budgetMillis());
 
         probe.now.set(start + budget - 1);
         assertFalse(bound.shouldStop(0));
