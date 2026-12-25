@@ -145,6 +145,19 @@ def cut_short(rep: dict[str, Any]) -> bool:
     return any(server_down(c) or (c["cause"] in ("scanner-crash", "scanner") or c["id"] == "import.demo") and c["status"] == "fail" for c in rep["checks"])
 
 
+def unusable(saved: Any) -> str | None:
+    """Why a saved report is no baseline, or None: another version of the scanner, nothing in it, or cut short."""
+    if not isinstance(saved, dict):
+        return "is missing or unreadable"
+    if saved.get("scanner") != scanner_id():
+        return "was saved by another version of the scanner"
+    if not (saved.get("checks") and saved.get("schema") and saved.get("answers")):
+        return "holds no checks, schema or answers"
+    if cut_short(saved):
+        return "was cut short"
+    return None
+
+
 FAILURE_ONLY = ("timeout.", "contract.flag.", "contract.crash.")  # written only when a call of the tool failed
 PLANNED = "planned: "  # set.<object> lists the properties its run wrote
 

@@ -794,6 +794,13 @@ class Previous(unittest.TestCase):
         self.assertEqual(self.against(other, True), ("master", ["master"]), "saved by another version of the scanner")
         self.assertIn("is missing", self.against(None, False)[0], "nothing to fall back on")
 
+    def test_a_baseline_report_cut_short_or_empty_is_not_used(self) -> None:
+        down = rep("master-report", check("server.alive", "fail", cause="server-down"))
+        self.assertEqual(self.against(down, True), ("master", ["master"]), "cut short: the baseline build is scanned")
+        empty = {**rep("master-report", check("a")), "answers": {}}
+        self.assertEqual(self.against(empty, True), ("master", ["master"]), "no answers: the baseline build is scanned")
+        self.assertIn("holds no", self.against(empty, False)[0], "an empty report compares nothing")
+
     def test_a_complete_report_is_taken_from_the_folder(self) -> None:
         self.assertEqual(self.ask(check("a")), "1.0.0")
 

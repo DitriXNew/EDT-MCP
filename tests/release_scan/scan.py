@@ -313,11 +313,11 @@ def previous(args: argparse.Namespace, version: str, java: Path | None, prepared
             given = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
         except ValueError:
             given = None
-        if given and given.get("scanner") == report.scanner_id():
+        why = report.unusable(given)
+        if why is None:
             return given
-        why = "is missing or unreadable" if given is None else "was saved by another version of the scanner"
         if not args.baseline_site:
-            if given is None:
+            if why in ("is missing or unreadable", "holds no checks, schema or answers"):  # it compares nothing
                 raise Unavailable(f"{args.baseline} {why}")
             print(f"Warning: {args.baseline} {why}: checks it did not run count as new.", flush=True)
             return given

@@ -14,6 +14,7 @@ permissions:
   contents: read
   checks: write
   pull-requests: write
+  actions: read # asked for by the scan job of e2e-tests.yml even where it is off
 
 # Supersede, do not pile up. Sharding made one push cost FOUR runners instead of one, so a branch
 # pushed a few times in an hour can have a dozen EDT instances competing for the pool at once -

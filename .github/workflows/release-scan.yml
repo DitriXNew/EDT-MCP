@@ -82,7 +82,8 @@ jobs:
           RELEASE: ${{ inputs.release }}
           BASELINE: ${{ inputs.baseline }}
         run: |
-          set -uo pipefail
+          # The step runs under bash -e: without +e a finding (exit code 1-4) would end it before the warning.
+          set +e -uo pipefail
           args=(--edt-version "$EDT_CHANNEL" --java "$JAVA_HOME" --out scan)
           if [ "$RELEASE" = master ]; then
             name="master-${GITHUB_SHA::9}"
@@ -102,6 +103,7 @@ jobs:
           elif ! head -n 1 "$result" | grep -q '"result": "clean"'; then
             echo "::warning title=Release scan::Problems found: see result.yaml in the release-scan artifact"
           fi
+          exit 0
 
       # Saved whatever the scan found, so that a red run does not make the next one install EDT again.
       - name: Save the EDT base

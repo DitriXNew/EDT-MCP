@@ -21,8 +21,9 @@ A pull request may remove a parameter on purpose, and the result simply shows it
 - **On a pull request.** The `scan` job of *E2E 2026.2* (`.github/workflows/e2e-tests.yml`, input `scan`) runs next
   to the shards on the same plugin build and the same cached EDT base. It compares the build with the scan of the
   `master` commit the pull request is merged onto (the first parent of the merge commit). If that scan is missing,
-  or was saved by another version of the scanner (the pull request changes the scanner), the `master` build is
-  scanned too: the plugin build of that `master` run, or a build of the commit in the job.
+  cut short, or was saved by another version of the scanner (the pull request changes the scanner), the `master`
+  build is scanned too: the plugin build of that `master` run, or a build of the commit in the job. The job never
+  fails the run, and every caller of `e2e-tests.yml` grants the `actions: read` it asks for.
 - **On a push to `master`.** The same job scans the build with nothing to compare and keeps the report for the pull
   requests.
 - **By hand, while a release is being prepared.** Actions → *Release scan* → *Run workflow*
@@ -103,10 +104,10 @@ is installed again on every run. Reports go to `tests/release_scan/results/<name
 
 The report of a previous release is reused from that folder only if the same version of the scanner saved it. After a
 change to the scanner the previous release is scanned again, because the two reports would run different checks. A
-report given as `--baseline <file>.json` is used as it is; if it is missing or another version of the scanner saved
-it, the `--baseline-site` build is scanned instead, and without one a report from another version is used with a
-warning. The scan runs git, and EDT, without the user's git settings, so options such as commit signing or colours
-change no answer.
+report given as `--baseline <file>.json` is used as it is; if it is missing, empty, cut short, or another version of
+the scanner saved it, the `--baseline-site` build is scanned instead. Without one, a missing or empty report stops
+the scan, and a report cut short or from another version is used with a warning. The scan runs git, and EDT,
+without the user's git settings, so options such as commit signing or colours change no answer.
 
 The comparison rules have unit tests that need no EDT; CI runs them in *Build*:
 

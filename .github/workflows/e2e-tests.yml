@@ -786,10 +786,11 @@ jobs:
   # The release scan (tests/release_scan/README.md), next to the shards, on the same plugin build and the same
   # EDT base. On a pull request it compares the build with the scan of the master commit the pull request is
   # merged onto; on a push to master it keeps the scan for those pull requests. Advisory: a finding is a warning
-  # and result.yaml in the release-scan artifact, never a red check.
+  # and result.yaml in the release-scan artifact, never a red check; a setup failure of the job does not fail the run.
   scan:
     needs: build
     if: inputs.scan
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -838,9 +839,9 @@ jobs:
           path: ${{ runner.temp }}/edt/eclipse
           key: ${{ steps.edtcache.outputs.key }}
 
-      # The scan of the master commit from its push run. Without one, or with one saved by another version of the
-      # scanner (the pull request changes the scanner), the master build is scanned too: the plugin build of
-      # that run, or a build of the commit here.
+      # The scan of the master commit from its push run. Without one, or with one that is cut short or saved by
+      # another version of the scanner (the pull request changes the scanner), the master build is scanned too:
+      # the plugin build of that run, or a build of the commit here.
       - name: Find the master scan
         id: base
         if: github.event_name == 'pull_request'
@@ -864,14 +865,16 @@ jobs:
           try:
               saved = json.load(open(sys.argv[1], encoding="utf-8"))
           except (OSError, ValueError):
-              sys.exit(1)
-          sys.exit(0 if saved.get("scanner") == report.scanner_id() else 1)
+              saved = None
+          why = report.unusable(saved)
+          if why:
+              print(f"The master scan {why}: the master build is scanned too.")
+          sys.exit(1 if why else 0)
           PY
             then
               echo "The master scan is usable."
               exit 0
             fi
-            echo "The master scan was saved by another version of the scanner: the master build is scanned too."
           else
             echo "No master scan: the master build is scanned too."
           fi
@@ -899,7 +902,8 @@ jobs:
           REPORT: ${{ steps.base.outputs.report }}
           BASE_P2: ${{ steps.base.outputs.build == 'true' && 'base-src/mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository' || steps.base.outputs.p2 }}
         run: |
-          set -uo pipefail
+          # The step runs under bash -e: without +e a finding (exit code 1-4) would end it before the warning.
+          set +e -uo pipefail
           args=(--edt-version "${{ inputs.edt }}" --java "$JAVA_HOME" --out scan --site plugin-p2 --source . --name "$HEAD_SHA")
           if [ -x "$RUNNER_TEMP/edt/eclipse/eclipse" ]; then
             args+=(--edt "$RUNNER_TEMP/edt/eclipse")
@@ -920,6 +924,7 @@ jobs:
               echo "::warning title=Release scan::Problems compared with ${BASE_SHA:-nothing}: see result.yaml in the release-scan artifact"
             fi
           fi
+          exit 0
 
       - name: Upload the scan
         if: always()

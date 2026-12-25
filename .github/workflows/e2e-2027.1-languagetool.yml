@@ -32,6 +32,7 @@ permissions:
   contents: read
   checks: write
   pull-requests: write
+  actions: read # asked for by the scan job of e2e-tests.yml even where it is off
 
 # Same policy as e2e-2027.1.yml: supersede older runs on a pull request, never on a master push.
 concurrency:
