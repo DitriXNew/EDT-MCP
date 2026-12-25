@@ -158,6 +158,27 @@ public class RenameTextKindTest
         assertEquals(QUALIFIED, kind(price, "X = NStr(\"en = 'Goods.@Price'\");"));
     }
 
+    /** Only the built-in function: another method of a similar name may read its text as a name. */
+    @Test
+    public void testOnlyTheBuiltInNStrHoldsAText()
+    {
+        String price = "Catalog.Goods.Attribute.Price";
+        for (String name : new String[] {"NStr", "\u041D\u0421\u0442\u0440"}) // НСтр
+        {
+            for (String call : new String[] {"_" + name, name + "_", "My" + name, name + "2", "Helpers." + name,
+                "Helpers . " + name, "Helpers.\r\n    " + name, "Helpers\r\n    ." + name,
+                "Helpers. // the texts\r\n    " + name, "Get()." + name})
+            {
+                assertEquals(call, CODE, kind(price, "X = " + call + "(\"@Price\");"));
+            }
+            for (String call : new String[] {name, "1 + " + name, "Upper(" + name, "// Helpers.\r\n" + name,
+                name + " // the text\r\n    "})
+            {
+                assertEquals(call, WORD, kind(price, "X = " + call + "(\"@Price\");"));
+            }
+        }
+    }
+
     @Test
     public void testAnUnprovenPlaceIsNeverLeftAlone()
     {

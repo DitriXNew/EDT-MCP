@@ -94,7 +94,7 @@ final class RenameTextTarget
             && !Character.isDigit(text.charAt(end + 1));
     }
 
-    private static boolean isNamePart(char value)
+    static boolean isNamePart(char value)
     {
         return Character.isLetterOrDigit(value) || value == '_';
     }

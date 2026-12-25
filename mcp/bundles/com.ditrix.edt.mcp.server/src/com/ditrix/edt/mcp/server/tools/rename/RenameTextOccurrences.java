@@ -176,32 +176,38 @@ final class RenameTextOccurrences
         {
             return KIND_QUALIFIED;
         }
-        return regions.inComment(offset) || isNStrText(text, regions.literalStart(offset)) ? KIND_WORD : KIND_CODE;
+        return regions.inComment(offset) || isNStrText(text, regions, regions.literalStart(offset)) ? KIND_WORD : KIND_CODE;
     }
 
-    /** Whether the literal opened at {@code quote} is the first thing in the parentheses of an NStr call. */
-    private static boolean isNStrText(String text, int quote)
+    /** Whether the literal opened at {@code quote} is the first thing in the parentheses of the built-in NStr. */
+    private static boolean isNStrText(String text, BslLiteralScanner.TextRegions regions, int quote)
     {
-        int open = lastNonBlank(text, quote);
+        int open = lastCode(text, regions, quote);
         if (open < 0 || text.charAt(open) != '(')
         {
             return false;
         }
-        int end = lastNonBlank(text, open) + 1;
+        int end = lastCode(text, regions, open) + 1;
         int start = end;
-        while (start > 0 && Character.isLetterOrDigit(text.charAt(start - 1)))
+        while (start > 0 && RenameTextTarget.isNamePart(text.charAt(start - 1)))
         {
             start--;
         }
         String call = text.substring(start, end);
-        return NSTR_EN.equalsIgnoreCase(call) || NSTR_RU.equalsIgnoreCase(call);
+        if (!NSTR_EN.equalsIgnoreCase(call) && !NSTR_RU.equalsIgnoreCase(call))
+        {
+            return false;
+        }
+        // A method of that name of a module or an object is not the built-in function.
+        int before = lastCode(text, regions, start);
+        return before < 0 || text.charAt(before) != '.';
     }
 
-    /** The offset of the last character before {@code end} that is not white space, or -1. */
-    private static int lastNonBlank(String text, int end)
+    /** The offset of the last character of code before {@code end}, past white space and comments, or negative. */
+    private static int lastCode(String text, BslLiteralScanner.TextRegions regions, int end)
     {
         int index = end - 1;
-        while (index >= 0 && Character.isWhitespace(text.charAt(index)))
+        while (index >= 0 && (Character.isWhitespace(text.charAt(index)) || regions.inComment(index)))
         {
             index--;
         }
