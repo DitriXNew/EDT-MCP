@@ -559,6 +559,8 @@ public final class ComparisonTreeReport
         private final Set<String> symlinks = new HashSet<>();
         /** The same symlinks keyed lower-cased, to give the right spelling of an entry that differs only by case. */
         private final Map<String, String> spellings = new HashMap<>();
+        /** Every name that encloses a seen symlink: a type ({@code Catalog}) or an owner without a node of its own. */
+        private final Set<String> enclosing = new HashSet<>();
 
         private int total;
         private int matching;
@@ -664,21 +666,29 @@ public final class ComparisonTreeReport
             {
                 symlinks.add(symlink);
                 spellings.putIfAbsent(symlink.toLowerCase(Locale.ROOT), symlink);
+                for (int dot = symlink.lastIndexOf('.'); dot > 0; dot = symlink.lastIndexOf('.', dot - 1))
+                {
+                    enclosing.add(symlink.substring(0, dot));
+                }
             }
         }
 
         /**
-         * Whether a requested scope entry names a top node seen on any side, the node itself or an
-         * object nested in it. Names are compared exactly: EDT matches a scope entry against an
+         * Whether a requested scope entry names a top node seen on any side: the node itself, an
+         * object nested in it, or a name that encloses it, such as the type alone. Names are compared exactly: EDT matches a scope entry against an
          * object's name case-sensitively, so {@code Catalog.products} puts nothing in scope even
          * though the node {@code Catalog.Products} stays in the tree. The most specific node decides:
          * when a nested node matches the entry only by case, an enclosing node does not cover it.
          *
          * @param entry a requested scope entry
-         * @return {@code true} when some top node is the entry or encloses it
+         * @return {@code true} when some top node is the entry, encloses it or lies under it
          */
         boolean covers(String entry)
         {
+            if (enclosing.contains(entry))
+            {
+                return true;
+            }
             for (int dot = entry.length(); dot > 0; dot = entry.lastIndexOf('.', dot - 1))
             {
                 String prefix = entry.substring(0, dot);
@@ -817,7 +827,7 @@ public final class ComparisonTreeReport
         out.append(MarkdownUtils.keyValueTable("Field", "Value", summary)); //$NON-NLS-1$ //$NON-NLS-2$
 
         appendScope(out, scope, header.globalScope);
-        appendNodes(out, scope, collector, Header.FINISHED.equals(header.state));
+        appendNodes(out, scope, collector, header);
         return out.toString();
     }
 
@@ -829,11 +839,13 @@ public final class ComparisonTreeReport
      *     to tell a run that named objects from a whole-configuration run when nothing was
      *     compared
      * @param collector the accumulated tree
-     * @param finished whether the comparison itself has finished, so every top node is known
+     * @param header the state of the comparison and whether it covered the whole configuration
      */
     private static void appendNodes(StringBuilder out, ScopeSnapshot scope, Collector collector,
-        boolean finished)
+        Header header)
     {
+        // Once the comparison has finished, every top node is known.
+        boolean finished = Header.FINISHED.equals(header.state);
         out.append("\n## Top objects\n\n"); //$NON-NLS-1$
         // The last two numbers are spelled with the STATES' own labels, the same text the rows
         // below carry in their Change cell, so a reader can add up what the table shows. A node
@@ -848,6 +860,14 @@ public final class ComparisonTreeReport
             .append(ComparisonNodeState.NOT_REPORTED.label())
             .append(Pagination.truncationNotice(collector.getRows().size(), collector.getMatching()))
             .append("\n\n"); //$NON-NLS-1$
+        if (finished && !header.globalScope && collector.getNotCompared() > 0)
+        {
+            // EDT builds nodes under objects outside the scope and never compares them.
+            out.append("The comparison has finished: polling again will not change the nodes marked `") //$NON-NLS-1$
+                .append(ComparisonNodeState.NOT_COMPARED.label())
+                .append("`. EDT does not compare what lies under an object outside the scope. ") //$NON-NLS-1$
+                .append("To compare it, add the object to `scope`.\n\n"); //$NON-NLS-1$
+        }
 
         if (collector.getRows().isEmpty())
         {
@@ -887,9 +907,9 @@ public final class ComparisonTreeReport
      * Names the requested scope entries that match no top node on any side, once the comparison
      * has finished. Not once every top node has been compared: EDT builds nodes for every object
      * of the requested types and never compares the children of those outside the scope, so those
-     * stay not compared for good while every top node's name is already known. A misspelled entry is a legal scope that selects nothing, so without this
-     * line the other entries' result - "no differences" included - would read as an answer about
-     * it too. Only the requested entries the scope section prints are checked, and when the limit
+     * stay not compared for good while every top node's name is already known. A misspelled entry is a
+     * legal scope that selects nothing, so without this line the other entries' result - "no
+     * differences" included - would read as an answer about it too. Only the requested entries the scope section prints are checked, and when the limit
      * cut the request the line says how many names were left unchecked.
      *
      * @param out the report being assembled

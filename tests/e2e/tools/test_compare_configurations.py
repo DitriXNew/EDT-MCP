@@ -365,6 +365,8 @@ def test_a_misspelled_scope_entry_is_named_once_the_comparison_finished():
             raise E2ESkip("EDT was rebuilding the tree when the report read it")
         assert_contains(text, "Requested but not found on any side: `Catalog.Catalgo`",
                         "a finished report must name the scope entry that selected nothing")
+        assert_contains(text, "polling again will not change",
+                        "nodes outside the scope stay not compared, so the report must not invite polling")
     finally:
         _finish(job_id)
     assert_no_diff("a scoped comparison must not touch the project")
