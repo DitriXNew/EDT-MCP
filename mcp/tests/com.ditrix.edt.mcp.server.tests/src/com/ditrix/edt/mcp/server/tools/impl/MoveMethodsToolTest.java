@@ -49,6 +49,8 @@ public class MoveMethodsToolTest
         assertEquals("string", schema.getAsJsonObject("properties").getAsJsonObject("methodNames")
             .getAsJsonObject("items").get("type").getAsString());
         var output = JsonParser.parseString(tool.getOutputSchema()).getAsJsonObject();
+        // An error answer has no status, so only success can be promised.
+        assertEquals(List.of("success"), GsonProvider.fromJson(output.get("required").toString(), List.class));
         assertEquals("boolean", output.getAsJsonObject("properties").getAsJsonObject("complete").get("type").getAsString());
         assertEquals("array", output.getAsJsonObject("properties").getAsJsonObject("modules").get("type").getAsString());
         var request = MoveMethodsTool.request(arguments());
@@ -75,6 +77,7 @@ public class MoveMethodsToolTest
         invalid("limit", "0", "limit");
         invalid("offset", "-1", "offset");
         invalid("waitSeconds", "1.5", "waitSeconds");
+        invalid("waitSeconds", "-1", "from 0 to 45");
         invalid("disableIndices", "2", "confirm=true");
         invalid("disableIndices", "-1", "move_methods");
         List<String> names = new ArrayList<>();

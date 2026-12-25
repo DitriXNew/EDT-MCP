@@ -6269,8 +6269,7 @@
         }
       },
       "required": [
-        "success",
-        "status"
+        "success"
       ],
       "type": "object"
     }

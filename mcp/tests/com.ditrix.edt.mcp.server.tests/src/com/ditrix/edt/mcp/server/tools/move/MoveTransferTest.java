@@ -66,6 +66,10 @@ public class MoveTransferTest
         var error = assertThrows(IllegalStateException.class, () ->
             MoveTransfer.transfer("#Если Сервер Тогда\n" + ONE + "#КонецЕсли\n" + TWO, "", NAMES, false));
         assertTrue(error.getMessage().contains("#If"));
+        // After a manual move the target decides where the method exists, so its condition blocks too.
+        error = assertThrows(IllegalStateException.class, () ->
+            MoveTransfer.transfer("", TWO + "#If Server Then\n" + ONE + "#EndIf\n", NAMES, true));
+        assertTrue(error.getMessage().contains("#If"));
     }
 
     @Test

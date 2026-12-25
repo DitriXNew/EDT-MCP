@@ -20,6 +20,7 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.move.MoveOperation;
 import com.ditrix.edt.mcp.server.tools.move.MoveOperation.Request;
 import com.ditrix.edt.mcp.server.tools.rename.DisableRequest;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BslMethodTransfer;
 import com.ditrix.edt.mcp.server.utils.MetadataCascadeBudget;
 import com.ditrix.edt.mcp.server.utils.Pagination;
@@ -82,7 +83,7 @@ public final class MoveMethodsTool implements IMcpTool
     {
         return JsonSchemaBuilder.object()
             .booleanProperty("success", "Whether this request succeeded.", true)
-            .stringProperty("status", "running, preview or applied.", true)
+            .stringProperty("status", "running, preview or applied. Absent from an error.")
             .stringProperty("jobId", "Poll get_job_status while running.")
             .stringProperty("contentHash", "Revision of the entire reviewed plan.")
             .booleanProperty("complete", "All selected projects were searched.")
@@ -114,9 +115,14 @@ public final class MoveMethodsTool implements IMcpTool
         {
             return missing;
         }
+        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, WAIT, MAX_WAIT, MAX_WAIT);
+        if (waitSeconds == null)
+        {
+            return BackgroundJobPolling.waitSecondsError(WAIT, params.get(WAIT), MAX_WAIT, MAX_WAIT);
+        }
         try
         {
-            return operation.start(request(params), JsonNumbers.extractStrictInt(params, WAIT, MAX_WAIT, 0, MAX_WAIT));
+            return operation.start(request(params), waitSeconds);
         }
         catch (IllegalArgumentException invalid)
         {

@@ -105,6 +105,19 @@ def _check_model(module, present, absent=()):
         assert_not_contains(structure.text, name, "unexpected declaration in " + module.fqn)
 
 
+def _errors(modules, when):
+    """The error rows of these modules. EDT reports "ready" before the checks of a new module end, so check first."""
+    owners = sorted({".".join(m.fqn.split(".")[:2]) for m in modules})
+    checked = follow_pending(call("revalidate_objects", {"projectName": PROJECT, "objects": owners,
+                                                          "waitSeconds": 45}), when)
+    assert_ok(checked, when)
+    assert_contains(checked.text, "## Validated (%d)" % len(owners), when)
+    errors = call("get_project_errors", {"projectName": PROJECT, "severity": "ERRORS",
+                                          "modules": [module_address(m) for m in modules]})
+    assert_ok(errors, when)
+    return problem_table_rows(errors.text)
+
+
 @e2e_test(tool="move_methods", kind="write-metadata")
 def test_two_methods_and_every_kind_of_caller_are_moved_only_after_a_current_preview():
     _common(SOURCE, TARGET, USER)
@@ -115,12 +128,18 @@ def test_two_methods_and_every_kind_of_caller_are_moved_only_after_a_current_pre
     ordinary = "Procedure E2E1637Use() Export\n" + ("\t" + CALL + "\n") * 50
     same_line = '\tA = "E2E1637Старый.E2E1637Пуск"; ' + CALL + " // " + CALL + "\nEndProcedure\n"
     _seed(USER, ordinary + same_line)
-    obj = "Procedure E2E1637Object()\n\tA = e2e1637старый.E2E1637READ();\nEndProcedure\n"
-    manager = "Процедура E2E1637Менеджер()\n\tE2E1637Старый.e2e1637пуск();\nКонецПроцедуры\n"
+    # A server module is undefined in the thick client, so the usual guard keeps these two modules free of errors.
+    obj = ("#If Server Or ExternalConnection Then\nProcedure E2E1637Object()\n\tA = e2e1637старый.E2E1637READ();\n"
+           "EndProcedure\n#EndIf\n")
+    manager = ("#Если Сервер Или ВнешнееСоединение Тогда\nПроцедура E2E1637Менеджер()\n\tE2E1637Старый.e2e1637пуск();\n"
+               "КонецПроцедуры\n#КонецЕсли\n")
     form = "&AtServer\nProcedure E2E1637Form()\n\t" + CALL + "\nEndProcedure\n"
     for module, content in ((OBJECT, obj), (MANAGER, manager), (FORM, form)):
         _seed(module, content)
     settle_or_fail("settle callers before preview")
+    modules = [SOURCE, TARGET, USER, OBJECT, MANAGER, FORM]
+    existing_errors = _errors(modules, "check the callers before the move")
+    assert existing_errors == [], existing_errors
     before = tree_snapshot()
     args = {**ARGS, "methodNames": [METHOD.lower(), READ], "limit": 50}
     page = _preview({**args, "waitSeconds": 0})
@@ -136,8 +155,8 @@ def test_two_methods_and_every_kind_of_caller_are_moved_only_after_a_current_pre
     expected = [
         (SOURCE.fqn, "Module", 8, "e2e1637пуск", "E2E1637New.e2e1637пуск"),
         (TARGET.fqn, "Module", 2, CALL[:-3], NEW_CALL[:-3]),
-        (OBJECT.fqn, "ObjectModule", 2, "e2e1637старый.E2E1637READ", "E2E1637New.E2E1637READ"),
-        (MANAGER.fqn, "ManagerModule", 2, "E2E1637Старый.e2e1637пуск", "E2E1637New.e2e1637пуск"),
+        (OBJECT.fqn, "ObjectModule", 3, "e2e1637старый.E2E1637READ", "E2E1637New.E2E1637READ"),
+        (MANAGER.fqn, "ManagerModule", 3, "E2E1637Старый.e2e1637пуск", "E2E1637New.e2e1637пуск"),
         (FORM.fqn, "Module", 3, CALL[:-3], NEW_CALL[:-3]),
     ] + [(USER.fqn, "Module", line, CALL[:-3], NEW_CALL[:-3]) for line in range(2, 53)]
     assert sorted(locations) == sorted(expected), locations
@@ -165,15 +184,11 @@ def test_two_methods_and_every_kind_of_caller_are_moved_only_after_a_current_pre
     assert _disk(MANAGER) == manager.replace("E2E1637Старый.", "E2E1637New.")
     assert _disk(FORM) == form.replace(CALL, NEW_CALL)
     settle_or_fail("validate saved method move")
-    modules = [SOURCE, TARGET, USER, OBJECT, MANAGER, FORM]
     _receipt(result, {(PROJECT, m): "changed" for m in modules})
     _check_model(SOURCE, ["E2E1637Keep"], [METHOD, READ])
     _check_model(TARGET, ["E2E1637Existing", METHOD, READ])
-    errors = call("get_project_errors", {"projectName": PROJECT, "severity": "ERRORS",
-                                          "modules": [module_address(m) for m in modules]})
-    assert_ok(errors, "validate every changed BSL module")
-    assert_contains(errors.text, "modules filter:", "the scan used the requested modules")
-    assert problem_table_rows(errors.text) == [], errors.text
+    after = _errors(modules, "validate every changed BSL module")
+    assert after == [], after
 
 
 @e2e_test(tool="move_methods", kind="write-metadata")
@@ -185,6 +200,9 @@ def test_callers_only_respects_shadowing_selected_exclusions_and_extension_scope
               "Procedure E2E1637Var()\n\tVar E2E1637Старый;\n\t" + CALL + "\nEndProcedure\n"
               "Procedure E2E1637Use()\n\t" + CALL + " " + CALL + "\nEndProcedure\n")
     _seed(USER, caller)
+    # Unguarded: the server module is undefined in the thick client before and after the move, which changes nothing.
+    manager = "Procedure E2E1637Manager()\n\t" + CALL + "\nEndProcedure\n"
+    _seed(MANAGER, manager)
     try:
         extra = "Procedure tests_E2E1637Caller()\n\t" + CALL + "\nEndProcedure\n"
         extension = _seed(EXT_USER, extra, TESTS_PROJECT, "append")
@@ -193,13 +211,13 @@ def test_callers_only_respects_shadowing_selected_exclusions_and_extension_scope
         before = tree_snapshot()
         ext_before = tree_snapshot(fixture_rel=TESTS_PROJECT_REL)
         base = _preview(args)
-        assert base["totalCalls"] == 3 and TESTS_PROJECT in base["skippedProjects"], base
+        assert base["totalCalls"] == 4 and TESTS_PROJECT in base["skippedProjects"], base
         args["scope"] = "projectAndExtensions"
         all_projects = _preview(args)
-        assert TESTS_PROJECT in all_projects["projects"] and all_projects["totalCalls"] == 4, all_projects
+        assert TESTS_PROJECT in all_projects["projects"] and all_projects["totalCalls"] == 5, all_projects
         rows = all_projects["calls"]
         assert [(r["fqn"], r["line"]) for r in rows if r["projectName"] == PROJECT] == [
-            (SOURCE.fqn, 2), (USER.fqn, 9), (USER.fqn, 9)], rows
+            (SOURCE.fqn, 2), (MANAGER.fqn, 2), (USER.fqn, 9), (USER.fqn, 9)], rows
         assert [r["fqn"] for r in rows if r["projectName"] == TESTS_PROJECT] == [EXT_USER.fqn], rows
         assert [r["line"] for r in all_projects["textOnly"] if r["fqn"] == USER.fqn] == [2, 6], all_projects
         assert_tree_unchanged(before, "manual previews do not write the base")
@@ -211,9 +229,10 @@ def test_callers_only_respects_shadowing_selected_exclusions_and_extension_scope
         assert _disk(USER) == caller.replace(CALL + " " + CALL, NEW_CALL + " " + CALL)
         assert _disk(SOURCE) == REMAINING.replace("e2e1637пуск()", "E2E1637New.e2e1637пуск()")
         assert _disk(TARGET) == FIRST
+        assert _disk(MANAGER) == manager.replace(CALL, NEW_CALL)
         assert _disk(EXT_USER, TESTS_PROJECT) == extension.replace(CALL, NEW_CALL)
         _receipt(result, {(PROJECT, SOURCE): "changed", (PROJECT, TARGET): "unchanged",
-                          (PROJECT, USER): "changed", (TESTS_PROJECT, EXT_USER): "changed"})
+                          (PROJECT, MANAGER): "changed", (PROJECT, USER): "changed", (TESTS_PROJECT, EXT_USER): "changed"})
         _check_model(TARGET, [METHOD])
     finally:
         restore_extension_fixture("move_methods on the extension caller")
@@ -253,8 +272,8 @@ def test_invalid_addresses_names_and_confirmation_options_never_write():
         ({"methodNames": ["E2E%d" % i for i in range(101)]}, "methodNames", "100"),
         ({"methodNames": ["Bad.Method"]}, "methodNames", "identifiers"),
         ({"scope": "all"}, "scope", "projectAndExtensions"),
-        ({"limit": 0}, "limit", "1.."),
-        ({"waitSeconds": -1}, "waitSeconds", "0.."),
+        ({"limit": 0}, "limit", "at least 1"),
+        ({"waitSeconds": -1}, "waitSeconds", "from 0 to 45"),
         ({"confirm": True}, "expectedHash", "preview"),
         ({"disableIndices": "1"}, "disableIndices", "confirm"),
         ({"confirm": True, "expectedHash": "0123456789abcdef", "offset": 1}, "offset", "entire plan"),

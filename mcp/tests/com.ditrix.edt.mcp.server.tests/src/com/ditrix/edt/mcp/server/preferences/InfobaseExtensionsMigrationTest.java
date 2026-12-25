@@ -49,7 +49,7 @@ public class InfobaseExtensionsMigrationTest
     }
 
     @Test
-    public void version16PublishesTheCombinedVersion17Through30AdditionsOnce()
+    public void version16PublishesTheCombinedVersion17Through32AdditionsOnce()
     {
         PreferenceStore store = stored(16, "code-review", Set.of("owner_disabled"));
         List<String> writes = new ArrayList<>();
@@ -62,7 +62,7 @@ public class InfobaseExtensionsMigrationTest
             }
         });
         ToolSettingsService.ensureMigratedForTest(store);
-        assertEquals(List.of(Set.of("owner_disabled", "project_checks", "infobase_extensions", "clone_metadata_object", "sort_metadata", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping", "apply_metadata_changes", "semantic_index")), published);
+        assertEquals(List.of(Set.of("owner_disabled", "project_checks", "infobase_extensions", "clone_metadata_object", "sort_metadata", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping", "apply_metadata_changes", "semantic_index", "move_methods")), published);
         assertEquals(List.of(PreferenceConstants.PREF_DISABLED_TOOLS,
             PreferenceConstants.PREF_TOOL_PREFS_MIGRATION), writes);
         assertEquals(32, store.getInt(PreferenceConstants.PREF_TOOL_PREFS_MIGRATION));
@@ -109,7 +109,7 @@ public class InfobaseExtensionsMigrationTest
     @Test
     public void alreadyDisabledLaterToolsNeedOnlyTheVersionStamp()
     {
-        PreferenceStore store = stored(17, "analysis-only", Set.of("owner_disabled", "infobase_extensions", "clone_metadata_object", "sort_metadata", "open_editor", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping", "apply_metadata_changes", "semantic_index", "semantic_search"));
+        PreferenceStore store = stored(17, "analysis-only", Set.of("owner_disabled", "infobase_extensions", "clone_metadata_object", "sort_metadata", "open_editor", "edt_dialog", "standalone_server", "manage_profiling_results", "manage_tech_log", "template_content", "import_existing_project", "set_extension_base_project", "clone_metadata_set", "set_extension_object_mapping", "apply_metadata_changes", "semantic_index", "semantic_search", "move_methods"));
         String before = store.getString(PreferenceConstants.PREF_DISABLED_TOOLS);
         List<String> writes = new ArrayList<>();
         store.addPropertyChangeListener(event -> writes.add(event.getProperty()));

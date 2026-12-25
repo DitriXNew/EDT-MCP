@@ -35,7 +35,6 @@ import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.Variable;
 import com._1c.g5.v8.dt.bsl.scoping.BslScopeProvider;
 import com._1c.g5.v8.dt.mcore.McorePackage;
-import com._1c.g5.v8.dt.mcore.util.Environments;
 import com.ditrix.edt.mcp.server.tools.hierarchy.CandidateModules;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver.Match;
@@ -74,24 +73,15 @@ final class MoveCalls
     private final Map<String, String> externalCalls = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Map<String, String> incomingNames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final BslCallTargetResolver resolver;
-    private final Environments callable;
 
     MoveCalls(MoveScope scope, List<String> methodNames, boolean callersOnly)
     {
-        this(scope.fromName(), scope.toName(), methodNames, callersOnly, new BslCallTargetResolver(),
-            scope.callableEnvironments());
+        this(scope.fromName(), scope.toName(), methodNames, callersOnly, new BslCallTargetResolver());
     }
 
     MoveCalls(String fromName, String toName, List<String> methodNames, boolean callersOnly,
         BslCallTargetResolver resolver)
     {
-        this(fromName, toName, methodNames, callersOnly, resolver, Environments.ALL);
-    }
-
-    private MoveCalls(String fromName, String toName, List<String> methodNames, boolean callersOnly,
-        BslCallTargetResolver resolver, Environments callable)
-    {
-        this.callable = callable;
         this.fromName = fromName;
         this.toName = toName;
         this.sourcePath = commonModulePath(fromName);
@@ -450,15 +440,6 @@ final class MoveCalls
 
         private void qualify(Invocation call, StaticFeatureAccess receiver, String newName, boolean mandatory)
         {
-            var environment = BslCallTargetResolver.environmentOf(call.getMethodAccess());
-            if (callable != Environments.ALL && (environment == null || environment.environments() == null
-                || !callable.containsAll(environment.environments())))
-            {
-                result.note(getStartLine(call), call.getMethodAccess().getName(),
-                    "The common module is unavailable in one or more compilation contexts of this call. "
-                        + "Check the client, server and external connection flags or guard the call.", true);
-                return;
-            }
             if (contextShadows(call, newName))
             {
                 result.note(getStartLine(call), call.getMethodAccess().getName(),

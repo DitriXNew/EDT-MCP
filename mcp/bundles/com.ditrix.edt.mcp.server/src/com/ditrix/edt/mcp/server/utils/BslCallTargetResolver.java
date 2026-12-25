@@ -154,7 +154,7 @@ public final class BslCallTargetResolver
     }
 
     /** EDT's actual caller environments include both the enclosing pragma and preprocessor branch. */
-    public static Environmental environmentOf(FeatureAccess access)
+    private static Environmental environmentOf(FeatureAccess access)
     {
         for (EObject scope = access.eContainer(); scope != null; scope = scope.eContainer())
         {

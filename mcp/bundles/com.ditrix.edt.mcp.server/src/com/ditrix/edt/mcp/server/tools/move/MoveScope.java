@@ -17,7 +17,6 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.OperationCanceledException;
 
 import com._1c.g5.v8.dt.common.StringUtils;
-import com._1c.g5.v8.dt.mcore.util.Environments;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.EventSubscription;
@@ -114,52 +113,6 @@ public record MoveScope(IFile source, IFile target, String fromName, String toNa
     static String identity(Endpoints endpoints, List<Overlay> extensions)
     {
         return ContentHash.of(GsonProvider.toJson(List.of(endpoints, extensions)));
-    }
-
-    /**
-     * The environments allowed to call the new export. The target may have no BSL file yet, so follow
-     * BslOwnerComputerService's common-module mapping from metadata. ServerCall exposes server exports
-     * in all calling environments without changing where the body itself compiles.
-     */
-    public Environments callableEnvironments()
-    {
-        IProject base = source.getProject();
-        List<String> problems = new ArrayList<>();
-        Endpoints pair = read(base, scope ->
-            endpoints(scope, COMMON_MODULE + fromName, COMMON_MODULE + toName, problems));
-        List<Overlay> extensions = new ArrayList<>();
-        for (IProject project : projects)
-        {
-            if (!project.equals(base))
-            {
-                requireBase(base.getName(), project.getName(), ExtensionOriginUtils.readDeclaredBaseAsEdt(project));
-                extensions.add(read(project, scope -> overlay(scope, project.getName(), pair, problems)));
-            }
-        }
-        if (!identity.equals(identity(pair, extensions)) || !blockers.equals(problems))
-        {
-            throw Refusals.state("The common modules or their contexts changed. Preview again."); //$NON-NLS-1$
-        }
-        Map<String, Object> flags = pair.to().properties();
-        boolean server = Boolean.TRUE.equals(flags.get("server")); //$NON-NLS-1$
-        if (server && Boolean.TRUE.equals(flags.get("serverCall"))) //$NON-NLS-1$
-        {
-            return Environments.ALL;
-        }
-        Environments result = server ? Environments.ALL_SERVERS : Environments.EMPTY;
-        if (Boolean.TRUE.equals(flags.get("clientManagedApplication"))) //$NON-NLS-1$
-        {
-            result = result.add(Environments.MNG_CLIENTS);
-        }
-        if (Boolean.TRUE.equals(flags.get("clientOrdinaryApplication"))) //$NON-NLS-1$
-        {
-            result = result.add(Environments.ORDINARY_CLIENTS);
-        }
-        if (Boolean.TRUE.equals(flags.get("externalConnection"))) //$NON-NLS-1$
-        {
-            result = result.add(Environments.EXTERNAL_CONN);
-        }
-        return result;
     }
 
     record Selection(List<IProject> projects, List<String> skipped) { }
@@ -266,6 +219,7 @@ public record MoveScope(IFile source, IFile target, String fromName, String toNa
         }
         // A wider context can also be unsafe: serverCall exposes new entry points, privileged changes
         // access rights, and an additional client context recompiles a server-only method body.
+        // Equal properties also mean that a move cannot change where any existing call is available.
         from.properties().forEach((key, value) -> {
             Object targetValue = to.properties().get(key);
             if (!GLOBAL.equals(key) && !value.equals(targetValue))
