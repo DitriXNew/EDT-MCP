@@ -2106,5 +2106,6 @@ def test_a_caller_written_just_before_blocks_the_delete():
     refused = call("delete_metadata", {"projectName": PROJECT, "confirm": True,
                                        "fqn": "ОбщийМодуль.E2EУдаляемый1617"})
     assert_error(refused, "the caller written right before the confirm blocks the delete")
-    assert_contains(refused.text, "E2EDelUser1617", "the refusal names the caller")
+    rows = [row.get("referencingObject") for row in refused.structured.get("blockingReferences") or []]
+    assert rows == ["CommonModules/E2EDelUser1617/Module.bsl"] * 2, "both calls block: %r" % (refused.structured,)
     assert_contains(_list_commonmodules(), "E2EУдаляемый1617", "the module is still there")

@@ -1113,12 +1113,12 @@ def test_rename_immediately_after_another_rename_rewrites_the_callers():
     rename must build them itself before it collects its callers. No pause between the calls, several rounds:
     without the build a round is missed only now and then."""
     module, module_next = "E2EЦены1617", "E2EПрайс1617"
-    catalog, catalog_next = "E2EПартнёры1617", "E2EPartners1617"
+    catalog, catalog_next = "E2EКлиенты1617", "E2EClients1617"
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Catalog." + catalog}), "create the catalog")
     _seed_module(module, "Функция Пересчитать() Экспорт\n\tВозврат 1;\nКонецФункции\n")
     russian = _seed_module("E2EЗапуск1617", (
         "Процедура Прямо() Экспорт\n\t{m}.Пересчитать();\nКонецПроцедуры\n\n"
-        "Процедура Партнёр() Экспорт\n\tА = Справочники.{c}.ПустаяСсылка();\nКонецПроцедуры\n\n"
+        "Процедура Клиент() Экспорт\n\tА = Справочники.{c}.ПустаяСсылка();\nКонецПроцедуры\n\n"
         "Процедура СПараметром({m}) Экспорт\n\t{m}.Пересчитать();\nКонецПроцедуры\n").format(m=module, c=catalog))
     english = _seed_module("E2ERun1617", (
         "Procedure Direct() Export\n\t{m}.Пересчитать();\n\tA = Catalogs.{c}.EmptyRef();\nEndProcedure\n"
