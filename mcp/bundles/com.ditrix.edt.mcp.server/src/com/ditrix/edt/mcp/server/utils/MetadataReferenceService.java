@@ -118,8 +118,11 @@ public class MetadataReferenceService
      * bound}: the search stops one reference past {@link ReferenceSearchBound#limit()} or when the time
      * budget runs out, and the report then says so instead of claiming a total (issue #931).
      * Must be invoked on the UI thread (see {@code FindReferencesTool}).
+     *
+     * @param indexPending whether modules written lately may be missing from the BSL index; the report says so
      */
-    public String findReferences(String projectName, String objectFqn, ReferenceSearchBound bound, Scope scope)
+    public String findReferences(String projectName, String objectFqn, ReferenceSearchBound bound, Scope scope,
+        boolean indexPending)
     {
         // Normalize Russian metadata type names: "Справочник.Номенклатура" -> "Catalog.Номенклатура"
         objectFqn = MetadataTypeUtils.normalizeFqn(objectFqn);
@@ -163,6 +166,7 @@ public class MetadataReferenceService
         MdObject targetObject = resolvedTarget.object();
         ReferenceCollector collector = resolvedTarget.collector();
         collector.scope = scope;
+        collector.indexPending = indexPending;
         try
         {
             IProject baseProject = scope == Scope.METADATA ? null : resolvedTarget.base();
@@ -418,6 +422,11 @@ public class MetadataReferenceService
         if (checksNote != null)
         {
             note = note == null ? checksNote : note + "\n\n" + checksNote; //$NON-NLS-1$
+        }
+        if (collector.indexPending)
+        {
+            String buildNote = pendingBuildScanNote(objectFqn);
+            note = note == null ? buildNote : note + "\n\n" + buildNote; //$NON-NLS-1$
         }
         if (note == null && collector.bslScanIncompleteForReport)
         {
@@ -837,6 +846,14 @@ public class MetadataReferenceService
             + "Retry once list_projects reports every project ready."; //$NON-NLS-1$
     }
 
+    /** The note for a search that ran before the build that indexes written modules had ended. */
+    static String pendingBuildScanNote(String objectFqn)
+    {
+        return "**Scan incomplete:** the workspace build that indexes changed BSL modules has not finished, so " //$NON-NLS-1$
+            + "references to " + objectFqn + " written since the last build may be missing and the count above " //$NON-NLS-1$ //$NON-NLS-2$
+            + "may be low. Retry in a few seconds."; //$NON-NLS-1$
+    }
+
     /** Exact diagnostic wording, separate from the reference count and grouping. */
     static String incompleteScanNote(String objectFqn, ScanGap gap)
     {
@@ -1198,6 +1215,8 @@ public class MetadataReferenceService
          * with no extension project holds no adopted copy (see {@link #recordAdoptedTargetsOutcome}).
          */
         private boolean bslScanIncompleteForReport;
+        /** Whether modules written lately may be missing from the index; set by {@code find_references}. */
+        boolean indexPending;
         /** Where EDT skips its checks, so its deep analysis never indexes manager references. */
         private SkippedChecks skippedChecks = SkippedChecks.NONE;
 

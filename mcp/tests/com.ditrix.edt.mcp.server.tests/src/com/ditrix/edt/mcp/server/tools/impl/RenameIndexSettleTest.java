@@ -15,8 +15,12 @@ import com.ditrix.edt.mcp.server.tools.rename.RenamePreflight;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.eclipse.core.resources.IResourceChangeEvent;
+import org.eclipse.core.resources.IResourceChangeListener;
+import org.eclipse.core.resources.IncrementalProjectBuilder;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -25,11 +29,12 @@ import org.eclipse.core.runtime.jobs.Job;
 import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.utils.BuildUtils.BuildWait;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 
 /**
- * The rename pre-flight waits for the workspace build BEFORE it settles the derived data, so a
- * module written right before the rename is in the BSL index the rename's reference finder reads
- * (#935): {@link RenameMetadataObjectTool#indexedThenSettled} and the production wiring.
+ * The rename pre-flight brings the BSL index up to date BEFORE it settles the derived data, so the rename's
+ * reference finder sees a module written or rewritten right before it (#935, #1617):
+ * {@link RenamePreflight#indexedThenSettled} and the production wiring.
  */
 public class RenameIndexSettleTest
 {
@@ -179,10 +184,16 @@ public class RenameIndexSettleTest
         }
     }
 
+    private static String refusal(BuildWait outcome)
+    {
+        return RenamePreflight.indexedThenSettled(timeout -> outcome, (project, timeout) -> null)
+            .settle(PROJECT, 60_000);
+    }
+
     @Test
     public void testASuspendedManagerSaysWhyTheBuildCannotRun()
     {
-        String refusal = RenamePreflight.buildRefusal(BuildWait.SUSPENDED, 60_000);
+        String refusal = refusal(BuildWait.SUSPENDED);
         assertTrue(refusal, refusal.contains("job manager is suspended")); //$NON-NLS-1$
         assertTrue(refusal, refusal.endsWith("Please wait and retry.")); //$NON-NLS-1$
     }
@@ -192,7 +203,7 @@ public class RenameIndexSettleTest
     {
         // A canceled build leaves the index stale and schedules nothing new: waiting alone would
         // not fix it, so the advice is to build.
-        String refusal = RenamePreflight.buildRefusal(BuildWait.FAILED, 60_000);
+        String refusal = refusal(BuildWait.FAILED);
         assertTrue(refusal, refusal.contains("ended canceled or with an error")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("Build the project")); //$NON-NLS-1$
         assertTrue(refusal, refusal.contains("clean_project")); //$NON-NLS-1$
@@ -201,35 +212,47 @@ public class RenameIndexSettleTest
     @Test
     public void testAnInterruptedWaitIsNotCalledATimeout()
     {
-        String refusal = RenamePreflight.buildRefusal(BuildWait.INTERRUPTED, 60_000);
+        String refusal = refusal(BuildWait.INTERRUPTED);
         assertTrue(refusal, refusal.contains("interrupted")); //$NON-NLS-1$
         assertTrue(refusal, !refusal.contains("within")); //$NON-NLS-1$
     }
 
+    /** Eclipse skips the automatic build after EDT's explicit one, so an empty queue proves nothing (#1617). */
     @Test
-    public void testAutomaticBuildingOffAddsANoteInsteadOfRefusing()
+    public void testTheProductionSettlerBuildsChangesNoBuildIsScheduledFor()
     {
-        String report = "---\naction: executed\n---\n# Rename\n"; //$NON-NLS-1$
-        String noted = RenamePreflight.withAutoBuildNote(report, false);
-        assertTrue(noted, noted.startsWith(report));
-        assertTrue(noted, noted.contains("automatic building is off")); //$NON-NLS-1$
-        assertTrue(noted, noted.contains("write_module_source")); //$NON-NLS-1$
-        assertTrue(noted, noted.contains("Build the project")); //$NON-NLS-1$
+        AtomicBoolean built = new AtomicBoolean();
+        IResourceChangeListener listener = event -> built.compareAndSet(false,
+            event.getBuildKind() == IncrementalProjectBuilder.INCREMENTAL_BUILD);
+        ResourcesPlugin.getWorkspace().addResourceChangeListener(listener, IResourceChangeEvent.PRE_BUILD);
+        try
+        {
+            assertNull(RenamePreflight.productionSettler().settle("NoSuchProject1617", 30_000)); //$NON-NLS-1$
+        }
+        finally
+        {
+            ResourcesPlugin.getWorkspace().removeResourceChangeListener(listener);
+        }
+        assertTrue("the rename pre-flight ran no build of its own", built.get()); //$NON-NLS-1$
     }
 
     @Test
-    public void testAutomaticBuildingOnLeavesTheReportAlone()
+    public void testSkippedChecksAddANoteInsteadOfRefusing()
     {
         String report = "---\naction: executed\n---\n# Rename\n"; //$NON-NLS-1$
-        assertEquals(report, RenamePreflight.withAutoBuildNote(report, true));
+        String noted = RenamePreflight.withSkippedChecksNote(report, () -> new SkippedChecks(true, List.of()));
+        assertTrue(noted, noted.startsWith(report));
+        assertTrue(noted, noted.contains("**Note:** BSL references may be missing: ")); //$NON-NLS-1$
+        assertTrue(noted, noted.contains("search_in_code")); //$NON-NLS-1$
+        assertEquals(report, RenamePreflight.withSkippedChecksNote(report, () -> SkippedChecks.NONE));
     }
 
     @Test
     public void testAnErrorPayloadGetsNoNote()
     {
         String error = "{\"isError\":true}"; //$NON-NLS-1$
-        assertEquals(error, RenamePreflight.withAutoBuildNote(error, false));
-        assertNull(RenamePreflight.withAutoBuildNote(null, false));
+        assertEquals(error, RenamePreflight.withSkippedChecksNote(error, () -> new SkippedChecks(true, List.of())));
+        assertNull(RenamePreflight.withSkippedChecksNote(null, () -> new SkippedChecks(true, List.of())));
     }
 
     private static void sleep(long ms)

@@ -88,7 +88,7 @@ public final class RenameReports
         {
             ProjectMarkerDiff.Report report = markerReport(renamed.projectName(), awaitMarkers, uiThread, markers,
                 deadlineNanos, budgetMs);
-            answer = withMarkerReport(answer, report);
+            answer = RenameLeftovers.flag(withMarkerReport(answer, report), renamed, report);
         }
         catch (RuntimeException e)
         {

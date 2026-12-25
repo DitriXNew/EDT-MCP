@@ -24,11 +24,11 @@ public class FindReferencesToolSettleTest
     {
         List<String> events = new ArrayList<>();
         Thread caller = Thread.currentThread();
-        FindReferencesTool tool = new FindReferencesTool((name, budget) -> {
+        FindReferencesTool tool = new FindReferencesTool((name, budget) -> true, (name, budget) -> {
             assertSame(caller, Thread.currentThread());
             events.add("settle:" + name + ":" + budget);
             return null;
-        }, runnable -> events.add("ui"), () -> false);
+        }, runnable -> events.add("ui"), () -> false, (name, fqn, bound, scope, pending) -> "", () -> 0L);
 
         tool.execute(Map.of("projectName", "P", "objectFqn", "Catalog.X"));
 

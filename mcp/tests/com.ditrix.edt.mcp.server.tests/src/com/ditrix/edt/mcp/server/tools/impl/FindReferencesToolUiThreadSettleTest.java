@@ -43,10 +43,10 @@ public class FindReferencesToolUiThreadSettleTest
     public void offTheUiThreadTheSettlerRunsBeforeTheScan()
     {
         List<String> events = new ArrayList<>();
-        FindReferencesTool tool = new FindReferencesTool((name, budget) -> {
+        FindReferencesTool tool = new FindReferencesTool((name, budget) -> true, (name, budget) -> {
             events.add("settle:" + name + ":" + budget);
             return null;
-        }, runnable -> events.add("ui"), () -> false);
+        }, runnable -> events.add("ui"), () -> false, (name, fqn, bound, scope, pending) -> "", () -> 0L);
 
         tool.execute(ARGS);
 

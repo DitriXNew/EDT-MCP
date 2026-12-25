@@ -23,6 +23,7 @@ import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
 import com.ditrix.edt.mcp.server.tools.metadata.write.FormFolderRemoval.FolderRemoval;
 import com.ditrix.edt.mcp.server.tools.metadata.write.FormFolderRemoval.ResourceCleanup;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.BslIndexBuild;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
 import com.ditrix.edt.mcp.server.utils.ConsentOperationBudget;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
@@ -174,8 +175,7 @@ public abstract class DeleteMetadataService extends AbstractMetadataWriteTool
     public DeleteMetadataService()
     {
         this((tool, preview) -> DestructiveConsentGate.getInstance().requireConsent(tool, preview),
-            (projectName, timeoutMs) -> ProjectStateChecker.settleBeforeCascadeOrError(projectName,
-                timeoutMs, TOOL_NAME, "Nothing was deleted."), //$NON-NLS-1$
+            DeleteMetadataService::settleIndexAndData,
             BmTransactions::forceExportToDisk, ProjectStateChecker::cascadeParticipants,
             DeleteRegistration::verifyRegistrationOnDisk);
     }
@@ -188,10 +188,18 @@ public abstract class DeleteMetadataService extends AbstractMetadataWriteTool
     protected DeleteMetadataService(ConsentRequester consentRequester)
     {
         this(consentRequester,
-            (projectName, timeoutMs) -> ProjectStateChecker.settleBeforeCascadeOrError(projectName,
-                timeoutMs, TOOL_NAME, "Nothing was deleted."), //$NON-NLS-1$
+            DeleteMetadataService::settleIndexAndData,
             BmTransactions::forceExportToDisk, ProjectStateChecker::cascadeParticipants,
             DeleteRegistration::verifyRegistrationOnDisk);
+    }
+
+    /** The delete reads the BSL callers from the index, as a rename does. */
+    static String settleIndexAndData(String projectName, long timeoutMs)
+    {
+        String nothingDeleted = "Nothing was deleted."; //$NON-NLS-1$
+        return BslIndexBuild.beforeCascade(timeoutMs, BslIndexBuild::bringUpToDate,
+            left -> ProjectStateChecker.settleBeforeCascadeOrError(projectName, left, TOOL_NAME, nothingDeleted),
+            "the check for BSL callers", nothingDeleted); //$NON-NLS-1$
     }
 
     /** Test seam for the caller-thread cascade settle. */

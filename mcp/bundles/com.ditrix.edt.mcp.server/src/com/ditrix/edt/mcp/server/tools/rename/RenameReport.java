@@ -95,7 +95,7 @@ final class RenameReport
         sb.append("errors: ").append(errors.size()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append("---\n\n"); //$NON-NLS-1$
 
-        sb.append("# Rename Completed: `").append(objectFqn) //$NON-NLS-1$
+        sb.append(RenameLeftovers.COMPLETED_HEADING).append('`').append(objectFqn)
           .append("` → `").append(newName).append("`\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         appendReportList(sb, "Performed", performed); //$NON-NLS-1$

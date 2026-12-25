@@ -79,6 +79,7 @@ from harness import (
     module_address,
     module_file,
     clean_call,
+    rename_call,
     call,
     assert_ok,
     assert_error,
@@ -730,3 +731,36 @@ def test_adopted_object_from_the_extension_lists_base_callers_and_names_the_copy
     own = call("find_references", {"projectName": TESTS_PROJECT, "objectFqn": "CommonModule.tests_MathHelper"})
     assert_ok(own, "find_references on the extension's own module")
     assert_not_contains(own.text, "**Adopted", "an extension's own object is unchanged")
+
+
+@e2e_test(tool="find_references", kind="write-metadata")
+def test_a_caller_written_or_renamed_just_before_is_listed_at_once():
+    """#1617: one call right after the write and one right after a rename, no polling: the new caller is listed,
+    or the answer says that the scan is incomplete."""
+    def rows(fqn, ctx):
+        r = call("find_references", {"projectName": PROJECT, "objectFqn": fqn, "scope": "code"})
+        assert_ok(r, ctx)
+        listed = re.search(r"CommonModule\.E2EFindUser1617 Module \[([^\]]*)\]", r.text)
+        return listed.group(1) if listed else "", "**Scan incomplete:**" in r.text
+
+    user = module_file("CommonModules/E2EFindUser1617/Module.bsl", "CommonModule.E2EFindUser1617", "Module")
+    for name in ("E2EЦель1617", "E2EFindUser1617"):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "CommonModule." + name}), "create " + name)
+    target = module_file("CommonModules/E2EЦель1617/Module.bsl", "CommonModule.E2EЦель1617", "Module")
+    assert_ok(call("write_module_source", {
+        "projectName": PROJECT, **module_address(target), "mode": "create",
+        "source": "Процедура Выполнить1() Экспорт\nКонецПроцедуры\n"}), "write the target")
+    for count in range(1, 4):
+        assert_ok(call("write_module_source", {
+            "projectName": PROJECT, **module_address(user), "mode": "create" if count == 1 else "append",
+            "source": "Procedure Use%d() Export\n\tE2EЦель1617.Выполнить1();\nEndProcedure\n" % count,
+            "awaitMarkers": False}), "write caller %d" % count)
+        lines, incomplete = rows("ОбщийМодуль.E2EЦель1617" if count % 2 else "CommonModule.E2EЦель1617",
+                                 "search right after write %d" % count)
+        assert incomplete or lines.count("Line") == count, \
+            "write %d: rows [%s] and no Scan incomplete note" % (count, lines)
+
+    assert_ok(rename_call({"projectName": PROJECT, "objectFqn": "CommonModule.E2EЦель1617",
+                           "newName": "E2ETarget1617", "confirm": True, "awaitMarkers": False}), "rename the target")
+    lines, incomplete = rows("CommonModule.E2ETarget1617", "search right after the rename")
+    assert incomplete or lines.count("Line") == 3, "rename: rows [%s] and no Scan incomplete note" % lines

@@ -6,15 +6,24 @@
 
 package com.ditrix.edt.mcp.server.tools.rename;
 
-import java.util.concurrent.TimeUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Supplier;
 
+import org.eclipse.core.resources.IProject;
+
+import com.ditrix.edt.mcp.server.utils.BslIndexBuild;
 import com.ditrix.edt.mcp.server.utils.BuildUtils;
+import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
+import com.ditrix.edt.mcp.server.utils.SkippedChecks;
 
 /** Waits for a stable project and reports build state. */
 public final class RenamePreflight
 {
+    private static final String NOTHING_RENAMED = "Nothing was renamed."; //$NON-NLS-1$
+
     private RenamePreflight()
     {
     }
@@ -26,7 +35,7 @@ public final class RenamePreflight
         String settle(String projectName, long timeoutMs);
     }
 
-    /** Bounded wait for the workspace build; the seam {@link #indexedThenSettled} composes. */
+    /** Bounded update of the BSL index; the seam {@link #indexedThenSettled} composes. */
     @FunctionalInterface
     public interface BuildWaiter
     {
@@ -34,16 +43,15 @@ public final class RenamePreflight
     }
 
     /**
-     * The settle the production tool runs before every preview and confirm: the workspace build
-     * first, then the derived-data and BM-model settle. Package-visible so a test can prove the
-     * production wiring waits for a pending build.
+     * The settle the production tool runs before every preview and confirm: the BSL index first, then the
+     * derived-data and BM-model settle.
      */
     public static CascadeSettler productionSettler()
     {
         return lifecycleFirst(projectName -> ProjectLifecycle.writeRefusalOrNull(projectName, RenameOptions.NAME),
-            indexedThenSettled(BuildUtils::awaitWorkspaceBuild,
+            indexedThenSettled(BslIndexBuild::bringUpToDate,
                 (projectName, timeoutMs) -> ProjectStateChecker.settleBeforeCascadeOrError(projectName,
-                    timeoutMs, RenameOptions.NAME, "Nothing was renamed."))); //$NON-NLS-1$
+                    timeoutMs, RenameOptions.NAME, NOTHING_RENAMED)));
     }
 
     /**
@@ -64,84 +72,47 @@ public final class RenamePreflight
     }
 
     /**
-     * Composes the pre-flight of a rename (#935): wait for the workspace build, then run
-     * {@code cascade} with what is left of the SAME budget.
+     * Composes the pre-flight of a rename: bring the BSL index up to date, then run {@code cascade}, which waits
+     * for the checks that complete the index, with what is left of the SAME budget.
      * <p>
-     * The build comes first because it is what makes a just-written module visible to the rename at
-     * all: {@code write_module_source} answers once the file is written, the workspace build that
-     * indexes it starts up to a second later, and the reference finder of EDT's rename reads that
-     * index. Without this wait a rename issued right after the write collected its change points
-     * from the index of the OLD module text and answered {@code executed} with the new reference
-     * still naming the old element. The derived-data settle cannot see that window: the pipeline is
-     * idle until the build has run, so it is asked only afterwards. A build that is still pending,
-     * cannot start, or ended canceled or failed refuses the rename - running it could leave
-     * references behind.
+     * EDT's rename reads the callers from that index. A module written just before the rename (#935), or rewritten
+     * by an earlier rename whose build Eclipse skipped (#1617), would keep the old name while the rename answers
+     * {@code executed}. When the index cannot be brought up to date the rename is refused.
      *
-     * @param build the bounded build wait
+     * @param build brings the index up to date
      * @param cascade the derived-data / BM-model settle run after it
      * @return the composed settler
      */
     public static CascadeSettler indexedThenSettled(BuildWaiter build, CascadeSettler cascade)
     {
-        return (projectName, timeoutMs) -> {
-            long start = System.nanoTime();
-            BuildUtils.BuildWait outcome = build.await(timeoutMs);
-            if (outcome != BuildUtils.BuildWait.DRAINED)
-            {
-                return buildRefusal(outcome, timeoutMs);
-            }
-            long spent = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-            return cascade.settle(projectName, Math.max(0L, timeoutMs - spent));
-        };
-    }
-
-    /** The retryable refusal for a workspace build that did not leave the BSL index current. */
-    public static String buildRefusal(BuildUtils.BuildWait outcome, long timeoutMs)
-    {
-        String why;
-        String advice = "Please wait and retry."; //$NON-NLS-1$
-        switch (outcome)
-        {
-        case SUSPENDED:
-            why = "is pending, but EDT's job manager is suspended (EDT is still starting), so it " //$NON-NLS-1$
-                + "cannot run"; //$NON-NLS-1$
-            break;
-        case FAILED:
-            why = "ended canceled or with an error"; //$NON-NLS-1$
-            advice = "Build the project (Project > Build Project, or clean_project), then retry."; //$NON-NLS-1$
-            break;
-        case INTERRUPTED:
-            why = "could not be waited for: the call was interrupted"; //$NON-NLS-1$
-            break;
-        default:
-            why = "did not finish within " + (timeoutMs / 1000) + "s"; //$NON-NLS-1$ //$NON-NLS-2$
-            break;
-        }
-        return "Project is building: the workspace build that indexes the BSL modules " + why //$NON-NLS-1$
-            + ", so references written since the last build (for example by write_module_source) " //$NON-NLS-1$
-            + "would be missed by the rename. Nothing was renamed. " + advice; //$NON-NLS-1$
+        return (projectName, timeoutMs) -> BslIndexBuild.beforeCascade(timeoutMs, build::await,
+            left -> cascade.settle(projectName, left), "the rename", NOTHING_RENAMED); //$NON-NLS-1$
     }
 
     /**
-     * Appends the automatic-build note to a rename's Markdown result (#935). With Eclipse's
-     * "Build Automatically" off, a module write schedules no build, so the rename reads the index
-     * of the user's LAST build: nothing pending can be waited for, and refusing would refuse every
-     * rename of a user who builds by hand, whether or not anything changed since. EDT's own rename
-     * reads the same index. The honest answer is to say so. A JSON error payload is left as it is.
+     * Appends a note to a rename's Markdown result when EDT skips its checks: the index then never gets the
+     * references only a check adds, and no wait can bring them. A JSON error payload is left as it is.
      *
      * @param result the rename's result
-     * @param autoBuilding whether the workspace builds automatically
-     * @return the result, with the note when automatic building is off
+     * @param skippedChecks reads where EDT skips its checks
+     * @return the result, with the note when checks are skipped
      */
-    public static String withAutoBuildNote(String result, boolean autoBuilding)
+    public static String withSkippedChecksNote(String result, Supplier<SkippedChecks> skippedChecks)
     {
-        if (autoBuilding || result == null || result.startsWith("{")) //$NON-NLS-1$
+        if (result == null || result.startsWith("{")) //$NON-NLS-1$
         {
             return result;
         }
-        return result + "\n\n> **Note:** automatic building is off in this workspace, so the rename " //$NON-NLS-1$
-            + "searched the BSL index of the last build. A reference written since then (for example by " //$NON-NLS-1$
-            + "write_module_source) may be missing from the change points. Build the project and check " //$NON-NLS-1$
-            + "the modules you changed.\n"; //$NON-NLS-1$
+        String note = skippedChecks.get().referencesNote();
+        return note.isEmpty() ? result : result + "\n\n> **Note:** " + note + "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    /** Where EDT skips its checks among the project and the extensions that take part in its renames. */
+    static SkippedChecks skippedChecks(String projectName)
+    {
+        IProject project = ProjectContext.of(projectName).project();
+        List<IProject> scope = new ArrayList<>(ProjectStateChecker.cascadeParticipants(project));
+        scope.add(project);
+        return SkippedChecks.in(scope);
     }
 }

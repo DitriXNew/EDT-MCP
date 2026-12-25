@@ -303,4 +303,20 @@ public class MetadataReferenceServiceScanOutcomeNoteTest
     {
         assertEquals(HEADER + NO_REFERENCES, MetadataReferenceService.formatOutput(FQN, collector(plainTarget())));
     }
+
+    /** A module written just before the search may be missing: the report says so and stops saying it later. */
+    @Test
+    public void aSearchBeforeTheIndexingBuildEndedSaysThatTheCountMayBeLow() throws Exception
+    {
+        ReferenceCollector collector = collector(eObjectTarget());
+        assertFalse(MetadataReferenceService.formatOutput(FQN, collector).contains("Scan incomplete")); //$NON-NLS-1$
+
+        collector.indexPending = true;
+        String report = MetadataReferenceService.formatOutput(FQN, collector);
+
+        assertTrue(report, report.startsWith(HEADER + "**Scan incomplete:** the workspace build that indexes " //$NON-NLS-1$
+            + "changed BSL modules has not finished, so references to " + FQN + " written since the last build may " //$NON-NLS-1$ //$NON-NLS-2$
+            + "be missing and the count above may be low. Retry in a few seconds.")); //$NON-NLS-1$
+        assertFalse("one cause, one note", report.contains(GENERIC)); //$NON-NLS-1$
+    }
 }

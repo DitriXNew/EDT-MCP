@@ -40,11 +40,11 @@ public class FindReferencesToolBoundTest
 
         FindReferencesTool tool()
         {
-            return new FindReferencesTool((name, budget) -> {
+            return new FindReferencesTool((name, budget) -> true, (name, budget) -> {
                 settles++;
                 now.addAndGet(SETTLE_NANOS);
                 return null;
-            }, Runnable::run, () -> false, (projectName, objectFqn, bound, scope) -> {
+            }, Runnable::run, () -> false, (projectName, objectFqn, bound, scope, indexPending) -> {
                 bounds.add(bound);
                 scopes.add(scope);
                 return "ok"; //$NON-NLS-1$
