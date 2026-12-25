@@ -48,6 +48,9 @@ final class DcsDispatch
      * The gate a mutation asks before any EDT hand-off, with the project name; {@code null} admits the write.
      * Replaceable by tests only.
      */
+    /** Set while a chunked upload that passed the write gate in the same call commits its assembled document. */
+    static final ThreadLocal<Boolean> GATE_PASSED = new ThreadLocal<>();
+
     static volatile UnaryOperator<String> writeGate = DcsDispatch::writeGateError; // NOSONAR a test seam, only ever replaced whole
 
     /**
@@ -93,7 +96,7 @@ final class DcsDispatch
 
         private String dispatchCall(DcsAddress address, Integer limit, int offset, long startedAtMs)
         {
-            if (isMutation(action))
+            if (isMutation(action) && !Boolean.TRUE.equals(GATE_PASSED.get()))
             {
                 String refusal = writeGate.apply(projectName);
                 if (refusal != null)

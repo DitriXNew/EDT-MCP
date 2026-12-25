@@ -175,7 +175,21 @@ public class DcsTool implements IMcpTool
                 params.containsKey(McpKeys.LIMIT) || params.containsKey(KEY_OFFSET),
                 JsonParser.parseString(call.body()).getAsJsonObject()),
             () -> probeCurrentHash(projectName, address, call.language()));
-        return step.isComplete() ? commitAssembled(step.wholeDocumentParams(params)) : step.response();
+        if (!step.isComplete())
+        {
+            return step.response();
+        }
+        // This call has just passed the write gate, so the commit it starts does not ask again: a second
+        // question could only refuse it after the staging had been handed over.
+        DcsDispatch.GATE_PASSED.set(Boolean.TRUE);
+        try
+        {
+            return commitAssembled(step.wholeDocumentParams(params));
+        }
+        finally
+        {
+            DcsDispatch.GATE_PASSED.remove();
+        }
     }
 
     /** Commits an assembled chunked upload; a seam for tests, always the whole-document call. */

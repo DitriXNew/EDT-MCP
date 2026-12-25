@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.dcs;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
@@ -150,6 +151,38 @@ public class DcsToolChunkedReplaceTest
             assertEquals("the same completing chunk commits after the refusal", "COMMITTED", tool.execute(last)); //$NON-NLS-1$
             assertEquals(1, tool.commits.size());
             assertEquals(DOC, JsonParser.parseString(tool.commits.get(0).get("body")).getAsJsonObject().get("xml").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        finally
+        {
+            DcsDispatch.writeGate = previous;
+        }
+    }
+
+    /** The commit a completing chunk starts does not ask the write gate again: the same call has just passed it. */
+    @Test
+    public void testTheCommitOfACompletingChunkDoesNotAskTheGateASecondTime()
+    {
+        String building = "Project is building: please wait and retry."; //$NON-NLS-1$
+        var previous = DcsDispatch.writeGate;
+        try
+        {
+            // The real commit path: only the hash probe is stubbed.
+            DcsTool tool = new DcsTool()
+            {
+                @Override
+                DcsXmlChunkUpload.ProbeResult probeCurrentHash(String projectName, DcsAddress address, String language)
+                {
+                    return DcsXmlChunkUpload.ProbeResult.hash(HASH);
+                }
+            };
+            DcsDispatch.writeGate = project -> null;
+            String id = issued(tool.execute(chunkCall(null, DOC.substring(0, 20), 0, DOC.length())));
+            int[] asked = {0};
+            DcsDispatch.writeGate = project -> asked[0]++ == 0 ? null : building;
+            String result = tool.execute(chunkCall(id, DOC.substring(20), 20, DOC.length()));
+            assertEquals(result, 1, asked[0]);
+            assertFalse(result, result.contains(building));
+            assertNull(DcsDispatch.GATE_PASSED.get());
         }
         finally
         {
