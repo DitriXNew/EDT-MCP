@@ -58,10 +58,7 @@ final class MetadataBatchConsent
                     covered.add(step.index());
                 }
                 retypes += risk.retype ? 1 : 0;
-                names.add("modify " + String.join(", ", MetadataBatchForms.canonicalTargets(step))
-                    + (risk.retype ? " (retype: stored values may be dropped on the next database update)" : "")
-                    + (risk.main ? " (main flag: may delete form root ext-info and its event handlers)" : "")
-                    + " [step " + step.index() + "]");
+                names.add(modifyLine(step, risk));
             }
         }
         ConsentPreview preview = ConsentPreview.listingAllNames("Apply " + batch.steps().size() + " metadata changes",
@@ -74,6 +71,14 @@ final class MetadataBatchConsent
     record Plan(ConsentPreview preview, Set<Integer> covered) {}
 
     private record Risk(boolean retype, boolean main) {}
+
+    private static String modifyLine(MetadataChangeBatch.Step step, Risk risk)
+    {
+        return "modify " + String.join(", ", MetadataBatchForms.canonicalTargets(step))
+            + (risk.retype ? " (retype: stored values may be dropped on the next database update)" : "")
+            + (risk.main ? " (main flag: may delete form root ext-info and its event handlers)" : "")
+            + " [step " + step.index() + "]";
+    }
 
     private static Risk modificationRisk(MetadataChangeBatch.Step step)
     {

@@ -105,19 +105,26 @@ record AdoptedQueryTypes(IExtensionProject project, AdoptedQueryTypes.Lookup loo
         }
         else
         {
-            // The local Ref sees both extension members and native parent enrichment.
-            var overlay = lookup.counterpart(project, owner, false);
-            if (overlay != null)
-            {
-                if (!linked(overlay, owner)) return false;
-                var ref = MetadataTypeReference.featureValue(MdClassUtil.getProducedTypes(overlay),
-                    "refType", MdRefType.class); //$NON-NLS-1$
-                if (ref == null || ref.getType() == null || ref.getType().eIsProxy()) return false;
-                type = ref.getType();
-            }
+            type = localType(type, owner);
+            if (type == null) return false;
         }
         result.add(type);
         return true;
+    }
+
+    /**
+     * The Ref type the extension's own code sees for {@code type} of {@code owner}: its adopted copy's when the
+     * extension has one, else {@code type} itself; {@code null} when that copy cannot be used.
+     */
+    private Type localType(Type type, MdObject owner)
+    {
+        // The local Ref sees both extension members and native parent enrichment.
+        var overlay = lookup.counterpart(project, owner, false);
+        if (overlay == null) return type;
+        if (!linked(overlay, owner)) return null;
+        var ref = MetadataTypeReference.featureValue(MdClassUtil.getProducedTypes(overlay),
+            "refType", MdRefType.class); //$NON-NLS-1$
+        return ref == null || ref.getType() == null || ref.getType().eIsProxy() ? null : ref.getType();
     }
 
     private static boolean linked(MdObject local, MdObject base)

@@ -12,6 +12,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.emf.ecore.EObject;
@@ -162,10 +163,7 @@ final class ProjectedReferenceRetry
             if (member.getComputeDbView() instanceof UnresolvedDbView) chain.push(member);
             if (prefix.getComputeDbView() instanceof DbViewFieldFieldDefFromQuery field)
             {
-                // Preserve EDT's rejection of aliases in their defining SELECT.
-                var query = EcoreUtil2.getContainerOfType(member, QuerySchemaSelectQuery.class);
-                if (!field.eIsProxy() && (query == null || field.eContainer() != query.getDbViewByThis()))
-                    members.addAll(chain);
+                if (definedElsewhere(field, member)) members.addAll(chain);
                 return;
             }
             if (member.getComputeDbView() instanceof UnresolvedDbView
@@ -179,6 +177,13 @@ final class ProjectedReferenceRetry
         }
     }
 
+    /** Whether {@code field} is not an alias of the SELECT that {@code member} is in, whose use there EDT rejects. */
+    private static boolean definedElsewhere(DbViewFieldFieldDefFromQuery field, MultiPartCommonExpression member)
+    {
+        var query = EcoreUtil2.getContainerOfType(member, QuerySchemaSelectQuery.class);
+        return !field.eIsProxy() && (query == null || field.eContainer() != query.getDbViewByThis());
+    }
+
     private void resolveMember(MultiPartCommonExpression member, IExpressionTypeChecker checker)
     {
         CommonExpression prefix = member.getSourceTable();
@@ -187,44 +192,63 @@ final class ProjectedReferenceRetry
         var sources = contributors.getOrDefault(prefix, List.of(field));
         var references = new LinkedHashSet<Type>();
         List<DbViewFieldFieldDef> ordinary = new ArrayList<>();
-        for (var source : sources)
-        {
-            checkCanceled();
-            var declaration = source instanceof DbViewFieldFieldDefFromQuery ? null
-                : AdoptedQueryTypes.declaration(source, prefix);
-            if (declaration == null)
-            {
-                ordinary.add(source);
-                continue;
-            }
-            if (!adopted.collectReferences(declaration, references)) return;
-        }
+        if (!splitSources(sources, prefix, references, ordinary)) return;
         if (ordinary.size() == sources.size())
         {
             resolveItems(member, checker.checkType(prefix, false).expressionTypeResult.getTypes(), matches);
             // A repaired field can also expose members without a stored Ref on their owner.
             if (matches.isEmpty() && original.containsKey(prefix)) compute(member, field, matches);
         }
-        else
-        {
-            for (Type type : references)
-            {
-                checkCanceled();
-                var ref = referenceField(member, type);
-                if (ref == null) return;
-                compute(member, ref, matches);
-            }
-            for (var source : ordinary)
-            {
-                checkCanceled();
-                if (source.getType() != null) resolveItems(member, source.getType().getTypes(), matches);
-            }
-        }
+        else if (!resolveReferences(member, references, ordinary, matches)) return;
         if (matches.isEmpty()) return;
         DbViewFieldFieldDef result = matches.size() == 1 ? matches.get(0) : merge(matches);
         original.put(member, member.getComputeDbView());
         if (matches.size() > 1) contributors.put(member, matches);
         cache(member, result);
+    }
+
+    /**
+     * Collects the Ref types of the sources with an adopted declaration into {@code references} and the other
+     * sources into {@code ordinary}.
+     *
+     * @return {@code false} when the Ref types of a declaration cannot be collected
+     */
+    private boolean splitSources(List<DbViewFieldFieldDef> sources, CommonExpression prefix, Set<Type> references,
+        List<DbViewFieldFieldDef> ordinary)
+    {
+        for (var source : sources)
+        {
+            checkCanceled();
+            var declaration = source instanceof DbViewFieldFieldDefFromQuery ? null
+                : AdoptedQueryTypes.declaration(source, prefix);
+            if (declaration == null) ordinary.add(source);
+            else if (!adopted.collectReferences(declaration, references)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Adds the fields that {@code member} names in the {@code references} and in the types of the
+     * {@code ordinary} sources to {@code matches}.
+     *
+     * @return {@code false} when a Ref type has no reference field
+     */
+    private boolean resolveReferences(MultiPartCommonExpression member, Set<Type> references,
+        List<DbViewFieldFieldDef> ordinary, List<DbViewFieldFieldDef> matches)
+    {
+        for (Type type : references)
+        {
+            checkCanceled();
+            var ref = referenceField(member, type);
+            if (ref == null) return false;
+            compute(member, ref, matches);
+        }
+        for (var source : ordinary)
+        {
+            checkCanceled();
+            if (source.getType() != null) resolveItems(member, source.getType().getTypes(), matches);
+        }
+        return true;
     }
 
     private void resolveItems(MultiPartCommonExpression member, List<TypeItem> items,
