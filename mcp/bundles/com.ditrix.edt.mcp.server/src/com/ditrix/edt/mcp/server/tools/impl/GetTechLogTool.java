@@ -119,8 +119,8 @@ public class GetTechLogTool implements IMcpTool
                 if (present(contains) && !present(property))
                     throw new IllegalArgumentException("contains requires property in events; for example property=Context, contains=Module.");
                 List<TechLogReader.Event> matches = new ArrayList<>();
-                LocalDateTime lower = present(from) ? TechLogReader.lowerBound(from) : LocalDateTime.MIN;
-                LocalDateTime upper = present(to) ? TechLogReader.upperBound(to) : LocalDateTime.MAX;
+                LocalDateTime lower = windowStart(from);
+                LocalDateTime upper = windowEnd(to);
                 for (var e : index.events)
                 {
                     if (!filteredOut(e, event, minDuration, session, lower, upper) && containsMatch(reads, e, property, contains))
@@ -184,6 +184,18 @@ public class GetTechLogTool implements IMcpTool
         return String.join(", ", given) + (given.size() == 1 ? " applies" : " apply") + " in mode=events only; "
             + mode + " reads every event in the from/to window. Narrow it with from/to, or call mode=events with "
             + (given.size() == 1 ? "this filter." : "these filters.");
+    }
+
+    /** The start of the events window; open when {@code from} is not given. */
+    private static LocalDateTime windowStart(String from)
+    {
+        return present(from) ? TechLogReader.lowerBound(from) : LocalDateTime.MIN;
+    }
+
+    /** The end of the events window; open when {@code to} is not given. */
+    private static LocalDateTime windowEnd(String to)
+    {
+        return present(to) ? TechLogReader.upperBound(to) : LocalDateTime.MAX;
     }
 
     /** Whether an event fails the events-mode name, duration, session or time-window filter. */

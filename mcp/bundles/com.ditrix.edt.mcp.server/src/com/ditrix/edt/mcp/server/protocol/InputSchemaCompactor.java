@@ -428,8 +428,8 @@ public final class InputSchemaCompactor
         // timeout: on expiry the tool returns a timeout error, but the UI-thread refactoring
         // cannot be preempted and MAY STILL COMPLETE afterwards. Without this a caller reads
         // "failed" and retries - or starts editing - while the first rename is still mutating.
-        // textOccurrences: the default mutates text; disableIndices: its value shape stands nowhere else;
-        // maxResults and offset: without them a caller confirms on the first 20 rows.
+        // The default of textOccurrences mutates text, and the value shape of disableIndices stands nowhere else.
+        // Without maxResults and offset a caller confirms on the first 20 rows.
         keep.put("rename_metadata_object", //$NON-NLS-1$
             asSet(EXPECTED_HASH, "timeout", "waitSeconds", "textOccurrences", "disableIndices", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 "maxResults", OFFSET)); //$NON-NLS-1$

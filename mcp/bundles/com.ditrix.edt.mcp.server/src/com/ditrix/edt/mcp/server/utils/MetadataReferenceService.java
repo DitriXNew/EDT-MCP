@@ -479,17 +479,12 @@ public class MetadataReferenceService
                 + " could not be fully resolved (" + collector.bslTargetFailure //$NON-NLS-1$
                 + "). Known references are retained; retry after the project is ready " //$NON-NLS-1$
                 + "and inspect the EDT log."; //$NON-NLS-1$
-            note = note == null ? targetNote : note + "\n\n" + targetNote; //$NON-NLS-1$
+            note = joinNotes(note, targetNote);
         }
-        String checksNote = skippedChecksScanNote(objectFqn, collector.skippedChecks);
-        if (checksNote != null)
-        {
-            note = note == null ? checksNote : note + "\n\n" + checksNote; //$NON-NLS-1$
-        }
+        note = joinNotes(note, skippedChecksScanNote(objectFqn, collector.skippedChecks));
         if (collector.indexPending)
         {
-            String buildNote = pendingBuildScanNote(objectFqn);
-            note = note == null ? buildNote : note + "\n\n" + buildNote; //$NON-NLS-1$
+            note = joinNotes(note, pendingBuildScanNote(objectFqn));
         }
         if (note == null && collector.bslScanIncompleteForReport)
         {
@@ -497,11 +492,7 @@ public class MetadataReferenceService
         }
         String adoption = adoptionNote(objectFqn, collector.sourceProject == null ? null
             : collector.sourceProject.getName(), collector.adoptedFromBase, collector.adopters);
-        if (adoption != null)
-        {
-            note = note == null ? adoption : note + "\n\n" + adoption; //$NON-NLS-1$
-        }
-        return formatReferences(objectFqn, collector, note) + typeSetSubscriptionsSection(
+        return formatReferences(objectFqn, collector, joinNotes(note, adoption)) + typeSetSubscriptionsSection(
             collector.typeSetSubscriptions, collector.sourceProject == null ? null : collector.sourceProject.getName());
     }
 
