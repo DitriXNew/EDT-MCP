@@ -86,6 +86,12 @@ public final class BslModuleModels
         return loadModule(project, modulePath, false, false);
     }
 
+    /** As above, for a bulk scan which already resolved the exact workspace file. */
+    public static Module loadModuleForIndex(IFile file)
+    {
+        return loadModule(file, false, false);
+    }
+
     private static Module loadModule(IProject project, String modulePath, boolean rethrowRestart, boolean logLoad)
     {
         IFile file = resolveModuleFile(project, modulePath);

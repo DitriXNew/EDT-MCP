@@ -27,6 +27,7 @@ import com.ditrix.edt.mcp.server.tools.impl.SemanticIndexTool;
 import com.ditrix.edt.mcp.server.tools.impl.SearchInDcsTool;
 import com.ditrix.edt.mcp.server.tools.impl.ValidateFormModelTool;
 import com.ditrix.edt.mcp.server.tools.impl.ValidateQueryTool;
+import com.ditrix.edt.mcp.server.tools.impl.MoveMethodsTool;
 import com.ditrix.edt.mcp.server.tools.impl.WriteModuleSourceTool;
 
 /** Code tools in their public listing order. */
@@ -40,6 +41,7 @@ final class CodeToolCatalogue
         catalogue.add(new ReadModuleSourceTool());
         catalogue.add(new OpenEditorTool());
         catalogue.add(new WriteModuleSourceTool());
+        catalogue.add(new MoveMethodsTool());
         catalogue.add(new GetModuleStructureTool());
         catalogue.add(new ListModulesTool());
         catalogue.add(new SearchInCodeTool());

@@ -58,6 +58,35 @@ public final class JsonArrayArguments
         return commaSeparated(value);
     }
 
+    /** A mutation must never silently drop a null or non-string array entry. */
+    public static List<String> requireStringArray(Map<String, String> params, String name)
+    {
+        String error = name + " must be a JSON array of strings. Pass each name as a separate string.";
+        JsonElement element;
+        try
+        {
+            element = JsonParser.parseString(JsonUtils.extractStringArgument(params, name));
+        }
+        catch (RuntimeException e)
+        {
+            throw new IllegalArgumentException(error);
+        }
+        if (!element.isJsonArray())
+        {
+            throw new IllegalArgumentException(error);
+        }
+        List<String> names = new ArrayList<>();
+        for (JsonElement entry : element.getAsJsonArray())
+        {
+            if (!entry.isJsonPrimitive() || !entry.getAsJsonPrimitive().isString())
+            {
+                throw new IllegalArgumentException(error);
+            }
+            names.add(entry.getAsString());
+        }
+        return List.copyOf(names);
+    }
+
     private static List<String> commaSeparated(String value)
     {
         // Parse as comma-separated

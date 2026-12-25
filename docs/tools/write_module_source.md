@@ -155,7 +155,9 @@ Routes for what used to be a rewrite: reorder methods - `deleteMethods` + `inser
 
 ## Moving methods between modules
 
-A move takes two calls; the method text never passes through you.
+For exported methods between common modules in one project, use `move_methods` to preview and update callers in the same operation. After a manual transfer, use `move_methods` with `callersOnly=true`.
+
+For other source and target pairs, transfer the text in two calls.
 1. Copy into the target: `fqn` + `moduleType` = target, `fromFqn` + `fromModuleType` = source (same project, or the open project `fromProjectName`), `methodNames` = the methods, e.g. `{projectName:'ExtB', fqn:'Document.D', moduleType:'ManagerModule', fromProjectName:'ExtA', fromFqn:'Document.D', fromModuleType:'ManagerModule', methodNames:['Print']}`. The default mode is `append`; `insertBefore`/`insertAfter` take an anchor `methodName` and the target's `expectedHash`; `create` only writes a module that is missing or blank. The methods arrive in request order, one blank line apart, line for line as in the source (in the target's line delimiter, never character-normalized). The response carries `copiedMethods`, `fromFqn`, `fromModuleType` (+ `fromProjectName` when given), `fromContentHash` (the source's token for the text copied), the target's `contentHash`, and the call that finishes the move.
 2. Delete from the source: `projectName` = its project, `fqn` + `moduleType` = source, `mode=deleteMethods`, the same `methodNames`, `expectedHash=<fromContentHash>`. If the source changed after the copy, the deletion is refused, so it removes exactly what was copied. The response carries `deletedMethods` and a `warning` when a deleted method is still called in the source (a text check of unqualified `Name(` calls outside comments and strings).
 

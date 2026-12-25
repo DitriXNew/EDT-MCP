@@ -249,6 +249,30 @@ public class AdoptedModuleStateTest
         return AdoptedModuleState.ensureExtended(project, MetadataScope.ofConfiguration(root), path, env);
     }
 
+    @Test
+    public void aBslOnlyBatchNeverChangesAnAdoptedModulesStateOrExportsItsOwner()
+    {
+        MetadataScope scope = MetadataScope.ofConfiguration(root);
+        BslModuleAddress adopted = BslModuleAddress.ofPath(DRY_SIGNAL);
+        for (MdPropertyState state : List.of(MdPropertyState.NONE, MdPropertyState.NOTIFY, MdPropertyState.CHECKED))
+        {
+            freshPlatform();
+            reports(state);
+            assertEquals("The adopted module must already be Extended. Check its state in EDT and preview again.",
+                AdoptedModuleState.refusalForBatchEdit(scope, adopted, env));
+            assertEquals(List.of("access"), env.calls);
+        }
+        freshPlatform();
+        reports(MdPropertyState.EXTENDED);
+        assertNull(AdoptedModuleState.refusalForBatchEdit(scope, adopted, env));
+        assertEquals(List.of("access"), env.calls);
+        freshPlatform();
+        env.access = null;
+        assertNotNull(AdoptedModuleState.refusalForBatchEdit(scope, adopted, env));
+        assertNull(AdoptedModuleState.refusalForBatchEdit(scope,
+            BslModuleAddress.parse("CommonModule.tests_Own", null), env));
+    }
+
     // ==================== moduleAddress: the strict path parse ====================
 
     @Test

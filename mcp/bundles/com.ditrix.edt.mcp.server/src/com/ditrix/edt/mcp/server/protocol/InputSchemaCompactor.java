@@ -431,6 +431,9 @@ public final class InputSchemaCompactor
         keep.put("rename_metadata_object", //$NON-NLS-1$
             asSet(EXPECTED_HASH, "timeout", "waitSeconds", "textOccurrences", "disableIndices", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
                 "maxResults", OFFSET)); //$NON-NLS-1$
+        // The common-module addresses, scope default, manual transfer mode and confirmation protocol.
+        keep.put("move_methods", asSet("fromFqn", "toFqn", "methodNames", "scope", "callersOnly",
+            EXPECTED_HASH, "disableIndices", OFFSET, "waitSeconds"));
         // Omitting this token authorizes the current form-attribute scope, not the earlier preview.
         // Omission covers the entire extension; confirmation requires the full-plan token.
         keep.put("set_extension_object_mapping", //$NON-NLS-1$

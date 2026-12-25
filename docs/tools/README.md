@@ -4,7 +4,7 @@ This reference provides generated descriptions, parameters and guides; [tool ove
 
 One page per tool: what it does, every parameter, and how it works. Generated from the live server by `docs/generate_tool_docs.py` (re-run to refresh; the source of truth is each tool's Java).
 
-**119 tools.**
+**120 tools.**
 
 ## Core
 
@@ -67,6 +67,7 @@ One page per tool: what it does, every parameter, and how it works. Generated fr
 | [`get_outgoing_structures`](get_outgoing_structures.md) | Discover the fields passed to outgoing or qualified BSL method calls. BEST-EFFORT and incomplete by design: only top-level LITERAL keys of the first argument… |
 | [`get_symbol_info`](get_symbol_info.md) | Inspect the type and documentation of a BSL symbol at its source location. Parameters and examples: get_tool_guide('get_symbol_info'). |
 | [`go_to_definition`](go_to_definition.md) | Locate the source definition of a BSL symbol or metadata object. Parameters and examples: get_tool_guide('go_to_definition'). |
+| [`move_methods`](move_methods.md) | Move exported BSL methods between common modules and rewrite calls across the configuration. CASCADES. Preview without confirm, review all pages and manual f… |
 | [`open_editor`](open_editor.md) | Open an EDT editor for metadata, a managed form, or BSL source. Requires Allow UI navigation in MCP Server preferences (off by default). Parameters and examp… |
 | [`read_method_source`](read_method_source.md) | Inspect the source of one or more BSL procedures or functions. Parameters and examples: get_tool_guide('read_method_source'). |
 | [`semantic_index`](semantic_index.md) | Start, inspect, rebuild or clear the workspace semantic index; poll or cancel its job with get_job_status or cancel_job. See get_tool_guide('semantic_index'). |

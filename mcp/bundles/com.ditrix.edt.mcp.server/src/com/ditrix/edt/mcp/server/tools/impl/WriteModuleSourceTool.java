@@ -10,7 +10,6 @@ import java.util.Locale;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -169,9 +168,6 @@ public class WriteModuleSourceTool implements IMcpTool
 
     /** Maximum source length to prevent accidental huge writes */
     private static final int MAX_SOURCE_LENGTH = 500_000;
-
-    /** UTF-8 BOM bytes */
-    private static final byte[] UTF8_BOM = { (byte)0xEF, (byte)0xBB, (byte)0xBF };
 
     /** The per-call wait of the job mode (#1341); its default and range are create_metadata's. */
     private static final String WAIT_SECONDS = "waitSeconds"; //$NON-NLS-1$
@@ -4555,21 +4551,6 @@ public class WriteModuleSourceTool implements IMcpTool
     }
 
     /**
-     * Counts the number of occurrences of a substring in a string.
-     */
-    private static int countOccurrences(String text, String search)
-    {
-        int count = 0;
-        int idx = 0;
-        while ((idx = text.indexOf(search, idx)) >= 0)
-        {
-            count++;
-            idx++;
-        }
-        return count;
-    }
-
-    /**
      * Result of a pure content-based search/replace.
      * {@code occurrences}: 0 = oldSource absent, 1 = replaced ({@code newContent}
      * set), &gt;1 = ambiguous ({@code newContent} null).
@@ -4603,7 +4584,7 @@ public class WriteModuleSourceTool implements IMcpTool
         int secondIdx = currentContent.indexOf(oldSource, idx + 1);
         if (secondIdx >= 0)
         {
-            return new SearchReplaceResult(countOccurrences(currentContent, oldSource), null);
+            return new SearchReplaceResult(BslModuleText.countOccurrences(currentContent, oldSource), null);
         }
         String newContent = currentContent.substring(0, idx) + newSource
             + currentContent.substring(idx + oldSource.length());
@@ -4866,17 +4847,7 @@ public class WriteModuleSourceTool implements IMcpTool
      */
     static String detectDominantDelimiter(String text)
     {
-        if (text == null || text.isEmpty())
-        {
-            return null;
-        }
-        int crlf = countOccurrences(text, "\r\n"); //$NON-NLS-1$
-        int lf = countOccurrences(text, "\n") - crlf; // bare LF not part of a CRLF //$NON-NLS-1$
-        if (crlf == 0 && lf == 0)
-        {
-            return null;
-        }
-        return crlf >= lf ? "\r\n" : "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        return BslModuleText.detectDominantDelimiter(text);
     }
 
     /**
@@ -4970,15 +4941,7 @@ public class WriteModuleSourceTool implements IMcpTool
      */
     static byte[] moduleBytes(List<String> lines, boolean withBom, String lineDelimiter)
     {
-        byte[] contentBytes = fileContent(lines, lineDelimiter).getBytes(StandardCharsets.UTF_8);
-        if (!withBom)
-        {
-            return contentBytes;
-        }
-        byte[] output = new byte[UTF8_BOM.length + contentBytes.length];
-        System.arraycopy(UTF8_BOM, 0, output, 0, UTF8_BOM.length);
-        System.arraycopy(contentBytes, 0, output, UTF8_BOM.length, contentBytes.length);
-        return output;
+        return BslModuleText.utf8Bytes(fileContent(lines, lineDelimiter), withBom);
     }
 
     /**

@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.IResourceStatus;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
@@ -33,6 +34,7 @@ import com._1c.g5.v8.dt.core.platform.IExternalObjectProject;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.ProjectManifest;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
+import com.ditrix.edt.mcp.server.PluginLog;
 
 /**
  * Tests for {@link ExtensionOriginUtils#originLabel(ObjectBelonging, boolean)} — the
@@ -394,8 +396,8 @@ public class ExtensionOriginUtilsTest
 
     private static IProject projectWithManifest(String content) throws Exception
     {
-        IProject project = mock(IProject.class);
-        IFile manifest = mock(IFile.class);
+        IProject project = MockLocations.stub(mock(IProject.class), "/Probe"); //$NON-NLS-1$
+        IFile manifest = MockLocations.stub(mock(IFile.class), "/Probe/DT-INF/PROJECT.PMF"); //$NON-NLS-1$
         when(manifest.exists()).thenReturn(true);
         when(manifest.getModificationStamp()).thenReturn(42L);
         when(manifest.getContents(true)).thenAnswer(invocation -> new ByteArrayInputStream(
@@ -403,6 +405,48 @@ public class ExtensionOriginUtilsTest
         when(project.getName()).thenReturn("Probe"); //$NON-NLS-1$
         when(project.getFile(ProjectManifest.DT_PROJECT_MANIFEST)).thenReturn(manifest);
         return project;
+    }
+
+    @Test
+    public void aManifestOutsideTheProjectCannotSupplyABaseOrEvenADisplayName() throws Exception
+    {
+        IProject project = projectWithManifest(FULL + "Base-Project: Base\n"); //$NON-NLS-1$
+        IFile manifest = project.getFile(ProjectManifest.DT_PROJECT_MANIFEST);
+        MockLocations.stub(manifest, "/Other/DT-INF/PROJECT.PMF"); //$NON-NLS-1$
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
+            ExtensionOriginUtils.readDeclaredBaseAsEdt(project).state());
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
+            ExtensionOriginUtils.readDeclaredBaseProject(project));
+        assertNull(ExtensionOriginUtils.declaredBaseProjectName(project));
+        verify(manifest, never()).getContents(true);
+    }
+
+    @Test
+    public void linkIntroducedBetweenReadsStopsBeforeTheSecondOpen() throws Exception
+    {
+        IProject project = projectWithManifest(FULL + "Base-Project: Base\n"); //$NON-NLS-1$
+        IFile manifest = project.getFile(ProjectManifest.DT_PROJECT_MANIFEST);
+        when(manifest.isLinked(IResource.CHECK_ANCESTORS)).thenReturn(false, true);
+        assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
+            ExtensionOriginUtils.readDeclaredBaseAsEdt(project).state());
+        verify(manifest).getContents(true);
+    }
+
+    @Test
+    public void manifestFailureKeepsHeaderValuesOutOfTheLog() throws Exception
+    {
+        IProject project = projectWithManifest(FULL);
+        IFile manifest = project.getFile(ProjectManifest.DT_PROJECT_MANIFEST);
+        when(manifest.getContents(true)).thenThrow(new IllegalArgumentException("private-header-value")); //$NON-NLS-1$
+        try (PluginLog log = PluginLog.of(status -> status.getMessage().contains("manifest for 'Probe'"))) //$NON-NLS-1$
+        {
+            assertEquals(ExtensionOriginUtils.DeclaredBaseProject.UNREADABLE,
+                ExtensionOriginUtils.readDeclaredBaseAsEdt(project).state());
+            assertEquals(1, log.records().size());
+            IStatus warning = log.records().get(0);
+            assertEquals("Cannot read project manifest for 'Probe' (IllegalArgumentException).", warning.getMessage()); //$NON-NLS-1$
+            assertNull(warning.getException());
+        }
     }
 
     /**
@@ -413,12 +457,8 @@ public class ExtensionOriginUtilsTest
     @Test
     public void manifestThatDiffersBetweenReadsIsUnreadable() throws Exception
     {
-        IProject project = mock(IProject.class);
-        IFile manifest = mock(IFile.class);
-        when(manifest.exists()).thenReturn(true);
-        when(manifest.getModificationStamp()).thenReturn(42L);
-        when(project.getName()).thenReturn("Probe"); //$NON-NLS-1$
-        when(project.getFile(ProjectManifest.DT_PROJECT_MANIFEST)).thenReturn(manifest);
+        IProject project = projectWithManifest(FULL);
+        IFile manifest = project.getFile(ProjectManifest.DT_PROJECT_MANIFEST);
         when(manifest.getContents(true)).thenReturn(
             new ByteArrayInputStream(
                 "Manifest-Version: 1.0\nRuntime-Version: 8.3.27\n".getBytes(StandardCharsets.UTF_8)), //$NON-NLS-1$

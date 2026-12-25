@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
@@ -560,6 +561,47 @@ public class MetadataReferenceService
     {
         return ": " + method + "; event " + orNotSet(subscription.getEvent()) //$NON-NLS-1$ //$NON-NLS-2$
             + "; source " + sourceText(subscription); //$NON-NLS-1$
+    }
+
+    /**
+     * The two string-valued metadata bindings to a common module, invisible to BM back references.
+     * Call inside the owning configuration's read transaction. Check the caller's limit or readiness
+     * before reading each owner, even when its value would not match. The owner must stay in the transaction.
+     */
+    public static void visitMethodBindings(Configuration configuration, String moduleName,
+        Predicate<MdObject> stopBefore, BiConsumer<MdObject, String> visit)
+    {
+        for (EventSubscription subscription : configuration.getEventSubscriptions())
+        {
+            if (stopBefore.test(subscription))
+            {
+                return;
+            }
+            visitMethodBinding(moduleName, subscription, subscription.getHandler(), visit);
+        }
+        for (ScheduledJob job : configuration.getScheduledJobs())
+        {
+            if (stopBefore.test(job))
+            {
+                return;
+            }
+            visitMethodBinding(moduleName, job, job.getMethodName(), visit);
+        }
+    }
+
+    private static void visitMethodBinding(String moduleName, MdObject owner, String value,
+        BiConsumer<MdObject, String> visit)
+    {
+        if (value == null || value.isBlank())
+        {
+            return;
+        }
+        var parsed = MethodReferenceValidator.parse(value, "method", //$NON-NLS-1$
+            "'CommonModule.Module.Method'", "CommonModule.Calc.Handle"); //$NON-NLS-1$ //$NON-NLS-2$
+        if (parsed.error == null && !parsed.methodName.isBlank() && parsed.moduleName.equalsIgnoreCase(moduleName))
+        {
+            visit.accept(owner, parsed.methodName);
+        }
     }
 
     private static String sourceText(EventSubscription subscription)
@@ -1475,43 +1517,21 @@ public class MetadataReferenceService
         {
             // Do not infer same-named modules in a different project from a string.
             String moduleName = module.getName();
-            for (EventSubscription subscription : sourceConfiguration.getEventSubscriptions())
-            {
-                if (capReached())
-                {
-                    return;
-                }
-                addStringMethodBinding(moduleName, subscription, subscription.getHandler(), "Handler"); //$NON-NLS-1$
-            }
-            for (ScheduledJob job : sourceConfiguration.getScheduledJobs())
-            {
-                if (capReached())
-                {
-                    return;
-                }
-                addStringMethodBinding(moduleName, job, job.getMethodName(), "Method name"); //$NON-NLS-1$
-            }
+            visitMethodBindings(sourceConfiguration, moduleName, ignored -> capReached(),
+                (owner, method) -> addStringMethodBinding(moduleName, owner, method));
         }
 
-        /** Adds {@code owner} when its string {@code value} names a method of {@code moduleName}. */
-        private void addStringMethodBinding(String moduleName, MdObject owner, String value, String feature)
+        private void addStringMethodBinding(String moduleName, MdObject owner, String method)
         {
-            if (value == null || value.isBlank())
+            if (owner instanceof IBmObject source)
             {
-                return;
-            }
-            var parsed = MethodReferenceValidator.parse(value, feature,
-                "'CommonModule.Module.Method'", "CommonModule.Calc.Handle"); //$NON-NLS-1$ //$NON-NLS-2$
-            if (parsed.error == null && !parsed.methodName.isBlank()
-                && parsed.moduleName.equalsIgnoreCase(moduleName) && owner instanceof IBmObject source)
-            {
+                String feature = owner instanceof EventSubscription ? "Handler" : "Method name"; //$NON-NLS-1$ //$NON-NLS-2$
                 ReferenceInfo info = new ReferenceInfo(getCategoryFromObject(source),
                     owner.eClass().getName() + "." + owner.getName(), feature, source); //$NON-NLS-1$
-                if (owner instanceof EventSubscription subscription)
+                if (addReference(info) && owner instanceof EventSubscription subscription)
                 {
-                    info.detail = handlerDetail(moduleName + "." + parsed.methodName, subscription); //$NON-NLS-1$
+                    info.detail = handlerDetail(moduleName + "." + method, subscription); //$NON-NLS-1$
                 }
-                addReference(info);
             }
         }
 

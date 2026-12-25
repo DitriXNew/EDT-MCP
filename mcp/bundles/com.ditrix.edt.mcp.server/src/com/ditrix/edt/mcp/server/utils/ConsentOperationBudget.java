@@ -301,7 +301,7 @@ public final class ConsentOperationBudget
     {
         int capped = switch (toolName)
         {
-            case "delete_metadata", "rename_metadata_object", "infobase_extensions" -> //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            case "delete_metadata", "move_methods", "rename_metadata_object", "infobase_extensions" -> //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 Math.min(configured, MAX_PROMPT_WAIT_SECONDS);
             default -> configured;
         };

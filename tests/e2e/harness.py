@@ -1190,6 +1190,7 @@ def rename_call(arguments):
 # broadly enough (cascades, cross-object rewrites, whole-configuration import) that an
 # unchanged inventory is not evidence of an unchanged model.
 DEEP_MUTATION_TOOLS = frozenset({
+    "move_methods",
     "rename_metadata_object", "delete_metadata", "adopt_metadata_object", "apply_metadata_changes",
     "update_database", "import_configuration_from_xml", "resync_to_disk",
     "clean_project", "create_project", "delete_project",
@@ -1205,7 +1206,7 @@ DEEP_MUTATION_TOOLS = frozenset({
 # rename_metadata_object: EDT builds one refactoring for the base plus every extension holding an
 # adopted counterpart, and the tool records no WriteScope - its MARKDOWN response has no
 # structuredContent to name them in.
-CASCADE_MUTATION_TOOLS = frozenset({"delete_metadata", "rename_metadata_object"})
+CASCADE_MUTATION_TOOLS = frozenset({"delete_metadata", "rename_metadata_object", "move_methods"})
 
 
 _SERVER_TRUE = frozenset({"true", "1", "yes"})
@@ -1245,6 +1246,7 @@ WORKMATE_EDIT = WORKMATE_PREFIX + "1C_EditMetadata"
 
 
 MODEL_MUTATION_TOOLS = frozenset({
+    "move_methods",
     WORKMATE_EDIT,
     "manage_tech_log",  # Writes only config/capture/export files; never the fixture model.
     # A conflict-dialog Import press can rewrite project sources through EDT.
@@ -1300,6 +1302,8 @@ READ_ONLY_MODEL_ACTIONS = {
 
 
 def _is_read_only_model_action(tool, args):
+    if tool == "move_methods":
+        return isinstance(args, dict) and not _confirmed(args)
     if tool == WORKMATE_EDIT:
         return isinstance(args, dict) and args.get("operation") == "help" and "operations" not in args
     if tool == "manage_tech_log":

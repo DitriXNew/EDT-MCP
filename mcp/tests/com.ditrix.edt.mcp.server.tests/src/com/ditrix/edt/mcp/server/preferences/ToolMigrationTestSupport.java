@@ -14,12 +14,13 @@ final class ToolMigrationTestSupport
     {
     }
 
-    /** Exact v31 additions, independent of the production maps. */
-    static Set<String> withSemanticV31(String presetId, Set<String> prior)
+    /** Exact v31 and v32 additions, independent of the production maps. */
+    static Set<String> withReadOnlyUpdates(String presetId, Set<String> prior)
     {
         Set<String> expected = new java.util.HashSet<>(prior);
         if ("analysis-only".equals(presetId) || "code-review".equals(presetId)) {
             expected.add("semantic_index");
+            expected.add("move_methods");
         }
         if ("analysis-only".equals(presetId)) { expected.add("semantic_search"); }
         return expected;

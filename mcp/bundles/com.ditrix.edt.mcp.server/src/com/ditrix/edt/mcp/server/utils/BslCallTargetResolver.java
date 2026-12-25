@@ -12,12 +12,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.ResourceSet;
 import org.eclipse.emf.ecore.util.EcoreUtil;
+import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 import org.eclipse.xtext.service.OperationCanceledError;
 
@@ -25,9 +27,13 @@ import com._1c.g5.v8.dt.bsl.model.BslContextDefMethod;
 import com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.FeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.FeatureEntry;
+import com._1c.g5.v8.dt.bsl.model.ForStatement;
+import com._1c.g5.v8.dt.bsl.model.ImplicitVariable;
 import com._1c.g5.v8.dt.bsl.model.Invocation;
 import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
+import com._1c.g5.v8.dt.bsl.model.PreprocessorConditional;
+import com._1c.g5.v8.dt.bsl.model.SimpleStatement;
 import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
 import com._1c.g5.v8.dt.bsl.model.Variable;
 import com._1c.g5.v8.dt.bsl.resource.DynamicFeatureAccessComputer;
@@ -44,14 +50,18 @@ public final class BslCallTargetResolver
     /** A possible static target, a proven different target, or a semantic gap. */
     public enum Match { MATCH, NO_MATCH, UNRESOLVED }
 
-    /** The exact BSL declaration, including its module kind and export visibility. */
+    /**
+     * The exact BSL declaration, including its module kind and export visibility.
+     * For a removed declaration the URI is absent. Only the bounded shape fallback can match it,
+     * and an answer pointing elsewhere still rules it out.
+     */
     public record Target(URI uri, String name, String modulePath, boolean exported)
     {
         public Target
         {
             // Preserve source-relative input, including roots other than src. For an absolute
             // input use the declaration's project/source-folder boundary, not a /src/ substring.
-            modulePath = BslModuleFiles.looksLikeAbsolutePath(modulePath) && uri.isPlatformResource()
+            modulePath = uri != null && BslModuleFiles.looksLikeAbsolutePath(modulePath) && uri.isPlatformResource()
                 && uri.segmentCount() > 3
                 ? String.join("/", uri.segmentsList().subList(3, uri.segmentCount())) //$NON-NLS-1$
                 : modulePath.replace('\\', '/');
@@ -131,12 +141,8 @@ public final class BslCallTargetResolver
         }
         var provider = IResourceServiceProvider.Registry.INSTANCE.getResourceServiceProvider(resource.getURI());
         var computer = provider == null ? null : provider.get(DynamicFeatureAccessComputer.class);
-        EObject scope = access.eContainer();
-        while (scope != null && !(scope instanceof Environmental))
-        {
-            scope = scope.eContainer();
-        }
-        if (computer == null || !(scope instanceof Environmental environment))
+        Environmental environment = environmentOf(access);
+        if (computer == null || environment == null)
         {
             return Collections.emptyList();
         }
@@ -145,6 +151,16 @@ public final class BslCallTargetResolver
         return parts.isEmpty() ? Collections.emptyList()
             : computer.getObjectForPartByIndex(parts, parts.size() - 1, environment.environments(), true,
                 () -> expired.getAsBoolean() || Thread.currentThread().isInterrupted());
+    }
+
+    /** EDT's actual caller environments include both the enclosing pragma and preprocessor branch. */
+    public static Environmental environmentOf(FeatureAccess access)
+    {
+        for (EObject scope = access.eContainer(); scope != null; scope = scope.eContainer())
+        {
+            if (scope instanceof Environmental environment) return environment;
+        }
+        return null;
     }
 
     /** Resolve only after the caller's cheap name filter; do not repeat this per target. */
@@ -180,7 +196,11 @@ public final class BslCallTargetResolver
             {
                 throw failure;
             }
-            return new ResolvedCall(invocation, Collections.emptyList());
+            // A read-only hierarchy can still show a shape match. A refactoring must distinguish
+            // a failed lookup from an unlinked, syntactically unambiguous common-module call.
+            ResolvedCall result = new ResolvedCall(invocation, Collections.emptyList());
+            result.unknown = true;
+            return result;
         }
     }
 
@@ -222,6 +242,21 @@ public final class BslCallTargetResolver
         private final Set<URI> identities = new HashSet<>();
         private boolean unknown;
         private boolean answered;
+        private boolean nativeMethod;
+        private boolean missingStaticLink;
+
+        /** A deleted local declaration can leave an unresolved Xtext link instead of an empty list.
+         * A failed lookup, a native method or even one resolved alternative never qualifies. */
+        public boolean missingLocalDeclaration()
+        {
+            return missingStaticLink && !answered && invocation.getMethodAccess() instanceof StaticFeatureAccess;
+        }
+
+        /** A refactoring cannot edit one call differently in different compilation contexts. */
+        public boolean ambiguousForEdit()
+        {
+            return unknown || identities.size() > 1 || (nativeMethod && !identities.isEmpty());
+        }
 
         /** Every semantic entry must be known; shape fallback never proves completeness. */
         public boolean hasCompleteSemanticTargets()
@@ -255,10 +290,15 @@ public final class BslCallTargetResolver
         private ResolvedCall(Invocation invocation, List<FeatureEntry> entries)
         {
             this.invocation = invocation;
+            missingStaticLink = !entries.isEmpty();
             resourceSet = invocation.eResource() == null ? null : invocation.eResource().getResourceSet();
             for (FeatureEntry entry : entries)
             {
                 EObject feature = entry.getFeature();
+                if (feature != null && !feature.eIsProxy())
+                {
+                    missingStaticLink = false;
+                }
                 URI uri = null;
                 if (feature instanceof Method)
                 {
@@ -272,6 +312,7 @@ public final class BslCallTargetResolver
                 {
                     // A native platform method is a known non-BSL target.
                     answered = true;
+                    nativeMethod = true;
                     continue;
                 }
                 if (uri == null || uri.fragment() == null || uri.isRelative())
@@ -294,7 +335,7 @@ public final class BslCallTargetResolver
             {
                 return Match.NO_MATCH;
             }
-            if (identities.contains(normalize(target.uri())))
+            if (target.uri() != null && identities.contains(normalize(target.uri())))
             {
                 return Match.MATCH;
             }
@@ -393,7 +434,8 @@ public final class BslCallTargetResolver
             return null;
         }
 
-        private static boolean isShadowed(StaticFeatureAccess qualifier)
+        /** Whether a receiver could be a variable, even if a call's inferred type is the common module. */
+        public static boolean isShadowed(StaticFeatureAccess qualifier)
         {
             for (FeatureEntry entry : qualifier.getFeatureEntries())
             {
@@ -402,10 +444,72 @@ public final class BslCallTargetResolver
                     return true;
                 }
             }
-            EObject scope = qualifier.eContainer();
+            return variableInScope(qualifier, qualifier.getName());
+        }
+
+        /** Also used before inserting a new qualifier at a call site. */
+        public static boolean variableInScope(EObject site, String name)
+        {
+            return variableInScope(site, name, binding -> true);
+        }
+
+        /**
+         * The hierarchy's conservative shadow check ranges over all branches. A move can only leave a
+         * shadowed call alone when its binding covers this site. A synthetic implicit variable is attached
+         * to the whole block, so use its actual assignment or loop header to locate the declaring branch.
+         */
+        public static boolean ambiguousShadow(StaticFeatureAccess qualifier)
+        {
+            for (FeatureEntry entry : qualifier.getFeatureEntries())
+            {
+                if (!(entry.getFeature() instanceof Variable))
+                {
+                    return true;
+                }
+            }
+            return !variableInScope(qualifier, qualifier.getName(), binding -> covers(binding, qualifier));
+        }
+
+        /** A branch-local declaration must not hide a module variable in another branch of a moved method. */
+        public static boolean declaresLocal(Method method, StaticFeatureAccess site)
+        {
+            String name = site.getName();
+            return method.getFormalParams().stream().anyMatch(parameter -> name.equalsIgnoreCase(parameter.getName()))
+                || method.allDeclareStatements().stream().flatMap(statement -> statement.getVariables().stream())
+                    .anyMatch(variable -> name.equalsIgnoreCase(variable.getName()) && covers(variable, site));
+        }
+
+        private static boolean covers(EObject binding, EObject site)
+        {
+            if (binding instanceof ImplicitVariable)
+            {
+                return false;
+            }
+            if (!(binding instanceof Variable))
+            {
+                var declaration = NodeModelUtils.getNode(binding);
+                var reference = NodeModelUtils.getNode(site);
+                if (declaration == null || reference == null || declaration.getOffset() > reference.getOffset())
+                {
+                    return false;
+                }
+            }
+            for (EObject parent = binding.eContainer(); parent != null; parent = parent.eContainer())
+            {
+                if (parent instanceof PreprocessorConditional && !EcoreUtil.isAncestor(parent, site))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static boolean variableInScope(EObject site, String name, Predicate<EObject> applies)
+        {
+            EObject scope = site;
             while (scope != null)
             {
-                if ((scope instanceof Method || scope instanceof Module) && declaresVariable(scope, qualifier.getName()))
+                if ((scope instanceof Method || scope instanceof Module) && declaresVariable(scope, name, applies))
                 {
                     return true;
                 }
@@ -414,7 +518,7 @@ public final class BslCallTargetResolver
             return false;
         }
 
-        private static boolean declaresVariable(EObject scope, String name)
+        private static boolean declaresVariable(EObject scope, String name, Predicate<EObject> applies)
         {
             var contents = scope.eAllContents();
             while (contents.hasNext())
@@ -424,7 +528,21 @@ public final class BslCallTargetResolver
                 {
                     contents.prune();
                 }
-                else if (next instanceof Variable variable && name.equalsIgnoreCase(variable.getName()))
+                else if (next instanceof Variable variable && name.equalsIgnoreCase(variable.getName())
+                    && applies.test(variable))
+                {
+                    return true;
+                }
+                // Before linking, an implicit local has no Variable yet. Its assignment or loop
+                // binding is already in the syntax tree. A member assignment binds no local.
+                else if (next instanceof SimpleStatement statement && statement.getRight() != null
+                    && statement.getLeft() instanceof StaticFeatureAccess left && name.equalsIgnoreCase(left.getName())
+                    && applies.test(left))
+                {
+                    return true;
+                }
+                else if (next instanceof ForStatement loop && loop.getVariableAccess() != null
+                    && name.equalsIgnoreCase(loop.getVariableAccess().getName()) && applies.test(loop.getVariableAccess()))
                 {
                     return true;
                 }

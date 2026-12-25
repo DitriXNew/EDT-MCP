@@ -431,6 +431,31 @@ public class BslCallTargetResolverTest
             .match(target("CommonModules/Calc/Module.bsl"), false));
     }
     @Test
+    public void assignmentAndLoopBindImplicitLocalsEvenBeforeDerivedStateIsInstalled()
+    {
+        Target method = target("CommonModules/Calc/Module.bsl");
+        var call = variableCall("CALC", method.name());
+        var scope = moduleWithCall(call).getMethods().get(0);
+        assertEquals(MATCH, unavailable.resolve(call, () -> false).match(method, false));
+
+        var left = BSL.createStaticFeatureAccess();
+        left.setName("Calc");
+        var assignment = BSL.createSimpleStatement();
+        assignment.setLeft(left);
+        assignment.setRight(BSL.createUndefinedLiteral());
+        scope.getStatements().add(0, assignment);
+        assertEquals(UNRESOLVED, unavailable.resolve(call, () -> false).match(method, false));
+
+        scope.getStatements().remove(0);
+        var loop = BSL.createForEachStatement();
+        loop.setVariableAccess(left);
+        scope.getStatements().add(0, loop);
+        assertEquals(UNRESOLVED, unavailable.resolve(call, () -> false).match(method, false));
+        left.setName("Another");
+        assertEquals(MATCH, unavailable.resolve(call, () -> false).match(method, false));
+    }
+
+    @Test
     public void topLevelEdtManagerKindsAreCoveredByTheFallbackCatalogue()
     {
         var configuration = com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.eINSTANCE.getConfiguration();

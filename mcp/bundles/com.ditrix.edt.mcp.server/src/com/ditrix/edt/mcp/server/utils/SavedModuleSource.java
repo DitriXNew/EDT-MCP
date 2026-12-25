@@ -133,17 +133,27 @@ public final class SavedModuleSource
     {
         try
         {
-            IResourceServiceProvider services =
-                IResourceServiceProvider.Registry.INSTANCE.getResourceServiceProvider(uri);
-            IExternalContentSupport.IExternalContentProvider provider = services == null ? null
-                : services.get(IExternalContentSupport.IExternalContentProvider.class);
-            return provider != null && provider.hasContent(uri);
+            return hasEditorContent(uri);
         }
         catch (RuntimeException | LinkageError e)
         {
             // No dirty-state manager is bound for this language: no editor can hold unsaved changes.
             return false;
         }
+    }
+
+    /** A batch edit may not silently treat an editor check that threw as a clean editor. */
+    public static boolean dirtyForWrite(IFile file)
+    {
+        return HostKind.current() != HostKind.HEADLESS && hasEditorContent(BslModuleModels.moduleUri(file));
+    }
+
+    private static boolean hasEditorContent(URI uri)
+    {
+        IResourceServiceProvider services = IResourceServiceProvider.Registry.INSTANCE.getResourceServiceProvider(uri);
+        IExternalContentSupport.IExternalContentProvider provider = services == null ? null
+            : services.get(IExternalContentSupport.IExternalContentProvider.class);
+        return provider != null && provider.hasContent(uri);
     }
 
     static boolean isBslModule(URI uri)

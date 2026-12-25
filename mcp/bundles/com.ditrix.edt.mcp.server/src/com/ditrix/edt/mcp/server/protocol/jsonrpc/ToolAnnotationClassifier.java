@@ -56,7 +56,7 @@ public final class ToolAnnotationClassifier
         "infobase_extensions", //$NON-NLS-1$
         // Stops (and restarts) a standalone server: every session and client of it ends.
         "standalone_server", //$NON-NLS-1$
-        "rename_metadata_object", //$NON-NLS-1$
+        "move_methods", "rename_metadata_object", //$NON-NLS-1$
         "delete_project", //$NON-NLS-1$
         "delete_launch_config", //$NON-NLS-1$
         "delete_infobase", //$NON-NLS-1$
