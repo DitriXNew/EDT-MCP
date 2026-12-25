@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.DcsAddress;
 import com.ditrix.edt.mcp.server.utils.DcsXmlChunkUpload;
@@ -164,9 +165,12 @@ public class DcsToolChunkedReplaceTest
     {
         String building = "Project is building: please wait and retry."; //$NON-NLS-1$
         var previous = DcsDispatch.writeGate;
+        String application = System.getProperty("eclipse.application"); //$NON-NLS-1$
         try
         {
-            // The real commit path: only the hash probe is stubbed.
+            // The real commit path: only the hash probe is stubbed, and the headless host runs the work in place,
+            // so no display is needed on a build machine.
+            System.setProperty("eclipse.application", HostKind.APPLICATION_ID); //$NON-NLS-1$
             DcsTool tool = new DcsTool()
             {
                 @Override
@@ -187,6 +191,14 @@ public class DcsToolChunkedReplaceTest
         finally
         {
             DcsDispatch.writeGate = previous;
+            if (application == null)
+            {
+                System.clearProperty("eclipse.application"); //$NON-NLS-1$
+            }
+            else
+            {
+                System.setProperty("eclipse.application", application); //$NON-NLS-1$
+            }
         }
     }
 
