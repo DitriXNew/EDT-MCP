@@ -78,6 +78,22 @@ public final class BoundedJob
             endNanos = nanoTime.getAsLong() + TimeUnit.MILLISECONDS.toNanos(Math.max(1L, timeoutMs));
         }
 
+        /**
+         * A deadline that ends at the same instant on the same clock, for one of several jobs sharing this budget:
+         * ending that job closes the copy, not this deadline.
+         */
+        public synchronized Deadline copy()
+        {
+            return new Deadline(this);
+        }
+
+        private Deadline(Deadline source)
+        {
+            nanoTime = source.nanoTime;
+            endNanos = source.endNanos;
+            closed = source.closed;
+        }
+
         /** Returns false after expiry, completion or cancellation; never revives an expired phase. */
         public synchronized boolean startPhase(long timeoutMs)
         {

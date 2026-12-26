@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
-import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
@@ -57,8 +56,7 @@ public final class ReferenceSearchBound
     private final boolean bounded;
     private final int limit;
     private final long budgetMillis;
-    private final long deadlineNanos;
-    private final LongSupplier nanoClock;
+    private final BoundedJob.Deadline deadline;
     private final BooleanSupplier cancelled;
     private StopReason stopReason = StopReason.NONE;
 
@@ -68,8 +66,7 @@ public final class ReferenceSearchBound
         this.bounded = bounded;
         this.limit = limit;
         this.budgetMillis = budgetMillis;
-        this.deadlineNanos = nanoClock.getAsLong() + TimeUnit.MILLISECONDS.toNanos(budgetMillis);
-        this.nanoClock = nanoClock;
+        this.deadline = new BoundedJob.Deadline(budgetMillis, nanoClock);
         this.cancelled = cancelled;
     }
 
@@ -163,11 +160,11 @@ public final class ReferenceSearchBound
     /** @return whether the search may work on: not cancelled and in time; unlike {@link #shouldStop} it stops nothing */
     public boolean timeLeft()
     {
-        return !bounded || !cancelled.getAsBoolean() && nanoClock.getAsLong() - deadlineNanos < 0;
+        return !bounded || !cancelled.getAsBoolean() && deadline.remainingMs() > 0L;
     }
 
     /**
-     * A deadline at the end of this bound's budget, on its clock, for a wait that cannot poll the bound.
+     * A copy of this bound's deadline, for a wait that cannot poll the bound.
      *
      * @return the deadline; an unbounded search has none
      */
@@ -177,9 +174,7 @@ public final class ReferenceSearchBound
         {
             throw new IllegalStateException("an unbounded search has no deadline"); //$NON-NLS-1$
         }
-        // Rounded up, so a wait that ended there finds no time left.
-        return new BoundedJob.Deadline(
-            TimeUnit.NANOSECONDS.toMillis(deadlineNanos - nanoClock.getAsLong() - 1L) + 1L, nanoClock);
+        return deadline.copy();
     }
 
     /**
