@@ -5,6 +5,7 @@
  */
 package com.ditrix.edt.mcp.server.utils;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -34,6 +35,18 @@ public class ProjectStateCheckerActiveComputationTest
     @Test public void aNonIdlePipelineIsWorking()
     {
         assertNotNull(ProjectStateChecker.activeComputationOrNull(manager(false, true, false)));
+    }
+
+    /** The pipeline is read again for the wording; one that ended in between is not described as ready. */
+    @Test public void aPipelineThatEndsBeforeItIsDescribedIsNotCalledReady()
+    {
+        IDerivedDataManager manager = manager(false, true, false);
+        when(manager.isIdle()).thenReturn(false, true);
+        assertEquals("Project is building: its derived-data pipeline was working when checked and ended before EDT "
+            + "could say what it computed", ProjectStateChecker.activeComputationOrNull(manager));
+        when(manager.isIdle()).thenReturn(false);
+        assertEquals("Project is building: stage NORMAL, pipeline WAITING_STAGE_PROCCESING_END",
+            ProjectStateChecker.activeComputationOrNull(manager));
     }
 
     @Test public void modelSyncOverIncompleteDataIsWorking()

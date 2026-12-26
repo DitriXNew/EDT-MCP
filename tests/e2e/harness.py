@@ -810,6 +810,14 @@ def _call_timeout_message(cause, method=None, params=None):
             % (CALL_TIMEOUT, cause))
 
 
+def _clean_refused_as_busy(result):
+    """clean_project began nothing because a project of the configuration is still building. Told by its fields:
+    the clause that names the state of a busy project has several wordings."""
+    payload = result.structured
+    return (isinstance(payload, dict) and bool(payload.get("busyProjects"))
+            and str(payload.get("error")).startswith("EDT did not start the clean build: "))
+
+
 def _is_transient_building(result):
     """Whether a Result is the transient derived-data "Project is building ... please wait
     and retry" refusal — surfaced in any channel (an isError text, or a structured
@@ -826,6 +834,8 @@ def _is_transient_building(result):
     # Neither is a finished job's error: polling it again changes nothing.
     if failed_job(result) is not None:
         return False
+    if _clean_refused_as_busy(result):
+        return True
     return bool(_BUILDING_REFUSAL_RE.search(result.error_text()))
 
 
