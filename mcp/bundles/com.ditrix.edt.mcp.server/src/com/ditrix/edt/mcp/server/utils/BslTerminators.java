@@ -88,7 +88,7 @@ final class BslTerminators
     static boolean precededByMemberDot(String line, int index)
     {
         int i = index - 1;
-        while (i >= 0 && Character.isWhitespace(line.charAt(i)))
+        while (i >= 0 && isBslSpace(line.charAt(i)))
         {
             i--;
         }
@@ -112,7 +112,7 @@ final class BslTerminators
     private static boolean isMemberAccessDot(String line, int dot)
     {
         int base = dot - 1;
-        while (base >= 0 && Character.isWhitespace(line.charAt(base)))
+        while (base >= 0 && isBslSpace(line.charAt(base)))
         {
             base--;
         }
@@ -167,7 +167,7 @@ final class BslTerminators
         for (int i = index - 1; i >= 0; i--)
         {
             String line = lines.get(i);
-            if (line != null && !line.trim().isEmpty())
+            if (line != null && !BslLiteralScanner.trim(line).isEmpty())
             {
                 return endsWithMemberDot(line);
             }

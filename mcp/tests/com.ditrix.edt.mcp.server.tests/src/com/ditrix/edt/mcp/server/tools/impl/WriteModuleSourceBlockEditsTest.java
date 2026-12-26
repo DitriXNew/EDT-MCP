@@ -552,6 +552,21 @@ public class WriteModuleSourceBlockEditsTest
         assertEquals("Procedure A()\n\tX = 3;\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
     }
 
+    /** The method modes address a method the module itself writes with no-break spaces, its directive included. */
+    @Test
+    public void aMethodWrittenWithNoBreakSpacesIsAddressed() throws Exception
+    {
+        IFile file = tree.module("src/" + MODULE, //$NON-NLS-1$
+            "\u00A0&AtServer\n\u00A0Procedure\u00A0A()\n\tX = 1;\n\u00A0EndProcedure\u00A0\n"); //$NON-NLS-1$
+        hashOf(write(Map.of("mode", "insertBefore", "methodName", "A", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "source", "Procedure B()\nEndProcedure", "expectedHash", readHash()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("Procedure B()\nEndProcedure\n\n" //$NON-NLS-1$
+            + "\u00A0&AtServer\n\u00A0Procedure\u00A0A()\n\tX = 1;\n\u00A0EndProcedure\u00A0\n", tree.text(file)); //$NON-NLS-1$
+        hashOf(write(Map.of("mode", "replaceMethod", "methodName", "A", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "source", "Procedure A()\nEndProcedure", "expectedHash", readHash()))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("Procedure B()\nEndProcedure\n\nProcedure A()\nEndProcedure\n", tree.text(file)); //$NON-NLS-1$
+    }
+
     /** In a module separated by bare carriage returns, a searchReplace lands on the line the reader counts. */
     @Test
     public void aSearchReplaceInACarriageReturnModuleCountsItsLines() throws Exception

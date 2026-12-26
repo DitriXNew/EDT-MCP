@@ -35,31 +35,45 @@ public final class BslModuleUtils
     /** Dummy BSL URI for IResourceServiceProvider lookup */
     public static final URI BSL_LOOKUP_URI = URI.createURI("/nopr/module.bsl"); //$NON-NLS-1$
 
+    /** BSL whitespace: a no-break space counts too. */
+    public static final String BSL_SPACE = "[\\s\\u00A0]"; //$NON-NLS-1$
+
+    /** A BSL identifier: the name of a method. */
+    private static final String IDENTIFIER = "[\\p{L}_][\\p{L}\\p{N}_]*"; //$NON-NLS-1$
+
+    /** The optional Async before a declaration keyword, with the whitespace after it, in both dialects. */
+    private static final String ASYNC_PREFIX =
+        "(?:\u0410\u0441\u0438\u043D\u0445" + BSL_SPACE + "+|Async" + BSL_SPACE + "+)?"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+
+    /** The optional Async and the Procedure / Function keyword as a whole word, in both dialects. */
+    public static final String METHOD_KEYWORD = ASYNC_PREFIX
+        + "(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)(?![\\p{L}\\p{N}_])"; //$NON-NLS-1$
+
     /** Regex for BSL method start (Процедура/Функция / Procedure/Function, with an optional leading
      * Асинх/Async modifier - platform async methods). Group 1 = method name, group 2 = params text after '(' */
     public static final Pattern METHOD_START_PATTERN = Pattern.compile(
-        "^\\s*(?:\u0410\u0441\u0438\u043D\u0445\\s+|Async\\s+)?(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)\\s*\\((.*)$", //$NON-NLS-1$
+        "^" + BSL_SPACE + "*" + METHOD_KEYWORD + BSL_SPACE + "+(" + IDENTIFIER + ")" + BSL_SPACE + "*\\((.*)$", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /** Regex for a BSL procedure end. The right boundary prevents an identifier such as
      * {@code EndProcedureResult} from being mistaken for the terminator. */
     public static final Pattern PROCEDURE_END_PATTERN = Pattern.compile(
-        "^\\s*(?:\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B|EndProcedure)(?![\\p{L}\\p{N}_])", //$NON-NLS-1$
+        "^" + BSL_SPACE + "*(?:\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B|EndProcedure)(?![\\p{L}\\p{N}_])", //$NON-NLS-1$ //$NON-NLS-2$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /** Regex for a BSL function end, with the same identifier boundary as procedures. */
     public static final Pattern FUNCTION_END_PATTERN = Pattern.compile(
-        "^\\s*(?:\u041A\u043E\u043D\u0435\u0446\u0424\u0443\u043D\u043A\u0446\u0438\u0438|EndFunction)(?![\\p{L}\\p{N}_])", //$NON-NLS-1$
+        "^" + BSL_SPACE + "*(?:\u041A\u043E\u043D\u0435\u0446\u0424\u0443\u043D\u043A\u0446\u0438\u0438|EndFunction)(?![\\p{L}\\p{N}_])", //$NON-NLS-1$ //$NON-NLS-2$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /** Regex for either BSL method terminator, kept for existing fallback consumers. */
     public static final Pattern METHOD_END_PATTERN = Pattern.compile(
-        "^\\s*(?:\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B|\u041A\u043E\u043D\u0435\u0446\u0424\u0443\u043D\u043A\u0446\u0438\u0438|EndProcedure|EndFunction)(?![\\p{L}\\p{N}_])", //$NON-NLS-1$
+        "^" + BSL_SPACE + "*(?:\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B|\u041A\u043E\u043D\u0435\u0446\u0424\u0443\u043D\u043A\u0446\u0438\u0438|EndProcedure|EndFunction)(?![\\p{L}\\p{N}_])", //$NON-NLS-1$ //$NON-NLS-2$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /** Regex for function keyword check (Функция / Function, optional leading Асинх/Async) */
     public static final Pattern FUNC_KEYWORD_PATTERN = Pattern.compile(
-        "^\\s*(?:\u0410\u0441\u0438\u043D\u0445\\s+|Async\\s+)?(?:\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Function)\\s", //$NON-NLS-1$
+        "^" + BSL_SPACE + "*" + ASYNC_PREFIX + "(?:\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Function)" + BSL_SPACE, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /**
@@ -80,8 +94,7 @@ public final class BslModuleUtils
      * </p>
      */
     public static final Pattern UNADDRESSABLE_DECLARATION_PATTERN = Pattern.compile(
-        "^\\s*(?:\u0410\u0441\u0438\u043D\u0445\\s+|Async\\s+)?(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)"
-            + "(?!\\p{L}|\\p{N}|_)\\s+[\\p{L}_][\\p{L}\\p{N}_]*\\s*$", //$NON-NLS-1$
+        "^" + BSL_SPACE + "*" + METHOD_KEYWORD + BSL_SPACE + "+" + IDENTIFIER + BSL_SPACE + "*$", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /**
@@ -90,7 +103,7 @@ public final class BslModuleUtils
      * would leave the modifier behind, binding to whatever is written in its place.
      */
     static final Pattern ASYNC_MODIFIER_LINE_PATTERN = Pattern.compile(
-        "^\\s*(?:\u0410\u0441\u0438\u043D\u0445|Async)\\s*$", //$NON-NLS-1$
+        "^" + BSL_SPACE + "*(?:\u0410\u0441\u0438\u043D\u0445|Async)" + BSL_SPACE + "*$", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /**
@@ -106,18 +119,11 @@ public final class BslModuleUtils
         "(?<![.\\p{L}\\p{N}_])(?:\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B|\u041A\u043E\u043D\u0435\u0446\u0424\u0443\u043D\u043A\u0446\u0438\u0438|EndProcedure|EndFunction)(?![\\p{L}\\p{N}_])", //$NON-NLS-1$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
-    /** BSL whitespace: a no-break space counts too. */
-    public static final String BSL_SPACE = "[\\s\\u00A0]"; //$NON-NLS-1$
-
     /**
      * One directive before a method keyword, with optional arguments, and the whitespace after it, as in
      * {@code &Before("Base") }. A pattern decides itself whether the directives are required or optional.
      */
     public static final String DIRECTIVE_PREFIX = "&[\\p{L}\\p{N}_]+(?:\\([^)]*\\))?" + BSL_SPACE + "+"; //$NON-NLS-1$ //$NON-NLS-2$
-
-    /** The optional Async and the Procedure / Function keyword as a whole word, in both dialects. */
-    public static final String METHOD_KEYWORD = "(?:\u0410\u0441\u0438\u043D\u0445" + BSL_SPACE + "+|Async" + BSL_SPACE + "+)?" //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        + "(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)(?![\\p{L}\\p{N}_])"; //$NON-NLS-1$
 
     /**
      * A declaration sharing its line with the pragma(s) that annotate it
@@ -143,12 +149,12 @@ public final class BslModuleUtils
 
     /** Regex for region start (#Область / #Region) */
     public static final Pattern REGION_START_PATTERN = Pattern.compile(
-        "^\\s*#(?:\u041e\u0431\u043b\u0430\u0441\u0442\u044c|Region)\\s+(\\S+)", //$NON-NLS-1$
+        "^" + BSL_SPACE + "*#(?:\u041e\u0431\u043b\u0430\u0441\u0442\u044c|Region)" + BSL_SPACE + "+([^\\s\\u00A0]+)", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /** Regex for region end (#КонецОбласти / #EndRegion) */
     public static final Pattern REGION_END_PATTERN = Pattern.compile(
-        "^\\s*#(?:\u041a\u043e\u043d\u0435\u0446\u041e\u0431\u043b\u0430\u0441\u0442\u0438|EndRegion)", //$NON-NLS-1$
+        "^" + BSL_SPACE + "*#(?:\u041a\u043e\u043d\u0435\u0446\u041e\u0431\u043b\u0430\u0441\u0442\u0438|EndRegion)", //$NON-NLS-1$ //$NON-NLS-2$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /**
@@ -255,7 +261,8 @@ public final class BslModuleUtils
      * blank tail ending in a stray character.
      * </p>
      */
-    private static final Pattern METHOD_END_TAIL_PATTERN = Pattern.compile("^\\s*+(?:;\\s*+)?(?://.*)?$"); //$NON-NLS-1$
+    private static final Pattern METHOD_END_TAIL_PATTERN = Pattern.compile(
+        "^" + BSL_SPACE + "*+(?:;" + BSL_SPACE + "*+)?(?://.*)?$"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     /**
      * The first line that declares a SECOND method after the one it opens with, or -1.

@@ -1264,6 +1264,58 @@ public class BslModuleUtilsTest
         }
     }
 
+    /** Methods, their preamble, Export and regions are found with a no-break space wherever BSL takes a space. */
+    @Test
+    public void testANoBreakSpaceSeparatesTokensInBothDialects()
+    {
+        for (List<String> lines : List.of(
+            List.of("\u00A0#Region\u00A0Main\u00A0", "\u00A0// Doc", "\u00A0&AtServer", "\u00A0Async\u00A0", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                "\u00A0Function\u00A0A\u00A0()\u00A0Export", "\u00A0EndFunction\u00A0;\u00A0", "\u00A0#EndRegion", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "Async\u00A0Procedure\u00A0B()", "\u00A0EndProcedure"), //$NON-NLS-1$ //$NON-NLS-2$
+            List.of("\u00A0#\u041E\u0431\u043B\u0430\u0441\u0442\u044C\u00A0Main\u00A0", "\u00A0// Doc", //$NON-NLS-1$ //$NON-NLS-2$
+                "\u00A0&\u041D\u0430\u0421\u0435\u0440\u0432\u0435\u0440\u0435", "\u00A0\u0410\u0441\u0438\u043D\u0445\u00A0", //$NON-NLS-1$ //$NON-NLS-2$
+                "\u00A0\u0424\u0443\u043D\u043A\u0446\u0438\u044F\u00A0A\u00A0()\u00A0\u042D\u043A\u0441\u043F\u043E\u0440\u0442", //$NON-NLS-1$
+                "\u00A0\u041A\u043E\u043D\u0435\u0446\u0424\u0443\u043D\u043A\u0446\u0438\u0438\u00A0;\u00A0", //$NON-NLS-1$
+                "\u00A0#\u041A\u043E\u043D\u0435\u0446\u041E\u0431\u043B\u0430\u0441\u0442\u0438", //$NON-NLS-1$
+                "\u0410\u0441\u0438\u043D\u0445\u00A0\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430\u00A0B()", //$NON-NLS-1$
+                "\u00A0\u041A\u043E\u043D\u0435\u0446\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u044B"))) //$NON-NLS-1$
+        {
+            assertEquals(-1, BslModuleUtils.unaddressableDeclarationLine(lines));
+            List<BslModuleUtils.MethodSpan> spans = BslModuleUtils.findMethodSpansViaText(lines);
+            assertEquals(2, spans.size());
+            BslModuleUtils.MethodSpan a = spans.get(0);
+            assertEquals("A", a.name); //$NON-NLS-1$
+            assertTrue(a.isFunction && a.complete);
+            assertEquals("the preamble belongs to the method", 1, a.startLine); //$NON-NLS-1$
+            assertEquals(4, a.declarationLine);
+            assertEquals(5, a.endLine);
+            BslModuleUtils.MethodSpan b = spans.get(1);
+            assertEquals("B", b.name); //$NON-NLS-1$
+            assertTrue(!b.isFunction && b.complete);
+            assertEquals(7, b.startLine);
+            assertTrue(BslExports.isExportDeclaration(BslSyntaxChecker.maskLiteralsAndComments(lines), 4, 5));
+            assertEquals("Main", BslRegions.findRegionForLine(lines, 5)); //$NON-NLS-1$
+            assertNull(BslRegions.findRegionForLine(lines, 8));
+        }
+    }
+
+    /** The refusals see through a no-break space too, and a member name after a dot stays no declaration. */
+    @Test
+    public void testANoBreakSpaceDoesNotHideAnUnaddressableDeclaration()
+    {
+        assertEquals("a method declaration split across lines", //$NON-NLS-1$
+            BslModuleUtils.unaddressable(List.of("Procedure\u00A0A\u00A0", "()", "EndProcedure")).what); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        assertEquals("a declaration whose name is on the next line", //$NON-NLS-1$
+            BslModuleUtils.unaddressable(List.of("\u0424\u0443\u043D\u043A\u0446\u0438\u044F\u00A0", "A()", //$NON-NLS-1$ //$NON-NLS-2$
+                "\u041A\u043E\u043D\u0435\u0446\u0424\u0443\u043D\u043A\u0446\u0438\u0438")).what); //$NON-NLS-1$
+        assertEquals(0, BslModuleUtils.secondDeclarationOnLine(List.of("Procedure A() Function\u00A0B()"))); //$NON-NLS-1$
+        List<String> member = List.of("Procedure A()", "X = Object.\u00A0EndProcedure;", "Y = Object.\u00A0", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "Function And (Condition);", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals(-1, BslModuleUtils.unaddressableDeclarationLine(member));
+        assertEquals(1, BslModuleUtils.findMethodSpansViaText(member).size());
+        assertEquals(4, BslModuleUtils.findMethodSpansViaText(member).get(0).endLine);
+    }
+
     @Test
     public void testFuncKeywordPatternAcceptsAsyncPrefix()
     {

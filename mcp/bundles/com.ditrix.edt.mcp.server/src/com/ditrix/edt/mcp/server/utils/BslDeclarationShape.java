@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.BSL_SPACE;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.METHOD_END_PATTERN;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.METHOD_START_PATTERN;
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.isMethodTerminatorLine;
@@ -230,12 +231,12 @@ public final class BslDeclarationShape
 
     static boolean isBslSpace(char ch)
     {
-        // The same characters Java's \s matches, and deliberately NOT
+        // The characters of BslModuleUtils.BSL_SPACE, and deliberately NOT
         // Character.isWhitespace: that one accepts the C0 separators (U+001C..U+001F), so a
         // pragma line glued together with a FILE SEPARATOR would pass a walk written to replace
         // a \s pattern that rejected it.
         return ch == ' ' || ch == '\t' || ch == '\n'
-            || ch == 0x0B || ch == '\f' || ch == '\r';
+            || ch == 0x0B || ch == '\f' || ch == '\r' || ch == '\u00A0';
     }
 
     /**
@@ -265,7 +266,8 @@ public final class BslDeclarationShape
      * </p>
      */
     private static final Pattern ANY_DECLARATION_KEYWORD_PATTERN = Pattern.compile(
-        "(?<![\\p{L}\\p{N}_])(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)\\s+[\\p{L}_][\\p{L}\\p{N}_]*\\s*(?:\\(|$)", //$NON-NLS-1$
+        "(?<![\\p{L}\\p{N}_])(?:\u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430|\u0424\u0443\u043D\u043A\u0446\u0438\u044F|Procedure|Function)" + BSL_SPACE //$NON-NLS-1$
+            + "+[\\p{L}_][\\p{L}\\p{N}_]*" + BSL_SPACE + "*(?:\\(|$)", //$NON-NLS-1$ //$NON-NLS-2$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private static int identifierEnd(String trimmed, int i)
