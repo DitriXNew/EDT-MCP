@@ -947,6 +947,18 @@ class Effects(unittest.TestCase):
         empty = Answer({"result": {"content": [{"type": "text", "text": "OK - "}], "structuredContent": {"events": [], "returned": 2, "matched": 5}}})
         self.assertFalse(passes(events, empty, full), "counters alone are not the records")
 
+    def test_an_empty_success_passes_no_parameter_check_through_the_scan_itself(self) -> None:
+        class Server:
+            tools = {"get_bm_activity": {"name": "get_bm_activity", "inputSchema": {"properties": {"maxFrames": {}, "sampleMs": {}}}}}
+
+            def call(self, tool, args, timeout=None, follow=True):
+                if "maxFrames" in args:
+                    return Answer({"result": {"content": [], "isError": False}})
+                return md("## Activity\n\n" + "frame\n" * 50)
+        lab = Lab(Server(), [])
+        checks.params(lab)
+        self.assertEqual(next(c for c in lab.checks if c["id"] == "param.get_bm_activity.maxFrames")["status"], "fail")
+
     def test_lines_shown_are_lines_of_the_whole_answer(self) -> None:
         e = effect("search_in_code", "limit")
         lines = [f"CommonModule.Run Module:{i} [Procedure P]: Calc();" for i in range(1, 10)]

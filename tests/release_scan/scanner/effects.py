@@ -150,7 +150,11 @@ MAY_REFUSE = {("get_form_layout_snapshot", "refresh")}
 
 
 def passes(e: P, a: Answer, b: Answer | None, c: Answer | None = None) -> bool:
+    """The rules every row shares, then the row: no error (but where a refusal is allowed) and not empty:
+    a success with no text, data or image passes nothing, so a check of a shorter answer is not passed by none."""
     if a.error and (e.tool, e.param) not in MAY_REFUSE:
+        return False
+    if not a.error and not (a.text.strip() or a.data or a.image):
         return False
     return bool(e.test(a, b, c) if e.whole is not None else e.test(a, b))
 
