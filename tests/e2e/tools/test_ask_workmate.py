@@ -94,8 +94,14 @@ def test_ask_workmate_real_answer_or_actionable_environment_error():
         "waitSeconds": 5,
     })
 
-    assert_ok(result, "start Workmate background job")
-    status, job_id = _job_status_and_id(result.text)
+    if failed_job(result):
+        # The job failed within the start call: the same error a poll gives.
+        status, job_id = "failed", result.structured["jobId"]
+        assert result.structured["success"] is False, result.structured
+        assert failed_job(result)["owningTool"] == "ask_workmate", result.structured
+    else:
+        assert_ok(result, "start Workmate background job")
+        status, job_id = _job_status_and_id(result.text)
     for _ in range(7):
         if status != "running":
             break

@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -27,6 +28,7 @@ import org.eclipse.core.resources.IProject;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
@@ -970,11 +972,22 @@ public class AskWorkmateToolTest
         assertTrue(markdown.contains("## Progress")); //$NON-NLS-1$
     }
 
-    private static void assertJobFailedContains(String markdown, String... fragments)
+    /** A job that failed within the start call is an error of the shape get_job_status gives, not a snapshot. */
+    private static void assertJobFailedContains(String result, String... fragments)
     {
-        assertJobStatus(markdown, "failed"); //$NON-NLS-1$
-        assertTrue(markdown.contains("## Error")); //$NON-NLS-1$
-        assertContains(markdown, fragments);
+        assertTrue("Expected an error answer: " + result, ToolResult.isErrorPayload(result)); //$NON-NLS-1$
+        JsonObject answer = JsonParser.parseString(result).getAsJsonObject();
+        assertEquals(result, Set.of("success", "error", "jobId", "job"), answer.keySet()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertFalse(answer.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(answer.get("jobId").getAsString().isBlank()); //$NON-NLS-1$
+        assertContains(answer.get("error").getAsString(), fragments); //$NON-NLS-1$
+
+        JsonObject job = answer.getAsJsonObject("job"); //$NON-NLS-1$
+        assertEquals(result, Set.of("owningTool", "status", "elapsed", "progress"), job.keySet()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals("ask_workmate", job.get("owningTool").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("failed", job.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(job.getAsJsonArray("progress").get(0).getAsJsonObject().get("message").getAsString() //$NON-NLS-1$ //$NON-NLS-2$
+            .startsWith("Accepted the ")); //$NON-NLS-1$
     }
 
     private static void assertContains(String value, String... fragments)

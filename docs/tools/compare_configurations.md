@@ -27,8 +27,8 @@ Starts a **three-way** comparison of one project against two git revisions:
 | ancestor | the commit `ancestorRevision` points at |
 
 The call returns a `jobId` and the comparison keeps running in EDT. Poll it with
-`get_job_status`; the finished job's result is the report described below. Nothing is
-written to the project, and nothing is ever merged.
+`get_job_status`; the finished job's result is the report below. A failed job is answered
+as an error, by this call when it fails within `waitSeconds`. Nothing is written or merged.
 
 ## Parameter details
 

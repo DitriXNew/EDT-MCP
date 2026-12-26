@@ -16,6 +16,8 @@ MARKDOWN tool: the payload lands in r.text.
   start, finished:      "# Background job: done" + "## Result" + "# Comparison: `<project>`"
                         (the project name rides in a code span, so a name carrying a line
                         break cannot end the heading and start blocks of its own)
+  start, failed:        an error with jobId and job {owningTool, status, elapsed, progress},
+                        the shape get_job_status gives a failed job
   error:                {"success": false, "error": "..."} delivered as isError
 
 CI STRATEGY - WHY BOTH REVISIONS ARE "HEAD"
@@ -391,18 +393,23 @@ def test_unknown_project_is_actionable():
 def test_unresolvable_revision_names_the_value_and_the_fix():
     """A revision git cannot resolve must name the offending value, not just fail.
 
-    Reported on the JOB rather than as a structured error, and deliberately so: whether
-    a revision resolves is only knowable once the project's repository is open, which is
-    the job's work. What must not happen is a job that reports the failure as "still
-    running" - the platform's comparison status has no failed literal, so that is a real
-    way for this to break.
+    The job finds it out, so the start call answers the failed job: an error in both channels
+    with the job facts, not a success that says failed in its text and not a running job.
     """
     bogus = "no-such-revision-cmpcfg-zzz"
-    result = _start(otherRevision=bogus, waitSeconds=10)
-    assert_ok(result, "start with an unresolvable revision")
-    assert_contains(result.text, "# Background job: failed",
-                    "an unresolvable revision must fail the job, not leave it running")
-    assert_error_quality(result.text, names=[bogus], suggests=["list_git_branches"])
+    result = _start(otherRevision=bogus, waitSeconds=25)
+    error = assert_error(result, "start with an unresolvable revision")
+    assert_error_quality(error, names=[bogus], suggests=["list_git_branches"])
+    payload = result.structured
+    assert set(payload) == {"success", "error", "jobId", "job"}, payload
+    assert payload["success"] is False and payload["jobId"], payload
+    job = failed_job(result)
+    assert job and job["owningTool"] == "compare_configurations" and job["elapsed"], payload
+    assert job["progress"][0]["message"] == "Accepted the comparison request.", job
+    assert result.text.startswith(error), "the text channel carries the same error: %r" % result.text
+    # A poll of the same job gives the same answer.
+    polled = call("get_job_status", {"jobId": payload["jobId"], "waitSeconds": 0})
+    assert polled.structured == payload, "%r != %r" % (polled.structured, payload)
     assert_no_diff()
 
 

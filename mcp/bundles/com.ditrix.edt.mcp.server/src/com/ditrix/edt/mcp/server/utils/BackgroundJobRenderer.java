@@ -25,7 +25,7 @@ public final class BackgroundJobRenderer
     /** Precedes the owning tool's own answer, which ends the report. */
     public static final String RESULT_HEADING = "\n## Result\n\n"; //$NON-NLS-1$
 
-    /** Error-answer key of a polled FAILED job: its owner, status, elapsed time and progress journal. */
+    /** Error-answer key of a FAILED job: its owner, status, elapsed time and progress journal. */
     public static final String KEY_JOB = "job"; //$NON-NLS-1$
 
     private BackgroundJobRenderer()
@@ -34,13 +34,13 @@ public final class BackgroundJobRenderer
     }
 
     /**
-     * What a poll answers: the Markdown snapshot, or for a FAILED job the error its owning tool answers inline
+     * What a start call or a poll answers: the Markdown snapshot, or for a FAILED job its error
      * ({@link BackgroundJobPolling#failedAnswer}) with the snapshot facts under {@link #KEY_JOB}.
      *
      * @param job point-in-time snapshot
      * @return Markdown report or error result JSON
      */
-    public static String pollAnswer(JobSnapshot job)
+    public static String answer(JobSnapshot job)
     {
         if (job.getStatus() != BackgroundJobs.Status.FAILED)
         {

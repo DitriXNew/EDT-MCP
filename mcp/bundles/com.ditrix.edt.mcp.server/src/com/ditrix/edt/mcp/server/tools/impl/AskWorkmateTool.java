@@ -302,7 +302,7 @@ public class AskWorkmateTool implements IMcpTool
             {
                 return tooManyJobsError();
             }
-            return BackgroundJobRenderer.render(BackgroundJobPolling.await(jobs,
+            return BackgroundJobRenderer.answer(BackgroundJobPolling.await(jobs,
                 started.getId(), waitSeconds));
         }
         catch (RejectedExecutionException e)
@@ -518,7 +518,7 @@ public class AskWorkmateTool implements IMcpTool
             {
                 return tooManyJobsError();
             }
-            return BackgroundJobRenderer.render(BackgroundJobPolling.await(jobs,
+            return BackgroundJobRenderer.answer(BackgroundJobPolling.await(jobs,
                 started.getId(), waitSeconds));
         }
         catch (RejectedExecutionException e)
