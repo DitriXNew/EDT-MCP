@@ -297,6 +297,44 @@ public class ImportConfigurationFromXmlValidationTest
     }
 
     @Test
+    public void testDerivedRuntimeChecksHighestMappingBeforeImport() throws Exception
+    {
+        Files.writeString(dump.resolve("Configuration.xml"),
+            "<MetaDataObject version=\"2.4\"><Configuration/></MetaDataObject>");
+        registry = mock(IRuntimeRegistry.class);
+        IRuntime runtime = mock(IRuntime.class);
+        when(runtime.getVersion()).thenReturn(new Version("8.3.27"));
+        when(registry.getRuntimes()).thenReturn(List.of(runtime));
+        assertRefused("Runtime derived from importPath '8.3.10' is not supported by this EDT; supported: 8.3.27. "
+            + "Install support for this runtime in EDT or pass a supported platformVersion.");
+        verify(registry).getRuntime(new Version("8.3.10"));
+
+        params.put("platformVersion", "8.3.27");
+        when(registry.getRuntime(new Version("8.3.27"))).thenReturn(runtime);
+        assertImported("8.3.27", null);
+        assertEquals(1, runner.lookups);
+    }
+
+    @Test
+    public void testExternalObjectFormatCheckedOnBothSidesOfQueue() throws Exception
+    {
+        makeExternalDump();
+        Files.writeString(dump.resolve("Proc.xml"), "<MetaDataObject version=\"2.4\"/>");
+        registry = mock(IRuntimeRegistry.class);
+        when(registry.getRuntime(new Version("8.3.10"))).thenReturn(mock(IRuntime.class));
+        assertImported(null, null);
+        verify(registry, times(2)).getRuntime(new Version("8.3.10"));
+    }
+
+    @Test
+    public void testUnknownXmlFormatIsNotEchoed() throws Exception
+    {
+        Files.writeString(dump.resolve("Configuration.xml"), "<MetaDataObject version=\"private-token\"/>");
+        String refusal = assertRefused("EDT has no runtime mapping for the XML format in importPath.", "platformVersion");
+        assertFalse(refusal.contains("private-token"));
+    }
+
+    @Test
     public void testRegisteredRuntimeReachesRunner()
     {
         registry = mock(IRuntimeRegistry.class);
@@ -407,7 +445,7 @@ public class ImportConfigurationFromXmlValidationTest
             ImportConfigurationFromXmlTool.importClaimedAt(params.get("projectName")));
     }
 
-    private void assertRefused(String... fragments)
+    private String assertRefused(String... fragments)
     {
         String answer = execute();
         assertTrue("refusal must be error JSON: " + answer, answer.startsWith("{"));
@@ -423,6 +461,7 @@ public class ImportConfigurationFromXmlValidationTest
         assertEquals("refusal must precede CLI import", 0, runner.calls);
         assertNull("refusal must release its import claim",
             ImportConfigurationFromXmlTool.importClaimedAt(params.get("projectName")));
+        return answer;
     }
 
     private static String uniqueName()
@@ -433,6 +472,14 @@ public class ImportConfigurationFromXmlValidationTest
     private static final class RecordingRunner implements IImportRunner
     {
         int apiChecks;
+        int lookups;
+
+        @Override
+        public List<Version> runtimeVersions(String format)
+        {
+            lookups++;
+            return "2.4".equals(format) ? List.of(new Version("8.3.10"), new Version("8.3.9")) : List.of();
+        }
         int calls;
         String version;
         String base;

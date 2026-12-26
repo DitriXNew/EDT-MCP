@@ -586,6 +586,44 @@ def test_an_external_objects_export_root_is_refused_and_its_folder_imports_as_ex
 
 
 @e2e_test(tool="import_configuration_from_xml", kind="action")
+def test_unsupported_derived_runtime_is_refused_before_import():
+    name = "ZZImportRuntime" + uuid.uuid4().hex[:8]
+    with tempfile.TemporaryDirectory(prefix="edt_xml_format_") as folder:
+        args = {"importPath": rooted(folder), "projectName": name}
+        # Probe the registry before writing a dump. Even a supported runtime cannot import an empty folder.
+        probe = assert_error(import_xml_call(dict(args, platformVersion="8.3.10")), "runtime probe")
+        prefix = "platformVersion '8.3.10' is not supported by this EDT; supported: "
+        if probe.startswith(prefix):
+            supported, separator, _ = probe[len(prefix):].partition(". Omit platformVersion")
+            assert separator and supported, probe
+            version = "2.4"
+            want = ("Runtime derived from importPath '8.3.10' is not supported by this EDT; supported: "
+                    + supported + ". Install support for this runtime in EDT or pass a supported platformVersion.")
+        else:
+            assert_contains(probe, "neither Configuration.xml nor an external-object XML file", "supported runtime")
+            version = "unknown-format"
+            want = ("EDT has no runtime mapping for the XML format in importPath. "
+                    "Use a supported export format or pass a supported platformVersion.")
+        with open(os.path.join(folder, "Configuration.xml"), "w", encoding="utf-8") as root:
+            root.write(f'<MetaDataObject xmlns="http://v8.1c.ru/8.3/MDClasses" version="{version}">'
+                       '<Configuration/></MetaDataObject>')
+        try:
+            result = import_xml_call(args)
+            err = assert_error(result, "unsupported derived runtime")
+            assert err == want, err
+            assert_not_contains(result.text, "monitor", "no platform installation failure")
+            assert result.structured == {"success": False, "error": want}, result.structured
+            assert result.structured["success"] is False
+            projects = call("list_projects", {})
+            assert_ok(projects, "check that the import created no project")
+            assert _project_state(projects.text, name) is None, projects.text
+        finally:
+            if not calls_aborted():
+                _ensure_absent(name)
+    assert_no_diff("runtime refusal leaves the fixture untouched")
+
+
+@e2e_test(tool="import_configuration_from_xml", kind="action")
 def test_conflicting_platform_version_and_deprecated_alias_are_refused():
     result = import_xml_call({
         "importPath": rooted(_EXISTING_DIR),

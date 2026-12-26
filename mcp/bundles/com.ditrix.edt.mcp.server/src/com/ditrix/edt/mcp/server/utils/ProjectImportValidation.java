@@ -12,10 +12,15 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
 
 import org.eclipse.core.resources.IProject;
 
@@ -120,6 +125,14 @@ public final class ProjectImportValidation
     public static String validateXmlDump(Path importPath, String projectNature, String baseProjectName,
         AtomicReference<IProject> resolved)
     {
+        return validateXmlDump(importPath, projectNature, baseProjectName, resolved,
+            BinaryToXmlConverter.dumpKind(importPath));
+    }
+
+    /** Validates an already inspected dump without parsing Configuration.xml again. */
+    public static String validateXmlDump(Path importPath, String projectNature, String baseProjectName,
+        AtomicReference<IProject> resolved, DumpKind kind)
+    {
         if (projectNature != null && !Set.of(NATURE_CONFIGURATION, NATURE_EXTENSION, NATURE_EXTERNAL_OBJECTS)
             .contains(projectNature))
         {
@@ -127,7 +140,6 @@ public final class ProjectImportValidation
                 + String.join(", ", NATURE_CONFIGURATION, NATURE_EXTENSION, NATURE_EXTERNAL_OBJECTS) //$NON-NLS-1$
                 + ". Omit projectNature to auto-detect."; //$NON-NLS-1$
         }
-        DumpKind kind = BinaryToXmlConverter.dumpKind(importPath);
         if (kind == DumpKind.UNREADABLE)
         {
             if (projectNature == null && baseProjectName == null)
@@ -182,6 +194,67 @@ public final class ProjectImportValidation
         }
         return validateBaseProject(kind == DumpKind.CONFIGURATION, kind == DumpKind.EXTENSION,
             sourceLabel, sourceLabel + " XML dump", baseProjectName, resolved); //$NON-NLS-1$
+    }
+
+    /** EDT selects the highest runtime registered for the XML format before checking platform support. */
+    public static String derivedRuntimeError(Path path, BinaryToXmlConverter.XmlDump dump,
+        Function<String, List<Version>> versions)
+    {
+        String format = dump.kind() == DumpKind.EXTERNAL ? externalFormat(path) : dump.format();
+        if (format == null || format.isBlank())
+        {
+            return null;
+        }
+        List<Version> runtimes;
+        try
+        {
+            runtimes = versions.apply(format);
+        }
+        catch (RuntimeException e)
+        {
+            return "Cannot resolve the XML runtime in EDT. Retry after startup or pass a supported platformVersion."; //$NON-NLS-1$
+        }
+        if (runtimes.isEmpty())
+        {
+            return "EDT has no runtime mapping for the XML format in importPath. " //$NON-NLS-1$
+                + "Use a supported export format or pass a supported platformVersion."; //$NON-NLS-1$
+        }
+        return validateRuntimeVersion(Collections.max(runtimes).toString(), "Runtime derived from importPath", //$NON-NLS-1$
+            "Install support for this runtime in EDT or pass a supported platformVersion."); //$NON-NLS-1$
+    }
+
+    /** The CLI reads the first direct XML root for external objects. */
+    private static String externalFormat(Path path)
+    {
+        try
+        {
+            List<Path> roots = BinaryToXmlConverter.externalObjectRoots(path);
+            if (roots.isEmpty() || !AllowedRoots.contains(roots.get(0)))
+            {
+                return null;
+            }
+            try (var input = Files.newInputStream(roots.get(0)))
+            {
+                var reader = SecureXml.streamFactory().createXMLStreamReader(input);
+                try
+                {
+                    if (reader.nextTag() == XMLStreamConstants.START_ELEMENT
+                        && "MetaDataObject".equals(reader.getLocalName())) //$NON-NLS-1$
+                    {
+                        return reader.getAttributeValue("", "version"); //$NON-NLS-1$ //$NON-NLS-2$
+                    }
+                }
+                finally
+                {
+                    reader.close();
+                }
+            }
+        }
+        catch (IOException | XMLStreamException | SecurityException e)
+        {
+            // Leave an unreadable root to EDT's own import check.
+        }
+        return null;
     }
 
     /** The folders export_configuration_to_xml writes external-object roots into. */
