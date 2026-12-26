@@ -396,9 +396,53 @@ public class GetModuleStructureToolTest
         }
     }
 
+    /** A region's name may stand on the line below its marker: the marker still opens a level. */
+    @Test
+    public void testComputeRegionEndLineCountsAMarkerWhoseNameIsOnTheNextLine()
+    {
+        for (String[] markers : new String[][] { { "#Region", "#EndRegion" }, { RU_REGION, RU_END_REGION } }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            for (String indent : List.of("", "\t", "\u00A0")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            {
+                List<String> nested = List.of(
+                    indent + markers[0] + " Outer", // 1 //$NON-NLS-1$
+                    indent + markers[0],            // 2
+                    "Inner",                        // 3 //$NON-NLS-1$
+                    indent + markers[1],            // 4 (Inner)
+                    indent + markers[1]);           // 5 (Outer)
+                assertEquals(markers[0], 5, GetModuleStructureTool.computeRegionEndLine(nested, 1));
+                assertEquals(markers[0], 4, GetModuleStructureTool.computeRegionEndLine(nested, 2));
+
+                List<String> outerSplit = List.of(
+                    indent + markers[0],            // 1
+                    "Outer",                        // 2 //$NON-NLS-1$
+                    indent + markers[0] + " Inner", // 3 //$NON-NLS-1$
+                    indent + markers[1],            // 4 (Inner)
+                    indent + markers[1]);           // 5 (Outer)
+                assertEquals(markers[0], 5, GetModuleStructureTool.computeRegionEndLine(outerSplit, 1));
+            }
+        }
+    }
+
+    /** EDT's lexer ends a marker at its keyword: {@code #RegionX} opens region X and {@code #EndRegionX} closes one. */
+    @Test
+    public void testARegionMarkerEndsAtItsKeyword()
+    {
+        for (String marker : List.of("#RegionX", RU_REGION + "X", "#Region", RU_REGION)) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            assertTrue(marker, isRegionStart(marker));
+            assertFalse(marker, isRegionEnd(marker));
+        }
+        for (String marker : List.of("#EndRegionX", RU_END_REGION + "X")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            assertTrue(marker, isRegionEnd(marker));
+            assertFalse(marker, isRegionStart(marker));
+        }
+    }
+
     private static boolean isRegionStart(String line)
     {
-        return BslModuleUtils.REGION_START_PATTERN.matcher(line).find();
+        return BslModuleUtils.REGION_START_MARKER_PATTERN.matcher(line).find();
     }
 
     private static boolean isRegionEnd(String line)

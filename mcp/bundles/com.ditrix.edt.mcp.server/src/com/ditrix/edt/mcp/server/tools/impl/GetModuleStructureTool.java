@@ -554,7 +554,7 @@ public class GetModuleStructureTool implements IMcpTool
         for (int i = startLine - 1; i < sourceLines.size(); i++)
         {
             String line = sourceLines.get(i);
-            if (BslModuleUtils.REGION_START_PATTERN.matcher(line).find())
+            if (BslModuleUtils.REGION_START_MARKER_PATTERN.matcher(line).find())
             {
                 depth++;
             }

@@ -152,6 +152,14 @@ public final class BslModuleUtils
         "^" + BSL_SPACE + "*#(?:\u041e\u0431\u043b\u0430\u0441\u0442\u044c|Region)" + BSL_SPACE + "+([^\\s\\u00A0]+)", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
+    /**
+     * The region start marker alone, for counting levels: the name may stand on the next line. No boundary after the
+     * keyword, as in EDT's lexer: {@code #RegionX} opens region X.
+     */
+    public static final Pattern REGION_START_MARKER_PATTERN = Pattern.compile(
+        "^" + BSL_SPACE + "*#(?:\u041e\u0431\u043b\u0430\u0441\u0442\u044c|Region)", //$NON-NLS-1$ //$NON-NLS-2$
+        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
     /** Regex for region end (#КонецОбласти / #EndRegion) */
     public static final Pattern REGION_END_PATTERN = Pattern.compile(
         "^" + BSL_SPACE + "*#(?:\u041a\u043e\u043d\u0435\u0446\u041e\u0431\u043b\u0430\u0441\u0442\u0438|EndRegion)", //$NON-NLS-1$ //$NON-NLS-2$
