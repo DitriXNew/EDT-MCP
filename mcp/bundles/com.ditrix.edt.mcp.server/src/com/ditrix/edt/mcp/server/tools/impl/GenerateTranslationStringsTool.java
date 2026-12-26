@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -180,25 +179,18 @@ public class GenerateTranslationStringsTool implements IMcpTool
                 return resolved.error;
             }
 
-            // Reflection call:
-            // IGenerateTranslationStringsApi.generateTranslationStrings(
-            //     IDtProject project,
-            //     List<String> languages,
-            //     String storageId,
-            //     String fillUpAndProviderId,    // "FillUpType[:providerId]"
-            //     Path explicitFileList,         // null = no explicit list
-            //     boolean collectModelStrings,
-            //     boolean collectInterfaceStrings,
-            //     String collectModelType,       // ANY|NONE|COMPUTED_ONLY|UNKNOWN_ONLY|TAGS_ONLY
-            //     boolean checkTranslationsInAnyAvailableStorage,
-            //     Map<String,String> filterParameters)
-            Method method = resolved.api.getClass().getMethod("generateTranslationStrings", //$NON-NLS-1$
+            var prepared = LanguageToolJobs.prepare(resolved.project, targetLanguages, ACTION, resolved.api,
+                "generateTranslationStrings", //$NON-NLS-1$
                 IDtProject.class, List.class, String.class, String.class, Path.class,
                 boolean.class, boolean.class, String.class, boolean.class, Map.class);
+            if (prepared.refusal() != null)
+            {
+                return prepared.refusal();
+            }
             List<String> languages = new ArrayList<>(targetLanguages);
             return LanguageToolJobs.run(jobs.get(), waitSeconds.intValue(), new LanguageToolJobs.Work(NAME, ACTION,
                 projectName,
-                () -> method.invoke(resolved.api,
+                () -> prepared.method().invoke(resolved.api,
                     resolved.dtProject,
                     languages,
                     opts.storageId,

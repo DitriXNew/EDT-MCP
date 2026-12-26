@@ -17,6 +17,8 @@ Adds an EXISTING EDT project folder to the workspace where it lies, like File ->
 - One folder per call. For a clone with several projects call it once per project folder, **base first**: an extension that declares `Base-Project` is refused until that base is open in the workspace.
 - To CREATE a project from XML or a binary file use `import_configuration_from_xml` / `import_project_from_file`; to create an empty one use `create_project`.
 
+In windowed EDT, use `<root>/<path>` with a root name from `get_server_status.allowedRoots`. Headless EDT also accepts plain paths.
+
 ## Parameter details
 
 - **path** (required): `<root>/<path>` of the project folder that directly contains `.project` (not its parent, not `src`). The project name is read from `<name>` in `.project`; there is no way to rename on import, because `Base-Project` and `PROJECT.PMF` of dependent projects refer to that name.
@@ -25,13 +27,13 @@ Adds an EXISTING EDT project folder to the workspace where it lies, like File ->
 ## Example
 
 ```json
-{"path": "/home/dev/trade-repo/Trade"}
+{"path": "workspace-parent/trade-repo/Trade"}
 ```
 
 then, for an extension from the same clone:
 
 ```json
-{"path": "/home/dev/trade-repo/Trade.Fixes"}
+{"path": "workspace-parent/trade-repo/Trade.Fixes"}
 ```
 
 ## Checks before anything is created

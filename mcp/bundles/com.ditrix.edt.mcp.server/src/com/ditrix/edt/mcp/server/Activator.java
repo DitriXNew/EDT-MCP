@@ -781,6 +781,12 @@ public class Activator extends AbstractUIPlugin implements PluginContext, EdtAcc
         return services.getProjectInformationApi();
     }
 
+    @Override
+    public Object getTranslatingProjectManager()
+    {
+        return services.getTranslatingProjectManager();
+    }
+
     /**
      * Returns the EDT {@code IRuntimeDebugClientTargetManager} — typed as
      * {@code Object}, callers invoke {@code listDebugTargets()} via reflection.

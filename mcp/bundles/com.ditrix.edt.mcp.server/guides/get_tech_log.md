@@ -2,6 +2,8 @@
 
 Read a 1C **technological log**, distinct from the infobase event log (`get_event_log`). No running 1C session or database is needed. JSON-lines logs require platform 8.3.25+; a legacy text log is refused with a JSON configuration example.
 
+In windowed EDT, use `<root>/<path>` with a root name from `get_server_status.allowedRoots`. Headless EDT also accepts plain paths.
+
 ### Investigation workflow
 
 1. Use profiling to identify an expensive reproducible operation.
@@ -16,10 +18,10 @@ Read a 1C **technological log**, distinct from the infobase event log (`get_even
 ```json
 {"mode":"describe","event":"TLOCK"}
 {"mode":"describe","property":"duration"}
-{"path":"D:/TJ/capture","limit":20}
-{"mode":"details","path":"D:/TJ/capture","groupId":"<from-summary>","limit":10,"offset":0}
-{"mode":"chain","path":"D:/TJ/capture","occurrenceId":"<from-details>"}
-{"mode":"events","path":"D:/TJ/capture","event":"CALL","minDurationMs":1000,"property":"Context","contains":"Report","session":"7","from":"2026-11-15T23:40:00","to":"2026-11-15T23:45:00"}
+{"path":"workspace-parent/tj","limit":20}
+{"mode":"details","path":"workspace-parent/tj","groupId":"<from-summary>","limit":10,"offset":0}
+{"mode":"chain","path":"workspace-parent/tj","occurrenceId":"<from-details>"}
+{"mode":"events","path":"workspace-parent/tj","event":"CALL","minDurationMs":1000,"property":"Context","contains":"Report","session":"7","from":"2026-11-15T23:40:00","to":"2026-11-15T23:45:00"}
 ```
 
 ### Reading results

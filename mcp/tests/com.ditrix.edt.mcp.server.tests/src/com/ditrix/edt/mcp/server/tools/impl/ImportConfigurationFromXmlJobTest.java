@@ -286,11 +286,29 @@ public class ImportConfigurationFromXmlJobTest
     }
 
     @Test
+    public void dumpEmptiedWhileQueuedIsRefusedBeforeImport() throws Exception
+    {
+        occupyWorkers();
+        String id = jobId(execute());
+        Files.delete(dump.resolve("Configuration.xml"));
+        blockerRelease.countDown();
+        JobSnapshot done = awaitJob(id);
+        assertEquals(Status.FAILED, done.getStatus());
+        assertTrue(done.getErrorMessage(), done.getErrorMessage().contains(
+            "importPath holds neither Configuration.xml nor an external-object XML file directly in it"));
+        assertTrue(done.getErrorMessage(), done.getErrorMessage().contains("Pass the folder that holds Configuration.xml"));
+        assertNull(done.getErrorMarker());
+        assertEquals(0, runner.runs.get());
+        assertNull(ImportConfigurationFromXmlTool.importClaimedAt(projectName));
+    }
+
+    @Test
     public void aDumpReplacedWhileQueuedIsNamedAsItIsWhenImported() throws Exception
     {
         occupyWorkers();
         String id = jobId(execute());
-        Files.delete(dump.resolve("Configuration.xml")); // a folder without it is read as external objects
+        Files.delete(dump.resolve("Configuration.xml"));
+        Files.writeString(dump.resolve("Proc.xml"), "<MetaDataObject/>", StandardCharsets.UTF_8);
         blockerRelease.countDown();
         JobSnapshot done = awaitJob(id);
         assertEquals(done.getErrorMessage(), Status.DONE, done.getStatus());

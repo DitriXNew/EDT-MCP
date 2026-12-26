@@ -26,6 +26,8 @@ Generates translation strings (`.lstr` / `.trans` / `.dict`) for a 1C configurat
 
 ## Parameter details
 
+Use exact target language codes from the LanguageTool project, including its default or dependent languages. An unknown code refuses the whole call before any write. If the tool cannot check `targetLanguages`, check the project's default and target languages in EDT and the installed LanguageTool version.
+
 - **projectName** (string, required) - the configuration project name. Must have V8ConfigurationNature. Passing a dictionary storage project or an extension is rejected.
 - **targetLanguages** (string[], required) - language codes to generate strings for, e.g. `["en"]` or `["en","de"]`. Must be non-empty.
 - **storageId** (string, optional) - the storage to write generated keys into: a writable storage configured for the project. Defaults to `edit:default`. `get_translation_project_info` lists the storages LanguageTool reads, read-only built-in ones included, so not every id there is a write target.

@@ -181,17 +181,20 @@ public final class BinaryToXmlConverter
      */
     public static DumpKind dumpKind(Path xmlDir)
     {
+        return inspectDump(xmlDir).kind();
+    }
+
+    /** The kind and format from the same reading of the XML root. */
+    public record XmlDump(DumpKind kind, String format) { }
+
+    public static XmlDump inspectDump(Path xmlDir)
+    {
         Path configurationXml = xmlDir.resolve(CONFIGURATION_XML);
         if (Files.notExists(configurationXml))
         {
-            return DumpKind.EXTERNAL;
+            return new XmlDump(DumpKind.EXTERNAL, null);
         }
-        Boolean extension = isExtensionDump(configurationXml);
-        if (extension == null)
-        {
-            return DumpKind.UNREADABLE;
-        }
-        return extension.booleanValue() ? DumpKind.EXTENSION : DumpKind.CONFIGURATION;
+        return readConfiguration(configurationXml);
     }
 
     /**
@@ -583,17 +586,26 @@ public final class BinaryToXmlConverter
      */
     public static Boolean isExtensionDump(Path configurationXml)
     {
+        DumpKind kind = readConfiguration(configurationXml).kind();
+        return kind == DumpKind.UNREADABLE ? null : Boolean.valueOf(kind == DumpKind.EXTENSION);
+    }
+
+    private static XmlDump readConfiguration(Path configurationXml)
+    {
         try
         {
             DocumentBuilder builder = SecureXml.documentBuilderFactory().newDocumentBuilder();
             Document document = builder.parse(configurationXml.toFile());
             NodeList belonging = document.getElementsByTagNameNS("*", "ObjectBelonging"); //$NON-NLS-1$ //$NON-NLS-2$
-            return Boolean.valueOf(belonging.getLength() > 0
-                && "Adopted".equals(belonging.item(0).getTextContent().trim())); //$NON-NLS-1$
+            boolean extension = belonging.getLength() > 0
+                && "Adopted".equals(belonging.item(0).getTextContent().trim()); //$NON-NLS-1$
+            var root = document.getDocumentElement();
+            String format = "MetaDataObject".equals(root.getLocalName()) ? root.getAttribute("version") : null; //$NON-NLS-1$ //$NON-NLS-2$
+            return new XmlDump(extension ? DumpKind.EXTENSION : DumpKind.CONFIGURATION, format);
         }
         catch (Exception e) // NOSONAR any parse failure means "unknown"
         {
-            return null; // NOSONAR tri-state by design
+            return new XmlDump(DumpKind.UNREADABLE, null);
         }
     }
 

@@ -150,6 +150,7 @@ public class EdtServices
     private ServiceTracker<Object, Object> generateTranslationStringsApiTracker;
     private ServiceTracker<Object, Object> synchronizeProjectApiTracker;
     private ServiceTracker<Object, Object> projectInformationApiTracker;
+    private ServiceTracker<Object, Object> translatingProjectManagerTracker;
 
     /**
      * EDT's debug-server target manager, tracked by String class name and called
@@ -316,6 +317,10 @@ public class EdtServices
             context, "com.e1c.langtool.v8.dt.cli.api.IProjectInformationApi", null); //$NON-NLS-1$
         projectInformationApiTracker.open();
 
+        translatingProjectManagerTracker = new ServiceTracker<>(
+            context, "com.e1c.langtool.platform.ITranslatingProjectManager", null); //$NON-NLS-1$
+        translatingProjectManagerTracker.open();
+
         runtimeDebugClientTargetManagerTracker = new ServiceTracker<>(
             context, "com._1c.g5.v8.dt.debug.core.model.IRuntimeDebugClientTargetManager", null); //$NON-NLS-1$
         runtimeDebugClientTargetManagerTracker.open();
@@ -378,6 +383,7 @@ public class EdtServices
         generateTranslationStringsApiTracker = closeTracker(generateTranslationStringsApiTracker);
         synchronizeProjectApiTracker = closeTracker(synchronizeProjectApiTracker);
         projectInformationApiTracker = closeTracker(projectInformationApiTracker);
+        translatingProjectManagerTracker = closeTracker(translatingProjectManagerTracker);
         runtimeDebugClientTargetManagerTracker = closeTracker(runtimeDebugClientTargetManagerTracker);
         comparisonManagerTracker = closeTracker(comparisonManagerTracker);
     }
@@ -1259,6 +1265,12 @@ public class EdtServices
             return null;
         }
         return projectInformationApiTracker.getService();
+    }
+
+    /** LanguageTool's optional project and target language registry. */
+    public Object getTranslatingProjectManager()
+    {
+        return translatingProjectManagerTracker == null ? null : translatingProjectManagerTracker.getService();
     }
 
     /**

@@ -43,9 +43,7 @@ ENVIRONMENT DEPENDENCY (documented, not a bug — mirrors get_translation_projec
   The happy-path test is therefore ENV-ROBUST: it supplies a fully valid call
   (real open project + a real target language) and accepts EITHER
     - the real success contract (LanguageTool installed, outside the LanguageTool workflow), OR
-    - a LanguageTool refusal relayed as "Translate configuration failed: ..." (LanguageTool present; in the
-      LanguageTool workflow, which pins 1.11, exactly its 'Project "TestConfiguration" is not translatable.'
-      and never success), OR
+    - an exact target validation refusal for the unconfigured fixture in the LanguageTool workflow, OR
     - the LanguageTool-unavailable sentinel (LanguageTool absent),
   asserting the contract of whichever branch the live server actually took. Both
   branches are mutation-sensitive (a no-op / wrong document fails success; a
@@ -78,6 +76,9 @@ from harness import (
     e2e_test,
     PROJECT,
     assert_languagetool_error,
+    assert_translation_target_refusal,
+    languagetool_unavailable_sentinel,
+    languagetool_installed,
     assert_languagetool_success_allowed,
     languagetool_call,
     languagetool_call_result,
@@ -85,6 +86,20 @@ from harness import (
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+@e2e_test(tool="translate_configuration", kind="write-metadata")
+def test_unknown_targets_are_refused_together_before_admission():
+    """The unconfigured fixture must refuse both codes without starting a job or leaking a reflection failure."""
+    r = languagetool_call("translate_configuration", {
+        "projectName": PROJECT, "targetLanguages": ["xx", "zz"], "waitSeconds": 0,
+    })
+    action = "Translate configuration"
+    if languagetool_unavailable_sentinel(r) and not languagetool_installed(PROJECT):
+        assert_languagetool_error(r, action, "ISynchronizeProjectApi", PROJECT)
+    else:
+        assert_translation_target_refusal(r, action, PROJECT, "xx, zz")
+    assert_no_diff("unknown targets must not change project files")
+
+
 # HAPPY PATH (env-robust: real success contract OR LanguageTool sentinel)
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="translate_configuration", kind="write-metadata")
@@ -98,10 +113,7 @@ def test_translate_succeeds_or_reports_languagetool_unavailable():
       - WITHOUT LanguageTool (the standard E2E workflow): getSynchronizeProjectApi() is null and the
         tool returns the CLEAR, ACTIONABLE "LanguageTool ... is not available.
         Install LanguageTool in EDT." sentinel.
-      - WITH LanguageTool installed, refusing the fixture by its own check ("Project
-        ... is not translatable"), or failing: the relayed error names the failed action.
-        In the LanguageTool workflow, which pins LanguageTool 1.11, the outcome is known:
-        exactly that refusal, and a success answer fails.
+      - WITH LanguageTool installed on the unconfigured fixture, the target check refuses en.
 
     Assert the REAL observed branch — each is mutation-sensitive. Either way the
     action must NOT touch the committed project source on disk.

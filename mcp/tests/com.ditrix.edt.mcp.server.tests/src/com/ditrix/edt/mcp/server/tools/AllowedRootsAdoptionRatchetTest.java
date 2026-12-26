@@ -28,6 +28,8 @@ import org.junit.Test;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.tools.registry.BuiltInToolRegistrar;
 import com.ditrix.edt.mcp.server.utils.AllowedRoots;
+import com.ditrix.edt.mcp.server.utils.GuideLoader;
+import com.ditrix.edt.mcp.server.utils.PathSpelling;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -84,6 +86,37 @@ public class AllowedRootsAdoptionRatchetTest
     public void tearDown()
     {
         McpToolRegistry.getInstance().clear();
+    }
+
+    @Test
+    public void guideExamplesUseWindowedLocations()
+    {
+        List<String> problems = new ArrayList<>();
+        LOCATIONS.forEach((tool, names) -> {
+            String guide = GuideLoader.load(tool);
+            for (String name : names)
+            {
+                // JSON, unquoted keys in merge_rules and the infobaseFile="..." call notation.
+                Matcher values = Pattern.compile("\\b" + Pattern.quote(name) + "\"?\\s*[:=]\\s*\"([^\"]+)\"")
+                    .matcher(guide);
+                while (values.find())
+                {
+                    String rule = PathSpelling.rootRelativeRule(values.group(1));
+                    if (rule != null)
+                    {
+                        problems.add(tool + "." + name + " " + rule + ": " + values.group(1));
+                    }
+                }
+            }
+        });
+        Matcher clone = Pattern.compile("\"clone [^\"]+ ([^\" ]+)\"").matcher(GuideLoader.load("git"));
+        assertTrue("git needs a clone example", clone.find());
+        do
+        {
+            assertEquals(clone.group(), null, PathSpelling.rootRelativeRule(clone.group(1)));
+        }
+        while (clone.find());
+        assertEquals(List.of(), problems);
     }
 
     @Test

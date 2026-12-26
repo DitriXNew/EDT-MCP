@@ -28,6 +28,8 @@ Creates a brand-new EDT project from a 1C binary file. EDT cannot read these fil
 - Only to create a NEW project. Nothing is compared, merged or updated in an existing project.
 - For a directory of XML files (a Designer dump, `export_configuration_to_xml` output) use `import_configuration_from_xml` instead; it needs no platform.
 
+In windowed EDT, use `<root>/<path>` with a root name from `get_server_status.allowedRoots`. Headless EDT also accepts plain paths.
+
 ## Parameter details
 
 - **filePath** (required): `<root>/<path>` of the file on the machine EDT runs on. The kind is taken from the extension (case-insensitive) and then checked against what the platform actually dumped: a `.cf` that holds an extension, or a `.cfe` that holds a configuration, is refused before any project is created. So is an `.epf`/`.erf` named `Configuration`: its dump's root file would be `Configuration.xml`, which EDT imports as a configuration; import a copy under another name.
@@ -42,20 +44,20 @@ Creates a brand-new EDT project from a 1C binary file. EDT cannot read these fil
 A configuration:
 
 ```json
-{"filePath": "D:/supplier/Trade.cf", "projectName": "Trade", "location": "D:/projects/Trade"}
+{"filePath": "workspace-parent/supplier/Trade.cf", "projectName": "Trade", "location": "workspace-parent/projects/Trade"}
 ```
 
 An extension of an existing project:
 
 ```json
-{"filePath": "D:/supplier/Fixes.cfe", "projectName": "Trade.Fixes", "baseProjectName": "Trade"}
+{"filePath": "workspace-parent/supplier/Fixes.cfe", "projectName": "Trade.Fixes", "baseProjectName": "Trade"}
 ```
 
 An external data processor, standalone or linked:
 
 ```json
-{"filePath": "D:/tools/Loader.epf", "projectName": "Loader"}
-{"filePath": "D:/tools/Loader.epf", "projectName": "Loader", "baseProjectName": "Trade"}
+{"filePath": "workspace-parent/tools/Loader.epf", "projectName": "Loader"}
+{"filePath": "workspace-parent/tools/Loader.epf", "projectName": "Loader", "baseProjectName": "Trade"}
 ```
 
 ## The job

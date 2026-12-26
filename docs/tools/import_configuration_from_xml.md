@@ -22,12 +22,14 @@ Wraps the EDT "Import → Configuration from XML Files" action. It creates a bra
 - You have a configuration on disk as an XML dump (e.g. produced by `export_configuration_to_xml`, a Designer dump, or a VCS checkout) and you want it as a live EDT project.
 - Use this only to create a NEW project. To refresh or re-import into an existing project, this tool will reject the call (see Gotchas).
 
+In windowed EDT, use `<root>/<path>` with a root name from `get_server_status.allowedRoots`. Headless EDT also accepts plain paths.
+
 ## Parameter details
 
 - **importPath** (required): the DIRECTORY containing the XML files, as `<root>/<path>`. It must exist and must be a directory (a missing path or a file is rejected up front with a deterministic error). A path outside the EDT workspace root is allowed but FLAGGED (logged as a warning and noted in the response) — import from an external location is trusted-caller-only (see docs/security.md).
 - **projectName** (required): name of the new EDT project to create. Must NOT already exist in the workspace, otherwise the call is rejected.
 - **location** (optional): `<root>/<path>` destination in a new or empty directory with no workspace overlap. Its last folder must exactly match `projectName`.
-- **platformVersion** (optional without a base): the NEW project's runtime version in `DT-INF/PROJECT.PMF`, e.g. `8.3.24`. This has the same meaning as `create_project.version`; it does not select an installed conversion platform as `import_project_from_file.platformVersion` does. Use three numeric components without a build number. Omit it or pass a blank string to derive the runtime from the dump. Malformed values are refused; when EDT's runtime registry is available, unsupported versions are refused with the supported list. With a base, omit both version arguments: the runtime is inherited from the base project.
+- **platformVersion** (optional without a base): the NEW project's runtime version in `DT-INF/PROJECT.PMF`, e.g. `8.3.24`. This has the same meaning as `create_project.version`; it does not select an installed conversion platform as `import_project_from_file.platformVersion` does. Use three numeric components without a build number. Omit it or pass a blank string to derive the runtime from the dump. EDT selects the highest runtime mapped to the XML format. If the import refuses that runtime, install its support in EDT or pass a supported `platformVersion`. Malformed values are refused; when EDT's runtime registry is available, unsupported versions are refused with the supported list. With a base, omit both version arguments: the runtime is inherited from the base project.
 - **baseProjectName** (required for extension dumps, refused for main configurations, optional for external objects): an existing, open configuration project. Use `list_projects` to find it. Extensions and external-objects projects cannot be used as the base. The imported project inherits its runtime version; explicit `platformVersion` or `xmlVersion` is refused. If the base runtime cannot be read yet, the import is refused; retry when `list_projects` shows the base `ready`.
 - **projectNature** (optional): an assertion about the dump's EDT nature ID, never an override. Main configurations use `com._1c.g5.v8.dt.core.V8ConfigurationNature`; extensions use `com._1c.g5.v8.dt.core.V8ExtensionNature`; external-object dumps use `com._1c.g5.v8.dt.core.V8ExternalObjectsNature`. `Configuration.xml` with `ObjectBelonging=Adopted` identifies an extension; other readable configuration roots identify main configurations. An absent `Configuration.xml` identifies external objects: EDT imports the `.xml` files that lie directly in `importPath`, one object each, and does not look into subdirectories. A folder with no such file is refused; for the root `export_configuration_to_xml` writes for an external-objects project, pass `<root>/ExternalDataProcessors` or `<root>/ExternalReports`, one folder per import. A mismatch is refused before importing. Omit it or pass a blank string to auto-detect.
 - **waitSeconds** (optional): how long this call waits for the background job, an integer from 0 to 45, default 20. `0` answers at once with the job's id. Anything else is refused before an import starts.
@@ -44,24 +46,24 @@ Wraps the EDT "Import → Configuration from XML Files" action. It creates a bra
 Minimal (auto-detect nature and version):
 
 ```json
-{"importPath": "D:/dumps/MyConfig", "projectName": "MyConfig", "location": "D:/projects/MyConfig"}
+{"importPath": "workspace-parent/dumps/MyConfig", "projectName": "MyConfig", "location": "workspace-parent/projects/MyConfig"}
 ```
 
 Explicit nature check and platform version:
 
 ```json
-{"importPath": "D:/dumps/MyConfig", "projectName": "MyConfig", "projectNature": "com._1c.g5.v8.dt.core.V8ConfigurationNature", "platformVersion": "8.3.24"}
+{"importPath": "workspace-parent/dumps/MyConfig", "projectName": "MyConfig", "projectNature": "com._1c.g5.v8.dt.core.V8ConfigurationNature", "platformVersion": "8.3.24"}
 ```
 
 Extension linked to an open main configuration project:
 
 ```json
-{"importPath": "D:/dumps/MyExtension", "projectName": "MyExtension", "baseProjectName": "MyConfig", "projectNature": "com._1c.g5.v8.dt.core.V8ExtensionNature"}
+{"importPath": "workspace-parent/dumps/MyExtension", "projectName": "MyExtension", "baseProjectName": "MyConfig", "projectNature": "com._1c.g5.v8.dt.core.V8ExtensionNature"}
 ```
 
 ## Background job
 
-The import runs as a background job, because a large configuration takes minutes to import and then up to 300 seconds more to start. The cheap checks (arguments, `importPath`, project name, dump kind, base project) answer synchronously and refuse exactly as before. Then the name is claimed together with the job, and the job re-checks that the project has not appeared meanwhile, resolves the EDT services, and enters the import.
+The import runs as a background job, because a large configuration takes minutes to import and then up to 300 seconds more to start. The cheap checks (arguments, `importPath`, project name, dump kind, base project) answer synchronously and refuse exactly as before. Then the name is claimed together with the job, and the job checks that the project has not appeared and that the folder still holds a dump before starting the import.
 
 - **Finished within `waitSeconds`:** the call answers with the Markdown result described below, unchanged.
 - **Not finished:** the call answers **Pending** with a `jobId`. Poll `get_job_status` with that id until it is `done` or `failed`, and do not call `import_configuration_from_xml` again for the same project meanwhile. A second import of the same name (case variants included) is refused; when the running import is an `import_configuration_from_xml` call, the refusal names its job id (an import started by `import_project_from_file` holds the name without a job id).

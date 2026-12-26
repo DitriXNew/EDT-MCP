@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
@@ -36,6 +37,9 @@ import com._1c.g5.v8.dt.core.lifecycle.ProjectStartType;
 import com._1c.g5.v8.dt.core.lifecycle.WorkspaceProjectStartRequest;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.core.platform.IWorkspaceOrchestrator;
+import com._1c.g5.v8.dt.platform.version.Version;
+import com._1c.g5.v8.dt.xml.IXmlVersionService;
+import com._1c.g5.wiring.ServiceAccess;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.ditrix.edt.mcp.server.utils.ProjectLocation;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -346,7 +350,8 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
                 return refusal;
             }
 
-            RuntimeResolution runtime = resolveRuntime(importPath, projectNature, baseProjectName, platformVersion);
+            RuntimeResolution runtime = resolveRuntime(importPath, projectNature, baseProjectName, platformVersion,
+                runner);
             if (runtime.refusal != null)
             {
                 return runtime.refusal;
@@ -500,11 +505,16 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
 
     /** Validates the dump and its base project, then settles the runtime version: inherited from the base, or given. */
     private static RuntimeResolution resolveRuntime(Path importPath, String projectNature, String baseProjectName,
-        String platformVersion)
+        String platformVersion, IImportRunner runner)
     {
         AtomicReference<IProject> baseProject = new AtomicReference<>();
+        var dump = BinaryToXmlConverter.inspectDump(importPath);
         String dumpError = ProjectImportValidation.validateXmlDump(importPath, projectNature,
-            baseProjectName, baseProject);
+            baseProjectName, baseProject, dump.kind());
+        if (dumpError == null && baseProject.get() == null && platformVersion == null)
+        {
+            dumpError = ProjectImportValidation.derivedRuntimeError(importPath, dump, runner::runtimeVersions);
+        }
         if (dumpError != null)
         {
             return new RuntimeResolution(null, ToolResult.error(dumpError).toJson());
@@ -671,7 +681,22 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
 
         recheckSources(request);
         // Read in the job, right before the import: the folder may have been replaced while the job was queued.
-        request.kind = BinaryToXmlConverter.dumpKind(request.importPath);
+        var dump = BinaryToXmlConverter.inspectDump(request.importPath);
+        request.kind = dump.kind();
+        String missingRoot = ProjectImportValidation.missingRootError(request.importPath, request.kind);
+        if (missingRoot != null)
+        {
+            throw new MarkedFailure(missingRoot, null);
+        }
+        if (request.runtimeVersion == null)
+        {
+            String refusal = ProjectImportValidation.derivedRuntimeError(request.importPath, dump,
+                request.runner::runtimeVersions);
+            if (refusal != null)
+            {
+                throw new MarkedFailure(refusal, null);
+            }
+        }
 
         // Immediately before the import: a cancellation that won until now leaves no project.
         if (!progress.tryCommit())
@@ -1979,6 +2004,12 @@ public class ImportConfigurationFromXmlTool implements IMcpTool
          * @return the API, or {@code null} when the EDT plugin that provides it is not installed
          */
         Object importApi();
+
+        /** The XML format mapping used by EDT's CLI import. */
+        default List<Version> runtimeVersions(String format)
+        {
+            return ServiceAccess.get(IXmlVersionService.class).getRuntimeVersions(format);
+        }
 
         /**
          * Runs the import. Entering this method is what makes the workspace possibly mutated.
