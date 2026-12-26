@@ -11,7 +11,6 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -22,9 +21,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-import org.eclipse.core.filesystem.EFS;
-import org.eclipse.core.filesystem.IFileStore;
-import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
@@ -57,7 +53,12 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
             var folder = project.getFolder(BslModuleUtils.SOURCE_FOLDER);
             try
             {
-                if (!folder.exists() || !CandidateModules.collectFiles(folder, files, expired, skipped -> {
+                if (!folder.exists())
+                {
+                    throw incomplete(project);
+                }
+                requireSynchronized(folder, expired);
+                if (!CandidateModules.collectFiles(folder, files, expired, skipped -> {
                     throw Refusals.state("Cannot follow a link at " + skipped.getFullPath()
                         + ". Keep the source tree inside its project.");
                 }, other -> {
@@ -65,18 +66,12 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
                     // changing a single BSL byte while consent is pending.
                     if (isMetadata(other.getName()))
                     {
-                        if (!other.isSynchronized(IResource.DEPTH_ZERO))
-                        {
-                            throw Refusals.state("Metadata is out of sync in " + project.getName()
-                                + ". Refresh the project before previewing.");
-                        }
                         metadata.put(other, other.getModificationStamp());
                     }
                 }))
                 {
                     throw incomplete(project);
                 }
-                requireNothingNewOnDisk(folder, expired);
             }
             catch (CoreException e)
             {
@@ -98,8 +93,12 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
             + ". Check the source folder and retry.");
     }
 
-    /** The resource tree holds only what EDT has read, so a caller created by another program needs a disk listing. */
-    private static void requireNothingNewOnDisk(IFolder source, BooleanSupplier expired) throws CoreException
+    /**
+     * The scan reads the resource tree, so it is complete only while the tree equals the disk. The platform alone
+     * decides that: it knows types, filters, links and letter case. Any difference refuses, even in a file that
+     * holds no code. Each object folder is checked whole, the few above them level by level, which covers all of src.
+     */
+    private static void requireSynchronized(IFolder source, BooleanSupplier expired) throws CoreException
     {
         List<IFolder> folders = new ArrayList<>();
         source.accept(proxy -> {
@@ -107,56 +106,30 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
             {
                 return false;
             }
-            folders.add((IFolder)proxy.requestResource());
-            return true;
+            IFolder folder = (IFolder)proxy.requestResource();
+            folders.add(folder);
+            return !isObjectFolder(folder);
         }, IResource.NONE);
-        InOrderPool.forEachInOrder(folders, MoveInventory::newOnDisk, expired, InOrderPool.defaultThreads(),
-            "MCP-move-disk", (index, found) -> {
-                if (found == null)
+        InOrderPool.forEachInOrder(folders,
+            folder -> folder.isSynchronized(isObjectFolder(folder) ? IResource.DEPTH_INFINITE : IResource.DEPTH_ONE),
+            expired, InOrderPool.defaultThreads(), "MCP-move-disk", (index, same) -> {
+                if (same == null)
                 {
                     throw incomplete(source.getProject());
                 }
-                if (!found.isEmpty())
+                if (!same)
                 {
-                    throw Refusals.state(found);
+                    throw Refusals.state(source.getProject().getName() + " / "
+                        + folders.get(index).getProjectRelativePath()
+                        + " has changes on disk that are not in EDT yet. Refresh the project and preview again.");
                 }
             });
     }
 
-    /** @return the refusal for a module, form, metadata object or folder EDT has not read yet, otherwise empty */
-    private static String newOnDisk(IFolder folder)
+    /** Whether the folder is src/Type/Name. */
+    private static boolean isObjectFolder(IFolder folder)
     {
-        try
-        {
-            Set<String> known = new HashSet<>();
-            for (IResource member : folder.members(IContainer.INCLUDE_HIDDEN | IContainer.INCLUDE_TEAM_PRIVATE_MEMBERS))
-            {
-                known.add(member.getName());
-            }
-            IFileStore store = EFS.getStore(folder.getLocationURI());
-            for (String name : store.childNames(EFS.NONE, null))
-            {
-                if (known.contains(name))
-                {
-                    continue;
-                }
-                boolean scanned = isScanned(name);
-                // The platform's own check applies the project's resource filters: EDT never reads a filtered file.
-                if ((scanned || store.getChild(name).fetchInfo().isDirectory())
-                    && !folder.isSynchronized(IResource.DEPTH_ONE))
-                {
-                    return (scanned ? label(folder.getFile(name))
-                        : folder.getProject().getName() + " / " + folder.getFolder(name).getProjectRelativePath())
-                        + " is on disk but not in EDT yet. Refresh the project and preview again.";
-                }
-            }
-            return "";
-        }
-        catch (CoreException e)
-        {
-            throw Refusals.state("Cannot list " + folder.getProject().getName() + " / "
-                + folder.getProjectRelativePath() + ". Refresh the project and preview again.");
-        }
+        return folder.getProjectRelativePath().segmentCount() == 3;
     }
 
     /** @param withoutSource receives each module supplied without source text: nobody can read or edit its calls */
@@ -237,12 +210,6 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
         }
     }
 
-    /** Whether a file with this name can hold a call or change how one is bound. */
-    private static boolean isScanned(String name)
-    {
-        return isMetadata(name) || name.toLowerCase(Locale.ROOT).endsWith(".bsl");
-    }
-
     private static boolean isMetadata(String name)
     {
         String lower = name.toLowerCase(Locale.ROOT);
@@ -276,7 +243,7 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
         {
             if (expired.getAsBoolean()) return INTERRUPTED;
             IFile file = entry.getKey();
-            if (!entry.getValue().equals(now.remove(file)) || !file.isSynchronized(IResource.DEPTH_ZERO))
+            if (!entry.getValue().equals(now.remove(file)))
             {
                 return changed(file);
             }
@@ -329,7 +296,7 @@ record MoveInventory(List<IProject> projects, Map<IFile, Long> stamps, Map<IFile
     private static String compare(IResourceProxy proxy, Map<IFile, Long> left)
     {
         boolean owner = isMetadata(proxy.getName());
-        if (!isScanned(proxy.getName()))
+        if (!owner && !proxy.getName().toLowerCase(Locale.ROOT).endsWith(".bsl"))
         {
             return null;
         }

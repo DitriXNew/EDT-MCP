@@ -18,7 +18,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+import org.eclipse.core.resources.FileInfoMatcherDescription;
 import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IResource;
+import org.eclipse.core.resources.IResourceFilterDescription;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -269,9 +272,9 @@ public class MovePlanTest
     {
         var before = inventory();
         editOutsideEdt(caller);
-        assertTrue(before.recheck(() -> false).contains("Document.Orders"));
+        assertTrue(before.recheck(() -> false).contains("src/Documents/Orders "));
         long stale = System.nanoTime() - MoveInventory.FRESH_NANOS - 1;
-        assertTrue(before.recheckUnderRule(stale, () -> false).contains("Document.Orders"));
+        assertTrue(before.recheckUnderRule(stale, () -> false).contains("src/Documents/Orders "));
         assertTrue(before.recheckUnderRule(System.nanoTime(), () -> true).contains("interrupted"));
     }
 
@@ -287,7 +290,7 @@ public class MovePlanTest
             return ConsentDecision.ALLOW;
         }, ignored -> { throw new AssertionError("the rule was taken"); });
         var error = JsonParser.parseString(answer).getAsJsonObject().get("error").getAsString();
-        assertTrue(error, error.contains("Document.Other") && error.contains("Nothing was written"));
+        assertTrue(error, error.contains("src/Documents/Other ") && error.contains("Nothing was written"));
         assertEquals(METHOD + REMAINING, MoveWrites.read(scope.source()).text());
     }
 
@@ -332,11 +335,11 @@ public class MovePlanTest
     {
         fixture.file("src/Documents/Orders/Forms/Item/Form.form", "<form/>");
         var before = inventory();
-        createOutsideEdt("src/Documents/Orders/Notes.txt");
         assertNoProblem(before);
         for (String path : List.of("src/Documents/Orders/ObjectModule.bsl", "src/Documents/Orders/Orders.mdo",
             "src/Documents/Orders/Forms/Item/Other.form", "src/Documents/Orders/Forms/Item/MODULE.BSL",
-            "src/Documents/Fresh/ObjectModule.bsl", "src/CommonModules/Fresh/Ext/Module.bsl"))
+            "src/Documents/Fresh/ObjectModule.bsl", "src/CommonModules/Fresh/Ext/Module.bsl",
+            "src/Documents/Orders/Notes.txt"))
         {
             var file = createOutsideEdt(path);
             long stale = System.nanoTime() - MoveInventory.FRESH_NANOS - 1;
@@ -351,7 +354,7 @@ public class MovePlanTest
             if (path.contains("Fresh"))
             {
                 // An empty folder is refused as well: what it will hold is not known.
-                assertTrue(before.recheck(() -> false).contains("Fresh"));
+                assertTrue(before.recheck(() -> false).contains("not in EDT yet"));
                 for (var folder = file.getParent(); folder.toString().contains("Fresh"); folder = folder.getParent())
                 {
                     deleteOutsideEdt(folder);
@@ -359,6 +362,55 @@ public class MovePlanTest
             }
             assertNoProblem(before);
         }
+    }
+
+    /** The tree still shows a file there, so no walk of the tree would ever enter the folder. */
+    @Test(timeout = 60_000)
+    public void aKnownFileReplacedByAFolderOutsideEdtIsFound() throws Exception
+    {
+        for (String path : List.of("src/Payload", "src/Documents/Payload", "src/Documents/Orders/Payload"))
+        {
+            fixture.file(path, "text");
+        }
+        var workspace = fixture.project().getWorkspace();
+        workspace.run(monitor -> {
+            var before = inventory();
+            var root = fixture.project().getLocation().toFile().toPath();
+            for (String path : List.of("src/Payload", "src/Documents/Payload", "src/Documents/Orders/Payload"))
+            {
+                assertNoProblem(before);
+                deleteOutsideEdt(root.resolve(path));
+                var module = createOutsideEdt(path + "/Module.bsl");
+                String problem = before.recheck(() -> false);
+                assertTrue(path + ": " + problem, problem != null && problem.contains("not in EDT yet"));
+                assertThrows(path, IllegalStateException.class, this::inventory);
+                deleteOutsideEdt(module);
+                deleteOutsideEdt(module.getParent());
+                fixture.project().getFile(path).delete(true, null);
+            }
+        }, workspace.getRoot(), 0, null);
+    }
+
+    /** Refreshing never brings a filtered file into EDT, so naming it would send the caller in circles. */
+    @Test(timeout = 60_000)
+    public void aFileTheProjectFiltersOutIsNeverReportedAsUnread() throws Exception
+    {
+        var project = fixture.project();
+        project.createFilter(IResourceFilterDescription.EXCLUDE_ALL | IResourceFilterDescription.FILES
+            | IResourceFilterDescription.INHERITABLE, new FileInfoMatcherDescription(
+                "org.eclipse.core.resources.regexFilterMatcher", "Filtered\\.bsl"), 0, null);
+        createOutsideEdt("src/Documents/Orders/Filtered.bsl");
+        project.refreshLocal(IResource.DEPTH_INFINITE, null);
+        assertFalse(project.getFile("src/Documents/Orders/Filtered.bsl").exists());
+        project.getWorkspace().run(monitor -> {
+            var before = inventory();
+            assertNoProblem(before);
+            createOutsideEdt("src/Documents/Orders/Notes.txt");
+            String problem = before.recheck(() -> false);
+            assertTrue(problem, problem.contains("not in EDT yet") && !problem.contains("Filtered"));
+            project.refreshLocal(IResource.DEPTH_INFINITE, monitor);
+            assertNoProblem(before);
+        }, project.getWorkspace().getRoot(), 0, null);
     }
 
     @Test
@@ -372,7 +424,7 @@ public class MovePlanTest
             return ConsentDecision.ALLOW;
         }, ignored -> { throw new AssertionError("no check saw the new caller"); });
         var error = JsonParser.parseString(answer).getAsJsonObject().get("error").getAsString();
-        assertTrue(error, error.contains("Fresh") && error.contains("Nothing was written"));
+        assertTrue(error, error.contains("src/Documents ") && error.contains("Nothing was written"));
         assertEquals(METHOD + REMAINING, MoveWrites.read(scope.source()).text());
     }
 
