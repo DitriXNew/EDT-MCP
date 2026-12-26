@@ -297,7 +297,7 @@ public class SearchResultFormatterTest
         String capped = SearchResultFormatter.forCode()
             .format(SearchResultFormatter.MODE_LINES, "needle", scanLines("needle", 1, 2), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
-            + "**Total:** 2 matching lines in 2 files (showing 1 of 2)\n\n" //$NON-NLS-1$
+            + "**Total:** 2 matching lines in 2 files (showing 1-1 of 2; next page: offset=1)\n\n" //$NON-NLS-1$
             + "```text\n" + ALPHA_HIT + ":2: Needle one\n```\n", capped); //$NON-NLS-1$ //$NON-NLS-2$
 
         String warned = SearchResultFormatter.forCode()

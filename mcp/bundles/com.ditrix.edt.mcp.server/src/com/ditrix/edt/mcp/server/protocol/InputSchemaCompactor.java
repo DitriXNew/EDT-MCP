@@ -170,7 +170,7 @@ public final class InputSchemaCompactor
         keep.put("semantic_search", asSet("projects", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "top", McpKeys.LIMIT));
         keep.put("semantic_index", asSet("action"));
         // Opt-in scope, regex exclusion and byte-limit incompleteness are not structural.
-        keep.put("search_in_code", asSet("includeTextTemplates", OBJECTS, OBJECT_FQNS, "moduleTypes")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        keep.put("search_in_code", asSet("allOf", OFFSET, "includeTextTemplates", OBJECTS, OBJECT_FQNS, "moduleTypes")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // Loose versus exact object scope is not structural.
         keep.put("search_in_dcs", asSet(OBJECTS, OBJECT_FQNS)); //$NON-NLS-1$
         // This opt-in is conditionally required; a bare optional boolean cannot express that.

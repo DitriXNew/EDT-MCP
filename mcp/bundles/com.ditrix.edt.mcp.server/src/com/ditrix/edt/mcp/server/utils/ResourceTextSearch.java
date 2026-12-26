@@ -36,7 +36,7 @@ import com.ditrix.edt.mcp.server.utils.EnclosingMethods.Place;
  * {@code search_in_dcs}
  * over {@code *.dcs}). Run it with {@link #scan(IResource)} and read the result back from the accessors:
  * the walk picks the files, then they are read and matched on a bounded pool ({@link InOrderPool}) and
- * merged in walk order, so the result is the one a serial walk gives.
+ * merged in path order for code pages and in walk order for DCS.
  * <p>
  * <b>Keys and names.</b> The result maps are keyed by each file's project-relative path
  * ({@code src/...}); an answer never prints it, but names the file by its {@link SearchHit}. The
@@ -138,6 +138,9 @@ public final class ResourceTextSearch implements IResourceVisitor
     }
 
     private final Pattern pattern;
+    private List<Pattern> required = List.of();
+    private int lineOffset;
+
     private java.util.function.LongSupplier regexClock = System::nanoTime;
     private int threads = InOrderPool.defaultThreads();
     /** The files the walk picked, in walk order; read and matched by {@link #scan(IResource)}. */
@@ -298,18 +301,24 @@ public final class ResourceTextSearch implements IResourceVisitor
         return resource.getType() == IResource.FILE && !path.isEmpty() ? SearchHit.ofPath(path).label() : path;
     }
 
+    public void requirePatterns(List<Pattern> patterns)
+    {
+        required = List.copyOf(patterns);
+    }
+
     /**
      * Makes the module hits name their enclosing method: each detailed match ({@link Match#getMethod()}), or without
      * details the matched files of one page in path order ({@link #getMethodsByFile()}). Only those modules are
      * scanned for methods, and never parsed.
      *
-     * @param offset how many matched files precede the page
+     * @param offset how many matched lines (details) or files precede the page
      * @param limit how many files the page holds
      * @return this search
      */
     public ResourceTextSearch namingMethods(int offset, int limit)
     {
         namesMethods = true;
+        lineOffset = collectDetails ? offset : 0;
         firstNamedFile = offset;
         namedFilesEnd = (long)offset + limit;
         methodsDone = false;
@@ -322,7 +331,7 @@ public final class ResourceTextSearch implements IResourceVisitor
     {
         methodsDone = !namesMethods
             || (collectDetails ? collectedMatches >= maxResults : totalMatchedFiles >= namedFilesEnd);
-        methodsWanted = !methodsDone && (collectDetails || totalMatchedFiles >= firstNamedFile);
+        methodsWanted = !methodsDone && (collectDetails ? totalMatches >= lineOffset : totalMatchedFiles >= firstNamedFile);
     }
 
     /** Test seam: the monotonic clock of the per-line regex deadline. */
@@ -377,7 +386,7 @@ public final class ResourceTextSearch implements IResourceVisitor
     private static final FileScan TEMPLATE = new FileScan(null, null, null, null);
 
     /**
-     * Walks {@code folder}, then reads and matches the picked files on the pool and merges them in walk order. A
+     * Walks {@code folder}, then reads and matches the picked files on the pool and merges them deterministically. A
      * regex that exceeds its per-line budget throws {@link RegexBudget.Stopped}; an interrupt of the calling
      * thread stops the scan with {@link #wasInterrupted()} and keeps what was merged before it.
      *
@@ -396,9 +405,9 @@ public final class ResourceTextSearch implements IResourceVisitor
      */
     public void finish()
     {
-        if (namesMethods && !collectDetails)
+        if (namesMethods || textTemplates != null)
         {
-            // The page of files is cut in path order, so the merge must meet them in it.
+            // All code pages and the shared template read budget follow path order.
             candidates.sort(Comparator.comparing(Candidate::path));
         }
         List<Candidate> picked = List.copyOf(candidates);
@@ -542,11 +551,15 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
         // Per thread and per line, so reading a large project's files never counts as matching (#1267).
         RegexBudget budget = regexBudget();
+        if (!containsAll(lines, budget))
+        {
+            return new FileScan(null, new int[0], null, null);
+        }
         int[] matched = new int[lines.size()];
         int count = 0;
         for (int i = 0; i < lines.size(); i++)
         {
-            if (find(budget, matchLineTransform.apply(lines.get(i))) != null)
+            if (find(pattern, budget, matchLineTransform.apply(lines.get(i))) != null)
             {
                 matched[count++] = i;
             }
@@ -562,8 +575,20 @@ public final class ResourceTextSearch implements IResourceVisitor
         return (pattern.flags() & Pattern.LITERAL) == 0 ? RegexBudget.perInput(regexClock) : null;
     }
 
+    private boolean containsAll(List<String> lines, RegexBudget budget)
+    {
+        for (Pattern extra : required)
+        {
+            if (lines.stream().noneMatch(line -> find(extra, budget, line) != null))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** @return the matcher positioned on the line's first match, or {@code null} when the line does not match */
-    private Matcher find(RegexBudget budget, String line)
+    private static Matcher find(Pattern pattern, RegexBudget budget, String line)
     {
         Matcher matcher = budget == null ? pattern.matcher(line) : budget.matcher(pattern, line);
         try
@@ -576,7 +601,7 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
     }
 
-    /** Caller side, in walk order: adds one file's matches; a template is read and matched here. */
+    /** Caller side, in merge order: adds one file's matches; a template is read and matched here. */
     private void merge(Candidate candidate, FileScan scanned)
     {
         if (scanned == TEMPLATE)
@@ -591,12 +616,14 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
         int[] matched = scanned.matchedLines();
         List<String> lines = scanned.lines();
-        List<Place> places = matched.length > 0 && methodsWanted ? placesOf(scanned) : null;
+        // The first page hit can be in the middle of a file already scanned without methods.
+        boolean needPlaces = collectDetails ? !methodsDone && matched.length > lineOffset - totalMatches : methodsWanted;
+        List<Place> places = matched.length > 0 && needPlaces ? placesOf(scanned) : null;
         for (int n = 0; n < matched.length; n++)
         {
             int i = matched[n];
             totalMatches++;
-            if (collectDetails && collectedMatches < maxResults)
+            if (onDetailPage())
             {
                 addMatch(candidate.path(), lines, i, methodAt(places, n));
             }
@@ -631,6 +658,11 @@ public final class ResourceTextSearch implements IResourceVisitor
     }
 
     /** Adds the match on line {@code i} (0-based) with its context lines. */
+    private boolean onDetailPage()
+    {
+        return collectDetails && totalMatches > lineOffset && collectedMatches < maxResults;
+    }
+
     private void addMatch(String path, List<String> lines, int i, String method)
     {
         int from = Math.max(0, i - contextLines);
@@ -669,17 +701,21 @@ public final class ResourceTextSearch implements IResourceVisitor
             return; // A template limit skip is reported separately from an I/O failure.
         }
         RegexBudget budget = regexBudget();
+        if (!containsAll(lines, budget))
+        {
+            return;
+        }
         int fileMatches = 0;
         for (int i = 0; i < lines.size(); i++)
         {
-            Matcher matcher = find(budget, matchLineTransform.apply(lines.get(i)));
+            Matcher matcher = find(pattern, budget, matchLineTransform.apply(lines.get(i)));
             if (matcher == null)
             {
                 continue;
             }
             totalMatches++;
             fileMatches++;
-            if (collectDetails && collectedMatches < maxResults)
+            if (onDetailPage())
             {
                 String snippet = TextTemplateSearch.snippet(lines.get(i), matcher.start());
                 matchesByFile.computeIfAbsent(path, k -> new ArrayList<>())
@@ -695,13 +731,13 @@ public final class ResourceTextSearch implements IResourceVisitor
         }
     }
 
-    /** @return detailed matches by project-relative path, in walk order (empty unless details are collected) */
+    /** @return detailed matches by project-relative path, in merge order (empty unless details are collected) */
     public Map<String, List<Match>> getMatchesByFile()
     {
         return Collections.unmodifiableMap(matchesByFile);
     }
 
-    /** @return the exact match count of every matched file by project-relative path, in walk order */
+    /** @return the exact match count of every matched file by project-relative path, in merge order */
     public Map<String, Integer> getMatchCountByFile()
     {
         return Collections.unmodifiableMap(matchCountByFile);

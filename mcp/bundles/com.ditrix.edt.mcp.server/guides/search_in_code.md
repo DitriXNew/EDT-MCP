@@ -12,6 +12,7 @@ Matching is **purely textual and NOT dialect-aware**. A query in one BSL languag
 
 ## Parameter details
 - `projectName` (required) - EDT project name.
+- `allOf` - up to 16 nonblank extra patterns. Each must match some line in the same file, possibly in different methods. For example, `{"query":"ExchangeRate","allOf":["Discount"]}` returns only ExchangeRate hits in files also containing Discount. All patterns share `isRegex` and `caseSensitive`. An empty array adds no filter.
 - `query` (required) - search string or regex; matched literally unless `isRegex=true`.
 - `caseSensitive` - default `false`.
 - `isRegex` - treat `query` as a Java regular expression; default `false`. An invalid pattern returns an error.
@@ -22,7 +23,7 @@ Matching is **purely textual and NOT dialect-aware**. A query in one BSL languag
 - `metadataType` - restrict to one family. Allowed: catalogs, documents, commonModules, informationRegisters, accumulationRegisters, enums, reports, dataProcessors, exchangePlans, businessProcesses, tasks, commonCommands, commonForms, webServices, httpServices, constants, chartsOfCharacteristicTypes, chartsOfAccounts, chartsOfCalculationTypes, accountingRegisters, calculationRegisters, documentJournals, sequences, filterCriteria, settingsStorages, externalDataSources, commonTemplates, integrationServices, bots, webSocketClients. The singular type name (`Document`) and the Russian names (`Документы`) are accepted too, in any case. An unknown value returns an error. `commonTemplates` requires `includeTextTemplates=true`.
 - All filters combine (each must match). When they select no file, the result says so instead of a bare zero.
 - `limit` - maximum matches (`full`/`lines`) or file rows (`files`); default 100, clamped to 1–500. Ignored in `count` mode. Totals are independent of `limit` and `offset`.
-- `offset` - number of matched files to skip; default 0. Negative values act as 0. Used only in `files` mode.
+- `offset` - skip matching lines in `lines` and `full` or matching files in `files`, in path then line order. Default 0, negative values act as 0. Follow `next page: offset=N` with the same filters. Ignored in `count`.
 - `maxResults` - deprecated alias for `limit` (used only when `limit` is absent).
 - `contextLines` - lines before/after each BSL match; default 2, max 5 (`full` mode only). Templates always return a single snippet of at most 300 characters.
 - `waitSeconds` - seconds to wait for the search inside this call, 0-25; default 20 (0 returns at once). The first search after EDT starts reads every module from a cold disk and can take tens of seconds on a large configuration. A search that finishes in time answers as usual. Otherwise the call returns `**Pending:**` followed by `# Background job: running` and a `jobId`: poll `get_job_status` until it is done (its `Result` is the usual answer), do not repeat the search; `cancel_job` stops it and changes nothing. At most 2 searches scan at once; a new search is queued and still returns its `jobId` within `waitSeconds`. A search unfinished after 10 minutes ends `failed` with a hint to narrow it. Input errors are always returned at once.

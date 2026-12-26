@@ -6974,6 +6974,13 @@
     "description": "Literal/regex full-text search across BSL modules. Matching is textual and NOT ru/en dialect-aware, so a query in one BSL language will not find the other spelling - for a symbol's usages use find_references, for where it is defined use go_to_definition. Parameters and examples: get_tool_guide('search_in_code').",
     "inputSchema": {
       "properties": {
+        "allOf": {
+          "description": "Keep files containing every extra pattern (up to 16, same flags). Only query hits count.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "caseSensitive": {
           "type": "boolean"
         },
@@ -7018,6 +7025,7 @@
           "type": "array"
         },
         "offset": {
+          "description": "Skip matching lines (full/lines) or files (files) in path order. Default: 0",
           "type": "integer"
         },
         "outputMode": {

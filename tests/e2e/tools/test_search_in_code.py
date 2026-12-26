@@ -49,6 +49,7 @@ from pathlib import Path
 
 from harness import (
     clean_call,
+    follow_pending,
     call,
     assert_ok,
     assert_error,
@@ -303,15 +304,41 @@ def test_lines_mode_ignores_context_lines():
 @e2e_test(tool="search_in_code", kind="read")
 def test_lines_mode_respects_limit_and_prints_the_showing_notice():
     """limit caps the rows as in full mode while the totals stay exact: limit=1 on the two
-    EndProcedure lines prints one row and "(showing 1 of 2)"."""
-    r = call("search_in_code",
-             {"projectName": PROJECT, "query": "EndProcedure", "outputMode": "lines",
-              "limit": 1})
+    EndProcedure lines prints one row and "(showing 1-1 of 2; next page: offset=1)"."""
+    r = follow_pending(call("search_in_code",
+                            {"projectName": PROJECT, "query": "EndProcedure", "outputMode": "lines",
+                             "limit": 1}))
     assert_ok(r, "lines mode capped at 1")
-    assert_contains(r.text, "**Total:** 2 matching lines in 1 files (showing 1 of 2)",
+    assert_contains(r.text, "**Total:** 2 matching lines in 1 files (showing 1-1 of 2; next page: offset=1)",
                     "the truncation notice names the exact total")
     assert _lines_block(r.text) == [MANAGED_APP + ":4 [Procedure BeforeStart]: EndProcedure"], r.text
     assert_no_diff("a read tool must not touch the project on disk")
+
+
+@e2e_test(tool="search_in_code", kind="read")
+def test_matching_line_pages_and_file_intersection():
+    args = {"projectName": PROJECT, "query": "EndProcedure", "offset": 1, "limit": 1}
+    for mode in ("full", "lines"):
+        r = follow_pending(call("search_in_code", dict(args, outputMode=mode)))
+        assert_ok(r, mode)
+        assert_contains(r.text, "**Total:** 2 matching lines in 1 files (showing 2-2 of 2)", mode)
+        assert_not_contains(r.text, "[Procedure BeforeStart]", mode)
+        if mode == "lines":
+            assert _lines_block(r.text) == [MANAGED_APP + ":11 [Procedure OnStart]: EndProcedure"], r.text
+        else:
+            assert_contains(r.text, "**Line 11 [Procedure OnStart]:**", mode)
+            assert_contains(r.text, "10: \tMessage(Greeting", mode)
+
+    args = {"projectName": PROJECT, "query": "EndProcedure|^Error$", "isRegex": True,
+            "allOf": ["beforestart", "Debug.*OK"], "outputMode": "files"}
+    kept = follow_pending(call("search_in_code", args))
+    assert_ok(kept, "only the application module has both extra patterns")
+    assert_contains(kept.text, "**Total matching lines:** 2 in **1** files", "query hits only")
+    assert_contains(kept.text, "| Configuration | ManagedApplicationModule | 2 |", "matched file")
+    assert_not_contains(kept.text, "CommonModule.Error", "file missing required patterns")
+    invalid = follow_pending(call("search_in_code", dict(args, allOf=["("])))
+    assert_error_quality(assert_error(invalid, "bad allOf"), names=["allOf"], suggests=["isRegex=false"])
+    assert_no_diff()
 
 
 @e2e_test(tool="search_in_code", kind="read")
