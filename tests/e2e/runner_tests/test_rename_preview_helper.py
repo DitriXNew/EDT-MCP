@@ -42,6 +42,21 @@ def _failed(error, job_id=JOB_ID):
                                       "structuredContent": payload, "isError": True}})
 
 
+class StartedJobIdTest(unittest.TestCase):
+
+    def test_a_running_and_an_already_failed_start_both_name_the_job(self):
+        for started in (_status("running"), _failed({"success": False, "error": "Unknown git revision"})):
+            self.assertEqual(JOB_ID, HARNESS.started_job_id(started, "start"))
+
+    def test_a_refused_start_or_a_start_without_a_job_fails(self):
+        refused = _text("Project not found", is_error=True)
+        refused.structured = {"success": False, "error": "Project not found", "jobId": JOB_ID}
+        nameless = _failed({"success": False, "error": "lost"}, None)
+        for started in (refused, nameless, _text("no job here")):
+            with self.assertRaises(HARNESS.E2EAssertion):
+                HARNESS.started_job_id(started, "start")
+
+
 class FollowPendingTest(unittest.TestCase):
 
     def _route(self, answers):

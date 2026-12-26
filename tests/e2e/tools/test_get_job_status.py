@@ -1,7 +1,6 @@
 """Black-box contract tests for shared background-job polling."""
 
 import os
-import re
 
 from harness import (
     PROJECT,
@@ -13,6 +12,7 @@ from harness import (
     call,
     e2e_test,
     failed_job,
+    started_job_id,
 )
 
 
@@ -67,8 +67,7 @@ def test_get_job_status_reports_a_failed_job_as_an_error():
     revision = "no-such-revision-job-status-zzz"
     started = call("compare_configurations", {
         "projectName": PROJECT, "otherRevision": revision, "ancestorRevision": "HEAD", "waitSeconds": 0})
-    assert_ok(started, "the start only accepts the job")
-    job_id = re.search(r"^\| jobId \| ([^|]+) \|\s*$", started.text, re.MULTILINE).group(1).strip()
+    job_id = started_job_id(started, "start a job that fails")
     for _ in range(4):
         polled = call("get_job_status", {"jobId": job_id, "waitSeconds": 30})
         if polled.is_error or "| status | running |" not in polled.text:
@@ -103,12 +102,7 @@ def test_get_job_status_polls_a_real_workmate_job_when_enabled():
             "waitSeconds": 0,
         },
     )
-    assert_ok(started, "start a real background job")
-    match = re.search(r"^\| jobId \| ([^|]+) \|\s*$", started.text, re.MULTILINE)
-    if not match:
-        raise AssertionError("ask_workmate did not return a jobId: " + started.text)
-
-    job_id = match.group(1).strip()
+    job_id = started_job_id(started, "start a real background job")
     polled = call("get_job_status", {"jobId": job_id, "waitSeconds": 5})
     failed = failed_job(polled)
     if failed:
