@@ -180,6 +180,12 @@ public class GenerateTranslationStringsTool implements IMcpTool
                 return resolved.error;
             }
 
+            String refusal = LanguageToolJobs.targetError(resolved.project, targetLanguages, ACTION);
+            if (refusal != null)
+            {
+                return refusal;
+            }
+
             // Reflection call:
             // IGenerateTranslationStringsApi.generateTranslationStrings(
             //     IDtProject project,

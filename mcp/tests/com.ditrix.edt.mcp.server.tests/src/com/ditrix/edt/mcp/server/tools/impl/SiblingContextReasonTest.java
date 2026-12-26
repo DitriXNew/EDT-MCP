@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -15,6 +16,7 @@ import static org.mockito.Mockito.when;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
@@ -24,10 +26,13 @@ import org.junit.Before;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.utils.LanguageToolJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.e1c.g5.v8.dt.check.ICheckScheduler;
 import com.e1c.g5.v8.dt.check.qfix.IFixManager;
@@ -156,6 +161,46 @@ public class SiblingContextReasonTest
         assertContextReason(tool.run(), prefix);
         makePlain();
         assertEquals(prefix, error(tool.run()));
+    }
+
+    public record Language(String getLanguageCode) { }
+    public record Translation(List<Language> getInterfaceLanguages, Language getDefaultLanguage) { }
+    public record Manager(Translation translation)
+    {
+        public Translation getProject(IProject source)
+        {
+            assertEquals("Demo", source.getName());
+            return translation;
+        }
+    }
+
+    @Test
+    public void bothTranslationActionsRefuseOnlyTheUnknownCodesBeforeAdmission() throws Exception
+    {
+        when(activator.getDtProjectManager().getDtProject(project)).thenReturn(mock(IDtProject.class));
+        IConfigurationProvider provider = mock(IConfigurationProvider.class);
+        when(activator.getConfigurationProvider()).thenReturn(provider);
+        when(provider.getConfiguration(project)).thenReturn(MdClassFactory.eINSTANCE.createConfiguration());
+        when(activator.getGenerateTranslationStringsApi()).thenReturn(new Object());
+        when(activator.getSynchronizeProjectApi()).thenReturn(new Object());
+        when(activator.getTranslatingProjectManager()).thenReturn(
+            new Manager(new Translation(List.of(new Language("de")), new Language("en"))));
+        Map<String, String> params = Map.of("projectName", "Demo", "targetLanguages",
+            "[\"de\",\"xx\",\"en\",\"DE\",\"xx\"]");
+        String reason = " failed: Unknown targetLanguages for Demo: xx, DE. "
+            + "Use exact language codes configured in LanguageTool. Nothing was changed.";
+        assertEquals("Generate translation strings" + reason,
+            error(new GenerateTranslationStringsTool().execute(params, ignored -> context)));
+        assertEquals("Translate configuration" + reason,
+            error(new TranslateConfigurationTool().execute(params, ignored -> context)));
+        assertNull(LanguageToolJobs.targetError(project, List.of("de", "en"), "Translate configuration"));
+    }
+
+    @Test
+    public void missingTranslationRegistryDoesNotAllowUncheckedTargets() throws Exception
+    {
+        assertEquals("Cannot check targetLanguages for Demo. Check the LanguageTool installation and retry.",
+            error(LanguageToolJobs.targetError(project, List.of("en"), "Translate configuration")));
     }
 
     private void makePlain() throws Exception

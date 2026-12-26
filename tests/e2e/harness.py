@@ -4138,19 +4138,24 @@ def languagetool_installed(project):
             and "\n## Storages\n" in info.text)
 
 
-# LanguageTool 1.11's refusal of the e2e fixture for each action, as the LanguageTool workflow's EDT log records it.
-LANGUAGETOOL_1_11_REFUSAL = {
-    "Translate configuration": 'Project "{project}" is not translatable.',
-    "Generate translation strings": "None of specified languages found in the project: {project}",
-}
+def assert_unknown_translation_targets(r, action, project, codes):
+    """The entire call must be refused before job admission or a LanguageTool write."""
+    want = (f"{action} failed: Unknown targetLanguages for {project}: {codes}. "
+            "Use exact language codes configured in LanguageTool. Nothing was changed.")
+    err = assert_error(r, action)
+    if err != want or not isinstance(r.structured, dict) or r.structured.get("success") is not False \
+            or r.structured != {"success": False, "error": want}:
+        raise E2EAssertion(f"expected unmarked target refusal {want!r}, got {err!r}, {r.structured!r}")
+    assert_not_contains(r.text, "status: success", action)
+    assert_not_contains(r.text, "jobId:", action)
 
 
 def assert_languagetool_error(r, action, api, project):
     """The error answer of translate_configuration or generate_translation_strings on the e2e fixture.
 
     Without LanguageTool only the server's not-available sentinel for the action's API is right. In the
-    LanguageTool workflow (EDT_MCP_LANGUAGETOOL_E2E, LanguageTool 1.11 pinned) only that version's refusal of
-    the fixture is, relayed as "<action> failed: <reason>" and without a mutation-outcome mark (#1147). Outside
+    LanguageTool workflow (EDT_MCP_LANGUAGETOOL_E2E) the fixture has no translation languages, so the
+    target check must refuse en without a mutation-outcome mark. Outside
     that workflow, with LanguageTool installed, a relayed reason that contains the project name passes.
     """
     err = r.error_text()
@@ -4164,18 +4169,7 @@ def assert_languagetool_error(r, action, api, project):
                            "usable here and this call must return the not-available sentinel, got: %r" % err[:300])
     prefix = action + " failed: "
     if LANGUAGETOOL_EXPECTED:
-        want = prefix + LANGUAGETOOL_1_11_REFUSAL[action].format(project=project)
-        if err != want:
-            raise E2EAssertion("this run installs LanguageTool 1.11, so the answer must be %r, got: %r"
-                               % (want, err[:300]))
-        s = r.structured
-        if not isinstance(s, dict) or s.get("success") is not False or s.get("error") != want:
-            raise E2EAssertion("the refusal must come as structuredContent {success: false, error: %r}, got: %r"
-                               % (want, s))
-        marks = [k for k in ("mutationOutcomeUnknown", "mutationCommitted") if k in s]
-        if marks:
-            raise E2EAssertion("LanguageTool refuses the fixture before it writes anything, so the refusal must "
-                               "carry no mutation mark, got %s in: %r" % (", ".join(marks), s))
+        assert_unknown_translation_targets(r, action, project, "en")
         return
     if not err.startswith(prefix) or project not in err[len(prefix):]:
         raise E2EAssertion("a LanguageTool refusal must be relayed as '%s<reason>' with a reason naming %s, got: %r"

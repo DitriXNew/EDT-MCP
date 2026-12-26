@@ -68,6 +68,9 @@ from harness import (
     e2e_test,
     PROJECT,
     assert_languagetool_error,
+    assert_unknown_translation_targets,
+    languagetool_unavailable_sentinel,
+    languagetool_installed,
     assert_languagetool_success_allowed,
     languagetool_call,
     languagetool_call_result,
@@ -75,6 +78,19 @@ from harness import (
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+@e2e_test(tool="generate_translation_strings", kind="write-metadata")
+def test_unknown_targets_are_refused_together_before_admission():
+    r = languagetool_call("generate_translation_strings", {
+        "projectName": PROJECT, "targetLanguages": ["xx", "zz"], "waitSeconds": 0,
+    })
+    action = "Generate translation strings"
+    if languagetool_unavailable_sentinel(r) and not languagetool_installed(PROJECT):
+        assert_languagetool_error(r, action, "IGenerateTranslationStringsApi", PROJECT)
+    else:
+        assert_unknown_translation_targets(r, action, PROJECT, "xx, zz")
+    assert_no_diff("unknown targets must not change project files")
+
+
 # HAPPY PATH (env-robust: LanguageTool-absent sentinel OR real success contract)
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="generate_translation_strings", kind="write-metadata")
@@ -88,11 +104,7 @@ def test_generate_returns_success_doc_or_clear_unavailable_sentinel():
       - WITH LanguageTool installed: the reflection call runs and the tool returns
         the FrontMatter MARKDOWN document echoing the request (tool/project/
         targetLanguages tags) and status: success.
-      - WITH LanguageTool installed, refusing the fixture by its own check (it is not
-        set up for translation), or failing: the relayed error names the failed action.
-        In the LanguageTool workflow, which pins LanguageTool 1.11, the outcome is known:
-        exactly its "None of specified languages found in the project: TestConfiguration",
-        and a success answer fails.
+      - WITH LanguageTool installed on the unconfigured fixture, the target check refuses en.
 
     Assert the REAL observed branch — each is mutation-sensitive:
       * a no-op / vague / blank sentinel or refusal fails its error branch

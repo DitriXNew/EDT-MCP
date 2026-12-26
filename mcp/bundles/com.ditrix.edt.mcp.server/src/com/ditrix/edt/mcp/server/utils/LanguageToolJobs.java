@@ -2,10 +2,16 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils;
 
+import java.lang.reflect.Method;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+
+import org.eclipse.core.resources.IProject;
 
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
@@ -42,6 +48,37 @@ public final class LanguageToolJobs
 
     private LanguageToolJobs()
     {
+    }
+
+    /** Refuse the entire request before admission if LanguageTool would silently drop a code. */
+    public static String targetError(IProject project, List<String> targets, String action)
+        throws ReflectiveOperationException
+    {
+        Object manager = EdtAccess.projects().getTranslatingProjectManager();
+        if (manager == null)
+        {
+            return ToolResult.error("Cannot check targetLanguages for " + project.getName() //$NON-NLS-1$
+                + ". Check the LanguageTool installation and retry.").toJson(); //$NON-NLS-1$
+        }
+        // Both CLI actions resolve codes against the translating project's interface languages and default.
+        Method lookup = manager.getClass().getMethod("getProject", IProject.class); //$NON-NLS-1$
+        Object translating = lookup.invoke(manager, project);
+        Class<?> type = lookup.getReturnType();
+        Method defaultLanguage = type.getMethod("getDefaultLanguage"); //$NON-NLS-1$
+        Method code = defaultLanguage.getReturnType().getMethod("getLanguageCode"); //$NON-NLS-1$
+        Set<String> unknown = new LinkedHashSet<>(targets);
+        for (Object language : (List<?>)type.getMethod("getInterfaceLanguages").invoke(translating)) //$NON-NLS-1$
+        {
+            unknown.remove(code.invoke(language));
+        }
+        Object fallback = defaultLanguage.invoke(translating);
+        if (fallback != null)
+        {
+            unknown.remove(code.invoke(fallback));
+        }
+        return unknown.isEmpty() ? null : ToolResult.error(action + " failed: Unknown targetLanguages for " //$NON-NLS-1$
+            + project.getName() + ": " + String.join(", ", unknown) //$NON-NLS-1$ //$NON-NLS-2$
+            + ". Use exact language codes configured in LanguageTool. Nothing was changed.").toJson(); //$NON-NLS-1$
     }
 
     /** The reflective LanguageTool call. */

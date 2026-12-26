@@ -205,6 +205,12 @@ public class TranslateConfigurationTool implements IMcpTool
                   + "Install LanguageTool in EDT.").toJson(); //$NON-NLS-1$
             }
 
+            String refusal = LanguageToolJobs.targetError(project, targetLanguages, ACTION);
+            if (refusal != null)
+            {
+                return refusal;
+            }
+
             // Reflection call:
             // ISynchronizeProjectApi.synchronizeProject(IDtProject, List<String> languages)
             Method method = api.getClass().getMethod("synchronizeProject", //$NON-NLS-1$

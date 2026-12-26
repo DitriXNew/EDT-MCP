@@ -79,6 +79,8 @@ public final class EdtAccess
 
         Object getProjectInformationApi();
 
+        Object getTranslatingProjectManager();
+
         IEventBroker getEventBroker();
 
         IModelObjectCollectionRuntimeOrderSorter getCollectionOrderSorter();
