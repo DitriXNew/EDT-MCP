@@ -4151,15 +4151,21 @@ def assert_error_quality(err, names=None, suggests=None, ctx=""):
             _fail("error must be actionable / mention %r [%s]: %s" % (s, ctx, e[:300]))
 
 
+def assert_error_envelope(result, error):
+    """structuredContent is ToolResult.error(error): the bare message, without the text channel's guide pointer."""
+    data = result.structured
+    if not isinstance(data, dict) or data.get("success") is not False or data.get("error") != error:
+        _fail("the refusal must come as structuredContent {success: false, error: %r}, got: %r" % (error, data))
+
+
 def assert_unknown_project_refusal(result, project, *result_keys):
     """The guide pointer names the tool, so check for result fields and rendered output separately."""
-    message = assert_error(result, "unknown project")
-    assert_error_quality(message, names=[project], suggests=["list_projects"])
-    assert_contains(message, f"Project not found: {project}. Use list_projects to see available projects.")
-    data = result.structured
-    if data is not None and (not isinstance(data, dict) or data.get("success") is not False
-                             or set(result_keys).intersection(data)):
-        _fail("expected a refusal without result fields: %r" % data)
+    assert_error(result, "unknown project")
+    error = f"Project not found: {project}. Use list_projects to see available projects."
+    assert_error_envelope(result, error)
+    assert_contains(result.text, error, "the text channel gives the reason too")
+    if set(result_keys).intersection(result.structured):
+        _fail("expected a refusal without result fields: %r" % result.structured)
     for line in result.text.splitlines():
         if split_markdown_row(line) or re.match(r"\s*(?:#{1,6}\s|OK - )", line):
             _fail("unknown project returned result text: " + result.text)

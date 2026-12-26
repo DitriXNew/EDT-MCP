@@ -60,6 +60,44 @@ class UnknownProjectRefusalTest(unittest.TestCase):
                     self.run_probe(tool, suffix="\n" + output)
                 self.assertIn(output, str(caught.exception))
 
+    def check(self, structured=None, *, text=None, is_error=True):
+        """The helper on one answer; structured=None sends no structuredContent."""
+        error = "Project not found: Missing. Use list_projects to see available projects."
+        text = error + ' For full parameters and examples, call get_tool_guide("t").' if text is None else text
+        body = {"isError": is_error, "content": [{"type": "text", "text": text}]}
+        if structured is not None:
+            body["structuredContent"] = structured(error)
+        H.assert_unknown_project_refusal(H.Result({"result": body}), "Missing", "rows", "count")
+
+    def test_a_well_formed_refusal_passes(self):
+        self.check(lambda error: {"success": False, "error": error})
+
+    def test_a_missing_envelope_fails(self):
+        with self.assertRaises(H.E2EAssertion):
+            self.check()
+
+    def test_a_malformed_envelope_fails(self):
+        for name, structured in (
+                ("null", lambda error: None),
+                ("not an object", lambda error: [error]),
+                ("no error", lambda error: {"success": False}),
+                ("null error", lambda error: {"success": False, "error": None}),
+                ("another error", lambda error: {"success": False, "error": "Project is closed: Missing"}),
+                ("a longer error", lambda error: {"success": False, "error": error + " Retry."}),
+                ("the text channel's error", lambda error: {
+                    "success": False, "error": error + ' For full parameters and examples, call get_tool_guide("t").'}),
+                ("no success", lambda error: {"error": error}),
+                ("success true", lambda error: {"success": True, "error": error}),
+                ("success 0", lambda error: {"success": 0, "error": error}),
+                ("a result key", lambda error: {"success": False, "error": error, "rows": []})):
+            with self.subTest(name), self.assertRaises(H.E2EAssertion):
+                self.check(structured)
+
+    def test_an_unflagged_refusal_or_a_text_without_the_reason_fails(self):
+        for answer in ({"is_error": False}, {"text": "Error"}):
+            with self.subTest(answer), self.assertRaises(H.E2EAssertion):
+                self.check(lambda error: {"success": False, "error": error}, **answer)
+
 
 class ToolAnswerTest(unittest.TestCase):
     def test_dirty_calc_requires_the_target_editor_to_be_dirty(self):
