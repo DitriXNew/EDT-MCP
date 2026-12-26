@@ -169,14 +169,42 @@ def test_nonexistent_project_errors_and_names_it():
     assert_no_diff("a rejected call must not touch the project on disk")
 
 
-@e2e_test(tool="list_subsystems", kind="read")
+@e2e_test(tool="list_subsystems", kind="write-metadata")
 def test_extension_scope_list_subsystems():
-    result = call("list_subsystems", {"projectName": PROJECT + ".tests"})
-    assert_ok(result)
-    assert_contains(result.text, "**Extension scope:** This extension's subsystem flags and content counts only. "
-                    "For adopted objects, also read the base project '" + PROJECT + "'.")
-    assert "No modules found." not in result.text, result.text
-    assert_no_diff()
+    from harness import (TESTS_PROJECT, TESTS_PROJECT_REL, E2ECallTimeout, read_fixture_file,
+                         restore_extension_fixture, wait_for_project_ready, assert_not_contains)
+    fqn = "Subsystem.tests_E2EScope"
+    path = "src/Subsystems/tests_E2EScope/tests_E2EScope.mdo"
+    try:
+        assert_ok(call("create_metadata", {
+            "projectName": TESTS_PROJECT, "fqn": fqn,
+            "properties": [{"name": "includeInCommandInterface", "value": True},
+                           {"name": "synonym", "value": "Scope fixture", "language": "en"}],
+        }))
+        created = read_fixture_file(TESTS_PROJECT_REL, path)
+        assert_contains(created, "<name>tests_E2EScope</name>")
+        assert_contains(created, "<includeInCommandInterface>true</includeInCommandInterface>")
+        wait_for_project_ready()
+        assert_ok(call("modify_metadata", {
+            "projectName": TESTS_PROJECT, "fqn": fqn,
+            "properties": [{"name": "content", "value": ["Catalog.tests_ExtOnly"]}],
+        }))
+        assert_contains(read_fixture_file(TESTS_PROJECT_REL, path), "<content>Catalog.tests_ExtOnly</content>")
+        result = call("list_subsystems", {"projectName": TESTS_PROJECT, "language": "en"})
+        assert_ok(result)
+        assert_contains(result.text, "**Extension scope:** This extension's subsystem flags and content counts only. "
+                        "For adopted objects, also read the base project '" + PROJECT + "'.")
+        assert_contains(result.text, "| Subsystem.tests_E2EScope | Scope fixture |  | Yes | 1 | 0 |")
+        assert_not_contains(result.text, "No subsystems found.")
+        assert_not_contains(result.text, "| Subsystem.Subsystem |")
+        assert_no_diff("the extension-only setup must leave the base untouched")
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture("extension subsystem listing")
+        raise
+    else:
+        restore_extension_fixture("extension subsystem listing")
 
 
 @e2e_test(tool="list_subsystems", kind="write-metadata")

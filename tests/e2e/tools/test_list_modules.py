@@ -219,11 +219,16 @@ def test_windowed_formatter_contract():
 
 @e2e_test(tool="list_modules", kind="read")
 def test_extension_scope_list_modules():
-    result = call("list_modules", {"projectName": PROJECT + ".tests", "fqn": "CommonModule.Calc"})
+    from harness import TESTS_PROJECT, TESTS_PROJECT_REL, assert_no_diff_rel
+    result = call("list_modules", {"projectName": TESTS_PROJECT, "fqn": "CommonModule.Calc"})
     assert_ok(result)
     assert_contains(result.text, "**Extension scope:** This extension's modules (possibly just interceptors) only. "
                     "For adopted objects, also read the base project '" + PROJECT + "'.")
-    assert "No modules found." not in result.text, result.text
+    assert_contains(result.text, "**Total:** 1 modules")
+    assert_contains(result.text, "| CommonModule.Calc | Module |")
+    assert_not_contains(result.text, "No matching modules in this extension.")
+    assert_not_contains(result.text, "No modules found.")
+    assert_no_diff_rel(TESTS_PROJECT_REL)
     assert_no_diff()
 
 

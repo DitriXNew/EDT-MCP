@@ -410,11 +410,18 @@ def test_listing_right_after_clean_project_lists_or_says_restarting():
 
 @e2e_test(tool="get_metadata_objects", kind="read")
 def test_extension_scope_get_metadata_objects():
-    result = call("get_metadata_objects", {"projectName": PROJECT + ".tests", "metadataType": "Catalog"})
+    from harness import TESTS_PROJECT, TESTS_PROJECT_REL, assert_no_diff_rel, split_markdown_row
+    result = call("get_metadata_objects", {"projectName": TESTS_PROJECT, "metadataType": "Catalog"})
     assert_ok(result)
     assert_contains(result.text, "**Extension scope:** This extension's modules (possibly just interceptors) only. "
                     "For adopted objects, also read the base project '" + PROJECT + "'.")
-    assert "No modules found." not in result.text, result.text
+    rows = [split_markdown_row(line) for line in result.text.splitlines()]
+    assert [row[3:] for row in rows if row and row[0] == "Catalog"] == [
+        ["Catalog", "-", "-", "core (adopted)"]], result.text
+    assert [row[3:] for row in rows if row and row[0] == "tests_ExtOnly"] == [
+        ["Catalog", "-", "-", "extension"]], result.text
+    assert_not_contains(result.text, "No metadata objects found.")
+    assert_no_diff_rel(TESTS_PROJECT_REL)
     assert_no_diff()
 
 

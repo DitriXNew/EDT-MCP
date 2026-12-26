@@ -188,16 +188,25 @@ def test_malformed_fqn_wrong_type_token_errors_clearly():
 
 @e2e_test(tool="get_subsystem_content", kind="write-metadata")
 def test_adopted_subsystem_names_base():
-    from harness import TESTS_PROJECT, restore_extension_fixture, E2ECallTimeout, wait_for_project_ready
+    from harness import (TESTS_PROJECT, TESTS_PROJECT_REL, restore_extension_fixture,
+                         E2ECallTimeout, wait_for_project_ready, read_fixture_file)
     try:
         assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": "Subsystem.Subsystem",
                                                  "extensionProjectName": TESTS_PROJECT}))
         wait_for_project_ready()
-        result = call("get_subsystem_content", {"projectName": TESTS_PROJECT, "subsystemFqn": "Subsystem.Subsystem"})
+        assert_ok(call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Subsystem.Subsystem",
+                  "properties": [{"name": "content", "value": ["Catalog.tests_ExtOnly"]}]}))
+        disk = read_fixture_file(TESTS_PROJECT_REL, "src/Subsystems/Subsystem/Subsystem.mdo")
+        assert_contains(disk, "<content>Catalog.tests_ExtOnly</content>")
+        result = call("get_subsystem_content", {"projectName": TESTS_PROJECT, "subsystemFqn": "Subsystem.Subsystem",
+                                                "language": "en"})
         assert_ok(result)
         assert_contains(result.text, "**Extension scope:** This extension's additions to the adopted subsystem only. "
                         "For adopted objects, also read the base project '" + PROJECT + "'.")
-        assert_not_contains(result.text, "No subsystems found.")
+        assert_contains(result.text, "| FQN | Subsystem.Subsystem |")
+        assert_contains(result.text, "## Content — 1 objects")
+        assert_contains(result.text, "| Catalog | tests_ExtOnly | Extension-owned catalog | Catalog.tests_ExtOnly |")
+        assert_not_contains(result.text, "*No objects in this subsystem.*")
     except E2ECallTimeout:
         raise
     except BaseException:

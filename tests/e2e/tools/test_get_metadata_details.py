@@ -1723,6 +1723,8 @@ def test_base_card_identifies_adopters():
     for address in ("Catalog.Catalog", "Справочник.Catalog"):
         result = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [address]})
         assert_ok(result)
+        assert_contains(result.text, "## Catalog: Catalog")
+        assert_contains(result.text, "**Origin:** core")
         assert_contains(result.text, "**Adopted copies:** Read this object separately in " + TESTS_PROJECT + ".")
         assert_not_contains(result.text, "Extension coverage incomplete")
     assert_no_diff()
