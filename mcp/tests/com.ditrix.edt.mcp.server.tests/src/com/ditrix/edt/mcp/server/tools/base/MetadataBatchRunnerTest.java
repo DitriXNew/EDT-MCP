@@ -151,6 +151,19 @@ public class MetadataBatchRunnerTest
     }
 
     @Test
+    public void unknownKindInALaterStepRunsNothing()
+    {
+        JsonObject out = run("[{\"action\":\"create\",\"fqn\":\"Catalog.A\"},"
+            + "{\"action\":\"create\",\"fqn\":\"Catalogue.B\"}]");
+        assertFalse(out.get("success").getAsBoolean());
+        assertEquals("invalidBatch", out.get("reason").getAsString());
+        assertEquals("[]", out.get("completedSteps").toString());
+        assertEquals(1, out.getAsJsonObject("failedStep").get("index").getAsInt());
+        assertEquals(List.of(), executed);
+        assertEquals(0, consents.get());
+    }
+
+    @Test
     public void onlyTheFirstStepRunsWithNoCommittedStepBeforeIt()
     {
         answers = fqn -> fqn.endsWith("W") ? "{\"success\":false,\"error\":\"bad property\"}"

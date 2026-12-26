@@ -26,6 +26,7 @@ import com.ditrix.edt.mcp.server.protocol.JsonArrayArguments;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.AbstractMetadataWriteTool;
 import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
+import com.ditrix.edt.mcp.server.utils.MetadataAddressKinds;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver.CreateTarget;
 import com.ditrix.edt.mcp.server.utils.MetadataNodeResolver;
 import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
@@ -165,11 +166,8 @@ public abstract class CreateMetadataService extends AbstractMetadataWriteTool
         {
             return null;
         }
-        return ToolResult.error("'" + owner.object.eClass().getName() + " '" + owner.object.getName() //$NON-NLS-1$ //$NON-NLS-2$
-            + "' has no '" + kindToken + "' members. It accepts: " //$NON-NLS-1$ //$NON-NLS-2$
-            + (kinds.isEmpty() ? "no member kinds at all" : String.join(", ", kinds)) //$NON-NLS-1$ //$NON-NLS-2$
-            + ". A form is addressed separately as '" + ownerFqn + ".Form.<Name>'; see " //$NON-NLS-1$ //$NON-NLS-2$
-            + "get_metadata_details for what this object already has.").toJson(); //$NON-NLS-1$
+        return ToolResult.error(MetadataAddressKinds.foreignKindRefusal(owner.object.eClass(), ownerFqn,
+            owner.object.getName(), kindToken)).toJson();
     }
 
     /** The actionable fallback for a missing create owner or an unknown target shape. */

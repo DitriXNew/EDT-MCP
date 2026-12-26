@@ -21,6 +21,7 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.metadata.write.CreateMetadataService.Session;
 import com.ditrix.edt.mcp.server.utils.FormKindTokens;
+import com.ditrix.edt.mcp.server.utils.FormMemberAddress;
 import com.ditrix.edt.mcp.server.utils.FormMemberCreation;
 import com.ditrix.edt.mcp.server.utils.FormTableWriter;
 import com.ditrix.edt.mcp.server.utils.FormElementWriter;
@@ -55,11 +56,7 @@ public final class CreateFormMember
         FormElementWriter.Kind kind = FormKindTokens.kindForToken(ref.kindToken);
         if (kind == null)
         {
-            return ToolResult.error("Unsupported form element kind '" + ref.kindToken + "' in '" //$NON-NLS-1$ //$NON-NLS-2$
-                + normFqn + "'. Supported form kinds: Attribute, Command, Parameter, Group, " //$NON-NLS-1$
-                + "Decoration, Field, Button, Table, Column ('...Attribute.AttrName.Column.ColName' " //$NON-NLS-1$
-                + "or '...Attribute.AttrName.Column.TabularSection.ColName') and Handler for events.") //$NON-NLS-1$
-                .toJson();
+            return ToolResult.error(FormMemberAddress.unsupportedKind(ref, normFqn)).toJson();
         }
         if (!CreationNames.isValidIdentifier(ref.name))
         {
