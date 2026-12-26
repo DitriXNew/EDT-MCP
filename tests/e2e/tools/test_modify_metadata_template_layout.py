@@ -41,6 +41,7 @@ from harness import (
 )
 
 FIXTURE_TEMPLATE = "CommonTemplate.PrintForm"
+FIXTURE_MXLX = "src/CommonTemplates/PrintForm/Template.mxlx"
 
 
 def _seed_owned_template(name):
@@ -108,6 +109,68 @@ def _merges(doc):
             return int(m.group(1)) if m else 0
         found.append((num("r"), num("c"), num("h"), num("w")))
     return found
+
+
+def _read_print_form():
+    result = call("template_content", {"method": "read", "projectName": PROJECT, "fqn": FIXTURE_TEMPLATE})
+    assert_ok(result, "read PrintForm layout")
+    assert result.structured["success"] is True and result.structured["method"] == "read", result.structured
+    layout = result.structured["template"]
+    assert "nextOffset" not in layout, layout
+    assert layout["merges"] == [{"type": "rectangle", "fromRow": 5, "fromCol": 1,
+                                 "toRow": 8, "toCol": 6}], layout
+    assert any(cell.get("text") == "E2E Print Template" for cell in layout["cells"]), layout
+    return layout
+
+
+def _refuse_layout_change(patch, names, suggests):
+    saved = read_disk(FIXTURE_MXLX)
+    before = _read_print_form()
+    result = call("template_content", {
+        "method": "modify", "projectName": PROJECT, "fqn": FIXTURE_TEMPLATE,
+        "template": {**patch, "cells": [{"row": 5, "col": 1, "text": "Must not be written"}]},
+    })
+    error = assert_error(result, "refuse invalid PrintForm layout")
+    assert result.structured["success"] is False and result.structured["error"] == error, result.structured
+    assert_error_quality(error, names=names, suggests=suggests, ctx="PrintForm layout")
+    assert read_disk(FIXTURE_MXLX) == saved, "a refused layout changed Template.mxlx"
+    assert _read_print_form() == before, "a refused layout changed the spreadsheet model"
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
+def test_template_area_redefinition_requires_explicit_removal():
+    args = {"method": "modify", "projectName": PROJECT, "fqn": FIXTURE_TEMPLATE}
+    for start, removed in [(0, 0), (3, 1)]:
+        header = {"name": "Header", "type": "Rows", "fromRow": start, "toRow": start + 1}
+        patch = {"areas": [header]}
+        if removed:
+            _refuse_layout_change(patch, ["Header", "already in use"], ["removeAreas"])
+            patch["removeAreas"] = ["Header"]
+        result = call("template_content", {**args, "template": patch})
+        assert_ok(result, "define Header at row %d" % start)
+        counts = _counts(result, "define Header")
+        assert counts["areas"] == 1 and counts["removedAreas"] == removed, counts
+        items = ET.fromstring(read_disk(FIXTURE_MXLX)).findall("{*}namedItem")
+        assert len(items) == 1 and items[0].findtext("{*}name") == "Header"
+        area = items[0].find("{*}area")
+        assert area.findtext("{*}type") == "Rows"
+        assert (area.findtext("{*}beginRow"), area.findtext("{*}endRow")) == (str(start), str(start + 1))
+        assert _read_print_form()["areas"] == [{**header, "type": "rows"}]
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
+def test_template_invalid_area_name_preserves_print_form():
+    _refuse_layout_change({"areas": [{"name": "1 bad-name", "type": "Rows", "fromRow": 6, "toRow": 6}]},
+                          ["1 bad-name", "valid area name"], ["Use only Latin letters"])
+    assert_no_diff("invalid area name")
+
+
+@e2e_test(tool="template_content", kind="write-metadata")
+def test_template_overlapping_merge_preserves_print_form():
+    _refuse_layout_change({"merges": [{"fromRow": 6, "fromCol": 2, "toRow": 9, "toCol": 7}]},
+                          ["rows 6..9, columns 2..7", "overlaps", "rows 5..8, columns 1..6"],
+                          ["choose ranges that share no cells"])
+    assert_no_diff("overlapping merge")
 
 
 # ══════════════════════════════════════════════════════════════════════════════

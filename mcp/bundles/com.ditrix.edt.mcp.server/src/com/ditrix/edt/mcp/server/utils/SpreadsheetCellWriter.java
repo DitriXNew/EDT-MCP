@@ -56,18 +56,17 @@ final class SpreadsheetCellWriter
             if (valueError != null)
                 return valueError;
         }
-        // The area names are checked against the document before anything changes, so a refused
-        // removal / rename leaves the document untouched like every other refusal.
         String areaError = SpreadsheetAreas.areaNamesError(document, plan);
         if (areaError != null) return areaError;
         String sizeError = SpreadsheetMerges.unmergeSizeError(document, plan);
-        return sizeError != null ? sizeError : valueCellsError(document, plan);
+        if (sizeError != null) return sizeError;
+        var layout = SpreadsheetMerges.plannedMerges(document, plan);
+        return layout.error() != null ? layout.error() : valueCellsError(layout.rectangles(), plan);
     }
 
     /** Validate against the layout after removals and additions, before mutating any part of the plan. */
-    private static String valueCellsError(SpreadsheetDocument document, Plan plan)
+    private static String valueCellsError(List<Rect> ranges, Plan plan)
     {
-        List<Rect> ranges = SpreadsheetMerges.plannedMerges(document, plan);
         for (CellPlan cell : plan.cells)
         {
             if (!cell.values.present() && !cell.replace) continue;
