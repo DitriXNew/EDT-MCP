@@ -273,6 +273,8 @@ jobs:
       # ── EDT setup (inlined for per-step visibility) ──────────────────────────────
       - name: "EDT setup 1/8 · system libs (apt — NOT cached)"
         shell: bash
+        env:
+          EDT_LINE: ${{ inputs.edt }}
         run: |
           set -x
           # A bad index in a third-party list we do not use makes apt-get update exit 100 and
@@ -294,13 +296,17 @@ jobs:
             sudo apt-get install -y --no-install-recommends "$p" 2>/dev/null || true
           done
           sudo apt-get install -y --no-install-recommends xvfb
-          # EDT's form editor loads the webkit2gtk 4.0 API, which ubuntu-24.04 does not ship (#1668). Tell the
-          # e2e harness, so a form render refused for that is a skip with the reason and not a failure.
+          # EDT 2026.2's form editor loads the webkit2gtk 4.0 API, which ubuntu-24.04 does not ship (#1668). Tell
+          # the e2e harness, so a form render refused for that is a skip with the reason and not a failure.
+          # 2027.1's editor renders without it, so a refusal there stays a failure; a new line is added here
+          # only once its editor is seen to need the 4.0 library.
           # Capture first: grep -q would stop reading early, and under pipefail the SIGPIPE ldconfig gets
           # would read as a missing library.
-          LINKER_CACHE="$(ldconfig -p)"
-          if ! grep -qF 'libwebkit2gtk-4.0.so.37' <<<"$LINKER_CACHE"; then
-            echo "EDT_MCP_FORM_EDITOR_LIBS_MISSING=libwebkit2gtk-4.0.so.37" >> "$GITHUB_ENV"
+          if [ "$EDT_LINE" = "2026.2" ]; then
+            LINKER_CACHE="$(ldconfig -p)"
+            if ! grep -qF 'libwebkit2gtk-4.0.so.37' <<<"$LINKER_CACHE"; then
+              echo "EDT_MCP_FORM_EDITOR_LIBS_MISSING=libwebkit2gtk-4.0.so.37" >> "$GITHUB_ENV"
+            fi
           fi
 
       - name: "EDT setup 2/8 · pin guard + compute base cache key"

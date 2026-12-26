@@ -1,5 +1,6 @@
 """A form render refused for want of the editor skips only the tests that opted in (#1668)."""
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -22,7 +23,8 @@ class FormEditorSkipTest(unittest.TestCase):
 
     def setUp(self):
         for patch in (mock.patch.object(self.harness, "FORM_EDITOR_LIBS_MISSING", "libwebkit2gtk-4.0.so.37"),
-                      mock.patch.object(self.harness, "_post", return_value=_REFUSED)):
+                      mock.patch.object(self.harness, "_post", return_value=_REFUSED),
+                      mock.patch.object(self.harness, "_status_porcelain", return_value="")):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -64,6 +66,24 @@ class FormEditorSkipTest(unittest.TestCase):
     def test_unchanged_render_flags_then_skip_for_the_missing_editor(self):
         with self.assertRaises(self.harness.E2ESkip):
             self.flags_test(changed=False)
+
+    def test_a_refused_render_that_left_a_change_on_disk_fails_instead_of_skipping(self):
+        marked = self.snapshot.test_snapshot_common_form_returns_render_dependent_yaml
+        with mock.patch.object(self.harness, "_status_porcelain", return_value=" M src/CommonForms/Form/Form.form"):
+            with self.assertRaises(self.harness.E2EAssertion):
+                marked()
+        with self.assertRaises(self.harness.E2ESkip):
+            marked()
+
+    def test_only_the_edt_line_whose_editor_needs_the_library_arms_the_skip(self):
+        workflow = (Path(__file__).resolve().parents[3] / ".github" / "workflows" / "e2e-tests.yml").read_text(
+            encoding="utf-8")
+        step = workflow[workflow.index('- name: "EDT setup 1/8'):workflow.index('- name: "EDT setup 2/8')]
+        self.assertIn("EDT_LINE: ${{ inputs.edt }}", step)
+        gate = re.search(r'if \[ "\$EDT_LINE" = "2026\.2" \]; then\n(.*?)\n {10}fi\n', step, re.S)
+        self.assertIsNotNone(gate, "the library probe must run for 2026.2 only")
+        self.assertIn("EDT_MCP_FORM_EDITOR_LIBS_MISSING", gate.group(1))
+        self.assertEqual(1, step.count("EDT_MCP_FORM_EDITOR_LIBS_MISSING"), "the flag is set nowhere else")
 
     def test_without_the_ci_flag_nothing_is_skipped(self):
         with mock.patch.object(self.harness, "FORM_EDITOR_LIBS_MISSING", ""):

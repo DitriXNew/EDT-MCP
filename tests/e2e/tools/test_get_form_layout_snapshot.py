@@ -302,7 +302,8 @@ def test_show_element_unknown_name_names_the_form_and_lists_its_pages():
     """An unknown showElement fails with the same not-found error get_form_screenshot
     gives: it names the value and the searched form and lists the form's pages. It is
     resolved by name before the layout is read and before any render-mode check, and
-    opening the editor needs no image, so nothing excuses a missing not-found here."""
+    opening the editor needs no image, so only an editor that cannot open (a host without
+    its library, #1668) excuses a missing not-found."""
     r = call("get_form_layout_snapshot", {
         "projectName": PROJECT,
         "fqn": "CommonForm.Form",
@@ -334,8 +335,9 @@ def test_show_element_on_a_non_default_page_has_bounds_in_java_render_and_is_ref
         answered "no calculated bounds" fails here);
       * native render: no element has bounds on any page, so the call MUST be the
         explicit refusal with release-specific advice.
-    Neither branch needs a form image, so an editor that cannot be opened fails, and an
-    unreadable render mode fails the prerequisite check."""
+    Neither branch needs a form image, so an editor that cannot be opened fails (except on
+    a host without its library, #1668), and an unreadable render mode fails the prerequisite
+    check."""
     mode = native_form_layout_render_mode()
     r = call("get_form_layout_snapshot", {
         "projectName": PROJECT,

@@ -257,8 +257,8 @@ def test_capture_commonform_real_image_or_clean_render_sentinel():
 @needs_form_editor
 def test_show_element_unknown_name_names_the_form_and_lists_its_pages():
     """An unknown showElement fails fast, before the render gate: opening the editor and
-    resolving the name need no image and no particular render mode, so nothing excuses
-    a missing not-found here. The error names the value and the searched form and lists
+    resolving the name need no image and no particular render mode, so only an editor that
+    cannot open (a host without its library, #1668) excuses a missing not-found. The error names the value and the searched form and lists
     the form's pages, so the caller needs no second call."""
     r = call("get_form_screenshot", {
         "projectName": PROJECT,

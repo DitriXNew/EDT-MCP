@@ -559,15 +559,25 @@ _FORM_EDITOR_UNAVAILABLE = ("WYSIWYG page is not available", "WYSIWYG viewer is 
 _form_editor_needed = threading.local()
 
 
+class _FormEditorUnavailable(E2ESkip):
+    """The skip a refused form render gets on a host without the editor's library; needs_form_editor tells it
+    from a test's own skips."""
+
+
 def needs_form_editor(fn):
     """Mark a test that cannot pass without EDT's form editor (put it under @e2e_test). Only inside such a
     test does a form render refused for want of the editor become a skip; a test whose refusal must come
-    before the editor is touched (an invalid mode, an unknown argument) still fails if it reaches the editor."""
+    before the editor is touched (an invalid mode, an unknown argument) still fails if it reaches the editor.
+    The project must still be clean when that skip comes: the refused render opened the editor, and a change
+    it left on disk fails the test. A marked test therefore makes no edit before its first render."""
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         _form_editor_needed.on = True
         try:
             return fn(*args, **kwargs)
+        except _FormEditorUnavailable:
+            assert_no_diff("a form render refused for want of the editor")
+            raise
         finally:
             _form_editor_needed.on = False
     return wrapper
@@ -584,7 +594,8 @@ def skip_without_form_editor(tool, result):
     needs a rendered answer: call it after those checks instead of marking the whole test."""
     if (FORM_EDITOR_LIBS_MISSING and tool in _FORM_RENDER_TOOLS and result.is_error
             and any(s in result.error_text() for s in _FORM_EDITOR_UNAVAILABLE)):
-        raise E2ESkip("the form editor cannot open on this host: %s is missing (#1668)" % FORM_EDITOR_LIBS_MISSING)
+        raise _FormEditorUnavailable(
+            "the form editor cannot open on this host: %s is missing (#1668)" % FORM_EDITOR_LIBS_MISSING)
 
 
 def requires_live_infobase(reason=""):
