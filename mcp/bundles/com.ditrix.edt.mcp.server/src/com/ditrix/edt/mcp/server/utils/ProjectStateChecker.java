@@ -1766,11 +1766,11 @@ public final class ProjectStateChecker
      * <p>
      * Runtime registrations are cross-checked against the permanent dependent-project natures
      * ({@code V8ExtensionNature} and {@code V8ExternalObjectsNature}). A dependent project missing
-     * from the registry, or an EXTENSION whose parent cannot be resolved, leaves the snapshot
-     * undetermined and therefore workspace-wide: without that registration the nature cannot tell
-     * us which base the project depends on. A non-extension dependent project is skipped as unrelated
-     * only when its DT-INF/PROJECT.PMF manifest PROVES it declares no base - a null runtime parent
-     * alone does not, since EDT also returns null while the parent is unwired or inaccessible.
+     * from the registry leaves the snapshot undetermined and therefore workspace-wide: without that
+     * registration the nature cannot tell us which base the project depends on. A ready dependent project
+     * with no runtime parent is skipped as unrelated only when its DT-INF/PROJECT.PMF manifest PROVES it
+     * declares no base or another one - a null runtime parent alone does not, since EDT also returns null
+     * while the parent is unwired or inaccessible. An extension as the target is the whole scope itself.
      * The result records each member's current {@link ProjectState} and derives
      * its extension subset from those SAME members. By construction, every extension used for adopted
      * TARGET augmentation therefore belongs to the SOURCE scope represented by this snapshot; a target
@@ -1805,8 +1805,9 @@ public final class ProjectStateChecker
             }
             SearchDependencyScan scan = new SearchDependencyScan(base, env);
             if (!scan.register(openDtProjects) || !scan.collectExtensionNatureNames(openExtensionNatureProjects)
-                || !scan.resolveDependentBases(openDependentNatureProjects) || !scan.classifyExtensions()
-                || !scan.collectSearchProjects())
+                || !(scan.isExtensionAlone()
+                    || scan.resolveDependentBases(openDependentNatureProjects) && scan.classifyExtensions()
+                        && scan.collectSearchProjects()))
             {
                 return SearchDependenciesResult.undetermined(scan.reason);
             }
@@ -1886,6 +1887,20 @@ public final class ProjectStateChecker
             return true;
         }
 
+        /**
+         * Whether the target is an extension: the scope is then the extension itself. EDT lets a project depend
+         * only on a configuration ({@code IDependentProject.getParent()}), so no other project's state matters.
+         */
+        boolean isExtensionAlone()
+        {
+            if (!extensionNatureProjectNames.contains(requiredProjectName(base)) || !env.isExtensionProject(base))
+            {
+                return false;
+            }
+            searchProjects.add(base);
+            return true;
+        }
+
         /** Resolves the base of every dependent-nature project, or proves it unrelated. */
         boolean resolveDependentBases(List<IProject> openDependentNatureProjects)
         {
@@ -1917,40 +1932,38 @@ public final class ProjectStateChecker
             return true;
         }
 
-        /** Whether a dependent project with no runtime parent provably has no base, and so is unrelated. */
+        /**
+         * Whether a dependent project that EDT names no base for is provably unrelated to the target: it declares
+         * no base, or one that is not the target (closed, or absent from the workspace). Both are lasting states
+         * of a ready project, an extension included, so they must not leave every search of the workspace open.
+         */
         private boolean provenUnlinked(String name, IProject registeredProject)
         {
-            if (extensionNatureProjectNames.contains(name)
-                || env.isExtensionProject(registeredProject))
+            if (env.isExtensionProject(registeredProject) != extensionNatureProjectNames.contains(name))
             {
-                // An extension cannot exist without its base, so null here means the runtime
-                // registration is currently unusable rather than "unrelated" - and a project
-                // the two views disagree about is not classifiable at all.
-                return undetermined("EDT names no base project for extension '" + name + "'"); //$NON-NLS-1$ //$NON-NLS-2$
+                return kindDisagreement(name);
             }
-            // An external-objects project is legitimately UNLINKED when created without
-            // baseProjectName. Without a parent it has no base-configuration scope and can therefore hold
-            // no reference to a base-configuration object, which makes it genuinely
-            // unrelated. Failing closed here instead would hand every workspace that merely
-            // has one open the workspace-wide scan this scoping exists to avoid.
+            // A project that has not SETTLED proves nothing: its manifest can already say "no base" while the
+            // index still carries the references it had when it was linked.
             ProjectStateResult unlinkedState = env.getProjectState(registeredProject);
             if (unlinkedState == null || unlinkedState.getState() != ProjectState.READY)
             {
-                // A project that has not SETTLED proves nothing about what its Xtext
-                // contribution currently holds. While an unlink is being taken up, the
-                // manifest can already say "no base" although the index still carries the
-                // references the project had while it was linked - excluding it then would
-                // drop indexed references AND report the scan complete.
                 return undetermined("project '" + name + "' has no base in EDT and is not ready"); //$NON-NLS-1$ //$NON-NLS-2$
             }
-            // DECLARED: the manifest says this project HAS a base that the runtime could
-            // not give us, so the registration is unusable - not an unrelated project.
-            // UNREADABLE: nothing is proven either way. Only a manifest that provably
-            // declares no base earns the unrelated shortcut, because a null runtime
-            // parent ALSO means "parent not wired yet" or "parent not accessible".
-            return env.readDeclaredBaseProject(registeredProject) == DeclaredBaseProject.NONE
+            ExtensionOriginUtils.DeclaredBase declared = env.readDeclaredBase(registeredProject);
+            // Declares the target although EDT does not link them: the runtime parent is not usable now.
+            return declared.state() == DeclaredBaseProject.NONE
+                || declared.state() == DeclaredBaseProject.DECLARED
+                    && !requiredProjectName(base).equals(declared.name())
                 || undetermined("EDT names no base project for '" + name //$NON-NLS-1$
-                    + "', and its DT-INF/PROJECT.PMF names one or cannot be read"); //$NON-NLS-1$
+                    + "', and its DT-INF/PROJECT.PMF names '" + requiredProjectName(base) //$NON-NLS-1$
+                    + "' or cannot be read"); //$NON-NLS-1$
+        }
+
+        private boolean kindDisagreement(String name)
+        {
+            return undetermined("EDT and the project files disagree whether '" + name //$NON-NLS-1$
+                + "' is an extension"); //$NON-NLS-1$
         }
 
         /** Checks the extension-nature view against the dependent view and records each dependent's kind. */
@@ -1958,7 +1971,8 @@ public final class ProjectStateChecker
         {
             for (String extensionNatureProjectName : extensionNatureProjectNames)
             {
-                if (!resolvedDependentBases.containsKey(extensionNatureProjectName))
+                if (!resolvedDependentBases.containsKey(extensionNatureProjectName)
+                    && !unlinkedDependentNames.contains(extensionNatureProjectName))
                 {
                     // The extension-nature view must be a subset of the already-validated dependent
                     // view. A mismatch means the supposedly single capture changed underneath us.
@@ -1974,8 +1988,7 @@ public final class ProjectStateChecker
                 {
                     // False means either a genuine external-object project or a disappearing EDT
                     // registration. The permanent nature distinguishes those two cases.
-                    return undetermined("EDT and the project files disagree whether '" + name //$NON-NLS-1$
-                        + "' is an extension"); //$NON-NLS-1$
+                    return kindDisagreement(name);
                 }
                 extensionKinds.put(name, Boolean.valueOf(runtimeExtension));
             }
@@ -2327,11 +2340,11 @@ public final class ProjectStateChecker
         IProject resolveBaseProject(IProject project);
 
         /**
-         * Whether {@code project} PERMANENTLY declares a base project in its {@code DT-INF/PROJECT.PMF}.
+         * The base project {@code project} PERMANENTLY declares in its {@code DT-INF/PROJECT.PMF}.
          * The runtime parent cannot answer this - see
-         * {@link ExtensionOriginUtils#readDeclaredBaseProject(IProject)}.
+         * {@link ExtensionOriginUtils#readDeclaredBaseAsEdt(IProject)}.
          */
-        DeclaredBaseProject readDeclaredBaseProject(IProject project);
+        ExtensionOriginUtils.DeclaredBase readDeclaredBase(IProject project);
 
         /**
          * Whether {@code project} is a configuration EXTENSION (not merely dependent).
@@ -2427,9 +2440,9 @@ public final class ProjectStateChecker
             }
 
             @Override
-            public DeclaredBaseProject readDeclaredBaseProject(IProject project)
+            public ExtensionOriginUtils.DeclaredBase readDeclaredBase(IProject project)
             {
-                return ExtensionOriginUtils.readDeclaredBaseProject(project);
+                return ExtensionOriginUtils.readDeclaredBaseAsEdt(project);
             }
 
             @Override

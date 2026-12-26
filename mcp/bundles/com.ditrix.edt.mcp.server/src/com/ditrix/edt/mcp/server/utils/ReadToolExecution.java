@@ -43,8 +43,8 @@ public final class ReadToolExecution
      */
     static final int HEAVY_PARSE_SLOTS = 3;
 
-    /** Fair, so a short read is not overtaken indefinitely by later heavy ones. */
-    private static final Semaphore PARSE_SLOTS = new Semaphore(HEAVY_PARSE_SLOTS, true);
+    /** Fair, so a short read is not overtaken indefinitely by later heavy ones. Package-visible for tests. */
+    static final Semaphore PARSE_SLOTS = new Semaphore(HEAVY_PARSE_SLOTS, true);
 
     /** The slots the current thread already holds one of; a nested parse must not take a second. */
     private static final ThreadLocal<Semaphore> HELD_PARSE_SLOT = new ThreadLocal<>();

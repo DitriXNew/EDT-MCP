@@ -23,8 +23,11 @@ public final class DedicatedJobRegistry
      */
     public static final DedicatedJobRegistry MODULE_WRITES = new DedicatedJobRegistry(8, 64);
 
+    /** {@code find_references} (#1651): its walks can take minutes, so they must not hold the {@link #SEARCH} workers. */
+    public static final DedicatedJobRegistry REFERENCES = new DedicatedJobRegistry(2, 32);
+
     /** Every dedicated registry. */
-    public static final List<DedicatedJobRegistry> ALL = List.of(SEARCH, MODULE_WRITES);
+    public static final List<DedicatedJobRegistry> ALL = List.of(SEARCH, MODULE_WRITES, REFERENCES);
 
     private final int workerThreads;
     private final int maxStoredJobs;

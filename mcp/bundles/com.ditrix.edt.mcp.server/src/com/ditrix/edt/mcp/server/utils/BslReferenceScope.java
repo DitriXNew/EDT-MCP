@@ -6,8 +6,10 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.IPath;
@@ -19,6 +21,7 @@ import org.eclipse.xtext.resource.IResourceDescription;
 import org.eclipse.xtext.resource.IResourceDescriptions;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
 
+import com._1c.g5.v8.dt.bm.xtext.IResourceDescriptionRepository;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
 
 /** A complete set of indexed sources, or the reason a workspace-wide search is necessary. */
@@ -35,9 +38,10 @@ record BslReferenceScope(Set<URI> sourceResourceURIs, int projectCount, String f
     }
 
     /**
-     * Enumerates the scoped source set. The caller's monitor is polled before every index entry: a
-     * bounded search (find_references' time budget) must be able to end here too, since two passes over
-     * a large workspace index come before the finder walk. A cancellation is not a scope failure and is
+     * Enumerates the scoped source set, from EDT's store of the index project by project: only the scoped
+     * projects are read, and no module description is unpacked. Without that store the whole workspace index
+     * is walked, and the caller's monitor is polled before every entry: a bounded search must be able to end
+     * here too. A cancellation is not a scope failure and is
      * never turned into the workspace-wide fallback - it propagates, so the caller can tell its own stop
      * from a foreign one (which it reports as an incomplete scan, failing closed).
      */
@@ -70,7 +74,15 @@ record BslReferenceScope(Set<URI> sourceResourceURIs, int projectCount, String f
             // injector. Resolve that public interface directly instead of depending on the concrete
             // findrefs type, whose package is restricted to Xtext friend bundles.
             IResourceDescriptions indexData = resourceServiceProvider.get(IResourceDescriptions.class);
-            return stableSources(indexData, projectNames, monitor);
+            if (indexData == null)
+            {
+                return failure("Xtext index is unavailable"); //$NON-NLS-1$
+            }
+            IResourceDescriptionRepository repository =
+                resourceServiceProvider.get(IResourceDescriptionRepository.class);
+            return stableSources(repository != null
+                ? () -> enumerate(repository, before.getProjects(), projectNames, monitor)
+                : () -> enumerate(indexData, projectNames, monitor));
         }
         catch (OperationCanceledException e)
         {
@@ -86,20 +98,14 @@ record BslReferenceScope(Set<URI> sourceResourceURIs, int projectCount, String f
         }
     }
 
-    private static BslReferenceScope stableSources(IResourceDescriptions indexData,
-        Set<String> projectNames, IProgressMonitor monitor)
+    private static BslReferenceScope stableSources(Supplier<BslReferenceScope> enumeration)
     {
-        if (indexData == null)
-        {
-            return failure("Xtext index is unavailable"); //$NON-NLS-1$
-        }
-
-        BslReferenceScope first = enumerate(indexData, projectNames, monitor);
+        BslReferenceScope first = enumeration.get();
         if (!first.isScoped())
         {
             return first;
         }
-        BslReferenceScope second = enumerate(indexData, projectNames, monitor);
+        BslReferenceScope second = enumeration.get();
         if (!second.isScoped())
         {
             return second;
@@ -116,6 +122,33 @@ record BslReferenceScope(Set<URI> sourceResourceURIs, int projectCount, String f
         return second;
     }
 
+    private static BslReferenceScope enumerate(IResourceDescriptionRepository repository,
+        Collection<IProject> projects, Set<String> projectNames, IProgressMonitor monitor)
+    {
+        Set<URI> sources = new LinkedHashSet<>();
+        for (IProject project : projects)
+        {
+            checkCanceled(monitor);
+            for (URI resourceURI : repository.getAllResourceUris(project))
+            {
+                String reason = include(resourceURI, projectNames, sources);
+                if (reason != null)
+                {
+                    return failure(reason);
+                }
+            }
+        }
+        return new BslReferenceScope(sources, projectNames.size(), null);
+    }
+
+    private static void checkCanceled(IProgressMonitor monitor)
+    {
+        if (monitor != null && monitor.isCanceled())
+        {
+            throw new OperationCanceledException();
+        }
+    }
+
     private static BslReferenceScope enumerate(IResourceDescriptions indexData, Set<String> projectNames,
         IProgressMonitor monitor)
     {
@@ -128,11 +161,8 @@ record BslReferenceScope(Set<URI> sourceResourceURIs, int projectCount, String f
         Set<URI> sources = new LinkedHashSet<>();
         for (IResourceDescription description : descriptions)
         {
-            if (monitor != null && monitor.isCanceled())
-            {
-                throw new OperationCanceledException();
-            }
-            String reason = include(description, projectNames, sources);
+            checkCanceled(monitor);
+            String reason = include(description == null ? null : description.getURI(), projectNames, sources);
             if (reason != null)
             {
                 return failure(reason);
@@ -142,13 +172,12 @@ record BslReferenceScope(Set<URI> sourceResourceURIs, int projectCount, String f
     }
 
     /** Returns a reason to reject the entire pass when a resource cannot be classified. */
-    private static String include(IResourceDescription description, Set<String> projectNames, Set<URI> sources)
+    private static String include(URI resourceURI, Set<String> projectNames, Set<URI> sources)
     {
-        if (description == null || description.getURI() == null)
+        if (resourceURI == null)
         {
             return "Xtext index returned an invalid resource description"; //$NON-NLS-1$
         }
-        URI resourceURI = description.getURI();
         if (isKnownNonWorkspaceResource(resourceURI))
         {
             return null;

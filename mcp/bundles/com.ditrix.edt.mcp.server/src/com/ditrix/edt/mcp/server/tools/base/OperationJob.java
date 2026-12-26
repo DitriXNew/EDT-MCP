@@ -188,7 +188,10 @@ public final class OperationJob
             return hold.retain();
         }
 
-        /** Hands in the report of a stopped operation ({@link ProgressReporter#cancellationResult}). */
+        /**
+         * Hands in the report of a stopped operation ({@link ProgressReporter#cancellationResult}). Work that never
+         * commits calls it before it returns, so a cancellation answers what the work had found.
+         */
         public void cancellationResult(String report)
         {
             progress.cancellationResult(report);
@@ -324,8 +327,14 @@ public final class OperationJob
     private static String await(BackgroundJobs jobs, Call call, String jobId, int waitSeconds,
         Function<JobSnapshot, String> pending)
     {
-        return render(call, BackgroundJobPolling.await(jobs, jobId, ProjectLifecycle.onUiThread() ? 0 : waitSeconds),
-            pending);
+        return await(jobs, call, jobId, waitSeconds, pending, ProjectLifecycle.onUiThread());
+    }
+
+    /** Package-visible for tests: a caller on the UI thread gets the running job at once. */
+    static String await(BackgroundJobs jobs, Call call, String jobId, int waitSeconds,
+        Function<JobSnapshot, String> pending, boolean onUiThread)
+    {
+        return render(call, BackgroundJobPolling.await(jobs, jobId, onUiThread ? 0 : waitSeconds), pending);
     }
 
     private static BackgroundJobAdmission admission(BackgroundJobs jobs, Call call)

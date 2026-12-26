@@ -42,6 +42,7 @@ import org.mockito.ArgumentMatchers;
 import com._1c.g5.v8.derived.DerivedDataStatus;
 import com._1c.g5.v8.derived.IDerivedDataManager;
 
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBase;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils.DeclaredBaseProject;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.CascadeEnvironment;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.ProjectState;
@@ -146,11 +147,10 @@ public class ProjectStateCheckerTest
         assertTrue(undetermined.getExtensionProjects().isEmpty());
     }
 
-    @Test
-    public void extensionWithUnavailableBaseResolutionIsUndetermined()
+    /** A workspace of {@code base} and a ready extension {@code Base.tests} that EDT names no base for. */
+    private static CascadeEnvironment extensionWithoutRuntimeBase(IProject base, IProject extension,
+        DeclaredBase declared)
     {
-        IProject base = mockOpenProject("Base"); //$NON-NLS-1$
-        IProject extension = mockOpenProject("Base.tests"); //$NON-NLS-1$
         CascadeEnvironment environment = mock(CascadeEnvironment.class);
         when(environment.getOpenDtProjects()).thenReturn(Arrays.asList(base, extension));
         when(environment.getOpenDependentNatureProjects())
@@ -158,16 +158,79 @@ public class ProjectStateCheckerTest
         when(environment.getOpenExtensionNatureProjects())
             .thenReturn(Collections.singletonList(extension));
         when(environment.resolveBaseProject(extension)).thenReturn(null);
+        when(environment.isExtensionProject(extension)).thenReturn(true);
+        when(environment.readDeclaredBase(extension)).thenReturn(declared);
+        when(environment.getProjectState(any(IProject.class)))
+            .thenReturn(new ProjectStateResult(ProjectState.READY, "ready")); //$NON-NLS-1$
+        return environment;
+    }
+
+    /** The manifest names the target, so EDT's missing link is a state that must not be read as "unrelated". */
+    @Test
+    public void extensionDeclaringTheTargetThatEdtDoesNotLinkIsUndetermined()
+    {
+        IProject base = mockOpenProject("Base"); //$NON-NLS-1$
+        IProject extension = mockOpenProject("Base.tests"); //$NON-NLS-1$
+        CascadeEnvironment environment = extensionWithoutRuntimeBase(base, extension,
+            new DeclaredBase(DeclaredBaseProject.DECLARED, "Base")); //$NON-NLS-1$
 
         SearchDependenciesResult result =
             ProjectStateChecker.determineSearchDependencies(base, environment);
 
         assertFalse(result.isDetermined());
-        assertEquals("EDT names no base project for extension 'Base.tests'", result.undeterminedReason()); //$NON-NLS-1$
+        assertEquals("EDT names no base project for 'Base.tests', and its DT-INF/PROJECT.PMF names 'Base'" //$NON-NLS-1$
+            + " or cannot be read", result.undeterminedReason()); //$NON-NLS-1$
 
         when(environment.getOpenDtProjects()).thenReturn(Collections.singletonList(base));
         assertEquals("EDT does not list open project 'Base.tests' among its projects", //$NON-NLS-1$
             ProjectStateChecker.determineSearchDependencies(base, environment).undeterminedReason());
+    }
+
+    /** Issue #1468: an extension without a base, or with an absent one, is a lasting state of a ready workspace. */
+    @Test
+    public void readyExtensionThatDeclaresNoBaseOrAnotherOneIsUnrelatedToTheTarget()
+    {
+        IProject base = mockOpenProject("Base"); //$NON-NLS-1$
+        IProject extension = mockOpenProject("Base.tests"); //$NON-NLS-1$
+        for (DeclaredBase declared : List.of(new DeclaredBase(DeclaredBaseProject.NONE, null),
+            new DeclaredBase(DeclaredBaseProject.DECLARED, "AbsentProject"))) //$NON-NLS-1$
+        {
+            CascadeEnvironment environment = extensionWithoutRuntimeBase(base, extension, declared);
+
+            SearchDependenciesResult result =
+                ProjectStateChecker.determineSearchDependencies(base, environment);
+
+            assertTrue(result.undeterminedReason(), result.isDetermined());
+            assertEquals(Collections.singletonList(base), result.getProjects());
+
+            when(environment.getProjectState(extension))
+                .thenReturn(new ProjectStateResult(ProjectState.BUILDING, "building")); //$NON-NLS-1$
+            assertEquals("project 'Base.tests' has no base in EDT and is not ready", //$NON-NLS-1$
+                ProjectStateChecker.determineSearchDependencies(base, environment).undeterminedReason());
+        }
+    }
+
+    /** Issue #1468: nothing can depend on an extension, so no other project's state opens its own scope. */
+    @Test
+    public void anExtensionTargetIsTheWholeScopeWhateverStateOtherDependentsAreIn()
+    {
+        IProject base = mockOpenProject("Base"); //$NON-NLS-1$
+        IProject extension = mockOpenProject("Base.tests"); //$NON-NLS-1$
+        IProject broken = mockOpenProject("Broken.tests"); //$NON-NLS-1$
+        CascadeEnvironment environment = extensionWithoutRuntimeBase(base, extension,
+            new DeclaredBase(DeclaredBaseProject.DECLARED, "Base")); //$NON-NLS-1$
+        when(environment.getOpenDtProjects()).thenReturn(Arrays.asList(base, extension, broken));
+        when(environment.getOpenDependentNatureProjects()).thenReturn(Arrays.asList(extension, broken));
+        when(environment.getOpenExtensionNatureProjects()).thenReturn(Arrays.asList(extension, broken));
+
+        SearchDependenciesResult result =
+            ProjectStateChecker.determineSearchDependencies(extension, environment);
+
+        assertTrue(result.undeterminedReason(), result.isDetermined());
+        assertEquals(Collections.singletonList(extension), result.getProjects());
+
+        when(environment.isExtensionProject(extension)).thenReturn(false);
+        assertFalse(ProjectStateChecker.determineSearchDependencies(extension, environment).isDetermined());
     }
 
     @Test
@@ -251,8 +314,8 @@ public class ProjectStateCheckerTest
         when(environment.resolveBaseProject(unlinkedExternalObjects)).thenReturn(null);
         when(environment.isExtensionProject(extension)).thenReturn(true);
         when(environment.isExtensionProject(unlinkedExternalObjects)).thenReturn(false);
-        when(environment.readDeclaredBaseProject(unlinkedExternalObjects))
-            .thenReturn(DeclaredBaseProject.NONE);
+        when(environment.readDeclaredBase(unlinkedExternalObjects))
+            .thenReturn(new DeclaredBase(DeclaredBaseProject.NONE, null));
         when(environment.getProjectState(any(IProject.class)))
             .thenReturn(new ProjectStateResult(ProjectState.READY, "ready")); //$NON-NLS-1$
 
@@ -268,10 +331,9 @@ public class ProjectStateCheckerTest
     }
 
     /**
-     * The unlinked-is-unrelated shortcut applies ONLY where both views agree the project is not an
-     * extension. A runtime registration claiming extension kind while the permanent nature does not
-     * is unclassifiable, and an extension without a base means an unusable registration - never
-     * "unrelated".
+     * The unlinked-is-unrelated shortcut applies ONLY where both views agree what kind the project is.
+     * A runtime registration claiming extension kind while the permanent nature does not
+     * is unclassifiable - never "unrelated".
      */
     @Test
     public void unlinkedDependentClaimingRuntimeExtensionKindIsUndetermined()
@@ -290,6 +352,8 @@ public class ProjectStateCheckerTest
             ProjectStateChecker.determineSearchDependencies(base, environment);
 
         assertFalse(result.isDetermined());
+        assertEquals("EDT and the project files disagree whether 'UnlinkedProbe' is an extension", //$NON-NLS-1$
+            result.undeterminedReason());
     }
 
     /**
@@ -310,8 +374,10 @@ public class ProjectStateCheckerTest
         when(environment.getOpenExtensionNatureProjects()).thenReturn(Collections.emptyList());
         when(environment.resolveBaseProject(externalObjects)).thenReturn(null);
         when(environment.isExtensionProject(externalObjects)).thenReturn(false);
-        when(environment.readDeclaredBaseProject(externalObjects))
-            .thenReturn(DeclaredBaseProject.DECLARED);
+        when(environment.getProjectState(any(IProject.class)))
+            .thenReturn(new ProjectStateResult(ProjectState.READY, "ready")); //$NON-NLS-1$
+        when(environment.readDeclaredBase(externalObjects))
+            .thenReturn(new DeclaredBase(DeclaredBaseProject.DECLARED, "Base")); //$NON-NLS-1$
 
         SearchDependenciesResult result =
             ProjectStateChecker.determineSearchDependencies(base, environment);
@@ -332,8 +398,10 @@ public class ProjectStateCheckerTest
         when(environment.getOpenExtensionNatureProjects()).thenReturn(Collections.emptyList());
         when(environment.resolveBaseProject(externalObjects)).thenReturn(null);
         when(environment.isExtensionProject(externalObjects)).thenReturn(false);
-        when(environment.readDeclaredBaseProject(externalObjects))
-            .thenReturn(DeclaredBaseProject.UNREADABLE);
+        when(environment.getProjectState(any(IProject.class)))
+            .thenReturn(new ProjectStateResult(ProjectState.READY, "ready")); //$NON-NLS-1$
+        when(environment.readDeclaredBase(externalObjects))
+            .thenReturn(new DeclaredBase(DeclaredBaseProject.UNREADABLE, null));
 
         SearchDependenciesResult result =
             ProjectStateChecker.determineSearchDependencies(base, environment);

@@ -11,10 +11,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -35,6 +37,7 @@ import com._1c.g5.v8.bm.core.IBmEngine;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.dt.bm.xtext.IResourceDescriptionRepository;
 import com._1c.g5.v8.dt.common.StringUtils;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.mcore.Field;
@@ -72,6 +75,7 @@ public class MetadataReferenceService
     private static final String SRC = "/src/"; //$NON-NLS-1$
     private static final String LINE_NOT_RESOLVED = "line not resolved"; //$NON-NLS-1$
     private static final String UNKNOWN = "<unknown>"; //$NON-NLS-1$
+    private static final String BSL_MODULES = "BSL modules"; //$NON-NLS-1$
     /** The most source types a subscription row names before it counts the rest. */
     private static final int MAX_SOURCE_TYPES = 5;
 
@@ -114,16 +118,46 @@ public class MetadataReferenceService
         }
     }
 
+    /** What one search has found so far; the search writes it, any thread may read it. */
+    public static final class Progress
+    {
+        private Consumer<String> stages = stage -> { };
+        /** Set once the target is resolved. */
+        volatile ReferenceCollector collector;
+
+        /** The search calls {@code listener} with each stage as it begins; set before the search starts. */
+        public void onStage(Consumer<String> listener)
+        {
+            stages = listener;
+        }
+
+        /**
+         * @param objectFqn the object as the call names it
+         * @param runningNote says that the search still runs and how to get its answer
+         * @return the report of the references found so far; it never claims a total
+         */
+        public String report(String objectFqn, String runningNote)
+        {
+            ReferenceCollector current = collector;
+            List<ReferenceInfo> found = current == null ? List.of() : current.foundSoFar();
+            return renderReport(MetadataTypeUtils.normalizeFqn(objectFqn), found,
+                "**References found so far:** " + found.size(), runningNote, //$NON-NLS-1$
+                "No references found yet.\n", false); //$NON-NLS-1$
+        }
+    }
+
     /**
      * Finds the references to the metadata object identified by {@code objectFqn}, within {@code
-     * bound}: the search stops one reference past {@link ReferenceSearchBound#limit()} or when the time
-     * budget runs out, and the report then says so instead of claiming a total (issue #931).
-     * Must be invoked on the UI thread (see {@code FindReferencesTool}).
+     * bound}: the search stops one reference past {@link ReferenceSearchBound#limit()}, when the time
+     * budget runs out or when it is cancelled, and the report then says so instead of claiming a total
+     * (issue #931). The metadata steps run in one read of the model; the index walk holds none, so a long
+     * search does not keep the model's writers waiting.
      *
      * @param indexPending whether modules written lately may be missing from the BSL index; the report says so
+     * @param progress takes the stages and the references found so far
      */
     public String findReferences(String projectName, String objectFqn, ReferenceSearchBound bound, Scope scope,
-        boolean indexPending)
+        boolean indexPending, Progress progress)
     {
         // Normalize Russian metadata type names: "Справочник.Номенклатура" -> "Catalog.Номенклатура"
         objectFqn = MetadataTypeUtils.normalizeFqn(objectFqn);
@@ -168,6 +202,14 @@ public class MetadataReferenceService
         ReferenceCollector collector = resolvedTarget.collector();
         collector.scope = scope;
         collector.indexPending = indexPending;
+        collector.codeAfterRead = true;
+        collector.stages = progress.stages;
+        if (resolvedTarget.baseMissing())
+        {
+            collector.bslTargetFailure = "EDT names no open base project for extension '" + projectName //$NON-NLS-1$
+                + "', so callers in the base configuration were not searched"; //$NON-NLS-1$
+        }
+        progress.collector = collector;
         try
         {
             IProject baseProject = scope == Scope.METADATA ? null : resolvedTarget.base();
@@ -182,11 +224,15 @@ public class MetadataReferenceService
                 searchBaseOfAdoptedCopy(bmModel, baseProject, baseModel, ExtensionServices.modelObjectAdopter(),
                     targetObject, collector::collectBslReferencesFromBase);
             }
+            collector.searchCode();
         }
         catch (Exception e)
         {
-            Log.error("Error executing BM task", e); //$NON-NLS-1$
-            return ToolResult.error("Error executing search: " + e.getMessage()).toJson(); //$NON-NLS-1$
+            collector.recordFailure("Error executing BM task", e); //$NON-NLS-1$
+            if (!bound.isCancelled())
+            {
+                return ToolResult.error("Error executing search: " + e.getMessage()).toJson(); //$NON-NLS-1$
+            }
         }
 
         // Format output
@@ -286,8 +332,12 @@ public class MetadataReferenceService
             collector.isBslScanComplete() && !collector.isTruncated(), collector.skippedChecks);
     }
 
-    /** The target, its collector and the base project of an adopted copy, all read in one model read. */
-    record ResolvedTarget(MdObject object, ReferenceCollector collector, IProject base)
+    /**
+     * The target, its collector and the base project of an adopted copy, all read in one model read.
+     *
+     * @param baseMissing whether the target is an adopted copy whose extension has no usable base project
+     */
+    record ResolvedTarget(MdObject object, ReferenceCollector collector, IProject base, boolean baseMissing)
     {
     }
 
@@ -304,9 +354,10 @@ public class MetadataReferenceService
             {
                 return null;
             }
+            IProject base = adoptedCopyBase(project, target);
             return new ResolvedTarget(target,
-                new ReferenceCollector(project, model, (IBmObject)target, bound.limit(), bound, config),
-                adoptedCopyBase(project, target));
+                new ReferenceCollector(project, model, (IBmObject)target, bound.limit(), bound, config), base,
+                base == null && isAdoptedCopy(project, target));
         });
     }
 
@@ -354,12 +405,18 @@ public class MetadataReferenceService
      */
     static IProject adoptedCopyBase(IProject project, MdObject target)
     {
-        if (target.getObjectBelonging() != ObjectBelonging.ADOPTED || !ExtensionOriginUtils.isExtensionProject(project))
+        if (!isAdoptedCopy(project, target))
         {
             return null;
         }
         IProject base = ExtensionOriginUtils.resolveBaseProject(project);
         return base == null || base.equals(project) ? null : base;
+    }
+
+    private static boolean isAdoptedCopy(IProject project, MdObject target)
+    {
+        return target.getObjectBelonging() == ObjectBelonging.ADOPTED
+            && ExtensionOriginUtils.isExtensionProject(project);
     }
 
     /**
@@ -410,6 +467,11 @@ public class MetadataReferenceService
      */
     static String formatOutput(String objectFqn, ReferenceCollector collector)
     {
+        if (collector.bound.isCancelled())
+        {
+            // The interrupt of a cancellation can end the walk before the next poll of the bound.
+            collector.bound.shouldStop(collector.collected());
+        }
         String note = incompleteScanNote(objectFqn, collector.bslScanGap);
         if (collector.bslTargetFailure != null)
         {
@@ -447,7 +509,10 @@ public class MetadataReferenceService
     {
         ReferenceSearchBound bound = collector.bound;
         List<ReferenceInfo> refs = collector.getAllReferences();
-        String notes = joinNotes(collector.linesOutOfTime ? unresolvedLinesNote(bound.budgetMillis()) : null,
+        boolean cancelled = bound.stopReason() == ReferenceSearchBound.StopReason.CANCELLED;
+        String notes = joinNotes(
+            collector.linesMissing && !cancelled ? unresolvedLinesNote(bound.budgetMillis(), collector.linesUnreadable)
+                : null,
             joinNotes(scopeNote(collector.scope), note));
         boolean codeSearched = collector.scope != Scope.METADATA;
         if (bound.stopReason() == ReferenceSearchBound.StopReason.LIMIT)
@@ -456,12 +521,17 @@ public class MetadataReferenceService
             return renderStoppedReport(objectFqn, refs.subList(0, Math.min(refs.size(), bound.limit())),
                 limitCountNotice(bound.limit()), limitStopNote(bound.limit()), notes, codeSearched);
         }
+        if (cancelled)
+        {
+            return renderStoppedReport(objectFqn, refs, "", cancelStopNote(collector.linesMissing), notes, //$NON-NLS-1$
+                codeSearched);
+        }
         if (bound.stopReason() == ReferenceSearchBound.StopReason.TIME_BUDGET)
         {
             return renderStoppedReport(objectFqn, refs, "", //$NON-NLS-1$
                 timeBudgetStopNote(bound.budgetMillis(), refs.size()), notes, codeSearched);
         }
-        if (collector.linesOutOfTime)
+        if (collector.linesMissing)
         {
             // A module without lines is one row however many references it holds, so the rows are no total.
             return renderStoppedReport(objectFqn, refs, "", null, notes, codeSearched); //$NON-NLS-1$
@@ -497,12 +567,22 @@ public class MetadataReferenceService
             + " not searched and other references may exist. Use scope=all before renaming or deleting the object."; //$NON-NLS-1$
     }
 
-    /** The code search found these modules, but the budget ended before their lines were read. */
-    static String unresolvedLinesNote(long budgetMillis)
+    /** The code search found these modules, but not all their lines; {@code unreadable} when time was not the reason. */
+    static String unresolvedLinesNote(long budgetMillis, boolean unreadable)
     {
-        return "**Lines not resolved:** the " + budgetText(budgetMillis) + " time budget ran out before every line " //$NON-NLS-1$ //$NON-NLS-2$
-            + "was read. A module marked '" + LINE_NOT_RESOLVED + "' refers to the object, possibly more than once, " //$NON-NLS-1$ //$NON-NLS-2$
+        return "**Lines not resolved:** " + (unreadable //$NON-NLS-1$
+            ? "not every line could be read (a read that failed is in the EDT log)" //$NON-NLS-1$
+            : "the " + budgetText(budgetMillis) + " time budget ran out before every line was read") //$NON-NLS-1$ //$NON-NLS-2$
+            + ". A module marked '" + LINE_NOT_RESOLVED + "' refers to the object, possibly more than once, " //$NON-NLS-1$ //$NON-NLS-2$
             + "so the number of references is unknown."; //$NON-NLS-1$
+    }
+
+    /** The paragraph of a cancelled search; {@code linesMissing} when it left modules without their lines. */
+    static String cancelStopNote(boolean linesMissing)
+    {
+        return "**Search stopped early:** it was cancelled, so more references may exist and the total is unknown." //$NON-NLS-1$
+            + (linesMissing ? " A module marked '" + LINE_NOT_RESOLVED + "' refers to the object, possibly more " //$NON-NLS-1$ //$NON-NLS-2$
+                + "than once." : ""); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     private static String budgetText(long budgetMillis)
@@ -527,7 +607,7 @@ public class MetadataReferenceService
             .append(" are checked.\n"); //$NON-NLS-1$
         if (!result.complete())
         {
-            sb.append("\n**List incomplete:** the time budget ran out or a source could not be read, so more ") //$NON-NLS-1$
+            sb.append("\n**List incomplete:** the search stopped early or a source could not be read, so more ") //$NON-NLS-1$
                 .append("subscriptions may cover this object.\n"); //$NON-NLS-1$
         }
         if (!result.subscriptions().isEmpty())
@@ -695,8 +775,8 @@ public class MetadataReferenceService
     static String timeBudgetStopNote(long budgetMillis, int shown)
     {
         return "**Search stopped early:** the " + budgetText(budgetMillis) + " time budget ran out after " + shown //$NON-NLS-1$ //$NON-NLS-2$
-            + " reference(s), so more may exist and the total is unknown. A smaller limit or scope=metadata " //$NON-NLS-1$
-            + "(no code search) answers sooner; if list_projects shows a project that is " //$NON-NLS-1$
+            + " reference(s), so more may exist and the total is unknown. search_in_code finds the object's name " //$NON-NLS-1$
+            + "as text, and scope=metadata needs no code search; if list_projects shows a project that is " //$NON-NLS-1$
             + "not 'ready', the search covered the whole workspace - retry once every project is ready."; //$NON-NLS-1$
     }
 
@@ -1219,6 +1299,14 @@ public class MetadataReferenceService
         Scope scope = Scope.ALL;
         /** Whether {@link #collect} leaves the BSL step to {@link #collectBslReferencesFromBase}. */
         boolean bslFromBase;
+        /** Whether the BSL step only prepares its walk inside the model read; {@link #searchCode} then runs it. */
+        boolean codeAfterRead;
+        /** The walk prepared for {@link #searchCode}, or {@code null}. */
+        private CodeWalk preparedWalk;
+        /** Takes each stage of the search as it begins. */
+        Consumer<String> stages = stage -> { };
+        /** Guards {@link #references} and {@link #pendingModules}: a running search is read by {@link #foundSoFar}. */
+        private final Object rowsLock = new Object();
         private final IBmModel bmModel;
         private final IBmObject target;
         /** Non-null exactly when {@code target instanceof MdObject} - see the class comment. */
@@ -1235,8 +1323,14 @@ public class MetadataReferenceService
         private final java.util.Set<String> seenReferences = new java.util.HashSet<>();
         /** Referring modules a bounded search found in the index and has no lines for yet, in the order found. */
         private final Map<String, ReferringModule> pendingModules = new LinkedHashMap<>();
-        /** Whether the time budget ran out before the lines of every found module were read. */
-        private boolean linesOutOfTime;
+        /** The places a bounded walk has handed over, so its second pass adds none of them again. */
+        private final java.util.Set<URI> walkedSources = new java.util.HashSet<>();
+        /** Whether a found module has a row without its line, so the rows are no total. */
+        private boolean linesMissing;
+        /** Whether a line is missing although there was time to read it. */
+        private boolean linesUnreadable;
+        /** Whether a parse was left running; it may still use {@link #lineResolveResourceSet}. */
+        private boolean parseAbandoned;
         /** Reused across references so each .bsl is parsed at most once for line resolution. */
         private org.eclipse.emf.ecore.resource.ResourceSet lineResolveResourceSet;
         /**
@@ -1273,6 +1367,21 @@ public class MetadataReferenceService
         {
             bslScanComplete = false;
             bslScanIncompleteForReport = true;
+        }
+
+        /**
+         * Logs what ended a step and marks the scan incomplete. The interrupt of the search's own cancellation is
+         * no failure: the report says that the search was cancelled.
+         */
+        private void recordFailure(String context, Exception e)
+        {
+            if (bound.isCancelled() && PlatformFailures.isCancellation(e))
+            {
+                Log.info("The reference search was cancelled: " + e.getClass().getSimpleName()); //$NON-NLS-1$
+                return;
+            }
+            Log.error(context, e);
+            markBslScanIncomplete();
         }
 
         /** Original targets have the same completeness requirements as adopted targets. */
@@ -1364,6 +1473,20 @@ public class MetadataReferenceService
             return references.size() + pendingModules.size();
         }
 
+        /** The rows of a search that still runs, at most its limit; safe on any thread. */
+        List<ReferenceInfo> foundSoFar()
+        {
+            synchronized (rowsLock)
+            {
+                List<ReferenceInfo> found = new ArrayList<>(references);
+                for (ReferringModule module : pendingModules.values())
+                {
+                    found.add(new ReferenceInfo(BSL_MODULES, module.modulePath(), 0, module.path()));
+                }
+                return found.size() > limit ? found.subList(0, limit) : found;
+            }
+        }
+
         /**
          * A display name for the BM task title that never NPEs regardless of {@code target}'s concrete
          * type: {@link MdObject} and {@code PredefinedItem} each declare their OWN {@code getName()}
@@ -1417,6 +1540,7 @@ public class MetadataReferenceService
         {
             if (scope != Scope.CODE)
             {
+                stages.accept("Reading metadata references."); //$NON-NLS-1$
                 collectOutsideCode();
             }
 
@@ -1508,7 +1632,10 @@ public class MetadataReferenceService
             }
 
             seenReferences.add(key);
-            references.add(ref);
+            synchronized (rowsLock)
+            {
+                references.add(ref);
+            }
             bound.recordCollected(references.size());
             return true;
         }
@@ -1763,6 +1890,28 @@ public class MetadataReferenceService
             Function<IProject, SearchDependenciesResult> searchScopeLookup,
             Function<Collection<IProject>, SkippedChecks> skippedChecksLookup)
         {
+            CodeWalk walk = prepareCodeWalk(target, searchLookup, searchScopeLookup, skippedChecksLookup);
+            if (codeAfterRead)
+            {
+                preparedWalk = walk;
+            }
+            else
+            {
+                runCodeWalk(walk);
+            }
+        }
+
+        /** Runs the walk that the model read prepared ({@link #codeAfterRead}), outside that read. */
+        void searchCode()
+        {
+            runCodeWalk(preparedWalk);
+        }
+
+        /** What the index walk needs from the model; {@code null} when there is nothing to walk. */
+        private CodeWalk prepareCodeWalk(IBmObject target, Supplier<BslReferenceSearch> searchLookup,
+            Function<IProject, SearchDependenciesResult> searchScopeLookup,
+            Function<Collection<IProject>, SkippedChecks> skippedChecksLookup)
+        {
             try
             {
                 BslReferenceSearch search = searchLookup.get();
@@ -1774,7 +1923,7 @@ public class MetadataReferenceService
                     // caller consulting isBslScanComplete() must know a BSL-only reference could have
                     // been MISSED here (see collectReferencesForObjectStrict).
                     markBslScanIncomplete();
-                    return;
+                    return null;
                 }
 
                 SearchDependenciesResult searchDependencies = searchScopeLookup.apply(bslScope);
@@ -1802,21 +1951,72 @@ public class MetadataReferenceService
                         + safeProjectName(bslScope) + "' (" //$NON-NLS-1$
                         + adoptedTargets.getFailureReason() + "); continuing with resolved targets."); //$NON-NLS-1$
                 }
+                return new CodeWalk(codeAfterRead ? search.withWorkspaceRead(this::inModelRead) : search,
+                    targetURIs, searchDependencies, searchScopeLookup,
+                    adoptedTargets.isComplete() && (target instanceof MdObject || target instanceof PredefinedItem),
+                    target instanceof BasicRegister,
+                    target instanceof CommonModule module ? module.getName() : null);
+            }
+            catch (Exception e)
+            {
+                recordFailure("Error finding BSL references", e); //$NON-NLS-1$
+                return null;
+            }
+        }
 
+        private void inModelRead(Runnable work)
+        {
+            RuntimeException failure =
+                BmTransactions.read(bmModel, "Search the BSL index of the workspace", (tx, monitor) -> { //$NON-NLS-1$
+                    try
+                    {
+                        work.run();
+                        return null;
+                    }
+                    catch (RuntimeException e)
+                    {
+                        return e; // the stop of the bound among them: it must reach the caller unwrapped
+                    }
+                });
+            if (failure != null)
+            {
+                throw failure;
+            }
+        }
+
+        /**
+         * One prepared walk over the BSL index. It carries no model object: the walk runs after the read ended.
+         *
+         * @param stableTargetsNeeded whether the adopted targets hold only while the dependency snapshot does
+         * @param register whether the target is a register, whose records are searched too
+         * @param commonModule the name of the target when it is a common module, else {@code null}
+         */
+        private record CodeWalk(BslReferenceSearch search, List<URI> targetURIs,
+            SearchDependenciesResult dependencies, Function<IProject, SearchDependenciesResult> scopeLookup,
+            boolean stableTargetsNeeded, boolean register, String commonModule)
+        {
+        }
+
+        private void runCodeWalk(CodeWalk walk)
+        {
+            if (walk == null)
+            {
+                return;
+            }
+            try
+            {
                 try
                 {
-                    searchAndCheckStability(search, target, targetURIs, searchDependencies, searchScopeLookup,
-                        adoptedTargets);
+                    searchAndCheckStability(walk);
                 }
                 finally
                 {
-                    addPendingModules(search.provider());
+                    addPendingModules(walk.search().provider());
                 }
             }
             catch (Exception e)
             {
-                Log.error("Error finding BSL references", e); //$NON-NLS-1$
-                markBslScanIncomplete();
+                recordFailure("Error finding BSL references", e); //$NON-NLS-1$
             }
         }
 
@@ -1853,15 +2053,14 @@ public class MetadataReferenceService
         }
 
         /** Searches the index; a result built on a dependency snapshot that changed is marked incomplete. */
-        private void searchAndCheckStability(BslReferenceSearch search, IBmObject target, List<URI> targetURIs,
-            SearchDependenciesResult searchDependencies, Function<IProject, SearchDependenciesResult> searchScopeLookup,
-            AdoptedReferenceTargets.Resolution adoptedTargets)
+        private void searchAndCheckStability(CodeWalk walk)
         {
             boolean dependencySnapshotStable;
             try
             {
-                dependencySnapshotStable = searchIndex(search, target, targetURIs, searchDependencies,
-                    searchScopeLookup);
+                searchLikelyModules(walk);
+                stages.accept("Searching every module of the scope; " + foundText()); //$NON-NLS-1$
+                dependencySnapshotStable = searchIndex(walk);
             }
             catch (OperationCanceledException e)
             {
@@ -1876,7 +2075,7 @@ public class MetadataReferenceService
                 return;
             }
 
-            if (!dependencySnapshotStable && needsStableTargets(target, adoptedTargets))
+            if (!dependencySnapshotStable && walk.stableTargetsNeeded())
             {
                 // The source search fell back and is complete, but its complete source set cannot
                 // repair adopted target URIs derived from a dependency snapshot that changed.
@@ -1888,27 +2087,65 @@ public class MetadataReferenceService
             }
         }
 
-        private static boolean needsStableTargets(IBmObject target, AdoptedReferenceTargets.Resolution adoptedTargets)
+        private String foundText()
         {
-            return adoptedTargets.isComplete() && (target instanceof MdObject || target instanceof PredefinedItem);
+            return "found so far: " + collected() + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
 
-        private boolean searchIndex(BslReferenceSearch search, IBmObject target, List<URI> targetURIs,
-            SearchDependenciesResult searchDependencies, Function<IProject, SearchDependenciesResult> searchScopeLookup)
+        /**
+         * The first pass of a bounded search for a common module: only the modules EDT's index of used names lists.
+         * It puts the references at the front of the walk; {@link #searchIndex} still visits every module.
+         */
+        private void searchLikelyModules(CodeWalk walk)
         {
+            if (!bound.isBounded() || walk.commonModule() == null)
+            {
+                return;
+            }
+            Collection<URI> likely;
+            try
+            {
+                likely = LikelyReferrers.of(walk.search().provider().get(IResourceDescriptionRepository.class),
+                    walk.commonModule(), walk.dependencies().isDetermined() ? walk.dependencies().getProjects()
+                        : List.of(bslScope), bound.monitor(this::collected));
+            }
+            catch (OperationCanceledException e)
+            {
+                throw e;
+            }
+            catch (RuntimeException e)
+            {
+                Log.warning("Cannot read which modules use " + walk.commonModule() + "; searching every module", e); //$NON-NLS-1$ //$NON-NLS-2$
+                return;
+            }
+            if (likely.isEmpty())
+            {
+                return;
+            }
+            stages.accept("Searching the " + likely.size() + " module(s) that use the common module by name."); //$NON-NLS-1$ //$NON-NLS-2$
+            walk.search().findReferencesIn(likely, walk.targetURIs(), this::collectBslReferenceDescription,
+                bound.monitor(this::collected));
+            addPendingModules(walk.search().provider());
+        }
+
+        private boolean searchIndex(CodeWalk walk)
+        {
+            BslReferenceSearch search = walk.search();
+            List<URI> targetURIs = walk.targetURIs();
+            SearchDependenciesResult searchDependencies = walk.dependencies();
             // A bounded search hands the finder a monitor that reads "cancelled" once the bound
             // says stop: Xtext polls it per candidate resource, so the INDEX WALK ends there,
             // not just the collection. An unbounded scan gets a monitor that never cancels.
             boolean dependencySnapshotStable = search.findReferences(bslScope, targetURIs,
                 this::collectBslReferenceDescription, bound.monitor(this::collected),
                 searchDependencies);
-            if (target instanceof BasicRegister)
+            if (walk.register())
             {
                 boolean recordsComplete = BslRegisterRecordReferences.findReferences(
                     search.provider(), searchDependencies, targetURIs,
                     this::collectBslReferenceDescription, bound.monitor(this::collected));
                 if (!recordsComplete || !searchDependencies.hasSameSnapshot(
-                    searchScopeLookup.apply(bslScope)))
+                    walk.scopeLookup().apply(bslScope)))
                 {
                     markBslScanIncomplete();
                 }
@@ -1966,9 +2203,17 @@ public class MetadataReferenceService
 
             if (bound.isBounded())
             {
+                if (!walkedSources.add(sourceUri))
+                {
+                    return; // the pass over the likely modules found it
+                }
                 // The lines are read after the index walk, so the time they cost hides no module.
-                pendingModules.computeIfAbsent(path,
-                    key -> new ReferringModule(modulePath, key, new java.util.LinkedHashSet<>())).sources().add(sourceUri);
+                synchronized (rowsLock)
+                {
+                    pendingModules.computeIfAbsent(path,
+                        key -> new ReferringModule(modulePath, key, new java.util.LinkedHashSet<>())).sources()
+                        .add(sourceUri);
+                }
                 bound.recordCollected(collected());
                 return;
             }
@@ -1979,7 +2224,7 @@ public class MetadataReferenceService
 
         private void addBslReference(String modulePath, int line, String path)
         {
-            addReference(new ReferenceInfo("BSL modules", modulePath, line, path)); //$NON-NLS-1$
+            addReference(new ReferenceInfo(BSL_MODULES, modulePath, line, path));
         }
 
         /** A module the index names, with the places in it that refer to the target. */
@@ -1993,21 +2238,72 @@ public class MetadataReferenceService
          */
         private void addPendingModules(IResourceServiceProvider provider)
         {
-            List<ReferringModule> modules = new ArrayList<>(pendingModules.values());
-            pendingModules.clear();
-            for (ReferringModule module : modules)
+            for (ReferringModule module : new ArrayList<>(pendingModules.values()))
             {
-                Map<URI, Integer> lines = bound.timeLeft() ? readLines(provider, module.sources()) : Map.of();
-                if (!addModuleRows(module, lines))
+                Map<URI, Integer> lines =
+                    bound.timeLeft() && !parseAbandoned ? linesOf(provider, module) : Map.of();
+                synchronized (rowsLock)
                 {
-                    return;
+                    boolean room = addModuleRows(module, lines);
+                    pendingModules.remove(module.path());
+                    if (!room)
+                    {
+                        pendingModules.clear();
+                        return;
+                    }
                 }
             }
         }
 
+        /** The lines of one module; a place whose line is not known, for any reason, is left out. */
+        private Map<URI, Integer> linesOf(IResourceServiceProvider provider, ReferringModule module)
+        {
+            if (!codeAfterRead)
+            {
+                return resolveLines(provider, module);
+            }
+            try
+            {
+                // A read and a parse slot per module: neither the model's writers nor other parses wait for the rest.
+                Map<URI, Integer> lines = ReadToolExecution.parseOnHostBy(sourceProject, "Read reference lines", //$NON-NLS-1$
+                    bound.deadline(), () -> resolveLines(provider, module));
+                parseAbandoned = lines == null;
+                return lines == null ? Map.of() : lines;
+            }
+            catch (RuntimeException e)
+            {
+                Log.warning("Cannot read the reference lines of " + module.path(), e); //$NON-NLS-1$
+                return Map.of();
+            }
+        }
+
+        private Map<URI, Integer> resolveLines(IResourceServiceProvider provider, ReferringModule module)
+        {
+            Map<URI, Integer> lines = new HashMap<>(readLines(provider, module.sources()));
+            // One row past the limit is kept, as the proof of "more"; no line is read for the rest. A row is a line,
+            // so places that share one do not use up the limit.
+            java.util.Set<Integer> rows = new java.util.HashSet<>();
+            for (URI source : module.sources())
+            {
+                if (rows.size() > bound.limit() || !bound.timeLeft())
+                {
+                    break;
+                }
+                rows.add(lines.computeIfAbsent(source, this::knownLine));
+            }
+            return lines;
+        }
+
+        /** The line of {@code source}, or {@code null} when it has none. */
+        private Integer knownLine(URI source)
+        {
+            int line = resolveLine(source);
+            return line > 0 ? line : null;
+        }
+
         /**
-         * Adds one row per place in the module, with the line {@code lines} gives or, while time is left, the
-         * resolved one.
+         * Adds one row per place in the module, with the line {@code lines} gives. The places without a line share
+         * one row, and the report then claims no total.
          *
          * @return {@code false} once the rows are past the limit, so no later module is added
          */
@@ -2020,12 +2316,12 @@ public class MetadataReferenceService
                     return false;
                 }
                 Integer line = lines.get(source);
-                if (line == null && bound.timeLeft())
-                {
-                    line = resolveLine(source);
-                }
                 // The row past the limit is not shown, so its line is not missed.
-                linesOutOfTime |= line == null && references.size() < bound.limit();
+                if (line == null && references.size() < bound.limit())
+                {
+                    linesMissing = true;
+                    linesUnreadable |= bound.timeLeft();
+                }
                 addBslReference(module.modulePath(), line == null ? 0 : line, module.path());
             }
             return true;
