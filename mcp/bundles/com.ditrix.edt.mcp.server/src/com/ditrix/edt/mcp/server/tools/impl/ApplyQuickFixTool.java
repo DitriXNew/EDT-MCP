@@ -153,7 +153,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         // where the problem was, not a statement about everything the fix touched.
         return ModuleAddressSchema.addAnswerFields(JsonSchemaBuilder.object()
             .booleanProperty("success", "True when the fix completed successfully.", true) //$NON-NLS-1$ //$NON-NLS-2$
-            .booleanProperty(KEY_VERIFIED, "True for a verified saved module edit. False for an object-level execution.", true)
+            .booleanProperty(KEY_VERIFIED, "True for a verified saved module edit. False for an object-level execution. Absent from an error.")
             .stringProperty(KEY_CHECK_ID, "The marker's check id.")) //$NON-NLS-1$
             .stringProperty(KEY_OBJECT, "The object-level marker's target, when available.") //$NON-NLS-1$
             .integerProperty(KEY_LINE, "The fixed marker's 1-based line in its module, when it had one.") //$NON-NLS-1$

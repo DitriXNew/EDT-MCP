@@ -406,8 +406,7 @@
         }
       },
       "required": [
-        "success",
-        "verified"
+        "success"
       ],
       "type": "object"
     }
