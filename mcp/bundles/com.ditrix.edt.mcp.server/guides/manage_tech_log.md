@@ -2,6 +2,8 @@
 
 Manage an interactive user's 1C technological-log capture or export parsed data. Read analysis belongs to `get_tech_log`. Preview/status are observational. Start, stop and export reuse EDT-MCP's `DestructiveConsentGate`; they refuse in a read-only tool preset. Consent preferences, attended UI and the documented automation/headless policy are shared with the other gated tools.
 
+In windowed EDT, use `<root>/<path>` with a root name from `get_server_status.allowedRoots`. Headless EDT also accepts plain paths.
+
 ### Capture workflow
 
 1. Select a question using `get_tech_log mode=describe, profile=<id>`.
@@ -16,7 +18,7 @@ Manage an interactive user's 1C technological-log capture or export parsed data.
 {"mode":"start","profile":"db","location":"workspace-parent/tj","thresholdMs":5000,"plans":false}
 {"mode":"status"}
 {"mode":"stop"}
-{"mode":"export","path":"D:/TJ/investigation","outputPath":"D:/TJ/events-new.csv","exportKind":"events"}
+{"mode":"export","path":"workspace-parent/tj","outputPath":"workspace-parent/events-new.csv","exportKind":"events"}
 ```
 
 ### Profiles and overrides

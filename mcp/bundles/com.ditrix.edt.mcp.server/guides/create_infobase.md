@@ -1,5 +1,7 @@
 Creates a new file infobase (1C:Enterprise database) or registers an existing file/cluster infobase, and binds it to a configuration project so it appears in `get_applications` as an application of type `com.e1c.g5.dt.applications.type.infobase`. This mirrors the two choices of the EDT "new infobase" dialog: make a new database, or use a database that already exists on disk.
 
+In windowed EDT, use `<root>/<path>` with a root name from `get_server_status.allowedRoots`. Headless EDT also accepts plain paths.
+
 ## Modes
 
 - **`mode='create'` (default)** — makes a brand-new file infobase at `infobaseFile`. This launches the 1C platform (`1cv8 CREATEINFOBASE`), so a **registered 1C:Enterprise platform runtime** must be installed in EDT (Window > Preferences > 1C:Enterprise > Installed Installations). The tool probes for a platform first and fails FAST with an actionable error if none is registered.
@@ -37,7 +39,7 @@ On success the result's `action` is **`registered`** (not `created`), and the `m
 
 ```
 # Register a standalone server over an EXISTING file infobase (data already on disk):
-1. create_infobase  projectName="MyProject"  infobaseFile="C:\infobases\ExistingApp"  applicationKind="standaloneServer"  mode="register"
+1. create_infobase  projectName="MyProject"  infobaseFile="workspace-parent/infobases/ExistingApp"  applicationKind="standaloneServer"  mode="register"
 #    -> action="registered"; webUrl/port point at the running server; the existing 1Cv8.1CD is reused as-is.
 ```
 
@@ -49,7 +51,7 @@ Credentials for a registered standalone server are stored against the **applicat
 
 ```
 # Register a standalone server over an EXISTING infobase AND store credentials for its 'Admin' user:
-1. create_infobase  projectName="MyProject"  infobaseFile="C:\infobases\ExistingApp"  applicationKind="standaloneServer"  mode="register"  user="Admin"  password="secret"
+1. create_infobase  projectName="MyProject"  infobaseFile="workspace-parent/infobases/ExistingApp"  applicationKind="standaloneServer"  mode="register"  user="Admin"  password="secret"
 #    -> action="registered"; the message confirms the credentials were stored (or, non-fatally, a WARNING if storage failed).
 ```
 
@@ -61,7 +63,7 @@ Credentials for a registered standalone server are stored against the **applicat
 
 ```
 # Create an autonomous (standalone) server with a web URL:
-1. create_infobase  projectName="MyProject"  infobaseFile="C:\infobases\MyAppSrv"  applicationKind="standaloneServer"
+1. create_infobase  projectName="MyProject"  infobaseFile="workspace-parent/infobases/MyAppSrv"  applicationKind="standaloneServer"
 #    -> the result's webUrl is the HTTP endpoint to test against; port is the ACTUAL auto-allocated web port.
 2. # Load the configuration via the coordinated launch flow (NOT a bare update_database, which would
 #    start the server in RUN mode):
@@ -125,11 +127,11 @@ Existing project defaults and RuntimeClient application selections are verified 
 
 ```
 # Create a brand-new infobase:
-1. create_infobase  projectName="MyProject"  infobaseFile="C:\infobases\MyApp"
+1. create_infobase  projectName="MyProject"  infobaseFile="workspace-parent/infobases/MyApp"
 2. update_database  projectName="MyProject"  applicationId=<id from step 1>  confirm=true
 
 # Or register an existing one:
-1. create_infobase  projectName="MyProject"  mode="register"  infobaseFile="C:\infobases\Existing"
+1. create_infobase  projectName="MyProject"  mode="register"  infobaseFile="workspace-parent/infobases/Existing"
 ```
 
 ## Gotchas

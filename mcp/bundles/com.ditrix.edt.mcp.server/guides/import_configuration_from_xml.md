@@ -5,6 +5,8 @@ Wraps the EDT "Import → Configuration from XML Files" action. It creates a bra
 - You have a configuration on disk as an XML dump (e.g. produced by `export_configuration_to_xml`, a Designer dump, or a VCS checkout) and you want it as a live EDT project.
 - Use this only to create a NEW project. To refresh or re-import into an existing project, this tool will reject the call (see Gotchas).
 
+In windowed EDT, use `<root>/<path>` with a root name from `get_server_status.allowedRoots`. Headless EDT also accepts plain paths.
+
 ## Parameter details
 
 - **importPath** (required): the DIRECTORY containing the XML files, as `<root>/<path>`. It must exist and must be a directory (a missing path or a file is rejected up front with a deterministic error). A path outside the EDT workspace root is allowed but FLAGGED (logged as a warning and noted in the response) — import from an external location is trusted-caller-only (see docs/security.md).
@@ -27,19 +29,19 @@ Wraps the EDT "Import → Configuration from XML Files" action. It creates a bra
 Minimal (auto-detect nature and version):
 
 ```json
-{"importPath": "D:/dumps/MyConfig", "projectName": "MyConfig", "location": "D:/projects/MyConfig"}
+{"importPath": "workspace-parent/dumps/MyConfig", "projectName": "MyConfig", "location": "workspace-parent/projects/MyConfig"}
 ```
 
 Explicit nature check and platform version:
 
 ```json
-{"importPath": "D:/dumps/MyConfig", "projectName": "MyConfig", "projectNature": "com._1c.g5.v8.dt.core.V8ConfigurationNature", "platformVersion": "8.3.24"}
+{"importPath": "workspace-parent/dumps/MyConfig", "projectName": "MyConfig", "projectNature": "com._1c.g5.v8.dt.core.V8ConfigurationNature", "platformVersion": "8.3.24"}
 ```
 
 Extension linked to an open main configuration project:
 
 ```json
-{"importPath": "D:/dumps/MyExtension", "projectName": "MyExtension", "baseProjectName": "MyConfig", "projectNature": "com._1c.g5.v8.dt.core.V8ExtensionNature"}
+{"importPath": "workspace-parent/dumps/MyExtension", "projectName": "MyExtension", "baseProjectName": "MyConfig", "projectNature": "com._1c.g5.v8.dt.core.V8ExtensionNature"}
 ```
 
 ## Background job

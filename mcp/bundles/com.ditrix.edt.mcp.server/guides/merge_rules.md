@@ -26,6 +26,8 @@ Three addressing levels, and they are the platform's, not this tool's invention:
 
 The file is SPARSE: only decisions are in it. A node not mentioned keeps whatever EDT proposes by itself.
 
+In windowed EDT, use `<root>/<path>` with a root name from `get_server_status.allowedRoots`. Headless EDT also accepts plain paths.
+
 ## Parameter details
 - `mode` - `read` or `write` (required).
 - `filePath` - the file (required, `<root>/<path>`). read: `.xml`, or the `.zip` a comparison saves - **case does not matter here**, `RULES.ZIP` is read, because this path opens the file itself and never hands it to EDT. write: **this parameter, and nothing else, picks the container** - `.zip` or `.xml`, see **Which container to write** - and HERE the extension must be spelled in **lower case**: EDT's own reader compares it with `String.equals`, so `rules.ZIP` is a name no version reads and is refused here rather than written and refused inside the launch. Passing `comparisonId` asks for validation; it does not turn an `.xml` target into a zip. An existing file is only ever replaced when `basedOn` names THAT SAME file, whose decisions are carried into the file that replaces it; any other write over an existing file is refused rather than silently discarding what it holds. One same-path rewrite is refused too: a `.zip` that holds **anything besides the merge-settings entry** - another entry (a name ending in `/` counts, since such an entry can carry bytes) or an archive comment - because the write replaces the WHOLE archive with a single-entry one and all of that would go with it. It is not copied through either (this tool never read it, cannot bound its size, and a re-compressed entry is not the same entry), so the way out is a `filePath` of its own: the decisions are carried into a clean file of their own and the original keeps everything it has. What a rewrite DOES replace is the merge-settings entry itself, metadata included - a zip entry comment or extra field on it does not survive, because the entry written is a new one named after the comparison; the report says so when there was any.
@@ -92,11 +94,11 @@ Markdown.
 
 ## Examples
 - Take the vendor's version for every common module, keep our own for one renamed catalog:
-  `{mode: "write", filePath: "C:/tmp/rules.xml", decisions: [{path: ["commonModules"], rule: "GetFromOther"}, {path: ["catalogs", "Alpha:Beta:Gamma"], rule: "MergePrioritizingMain"}]}`
+  `{mode: "write", filePath: "workspace-parent/tmp/rules.xml", decisions: [{path: ["commonModules"], rule: "GetFromOther"}, {path: ["catalogs", "Alpha:Beta:Gamma"], rule: "MergePrioritizingMain"}]}`
 - Decide the whole configuration at once, then refine one collection:
-  `{mode: "write", filePath: "C:/tmp/rules.xml", decisions: [{path: [], rule: "DoNotMerge"}]}` followed by
-  `{mode: "write", filePath: "C:/tmp/rules.xml", basedOn: "C:/tmp/rules.xml", decisions: [{path: ["documents"], rule: "GetFromOther"}]}`
+  `{mode: "write", filePath: "workspace-parent/tmp/rules.xml", decisions: [{path: [], rule: "DoNotMerge"}]}` followed by
+  `{mode: "write", filePath: "workspace-parent/tmp/rules.xml", basedOn: "workspace-parent/tmp/rules.xml", decisions: [{path: ["documents"], rule: "GetFromOther"}]}`
 - Author a file EDT 2026.2 will read - which needs the comparison it is for, and its tree FINISHED before `comparisonId` is passed:
-  `{mode: "write", filePath: "C:/tmp/rules.zip", comparisonId: "<the id compare_configurations returned>", decisions: [{path: ["commonModules"], rule: "GetFromOther"}]}`
-- Read what a comparison saved: `{mode: "read", filePath: "C:/tmp/MyConfig_Vendor_Base.zip"}`
+  `{mode: "write", filePath: "workspace-parent/tmp/rules.zip", comparisonId: "<the id compare_configurations returned>", decisions: [{path: ["commonModules"], rule: "GetFromOther"}]}`
+- Read what a comparison saved: `{mode: "read", filePath: "workspace-parent/tmp/MyConfig_Vendor_Base.zip"}`
 - Validate against a running comparison whose tree has FINISHED: add `comparisonId: "<the id compare_configurations returned>"` to any write - naming a comparison whose tree cannot be read is REFUSED, not degraded.

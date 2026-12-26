@@ -20,6 +20,8 @@ configuration and its dependent extensions, so obtain authority for that scope a
 Use `action:"install"` here when a compiled `.cfe` already exists, such as the separate YAXUnit engine.
 Creating an extension only in the infobase, without an EDT project or a `.cfe`, is not supported here.
 
+In windowed EDT, use `<root>/<path>` with a root name from `get_server_status.allowedRoots`. Headless EDT also accepts plain paths.
+
 ## Parameter details
 
 - `projectName` and `applicationId` are required, including for reads. The application is never inferred.
@@ -64,7 +66,7 @@ After that it answers `alreadyCommitted`: a Designer operation is not transactio
 ```
 
 ```json
-{"projectName":"MyProject","applicationId":"<id from get_applications>","action":"install","extensionName":"EDTMCP_Runtime","cfePath":"D:/extensions/EDTMCP_Runtime.cfe","expectedVersion":"1.0.0"}
+{"projectName":"MyProject","applicationId":"<id from get_applications>","action":"install","extensionName":"EDTMCP_Runtime","cfePath":"workspace-parent/extensions/EDTMCP_Runtime.cfe","expectedVersion":"1.0.0"}
 ```
 
 Repeat the install with `confirm:true` and `expectedHash:"<contentHash from preview>"` after reviewing
