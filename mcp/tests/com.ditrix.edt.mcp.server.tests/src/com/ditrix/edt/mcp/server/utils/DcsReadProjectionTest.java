@@ -1096,6 +1096,15 @@ public class DcsReadProjectionTest
         schema.getDataSets().add(union);
 
         DcsReadProjection.Result page = render(schema, "Report.Sales", "field"); //$NON-NLS-1$ //$NON-NLS-2$
+        String unionAddress = "Report.Sales#/dataSets/AllSales";
+        String part = unionAddress + "/items/Retail";
+        String expected = "| Retail | " + part + " | " + part + "/query |";
+        var node = DcsReadProjection.render("Report.Sales", TargetKind.REPORT_MAIN_DCS, schema,
+            new DcsReadProjection.ReadRequest(DcsAddress.parse(unionAddress).address(), "dataSet", "en"), 1000, 0);
+        assertTrue(node.error(), node.isSuccess());
+        assertTrue(node.markdown(), node.markdown().contains(expected));
+        String card = DcsStructureReader.render("Report.Sales", schema, "en");
+        assertTrue(card, card.contains(expected));
         String copied = "Report.Sales#/dataSets/AllSales/items/Retail/fields/MemberAmount"; //$NON-NLS-1$
         assertTrue(page.error(), page.isSuccess());
         assertTrue(page.markdown(), page.markdown().contains(copied));

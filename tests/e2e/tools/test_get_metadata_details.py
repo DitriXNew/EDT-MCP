@@ -1052,6 +1052,10 @@ def test_dcs_template_fqn_renders_schema_structure():
                 "query": query,
                 "autoFillFields": False,
                 "fields": [{"dataPath": field_path, "title": "GMDFieldTitle"}],
+            }, {
+                "name": "Combined", "type": "union",
+                "items": [{"name": "Retail", "type": "query", "autoFillFields": False,
+                           "query": "SELECT 1 AS Amount", "fields": [{"dataPath": "Amount", "field": "Amount"}]}],
             }],
             "calculatedFields": [{"dataPath": calc_path, "expression": calc_expr, "title": "Margin"}],
             "parameters": [{"name": parameter, "title": "GMDParamTitle"}],
@@ -1080,6 +1084,9 @@ def test_dcs_template_fqn_renders_schema_structure():
     assert_contains(r2.text, "```sql", "the query text must be in a fenced code block")
     assert_contains(r2.text, query, "the FULL query text must be present verbatim")
     assert_contains(r2.text, field_path, "the authored dataset field's dataPath must be listed")
+    part = template_fqn + "#/dataSets/Combined/items/Retail"
+    assert_contains(r2.text, "| Retail | " + part + " | " + part + "/query |")
+    assert_not_contains(r2.text, "/items/items/")
     assert_contains(r2.text, "## Calculated fields", "must render the Calculated fields section")
     assert_contains(r2.text, calc_path, "the calculated field's dataPath must be listed")
     assert_contains(r2.text, calc_expr, "the calculated field's expression must be listed")

@@ -202,7 +202,9 @@ public class DcsStructureReaderTest
         assertTrue("the union's own kind/name subsection must be present", //$NON-NLS-1$
             rendered.contains("### Combined (union)")); //$NON-NLS-1$
         assertTrue("the union's nested item names must be joined", //$NON-NLS-1$
-            rendered.contains("**Union of:** Sales, Returns")); //$NON-NLS-1$
+            rendered.contains("**Union of:** Sales, Returns"));
+        assertTrue(rendered, rendered.contains("| Sales | Report.X.Template.Main#/dataSets/Combined/items/Sales | - |"));
+        assertFalse(rendered, rendered.contains("Sales/query")); //$NON-NLS-1$
     }
 
     @Test
