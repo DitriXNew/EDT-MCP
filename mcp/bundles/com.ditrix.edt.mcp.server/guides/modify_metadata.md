@@ -229,7 +229,9 @@ The **multi-valued LIST** properties are FULL-REPLACE, symmetric with `valueType
 
 Every owner-specific property is OWNER-GATED like `valueType`: a property that does not apply to the addressed owner is rejected with an actionable error.
 
-`parent` moves the subtree and keeps the item's UUID. Supply a parent Name on the same owner or omit the value (also `null` or empty) for the top level. Flat or subordinate owners only allow moving a nested item to the root as a plain item. Parents must be folders except in a hierarchy of items or a chart of accounts. An item cannot move under itself or a descendant. A move appends the item last unless the parent stays the same. The result includes `destination`.
+`parent` moves the subtree and keeps the item's UUID. Supply a parent Name on the same owner or omit the value (also `null` or empty) for the top level. On flat or subordinate owners, move a nested item to the root as a plain item. To repair an empty folder, set `parent: null` and `isFolder: false` together, even at the root. Parents must be folders except in a hierarchy of items or a chart of accounts. An item cannot move under itself or a descendant. A move appends the item last unless the parent stays the same. The result includes `destination`.
+
+An extension's adopted copy of a catalog or chart of characteristic types lacks the base hierarchy settings, so it rejects moves under a parent and conversions to folders.
 
 The tool checks `parent` and `isFolder` together at the final location before writing any property. With `limitLevelCount` enabled, a catalog allows folders through level `levelCount` (2 if zero) and plain items one level deeper, counting from 1. The whole subtree must fit. A refusal changes nothing.
 

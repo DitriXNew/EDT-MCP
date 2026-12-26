@@ -24,6 +24,8 @@ import com.ditrix.edt.mcp.server.utils.PredefinedWriter.ItemProps;
 /** Checks the final placement of new, moved and converted predefined items. */
 final class PredefinedHierarchy
 {
+    private static final String PLAIN_ITEM_HINT = " Use a plain item at the top level."; //$NON-NLS-1$
+
     private PredefinedHierarchy()
     {
     }
@@ -66,8 +68,8 @@ final class PredefinedHierarchy
                     + " from a folder to a plain item. It has " + PredefinedContainers.childrenOf(item).size() //$NON-NLS-1$
                     + " child item(s). Move or delete them first."); //$NON-NLS-1$
             }
-            // Clearing the flag in place does not introduce nesting or increase the depth.
-            if (!props.parentSet)
+            // An explicit root destination on a root folder also clears the flag in place.
+            if (!props.parentSet || (current == null && props.parentName == null))
             {
                 return new WriteResultOrParent(current, null);
             }
@@ -126,13 +128,19 @@ final class PredefinedHierarchy
         if (owner instanceof Catalog catalog && !catalog.getOwners().isEmpty())
         {
             return new WriteResultOrParent(null, PredefinedOwnerRules.ownerLabel(owner)
-                + " is a subordinate catalog. Choose a hierarchical catalog without owners for folders or nesting."); //$NON-NLS-1$
+                + " is a subordinate catalog." + PLAIN_ITEM_HINT); //$NON-NLS-1$
         }
         boolean hierarchical = owner instanceof ChartOfAccounts
             || (owner instanceof Catalog catalog && catalog.isHierarchical())
             || (owner instanceof ChartOfCharacteristicTypes types && types.isHierarchical());
         if (!hierarchical)
         {
+            if (ExtensionServices.isAdopted(owner))
+            {
+                return new WriteResultOrParent(null, "The extension's adopted copy of " //$NON-NLS-1$
+                    + PredefinedOwnerRules.ownerLabel(owner)
+                    + " does not carry the hierarchy settings needed for folders or nesting." + PLAIN_ITEM_HINT); //$NON-NLS-1$
+            }
             return new WriteResultOrParent(null, PredefinedOwnerRules.ownerLabel(owner)
                 + " is not hierarchical. Use a plain item at the top level without 'parent' or 'isFolder=true'."); //$NON-NLS-1$
         }

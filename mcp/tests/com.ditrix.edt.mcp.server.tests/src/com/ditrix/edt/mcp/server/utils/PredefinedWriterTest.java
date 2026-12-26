@@ -44,6 +44,8 @@ import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypesPredefinedIte
 import com._1c.g5.v8.dt.metadata.mdclass.Document;
 import com._1c.g5.v8.dt.metadata.mdclass.HierarchyType;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
@@ -1916,10 +1918,35 @@ public class PredefinedWriterTest
     }
 
     @Test
+    public void testAdoptedOwnersExplainMissingHierarchyOnCreateConversionAndMove()
+    {
+        for (MdObject owner : List.<MdObject>of(newCatalog("Goods"), newCharacteristicTypes("Props", 9))) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            owner.setObjectBelonging(ObjectBelonging.ADOPTED);
+            String reason = "The extension's adopted copy of " + PredefinedOwnerRules.ownerLabel(owner) //$NON-NLS-1$
+                + " does not carry the hierarchy settings"; //$NON-NLS-1$
+            assertFolderRefused(owner, reason);
+
+            PredefinedItem folder = add(owner, "Existing", null, false); //$NON-NLS-1$
+            PredefinedContainers.setFolder(folder, true);
+            PredefinedWriter.ItemProps nested = parse(List.of(stringProp("parent", "Existing")), false); //$NON-NLS-1$ //$NON-NLS-2$
+            PredefinedWriter.WriteResult create = PredefinedWriter.create(owner, "Child", nested, false); //$NON-NLS-1$
+            assertTrue(create.error, create.isError() && create.error.contains(reason));
+            assertNull(PredefinedLookup.findByName(owner, "Child")); //$NON-NLS-1$
+            PredefinedWriter.WriteResult move = PredefinedWriter.modify(owner, "Plain", moveTo("Existing")); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(move.error, move.isError() && move.error.contains(reason));
+            assertSame(PredefinedContainers.getPredefinedContainer(owner),
+                PredefinedLookup.findByName(owner, "Plain").eContainer()); //$NON-NLS-1$
+            assertTrue(PredefinedContainers.childrenOf(folder).isEmpty());
+        }
+    }
+
+    @Test
     public void testNestedItemsCanBeRepairedAfterNestingIsDisabled()
     {
         PredefinedWriter.ItemProps clear = parse(List.of(boolProp("isFolder", false)), true); //$NON-NLS-1$
-        PredefinedWriter.ItemProps flatten = parse(List.of(prop("parent", null), boolProp("isFolder", false)), true); //$NON-NLS-1$ //$NON-NLS-2$
+        PredefinedWriter.ItemProps flatten = parse(List.of(prop("parent", JsonNull.INSTANCE), //$NON-NLS-1$
+            boolProp("isFolder", false)), true); //$NON-NLS-1$
         for (boolean subordinate : new boolean[] { false, true })
         {
             Catalog catalog = newFolderCatalog("Contracts"); //$NON-NLS-1$
@@ -1936,6 +1963,8 @@ public class PredefinedWriterTest
                 catalog.setHierarchical(false);
             }
 
+            assertTrue(PredefinedWriter.modify(catalog, "Group", flatten).isError()); //$NON-NLS-1$
+            assertTrue(PredefinedContainers.isFolder(group));
             assertTrue(PredefinedWriter.modify(catalog, "Nested", clear).isError()); //$NON-NLS-1$
             assertTrue(PredefinedWriter.modify(catalog, "Nested", flatten).isError()); //$NON-NLS-1$
             assertTrue(PredefinedContainers.isFolder(nested));
@@ -1951,6 +1980,9 @@ public class PredefinedWriterTest
             assertFalse(PredefinedWriter.modify(catalog, "Nested", flatten).isError()); //$NON-NLS-1$
             assertSame(catalog.getPredefined(), nested.eContainer());
             assertFalse(PredefinedContainers.isFolder(nested));
+            assertFalse(PredefinedWriter.modify(catalog, "Group", flatten).isError()); //$NON-NLS-1$
+            assertSame(catalog.getPredefined(), group.eContainer());
+            assertFalse(PredefinedContainers.isFolder(group));
         }
     }
 
@@ -1991,7 +2023,8 @@ public class PredefinedWriterTest
         assertNull(PredefinedLookup.findByName(catalog, "Child")); //$NON-NLS-1$
         catalog.setHierarchical(false);
         PredefinedWriter.WriteResult flat = PredefinedWriter.create(catalog, "Child", nested, false); //$NON-NLS-1$
-        assertTrue(flat.error, flat.isError() && flat.error.contains("without owners")); //$NON-NLS-1$
+        assertTrue(flat.error, flat.isError()
+            && flat.error.contains("subordinate catalog. Use a plain item at the top level")); //$NON-NLS-1$
     }
 
     @Test
