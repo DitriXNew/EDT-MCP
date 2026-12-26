@@ -24,6 +24,7 @@ import com._1c.g5.v8.dt.bsl.model.Invocation;
 import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BslMethodDescription;
 import com.ditrix.edt.mcp.server.utils.BslSourceLocations;
@@ -186,6 +187,7 @@ public final class OutgoingCalls
         catch (Exception e)
         {
             CandidateModules.rethrowIfContextRestart(e, projectName);
+            Log.warning("Outgoing call scan stopped in " + projectName + " at " + moduleLabel, e);
             failure = e.getClass().getSimpleName();
         }
         return formatOutgoingOutput(moduleLabel, scoped ? methodName : null,
