@@ -86,7 +86,9 @@ The `template` object takes any of these arrays (all optional; an omitted array 
   - `borders` - one line for all four sides, or `{left?, top?, right?, bottom?}`. A line is a style - `Solid`, `Dotted`, `Double`, `ThinDashed`, `ThickDashed`, `LargeDashed`, or `None` (no line) - or `{style, width?}`, width `1..3` (default 1). On a merge's top-left cell the lines outline the merged range.
   - `borderColor` (all four sides), `backColor`, `textColor` - a colour: `{red, green, blue}`, `'Style.<Name>'` (`Palette.`, `Web.`, `Windows.`) or `{style:'<Name>'}`; `'auto'` unsets it (inherits). A style / palette name the platform also has means the platform colour, as EDT reads the template back. If the platform catalogue cannot be checked, the write is refused rather than guessing a configuration colour.
   - Cells **MERGE by default**: sent properties change, omitted ones keep their values; `replace:true` resets omitted content and formatting. Non-empty `text` / `parameter` clears the other; `text:""` / `parameter:""` clears just that one (`{row:1,col:0,parameter:""}` unbinds, keeping formatting).
-- `merges` - `[{fromRow, fromCol, toRow, toCol}]`: a merged cell range.
+- `merges` - `[{fromRow, fromCol, toRow, toCol}]` joins two or more cells per rectangle.
+  Adjacent rectangles are allowed. A new merge cannot share even one cell with a surviving merge
+  (including whole rows or columns) or another requested merge. Omit duplicates on retry.
 - `areas` - a named area for BSL `ПолучитьОбласть("<name>")` / `Вывести`:
   - `{name, type:'Rows', fromRow, toRow}` covers whole rows and uses the first row's column layout.
   - `{name, type:'Columns', fromCol, toCol}` covers whole columns in the default column layout.
@@ -94,8 +96,13 @@ The `template` object takes any of these arrays (all optional; an omitted array 
   - For `Rows` and `Columns`, omit the opposite-axis coordinates. All ranges are inclusive.
 - `columnWidths` - `[{col, width?, autoWidthCalculation?, widthWeightFactor?}]`, at least one sizing member: a fixed positive `width`; `autoWidthCalculation:true` lets the platform compute it (a `width` beside it is the minimum); `widthWeightFactor` - the column's share of free width, REFUSED without `autoWidthCalculation:true` (only auto-width columns read it). The two auto members need 1C:Enterprise **8.3.10+** (`Runtime-Version`); below that they are refused, not silently dropped.
 - `rowHeights` - `[{row, height}]`.
-- `unmerges` - `[{fromRow, fromCol, toRow, toCol}]`: removes every merge touching the range; as in EDT's Unmerge, each freed cell takes the merged cell's format, borders kept only on the outer edge, even when the row, column or document has inherited borders (a covered cell with its own text or parameter keeps its fill kind; with no top-left cell the cells stay as they are).
-- `removeAreas` - `['<name>']`; `renameAreas` - `[{name, newName}]`. `newName` uses Latin letters, Russian letters (excluding `ё`/`Ё`), digits and `_`, as in EDT's template editor. Digits can also appear first. An unknown name, a `newName` already used (ignoring case) or a non-cell named item (a drawing) is refused, listing the existing areas.
+- `unmerges` - `[{fromRow, fromCol, toRow, toCol}]` removes every rectangular merge sharing a cell with the range. To replace one, include any of its cells in `unmerges` and the new rectangle in `merges`. Edit whole-row or whole-column merges in EDT. Each freed cell takes the merged cell's format, borders kept only on the outer edge, even when the row, column or document has inherited borders (a covered cell with its own text or parameter keeps its fill kind; with no top-left cell the cells stay as they are).
+- `removeAreas` - `['<name>']` and `renameAreas` - `[{name, newName}]` require the exact name of a cell area.
+  Both `areas[].name` and `renameAreas[].newName` accept Latin letters, Russian letters (excluding `ё`/`Ё`), digits and `_`. Digits can appear first.
+  Names must be unique ignoring case across all named items, including drawings and other areas in the request. Areas may cover the same cells.
+  To redefine an area, remove it and add it in the same call, for example
+  `template:{removeAreas:["Header"], areas:[{name:"Header", type:"Rows", fromRow:3, toRow:4}]}`.
+  A rename also frees the old name for reuse.
 
 `unmerges`, `removeAreas` and `renameAreas` run first, so one call can clear an old layout and author the new one; other cells, merges and areas are kept. An explicit `null` counts as omitted. New / replaced cells inherit omitted formatting from row / column / document. Explicit `0` / `false` overrides inheritance (except `wrap:false`). Cell-only keys (`textOrientation`, `autoIndent`, `autoMarkIncomplete`, borders, colours) and column-only keys (`autoWidthCalculation`, `widthWeightFactor`) are refused in the other's array.
 
