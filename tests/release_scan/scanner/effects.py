@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import base64
 import re
+import struct
+import xml.etree.ElementTree as ET
+import zlib
 from collections import Counter
 from typing import Any, Callable, NamedTuple
 
@@ -104,11 +107,77 @@ def part(a: list[Any], b: list[Any]) -> bool:
     return not Counter(json.dumps(x, ensure_ascii=False, sort_keys=True) for x in a) - Counter(json.dumps(x, ensure_ascii=False, sort_keys=True) for x in b)
 
 
-def frames(o: Any) -> list[list[Any]]:
-    """Every topFrames list of a BM activity answer, wherever a thread is."""
+def frames(o: Any) -> list[Any]:
+    """Every topFrames value of a BM activity answer, wherever a thread is, whatever its type."""
     if isinstance(o, dict):
-        return ([o["topFrames"]] if isinstance(o.get("topFrames"), list) else []) + [f for v in o.values() for f in frames(v)]
+        return ([o["topFrames"]] if "topFrames" in o else []) + [f for v in o.values() for f in frames(v)]
     return [f for v in o for f in frames(v)] if isinstance(o, list) else []
+
+
+def png_ok(data: bytes) -> bool:
+    """A whole PNG: the signature, chunks whose CRCs match, IHDR first, IEND last, image data that inflates."""
+    if data[:8] != m.PNG[:8]:
+        return False
+    at, tags, idat = 8, [], b""
+    while at + 12 <= len(data):
+        size, tag = struct.unpack(">I4s", data[at:at + 8])
+        body = data[at + 8:at + 8 + size]
+        if len(body) != size or struct.unpack(">I", data[at + 8 + size:at + 12 + size] or b"\0\0\0\0")[0] != zlib.crc32(tag + body):
+            return False
+        tags.append(tag)
+        idat += body if tag == b"IDAT" else b""
+        at += 12 + size
+    try:
+        return at == len(data) and tags[:1] == [b"IHDR"] and tags[-1:] == [b"IEND"] and bool(zlib.decompress(idat))
+    except zlib.error:
+        return False
+
+
+TL = "{http://v8.1c.ru/v8/tech-log}"
+
+
+def capture(a: Answer) -> ET.Element | None:
+    """The config element of the logcfg.xml a tech log preview shows, or None."""
+    x = re.search(r"```xml\n(.*?)```", a.text, re.S)
+    try:
+        return ET.fromstring(x.group(1).strip().encode("utf-8")) if x else None
+    except ET.ParseError:
+        return None
+
+
+def log(a: Answer) -> ET.Element:
+    """The capture log element of a preview; an empty element when there is none."""
+    c = capture(a)
+    return (c.find(TL + "log") if c is not None else None) or ET.Element("none")
+
+
+def events(a: Answer) -> list[ET.Element]:
+    return log(a).findall(TL + "event")
+
+
+def names(a: Answer) -> set[str]:
+    """Event names the capture log selects."""
+    return {q.get("value") for e in events(a) for q in e.findall(TL + "eq") if q.get("property") == "name"}
+
+
+def has(a: Answer, tag: str) -> bool:
+    c = capture(a)
+    return c is not None and c.find(TL + tag) is not None
+
+
+def slug(title: str) -> str:
+    """The anchor the server gives a guide heading, before a suffix makes it unique."""
+    return re.sub(r"\s", "-", re.sub(r"[^\w\-\s]", "", title.lower()))
+
+
+def toc(a: Answer, b: Answer) -> bool:
+    """The guide summary's contents: every ## heading and topic of the default answer, once, with its anchor."""
+    got = [(r["Section"], r["Anchor"]) for r in rows(a.t, "Anchor")]
+    topics = {r["Topic"]: "#" + r["Fetch with"].split("section=#", 1)[-1] for r in rows(b.t, "Topic")}
+    core = set(re.findall(r"^## (.+?) *$", "\n".join(prose(b)), re.M))
+    named = [t for t, _ in got]
+    return (len(got) >= 3 and len(set(named)) == len(named) == len({x for _, x in got}) and set(named) == core | set(topics)
+            and all(x == topics[t] if t in topics else re.fullmatch(re.escape("#" + slug(t)) + r"(-\d+)?", x) for t, x in got))
 
 
 def png(a: Answer) -> bytes:
@@ -131,10 +200,21 @@ def groups(a: Answer) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
 
 
 def stats(a: Answer) -> bool:
-    """A history summary by tool: rows with a tool and calls, adding up to the summary's total."""
+    """A history summary by tool over the whole matched history: rows with a tool and calls, adding up to the summary's total and to matched."""
     st = a.d.get("stats") if isinstance(a.d.get("stats"), dict) else {}
     rs = st.get("rows") or []
-    return bool(rs) and all(r.get("tool") and (r.get("calls") or 0) > 0 for r in rs) and (st.get("summary") or {}).get("totalCalls") == sum(r["calls"] for r in rs)
+    return (bool(rs) and all(r.get("tool") and (r.get("calls") or 0) > 0 for r in rs)
+            and (st.get("summary") or {}).get("totalCalls") == sum(r["calls"] for r in rs) == a.d.get("matched"))
+
+
+def controlled(a: Answer) -> bool:
+    """Controlled-property rows with every cell but Base filled, a known status, and the summary's counters matching them."""
+    rs = rows(a.t, "Controlled")
+    head = re.search(r"\*\*Mismatches:\*\* (\d+) · \*\*Unavailable:\*\* (\d+) · \*\*Adopted objects scanned:\*\* (\d+)", a.text)
+    return (bool(rs and head) and {r["Object"] for r in rs} == {"Configuration"}
+            and all(r["Property"] and r["Controlled"] and r["Status"] in ("MATCH", "MISMATCH", "UNCHECKED", "UNAVAILABLE") for r in rs)
+            and [int(head.group(1)), int(head.group(2))] == [sum(r["Status"] == "MISMATCH" for r in rs), sum(r["Status"] == "UNAVAILABLE" for r in rs)]
+            and int(head.group(3)) >= 1)
 
 
 def sev(a: Answer, name: str) -> int:
@@ -215,7 +295,7 @@ EFFECTS = [
     P("get_metadata_details", "limit", {"objectFqns": ['XDTOPackage.ФорматОбмена.ObjectType."Заказ"']}, 1, lambda a, b: "Номер" in a.text and "Сумма" not in a.text and "Сумма" in b.text, "one property of the XDTO type"),
     P("get_metadata_details", "offset", {"objectFqns": ['XDTOPackage.ФорматОбмена.ObjectType."Заказ"']}, 1, lambda a, b: "Сумма" in a.text and "Номер" not in a.text.split("Properties", 1)[-1], "starting from the second property"),
     P("get_metadata_details", "roleObjectOffset", {"objectFqns": ["Role.Менеджер"]}, 1, lambda a, b: not [r for r in rows(a.t, "Right") if "Value" in r] and [r for r in rows(b.t, "Right") if "Value" in r] and rows(a.t, "Condition") == rows(b.t, "Condition") != [], "the rights of objects after the first one, the rest of the card kept"),
-    P("get_metadata_details", "controlledMismatches", {"projectName": EXT, "objectFqns": ["Configuration"]}, True, lambda a, b: {r["Object"] for r in rows(a.t, "Controlled")} == {"Configuration"} and not rows(b.t, "Controlled"), "rows about controlled properties of the extension"),
+    P("get_metadata_details", "controlledMismatches", {"projectName": EXT, "objectFqns": ["Configuration"]}, True, lambda a, b: controlled(a) and not rows(b.t, "Controlled"), "rows about controlled properties of the extension, counted in its summary"),
     P("list_subsystems", "recursive", {}, False, lambda a, b: n(a) == 3 and n(b) == 6, "only the three top subsystems"),
     P("list_subsystems", "nameFilter", {}, "РОЗНИЦА", lambda a, b: col(a, "FQN") == ["Subsystem.Продажи.Subsystem.Розница"], "one nested subsystem"),
     P("list_subsystems", "limit", {}, 2, lambda a, b: len(rows(a.t, "FQN")) == 2 and within(rows(a.t, "FQN"), rows(b.t, "FQN")) and n(a) == n(b) == len(rows(b.t, "FQN")), "two of the rows and the total number"),
@@ -226,7 +306,7 @@ EFFECTS = [
     P("list_common_pictures", "limit", {}, 1, lambda a, b: "Логотип" in a.text, "one picture"),
     P("list_common_pictures", "language", {}, "ru", lambda a, b: "Логотип" in a.text, "Russian synonyms"),
     P("export_common_picture", "fqn", {}, "ОбщаяКартинка.Логотип", lambda a, b: a.d["variants"][0]["sizeBytes"] == len(m.PNG), "the picture variant and its size"),
-    P("export_common_picture", "variant", {"fqn": "CommonPicture.Логотип"}, "best", lambda a, b: png(a)[:8] == m.PNG[:8] and len(png(a)) > 8 and not png(b), "the picture itself"),
+    P("export_common_picture", "variant", {"fqn": "CommonPicture.Логотип"}, "best", lambda a, b: png_ok(png(a)) and not png(b), "the picture itself"),
     P("get_objects_by_tags", "tags", {}, ["Важное"], lambda a, b: "Catalog.Контрагенты" in a.text and "Document.ЗаказПокупателя" in a.text and "Document.Оплата" not in a.text, "objects with the tag 'Важное'"),
     P("get_objects_by_tags", "limit", {"tags": ["Важное"]}, 1, lambda a, b: ("Catalog.Контрагенты" in a.text) != ("Document.ЗаказПокупателя" in a.text), "one object"),
     P("validate_xdto_package", "fqn", {}, "ПакетXDTO.ФорматОбмена", lambda a, b: "valid" in a.text, "the package is valid"),
@@ -267,7 +347,7 @@ EFFECTS = [
     P("search_in_dcs", "caseSensitive", {"query": "справочник.номенклатура", "outputMode": "count"}, True, lambda a, b: n(a) == 0 and n(b) == 1, "no matches in lower case"),
     P("search_in_dcs", "isRegex", {"query": "ВЫБРАТЬ\\s+Т", "outputMode": "count"}, True, lambda a, b: n(a) == 1 and n(b) == 0, "a match of the expression"),
     P("search_in_dcs", "outputMode", {"query": "Номенклатура"}, "files", lambda a, b: SCHEMA in a.text and "```" not in a.text, "a table of files"),
-    P("search_in_dcs", "contextLines", {"query": "Т.Ссылка"}, 0, lambda a, b: "Т.Ссылка" in a.text and len(numbered(a)) == 1 < len(numbered(b)) and set(numbered(a)) < set(numbered(b)), "the matching line without its neighbours"),
+    P("search_in_dcs", "contextLines", {"query": "Т.Ссылка"}, 0, lambda a, b: len(numbered(a)) == 1 < len(numbered(b)) and [x for x in code(a) if re.match(r"\d+: ", x)] == [x for x in code(b) if x.startswith(numbered(a)[0] + ": ")] and "Т.Ссылка" in code(a)[-1], "the matching line without its neighbours"),
     P("search_in_dcs", "limit", {"query": "name", "outputMode": "lines"}, 1, lambda a, b: len(code(a)) == 1 < len(code(b)) and not Counter(code(a)) - Counter(code(b)) and n(a) == n(b) == len(code(b)), "one of the lines and the total number"),
     P("search_in_dcs", "offset", {"query": "name", "outputMode": "files"}, 1, lambda a, b: SCHEMA not in a.text and SCHEMA in b.text and n(a) == n(b) > 0, "nothing after the last file, the total number kept"),
     P("search_in_dcs", "objects", {"query": "Номенклатура", "outputMode": "count"}, ["Missing"], lambda a, b: n(a) == 0 and n(b) == 1, "no files"),
@@ -304,7 +384,7 @@ EFFECTS = [
     P("get_content_assist", "offset", {"fqn": CALLS, "line": 2, "column": 7}, 2, lambda a, b: a.d["proposals"] == b.d["proposals"][2:] != [] and a.d["returnedProposals"] == len(a.d["proposals"]), "the proposals after the first two"),
     P("get_content_assist", "contains", {"fqn": CALLS, "line": 2, "column": 7}, "курс", lambda a, b: heads(a) == {"Курс"}, "only Курс"),
     P("get_content_assist", "moduleType", {"fqn": ORDER, "line": 2, "column": 18}, "ObjectModule", lambda a, b: "ОбработатьЗаказ" in heads(a), "methods of the module РаботаСЗаказами"),
-    P("get_content_assist", "extendedDocumentation", {"fqn": CALLS, "line": 2, "column": 7}, True, lambda a, b: any(p.get("documentation") for p in a.d["proposals"]) and not any(p.get("documentation") for p in b.d["proposals"]) and heads(a) == heads(b), "the same proposals with descriptions", "minor"),
+    P("get_content_assist", "extendedDocumentation", {"fqn": CALLS, "line": 2, "column": 7}, True, lambda a, b: any(p.get("documentation") for p in a.d["proposals"]) and not any(p.get("documentation") for p in b.d["proposals"]) and part([{k: v for k, v in p.items() if k != "documentation"} for p in a.d["proposals"]], b.d["proposals"]) and len(a.d["proposals"]) == len(b.d["proposals"]), "the same proposals with descriptions", "minor"),
     # queries, forms, DCS
     P("validate_query", "queryText", {}, BAD_QUERY, lambda a, b: a.d["valid"] is False and "НетТакого" in a.full(), "an error: there is no field НетТакого"),
     P("validate_query", "fqn", {}, ORDERS, lambda a, b: a.d["foundCount"] == 1 and a.d["queries"][0]["valid"] is True, "the query of the module is validated"),
@@ -337,7 +417,7 @@ EFFECTS = [
     P("get_project_errors", "offset", {"limit": 4}, 2, lambda a, b: rows(a.t, "Check code")[:2] == rows(b.t, "Check code")[2:4] != [] and n(a) == n(b), "the third and fourth rows"),
     P("get_project_errors", "responseFormat", {"limit": 5}, "detailed", lambda a, b: "Has docs" in a.text and "Has docs" not in b.text, "the Has docs column"),
     P("get_problem_summary", "groupBy", {}, "check", lambda a, b: "common-module-type" in a.text and "common-module-type" not in b.text, "counts by check"),
-    P("get_problem_summary", "top", {"groupBy": "check"}, 2, lambda a, b: len(groups(a)[0]) == 2 and within(groups(a)[0], groups(b)[0]) and len(groups(a)[1]) == 1 and int(groups(a)[1][0]["Count"]) == n(a) - sum(int(r["Count"]) for r in groups(a)[0]), "two groups and the rest folded into one row"),
+    P("get_problem_summary", "top", {"groupBy": "check"}, 2, lambda a, b: groups(a)[0] == groups(b)[0][:2] and len(groups(b)[0]) > 2 and len(groups(a)[1]) == 1 and int(groups(a)[1][0]["Count"]) == n(a) - sum(int(r["Count"]) for r in groups(a)[0]), "two groups and the rest folded into one row"),
     P("get_problem_summary", "severity", {}, "ERRORS", lambda a, b: severities(a) == sev(a, "ERRORS") == sev(b, "ERRORS") > 0, "counts of errors only"),
     P("get_problem_summary", "checkId", {}, "undefined-function", lambda a, b: severities(a) == 1 < severities(b), "one issue"),
     P("get_problem_summary", "modules", {}, [{"fqn": TRICKY}], lambda a, b: 0 < severities(a) < severities(b), "counts for the module"),
@@ -362,7 +442,7 @@ EFFECTS = [
     P("get_platform_documentation", "responseFormat", {"typeName": "Array"}, "detailed", lambda a, b: "Parameters" in a.text and "Parameters" not in b.text, "method parameters"),
     P("get_platform_documentation", "projectName", {"typeName": "Array"}, DEMO, lambda a, b: "Array" in a.text, "documentation for the project version"),
     P("get_tool_guide", "toolName", {}, "find_references", lambda a, b: "find_references" in a.text, "the guide of the tool"),
-    P("get_tool_guide", "mode", {"toolName": "modify_metadata"}, "summary", lambda a, b: a.text.splitlines()[0] == b.text.splitlines()[0] == "# modify_metadata" and less(a, b) and len(rows(a.t, "Anchor")) >= 3 and {r["Section"] for r in rows(a.t, "Anchor")} <= set(re.findall(r"^#+ (.+?) *$", b.text, re.M)) | set(col(b, "Topic")), "the list of the guide's sections"),
+    P("get_tool_guide", "mode", {"toolName": "modify_metadata"}, "summary", lambda a, b: a.text.splitlines()[0] == b.text.splitlines()[0] == "# modify_metadata" and less(a, b) and toc(a, b), "the list of the guide's sections, each with its anchor"),
     P("get_tool_guide", "section", {"toolName": "list_modules"}, "Examples", lambda a, b: re.findall(r"^## (.+?) *$", a.text, re.M) == ["Examples"] and less(a, b), "one section"),
     P("get_tool_guide", "query", {"toolName": "list_modules"}, "truncation", lambda a, b: "truncation" in a.text.lower() and less(a, b), "places with this word"),
     P("get_mcp_history", "limit", {}, 1, lambda a, b: len(a.d["records"]) == a.d["returned"] == 1 < a.d["matched"], "one record of those matched"),
@@ -374,7 +454,7 @@ EFFECTS = [
     P("get_mcp_history", "includeBodies", {"limit": 1}, True, lambda a, b: "requestJson" in a.full() and "requestJson" not in b.full(), "request texts"),
     P("get_mcp_history", "includeStats", {"limit": 1}, True, lambda a, b: bool(stats(a)) and not b.d.get("stats"), "a summary by tool whose rows add up to its total"),
     P("get_bm_activity", "sampleMs", {}, 0, lambda a, b: a.d["sampleMs"] == 0, "without waiting"),
-    P("get_bm_activity", "maxFrames", {"sampleMs": 0}, 1, lambda a, b: "verdict" in a.d and all(len(f) <= 1 for f in frames(a.d)), "at most one frame in every stack", "minor"),
+    P("get_bm_activity", "maxFrames", {"sampleMs": 0}, 1, lambda a, b: "verdict" in a.d and all(isinstance(f, list) and len(f) <= 1 for f in frames(a.d)), "at most one frame in every stack", "minor"),
     P("edt_dialog", "action", {}, "list", lambda a, b: a.d["dialogs"] == [], "no open dialogs"),
     P("list_breakpoints", "projectName", {}, DEMO, lambda a, b: a.d["success"], "breakpoints of the project"),
     P("list_configurations", "type", {}, "client", lambda a, b: a.d["success"], "client launch configurations"),
@@ -404,15 +484,15 @@ EFFECTS = [
     P("get_tech_log", "limit", {"path": TJ, "mode": "events"}, 2, lambda a, b: len(col(a, "Event")) == 2 and within(rows(a.t, "Event"), rows(b.t, "Event")) and len(col(b, "Event")) == 5 and says(a, 5, b), "two of the five events and their total"),
     P("get_tech_log", "offset", {"path": TJ, "mode": "events"}, 4, lambda a, b: col(a, "Event") == ["TDEADLOCK"], "the last event"),
     P("get_tech_log", "problem", {"mode": "describe"}, "slow-db", lambda a, b: "slow-db" in a.text and len(a.text) < len(b.text), "the description of one problem"),
-    P("get_tech_log", "profile", {"mode": "describe"}, "locks", lambda a, b: re.search(r"^## locks *$", a.text, re.M) and a.text != b.text, "the description of the profile"),
-    P("manage_tech_log", "profile", {"mode": "preview", "location": "scan/tl"}, "locks", lambda a, b: "TLOCK" in a.text and a.text != b.text, "lock events"),
-    P("manage_tech_log", "thresholdMs", {"mode": "preview", "location": "scan/tl", "profile": "slow-calls"}, 777, lambda a, b: "777" in a.text, "the threshold of 777 ms"),
-    P("manage_tech_log", "infobase", {"mode": "preview", "location": "scan/tl", "profile": "db"}, "ПробнаяБаза", lambda a, b: "ПробнаяБаза" in a.text, "a filter by infobase"),
-    P("manage_tech_log", "historyHours", {"mode": "preview", "location": "scan/tl", "profile": "db"}, 13, lambda a, b: 'history="13"' in a.text and 'history="13"' not in b.text, "13 hours of history in the configuration"),
-    P("manage_tech_log", "extraEvents", {"mode": "preview", "location": "scan/tl", "profile": "db"}, "TTIMEOUT", lambda a, b: "TTIMEOUT" in a.text and "TTIMEOUT" not in b.text, "the event is added"),
-    P("manage_tech_log", "plans", {"mode": "preview", "location": "scan/tl", "profile": "db"}, True, lambda a, b: "<plansql" in a.text and "<plansql" not in b.text, "query plans"),
-    P("manage_tech_log", "dbmsLocks", {"mode": "preview", "location": "scan/tl", "profile": "locks"}, True, lambda a, b: "<dbmslocks" in a.text and "<dbmslocks" not in b.text, "DBMS locks"),
-    P("manage_tech_log", "rotationMb", {"mode": "preview", "location": "scan/tl", "profile": "db"}, 77, lambda a, b: "77" in a.text and "77" not in b.text, "the file size"),
+    P("get_tech_log", "profile", {"mode": "describe"}, "locks", lambda a, b: re.search(r"^## locks *\n+\*\*Meaning:\*\* \S.{20,}", a.text, re.M) and a.text != b.text, "the description of the profile"),
+    P("manage_tech_log", "profile", {"mode": "preview", "location": "scan/tl"}, "locks", lambda a, b: {"TLOCK", "TTIMEOUT", "TDEADLOCK"} <= names(a) and "TLOCK" not in names(b), "lock events in the capture"),
+    P("manage_tech_log", "thresholdMs", {"mode": "preview", "location": "scan/tl", "profile": "slow-calls"}, 777, lambda a, b: {"CALL", "SCALL"} <= names(a) and all([q.get("value") for q in e.findall(TL + "ge") if q.get("property") == "durationus"] == ["777000"] for e in events(a) if e.find(TL + "eq").get("value") in ("CALL", "SCALL")), "the threshold of 777 ms on every call event"),
+    P("manage_tech_log", "infobase", {"mode": "preview", "location": "scan/tl", "profile": "db"}, "ПробнаяБаза", lambda a, b: bool(events(a)) and all(any(q.get("property") == "p:processName" and q.get("value") == "ПробнаяБаза" for q in e.findall(TL + "eq")) for e in events(a)) and "ПробнаяБаза" not in ET.tostring(log(b), encoding="unicode"), "a filter by infobase on every event"),
+    P("manage_tech_log", "historyHours", {"mode": "preview", "location": "scan/tl", "profile": "db"}, 13, lambda a, b: log(a).get("history") == "13" != log(b).get("history"), "13 hours of history in the configuration"),
+    P("manage_tech_log", "extraEvents", {"mode": "preview", "location": "scan/tl", "profile": "db"}, "TTIMEOUT", lambda a, b: names(a) == names(b) | {"TTIMEOUT"} != names(b), "the event is added to the capture"),
+    P("manage_tech_log", "plans", {"mode": "preview", "location": "scan/tl", "profile": "db"}, True, lambda a, b: has(a, "plansql") and not has(b, "plansql") and names(a) == names(b), "query plans"),
+    P("manage_tech_log", "dbmsLocks", {"mode": "preview", "location": "scan/tl", "profile": "locks"}, True, lambda a, b: has(a, "dbmslocks") and not has(b, "dbmslocks") and names(a) == names(b), "DBMS locks"),
+    P("manage_tech_log", "rotationMb", {"mode": "preview", "location": "scan/tl", "profile": "db"}, 77, lambda a, b: log(a).get("rotationsize") == "77" != log(b).get("rotationsize"), "the file size"),
 ]
 
 

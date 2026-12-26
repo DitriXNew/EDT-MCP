@@ -963,7 +963,7 @@ class Effects(unittest.TestCase):
         from scanner.effects import passes
         data = lambda d: Answer({"result": {"content": [{"type": "text", "text": "OK - "}], "structuredContent": d}})
         stats = effect("get_mcp_history", "includeStats")
-        self.assertTrue(passes(stats, data({"records": [], "stats": {"summary": {"totalCalls": 1}, "rows": [{"tool": "t", "calls": 1}]}}), data({"records": []})))
+        self.assertTrue(passes(stats, data({"records": [], "matched": 1, "stats": {"summary": {"totalCalls": 1}, "rows": [{"tool": "t", "calls": 1}]}}), data({"records": []})))
         self.assertFalse(passes(stats, data({"records": [{"tool": "t", "note": "x" * 500}]}), data({"records": []})), "longer, but no summary")
         docs = effect("get_content_assist", "extendedDocumentation")
         plain = data({"proposals": [{"displayString": "Курс(Валюта)"}]})
@@ -973,7 +973,9 @@ class Effects(unittest.TestCase):
         from scanner import model as m
         pic = effect("export_common_picture", "variant")
         sel = lambda b64: data({"variants": [{"name": "Picture.png"}], "selected": {"name": "Picture.png", "pngBase64": b64}})
-        self.assertTrue(passes(pic, sel(base64.b64encode(m.PNG[:-2] + b"\0\0").decode()), data({"variants": [{"name": "Picture.png"}]})))
+        self.assertTrue(passes(pic, sel(base64.b64encode(m._png(3)).decode()), data({"variants": [{"name": "Picture.png"}]})), "another encoding of a picture")
+        for bad in (m.PNG[:8] + b"x", m.PNG[:-4], m.PNG[:-2] + b"\0\0"):
+            self.assertFalse(passes(pic, sel(base64.b64encode(bad).decode()), data({"variants": [{"name": "Picture.png"}]})), "a cut or damaged PNG")
         self.assertFalse(passes(pic, sel(""), data({"variants": [{"name": "Picture.png"}]})), "a selected variant with no bytes")
         self.assertFalse(passes(pic, sel("not base64!"), data({"variants": [{"name": "Picture.png"}]})), "bytes that do not decode")
         bm = effect("get_bm_activity", "maxFrames")
@@ -1002,9 +1004,47 @@ class Effects(unittest.TestCase):
         stats = effect("get_mcp_history", "includeStats")
         data = lambda d: Answer({"result": {"content": [{"type": "text", "text": "OK - "}], "structuredContent": d}})
         ok = {"summary": {"totalCalls": 3}, "rows": [{"tool": "a", "calls": 2}, {"tool": "b", "calls": 1}]}
-        self.assertTrue(passes(stats, data({"matched": 9, "stats": ok}), data({"matched": 9})))
+        self.assertTrue(passes(stats, data({"matched": 3, "stats": ok}), data({"matched": 3})))
+        self.assertFalse(passes(stats, data({"matched": 9, "stats": {"summary": {"totalCalls": 1}, "rows": [{"tool": "a", "calls": 1}]}}), data({"matched": 9})), "stats of the page only")
         self.assertFalse(passes(stats, data({"matched": 10, "records": [{"tool": "a"}]}), data({"matched": 9})), "a counter grew, no stats")
         self.assertFalse(passes(stats, data({"matched": 9, "stats": {"summary": {"totalCalls": 5}, "rows": ok["rows"]}}), data({"matched": 9})), "rows that do not add up")
+
+    def test_negatives_of_the_second_review_fail(self) -> None:
+        from scanner.effects import passes
+        data = lambda d: Answer({"result": {"content": [{"type": "text", "text": "OK - "}], "structuredContent": d}})
+        ok = lambda tool, param, a, b: self.assertTrue(passes(effect(tool, param), a, b), f"{tool}.{param}")
+        no = lambda tool, param, a, b, why: self.assertFalse(passes(effect(tool, param), a, b), why)
+        full = "**Line 4:**\n```xml\n3: <b>\n4: ВЫБРАТЬ Т.Ссылка\n5: <c>\n```\n"
+        ok("search_in_dcs", "contextLines", md("## Search Results for \"Т.Ссылка\"\n```xml\n4: ВЫБРАТЬ Т.Ссылка\n```\n"), md(full))
+        no("search_in_dcs", "contextLines", md("## Search Results for \"Т.Ссылка\"\n```xml\n3: <b>\n```\n"), md(full), "a neighbour instead of the match")
+        head = "| Check code | Severity | Count | Fix registered | Modules |\n| --- | --- | --- | --- | --- |\n"
+        g = [f"| `c{i}` | MINOR | {9 - i} |  | 1 |\n" for i in range(3)]
+        b = md("**Total:** 24 problems in 3 groups\n\n" + head + "".join(g))
+        no("get_problem_summary", "top", md("**Total:** 24 problems in 3 groups\n\n" + head + g[1] + g[2] + "| *(1 other groups)* |  | 9 |  |  |\n"), b, "the bottom two groups")
+        plain = data({"proposals": [{"displayString": "Курс(Валюта)"}, {"displayString": "Пересчитать()"}]})
+        doc = lambda *ps: data({"proposals": [{"displayString": p, "documentation": "d"} for p in ps]})
+        ok("get_content_assist", "extendedDocumentation", doc("Курс(Валюта)", "Пересчитать()"), plain)
+        no("get_content_assist", "extendedDocumentation", doc("Курс()", "Пересчитать()"), plain, "a changed signature")
+        no("get_content_assist", "extendedDocumentation", doc("Курс(Валюта)", "Курс(Валюта)", "Пересчитать()"), plain, "a repeated proposal")
+        summary = "## Controlled property mismatches\n\n**Mismatches:** 0 · **Unavailable:** 0 · **Adopted objects scanned:** 1\n\n| Object | Property | Controlled | Base | Status |\n| --- | --- | --- | --- | --- |\n"
+        ok("get_metadata_details", "controlledMismatches", md(summary + "| Configuration | modalityUseMode | Checked: DontUse | DontUse | MATCH |\n"), md("## Configuration\n"))
+        no("get_metadata_details", "controlledMismatches", md(summary + "| Configuration |  |  |  |  |\n"), md("## Configuration\n"), "a row of empty cells")
+        no("get_metadata_details", "controlledMismatches", md(summary + "| Configuration | modalityUseMode | Checked: DontUse | Use | MISMATCH |\n"), md("## Configuration\n"), "a mismatch the summary does not count")
+        no("get_bm_activity", "maxFrames", data({"verdict": "idle", "uiThread": {"topFrames": "a, b, c"}}), data({"verdict": "idle"}), "stack frames as a string")
+        ok("get_bm_activity", "maxFrames", data({"verdict": "idle"}), data({"verdict": "idle"}))
+        no("get_tech_log", "profile", md("## locks\n"), md("## Profiles\n"), "the heading alone")
+        xml = lambda history, *ev: md("```xml\n<config xmlns=\"http://v8.1c.ru/v8/tech-log\"><log history='%s'>%s</log></config>\n```\n" % (history, "".join(f'<event><eq property="name" value="{e}"/></event>' for e in ev)))
+        ok("manage_tech_log", "historyHours", xml(13, "SDBL"), xml(1, "SDBL"))
+        no("manage_tech_log", "historyHours", md(xml(1, "SDBL").text + '<!-- history="13" -->'), xml(1, "SDBL"), "13 only in a comment")
+        ok("manage_tech_log", "profile", xml(1, "TLOCK", "TTIMEOUT", "TDEADLOCK"), xml(1, "SDBL"))
+        no("manage_tech_log", "profile", md(xml(1, "EXCP").text + "\nTLOCK TTIMEOUT TDEADLOCK\n"), xml(1, "SDBL"), "lock events named outside the capture")
+        topics = "| Topic | Fetch with |\n| --- | --- |\n| Setting the data type | section=#setting-the-data-type |\n"
+        core = md("# modify_metadata\n\n## Parameters\n\nlong " * 30 + "\n## Guide\n\n" + topics)
+        contents = "# modify_metadata\n\n## Sections\n\n| Section | Anchor |\n| --- | --- |\n"
+        ok("get_tool_guide", "mode", md(contents + "| Parameters | #parameters |\n| Guide | #guide |\n| Setting the data type | #setting-the-data-type |\n"), core)
+        no("get_tool_guide", "mode", md(contents + "| Parameters | #missing |\n| Parameters | #missing |\n| Parameters | #missing |\n"), core, "one section three times with a wrong anchor")
+        no("get_tool_guide", "mode", md(contents + "| Parameters | #parameters |\n| Guide | #guide |\n| Setting the data type | #x |\n"), core, "an anchor that is not the topic's")
+        no("get_tool_guide", "mode", md(contents + "| Parameters | #parameters |\n| Guide | #guide |\n"), core, "a topic left out")
 
     def test_lines_shown_are_lines_of_the_whole_answer(self) -> None:
         e = effect("search_in_code", "limit")
