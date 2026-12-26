@@ -217,8 +217,11 @@ public final class MetadataPropertyIntrospector
          * prints the same blank. Nothing but this field separates "points at an unnamed object" from
          * "points at nothing". See {@link MetadataReferenceLabels#referenceTarget(Object)}.
          * <p>
-         * <b>What it does NOT establish:</b> two targets of the same metadata type carrying the
-         * same {@code Name} under different owners are still one string here. It is a SEMANTIC
+         * A member, a form included, carries its owner-qualified address
+         * ({@link MetadataReferenceLabels#memberAddress}), which {@code modify_metadata} takes back.
+         * <p>
+         * <b>What it does NOT establish:</b> two targets without such an address that share a type and
+         * a {@code Name} are still one string here. It is a SEMANTIC
          * identity, and it has to be - the two sides of a comparison are different models, so an
          * object-level identity (a resource URI, a BM id) would make every logically identical
          * target look different, which is the opposite error and the worse one.

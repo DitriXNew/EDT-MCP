@@ -22,13 +22,13 @@ import com.ditrix.edt.mcp.server.utils.MetadataPropertyRead.Rendered;
 /** Renders the identity and display name of object references and command groups. */
 public final class MetadataReferenceLabels
 {
-    /** A contained member needs its owner to distinguish namesakes. */
+    /** A contained member, a form included, needs its owner to distinguish namesakes and to be written back. */
     public static String memberAddress(MdObject target)
     {
         if ((target.eContainer() instanceof MdObject owner && !(owner instanceof Configuration))
             || (target.eClass() != null && ReferencedTopObjects.folderFor(target.eClass()) != null))
         {
-            return MetadataNodeResolver.resolvableAddressOf(target);
+            return MetadataNodeResolver.referenceAddressOf(target);
         }
         return null;
     }

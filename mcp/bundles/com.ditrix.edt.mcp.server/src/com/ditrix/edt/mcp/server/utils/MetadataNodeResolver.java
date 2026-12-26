@@ -22,6 +22,7 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
+import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
@@ -400,7 +401,7 @@ public final class MetadataNodeResolver
      */
     public static String addressOf(MdObject object)
     {
-        return address(object, false);
+        return address(object, AddressUse.LABEL);
     }
 
     /**
@@ -420,13 +421,37 @@ public final class MetadataNodeResolver
      */
     public static String resolvableAddressOf(MdObject object)
     {
-        return object == null ? null : address(object, true);
+        return object == null ? null : address(object, AddressUse.NODE);
     }
 
-    /** Shared walk of {@link #addressOf} ({@code strict == false}) and {@link #resolvableAddressOf}. */
-    private static String address(MdObject object, boolean strict)
+    /**
+     * The address a reference property of {@code modify_metadata} takes for {@code object}:
+     * {@link #resolvableAddressOf} plus the targets only the reference lookup resolves - an owned
+     * form, and a member of an external data processor or report.
+     *
+     * @param object the reference target (may be {@code null})
+     * @return the address, or {@code null} when the target has none
+     */
+    public static String referenceAddressOf(MdObject object)
     {
-        if (strict && (object instanceof Configuration || isBlank(object.getName())))
+        return object == null ? null : address(object, AddressUse.REFERENCE);
+    }
+
+    /** What an address is for, which decides the levels the shared walk admits. */
+    private enum AddressUse
+    {
+        /** Readable text: every level is printed. */
+        LABEL,
+        /** Only levels {@link #resolveExisting} resolves in a configuration. */
+        NODE,
+        /** {@link #NODE} plus owned forms and external roots. */
+        REFERENCE
+    }
+
+    /** Shared walk of {@link #addressOf}, {@link #resolvableAddressOf} and {@link #referenceAddressOf}. */
+    private static String address(MdObject object, AddressUse use)
+    {
+        if (use != AddressUse.LABEL && (object instanceof Configuration || isBlank(object.getName())))
         {
             return null;
         }
@@ -434,29 +459,30 @@ public final class MetadataNodeResolver
         EStructuralFeature feature = object.eContainingFeature();
         if (container instanceof MdObject && !(container instanceof Configuration) && feature != null)
         {
-            return containedAddress(object, (MdObject)container, feature, strict);
+            return containedAddress(object, (MdObject)container, feature, use);
         }
         if (container == null)
         {
             MdObject parent = referencingParent(object);
             if (parent != null)
             {
-                String owner = address(parent, strict);
+                String owner = address(parent, use);
                 return owner == null ? null : ReferencedTopObjects.attachFqn(owner, object.eClass(),
                     object.getName());
             }
         }
-        return topLevelAddress(object, container, strict);
+        return topLevelAddress(object, container, use);
     }
 
-    /** The {@code Type.Name} address of a top-level object; in strict mode only for a configuration type. */
-    private static String topLevelAddress(MdObject object, EObject container, boolean strict)
+    /** The {@code Type.Name} address of a top-level object; except for a label, only for an addressable type. */
+    private static String topLevelAddress(MdObject object, EObject container, AddressUse use)
     {
-        if (strict && container != null && !(container instanceof Configuration))
+        if (use != AddressUse.LABEL && container != null && !(container instanceof Configuration))
         {
             return null;
         }
-        if (strict && !isConfigurationType(object))
+        if (use != AddressUse.LABEL && !isConfigurationType(object)
+            && !(use == AddressUse.REFERENCE && isExternalRoot(object)))
         {
             return null;
         }
@@ -465,13 +491,14 @@ public final class MetadataNodeResolver
 
     /** The address of a node held in a containment collection of a non-configuration metadata object. */
     private static String containedAddress(MdObject object, MdObject container, EStructuralFeature feature,
-        boolean strict)
+        AddressUse use)
     {
-        if (strict && childFeature(container, kindTokenForFeature(feature.getName())) != feature)
+        if (use != AddressUse.LABEL && !(use == AddressUse.REFERENCE && object instanceof BasicForm)
+            && childFeature(container, kindTokenForFeature(feature.getName())) != feature)
         {
             return null;
         }
-        String owner = address(container, strict);
+        String owner = address(container, use);
         if (owner == null)
         {
             return null;
@@ -505,6 +532,13 @@ public final class MetadataNodeResolver
     private static boolean isConfigurationType(MdObject object)
     {
         return MetadataTypeUtils.getConfigReferenceName(object.eClass().getName()) != null;
+    }
+
+    /** Whether {@code object} is an external data processor or report, the root of its own project. */
+    private static boolean isExternalRoot(MdObject object)
+    {
+        MetadataTypeUtils.MetadataTypeInfo info = MetadataTypeUtils.resolve(object.eClass().getName());
+        return info != null && info.isStandalone();
     }
 
     private static boolean isBlank(String value)
