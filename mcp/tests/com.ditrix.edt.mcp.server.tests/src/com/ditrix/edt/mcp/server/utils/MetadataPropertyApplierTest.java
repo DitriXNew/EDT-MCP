@@ -506,14 +506,40 @@ public class MetadataPropertyApplierTest
             assertEquals(List.of(fetched), column.getReferences());
         }
         var task = factory.createTask();
-        MdObject register = factory.createCalculationRegister();
-        for (var pair : java.util.Map.<String, MdObject>of("scheduleValue", factory.createInformationRegisterResource(),
-            "scheduleDate", factory.createInformationRegisterDimension(),
-            "mainAddressingAttribute", factory.createAddressingAttribute()).entrySet())
+        task.setName("Work");
+        config.getTasks().add(task);
+        var assignee = factory.createAddressingAttribute();
+        assignee.setName("Assignee");
+        task.getAddressingAttributes().add(assignee);
+        var schedule = factory.createInformationRegister();
+        schedule.setName("Calendar");
+        config.getInformationRegisters().add(schedule);
+        var days = factory.createInformationRegisterResource();
+        days.setName("Days");
+        schedule.getResources().add(days);
+        var date = factory.createInformationRegisterDimension();
+        date.setName("Day");
+        schedule.getDimensions().add(date);
+        var register = factory.createCalculationRegister();
+        register.setSchedule(schedule);
+        for (var pair : java.util.Map.<String, MdObject>of("scheduleValue", days, "scheduleDate", date,
+            "mainAddressingAttribute", assignee).entrySet())
         {
             String name = pair.getKey();
-            var feature = MetadataPropertyIntrospector.find(name.startsWith("schedule") ? register : task, name).feature;
-            assertNull(MetadataReferenceCheckPreparation.validateReferenceTarget(name, feature, pair.getValue(), "Target"));
+            MdObject owner = pair.getValue() == assignee ? (MdObject)task : register;
+            var infoForMember = MetadataPropertyIntrospector.find(owner, name);
+            var feature = infoForMember.feature;
+            String address = MetadataNodeResolver.resolvableAddressOf(pair.getValue());
+            assertNotNull(name, address);
+            var changes = new ArrayList<MetadataPropertyApplier.PreparedChange>();
+            assertNull(MetadataReferencePreparation.prepareReferenceWith(null, scope, owner, name, address,
+                infoForMember, changes));
+            var tx = org.mockito.Mockito.mock(com._1c.g5.v8.bm.core.IBmTransaction.class);
+            org.mockito.Mockito.doReturn(pair.getValue()).when(tx)
+                .getObjectById(((com._1c.g5.v8.bm.core.IBmObject)pair.getValue()).bmGetId());
+            MetadataPropertyApplier.applyChanges(owner, changes, tx);
+            assertSame(pair.getValue(), owner.eGet(feature));
+            assertEquals(address, MetadataPropertyIntrospector.find(owner, name).valueIdentity);
             String refusal = MetadataReferenceCheckPreparation.validateReferenceTarget(name, feature, amount,
                 "Document.Оплата.Attribute.Amount");
             assertTrue(refusal, refusal.contains("requires a " + feature.getEType().getName()));

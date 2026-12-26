@@ -404,7 +404,7 @@ def test_configuration_root_default_roles_are_listed_and_settable():
                                          "assignable": True})
     assert_ok(view, "the root's assignable view")
     cells = _default_roles_row(view.text)
-    if cells[1] != "MANY_REFERENCE" or "Role" in cells[2]:
+    if cells[1] != "MANY_REFERENCE" or cells[2] != "[]":
         _fail("defaultRoles is a MANY_REFERENCE row, empty in the fixture: %r" % (cells,))
 
     r = call("modify_metadata", {"projectName": PROJECT, "fqn": "Configuration", "properties": [
@@ -421,7 +421,7 @@ def test_configuration_root_default_roles_are_listed_and_settable():
     back = _default_roles_row(call("get_metadata_details", {"projectName": PROJECT,
                                                             "objectFqns": ["Configuration"],
                                                             "assignable": True}).text)
-    if back[2] != "E2EDefRole1, E2EDefRole2":
+    if back[2] != '["Role.E2EDefRole1","Role.E2EDefRole2"]':
         _fail("the assignable view reads the new roles back: %r" % (back,))
 
     # a full replace, addressed by the Russian type token
@@ -478,7 +478,7 @@ def test_configuration_root_default_roles_of_an_extension_replace_its_own_list()
                                              "assignable": True})
         assert_ok(view, "the extension root's assignable view")
         cells = _default_roles_row(view.text)
-        if cells[1] != "MANY_REFERENCE" or cells[2] != "tests_DefaultRole":
+        if cells[1] != "MANY_REFERENCE" or cells[2] != '["Role.tests_DefaultRole"]':
             _fail("the extension root lists its own default role: %r" % (cells,))
 
         assert_ok(call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Configuration",
