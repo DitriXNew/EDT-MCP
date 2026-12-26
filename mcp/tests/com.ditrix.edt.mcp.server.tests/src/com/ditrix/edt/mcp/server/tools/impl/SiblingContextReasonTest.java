@@ -25,6 +25,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
@@ -32,6 +33,7 @@ import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.utils.AdoptedModuleStateTestFixtures;
 import com.ditrix.edt.mcp.server.utils.LanguageToolJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.e1c.g5.v8.dt.check.ICheckScheduler;
@@ -178,6 +180,8 @@ public class SiblingContextReasonTest
     public void bothTranslationActionsRefuseOnlyTheUnknownCodesBeforeAdmission() throws Exception
     {
         when(activator.getDtProjectManager().getDtProject(project)).thenReturn(mock(IDtProject.class));
+        var model = AdoptedModuleStateTestFixtures.model(mock(IBmTransaction.class), new boolean[1]);
+        when(activator.getBmModelManager().getModel(project)).thenReturn(model);
         IConfigurationProvider provider = mock(IConfigurationProvider.class);
         when(activator.getConfigurationProvider()).thenReturn(provider);
         when(provider.getConfiguration(project)).thenReturn(MdClassFactory.eINSTANCE.createConfiguration());
