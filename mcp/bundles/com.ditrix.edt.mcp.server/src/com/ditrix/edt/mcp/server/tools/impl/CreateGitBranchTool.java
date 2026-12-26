@@ -50,7 +50,9 @@ import com.ditrix.edt.mcp.server.utils.git.GitCheckoutNotes;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutJobs;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
 import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
+import com.ditrix.edt.mcp.server.utils.git.GitModelGuard;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
+import com.ditrix.edt.mcp.server.utils.git.GitRevisionResolver;
 import com.ditrix.edt.mcp.server.utils.git.WorkTreeProjects;
 import com.e1c.g5.dt.applications.IApplication;
 import com.e1c.g5.dt.applications.IApplicationManager;
@@ -117,7 +119,7 @@ public class CreateGitBranchTool implements IMcpTool
     /** Literal reported as {@link #KEY_START_POINT} when no explicit start point was given. */
     private static final String HEAD_LITERAL = "HEAD"; //$NON-NLS-1$
 
-    /** Common prefix of every {@link #performCheckout} warning. */
+    /** Common prefix of every {@link #checkoutState} warning. */
     private static final String CHECKOUT_OF_NEW_BRANCH = "Checkout of the newly created branch '"; //$NON-NLS-1$
 
     /** Input param: the per-call wait for the checkout job. */
@@ -277,7 +279,16 @@ public class CreateGitBranchTool implements IMcpTool
             CreateBranchCommand cmd = Git.wrap(repo).branchCreate().setName(branch);
             if (hasStartPoint)
             {
-                cmd.setStartPoint(startPoint);
+                Ref local = GitRevisionResolver.localBranch(repo, startPoint);
+                cmd.setStartPoint(local == null ? startPoint : local.getName());
+            }
+            if (checkoutWait != null)
+            {
+                String modelRefusal = GitModelGuard.checkoutRefusal(NAME, project, repo.getWorkTree());
+                if (modelRefusal != null)
+                {
+                    return modelRefusal;
+                }
             }
             created = cmd.call();
         }
@@ -329,7 +340,7 @@ public class CreateGitBranchTool implements IMcpTool
                 return busy;
             }
         }
-        Ref existing = repo.findRef(branch);
+        Ref existing = GitRevisionResolver.findBranchFirst(repo, branch);
         if (existing != null)
         {
             return ToolResult.error("Branch already exists: '" + branch + "' (resolves to '" //$NON-NLS-1$ //$NON-NLS-2$
@@ -412,14 +423,14 @@ public class CreateGitBranchTool implements IMcpTool
     }
 
     /**
-     * The answer when the branch was created but its checkout was never scheduled: the creation committed, the
+     * The answer when the branch was created but its checkout never started: the creation committed, the
      * checkout and the attach did not happen. Package-visible for tests.
      */
     static String notCheckedOutError(String branch, String startPoint, String applicationId, String why)
     {
         boolean attaches = applicationId != null && !applicationId.isEmpty();
         return ToolResult.errorAfterMutation(BRANCH + branch + WAS_CREATED_FROM + startPoint + "', but " + why //$NON-NLS-1$
-            + ": the branch is not checked out and the working tree was not touched" //$NON-NLS-1$
+            + ". The branch is not checked out and the working tree was not touched" //$NON-NLS-1$
             + (attaches ? ", and application '" + applicationId + "' was not attached" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + ". Check it out with switch_git_branch" //$NON-NLS-1$
             + (attaches ? " and attach the application with set_branch_infobase" : "") //$NON-NLS-1$ //$NON-NLS-2$
@@ -473,8 +484,15 @@ public class CreateGitBranchTool implements IMcpTool
         }
         try
         {
-            CheckoutState state = performCheckout(made.project(), resolution.repository(), made.branch(), warnings,
-                steps);
+            Repository repo = resolution.repository();
+            GitCheckoutSupport.CheckoutOutcome outcome = GitCheckoutSupport.checkout(made.project(), repo,
+                BranchContexts.REFS_HEADS + made.branch(), steps);
+            if (outcome.jobError() instanceof GitModelGuard.Refusal refusal)
+            {
+                return notCheckedOutError(made.branch(), made.startPoint(), made.applicationId(),
+                    "EDT refused the checkout. " + refusal.afterCreation()); //$NON-NLS-1$
+            }
+            CheckoutState state = checkoutState(outcome, repo, made.branch(), warnings, steps);
             if (state == CheckoutState.ABANDONED)
             {
                 // cancel_job or the job budget won before the checkout was scheduled; the registry has answered.
@@ -485,7 +503,6 @@ public class CreateGitBranchTool implements IMcpTool
                 return notCheckedOutError(made.branch(), made.startPoint(), made.applicationId(),
                     "its job was interrupted while the checkout waited for the branch-binding lock"); //$NON-NLS-1$
             }
-            Repository repo = resolution.repository();
             return finishCommitted(made.attaches(), steps, attachingStage(made),
                 () -> finish(made, repo, state == CheckoutState.CHECKED_OUT, warnings));
         }
@@ -505,17 +522,11 @@ public class CreateGitBranchTool implements IMcpTool
     }
 
     /**
-     * Runs the shared bounded checkout ({@link GitCheckoutSupport}) for the
-     * newly created branch. A non-OK outcome never fails the call - the branch
-     * already exists - it is recorded as a warning and {@code false} is
-     * returned.
+     * Maps the shared checkout outcome after ruling out a model refusal.
      */
-    private static CheckoutState performCheckout(IProject project, Repository repo, String branch,
-        List<String> warnings, GitCheckoutJobs.Steps steps)
+    private static CheckoutState checkoutState(GitCheckoutSupport.CheckoutOutcome outcome, Repository repo,
+        String branch, List<String> warnings, GitCheckoutJobs.Steps steps)
     {
-        String fullRef = BranchContexts.REFS_HEADS + branch;
-        GitCheckoutSupport.CheckoutOutcome outcome = GitCheckoutSupport.checkout(project, repo, fullRef, steps);
-
         if (outcome.abandoned())
         {
             return CheckoutState.ABANDONED;

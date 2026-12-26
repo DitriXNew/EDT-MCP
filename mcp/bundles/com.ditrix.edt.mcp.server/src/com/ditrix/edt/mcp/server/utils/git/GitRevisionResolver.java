@@ -16,6 +16,7 @@ import org.eclipse.jgit.errors.NoWorkTreeException;
 import org.eclipse.jgit.errors.RevisionSyntaxException;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevObject;
@@ -59,6 +60,25 @@ public final class GitRevisionResolver
     private GitRevisionResolver()
     {
         // Utility class
+    }
+
+    /** JGit's findRef tries tags before local branches. Branch tools want the opposite for short names. */
+    public static Ref findBranchFirst(Repository repo, String name) throws IOException
+    {
+        Ref local = localBranch(repo, name);
+        return local != null ? local : repo.findRef(name);
+    }
+
+    /** Qualify only an existing local branch. Leave explicit refs and revision expressions to JGit. */
+    public static Ref localBranch(Repository repo, String name) throws IOException
+    {
+        String local = Constants.R_HEADS + name;
+        if (name.startsWith("refs/") || Constants.HEAD.equals(name) || ObjectId.isId(name) //$NON-NLS-1$
+            || !Repository.isValidRefName(local))
+        {
+            return null;
+        }
+        return repo.exactRef(local);
     }
 
     /**

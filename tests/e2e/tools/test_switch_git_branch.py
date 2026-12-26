@@ -13,32 +13,21 @@ JSON tool (getResponseType() == JSON); payload in r.structured:
   success:  {"success": true, "previousBranch", "branch", "bindings"?}
   error:    {"success": false, "error": "..."}
 
-CI STRATEGY -- NEGATIVES ONLY, NO HAPPY-PATH SWITCH
-----------------------------------------------------
-!!! LOUD WARNING !!! The CI fixture project (PROJECT, "TestConfiguration") lives
-INSIDE the EDT-MCP plugin's OWN git working tree (git-dir-discovery resolves the
-PLUGIN repo, same as list_git_branches — see that file's module docstring). A real
-"happy path" switch here would therefore CHECK OUT A DIFFERENT BRANCH OF THE PLUGIN
-REPOSITORY ITSELF while CI is running from it — corrupting the running checkout,
-the test harness's own git-fixture assumptions, and potentially the CI job. This
-file therefore contains ONLY negative-path tests that are guaranteed to be rejected
-by the tool's own pre-checks BEFORE any BranchOperation.execute() runs. The real
-happy-path switch (a scratch git repo with two branches) is a LIVE, ATTENDED gate
-run by hand on a throwaway stand — never automated here.
-
-Every test below asserts assert_no_diff(): a rejected call must never touch the
-fixture (and never touch the plugin repo's checked-out branch).
+CI ISOLATION
+------------
+PROJECT lives in the plugin's own checkout. Only pre-check refusals may target it.
+The real switch uses a unique external EDT project in a disposable repository.
 
 JOB MODE (#1080)
 ----------------
-The pre-checks answer in the call; only the lock wait, the checkout, the refresh and
-the model-reload wait run as a job (waitSeconds, then jobId + get_job_status). For the
-reason above no job is ever started here: the job-mode tests prove that waitSeconds is
-validated first and that a refusal still answers inline even with waitSeconds=0 (never
-a jobId). The job itself (running answer, get_job_status, cancel_job before/after the
-checkout, the branch-binding lock released by the job) is covered by the unit tests
-GitCheckoutJobsTest and GitBranchJobModeTest.
+The pre-checks answer in the call. Follow an accepted checkout through get_job_status.
 """
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import uuid
 
 from harness import (
     E2ESkip,
@@ -46,13 +35,117 @@ from harness import (
     assert_error,
     assert_error_quality,
     assert_no_diff,
+    assert_ok,
     e2e_test,
+    follow_pending,
     PROJECT,
+    rooted,
+    wait_for_named_projects_ready,
     _git,
 )
 
 NONEXISTENT_PROJECT = "NoSuchProject_sgb_zzz"
 NONEXISTENT_BRANCH = "no_such_branch_sgb_zzz"
+
+
+@e2e_test(tool="switch_git_branch", kind="action")
+def test_short_name_checks_out_the_branch_when_a_tag_names_another_commit():
+    name = "ZZGitSwitch" + uuid.uuid4().hex[:10]
+    branch = "release-" + name
+    with tempfile.TemporaryDirectory(prefix="edt_git_switch_") as root:
+        folder = Path(root).resolve() / name
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-c", "core.hooksPath=", "-c", "init.templateDir=", "-c", "commit.gpgSign=false",
+                 "-c", "core.autocrlf=false",
+                 "-c", "user.name=EDT tests", "-c", "user.email=tests@example.invalid", *args],
+                cwd=root, env=env, check=True, capture_output=True, text=True, timeout=60,
+            ).stdout.strip()
+
+        def properties():
+            model = call("get_configuration_properties", {"projectName": name})
+            assert_ok(model, "read the disposable project's configuration")
+            assert "projectName: " + name in model.text, model.text
+            return model.text
+
+        try:
+            created = follow_pending(call("create_project", {"projectKind": "configuration", "name": name,
+                                    "location": rooted(str(folder))}), "create disposable project", writes=True)
+            assert_ok(created, "create disposable project")
+            assert created.structured["project"] == name and created.structured["placement"] == "external"
+            assert (folder / ".project").is_file()
+            states = wait_for_named_projects_ready([name], ctx="before branch switch")
+            assert states.get(name) == "ready", states
+            git("init", "-q", "-b", "trunk")
+            assert Path(git("rev-parse", "--show-toplevel")).resolve() == Path(root).resolve()
+            marker = folder / "version.txt"
+            marker.write_bytes(b"branch\n")
+            git("add", "-f", "--", name + "/version.txt")
+            git("commit", "-qm", "branch commit")
+            target = git("rev-parse", "HEAD")
+            git("branch", branch)
+            marker.write_bytes(b"tag\n")
+            git("commit", "-qam", "tag commit")
+            git("tag", "--no-sign", branch)
+            tag = git("rev-parse", "refs/tags/" + branch)
+            assert tag != target
+
+            branches = call("list_git_branches", {"projectName": name})
+            assert_ok(branches, "confirm EDT sees the disposable repository")
+            assert "**Current:** trunk" in branches.text and branch in branches.text, branches.text
+            before = properties()
+            full_tag = "refs/tags/" + branch
+            refused = follow_pending(call("switch_git_branch", {"projectName": name, "branch": full_tag}),
+                                     "explicit tag", writes=True)
+            error = assert_error(refused, "explicit tag")
+            assert_error_quality(error, names=[full_tag, "not a branch"], suggests=["list_git_branches"])
+            duplicate = follow_pending(call("create_git_branch", {"projectName": name, "branch": branch,
+                                       "checkout": True}), "duplicate branch", writes=True)
+            error = assert_error(duplicate, "duplicate branch")
+            assert_error_quality(error, names=["refs/heads/" + branch], suggests=["switch_git_branch"])
+            assert git("symbolic-ref", "HEAD") == "refs/heads/trunk"
+            assert git("rev-parse", "refs/heads/" + branch) == target and git("rev-parse", full_tag) == tag
+            assert git("rev-parse", "HEAD") == tag and marker.read_bytes() == b"tag\n"
+            assert git("status", "--porcelain", "--untracked-files=no") == ""
+            assert properties() == before
+
+            switched = follow_pending(call("switch_git_branch", {"projectName": name, "branch": branch,
+                                      "waitSeconds": 0}), "checkout by short name", writes=True)
+            assert_ok(switched, "checkout by short name")
+            data = switched.structured
+            assert data["success"] is True and data["previousBranch"] == "trunk" and data["branch"] == branch, data
+            assert git("symbolic-ref", "HEAD") == "refs/heads/" + branch
+            assert git("rev-parse", "HEAD") == target and marker.read_text() == "branch\n"
+            assert git("rev-parse", full_tag) == tag
+
+            next_branch = branch + "-next"
+            new = follow_pending(call("create_git_branch", {"projectName": name, "branch": next_branch,
+                                 "startPoint": branch, "checkout": True}), "create from branch", writes=True)
+            assert_ok(new, "create from branch")
+            assert new.structured["created"] is True and new.structured["checkedOut"] is True, new.structured
+            assert git("symbolic-ref", "HEAD") == "refs/heads/" + next_branch and git("rev-parse", "HEAD") == target
+
+            # On an opted-in stand exercise the native process and the queued merge in the same isolated tree.
+            if os.environ.get("EDT_MCP_GIT_E2E", "").strip() not in ("", "0", "false", "no"):
+                marker.write_bytes(b"local edit\n")
+                restored = call("git", {"projectName": name, "command": "checkout -- " + name + "/version.txt"})
+                assert_ok(restored, "restore one path")
+                assert restored.structured["exitCode"] == 0 and marker.read_text() == "branch\n"
+                merged = follow_pending(call("git", {"projectName": name, "command": "merge --ff-only trunk",
+                                             "waitSeconds": 0}), "fast-forward the new branch", writes=True)
+                assert_ok(merged, "fast-forward the new branch")
+                assert merged.structured["exitCode"] == 0 and marker.read_text() == "tag\n"
+                assert git("symbolic-ref", "HEAD") == "refs/heads/" + next_branch and git("rev-parse", "HEAD") == tag
+        finally:
+            listed = call("list_projects", {"format": "json"})
+            assert_ok(listed, "look up the disposable project for cleanup")
+            if any(row["name"] == name for row in listed.structured["projects"]):
+                removed = follow_pending(call("delete_project", {"projectName": name, "deleteContent": False,
+                                         "confirm": True}), "unregister disposable project", writes=True)
+                assert_ok(removed, "unregister disposable project")
+    assert_no_diff("the real switch must leave the shared fixture clean")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

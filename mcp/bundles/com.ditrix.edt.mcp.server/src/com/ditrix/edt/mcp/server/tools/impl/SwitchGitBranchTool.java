@@ -38,7 +38,9 @@ import com.ditrix.edt.mcp.server.utils.git.GitCheckoutJobs;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutNotes;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
 import com.ditrix.edt.mcp.server.utils.git.GitJobAnswer;
+import com.ditrix.edt.mcp.server.utils.git.GitModelGuard;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
+import com.ditrix.edt.mcp.server.utils.git.GitRevisionResolver;
 import com.ditrix.edt.mcp.server.utils.git.WorkTreeProjects;
 
 /**
@@ -224,7 +226,7 @@ public class SwitchGitBranchTool implements IMcpTool
             return busy;
         }
 
-        Ref targetRef = repo.findRef(branch);
+        Ref targetRef = GitRevisionResolver.findBranchFirst(repo, branch);
         if (targetRef == null)
         {
             String current = safeCurrentBranch(repo);
@@ -266,6 +268,12 @@ public class SwitchGitBranchTool implements IMcpTool
         {
             return ToolResult.error("The working tree has uncommitted changes; commit or stash them " //$NON-NLS-1$
                 + "before switching branches. (Untracked files alone do not block a switch.)").toJson(); //$NON-NLS-1$
+        }
+
+        String refusal = GitModelGuard.checkoutRefusal(NAME, project, repo.getWorkTree());
+        if (refusal != null)
+        {
+            return refusal;
         }
 
         // --- the checkout and what follows it run as a job (#1080) ---
@@ -364,6 +372,10 @@ public class SwitchGitBranchTool implements IMcpTool
                     + "was scheduled. " + GitCheckoutJobs.WHAT_TO_CHECK).toJson() //$NON-NLS-1$
                 : ToolResult.error("Switching branch was interrupted while it waited for the branch-binding lock; " //$NON-NLS-1$
                     + "the working tree was not touched.").toJson(); //$NON-NLS-1$
+        }
+        if (outcome.jobError() instanceof GitModelGuard.Refusal refusal)
+        {
+            return refusal.nothingChanged(NAME);
         }
         if (outcome.jobError() != null)
         {

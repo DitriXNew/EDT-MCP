@@ -408,8 +408,7 @@ public final class ProjectStateChecker
                     return new ProjectStateResult(ProjectState.UNKNOWN, NotReadyReason.MODEL_NOT_REGISTERED,
                         "EDT has no BM model registered for this project; the cause " //$NON-NLS-1$
                             + "and how long it lasts are unknown (normal for a few seconds after a start). " //$NON-NLS-1$
-                            + "Model-based tools refuse until it is registered; if it stays, run clean_project " //$NON-NLS-1$
-                            + "on it or close and reopen the project in EDT", //$NON-NLS-1$
+                            + "Model-based tools refuse until it is registered; if it stays, " + BmModelResolver.MODEL_RECOVERY, //$NON-NLS-1$
                         facts);
                 }
                 return verdict;

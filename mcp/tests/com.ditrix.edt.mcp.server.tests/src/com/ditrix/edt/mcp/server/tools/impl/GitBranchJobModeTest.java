@@ -102,6 +102,11 @@ public class GitBranchJobModeTest
             checkoutResult(CheckoutResult.Status.CONFLICTS), null, "main", "feature", null)); //$NON-NLS-1$ //$NON-NLS-2$
         assertFalse(flag(conflicts, ToolResult.KEY_MUTATION_COMMITTED));
         assertFalse(flag(conflicts, ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN));
+        // Without a pre-checkout refusal, NOT_TRIED alone does not establish what EGit did.
+        JsonObject unknown = json(SwitchGitBranchTool.mapCheckoutResult(
+            CheckoutResult.NOT_TRIED_RESULT, null, "main", "feature", null));
+        assertTrue(unknown.toString(), flag(unknown, ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN));
+        assertFalse(unknown.has(ToolResult.KEY_MUTATION_COMMITTED));
     }
 
     @Test

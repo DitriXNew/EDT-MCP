@@ -26,11 +26,8 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
  * Tests for {@link SwitchGitBranchTool}.
  * <p>
  * Covers tool metadata, the input/output schema contract, and the argument-validation
- * guards that fire BEFORE any repository access. The real checkout path (resolving a
- * repository, pre-checks, running the bounded Job, mapping {@code CheckoutResult})
- * needs a live EDT workspace with a real git working tree and is covered by the e2e
- * suite — deliberately negatives-only there (no happy-path switch against the CI
- * fixture, which lives inside the EDT-MCP clone itself).
+ * guards that fire before repository access. GitToolProcessIntegrationTest and
+ * the e2e suite exercise successful switches in disposable repositories.
  */
 public class SwitchGitBranchToolTest
 {

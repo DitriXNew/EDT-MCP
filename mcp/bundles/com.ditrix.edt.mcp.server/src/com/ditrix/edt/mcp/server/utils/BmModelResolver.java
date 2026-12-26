@@ -27,6 +27,9 @@ import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
  */
 public final class BmModelResolver
 {
+    /** Recovery when waiting for the project's model does not help. */
+    public static final String MODEL_RECOVERY = "run clean_project on it or close and reopen the project in EDT"; //$NON-NLS-1$
+
     private BmModelResolver()
     {
         // Utility class
@@ -224,8 +227,7 @@ public final class BmModelResolver
                 + stateStatement + " The cause and how long it lasts are unknown: it is normal for a few seconds " //$NON-NLS-1$
                 + "while EDT starts or restarts the project, but it may also persist. Call list_projects: its " //$NON-NLS-1$
                 + "lifecycle shows contextStarted, restartPending and bmModelRegistered for the project. Retry " //$NON-NLS-1$
-                + operationName + " once it reads 'ready'; if the model stays unregistered, run clean_project " //$NON-NLS-1$
-                + "on it or close and reopen the project in EDT."; //$NON-NLS-1$
+                + operationName + " once it reads 'ready'; if the model stays unregistered, " + MODEL_RECOVERY + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
     }
 }

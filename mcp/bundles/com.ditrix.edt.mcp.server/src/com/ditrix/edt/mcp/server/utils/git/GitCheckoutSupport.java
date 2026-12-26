@@ -88,7 +88,8 @@ public final class GitCheckoutSupport
      * as running until it ends ({@link BranchBindingLock#awaitOrTrack});</li>
      * <li>{@link #interrupted()} - the waiting thread was interrupted (the interrupt
      * flag has already been restored on it); the Job may still be running, recorded as above;</li>
-     * <li>{@link #jobError()} - the checkout itself threw a {@link org.eclipse.core.runtime.CoreException};</li>
+     * <li>{@link #jobError()} - a {@link GitModelGuard.Refusal} before checkout or a
+     * {@link org.eclipse.core.runtime.CoreException} from EGit;</li>
      * <li>{@link #busy()} - another infobase-binding change or checkout held
      * {@link BranchBindingLock} for the whole wait, so nothing was checked out;</li>
      * <li>{@link #abandoned()} - the caller's {@link CheckoutSteps#beforeCheckout()} declined the checkout, so
@@ -295,7 +296,7 @@ public final class GitCheckoutSupport
     /** {@link #checkout} under {@link BranchBindingLock}, once the caller let the checkout run. */
     static CheckoutOutcome checkoutLocked(IProject project, Repository repo, String fullRef, CheckoutSteps steps)
     {
-        EGitCheckoutJob checkout = new EGitCheckoutJob(repo, fullRef);
+        EGitCheckoutJob checkout = new EGitCheckoutJob(project, repo, fullRef);
         // Registered BEFORE the checkout starts (#922): metadata writers do not take BranchBindingLock, so a write that
         // arrived between the checkout's end and a later registration would land in the previous branch's model.
         BranchChange change = BranchChange.begin(
@@ -456,12 +457,17 @@ public final class GitCheckoutSupport
      * (#922): the projects stay registered (and held) until then, and one that never ends is held until the expiry.
      * Package-visible for tests.
      *
-     * @return {@code null} when the Job ended within the wait, otherwise the timed-out or interrupted outcome
+     * @return {@code null} when the Job ended or its start was ruled out, otherwise the timed-out or interrupted outcome
      */
     static CheckoutOutcome awaitCheckoutOrHandOff(Job checkoutJob, long timeoutMillis,
         Supplier<? extends Collection<String>> affected, LateConclusion late)
     {
         CheckoutOutcome unfinished = awaitCheckout(checkoutJob, timeoutMillis, affected);
+        if (checkoutJob instanceof EGitCheckoutJob checkout && checkout.stopBeforeEntry())
+        {
+            // Nothing can run now. The caller releases the registration, even if the Job is still unwinding.
+            return null;
+        }
         if (unfinished != null)
         {
             late.handOff();
