@@ -35,7 +35,8 @@ Fixture inventory used (TestConfiguration, English Names):
 from harness import (
     clean_call,
     call, assert_ok, assert_error, assert_error_quality,
-    assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT,
+    assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT, TESTS_PROJECT,
+    assert_no_diff_rel, TESTS_PROJECT_REL, read_disk,
     wait_for_project_ready, settle_or_fail,
 )
 
@@ -43,6 +44,107 @@ from harness import (
 # ──────────────────────────────────────────────────────────────────────────────
 # Happy paths
 # ──────────────────────────────────────────────────────────────────────────────
+
+@e2e_test(tool="get_metadata_objects", kind="write-metadata")
+def test_member_search_follows_referenced_metadata_owners():
+    source = "ExternalDataSource.E2ESearchSource"
+    table = source + ".Table.T"
+    cube = source + ".Cube.C"
+    dimension = cube + ".DimensionTable.DT"
+    field = table + ".Field.SalePrice"
+    nested = dimension + ".Field.DimensionPrice"
+    child = "Subsystem.Subsystem.Subsystem.E2ESearchChild"
+    root = "src/ExternalDataSources/E2ESearchSource"
+    for fqn, path in [
+            (source, root + "/E2ESearchSource.mdo"),
+            (table, root + "/Tables/T/T.mdo"),
+            (field, root + "/Tables/T/T.mdo"),
+            (cube, root + "/Cubes/C/C.mdo"),
+            (dimension, root + "/Cubes/C/DimensionTables/DT/DT.mdo"),
+            (nested, root + "/Cubes/C/DimensionTables/DT/DT.mdo"),
+            (child, "src/Subsystems/Subsystem/Subsystems/E2ESearchChild/E2ESearchChild.mdo")]:
+        assert wait_for_project_ready(), "before creating " + fqn
+        created = call("create_metadata", {"projectName": PROJECT, "fqn": fqn})
+        assert_ok(created, fqn)
+        assert_contains(read_disk(path), "<name>" + fqn.rsplit(".", 1)[1] + "</name>", fqn)
+    assert wait_for_project_ready(), "index the referenced owners"
+    for kind, address in [("ExternalDataSource", field), ("ВнешнийИсточникДанных", nested),
+                          ("Подсистема", child)]:
+        result = call("get_metadata_objects", {"projectName": PROJECT, "metadataType": kind,
+                      "searchMembers": True, "textFilter": address.rsplit(".", 1)[1]})
+        assert_ok(result, address)
+        assert_contains(result.text, "**Total:** 1 matches", address)
+        assert_contains(result.text, "| " + address + " | Name |", "full owner chain")
+        assert_not_contains(result.text, "No metadata matches found.", address)
+        assert_not_contains(result.text, "**Incomplete:**", address)
+
+
+@e2e_test(tool="get_metadata_objects", kind="read")
+def test_search_member_and_form_item_addresses():
+    args = {"projectName": PROJECT, "metadataType": "Справочник", "textFilter": "attribute",
+            "searchMembers": True, "limit": 1}
+    first = call("get_metadata_objects", args)
+    assert_ok(first, "member matches")
+    assert_contains(first.text, "| Catalog.Catalog.Attribute.Attribute | Name |", "metadata attribute")
+    assert_contains(first.text, "**Incomplete:** page limit reached", "one extra hit proves another page")
+    assert_contains(first.text, "Form models opened: 1. The total is unknown.", "scan coverage")
+    assert_contains(first.text, "Narrow with metadataType or nameFilter", "recovery")
+    assert_contains(first.text, "**Found so far:** 2 matches (showing 1-1 of at least 2; next page: offset=1)",
+                    "the lookahead is a lower bound")
+    assert_not_contains(first.text, "**Total:**", "no exact count on an unfinished walk")
+    assert_contains(first.text, "next page: offset=1", "more hits in the form")
+    assert_not_contains(first.text, ".Form.ItemForm.Field.Attribute", "later page")
+    second = call("get_metadata_objects", dict(args, offset=1))
+    assert_ok(second, "form items")
+    assert_contains(second.text, "| Catalog.Catalog.Form.ItemForm.Field.Attribute | Name |", "form field")
+    assert_not_contains(second.text, "Catalog.Catalog.Attribute.Attribute", "previous page")
+    scoped = dict(args, nameFilter="cat", nameMatch="prefix", includeFormItems=False)
+    metadata = call("get_metadata_objects", scoped)
+    assert_ok(metadata, "owner-filtered metadata without form contents")
+    assert_contains(metadata.text, "**Total:** 1 matches", "only the attribute remains")
+    assert_contains(metadata.text, "| Catalog.Catalog.Attribute.Attribute | Name |", "matching owner")
+    assert_not_contains(metadata.text, ".Form.ItemForm.Field.", "items excluded")
+    assert_not_contains(metadata.text, "**Incomplete:**", "complete metadata-only scan")
+    excluded = call("get_metadata_objects", dict(scoped, nameFilter="talog"))
+    assert_ok(excluded, "owner prefix does not match")
+    assert_contains(excluded.text, "**Total:** 0 matches", "wrong owner prefix")
+    assert_not_contains(excluded.text, "Catalog.Catalog.Attribute.Attribute", "rejected owner")
+    assert_no_diff()
+
+
+@e2e_test(tool="get_metadata_objects", kind="read")
+def test_extension_origins_and_name_prefix():
+    args = {"projectName": TESTS_PROJECT, "metadataType": "Catalog"}
+    for origin, counts, present, absent in [
+            ("own", "1 objects (adopted 0, own 1)", "tests_ExtOnly", "Catalog"),
+            ("adopted", "1 objects (adopted 1, own 0)", "Catalog", "tests_ExtOnly")]:
+        result = call("get_metadata_objects", dict(args, origin=origin))
+        assert_ok(result, origin)
+        assert_contains(result.text, "**Total:** " + counts, origin)
+        assert_contains(result.text, "\n| " + present + " |", origin)
+        assert_not_contains(result.text, "\n| " + absent + " |", origin)
+    both = call("get_metadata_objects", args)
+    assert_ok(both, "both origins")
+    assert_contains(both.text, "**Total:** 2 objects (adopted 1, own 1)", "extension total")
+    for fragment, total in [("TeStS_", 1), ("Ext", 0)]:
+        result = call("get_metadata_objects", dict(args, nameFilter=fragment, nameMatch="prefix"))
+        assert_ok(result, fragment)
+        assert_contains(result.text, f"**Total:** {total} objects", fragment)
+    assert_no_diff_rel(TESTS_PROJECT_REL)
+    assert_no_diff()
+
+
+@e2e_test(tool="get_metadata_objects", kind="read")
+def test_invalid_member_and_origin_filters():
+    for args, bad, fix in [({"origin": "base"}, "base", "adopted"),
+                           ({"nameMatch": "exact"}, "exact", "prefix"),
+                           ({"nameMatch": "prefix"}, "prefix", "nameFilter"),
+                           ({"includeFormItems": False}, "includeFormItems", "searchMembers"),
+                           ({"searchMembers": True}, "searchMembers", "textFilter")]:
+        result = call("get_metadata_objects", dict(args, projectName=PROJECT))
+        assert_error_quality(assert_error(result, bad), names=[bad], suggests=[fix])
+    assert_no_diff()
+
 
 @e2e_test(tool="get_metadata_objects", kind="read")
 def test_lists_catalog_and_does_not_mutate():

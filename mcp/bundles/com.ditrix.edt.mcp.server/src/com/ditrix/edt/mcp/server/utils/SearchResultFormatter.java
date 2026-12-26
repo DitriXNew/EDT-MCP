@@ -126,7 +126,7 @@ public final class SearchResultFormatter
      * @param query the query as the caller sent it (echoed in the heading)
      * @param search the finished scan ({@code full} and {@code lines} need its detailed matches)
      * @param limit the clamped file-row limit for {@code files} (details already capped in the scan)
-     * @param offset the non-negative number of matched files to skip in {@code files}
+     * @param offset matched lines to skip in code details, or matched files in {@code files}
      * @return the Markdown text
      */
     public String format(String outputMode, String query, ResourceTextSearch search, int limit, int offset)
@@ -148,8 +148,7 @@ public final class SearchResultFormatter
         }
         else
         {
-            text = MODE_LINES.equals(outputMode)
-                ? formatLines(titleQuery, search) : formatFull(titleQuery, search);
+            text = formatDetails(titleQuery, search, offset, MODE_LINES.equals(outputMode));
             advice = "use 'outputMode=count' for totals, 'outputMode=files' for file pages, " //$NON-NLS-1$
                 + "a smaller 'limit', or narrow the search with " + filters + "."; //$NON-NLS-1$ //$NON-NLS-2$
         }
@@ -343,97 +342,139 @@ public final class SearchResultFormatter
         return match.getMethod() == null ? "" : " [" + match.getMethod() + ']'; //$NON-NLS-1$ //$NON-NLS-2$
     }
 
-    private String formatFull(String query, ResourceTextSearch search)
+    private String formatDetails(String query, ResourceTextSearch search, int offset, boolean compact)
     {
         StringBuilder sb = new StringBuilder();
-        sb.append("## Search Results for \"").append(query).append(QUOTE_NEWLINES); //$NON-NLS-1$
-        appendDetailTotals(sb, search);
-
+        sb.append(compact ? "## Search Lines for \"" : "## Search Results for \"")
+            .append(modules ? filesTitleQuery(query) : query).append(QUOTE_NEWLINES);
+        int total = search.getTotalMatches();
+        sb.append("**Total:** ").append(total);
+        sb.append(" matching lines in ").append(search.getTotalMatchedFiles()).append(" files");
+        int noticeStart = sb.length();
+        appendDetailWarnings(sb, search);
         if (search.getMatchesByFile().isEmpty())
         {
-            sb.append(emptyResult(search));
-            return sb.toString();
-        }
-
-        for (Map.Entry<String, List<ResourceTextSearch.Match>> entry : search.getMatchesByFile().entrySet())
-        {
-            sb.append("### ").append(SearchHit.ofPath(entry.getKey()).label()).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
-
-            for (ResourceTextSearch.Match match : entry.getValue())
+            if (modules && total > 0 && offset >= total)
             {
-                if (match.getColumn() > 0)
-                {
-                    sb.append("**Text template; Line ").append(match.getLineNumber()) //$NON-NLS-1$
-                        .append(", Column ").append(match.getColumn()).append(":**\n"); //$NON-NLS-1$ //$NON-NLS-2$
-                    String fence = MarkdownUtils.codeBlockFence(match.getLineText());
-                    sb.append(fence).append("text\n").append(match.getLineText()).append('\n') //$NON-NLS-1$
-                        .append(fence).append("\n\n"); //$NON-NLS-1$
-                    continue;
-                }
-                sb.append("**Line ").append(match.getLineNumber()).append(methodSuffix(match)) //$NON-NLS-1$
-                    .append(":**\n"); //$NON-NLS-1$
-                sb.append("```").append(fenceLanguage).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
-                for (String contextLine : match.getContextLines())
-                {
-                    sb.append(contextLine).append("\n"); //$NON-NLS-1$
-                }
-                sb.append("```\n\n"); //$NON-NLS-1$
+                return sb.append("No lines on this page (offset=").append(offset)
+                    .append("). Use a smaller offset.\n").toString();
             }
-        }
-
-        return sb.toString();
-    }
-
-    /**
-     * The compact rendering: the {@code full} totals and warnings, then ONE fence holding a
-     * {@code <name>:<line> [<method>]: <matched line>} row per detailed match ({@link SearchHit#label()}). The line
-     * is the file's own text ({@link ResourceTextSearch.Match#getLineText()}), never cut back out
-     * of the numbered context; the context window is not printed. The fence is the {@code text}
-     * language and is lengthened past the longest backtick run of the rows, so no source line can
-     * close it.
-     */
-    private String formatLines(String query, ResourceTextSearch search)
-    {
-        StringBuilder sb = new StringBuilder();
-        sb.append("## Search Lines for \"").append(query).append(QUOTE_NEWLINES); //$NON-NLS-1$
-        appendDetailTotals(sb, search);
-
-        if (search.getMatchesByFile().isEmpty())
-        {
-            sb.append(emptyResult(search));
-            return sb.toString();
+            return sb.append(emptyResult(search)).toString();
         }
 
         StringBuilder rows = new StringBuilder();
-        for (Map.Entry<String, List<ResourceTextSearch.Match>> entry : search.getMatchesByFile().entrySet())
+        int shown = 0;
+        String fence = "";
+        page:
+        for (var entry : search.getMatchesByFile().entrySet())
         {
             String location = SearchHit.ofPath(entry.getKey()).label();
+            boolean first = true;
             for (ResourceTextSearch.Match match : entry.getValue())
             {
-                rows.append(location).append(':').append(match.getLineNumber());
-                if (match.getColumn() > 0)
+                int start = rows.length();
+                String previousFence = fence;
+                if (compact)
                 {
-                    rows.append(':').append(match.getColumn()).append(" [").append(TEXT_TEMPLATE).append(']'); //$NON-NLS-1$
+                    appendLine(rows, location, match);
+                    String needed = MarkdownUtils.codeBlockFence(rows.subSequence(start, rows.length()));
+                    if (needed.length() > fence.length())
+                    {
+                        fence = needed;
+                    }
                 }
-                rows.append(methodSuffix(match));
-                rows.append(": ").append(match.getLineText()).append('\n'); //$NON-NLS-1$
+                else
+                {
+                    if (first)
+                    {
+                        rows.append("### ").append(location).append("\n\n");
+                        first = false;
+                    }
+                    appendFull(rows, match);
+                }
+                if (modules && !fitsPage(sb, rows, fence))
+                {
+                    if (shown == 0)
+                    {
+                        return oversizedFirstMatch(sb, noticeStart, total, offset, location, match, compact);
+                    }
+                    rows.setLength(start);
+                    fence = previousFence;
+                    break page;
+                }
+                shown++;
             }
         }
-        String fence = MarkdownUtils.codeBlockFence(rows);
-        sb.append(fence).append("text\n").append(rows).append(fence).append('\n'); //$NON-NLS-1$
-        return sb.toString();
+        sb.insert(noticeStart, modules ? Pagination.pageNotice(offset, shown, total)
+            : Pagination.truncationNotice(shown, total));
+        return compact ? appendCompact(sb, rows, fence) : sb.append(rows).toString();
     }
 
-    /**
-     * The totals line, its truncation notice, the warnings and the blank line that {@code full}
-     * and {@code lines} share.
-     */
-    private void appendDetailTotals(StringBuilder sb, ResourceTextSearch search)
+    private static boolean fitsPage(StringBuilder header, StringBuilder rows, String fence)
     {
-        int totalMatches = search.getTotalMatches();
-        sb.append("**Total:** ").append(totalMatches); //$NON-NLS-1$
-        sb.append(" matching lines in ").append(search.getTotalMatchedFiles()).append(" files"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append(Pagination.truncationNotice(search.getShownMatches(), totalMatches));
+        return header.length() + (long)rows.length() + 2L * fence.length() <= FILES_PAGE_BUDGET;
+    }
+
+    private static String appendCompact(StringBuilder header, StringBuilder rows, String fence)
+    {
+        return header.append(fence).append("text\n").append(rows).append(fence).append('\n').toString();
+    }
+
+    private static String oversizedFirstMatch(StringBuilder header, int noticeStart, int total, int offset,
+        String location, ResourceTextSearch.Match match, boolean compact)
+    {
+        if (!compact)
+        {
+            StringBuilder line = new StringBuilder();
+            appendLine(line, location, match);
+            String fence = MarkdownUtils.codeBlockFence(line);
+            if (fitsPage(header, line, fence))
+            {
+                header.insert(noticeStart, Pagination.pageNotice(offset, 1, total));
+                header.append("Context omitted to fit the matching line.\n\n");
+                return appendCompact(header, line, fence);
+            }
+        }
+        return header.append("Matching line at ").append(location).append(':').append(match.getLineNumber())
+            .append(" exceeds the output budget. No match was shown at offset=").append(offset)
+            .append(". Inspect that line in the module or narrow the search with ").append(CODE_FILTERS)
+            .append(". Use 'outputMode=count' for totals.\n").toString();
+    }
+
+    private void appendFull(StringBuilder sb, ResourceTextSearch.Match match)
+    {
+        if (match.getColumn() > 0)
+        {
+            sb.append("**Text template; Line ").append(match.getLineNumber()) //$NON-NLS-1$
+                .append(", Column ").append(match.getColumn()).append(":**\n"); //$NON-NLS-1$ //$NON-NLS-2$
+            String fence = MarkdownUtils.codeBlockFence(match.getLineText());
+            sb.append(fence).append("text\n").append(match.getLineText()).append('\n') //$NON-NLS-1$
+                .append(fence).append("\n\n"); //$NON-NLS-1$
+            return;
+        }
+        sb.append("**Line ").append(match.getLineNumber()).append(methodSuffix(match)) //$NON-NLS-1$
+            .append(":**\n"); //$NON-NLS-1$
+        sb.append("```").append(fenceLanguage).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
+        for (String contextLine : match.getContextLines())
+        {
+            sb.append(contextLine).append("\n"); //$NON-NLS-1$
+        }
+        sb.append("```\n\n"); //$NON-NLS-1$
+    }
+
+    private static void appendLine(StringBuilder sb, String location, ResourceTextSearch.Match match)
+    {
+        sb.append(location).append(':').append(match.getLineNumber());
+        if (match.getColumn() > 0)
+        {
+            sb.append(':').append(match.getColumn()).append(" [").append(TEXT_TEMPLATE).append(']'); //$NON-NLS-1$
+        }
+        sb.append(methodSuffix(match));
+        sb.append(": ").append(match.getLineText()).append('\n'); //$NON-NLS-1$
+    }
+
+    private void appendDetailWarnings(StringBuilder sb, ResourceTextSearch search)
+    {
         sb.append("\n"); //$NON-NLS-1$
 
         appendScopeWarning(sb, search, "\n"); //$NON-NLS-1$

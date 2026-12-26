@@ -1678,3 +1678,33 @@ def test_functional_option_command_round_trip():
         assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": option,
                   "properties": [{"name": "content", "value": []}]}))
         assert_not_contains(read_disk("src/FunctionalOptions/Import1582/Import1582.mdo"), command)
+
+
+@e2e_test(tool="get_metadata_details", kind="read")
+def test_object_right_distinguishes_extension_defaults_and_explicit_denial():
+    args = {"projectName": TESTS_PROJECT, "objectFqns": ["Справочник.tests_ExtOnly"]}
+    for right, expected, wrong in [
+            ("Чтение", "Read | allowed | set rights for new objects", "explicit row"),
+            ("Delete", "Delete | denied | explicit row", "set rights for new objects")]:
+        result = call("get_metadata_details", dict(args, right=right))
+        assert_ok(result, right)
+        assert_contains(result.text, "## Roles for Catalog.tests_ExtOnly", "canonical target")
+        assert_contains(result.text, "**Roles:** 1", "project roles")
+        assert_contains(result.text, "| Role.tests_DefaultRole | " + expected + " | no |", right)
+        assert_not_contains(result.text, wrong, right)
+    past = call("get_metadata_details", dict(args, right="Read", offset=1))
+    assert_ok(past, "offset past the last role")
+    assert_contains(past.text, "No roles at offset=1. Use a smaller offset.", "empty page")
+    assert_not_contains(past.text, "Role.tests_DefaultRole", "no repeated row")
+    assert_no_diff_rel(TESTS_PROJECT_REL)
+    assert_no_diff()
+
+
+@e2e_test(tool="get_metadata_details", kind="read")
+def test_object_right_rejects_multiple_targets_and_invalid_right():
+    args = {"projectName": PROJECT, "objectFqns": ["Catalog.Catalog"]}
+    invalid = call("get_metadata_details", dict(args, right="UnknownGrant"))
+    assert_error_quality(assert_error(invalid, "unknown right"), names=["UnknownGrant"], suggests=["Read"])
+    multiple = call("get_metadata_details", dict(args, right="Read", objectFqns=["Catalog.Catalog", "CommonModule.Calc"]))
+    assert_error_quality(assert_error(multiple, "one target"), names=["Read"], suggests=["one objectFqns entry"])
+    assert_no_diff()

@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -63,6 +64,8 @@ public class SearchInCodeTool implements IMcpTool
 
     /** Input param: the search string or regex pattern. */
     private static final String KEY_QUERY = "query"; //$NON-NLS-1$
+    private static final String KEY_ALL_OF = "allOf"; //$NON-NLS-1$
+    private static final int MAX_EXTRA_PATTERNS = 16;
     private static final String KEY_TEXT_TEMPLATES = "includeTextTemplates"; //$NON-NLS-1$
 
     /** Input param: deprecated alias for the result limit. */
@@ -162,6 +165,9 @@ public class SearchInCodeTool implements IMcpTool
                 "EDT project name (required)", true) //$NON-NLS-1$
             .stringProperty(KEY_QUERY,
                 "Search string or regex pattern (required); matched literally unless isRegex=true", true) //$NON-NLS-1$
+            .stringArrayProperty(KEY_ALL_OF,
+                "Keep files containing every extra pattern (up to " + MAX_EXTRA_PATTERNS //$NON-NLS-1$
+                + ", same flags). Only query hits count.") //$NON-NLS-1$
             .booleanProperty("caseSensitive", //$NON-NLS-1$
                 "Case-sensitive search. Default: false") //$NON-NLS-1$
             .booleanProperty("isRegex", //$NON-NLS-1$
@@ -175,7 +181,7 @@ public class SearchInCodeTool implements IMcpTool
             .integerProperty(KEY_MAX_RESULTS,
                 "Deprecated alias for 'limit'. Default: 100, max: 500") //$NON-NLS-1$
             .integerProperty("offset", //$NON-NLS-1$
-                "Skip this many matched files in path order (files mode only, default: 0)") //$NON-NLS-1$
+                "Skip matching lines (full/lines) or files (files) in path order. Default: 0") //$NON-NLS-1$
             .integerProperty(KEY_CONTEXT_LINES,
                 "Lines of context before/after each match. Default: 2, max: 5") //$NON-NLS-1$
             .stringProperty("metadataType", //$NON-NLS-1$
@@ -292,6 +298,28 @@ public class SearchInCodeTool implements IMcpTool
             return ToolResult.error("Invalid regex pattern '" + query + "': " + e.getMessage()).toJson(); //$NON-NLS-1$ //$NON-NLS-2$
         }
 
+        List<Pattern> required;
+        try
+        {
+            List<String> extras = params.containsKey(KEY_ALL_OF)
+                ? JsonArrayArguments.requireStringArray(params, KEY_ALL_OF) : List.of();
+            if (extras.size() > MAX_EXTRA_PATTERNS || extras.stream().anyMatch(String::isBlank))
+            {
+                return ToolResult.error("Invalid allOf (" + extras.size() + " entries). Pass at most " //$NON-NLS-1$ //$NON-NLS-2$
+                    + MAX_EXTRA_PATTERNS + " nonblank patterns.").toJson(); //$NON-NLS-1$
+            }
+            required = extras.stream().map(value -> RegexBudget.searchPattern(value, isRegex, caseSensitive)).toList();
+        }
+        catch (PatternSyntaxException e)
+        {
+            return ToolResult.error("Invalid allOf regex: " + e.getMessage() //$NON-NLS-1$
+                + ". Correct the pattern or use isRegex=false.").toJson(); //$NON-NLS-1$
+        }
+        catch (IllegalArgumentException e)
+        {
+            return ToolResult.error(e.getMessage()).toJson();
+        }
+
         // Resolve metadataType to folder prefix
         String metadataFolderPrefix = resolveMetadataFolder(metadataType);
         if (metadataType != null && !metadataType.isEmpty() && metadataFolderPrefix == null)
@@ -323,6 +351,7 @@ public class SearchInCodeTool implements IMcpTool
             : new ResourceTextSearch(pattern, ".bsl", scope.scope(), //$NON-NLS-1$
                 metadataFolderPrefix, maxResults, contextLines, collectDetails);
 
+        search.requirePatterns(required);
         if (!MODE_COUNT.equals(outputMode))
         {
             search.namingMethods(offset, maxResults);

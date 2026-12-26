@@ -137,6 +137,86 @@ public class SearchInCodeRenderingPinTest
     private static final String BETA_LINE_1 = "**Line 1 [module body]:**\n```bsl\n1: Needle\n2: needle\n```\n\n"; //$NON-NLS-1$
 
     @Test
+    public void oversizedContextShowsTheFirstMatchBeforeAdvancing() throws Exception
+    {
+        file("src/CommonModules/Wide/Module.bsl", "// " + "x".repeat(110_000)
+            + "\n// PageMarker first\n// gap\n// PageMarker second\n");
+        String page = search("PageMarker", "outputMode", "full");
+        assertTrue(page.contains("**Total:** 2 matching lines in 1 files (showing 1-1 of 2; next page: offset=1)"));
+        assertTrue(page.contains("Context omitted to fit the matching line."));
+        assertTrue(page.contains("CommonModule.Wide Module:2 [module body]: // PageMarker first\n"));
+        assertFalse(page.contains("PageMarker second"));
+        assertFalse(page.contains("[OUTPUT TRUNCATED]"));
+        String tail = search("PageMarker", "outputMode", "full", "offset", "1");
+        assertTrue(tail, tail.contains("(showing 2-2 of 2)"));
+        assertTrue(tail, tail.contains("4: // PageMarker second\n"));
+        assertFalse(tail, tail.contains("PageMarker first"));
+        assertFalse(tail, tail.contains("next page"));
+    }
+
+    @Test
+    public void oversizedMatchingLineDoesNotConsumeAnOffset() throws Exception
+    {
+        file("src/CommonModules/Wide/Module.bsl", "// PageMarker first\n// PageMarker " + "x".repeat(110_000)
+            + "\n// PageMarker last\n");
+        for (String mode : List.of("lines", "full"))
+        {
+            String page = search("PageMarker", "outputMode", mode, "offset", "1");
+            assertTrue(page.contains("Matching line at CommonModule.Wide Module:2 exceeds the output budget."));
+            assertTrue(page.contains("No match was shown at offset=1."));
+            assertFalse(page.contains("showing "));
+            assertFalse(page.contains("next page"));
+            assertFalse(page.contains("[OUTPUT TRUNCATED]"));
+        }
+    }
+
+    @Test
+    public void pageNoticeCountsOnlyTheRowsThatFit() throws Exception
+    {
+        file("src/CommonModules/Large/Module.bsl", ("wide " + "x".repeat(55_000) + "\n").repeat(2));
+        String first = search("wide", "outputMode", "lines");
+        assertTrue(first.contains("(showing 1-1 of 2; next page: offset=1)"));
+        assertTrue(first.contains("CommonModule.Large Module:1 "));
+        assertFalse(first.contains("CommonModule.Large Module:2 "));
+        assertTrue(search("wide", "outputMode", "lines", "offset", "1").contains("CommonModule.Large Module:2 "));
+    }
+
+    @Test
+    public void pagesPastFiveHundredInPathOrder() throws Exception
+    {
+        file("src/CommonModules/A/Module.bsl", "Скидка\n".repeat(501));
+        file("src/CommonModules/AA/Module.bsl", "Скидка\n");
+        String page = search("скидка", "outputMode", "lines", "offset", "500", "limit", "1");
+        assertTrue(page, page.contains("showing 501-501 of 502; next page: offset=501"));
+        assertTrue(page, page.contains("CommonModule.A Module:501 [module body]: Скидка"));
+        assertFalse(page, page.contains("Module:1 "));
+        String past = search("needle", "offset", "2147483647");
+        assertTrue(past, past.contains("No lines on this page (offset=2147483647). Use a smaller offset."));
+        assertFalse(past, past.contains("No matches found"));
+    }
+
+    @Test
+    public void allOfTestsEveryPatternAcrossLinesWithTheQueryFlags()
+    {
+        assertEquals(search("needle"), search("needle", "allOf", "[]"));
+        String extras = "[\"^procedure\",\"endproce.ure$\"]";
+        String result = search("needle", "allOf", extras, "isRegex", "true");
+        assertTrue(result, result.endsWith(ALPHA_SECTION));
+        assertTrue(result, result.contains("**Total:** 1 matching lines in 1 files"));
+        assertFalse(result, result.contains(BETA_HIT));
+        assertTrue(search("Needle", "allOf", extras, "isRegex", "true", "caseSensitive", "true")
+            .contains("**Total:** 0 matching lines"));
+        assertTrue(search("needle", "allOf", "[\"header\",\"needle here\"]").contains("**Total:** 0 matching lines"));
+        assertTrue(search("needle", "allOf", "[\"(\"]", "isRegex", "true").contains("Invalid allOf regex"));
+        assertTrue(search("needle", "allOf", "[1]").contains("must be a JSON array of strings"));
+        assertTrue(search("needle", "allOf", "[\" \"]").contains("nonblank patterns"));
+        assertTrue(search("needle", "allOf", "[" + "\"x\",".repeat(16) + "\"x\"]").contains("at most 16"));
+        String template = search("needle", "includeTextTemplates", "true", "allOf", "[\"select\"]");
+        assertTrue(template, template.contains("**Total:** 1 matching lines in 1 files"));
+        assertTrue(template, template.contains("Report.Отчет.Template.Запрос"));
+    }
+
+    @Test
     public void testFullModeText()
     {
         assertEquals("## Search Results for \"needle\"\n\n" //$NON-NLS-1$
@@ -154,10 +234,11 @@ public class SearchInCodeRenderingPinTest
     public void testFullModeTextWhenTheLimitTruncates()
     {
         assertEquals("## Search Results for \"needle\"\n\n" //$NON-NLS-1$
-            + "**Total:** 4 matching lines in 3 files (showing 2 of 4)\n\n" //$NON-NLS-1$
-            + ALPHA_SECTION
-            + "### " + BETA_HIT + "\n\n" //$NON-NLS-1$
-            + BETA_LINE_1,
+            + "**Total:** 4 matching lines in 3 files (showing 3-4 of 4)\n\n"
+            + "### " + BETA_HIT + "\n\n"
+            + "**Line 2 [module body]:**\n```bsl\n1: Needle\n2: needle\n3: x\n```\n\n" //$NON-NLS-1$
+            + "### " + DOC_HIT + "\n\n" //$NON-NLS-1$
+            + "**Line 1 [module body]:**\n```bsl\n1: Needle here\n```\n\n", //$NON-NLS-1$
             search("needle", "limit", "2", "offset", "2")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
     }
 
@@ -181,7 +262,7 @@ public class SearchInCodeRenderingPinTest
     public void testLinesModeTextWhenTheLimitTruncates()
     {
         assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
-            + "**Total:** 4 matching lines in 3 files (showing 2 of 4)\n\n" //$NON-NLS-1$
+            + "**Total:** 4 matching lines in 3 files (showing 1-2 of 4; next page: offset=2)\n\n" //$NON-NLS-1$
             + "```text\n" //$NON-NLS-1$
             + ALPHA_HIT + ":3 [Procedure Foo]:     Message(\"Needle one\");\n" //$NON-NLS-1$
             + BETA_HIT + ":1 [module body]: Needle\n" //$NON-NLS-1$
@@ -343,6 +424,23 @@ public class SearchInCodeRenderingPinTest
                 + "commonTemplates, integrationServices, bots, webSocketClients.")); //$NON-NLS-1$
             assertTrue(text, text.contains("\"success\":false")); //$NON-NLS-1$
         }
+    }
+
+    @Test
+    public void textTemplateColumnsSurvivePagingAcrossModules()
+    {
+        String middle = search("needle", "includeTextTemplates", "true", "outputMode", "lines",
+            "limit", "1", "offset", "3");
+        assertTrue(middle, middle.contains("(showing 4-4 of 6; next page: offset=4)"));
+        assertTrue(middle, middle.contains("CommonTemplate.Query:1:1 [text template]: needle\n"));
+        assertFalse(middle, middle.contains(DOC_HIT));
+        String last = search("needle", "includeTextTemplates", "true", "outputMode", "full",
+            "limit", "1", "offset", "5");
+        assertTrue(last, last.contains("(showing 6-6 of 6)"));
+        assertTrue(last, last.contains("### Report.Отчет.Template.Запрос\n\n**Text template; Line 1, Column 8:**"));
+        assertTrue(last, last.contains("\nselect needle\n"));
+        assertFalse(last, last.contains("next page"));
+        assertFalse(last, last.contains("CommonTemplate.Query"));
     }
 
     @Test

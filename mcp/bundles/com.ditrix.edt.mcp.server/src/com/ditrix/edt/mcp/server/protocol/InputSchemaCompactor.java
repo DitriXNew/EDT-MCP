@@ -170,7 +170,7 @@ public final class InputSchemaCompactor
         keep.put("semantic_search", asSet("projects", "moduleKinds", "visibility", "includeDeprecated", "hybrid", "sources", "top", McpKeys.LIMIT));
         keep.put("semantic_index", asSet("action"));
         // Opt-in scope, regex exclusion and byte-limit incompleteness are not structural.
-        keep.put("search_in_code", asSet("includeTextTemplates", OBJECTS, OBJECT_FQNS, "moduleTypes")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        keep.put("search_in_code", asSet("allOf", OFFSET, "includeTextTemplates", OBJECTS, OBJECT_FQNS, "moduleTypes")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // Loose versus exact object scope is not structural.
         keep.put("search_in_dcs", asSet(OBJECTS, OBJECT_FQNS)); //$NON-NLS-1$
         // This opt-in is conditionally required; a bare optional boolean cannot express that.
@@ -190,7 +190,7 @@ public final class InputSchemaCompactor
         // Level address shape and conditional mode semantics cannot be expressed by these scalar schemas.
         keep.put("sort_metadata", asSet("fqn", "mode", "recursive", "items", "direction", "positions")); // NOSONAR sort_metadata parameter name, not the KEY_ITEMS schema keyword
         // They page the CONTENT of an object, and nothing in the schema says they do not count objects.
-        keep.put("get_metadata_details", asSet(McpKeys.LIMIT, OFFSET)); //$NON-NLS-1$
+        keep.put("get_metadata_details", asSet(McpKeys.LIMIT, OFFSET, "right")); //$NON-NLS-1$
         // The only statement anywhere that a 'task' marker means a To-do, Fix-me, XXX or HACK tag.
         // priority sub-filters the TASK family only - a bookmark has no priority, and the
         // combination is rejected. The enum lists high|normal|low with nothing saying that.
@@ -200,7 +200,7 @@ public final class InputSchemaCompactor
         // items may leave moduleType out, which the item schema cannot state.
         keep.put("get_project_errors", asSet(OBJECTS, OBJECT_FQNS, "modules")); //$NON-NLS-1$ //$NON-NLS-2$
         // Name-only compatibility filter vs Name-or-localized-Synonym discovery filter.
-        keep.put("get_metadata_objects", asSet("nameFilter", "textFilter")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        keep.put("get_metadata_objects", asSet("nameFilter", "textFilter", "searchMembers", "includeFormItems")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // 'callers' vs 'callees' - the enum values alone do not say which way they point.
         // methodName is REQUIRED for callers/callees and optional only for the module-wide
         // 'outgoing' mode - a conditional the schema states nowhere. The committed

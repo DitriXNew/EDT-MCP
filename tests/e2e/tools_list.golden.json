@@ -3735,6 +3735,10 @@
         "projectName": {
           "type": "string"
         },
+        "right": {
+          "description": "List project roles for one objectFqns entry and right (Read or Чтение), including defaults. Page by role.",
+          "type": "string"
+        },
         "roleObjectOffset": {
           "type": "integer"
         }
@@ -3757,6 +3761,10 @@
     "description": "Discover metadata objects available in a 1C configuration. Parameters and examples: get_tool_guide('get_metadata_objects').",
     "inputSchema": {
       "properties": {
+        "includeFormItems": {
+          "description": "With searchMembers, open form models for titles and items (default true). Set false for faster metadata-only searches.",
+          "type": "boolean"
+        },
         "language": {
           "type": "string"
         },
@@ -3770,14 +3778,33 @@
           "description": "Case-insensitive substring matched against Name only (not Synonym)",
           "type": "string"
         },
+        "nameMatch": {
+          "enum": [
+            "contains",
+            "prefix"
+          ],
+          "type": "string"
+        },
         "offset": {
           "type": "integer"
+        },
+        "origin": {
+          "enum": [
+            "all",
+            "own",
+            "adopted"
+          ],
+          "type": "string"
         },
         "projectName": {
           "type": "string"
         },
+        "searchMembers": {
+          "description": "Search names, comments, synonyms and form titles by textFilter. Optional nameFilter narrows owners. All languages unless specified.",
+          "type": "boolean"
+        },
         "textFilter": {
-          "description": "Case-insensitive substring matched against Name or Synonym selected by language; mutually exclusive with nameFilter",
+          "description": "Case-insensitive Name or localized Synonym. Combine with nameFilter only in searchMembers mode.",
           "type": "string"
         }
       },
@@ -6974,6 +7001,13 @@
     "description": "Literal/regex full-text search across BSL modules. Matching is textual and NOT ru/en dialect-aware, so a query in one BSL language will not find the other spelling - for a symbol's usages use find_references, for where it is defined use go_to_definition. Parameters and examples: get_tool_guide('search_in_code').",
     "inputSchema": {
       "properties": {
+        "allOf": {
+          "description": "Keep files containing every extra pattern (up to 16, same flags). Only query hits count.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "caseSensitive": {
           "type": "boolean"
         },
@@ -7018,6 +7052,7 @@
           "type": "array"
         },
         "offset": {
+          "description": "Skip matching lines (full/lines) or files (files) in path order. Default: 0",
           "type": "integer"
         },
         "outputMode": {

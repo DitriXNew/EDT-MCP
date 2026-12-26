@@ -21,6 +21,8 @@ import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
+import com.ditrix.edt.mcp.server.utils.ExecutingToolCall;
+import com.ditrix.edt.mcp.server.utils.ObjectRightRoles;
 
 /**
  * Tool to get detailed properties of metadata objects from 1C configuration.
@@ -58,6 +60,7 @@ public class GetMetadataDetailsTool implements IMcpTool
                 true)
             .booleanProperty("full", //$NON-NLS-1$
                 "All reflected properties (true) or only key info (false). Default: false") //$NON-NLS-1$
+            .stringProperty("right", "List project roles for one objectFqns entry and right (Read or Чтение), including defaults. Page by role.")
             .integerProperty("roleObjectOffset", //$NON-NLS-1$
                 "For a ROLE FQN only: 0-based object offset into the rights matrix, for paging past the " + //$NON-NLS-1$
                 "first 100 authored objects in the default (non-full) view (default: 0; ignored when " + //$NON-NLS-1$
@@ -137,6 +140,24 @@ public class GetMetadataDetailsTool implements IMcpTool
         }
 
         boolean full = JsonUtils.extractBooleanArgument(params, "full", false); //$NON-NLS-1$
+        String right = JsonUtils.extractStringArgument(params, "right");
+        if (right != null)
+        {
+            if (right.isBlank() || objectFqns.size() != 1 || full || assignable || controlledMismatches
+                || roleObjectOffset != 0)
+            {
+                return ToolResult.error("For right='" + right + "', pass one objectFqns entry and a nonblank right"
+                    + " such as Read. Omit full, assignable, controlledMismatches and roleObjectOffset."
+                    + " Page roles with limit and offset.").toJson();
+            }
+            int size = Pagination.clampLimit(limit == 0 ? Pagination.DEFAULT_LIMIT : limit, Pagination.MAX_LIMIT);
+            var cancelled = ExecutingToolCall.captureCancellation();
+            return ReadToolExecution.dispatchReadToolOnCaller(projectName, "Error reading object rights",
+                () -> ReadToolExecution.read(projectName, NAME,
+                    () -> ObjectRightRoles.read(projectName, objectFqns.get(0), right, size, Math.max(offset, 0), cancelled)),
+                e -> ToolResult.error("Cannot read roles for " + objectFqns.get(0) + ": "
+                    + PlatformFailures.describe(e) + ". Check project readiness and retry.").toJson());
+        }
         if (controlledMismatches && (full || assignable))
         {
             return ToolResult.error("controlledMismatches:true requires full and assignable to be false or omitted.").toJson();

@@ -171,15 +171,17 @@ public class SearchResultFormatterTest
         String code = SearchResultFormatter.forCode().format(SearchResultFormatter.MODE_LINES, "needle", search, 100, 0); //$NON-NLS-1$
         String dcs = templates()
             .format(SearchResultFormatter.MODE_FULL, "needle", search, 100, 0); //$NON-NLS-1$
-        for (String page : java.util.List.of(code, dcs))
-        {
-            assertEquals(OutputSizeGuard.MAX_CONTENT_CHARS, page.length());
-            assertTrue(page.contains("[OUTPUT TRUNCATED]")); //$NON-NLS-1$
-            assertTrue(page.contains("'outputMode=count'")); //$NON-NLS-1$
-            assertTrue(page.contains("'objects' or 'objectFqns'") || page.contains("'objects', 'objectFqns'")); //$NON-NLS-1$ //$NON-NLS-2$
-            assertFalse(page.contains("'offset'")); //$NON-NLS-1$
-        }
-        assertTrue(code.contains("'moduleTypes' or 'metadataType'")); //$NON-NLS-1$
+        assertEquals(OutputSizeGuard.MAX_CONTENT_CHARS, dcs.length());
+        assertTrue(dcs.contains("[OUTPUT TRUNCATED]"));
+        assertTrue(dcs.contains("'outputMode=count'"));
+        assertTrue(dcs.contains("'objects' or 'objectFqns'"));
+        assertFalse(dcs.contains("'offset'"));
+        assertTrue(code, code.contains("exceeds the output budget. No match was shown at offset=0."));
+        assertTrue(code.contains("'outputMode=count'"));
+        assertTrue(code.contains("'objects', 'objectFqns', 'moduleTypes' or 'metadataType'"));
+        assertFalse(code.contains("[OUTPUT TRUNCATED]"));
+        assertFalse(code.contains("showing "));
+        assertFalse(code.contains("next page"));
         assertFalse(dcs.contains("'metadataType'")); //$NON-NLS-1$
     }
 
@@ -297,7 +299,7 @@ public class SearchResultFormatterTest
         String capped = SearchResultFormatter.forCode()
             .format(SearchResultFormatter.MODE_LINES, "needle", scanLines("needle", 1, 2), 100, 0); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("## Search Lines for \"needle\"\n\n" //$NON-NLS-1$
-            + "**Total:** 2 matching lines in 2 files (showing 1 of 2)\n\n" //$NON-NLS-1$
+            + "**Total:** 2 matching lines in 2 files (showing 1-1 of 2; next page: offset=1)\n\n" //$NON-NLS-1$
             + "```text\n" + ALPHA_HIT + ":2: Needle one\n```\n", capped); //$NON-NLS-1$ //$NON-NLS-2$
 
         String warned = SearchResultFormatter.forCode()

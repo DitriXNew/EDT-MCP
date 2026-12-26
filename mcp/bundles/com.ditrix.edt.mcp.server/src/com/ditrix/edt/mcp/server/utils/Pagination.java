@@ -8,6 +8,8 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.util.List;
 
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
+
 /**
  * Shared pagination helpers for MCP tools.
  *
@@ -66,6 +68,17 @@ public final class Pagination
         return ""; //$NON-NLS-1$
     }
 
+    /** Append a whole table row if it fits, reserving room for the page notice inserted afterwards. */
+    public static boolean appendRow(StringBuilder table, String row)
+    {
+        if (row.length() > OutputSizeGuard.MAX_CONTENT_CHARS - table.length() - 256)
+        {
+            return false;
+        }
+        table.append(row);
+        return true;
+    }
+
     /**
      * Canonical notice for one PAGE of a result whose total is known and that is paged with an
      * {@code offset}. Append it after the count header (e.g. {@code "**Found:** " + total}).
@@ -80,12 +93,18 @@ public final class Pagination
      */
     public static String pageNotice(int offset, int shown, int total)
     {
+        return pageNotice(offset, shown, total, true);
+    }
+
+    /** An unfinished scan only knows a lower bound. Offer another page only for confirmed rows. */
+    public static String pageNotice(int offset, int shown, int total, boolean exact)
+    {
         if (offset <= 0 && shown >= total)
         {
             return ""; //$NON-NLS-1$
         }
         StringBuilder notice = new StringBuilder(" (showing ").append(offset + 1).append('-') //$NON-NLS-1$
-            .append(offset + shown).append(" of ").append(total); //$NON-NLS-1$
+            .append(offset + shown).append(exact ? " of " : " of at least ").append(total); //$NON-NLS-1$
         if (offset + shown < total)
         {
             notice.append("; next page: offset=").append(offset + shown); //$NON-NLS-1$

@@ -19,6 +19,8 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
+import com.ditrix.edt.mcp.server.utils.ExecutingToolCall;
+import com.ditrix.edt.mcp.server.utils.ReferenceSearchBound;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
 import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
@@ -27,9 +29,11 @@ import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
+import com.ditrix.edt.mcp.server.utils.ExtensionServices;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataLanguageUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
+import com.ditrix.edt.mcp.server.utils.MetadataTextSearch;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
@@ -74,6 +78,7 @@ public class GetMetadataObjectsTool implements IMcpTool
     enum FilterMode
     {
         NAME,
+        PREFIX,
         TEXT
     }
 
@@ -107,8 +112,13 @@ public class GetMetadataObjectsTool implements IMcpTool
             .stringProperty(NAME_FILTER,
                 "Case-insensitive substring matched against Name only (not Synonym)") //$NON-NLS-1$
             .stringProperty(TEXT_FILTER,
-                "Case-insensitive substring matched against Name or Synonym selected by language; " + //$NON-NLS-1$
-                "mutually exclusive with nameFilter") //$NON-NLS-1$
+                "Case-insensitive Name or localized Synonym. Combine with nameFilter only in searchMembers mode.")
+            .enumProperty("nameMatch", "Match nameFilter as a substring (default) or prefix", "contains", "prefix")
+            .enumProperty("origin", "Filter by owner origin (default all)", TYPE_ALL, "own", "adopted")
+            .booleanProperty("searchMembers",
+                "Search names, comments, synonyms and form titles by textFilter. Optional nameFilter narrows owners. All languages unless specified.")
+            .booleanProperty("includeFormItems",
+                "With searchMembers, open form models for titles and items (default true). Set false for faster metadata-only searches.")
             .integerProperty(LIMIT,
                 "Max rows (default from preferences: 100, max 1000)") //$NON-NLS-1$
             .integerProperty(OFFSET,
@@ -151,13 +161,40 @@ public class GetMetadataObjectsTool implements IMcpTool
             return err;
         }
 
-        if (hasFilter(nameFilter) && hasFilter(textFilter))
+        boolean members = JsonUtils.extractBooleanArgument(params, "searchMembers", false);
+        boolean includeFormItems = JsonUtils.extractBooleanArgument(params, "includeFormItems", true);
+        if (!members && params.containsKey("includeFormItems"))
+        {
+            return ToolResult.error("includeFormItems requires searchMembers=true and a nonblank textFilter."
+                + " Omit includeFormItems for an object listing.").toJson();
+        }
+        if (!members && hasFilter(nameFilter) && hasFilter(textFilter))
         {
             return ToolResult.error("Use either nameFilter or textFilter, not both. Received " //$NON-NLS-1$
                 + "nameFilter='" + nameFilter + "' and " //$NON-NLS-1$ //$NON-NLS-2$
                 + "textFilter='" + textFilter + "'. " //$NON-NLS-1$ //$NON-NLS-2$
                 + "nameFilter matches only the programmatic Name; textFilter matches Name or " //$NON-NLS-1$
                 + "Synonym in the effective language selected by language.").toJson(); //$NON-NLS-1$
+        }
+
+        String nameMatch = JsonUtils.extractStringArgument(params, "nameMatch");
+        String origin = JsonUtils.extractStringArgument(params, "origin");
+        boolean prefix = "prefix".equals(nameMatch);
+        if (nameMatch != null && !prefix && !"contains".equals(nameMatch))
+        {
+            return ToolResult.error("Unknown nameMatch '" + nameMatch + "'. Use contains or prefix.").toJson();
+        }
+        if (prefix && !hasFilter(nameFilter))
+        {
+            return ToolResult.error("nameMatch=prefix requires nameFilter. Supply a Name prefix.").toJson();
+        }
+        if (origin != null && !List.of(TYPE_ALL, "own", "adopted").contains(origin))
+        {
+            return ToolResult.error("Unknown origin '" + origin + "'. Use all, own or adopted.").toJson();
+        }
+        if (members && (textFilter == null || textFilter.isBlank()))
+        {
+            return ToolResult.error("searchMembers=true requires a nonblank textFilter. Pass the text to find.").toJson();
         }
 
         // Set defaults
@@ -173,11 +210,10 @@ public class GetMetadataObjectsTool implements IMcpTool
         limit = Pagination.clampLimit(limit, 1000);
         final int offset = Math.max(0, JsonUtils.extractIntArgument(params, OFFSET, 0));
 
-        // Preserve windowed dispatch; headless reads stay on the calling thread.
         final String mdType = metadataType;
-        final boolean useTextFilter = hasFilter(textFilter);
+        final boolean useTextFilter = !members && hasFilter(textFilter);
         final String filter = useTextFilter ? textFilter : nameFilter;
-        final FilterMode filterMode = useTextFilter ? FilterMode.TEXT : FilterMode.NAME;
+        final FilterMode filterMode = useTextFilter ? FilterMode.TEXT : prefix ? FilterMode.PREFIX : FilterMode.NAME;
         final int maxResults = limit;
         final String lang = language; // null means use config default
 
@@ -186,16 +222,29 @@ public class GetMetadataObjectsTool implements IMcpTool
         // every other failure. NOT e.getMessage(): an NPE has none, so the caller would be handed
         // "Unknown error" - PlatformFailures walks the cause chain and any IStatus children for
         // something that names the failure.
-        return ReadToolExecution.dispatchReadTool(projectName, "Error getting metadata objects", //$NON-NLS-1$
-            () -> ReadToolExecution.read(projectName, NAME,
-                () -> getMetadataObjectsInternal(projectName, mdType, filter, filterMode,
-                    new PageWindow(offset, maxResults), lang)),
+        return ReadToolExecution.dispatchReadToolOnCaller(projectName, "Error getting metadata objects",
+            () -> {
+                PageWindow page = new PageWindow(offset, maxResults, origin, null);
+                int through = members ? (int)Math.min(Integer.MAX_VALUE, (long)offset + maxResults) : Integer.MAX_VALUE;
+                page.bound = scanBound(through);
+                if (members)
+                {
+                    page.search = new MetadataTextSearch(textFilter, lang, includeFormItems, page::stopped);
+                }
+                return ReadToolExecution.read(projectName, NAME,
+                    () -> getMetadataObjectsInternal(projectName, mdType, filter, filterMode, page, lang));
+            },
             e -> ToolResult.error(
                 "Could not list metadata objects: " + PlatformFailures.describe(e) //$NON-NLS-1$
                 + ". If this followed a clean_project or a project reload, EDT may still be " //$NON-NLS-1$
                 + "restarting the project context - retry once it reports ready.").toJson()); //$NON-NLS-1$
     }
     
+    ReferenceSearchBound scanBound(int limit)
+    {
+        return ReferenceSearchBound.of(limit, 10_000L, System::nanoTime, ExecutingToolCall.captureCancellation());
+    }
+
     /**
      * Reads metadata under the caller's BM boundary.
      */
@@ -239,14 +288,14 @@ public class GetMetadataObjectsTool implements IMcpTool
             return unknownMetadataType(metadataType);
         }
 
-        int total = collectConfiguration(config, normalizedType, page, filter, filterMode,
-            effectiveLanguage);
-
         // An object's ORIGIN (core vs extension-adopted vs extension-own) is only
         // meaningful for an EXTENSION project, where adopted base objects are listed
         // alongside the extension's own. Resolve the project type once and surface an
         // Origin column only then; a base configuration keeps its original columns.
         boolean isExtensionProject = ExtensionOriginUtils.isExtensionProject(project);
+
+        page.extension = isExtensionProject;
+        int total = collectConfiguration(config, normalizedType, page, filter, filterMode, effectiveLanguage);
 
         // Show the caller's original filter spelling in the Filter line.
         return formatOutput(projectName, page, total, effectiveLanguage, metadataType,
@@ -278,6 +327,10 @@ public class GetMetadataObjectsTool implements IMcpTool
         int total = 0;
         for (MetadataTypeUtils.MetadataTypeInfo info : MetadataTypeUtils.MetadataTypeInfo.values())
         {
+            if (page.stopped())
+            {
+                break;
+            }
             if (!info.isStandalone())
             {
                 total += collectMetadataObjects(config, info, page, filter, filterMode, language);
@@ -319,12 +372,12 @@ public class GetMetadataObjectsTool implements IMcpTool
         }
 
         int total = 0;
-        if (TYPE_ALL.equals(category) || TYPE_EXTERNAL_DATA_PROCESSORS.equals(category))
+        if (!page.stopped() && (TYPE_ALL.equals(category) || TYPE_EXTERNAL_DATA_PROCESSORS.equals(category)))
         {
             total += collectExternalObjects(scope, TOKEN_EXTERNAL_DATA_PROCESSOR, page,
                 filter, filterMode, language);
         }
-        if (TYPE_ALL.equals(category) || TYPE_EXTERNAL_REPORTS.equals(category))
+        if (!page.stopped() && (TYPE_ALL.equals(category) || TYPE_EXTERNAL_REPORTS.equals(category)))
         {
             total += collectExternalObjects(scope, TOKEN_EXTERNAL_REPORT, page, filter,
                 filterMode, language);
@@ -477,21 +530,60 @@ public class GetMetadataObjectsTool implements IMcpTool
             .append(projectName).append("\n\n"); //$NON-NLS-1$
 
         int shown = objects.size();
+        boolean members = page.search != null;
 
         if (!TYPE_ALL.equalsIgnoreCase(metadataType))
         {
             sb.append("**Filter:** ").append(metadataType).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
-        sb.append("**Total:** ").append(total).append(" objects"); //$NON-NLS-1$ //$NON-NLS-2$
-        if (shown > 0 || page.offset == 0)
+        boolean incomplete = page.bound.isStopped() || (members && page.search.unavailableCount() > 0);
+        if (incomplete)
         {
-            sb.append(Pagination.pageNotice(page.offset, shown, total));
+            String reason = switch (page.bound.stopReason())
+            {
+                case LIMIT -> "page limit reached";
+                case TIME_BUDGET -> "time budget exhausted";
+                case CANCELLED -> "cancelled";
+                case NONE -> "some models could not be searched";
+            };
+            sb.append("**Incomplete:** ").append(reason).append(". ").append(page.checked)
+                .append(" top-level objects fully checked");
+            if (members)
+            {
+                sb.append(". Form models opened: ").append(page.search.openedForms());
+            }
+            sb.append(". The total is unknown. Narrow with metadataType or nameFilter");
+            if (members)
+            {
+                sb.append(", or set includeFormItems=false to skip form contents");
+            }
+            sb.append(".\n");
         }
+        if (members && page.search.unavailableObjects() > 0)
+        {
+            sb.append("**Incomplete:** unavailable or cyclic metadata references: ")
+                .append(page.search.unavailableObjects()).append('\n');
+        }
+        if (members && page.search.unavailableForms() > 0)
+        {
+            sb.append("**Incomplete:** unavailable form models: ").append(page.search.unavailableForms()).append('\n');
+        }
+        sb.append(incomplete ? "**Found so far:** " : "**Total:** ").append(total).append(members ? " matches" : " objects");
+        if (isExtensionProject)
+        {
+            sb.append(" (adopted ").append(page.adopted).append(", own ").append(total - page.adopted).append(')');
+        }
+        int noticeStart = sb.length();
         sb.append("\n\n"); //$NON-NLS-1$
 
+        if (incomplete && shown == 0)
+        {
+            return sb.append("No rows at offset=").append(page.offset)
+                .append(" in the part scanned. Retry a narrower search at offset=0.\n").toString();
+        }
         if (total == 0)
         {
-            sb.append("No metadata objects found.\n"); //$NON-NLS-1$
+            sb.append(members ? "No metadata matches found.\n" : "No metadata objects found.\n"); //$NON-NLS-1$
             return sb.toString();
         }
         if (shown == 0)
@@ -505,7 +597,11 @@ public class GetMetadataObjectsTool implements IMcpTool
         // Table header. Cells are escaped by MarkdownUtils.tableRow, so a
         // synonym or comment containing '|' cannot break the table. The Origin
         // column is appended only for an extension project (see isExtensionProject).
-        if (isExtensionProject)
+        if (members)
+        {
+            sb.append(MarkdownUtils.tableHeader("FQN", "Matched field"));
+        }
+        else if (isExtensionProject)
         {
             sb.append(MarkdownUtils.tableHeader(
                 "Name", "Synonym", "Comment", "Type", "ObjectModule", "ManagerModule", "Origin")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$ //$NON-NLS-7$
@@ -517,12 +613,24 @@ public class GetMetadataObjectsTool implements IMcpTool
         }
 
         // Table rows: the window already holds at most `limit` of them.
+        int printed = 0;
         for (MetadataInfo info : objects)
         {
-            sb.append(formatObjectRow(info, language, isExtensionProject));
+            String row = members ? MarkdownUtils.tableRow(info.name, info.type)
+                : formatObjectRow(info, language, isExtensionProject);
+            if (!Pagination.appendRow(sb, row))
+            {
+                if (printed == 0)
+                {
+                    return ToolResult.error("Metadata row at offset=" + page.offset
+                        + " exceeds the output budget. Use a narrower filter or searchMembers=true.").toJson();
+                }
+                break;
+            }
+            printed++;
         }
 
-        return sb.toString();
+        return sb.insert(noticeStart, Pagination.pageNotice(page.offset, printed, total, !incomplete)).toString();
     }
 
     /**
@@ -572,7 +680,7 @@ public class GetMetadataObjectsTool implements IMcpTool
     int collectMetadataObjects(Configuration config, MetadataTypeUtils.MetadataTypeInfo typeInfo,
         PageWindow page, String filter, FilterMode filterMode, String language)
     {
-        if (typeInfo == null)
+        if (typeInfo == null || page.stopped())
         {
             return 0;
         }
@@ -594,7 +702,7 @@ public class GetMetadataObjectsTool implements IMcpTool
      * The one paging rule for every collection this tool lists (issue #932).
      *
      * <p>A configuration collection is a list of references to BM top objects, and reading an
-     * element resolves it. Without a filter there is nothing to match, so the total is the list's
+     * element resolves it. Without filters or extension totals, the total is the list's
      * size and only the objects that land on this page are read - a far page ({@code offset} 1900
      * of an ERP role list) does not touch the 1,900 roles before it. With a filter every object
      * has to be read to be matched; matches before the window are only counted.</p>
@@ -619,37 +727,53 @@ public class GetMetadataObjectsTool implements IMcpTool
         {
             return 0;
         }
-        if (!hasFilter(filter))
+        if (!page.extension && "adopted".equals(page.origin))
+        {
+            return 0;
+        }
+        if (page.search == null && !hasFilter(filter) && !page.extension)
         {
             int size = found.size();
             int first = Math.min(page.toSkip, size);
             page.toSkip -= first;
-            for (int i = first; i < size && page.hasRoom(); i++)
+            for (int i = first; i < size && page.hasRoom() && !page.stopped(); i++)
             {
                 page.rows.add(row.apply(found.get(i)));
+                page.checked++;
             }
             return size;
         }
-        int total = 0;
-        for (MdObject object : found)
+        int before = page.matches;
+        for (int n = 0; n < found.size() && !page.stopped(); n++)
         {
-            if (!matches(object, filter, filterMode, language))
+            MdObject object = found.get(n);
+            boolean adopted = page.extension && ExtensionServices.isAdopted(object);
+            boolean excluded = (adopted && "own".equals(page.origin)) || (!adopted && "adopted".equals(page.origin));
+            if (!excluded && matches(object, filter, filterMode, language))
             {
-                continue;
+                if (page.search != null)
+                {
+                    int unavailable = page.search.unavailableCount();
+                    page.search.search(object, hit -> page.addHit(hit, adopted));
+                    if (unavailable != page.search.unavailableCount())
+                    {
+                        continue;
+                    }
+                }
+                else if (page.include(adopted))
+                {
+                    page.rows.add(row.apply(object));
+                }
             }
-            total++;
-            if (page.toSkip > 0)
+            if (page.bound.isStopped())
             {
-                page.toSkip--;
+                break;
             }
-            else if (page.hasRoom())
-            {
-                page.rows.add(row.apply(object));
-            }
+            page.checked++;
         }
-        return total;
+        return page.matches - before;
     }
-    
+
     // ========== Helper methods ==========
     
     private MetadataInfo createMetadataInfo(MdObject mdObject, String type)
@@ -688,6 +812,10 @@ public class GetMetadataObjectsTool implements IMcpTool
         }
         String lowerFilter = filter.toLowerCase(Locale.ROOT);
         String name = mdObject == null ? null : mdObject.getName();
+        if (filterMode == FilterMode.PREFIX)
+        {
+            return name != null && name.toLowerCase(Locale.ROOT).startsWith(lowerFilter);
+        }
         if (name != null && name.toLowerCase(Locale.ROOT).contains(lowerFilter))
         {
             return true;
@@ -737,6 +865,52 @@ public class GetMetadataObjectsTool implements IMcpTool
         final int limit;
         final List<MetadataInfo> rows;
         int toSkip;
+        boolean extension;
+        int adopted;
+        int matches;
+        int checked;
+        ReferenceSearchBound bound = ReferenceSearchBound.unbounded();
+        String origin;
+        MetadataTextSearch search;
+
+        PageWindow(int offset, int limit, String origin, MetadataTextSearch search)
+        {
+            this(offset, limit);
+            this.origin = origin;
+            this.search = search;
+        }
+
+        boolean stopped()
+        {
+            return bound.shouldStop(matches);
+        }
+
+        boolean include(boolean fromBase)
+        {
+            matches++;
+            bound.recordCollected(matches);
+            if (fromBase)
+            {
+                adopted++;
+            }
+            if (toSkip > 0)
+            {
+                toSkip--;
+                return false;
+            }
+            return hasRoom();
+        }
+
+        void addHit(MetadataTextSearch.Hit hit, boolean fromBase)
+        {
+            if (include(fromBase))
+            {
+                MetadataInfo info = new MetadataInfo();
+                info.name = hit.fqn();
+                info.type = hit.field();
+                rows.add(info);
+            }
+        }
 
         PageWindow(int offset, int limit)
         {

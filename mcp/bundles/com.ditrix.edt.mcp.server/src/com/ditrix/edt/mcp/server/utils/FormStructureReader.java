@@ -1167,20 +1167,17 @@ public final class FormStructureReader
      * language code (e.g. "en"/"ru"), never by the language name (CLAUDE.md don't #2). Returns
      * {@code ""} when there is no title.
      */
-    @SuppressWarnings("unchecked")
     static String titleOf(EObject object, String language)
     {
+        return MetadataLanguageUtils.getSynonymForLanguage(titlesOf(object), language);
+    }
+
+    @SuppressWarnings("unchecked")
+    static java.util.Map<String, String> titlesOf(EObject object)
+    {
         EStructuralFeature feature = object.eClass().getEStructuralFeature(FEATURE_TITLE);
-        if (feature == null)
-        {
-            return ""; //$NON-NLS-1$
-        }
-        Object value = object.eGet(feature);
-        if (value instanceof EMap<?, ?>)
-        {
-            return MetadataLanguageUtils.getSynonymForLanguage(((EMap<String, String>)value).map(), language);
-        }
-        return ""; //$NON-NLS-1$
+        Object value = feature == null ? null : object.eGet(feature);
+        return value instanceof EMap<?, ?> ? ((EMap<String, String>)value).map() : java.util.Map.of();
     }
 
     /**
