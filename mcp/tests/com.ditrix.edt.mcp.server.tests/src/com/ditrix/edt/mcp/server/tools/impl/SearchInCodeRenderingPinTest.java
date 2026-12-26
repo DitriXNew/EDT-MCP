@@ -137,6 +137,40 @@ public class SearchInCodeRenderingPinTest
     private static final String BETA_LINE_1 = "**Line 1 [module body]:**\n```bsl\n1: Needle\n2: needle\n```\n\n"; //$NON-NLS-1$
 
     @Test
+    public void oversizedContextShowsTheFirstMatchBeforeAdvancing() throws Exception
+    {
+        file("src/CommonModules/Wide/Module.bsl", "// " + "x".repeat(110_000)
+            + "\n// PageMarker first\n// gap\n// PageMarker second\n");
+        String page = search("PageMarker", "outputMode", "full");
+        assertTrue(page.contains("**Total:** 2 matching lines in 1 files (showing 1-1 of 2; next page: offset=1)"));
+        assertTrue(page.contains("Context omitted to fit the matching line."));
+        assertTrue(page.contains("CommonModule.Wide Module:2 [module body]: // PageMarker first\n"));
+        assertFalse(page.contains("PageMarker second"));
+        assertFalse(page.contains("[OUTPUT TRUNCATED]"));
+        String tail = search("PageMarker", "outputMode", "full", "offset", "1");
+        assertTrue(tail, tail.contains("(showing 2-2 of 2)"));
+        assertTrue(tail, tail.contains("4: // PageMarker second\n"));
+        assertFalse(tail, tail.contains("PageMarker first"));
+        assertFalse(tail, tail.contains("next page"));
+    }
+
+    @Test
+    public void oversizedMatchingLineDoesNotConsumeAnOffset() throws Exception
+    {
+        file("src/CommonModules/Wide/Module.bsl", "// PageMarker first\n// PageMarker " + "x".repeat(110_000)
+            + "\n// PageMarker last\n");
+        for (String mode : List.of("lines", "full"))
+        {
+            String page = search("PageMarker", "outputMode", mode, "offset", "1");
+            assertTrue(page.contains("Matching line at CommonModule.Wide Module:2 exceeds the output budget."));
+            assertTrue(page.contains("No match was shown at offset=1."));
+            assertFalse(page.contains("showing "));
+            assertFalse(page.contains("next page"));
+            assertFalse(page.contains("[OUTPUT TRUNCATED]"));
+        }
+    }
+
+    @Test
     public void pageNoticeCountsOnlyTheRowsThatFit() throws Exception
     {
         file("src/CommonModules/Large/Module.bsl", ("wide " + "x".repeat(55_000) + "\n").repeat(2));

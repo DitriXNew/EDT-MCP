@@ -315,6 +315,41 @@ def test_lines_mode_respects_limit_and_prints_the_showing_notice():
     assert_no_diff("a read tool must not touch the project on disk")
 
 
+@e2e_test(tool="search_in_code", kind="write-metadata")
+def test_oversized_context_keeps_the_match_and_the_correct_continuation():
+    name = "E2EWideSearch"
+    fqn = "CommonModule." + name
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), "seed wide module")
+    source = "// HugeNeedle " + "x" * 110000 + "\n// PageNeedle first\n// gap\n// PageNeedle second\n"
+    write = call("write_module_source", {"projectName": PROJECT, "fqn": fqn, "moduleType": "Module",
+                                         "mode": "create", "source": source})
+    assert_ok(follow_pending(write, "write wide context", writes=True), "seed wide context")
+    assert_contains(read_disk(f"src/CommonModules/{name}/Module.bsl"), source.rstrip(), "wide block on disk")
+    assert wait_for_project_ready(), "index the wide module"
+    args = {"projectName": PROJECT, "objects": [fqn], "query": "PageNeedle", "outputMode": "full",
+            "contextLines": 1}
+    first = follow_pending(call("search_in_code", args))
+    assert_ok(first, "context cannot fit")
+    assert_contains(first.text, "(showing 1-1 of 2; next page: offset=1)", "one complete match")
+    assert_contains(first.text, "Context omitted to fit the matching line.", "compact fallback")
+    assert_contains(first.text, f"{fqn} Module:2 [module body]: // PageNeedle first\n", "actual first hit")
+    assert_not_contains(first.text, "PageNeedle second", "next hit belongs on the next page")
+    assert_not_contains(first.text, "[OUTPUT TRUNCATED]", "the complete hit fits")
+    tail = follow_pending(call("search_in_code", dict(args, offset=1)))
+    assert_ok(tail, "continuation")
+    assert_contains(tail.text, "(showing 2-2 of 2)", "last page")
+    assert_contains(tail.text, "4: // PageNeedle second\n", "full context resumes")
+    assert_not_contains(tail.text, "PageNeedle first", "no repeated match")
+    for mode in ("full", "lines"):
+        huge = follow_pending(call("search_in_code", dict(args, query="HugeNeedle|PageNeedle",
+                                                         isRegex=True, outputMode=mode)))
+        assert_ok(huge, mode)
+        assert_contains(huge.text, f"Matching line at {fqn} Module:1 exceeds the output budget.", mode)
+        assert_contains(huge.text, "No match was shown at offset=0.", mode)
+        assert_not_contains(huge.text, "next page", mode)
+        assert_not_contains(huge.text, "[OUTPUT TRUNCATED]", mode)
+
+
 @e2e_test(tool="search_in_code", kind="read")
 def test_matching_line_pages_and_file_intersection():
     args = {"projectName": PROJECT, "query": "EndProcedure", "offset": 1, "limit": 1}

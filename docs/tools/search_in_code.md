@@ -57,6 +57,7 @@ Matching is **purely textual and NOT dialect-aware**. A query in one BSL languag
 
 ## Output modes (`outputMode`)
 - `full` (default) - matches grouped under a `### <fqn> <moduleType>` heading, each as `**Line <line> [<method>]:**` with `contextLines` of context, capped at `limit`.
+  If the first block is too large, the page shows just that match in `lines` format with a context omission note. If even the matching line cannot fit, both modes give its location and stop without advancing the offset. Inspect that line in the module before continuing.
 - `lines` - the `full` totals, then ONE fenced block with a `<fqn> <moduleType>:<line> [<method>]: <matched line>` row per match (the line exactly as in the file), capped at `limit`.
 - `count` - only the total match and file counts.
 - `files` - a page of `| fqn | moduleType | Matching lines | Methods |` rows; `Methods` names the distinct methods that hold the hits, at most 10 `and N more`.

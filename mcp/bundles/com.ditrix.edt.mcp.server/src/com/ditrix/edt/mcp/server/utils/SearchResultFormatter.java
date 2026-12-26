@@ -345,7 +345,8 @@ public final class SearchResultFormatter
     private String formatDetails(String query, ResourceTextSearch search, int offset, boolean compact)
     {
         StringBuilder sb = new StringBuilder();
-        sb.append(compact ? "## Search Lines for \"" : "## Search Results for \"").append(query).append(QUOTE_NEWLINES);
+        sb.append(compact ? "## Search Lines for \"" : "## Search Results for \"")
+            .append(modules ? filesTitleQuery(query) : query).append(QUOTE_NEWLINES);
         int total = search.getTotalMatches();
         sb.append("**Total:** ").append(total);
         sb.append(" matching lines in ").append(search.getTotalMatchedFiles()).append(" files");
@@ -391,8 +392,12 @@ public final class SearchResultFormatter
                     }
                     appendFull(rows, match);
                 }
-                if (modules && shown > 0 && sb.length() + rows.length() + 2 * fence.length() > FILES_PAGE_BUDGET)
+                if (modules && !fitsPage(sb, rows, fence))
                 {
+                    if (shown == 0)
+                    {
+                        return oversizedFirstMatch(sb, noticeStart, total, offset, location, match, compact);
+                    }
                     rows.setLength(start);
                     fence = previousFence;
                     break page;
@@ -402,8 +407,38 @@ public final class SearchResultFormatter
         }
         sb.insert(noticeStart, modules ? Pagination.pageNotice(offset, shown, total)
             : Pagination.truncationNotice(shown, total));
-        return compact ? sb.append(fence).append("text\n").append(rows).append(fence).append('\n').toString()
-            : sb.append(rows).toString();
+        return compact ? appendCompact(sb, rows, fence) : sb.append(rows).toString();
+    }
+
+    private static boolean fitsPage(StringBuilder header, StringBuilder rows, String fence)
+    {
+        return header.length() + (long)rows.length() + 2L * fence.length() <= FILES_PAGE_BUDGET;
+    }
+
+    private static String appendCompact(StringBuilder header, StringBuilder rows, String fence)
+    {
+        return header.append(fence).append("text\n").append(rows).append(fence).append('\n').toString();
+    }
+
+    private static String oversizedFirstMatch(StringBuilder header, int noticeStart, int total, int offset,
+        String location, ResourceTextSearch.Match match, boolean compact)
+    {
+        if (!compact)
+        {
+            StringBuilder line = new StringBuilder();
+            appendLine(line, location, match);
+            String fence = MarkdownUtils.codeBlockFence(line);
+            if (fitsPage(header, line, fence))
+            {
+                header.insert(noticeStart, Pagination.pageNotice(offset, 1, total));
+                header.append("Context omitted to fit the matching line.\n\n");
+                return appendCompact(header, line, fence);
+            }
+        }
+        return header.append("Matching line at ").append(location).append(':').append(match.getLineNumber())
+            .append(" exceeds the output budget. No match was shown at offset=").append(offset)
+            .append(". Inspect that line in the module or narrow the search with ").append(CODE_FILTERS)
+            .append(". Use 'outputMode=count' for totals.\n").toString();
     }
 
     private void appendFull(StringBuilder sb, ResourceTextSearch.Match match)
