@@ -54,6 +54,7 @@ FIXTURE TRUTH (TestConfiguration, English Names)
 import os
 
 from harness import (
+    needs_form_editor,
     buffered_form_render_at_startup,
     native_form_layout_render_mode,
     png_colours,
@@ -184,6 +185,7 @@ def _assert_capture(result):
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
+@needs_form_editor
 def test_screenshot_preserves_startup_modes_and_requested_properties():
     """An attempted capture may return a render sentinel; it must never change JVM flags."""
     before = call("get_server_status", {})
@@ -237,6 +239,7 @@ def _blob(result):
 # HAPPY PATH (render-dependent — assert the REAL observed contract)
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="get_form_screenshot", kind="read")
+@needs_form_editor
 def test_capture_commonform_real_image_or_clean_render_sentinel():
     """Only legacy configurations without a usable image prerequisite may return a render sentinel."""
     r = call("get_form_screenshot", {
@@ -249,6 +252,7 @@ def test_capture_commonform_real_image_or_clean_render_sentinel():
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
+@needs_form_editor
 def test_show_element_unknown_name_names_the_form_and_lists_its_pages():
     """An unknown showElement fails fast, before the render gate: opening the editor and
     resolving the name need no image and no particular render mode, so nothing excuses
@@ -295,6 +299,7 @@ def _form_image(result, ctx):
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
+@needs_form_editor
 def test_show_element_switches_the_page_and_puts_the_editor_back():
     """showElement must really switch the page, and the editor must not stay on it.
 
@@ -372,6 +377,7 @@ def test_show_element_switches_the_page_and_puts_the_editor_back():
 
 
 @e2e_test(tool="get_form_screenshot", kind="write-metadata")
+@needs_form_editor
 def test_refresh_shows_an_edit_made_after_the_last_capture():
     """refresh=true must return the form as it is after the edit, not the picture rendered before it."""
     before = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
@@ -389,6 +395,7 @@ def test_refresh_shows_an_edit_made_after_the_last_capture():
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
+@needs_form_editor
 def test_no_fqn_captures_active_or_clean_no_active_sentinel():
     """Boundary: omit fqn entirely. This is NOT an error condition — it is
     the 'capture the currently active form editor' mode. With nothing form-focused
@@ -560,6 +567,7 @@ def test_the_retired_form_path_is_refused_not_ignored():
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
+@needs_form_editor
 def test_russian_tokens_address_the_same_form():
     """Type tokens are bilingual: the Russian common-form token reaches the same form, so the outcome
     is the image or a render sentinel - never a resolution failure."""

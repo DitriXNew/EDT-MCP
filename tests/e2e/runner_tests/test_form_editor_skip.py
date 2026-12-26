@@ -1,0 +1,50 @@
+"""A form render refused for want of the editor skips only the tests that opted in (#1668)."""
+
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+_REFUSED = {"result": {"isError": True, "content": [{"type": "text", "text": "WYSIWYG page is not available"}]}}
+
+
+class FormEditorSkipTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with mock.patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]),
+                                             str(Path(__file__).resolve().parents[1] / "tools")] + sys.path):
+            import harness
+            import test_get_form_layout_snapshot
+            cls.harness = harness
+            cls.snapshot = test_get_form_layout_snapshot
+
+    def setUp(self):
+        for patch in (mock.patch.object(self.harness, "FORM_EDITOR_LIBS_MISSING", "libwebkit2gtk-4.0.so.37"),
+                      mock.patch.object(self.harness, "_post", return_value=_REFUSED)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def render(self):
+        return self.harness.call("get_form_screenshot", {"projectName": "P", "fqn": "CommonForm.Form"})
+
+    def test_an_opted_in_test_skips_with_the_reason(self):
+        with self.assertRaisesRegex(self.harness.E2ESkip, "libwebkit2gtk-4.0.so.37"):
+            self.harness.needs_form_editor(self.render)()
+
+    def test_a_test_that_did_not_opt_in_sees_the_refusal(self):
+        self.assertTrue(self.render().is_error)
+        self.harness.needs_form_editor(lambda: None)()
+        self.assertTrue(self.render().is_error, "the opt-in must end with the test that set it")
+
+    def test_a_refusal_that_must_come_before_the_editor_still_fails(self):
+        with mock.patch.object(self.harness, "assert_no_diff"):
+            with self.assertRaises(self.harness.E2EAssertion):
+                self.snapshot.test_invalid_mode_enum_errors_actionably()
+
+    def test_without_the_ci_flag_nothing_is_skipped(self):
+        with mock.patch.object(self.harness, "FORM_EDITOR_LIBS_MISSING", ""):
+            self.assertTrue(self.harness.needs_form_editor(self.render)().is_error)
+
+
+if __name__ == "__main__":
+    unittest.main()

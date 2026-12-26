@@ -296,7 +296,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb
           # EDT's form editor loads the webkit2gtk 4.0 API, which ubuntu-24.04 does not ship (#1668). Tell the
           # e2e harness, so a form render refused for that is a skip with the reason and not a failure.
-          if ! ldconfig -p | grep -q 'libwebkit2gtk-4.0.so.37'; then
+          # Capture first: grep -q would stop reading early, and under pipefail the SIGPIPE ldconfig gets
+          # would read as a missing library.
+          LINKER_CACHE="$(ldconfig -p)"
+          if ! grep -qF 'libwebkit2gtk-4.0.so.37' <<<"$LINKER_CACHE"; then
             echo "EDT_MCP_FORM_EDITOR_LIBS_MISSING=libwebkit2gtk-4.0.so.37" >> "$GITHUB_ENV"
           fi
 

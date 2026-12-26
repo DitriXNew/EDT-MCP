@@ -32,6 +32,7 @@ never mutate the project tree on disk.
 import re
 
 from harness import (
+    needs_form_editor,
     native_form_layout_render_mode,
     buffered_form_render_at_startup,
     call,
@@ -102,6 +103,7 @@ def _assert_zero_bounds_warning_is_a_real_diagnosis(body):
 # HAPPY PATHS
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
+@needs_form_editor
 def test_snapshot_common_form_returns_render_dependent_yaml():
     """Require a compact snapshot for the known form in either mode."""
     r = call("get_form_layout_snapshot", {
@@ -143,6 +145,7 @@ def test_snapshot_common_form_returns_render_dependent_yaml():
 
 
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
+@needs_form_editor
 def test_full_mode_is_honoured_and_echoed():
     """Require a structural tree even when native rendering returns no bounds."""
     r = call("get_form_layout_snapshot", {
@@ -294,6 +297,7 @@ def _normalized_body(r):
 
 
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
+@needs_form_editor
 def test_show_element_unknown_name_names_the_form_and_lists_its_pages():
     """An unknown showElement fails with the same not-found error get_form_screenshot
     gives: it names the value and the searched form and lists the form's pages. It is
@@ -320,6 +324,7 @@ _BOUNDS_RE = (r"bounds: left: (-?\d+) top: (-?\d+) width: (\d+) height: (\d+) "
 
 
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
+@needs_form_editor
 def test_show_element_on_a_non_default_page_has_bounds_in_java_render_and_is_refused_in_native():
     """ExtraPageLabel sits on the non-default page PageExtra. Branches on the render
     mode read independently from get_server_status - never "either outcome":
@@ -382,6 +387,7 @@ def test_the_retired_form_path_is_refused_not_ignored():
 
 
 @e2e_test(tool="get_form_layout_snapshot", kind="read")
+@needs_form_editor
 def test_russian_tokens_address_the_same_form_and_the_answer_is_canonical():
     """Type tokens are bilingual: the Russian common-form token reaches the same form, and a
     snapshot names it by its canonical English FQN."""

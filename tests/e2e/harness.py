@@ -15,6 +15,7 @@ import collections
 import contextlib
 import difflib
 import fnmatch
+import functools
 import hashlib
 import http.client
 import json
@@ -555,8 +556,26 @@ _FORM_RENDER_TOOLS = frozenset({"get_form_screenshot", "get_form_layout_snapshot
 _FORM_EDITOR_UNAVAILABLE = ("WYSIWYG page is not available", "WYSIWYG viewer is not available")
 
 
+_form_editor_needed = threading.local()
+
+
+def needs_form_editor(fn):
+    """Mark a test that cannot pass without EDT's form editor (put it under @e2e_test). Only inside such a
+    test does a form render refused for want of the editor become a skip; a test whose refusal must come
+    before the editor is touched (an invalid mode, an unknown argument) still fails if it reaches the editor."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        _form_editor_needed.on = True
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _form_editor_needed.on = False
+    return wrapper
+
+
 def _skip_without_form_editor(tool, result):
-    if (FORM_EDITOR_LIBS_MISSING and tool in _FORM_RENDER_TOOLS and result.is_error
+    if (FORM_EDITOR_LIBS_MISSING and getattr(_form_editor_needed, "on", False)
+            and tool in _FORM_RENDER_TOOLS and result.is_error
             and any(s in result.error_text() for s in _FORM_EDITOR_UNAVAILABLE)):
         raise E2ESkip("the form editor cannot open on this host: %s is missing (#1668)" % FORM_EDITOR_LIBS_MISSING)
 
