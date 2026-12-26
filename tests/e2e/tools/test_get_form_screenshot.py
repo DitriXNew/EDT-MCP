@@ -55,6 +55,7 @@ import os
 
 from harness import (
     needs_form_editor,
+    skip_without_form_editor,
     buffered_form_render_at_startup,
     native_form_layout_render_mode,
     png_colours,
@@ -185,20 +186,21 @@ def _assert_capture(result):
 
 
 @e2e_test(tool="get_form_screenshot", kind="read")
-@needs_form_editor
 def test_screenshot_preserves_startup_modes_and_requested_properties():
     """An attempted capture may return a render sentinel; it must never change JVM flags."""
     before = call("get_server_status", {})
     assert_ok(before, "render flags before capture")
     before_flags = before.structured["formRenderFlags"]
     r = call("get_form_screenshot", {"projectName": PROJECT, "fqn": "CommonForm.Form"})
-    _assert_capture(r)
     after = call("get_server_status", {})
     assert_ok(after, "render flags after capture")
     assert after.structured["formRenderFlags"] == before_flags, (
         "get_form_screenshot changed EDT's startup modes or requested JVM properties")
     assert all("forcedAtRuntime" not in state for state in before_flags.values()), before_flags
     assert_no_diff("capturing a form must not touch project files")
+    # The flags hold without the editor; only the capture itself needs it.
+    skip_without_form_editor("get_form_screenshot", r)
+    _assert_capture(r)
 
 
 # The PNG signature, base64-encoded, always begins with "iVBOR" (bytes 89 50 4E 47).

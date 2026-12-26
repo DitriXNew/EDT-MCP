@@ -574,8 +574,15 @@ def needs_form_editor(fn):
 
 
 def _skip_without_form_editor(tool, result):
-    if (FORM_EDITOR_LIBS_MISSING and getattr(_form_editor_needed, "on", False)
-            and tool in _FORM_RENDER_TOOLS and result.is_error
+    if getattr(_form_editor_needed, "on", False):
+        skip_without_form_editor(tool, result)
+
+
+def skip_without_form_editor(tool, result):
+    """Skip now if CI reported the editor's library missing and this render was refused for want of the editor.
+    For a test that first checks what holds without the editor (state unchanged by the call) and only then
+    needs a rendered answer: call it after those checks instead of marking the whole test."""
+    if (FORM_EDITOR_LIBS_MISSING and tool in _FORM_RENDER_TOOLS and result.is_error
             and any(s in result.error_text() for s in _FORM_EDITOR_UNAVAILABLE)):
         raise E2ESkip("the form editor cannot open on this host: %s is missing (#1668)" % FORM_EDITOR_LIBS_MISSING)
 

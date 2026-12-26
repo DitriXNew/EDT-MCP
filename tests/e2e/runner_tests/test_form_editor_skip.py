@@ -15,8 +15,10 @@ class FormEditorSkipTest(unittest.TestCase):
                                              str(Path(__file__).resolve().parents[1] / "tools")] + sys.path):
             import harness
             import test_get_form_layout_snapshot
+            import test_get_form_screenshot
             cls.harness = harness
             cls.snapshot = test_get_form_layout_snapshot
+            cls.screenshot = test_get_form_screenshot
 
     def setUp(self):
         for patch in (mock.patch.object(self.harness, "FORM_EDITOR_LIBS_MISSING", "libwebkit2gtk-4.0.so.37"),
@@ -40,6 +42,28 @@ class FormEditorSkipTest(unittest.TestCase):
         with mock.patch.object(self.harness, "assert_no_diff"):
             with self.assertRaises(self.harness.E2EAssertion):
                 self.snapshot.test_invalid_mode_enum_errors_actionably()
+
+    def flags_test(self, changed):
+        flags = [{"nativeFormLayoutRender": {"atStartup": "on", "requested": "true"}},
+                 {"nativeFormLayoutRender": {"atStartup": "on", "requested": "false" if changed else "true"}}]
+
+        def answer(method, params):
+            if params.get("name") == "get_server_status":
+                return {"result": {"isError": False, "structuredContent": {"formRenderFlags": flags.pop(0)},
+                                   "content": [{"type": "text", "text": "status"}]}}
+            return _REFUSED
+        with mock.patch.object(self.harness, "_post", side_effect=answer), \
+                mock.patch.object(self.harness, "_validate_tool_output"), \
+                mock.patch.object(self.screenshot, "assert_no_diff"):
+            self.screenshot.test_screenshot_preserves_startup_modes_and_requested_properties()
+
+    def test_a_capture_that_changes_render_flags_fails_even_without_the_editor(self):
+        with self.assertRaises(AssertionError):
+            self.flags_test(changed=True)
+
+    def test_unchanged_render_flags_then_skip_for_the_missing_editor(self):
+        with self.assertRaises(self.harness.E2ESkip):
+            self.flags_test(changed=False)
 
     def test_without_the_ci_flag_nothing_is_skipped(self):
         with mock.patch.object(self.harness, "FORM_EDITOR_LIBS_MISSING", ""):
