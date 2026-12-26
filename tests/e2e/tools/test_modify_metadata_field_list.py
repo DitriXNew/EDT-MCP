@@ -551,7 +551,7 @@ def test_field_list_full_view_prints_the_stored_address():
     row = next((line for line in (r.text or "").splitlines()
                 if (split_markdown_row(line) or [""])[0] == "inputByString"), None)
     if row is None:
-        _fail("the full view must have an Input By String row:\n%s" % (r.text or "")[:1500])
+        _fail("the full view must have an inputByString row:\n%s" % (r.text or "")[:1500])
     if CODE not in row or DESCRIPTION not in row:
         _fail("the full view must print the stored addresses: %r" % (row,))
     if "Field.Code" in row:

@@ -268,12 +268,12 @@ def test_basic_details_for_catalog_and_no_mutation():
         "objectFqns": ["Catalog.Catalog"],
     })
     assert_ok(r, "get_metadata_details Catalog.Catalog (basic)")
-    # The main header is "## <Type>: <Name>" (AbstractMetadataFormatter.addMainHeader);
-    # the Basic Properties section always emits a Name row with the object's Name.
-    # Both depend on the object having actually resolved -- a broken resolver
-    # (returning nothing, or the wrong object) would not produce this.
     assert_contains(r.text, "Catalog: Catalog", "main header for the resolved Catalog object")
-    assert_contains(r.text, "Basic Properties", "basic-properties section must render")
+    assert_contains(r.text, "### Basic Properties", "basic-properties section must render")
+    assert_contains(r.text, "| name | Catalog |\n| synonym | Catalog |")
+    assert_not_contains(r.text, "| Name | Catalog |")
+    assert_not_contains(r.text, "| Synonym | Catalog |")
+    assert_contains(r.text, "| Name | Synonym | Type |", "collection headers keep their display labels")
     # Every object footers its ORIGIN. In a BASE configuration that is always "core"
     # (extension-adopted/own labels are exercised in test_extension_coverage). A
     # regression that dropped the origin footer, or mislabelled a base object, fails.
@@ -1155,8 +1155,7 @@ def test_scheduled_job_properties_rendered_in_basic_view():
     # The type-specific Properties table (issue #288) - the details view used to show only
     # Name/Synonym for a ScheduledJob; modify_metadata already wrote these back.
     assert_contains(r.text, "### Properties", "must render the type-specific Properties section")
-    assert_contains(r.text, "methodName", "the Method Name property must be labeled")
-    assert_contains(r.text, "Calc.Add", "the written methodName value must round-trip")
+    assert_contains(r.text, "| methodName | CommonModule.Calc.Add |", "the stored methodName must round-trip")
     assert_contains(r.text, "| use | Yes |", "use=true must render as Yes")
     assert_contains(r.text, "| restartCountOnFailure | 3 |", "the written restart count must round-trip")
     assert_contains(r.text, "| restartIntervalOnFailure | 60 |",
@@ -1165,8 +1164,8 @@ def test_scheduled_job_properties_rendered_in_basic_view():
     # Schedule is rendered as presence ("set"/"-") via eIsSet, never a raw dump. Whether a
     # create_metadata-seeded job counts as having an explicitly-set schedule is platform-dependent,
     # so assert only that the row is present with one of the two presence tokens (never an object dump).
-    assert_contains(r.text, "| schedule |", "the Schedule row (presence) must be rendered")
-    assert_not_contains(r.text, "@", "the Schedule cell must never be a raw object dump")
+    assert_contains(r.text, "| schedule |", "the schedule row (presence) must be rendered")
+    assert_not_contains(r.text, "@", "the schedule cell must never be a raw object dump")
     # Full mode must ALSO keep the type-specific table (the universal reflective dump omits the
     # transient Schedule reference, so full mode would otherwise lose information - see issue #288).
     r_full = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [fqn], "full": True})
@@ -1207,7 +1206,9 @@ def test_common_module_properties_rendered_in_basic_view():
     # false is a real, meaningful value here - it must render as No, never be omitted from the table.
     assert_contains(r.text, "| serverCall | No |", "serverCall=false must round-trip as No, not be omitted")
     assert_contains(r.text, "| global | Yes |", "global=true must round-trip as Yes")
-    assert_contains(r.text, "returnValuesReuse", "the enum property must be labeled")
+    assert_contains(r.text, "| returnValuesReuse | DuringSession |")
+    assert_not_contains(r.text, "| Server Call |")
+    assert_not_contains(r.text, "| Return Values Reuse |")
     # Never a raw Java object dump of the enum (would contain '@' + a hashcode).
     assert_not_contains(r.text, "@", "the enum cell must never be a raw object dump")
     # Full mode must ALSO render the type-specific table (no information loss vs basic - issue #288).
@@ -1380,7 +1381,7 @@ def test_nested_subsystem_chain_renders_the_nested_subsystem_not_its_parent():
                                  + r.text[:400])
         assert_contains(r.text, "## Subsystem: " + child,
                         "the NESTED subsystem must be rendered for its chain: " + address)
-        assert_contains(r.text, "| name | %s |" % child, "its own Name row: " + address)
+        assert_contains(r.text, "| name | %s |" % child, "its own name row: " + address)
         assert_not_contains(r.text, "## Subsystem: Subsystem",
                             "the parent must not be rendered for the child's address: " + address)
         assert_not_contains(r.text, "**Adopted copies:**")

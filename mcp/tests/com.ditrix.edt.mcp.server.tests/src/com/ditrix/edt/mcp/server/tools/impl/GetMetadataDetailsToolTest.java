@@ -1030,7 +1030,7 @@ public class GetMetadataDetailsToolTest
 
         assertTrue("must render the Properties section", md.contains("### Properties")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("methodName must be present", //$NON-NLS-1$
-            md.contains("methodName") && md.contains("CommonModule.MyJob.Execute")); //$NON-NLS-1$ //$NON-NLS-2$
+            md.contains("| methodName | CommonModule.MyJob.Execute |")); //$NON-NLS-1$
         assertTrue("use=true must render as Yes", md.contains("| use | Yes |")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("predefined=false must render as No, not be omitted", //$NON-NLS-1$
             md.contains("| predefined | No |")); //$NON-NLS-1$
@@ -1069,9 +1069,9 @@ public class GetMetadataDetailsToolTest
 
         String md = TypeSpecificProperties.formatTypeSpecificProperties(job);
 
-        assertTrue("an unset Method Name must render as the dash placeholder", //$NON-NLS-1$
+        assertTrue("an unset methodName must render as the dash placeholder", //$NON-NLS-1$
             md.contains("| methodName | - |")); //$NON-NLS-1$
-        assertTrue("an unset Key must render as the dash placeholder", //$NON-NLS-1$
+        assertTrue("an unset key must render as the dash placeholder", //$NON-NLS-1$
             md.contains("| key | - |")); //$NON-NLS-1$
     }
 
@@ -1105,7 +1105,7 @@ public class GetMetadataDetailsToolTest
         // The enum must render its LITERAL name (whatever ReturnValuesReuse.DURING_SESSION.toString()
         // is), never a raw Java object dump (e.g. containing '@' + a hashcode).
         assertTrue("returnValuesReuse must render its literal name", //$NON-NLS-1$
-            md.contains(ReturnValuesReuse.DURING_SESSION.toString()));
+            md.contains("| returnValuesReuse | DuringSession |")); //$NON-NLS-1$
         assertFalse("the enum cell must not be a raw object dump", md.contains("@")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 

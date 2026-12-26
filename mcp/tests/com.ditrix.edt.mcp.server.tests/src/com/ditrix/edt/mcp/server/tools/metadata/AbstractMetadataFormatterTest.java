@@ -350,8 +350,8 @@ public class AbstractMetadataFormatterTest
     {
         // The String overload prints the value as-is in the second cell.
         StringBuilder sb = new StringBuilder();
-        MetadataTable.addPropertyRow(sb, "Name", "Products"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("| Name | Products |\n", sb.toString()); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "name", "Products"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("| name | Products |\n", sb.toString()); //$NON-NLS-1$
     }
 
     @Test
@@ -359,8 +359,8 @@ public class AbstractMetadataFormatterTest
     {
         // A null String value falls back to the DASH placeholder, never a literal "null".
         StringBuilder sb = new StringBuilder();
-        MetadataTable.addPropertyRow(sb, "Comment", (String) null); //$NON-NLS-1$
-        assertEquals("| Comment | - |\n", sb.toString()); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "comment", (String) null); //$NON-NLS-1$
+        assertEquals("| comment | - |\n", sb.toString()); //$NON-NLS-1$
     }
 
     @Test
@@ -368,9 +368,9 @@ public class AbstractMetadataFormatterTest
     {
         // The boolean overload renders Yes / No via formatBoolean.
         StringBuilder sb = new StringBuilder();
-        MetadataTable.addPropertyRow(sb, "Indexed", true); //$NON-NLS-1$
-        MetadataTable.addPropertyRow(sb, "Indexed", false); //$NON-NLS-1$
-        assertEquals("| Indexed | Yes |\n| Indexed | No |\n", sb.toString()); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "serverCall", true); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "serverCall", false); //$NON-NLS-1$
+        assertEquals("| serverCall | Yes |\n| serverCall | No |\n", sb.toString()); //$NON-NLS-1$
     }
 
     @Test
@@ -378,8 +378,8 @@ public class AbstractMetadataFormatterTest
     {
         // The int overload renders the decimal string of the value.
         StringBuilder sb = new StringBuilder();
-        MetadataTable.addPropertyRow(sb, "Code Length", 9); //$NON-NLS-1$
-        assertEquals("| Code Length | 9 |\n", sb.toString()); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "codeLength", 9); //$NON-NLS-1$
+        assertEquals("| codeLength | 9 |\n", sb.toString()); //$NON-NLS-1$
     }
 
     // ==================== header helpers ====================

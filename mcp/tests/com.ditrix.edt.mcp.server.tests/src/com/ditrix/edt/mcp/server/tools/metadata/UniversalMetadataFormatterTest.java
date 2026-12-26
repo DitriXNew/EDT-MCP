@@ -129,7 +129,7 @@ public class UniversalMetadataFormatterTest
     public void testFormatEmptyCatalogRendersTypedMainHeaderAndBasicProperties()
     {
         // The main header uses the EMF eClass name as the type, and basic mode emits a
-        // Basic Properties section with the object's Name row.
+        // Basic Properties section with the object's name row.
         Catalog cat = MdClassFactory.eINSTANCE.createCatalog();
         cat.setName("Products"); //$NON-NLS-1$
         cat.getSynonym().put(EN, "Goods"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -138,8 +138,8 @@ public class UniversalMetadataFormatterTest
         assertTrue("main header must be '## Catalog: Products', got:\n" + md, //$NON-NLS-1$
             md.contains("## Catalog: Products")); //$NON-NLS-1$
         assertTrue("must have a Basic Properties section", md.contains("### Basic Properties")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("the Name row must render", md.contains("| name | Products |")); //$NON-NLS-1$
-        assertTrue("the Synonym row must render the en value", md.contains("| synonym | Goods |")); //$NON-NLS-1$
+        assertTrue("the name row must render", md.contains("| name | Products |")); //$NON-NLS-1$
+        assertTrue("the synonym row must render the en value", md.contains("| synonym | Goods |")); //$NON-NLS-1$
     }
 
     // ==================== formatAttributesCollection - compact (full=false) ====================
@@ -213,9 +213,9 @@ public class UniversalMetadataFormatterTest
         assertTrue("the tabular-sections collection must be a 'Tabular Sections' section", //$NON-NLS-1$
             md.contains("### Tabular Sections")); //$NON-NLS-1$
         assertTrue("the TS must have its own #### sub-header", md.contains("#### Lines")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("the TS Name property row", md.contains("| name | Lines |")); //$NON-NLS-1$
-        assertTrue("the TS Synonym property row", md.contains("| synonym | Rows |")); //$NON-NLS-1$
-        assertTrue("the TS Comment property row", md.contains("| comment | a comment |")); //$NON-NLS-1$
+        assertTrue("the TS name property row", md.contains("| name | Lines |")); //$NON-NLS-1$
+        assertTrue("the TS synonym property row", md.contains("| synonym | Rows |")); //$NON-NLS-1$
+        assertTrue("the TS comment property row", md.contains("| comment | a comment |")); //$NON-NLS-1$
         assertTrue("the nested attributes block label", md.contains("**Attributes:**")); //$NON-NLS-1$
         assertTrue("the TS column renders as a compact attribute row", //$NON-NLS-1$
             md.contains("| Qty | Quantity | Number |")); //$NON-NLS-1$
@@ -512,7 +512,7 @@ public class UniversalMetadataFormatterTest
     @Test
     public void testFullModeEmitsAllPropertiesDumpSection()
     {
-        // Full mode replaces Basic Properties with the reflective All Properties dump; the Name row
+        // Full mode replaces Basic Properties with the reflective All Properties dump; the name row
         // (a stored scalar) must appear there, proving the dynamic dump ran over the real eClass.
         Catalog cat = MdClassFactory.eINSTANCE.createCatalog();
         cat.setName("Products"); //$NON-NLS-1$
@@ -520,7 +520,7 @@ public class UniversalMetadataFormatterTest
         String md = f.format(cat, true, EN);
         assertTrue("full mode must emit the All Properties section", //$NON-NLS-1$
             md.contains("### All Properties")); //$NON-NLS-1$
-        assertTrue("the reflective dump must include the Name property row", //$NON-NLS-1$
+        assertTrue("the reflective dump must include the name property row", //$NON-NLS-1$
             md.contains("| name | Products |")); //$NON-NLS-1$
         assertFalse("full mode replaces the Basic Properties section", //$NON-NLS-1$
             md.contains("### Basic Properties")); //$NON-NLS-1$

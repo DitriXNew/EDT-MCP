@@ -12,6 +12,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.file.Files;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -26,15 +27,19 @@ import org.junit.Test;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.bm.integration.IBmTask;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.SourceTree;
 import com.ditrix.edt.mcp.server.utils.AdoptedReferenceTargets;
 import com.ditrix.edt.mcp.server.utils.AdoptedReferenceTargetsTest;
 import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
 import com.ditrix.edt.mcp.server.utils.MetadataScope;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 public class MetadataDetailsAdoptersTest
 {
@@ -101,8 +106,13 @@ public class MetadataDetailsAdoptersTest
 
     private static Installed installExtension(HeadlessReadFixture fixture, Configuration extension)
     {
+        return installExtension(fixture, extension, "Extra");
+    }
+
+    private static Installed installExtension(HeadlessReadFixture fixture, Configuration extension, String name)
+    {
         var project = mock(IProject.class);
-        when(project.getName()).thenReturn("Extra");
+        when(project.getName()).thenReturn(name);
         var manager = Activator.getDefault().getBmModelManager();
         var model = mock(IBmModel.class);
         when(manager.getModel(project)).thenReturn(model);
@@ -220,5 +230,89 @@ public class MetadataDetailsAdoptersTest
             assertTrue(text, text.contains("**Extension coverage incomplete:** extension 'Extra': "
                 + "unresolved object in the Subsystem collection."));
         }
+    }
+
+    private static CommonModule serverModule(String name, String synonym)
+    {
+        var module = MdClassFactory.eINSTANCE.createCommonModule();
+        module.setName(name);
+        module.setUuid(UUID.randomUUID());
+        module.getSynonym().put("en", synonym);
+        module.setServer(true);
+        return module;
+    }
+
+    private static JsonObject hostCases() throws Exception
+    {
+        var path = SourceTree.root().resolve("tests/e2e/resources/stdio-read-windowed.json");
+        return JsonParser.parseString(Files.readString(path)).getAsJsonObject().getAsJsonObject("cases");
+    }
+
+    @Test
+    public void commonModuleCardsMatchBothStdioHostsExactly() throws Exception
+    {
+        var cases = hostCases();
+        try (var fixture = new HeadlessReadFixture())
+        {
+            var calc = serverModule("Calc", "Calc");
+            fixture.config.getCommonModules().add(calc);
+            fixture.config.getCommonModules().add(serverModule("Вычисление", "Calculation"));
+            var extension = MdClassFactory.eINSTANCE.createConfiguration();
+            var copy = MdClassFactory.eINSTANCE.createCommonModule();
+            copy.setName("Calc");
+            copy.setObjectBelonging(ObjectBelonging.ADOPTED);
+            copy.setExtendedConfigurationObject(calc.getUuid());
+            extension.getCommonModules().add(copy);
+            var context = installExtension(fixture, extension, "TestConfiguration.tests").context();
+            for (String type : List.of("CommonModule", "ОбщийМодуль"))
+            {
+                for (String name : List.of("Calc", "Вычисление"))
+                {
+                    String label = "details-" + type + "-" + name;
+                    var contract = cases.getAsJsonObject(label);
+                    var args = contract.getAsJsonObject("arguments");
+                    assertEquals(label, "get_metadata_details", contract.get("tool").getAsString());
+                    assertEquals(label, "en", args.get("language").getAsString());
+                    String fqn = args.getAsJsonArray("objectFqns").get(0).getAsString();
+                    assertEquals(label, type + "." + name, fqn);
+                    String text = MetadataDetailsRead.readAll(args.get("projectName").getAsString(),
+                        List.of(fqn), context);
+                    assertEquals(label, contract.getAsJsonObject("response").get("text").getAsString(), text);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void catalogReferenceRowsMatchTheStdioHostContracts() throws Exception
+    {
+        var cases = hostCases();
+        try (var fixture = new HeadlessReadFixture())
+        {
+            var catalog = MdClassFactory.eINSTANCE.createCatalog();
+            catalog.setName("Catalog");
+            fixture.config.getCatalogs().add(catalog);
+            var form = MdClassFactory.eINSTANCE.createCatalogForm();
+            form.setName("ItemForm");
+            catalog.getForms().add(form);
+            catalog.setDefaultObjectForm(form);
+            for (boolean full : List.of(true, false))
+            {
+                String label = full ? "details-full" : "details-assignable";
+                var context = new MetadataDetailsRead.RenderContext(fixture.project(),
+                    MetadataScope.ofConfiguration(fixture.config), fixture.model, "en", full, !full, false, 0);
+                String text = MetadataDetailsRead.readAll("TestConfiguration", List.of("Catalog.Catalog"), context);
+                String expected = cases.getAsJsonObject(label).getAsJsonObject("response").get("text").getAsString();
+                var rows = catalogReferenceRows(text);
+                assertEquals(text, 3, rows.size());
+                assertEquals(label, catalogReferenceRows(expected), rows);
+            }
+        }
+    }
+
+    private static List<String> catalogReferenceRows(String text)
+    {
+        return text.lines().filter(line -> line.startsWith("| basedOn |") || line.startsWith("| owners |")
+            || line.startsWith("| defaultObjectForm |")).toList();
     }
 }

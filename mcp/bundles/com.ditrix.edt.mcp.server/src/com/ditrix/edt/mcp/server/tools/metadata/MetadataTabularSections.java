@@ -47,8 +47,8 @@ final class MetadataTabularSections
     }
 
     /**
-     * Renders a single tabular section: its sub-header, the properties table (Name, Synonym, Comment,
-     * Tool Tip, Fill Checking, and the reflective Use / Line Number Length rows) and its attributes.
+     * Renders the section heading, its property rows (name, synonym, comment, toolTip, fillChecking,
+     * use and lineNumberLength where applicable) and its attributes.
      */
     private void formatTabularSection(StringBuilder sb, BasicTabularSection ts, boolean full, String language)
     {
