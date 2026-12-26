@@ -3430,6 +3430,22 @@ def test_set_default_form_by_short_name_shorthand():
 
 
 @e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_printed_default_form_value_is_writable():
+    # The Current value of one form property goes back into other form properties verbatim.
+    fqn = "Catalog.Catalog"
+    _assert_assignable_current(fqn, "defaultObjectForm", "REFERENCE", "Catalog.Catalog.Form.ItemForm")
+    printed = _assignable_row(fqn, "defaultObjectForm").split("|")[3].strip()
+    for prop, value in (("defaultListForm", printed),
+                        ("defaultChoiceForm", "Справочник.Catalog.Форма.ItemForm")):
+        r = call("modify_metadata", {"projectName": PROJECT, "fqn": fqn,
+                                     "properties": [{"name": prop, "value": value}]})
+        assert_ok(r, "set %s to %s" % (prop, value))
+        assert prop in (r.structured.get("applied") or []), "%s must be applied: %r" % (prop, r.structured)
+        poll_diff_contains("<%s>%s</%s>" % (prop, printed, prop), ctx="%s must reach the owner .mdo" % prop)
+        _assert_assignable_current(fqn, prop, "REFERENCE", printed)
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
 def test_set_default_form_to_nonexistent_form_is_error():
     dp = "E2EMdDefFormBadDp"
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "DataProcessor." + dp}),
