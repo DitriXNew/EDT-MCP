@@ -8,6 +8,8 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.File;
 import java.io.IOException;
@@ -40,6 +42,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.Timeout;
 
+import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com.ditrix.edt.mcp.server.ActivatorSwap;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.base.OperationJob;
 import com.ditrix.edt.mcp.server.utils.ApplicationUpdateJobs;
@@ -51,7 +55,9 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.CancellationOutcome;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.JobSnapshot;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.Status;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
+import com.ditrix.edt.mcp.server.utils.CheckoutReloads;
 import com.ditrix.edt.mcp.server.utils.LocationScrubber;
+import com.ditrix.edt.mcp.server.utils.git.GitModelProject;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -124,6 +130,47 @@ public class GitRepositoryJobsTest
         assertTrue(result.toString(), result.get("success").getAsBoolean()); //$NON-NLS-1$
         assertEquals("git merge side", result.get("command").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
         assertEquals("second", content()); //$NON-NLS-1$
+    }
+
+    @Test
+    public void dirtyModelStopsNativeGitAndWithdrawsAnyReload() throws Exception
+    {
+        IBmModelManager manager = mock(IBmModelManager.class);
+        try (var fixture = GitModelProject.open(repository, PROJECT);
+            var swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager));
+            Git setup = Git.open(workTree()))
+        {
+            var dirty = GitModelProject.model(true);
+            var head = setup.getRepository().resolve("HEAD");
+            AtomicBoolean registered = new AtomicBoolean();
+            when(manager.getModel(fixture.project())).thenAnswer(call -> {
+                registered.set(CheckoutReloads.isPending(PROJECT));
+                return dirty;
+            });
+            for (String command : List.of("checkout -- tracked.txt", "switch side", "pull", "stash branch topic",
+                "merge side", "restore tracked.txt", "cherry-pick side", "revert HEAD", "stash"))
+            {
+                registered.set(false);
+                String before = command.startsWith("checkout") ? "local" : "first";
+                Files.writeString(repository.resolve("tracked.txt"), before + "\n");
+                var args = argv(command);
+                var result = json(GitRepositoryCommand.runGitWith(args, workTree(), change -> {
+                    throw new AssertionError("Unexpected process or refresh for " + command);
+                }));
+                assertFalse(command, result.get("success").getAsBoolean());
+                assertEquals(command, "EDT did not start git " + args.get(1) + ": Unsaved EDT model changes in '"
+                    + PROJECT + "'. Nothing ran. Ask the user to save or discard the edits in EDT. "
+                    + "Retry the same call once that is done.", result.get("error").getAsString());
+                assertUnmarked(result);
+                assertFalse(command, result.has("exitCode"));
+                assertEquals(command, List.of("checkout", "switch", "pull", "stash branch").stream()
+                    .anyMatch(command::startsWith), registered.get());
+                assertFalse(command, CheckoutReloads.isPending(PROJECT));
+                assertEquals(command, "refs/heads/trunk", setup.getRepository().getFullBranch());
+                assertEquals(command, head, setup.getRepository().resolve("HEAD"));
+                assertEquals(command, before + "\n", Files.readString(repository.resolve("tracked.txt")));
+            }
+        }
     }
 
     @Test

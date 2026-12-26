@@ -375,7 +375,7 @@ public class SwitchGitBranchTool implements IMcpTool
         }
         if (outcome.jobError() instanceof GitModelGuard.Refusal refusal)
         {
-            return GitCheckoutJobs.nothingChanged(NAME, refusal.getMessage());
+            return refusal.nothingChanged(NAME);
         }
         if (outcome.jobError() != null)
         {

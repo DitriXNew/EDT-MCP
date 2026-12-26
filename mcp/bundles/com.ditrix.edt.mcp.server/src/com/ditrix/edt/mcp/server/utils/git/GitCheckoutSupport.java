@@ -457,12 +457,17 @@ public final class GitCheckoutSupport
      * (#922): the projects stay registered (and held) until then, and one that never ends is held until the expiry.
      * Package-visible for tests.
      *
-     * @return {@code null} when the Job ended within the wait, otherwise the timed-out or interrupted outcome
+     * @return {@code null} when the Job ended or its start was ruled out, otherwise the timed-out or interrupted outcome
      */
     static CheckoutOutcome awaitCheckoutOrHandOff(Job checkoutJob, long timeoutMillis,
         Supplier<? extends Collection<String>> affected, LateConclusion late)
     {
         CheckoutOutcome unfinished = awaitCheckout(checkoutJob, timeoutMillis, affected);
+        if (checkoutJob instanceof EGitCheckoutJob checkout && checkout.stopBeforeEntry())
+        {
+            // Nothing can run now. The caller releases the registration, even if the Job is still unwinding.
+            return null;
+        }
         if (unfinished != null)
         {
             late.handOff();

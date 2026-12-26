@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils.git;
 
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.core.resources.IProject;
@@ -19,6 +20,8 @@ import org.eclipse.jgit.api.CheckoutResult;
 import org.eclipse.jgit.lib.Repository;
 
 import com.ditrix.edt.mcp.server.host.Log;
+import com.ditrix.edt.mcp.server.utils.PendingInterrupt;
+import com.ditrix.edt.mcp.server.utils.WriteStartGate;
 
 /**
  * Owns one EGit operation and the evidence read by both completion paths.
@@ -32,7 +35,8 @@ final class EGitCheckoutJob extends Job
     private final IProject project;
     private final Repository repository;
     private final BranchOperation operation;
-    private volatile boolean entered;
+    private final WriteStartGate start = WriteStartGate.within(
+        TimeUnit.SECONDS.toMillis(GitCheckoutSupport.CHECKOUT_TIMEOUT_SECONDS));
     private final AtomicReference<Exception> failure = new AtomicReference<>();
 
     EGitCheckoutJob(IProject project, Repository repository, String fullRef)
@@ -41,6 +45,8 @@ final class EGitCheckoutJob extends Job
         this.project = project;
         this.repository = repository;
         operation = new BranchOperation(repository, fullRef);
+        // The caller already holds BranchBindingLock. Acquire EGit's rule before run(), never the lock from run().
+        setRule(operation.getSchedulingRule());
         setUser(false);
         setSystem(true);
     }
@@ -50,21 +56,44 @@ final class EGitCheckoutJob extends Job
     {
         try
         {
-            // Re-enumerate after both the binding lock wait and this Job's own queue.
+            // BranchOperation.execute nests its workspace operation under the rule this Job now holds.
             GitModelGuard.checkCheckout(project, repository.getWorkTree());
-            entered = true;
+            if (monitor.isCanceled() || !start.enter())
+            {
+                return Status.CANCEL_STATUS;
+            }
             operation.execute(monitor);
         }
         catch (CoreException | GitModelGuard.Refusal e)
         {
-            failure.set(e);
+            // A waiter that already stopped this checkout owns the refusal.
+            if (!failure.compareAndSet(null, e))
+            {
+                return Status.CANCEL_STATUS;
+            }
         }
         return Status.OK_STATUS;
     }
 
     boolean entered()
     {
-        return entered;
+        return start.entered();
+    }
+
+    /** A cancelled rule wait can end without run() ever being called. Exclude a later start before reporting it. */
+    boolean stopBeforeEntry()
+    {
+        if (!start.giveUp())
+        {
+            return false;
+        }
+        if (failure.compareAndSet(null, new GitModelGuard.Refusal("The checkout was cancelled before it started")) //$NON-NLS-1$
+            && getState() != Job.NONE)
+        {
+            // The gate has already excluded the write. Cancellation only frees the queue slot.
+            PendingInterrupt.setAside(this::cancel);
+        }
+        return true;
     }
 
     Exception failure()
@@ -74,7 +103,7 @@ final class EGitCheckoutJob extends Job
 
     CheckoutResult checkoutResult()
     {
-        return entered ? operation.getResult(repository) : null;
+        return entered() ? operation.getResult(repository) : null;
     }
 
     /** JGit's status after a late checkout, or {@code null} when it has none (or cannot be read). */

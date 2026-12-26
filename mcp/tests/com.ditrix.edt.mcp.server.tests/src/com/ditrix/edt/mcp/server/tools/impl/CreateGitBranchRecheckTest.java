@@ -11,6 +11,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.nio.file.Files;
@@ -24,7 +26,12 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.jgit.api.Git;
 import org.junit.Test;
 
+import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com.ditrix.edt.mcp.server.ActivatorSwap;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.CheckoutReloads;
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.utils.git.GitModelProject;
 import com.google.gson.JsonParser;
 
 /**
@@ -61,6 +68,43 @@ public class CreateGitBranchRecheckTest
             String answer = create.createBranch(project, repo, "allowed", null, null, null, false);
             assertTrue(answer, JsonParser.parseString(answer).getAsJsonObject().get("created").getAsBoolean());
             assertEquals(repo.resolve("HEAD"), repo.resolve("refs/heads/allowed"));
+        });
+    }
+
+    @Test
+    public void editAfterCreationRefusesCheckoutAndSkipsTheRequestedBinding() throws Exception
+    {
+        withRepository(git -> {
+            var repo = git.getRepository();
+            var manager = mock(IBmModelManager.class);
+            try (var fixture = GitModelProject.open(repo.getWorkTree().toPath(), "Created1592");
+                var swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager)))
+            {
+                var project = fixture.project();
+                var clean = GitModelProject.model(false);
+                var dirty = GitModelProject.model(true);
+                when(manager.getModel(project)).thenAnswer(call ->
+                    repo.exactRef("refs/heads/topic") == null ? clean : dirty);
+                String answer = new CreateGitBranchTool().createBranch(project, repo, "topic", null, 45, "app", true);
+                var json = JsonParser.parseString(answer).getAsJsonObject();
+                assertFalse(answer, json.get("success").getAsBoolean());
+                assertTrue(answer, json.get(ToolResult.KEY_MUTATION_COMMITTED).getAsBoolean());
+                assertFalse(answer, json.has(ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN));
+                assertTrue(answer, json.get("created").getAsBoolean());
+                assertFalse(answer, json.get("checkedOut").getAsBoolean());
+                assertFalse(answer, json.has("bound"));
+                String error = json.get("error").getAsString();
+                assertTrue(error, error.contains("Unsaved EDT model changes in 'Created1592'. "
+                    + "Ask the user to save or discard the edits in EDT. The branch is not checked out"));
+                assertTrue(error, error.contains("application 'app' was not attached"));
+                assertFalse(error, error.contains("Retry the same call"));
+                verify(clean).getAllLocalContexts();
+                verify(dirty).getAllLocalContexts();
+                verify(EdtAccess.applications(), never()).getInfobaseAssociationManager();
+                assertFalse(CheckoutReloads.isPending(project.getName()));
+                assertEquals("refs/heads/master", repo.getFullBranch());
+                assertEquals(repo.resolve("HEAD"), repo.resolve("refs/heads/topic"));
+            }
         });
     }
 

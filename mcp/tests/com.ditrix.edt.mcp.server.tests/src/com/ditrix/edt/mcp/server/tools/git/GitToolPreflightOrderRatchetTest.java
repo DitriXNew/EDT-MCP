@@ -20,9 +20,9 @@ import org.junit.Test;
 
 
 /**
- * Ratchet for the ORDER of the two gates {@code GitRepositoryCommand.execute()} runs: the read-only pre-flight
+ * Ratchet for the ORDER of the gates {@code GitRepositoryCommand.execute()} runs: the read-only pre-flight
  * ({@code preflightRefusal}, which refuses an operand outside the work tree and a stored remote
- * whose credential cannot be masked - issue #314) must run BEFORE the destructive-consent gate
+ * whose credential cannot be masked - issue #314) and the model check must run BEFORE the destructive-consent gate
  * ({@code requireConsentFor}).
  * <p>
  * Why a ratchet at all: {@code execute()} needs a resolved EDT project, so no unit test can drive
@@ -36,7 +36,7 @@ import org.junit.Test;
  * <p>
  * It reads the COMPILED method rather than the source, so a call that was commented out, moved into
  * a branch that is never taken from there, or left behind in a stale javadoc cannot satisfy it: the
- * two {@code invokestatic} instructions have to be in {@code execute()}'s bytecode, in that order.
+ * {@code invokestatic} instructions have to be in {@code execute()}'s bytecode, in that order.
  * The class file is read as a resource ({@link Class#getResourceAsStream}), the way
  * {@link BareErrorStringRatchetTest} reads constant pools; JaCoCo instruments classes as they are
  * LOADED and never rewrites the file, so what is parsed here is javac's own output.
@@ -89,16 +89,19 @@ public class GitToolPreflightOrderRatchetTest
             !bodies.isEmpty() && bodies.get(0).length > 0);
 
         int preFlightAt = -1;
+        int modelsAt = -1;
         int consentAt = -1;
         for (byte[] body : bodies)
         {
             List<StaticCall> calls = gitTool.staticCallsIn(body, COMMAND);
             int preFlight = firstOffsetOf(calls, PRE_FLIGHT_CALLS);
             int consent = firstOffsetOf(calls, List.of(CONSENT_CALL));
-            // A bridge or a synthetic sibling carries neither call; the real execute() carries both.
+            // Require the model check in the same body as the other gates.
             if (preFlight >= 0 || consent >= 0)
             {
                 preFlightAt = preFlight;
+                modelsAt = firstOffsetOf(gitTool.staticCallsIn(body, GitRefresh.class.getSimpleName()),
+                    List.of("checkModels"));
                 consentAt = consent;
             }
         }
@@ -113,6 +116,8 @@ public class GitToolPreflightOrderRatchetTest
             + "command this tool refuses anyway must fail on its own error instead of sitting in " //$NON-NLS-1$
             + "front of a human (or burning the consent timeout) for a call that could never run.", //$NON-NLS-1$
             preFlightAt < consentAt);
+        assertTrue("GitRefresh.checkModels must run after preflight and before consent",
+            preFlightAt < modelsAt && modelsAt < consentAt);
     }
 
     @Test

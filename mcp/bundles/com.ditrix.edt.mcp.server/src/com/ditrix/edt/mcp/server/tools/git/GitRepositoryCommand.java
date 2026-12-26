@@ -23,7 +23,6 @@ import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.ConsentPreview;
 import com.ditrix.edt.mcp.server.utils.DestructiveConsentGate;
-import com.ditrix.edt.mcp.server.utils.git.GitCheckoutJobs;
 import com.ditrix.edt.mcp.server.utils.git.GitCheckoutSupport;
 import com.ditrix.edt.mcp.server.utils.git.GitModelGuard;
 import com.ditrix.edt.mcp.server.utils.git.GitRepositoryResolver;
@@ -377,7 +376,7 @@ final class GitRepositoryCommand
 
     private static String modelRefusal(List<String> argv, GitModelGuard.Refusal refusal)
     {
-        return GitCheckoutJobs.nothingChanged("git " + argv.get(1), refusal.getMessage()); //$NON-NLS-1$
+        return refusal.nothingChanged("git " + argv.get(1)); //$NON-NLS-1$
     }
 
     /**

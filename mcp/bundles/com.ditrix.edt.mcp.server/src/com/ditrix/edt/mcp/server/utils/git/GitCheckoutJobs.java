@@ -52,7 +52,7 @@ public final class GitCheckoutJobs
 
     /** What {@code cancel_job} does to such a job. */
     public static final String CANCEL_SCOPE = "cancel_job stops it only while it waits for the branch-binding lock; " //$NON-NLS-1$
-        + "once the checkout is scheduled the working tree is being rewritten and the job runs to its end."; //$NON-NLS-1$
+        + "once the checkout is scheduled the job runs to its end."; //$NON-NLS-1$
 
     /** Where to look when an answer is lost or unclear. */
     public static final String WHAT_TO_CHECK = "list_git_branches shows the branch checked out now, and list_projects " //$NON-NLS-1$
@@ -121,8 +121,8 @@ public final class GitCheckoutJobs
                 return false;
             }
             committed = true;
-            reached("The checkout is scheduled: the working tree is being rewritten (up to " //$NON-NLS-1$
-                + GitCheckoutSupport.CHECKOUT_TIMEOUT_SECONDS + " s). From here the job is not cancellable."); //$NON-NLS-1$
+            reached("The checkout is scheduled and may take up to " //$NON-NLS-1$
+                + GitCheckoutSupport.CHECKOUT_TIMEOUT_SECONDS + " s. From here the job is not cancellable."); //$NON-NLS-1$
             return true;
         }
 
@@ -323,7 +323,12 @@ public final class GitCheckoutJobs
      */
     public static String nothingChanged(String tool, String reason)
     {
+        return nothingChanged(tool, reason, McpConstants.NOTHING_RAN_RETRY_IS_SAFE);
+    }
+
+    static String nothingChanged(String tool, String reason, String advice)
+    {
         return ToolResult.error(String.format(Locale.ROOT, McpConstants.EDT_DID_NOT_START, tool, reason) + " " //$NON-NLS-1$
-            + McpConstants.NOTHING_RAN_RETRY_IS_SAFE).toJson();
+            + advice).toJson();
     }
 }

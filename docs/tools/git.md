@@ -72,7 +72,9 @@ A minimal, deliberately-small set - inspection and the dev loop:
 Anything else is **rejected** with an actionable error naming the supported set. Deliberately excluded: `config` (it can set `core.sshCommand`/aliases = arbitrary code), `clean` / `gc` / `reset` (irrecoverable data loss), `rebase` (its `--exec`/`-x` runs a command per step), `submodule` / `worktree` / `filter-branch` / `daemon` / `credential`.
 
 ## Unsaved EDT changes
-Before rewriting files, the tool checks for unsaved model changes in all open EDT projects under the work tree, including extensions and external objects. It checks before asking for consent and again just before starting Git, including after a job waits in the queue. If a model has unsaved changes or cannot be read, the command stops. Save or discard the edits in EDT, or wait for `list_projects` to show a loading project as ready, then retry.
+**Save module text first.** The tool does not check for unsaved text in module editors.
+
+In windowed EDT, the tool checks open projects under the work tree, including extensions and external objects, before asking for consent and again just before starting Git. It skips a project if its EDT context never started and it has no registered model. Unsaved model changes or an unreadable model stop the command. Ask the user to save or discard edits in EDT. If a project is starting or restarting, wait for `list_projects` to show it as ready before retrying. Headless EDT skips this editor check.
 
 This applies to `checkout` (including `checkout -- <path>`), `switch`, `pull` (including `--rebase`), `merge`, `cherry-pick`, `revert`, work tree restores and stash operations that can change files (including plain `stash`, `push`, `save`, `apply`, `pop` and `branch`). Reads, `fetch`, `stash list`, `stash show` and a simple index-only `restore --staged -- <path>` skip this check. If the options leave it unclear whether files can change, save your edits first.
 

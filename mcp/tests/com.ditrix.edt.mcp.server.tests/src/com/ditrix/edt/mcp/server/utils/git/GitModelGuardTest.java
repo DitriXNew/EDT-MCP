@@ -2,9 +2,12 @@
 // Copyright (C) 2026 DitriX
 package com.ditrix.edt.mcp.server.utils.git;
 
+import static com.ditrix.edt.mcp.server.utils.git.GitModelProject.model;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -13,23 +16,27 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jgit.api.Git;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-import com._1c.g5.v8.bm.core.IBmTransaction;
-import com._1c.g5.v8.bm.integration.IBmLocalEditingContext;
 import com._1c.g5.v8.bm.integration.IBmModel;
-import com._1c.g5.v8.bm.integration.IBmTask;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com.ditrix.edt.mcp.server.ActivatorSwap;
+import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.CheckoutReloads;
+import com.ditrix.edt.mcp.server.utils.EdtAccess;
+import com.ditrix.edt.mcp.server.utils.McpJobs;
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.NotReadyReason;
 
 public class GitModelGuardTest
 {
@@ -40,17 +47,46 @@ public class GitModelGuardTest
     @Rule
     public TemporaryFolder temporary = new TemporaryFolder();
 
+    private final IBmModelManager manager = mock(IBmModelManager.class);
+    private ActivatorSwap swap;
+
+    @Before
+    public void installManager() throws Exception
+    {
+        swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager));
+    }
+
+    @After
+    public void restoreManager() throws Exception
+    {
+        swap.close();
+    }
+
+    @Test
+    public void onlyWindowedHostsInspectEditors() throws Exception
+    {
+        IProject base = project("Base", CONFIGURATION);
+        GitModelGuard.check(HostKind.HEADLESS, () -> {
+            throw new AssertionError("Headless host enumerated projects");
+        });
+        IBmModel dirty = model(true);
+        when(manager.getModel(base)).thenReturn(dirty);
+        var refusal = assertThrows(GitModelGuard.Refusal.class,
+            () -> GitModelGuard.check(HostKind.WINDOWED, () -> List.of(base)));
+        assertEquals("Unsaved EDT model changes in 'Base'", refusal.getMessage());
+    }
+
     @Test
     public void dirtySiblingsBlockACleanAddressedProjectAndAreNamedInOrder() throws Exception
     {
         IProject base = project("Base", CONFIGURATION);
         IProject extension = project("Tests", EXTENSION);
         IProject external = project("Reports", EXTERNAL);
-        var models = Map.of(base, model(false), extension, model(true), external, model(true));
-        assertEquals("Unsaved EDT model changes in 'Tests'. Save or discard the edits in EDT before retrying",
-            GitModelGuard.refusal(List.of(base, extension), models::get));
-        assertEquals("Unsaved EDT model changes in 'Reports', 'Tests'. Save or discard the edits in EDT before retrying",
-            GitModelGuard.refusal(List.of(base, extension, external), models::get));
+        when(manager.getModel(any(IProject.class))).thenAnswer(call -> model(call.getArgument(0) != base));
+        assertEquals("Unsaved EDT model changes in 'Tests'",
+            GitModelGuard.refusal(List.of(base, extension), p -> NotReadyReason.NONE).getMessage());
+        assertEquals("Unsaved EDT model changes in 'Reports', 'Tests'",
+            GitModelGuard.refusal(List.of(base, extension, external), p -> NotReadyReason.NONE).getMessage());
     }
 
     @Test
@@ -62,19 +98,30 @@ public class GitModelGuardTest
             throw new AssertionError("Unexpected model lookup for " + p.getName());
         }));
         verify(closed, never()).getDescription();
+        verify(manager, never()).getModel(any(IProject.class));
     }
 
     @Test
-    public void unregisteredModelBlocksOnlyUntilItCanBeRead() throws Exception
+    public void onlyAKnownUnstartedContextCanPassWithoutARegisteredModel() throws Exception
     {
         IProject loading = project("Loading", EXTERNAL);
-        assertEquals("Could not verify unsaved EDT model changes in 'Loading'. "
-            + "Check list_projects and retry once the projects are ready",
-            GitModelGuard.refusal(List.of(loading), p -> null));
+        assertNull(GitModelGuard.refusal(List.of(loading), p -> NotReadyReason.CONTEXT_NOT_STARTED));
+        for (var state : List.of(NotReadyReason.CONTEXT_STARTING, NotReadyReason.CONTEXT_RESTARTING,
+            NotReadyReason.MANAGER_UNAVAILABLE, NotReadyReason.MODEL_NOT_REGISTERED, NotReadyReason.NONE))
+        {
+            assertEquals(state.name(), "Could not verify unsaved EDT model changes in 'Loading'. "
+                + "Wait for list_projects to show the projects as ready",
+                GitModelGuard.refusal(List.of(loading), p -> state).getMessage());
+        }
         IBmModel ready = model(false);
-        assertNull(GitModelGuard.refusal(List.of(loading), p -> ready));
+        when(manager.getModel(loading)).thenReturn(ready);
+        assertNull(GitModelGuard.refusal(List.of(loading), p -> NotReadyReason.CONTEXT_STARTING));
         verify(ready).executeReadonlyTask(any());
         verify(ready).getAllLocalContexts();
+        when(EdtAccess.projects().getBmModelManager()).thenReturn(null);
+        assertEquals("Could not verify unsaved EDT model changes in 'Loading'. "
+            + "Wait for list_projects to show the projects as ready",
+            GitModelGuard.refusal(List.of(loading), p -> NotReadyReason.CONTEXT_NOT_STARTED).getMessage());
     }
 
     @Test
@@ -88,16 +135,13 @@ public class GitModelGuardTest
         IBmModel unreadable = model(false);
         when(unreadable.getAllLocalContexts()).thenThrow(new IllegalStateException("private model text"));
         IBmModel edited = model(true);
-        String result = GitModelGuard.refusal(List.of(unknown, dirty, broken, absent), p -> {
-            if (p == absent)
-            {
-                throw new IllegalStateException("private service text");
-            }
-            return p == dirty ? edited : unreadable;
-        });
-        assertEquals("Unsaved EDT model changes in 'Dirty'. Save or discard the edits in EDT before retrying. "
+        when(manager.getModel(absent)).thenThrow(new IllegalStateException("private service text"));
+        when(manager.getModel(dirty)).thenReturn(edited);
+        when(manager.getModel(broken)).thenReturn(unreadable);
+        var result = GitModelGuard.refusal(List.of(unknown, dirty, broken, absent), p -> NotReadyReason.CONTEXT_NOT_STARTED);
+        assertEquals("Unsaved EDT model changes in 'Dirty'. "
             + "Could not verify unsaved EDT model changes in 'Absent', 'Broken', 'Unknown'. "
-            + "Check list_projects and retry once the projects are ready", result);
+            + "Wait for list_projects to show the projects as ready", result.getMessage());
     }
 
     @Test
@@ -107,10 +151,8 @@ public class GitModelGuardTest
         AtomicBoolean admitted = new AtomicBoolean();
         IBmModel clean = model(false);
         IBmModel dirty = model(true);
-        IBmModelManager manager = mock(IBmModelManager.class);
         when(manager.getModel(project)).thenAnswer(call -> admitted.get() ? dirty : clean);
-        try (var swap = ActivatorSwap.install(activator -> when(activator.getBmModelManager()).thenReturn(manager));
-            Git git = Git.init().setDirectory(temporary.newFolder()).setInitialBranch("trunk").call())
+        try (Git git = Git.init().setDirectory(temporary.newFolder()).setInitialBranch("trunk").call())
         {
             git.commit().setMessage("base").setAllowEmpty(true).setAuthor("t", "t@example.invalid")
                 .setCommitter("t", "t@example.invalid").call();
@@ -137,6 +179,76 @@ public class GitModelGuardTest
         }
     }
 
+    @Test
+    public void checkoutReadsEditsMadeWhileWaitingForTheWorkspaceRule() throws Exception
+    {
+        waitForProjectRule(false);
+    }
+
+    @Test
+    public void cancellingTheRuleWaitPreventsCheckoutAndReportsNothingRan() throws Exception
+    {
+        waitForProjectRule(true);
+    }
+
+    private void waitForProjectRule(boolean cancel) throws Exception
+    {
+        try (Git git = Git.init().setDirectory(temporary.newFolder()).setInitialBranch("trunk").call();
+            var fixture = GitModelProject.open(git.getRepository().getWorkTree().toPath(), "Held1592"))
+        {
+            git.commit().setMessage("base").setAllowEmpty(true).setAuthor("t", "t@example.invalid")
+                .setCommitter("t", "t@example.invalid").call();
+            git.branchCreate().setName("target").call();
+            var repo = git.getRepository();
+            var project = fixture.project();
+            var clean = model(false);
+            var dirty = model(true);
+            when(manager.getModel(project)).thenReturn(clean);
+            assertNull(GitModelGuard.checkoutRefusal("switch_git_branch", project, repo.getWorkTree()));
+            var job = new EGitCheckoutJob(project, repo, "refs/heads/target");
+            assertNotNull(job.getRule());
+            assertTrue(job.getRule().contains(project));
+            assertTrue(BranchBindingLock.tryLock());
+            try
+            {
+                Job.getJobManager().beginRule(project, null);
+                try
+                {
+                    McpJobs.schedule(job);
+                    assertEquals(Job.WAITING, job.getState());
+                    if (cancel)
+                    {
+                        var late = new GitCheckoutSupport.LateConclusion(() -> {
+                            throw new AssertionError("A cancelled wait needs no late checkout");
+                        });
+                        assertNull(GitCheckoutSupport.awaitCheckoutOrHandOff(job, 0, () -> List.of(project.getName()), late));
+                        late.jobEnded();
+                    }
+                    else
+                    {
+                        when(manager.getModel(project)).thenReturn(dirty);
+                    }
+                }
+                finally
+                {
+                    Job.getJobManager().endRule(project);
+                }
+                assertTrue(job.join(30_000, null));
+            }
+            finally
+            {
+                BranchBindingLock.unlock();
+            }
+            assertFalse(job.entered());
+            assertTrue(job.failure() instanceof GitModelGuard.Refusal);
+            var refusal = (GitModelGuard.Refusal)job.failure();
+            assertEquals(cancel ? "The checkout was cancelled before it started" : "Unsaved EDT model changes in 'Held1592'",
+                refusal.getMessage());
+            assertTrue(refusal.nothingChanged("switch_git_branch").contains("Nothing ran."));
+            assertEquals("refs/heads/trunk", repo.getFullBranch());
+        }
+    }
+
     private static IProject project(String name, String... natures) throws Exception
     {
         IProjectDescription description = mock(IProjectDescription.class);
@@ -146,18 +258,5 @@ public class GitModelGuardTest
         when(project.isOpen()).thenReturn(true);
         when(project.getDescription()).thenReturn(description);
         return project;
-    }
-
-    private static IBmModel model(boolean dirty)
-    {
-        IBmLocalEditingContext context = mock(IBmLocalEditingContext.class);
-        when(context.isDirty()).thenReturn(dirty);
-        IBmModel model = mock(IBmModel.class);
-        when(model.getAllLocalContexts()).thenReturn(List.of(context));
-        when(model.executeReadonlyTask(any())).thenAnswer(call -> {
-            IBmTask<?> task = call.getArgument(0);
-            return task.execute(mock(IBmTransaction.class), null);
-        });
-        return model;
     }
 }

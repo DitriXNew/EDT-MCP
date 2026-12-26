@@ -8,9 +8,11 @@ Create a local Git branch for `projectName`, optionally check it out and attach 
 - `setDefault` (only meaningful with `applicationId`, default false): also make the attached application the branch context's default infobase. EDT records a default only for an infobase that is also bound to the CHECKED-OUT branch, so it takes effect together with `checkout: true` (the binding is made after the checkout). Without a checkout - unless the checked-out branch already has this base bound - the base is still attached and `bound` is still reported, but `message` says the default was not recorded - set it with `set_branch_infobase` once the branch is checked out. `bound.defaultInfobase` shows EDT's actual default: with a single bound base EDT reports that base even when no default was recorded.
 
 ## Unsaved EDT changes
-With `checkout: true`, the tool checks all open EDT projects that share the checkout, including extensions and external objects. If a model has unsaved changes or cannot be read, the tool stops before creating the branch. Save or discard the edits in EDT, or wait for `list_projects` to show the project as ready, then retry. Creating a branch without checkout skips this check.
+**Save module text before checkout.** The tool does not check for unsaved text in module editors.
 
-The checkout job checks again just before it runs. If the check now fails, the error reports `created: true`, `checkedOut: false` and `mutationCommitted: true`. The work tree and infobase bindings stay unchanged. After resolving the cause, use `switch_git_branch` for the existing branch and `set_branch_infobase` if you requested a binding.
+With `checkout: true`, windowed EDT checks open projects that share the checkout, including extensions and external objects. It skips a project if its EDT context never started and it has no registered model. Unsaved model changes or an unreadable model stop the call before branch creation. Ask the user to save or discard edits in EDT. If a project is starting or restarting, wait for `list_projects` to show it as ready before retrying. Headless EDT and branch creation without checkout skip this editor check.
+
+The checkout job checks again after acquiring the workspace rule. If this check fails or the wait for the rule times out or is cancelled, the error reports `created: true`, `checkedOut: false` and `mutationCommitted: true`. The work tree and infobase bindings stay unchanged. After resolving the cause, use `switch_git_branch` for the existing branch and `set_branch_infobase` if you requested a binding.
 
 ## What happens on success
 Once `branch` itself is created, that is FINAL - nothing after it can turn the result into a total failure. The result is:

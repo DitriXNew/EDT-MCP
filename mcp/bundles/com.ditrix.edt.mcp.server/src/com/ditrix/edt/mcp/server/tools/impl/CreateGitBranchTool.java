@@ -423,14 +423,14 @@ public class CreateGitBranchTool implements IMcpTool
     }
 
     /**
-     * The answer when the branch was created but its checkout was never scheduled: the creation committed, the
+     * The answer when the branch was created but its checkout never started: the creation committed, the
      * checkout and the attach did not happen. Package-visible for tests.
      */
     static String notCheckedOutError(String branch, String startPoint, String applicationId, String why)
     {
         boolean attaches = applicationId != null && !applicationId.isEmpty();
         return ToolResult.errorAfterMutation(BRANCH + branch + WAS_CREATED_FROM + startPoint + "', but " + why //$NON-NLS-1$
-            + ": the branch is not checked out and the working tree was not touched" //$NON-NLS-1$
+            + ". The branch is not checked out and the working tree was not touched" //$NON-NLS-1$
             + (attaches ? ", and application '" + applicationId + "' was not attached" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + ". Check it out with switch_git_branch" //$NON-NLS-1$
             + (attaches ? " and attach the application with set_branch_infobase" : "") //$NON-NLS-1$ //$NON-NLS-2$
@@ -490,7 +490,7 @@ public class CreateGitBranchTool implements IMcpTool
             if (outcome.jobError() instanceof GitModelGuard.Refusal refusal)
             {
                 return notCheckedOutError(made.branch(), made.startPoint(), made.applicationId(),
-                    "EDT refused the checkout. " + refusal.getMessage()); //$NON-NLS-1$
+                    "EDT refused the checkout. " + refusal.afterCreation()); //$NON-NLS-1$
             }
             CheckoutState state = checkoutState(outcome, repo, made.branch(), warnings, steps);
             if (state == CheckoutState.ABANDONED)
