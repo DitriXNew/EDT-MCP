@@ -222,6 +222,10 @@ public class MetadataPropertyApplierTest
         Subsystem sales = nested("Sales", null, config);
         Subsystem orders = nested("Orders", sales, config);
         Subsystem backlog = nested("Backlog", orders, config);
+        var option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.getContent().add(backlog);
+        assertEquals("Subsystem.Sales.Subsystem.Orders.Subsystem.Backlog",
+            MetadataPropertyIntrospector.find(option, "content").collectionItems.get(0).identity());
 
         assertSame(orders, MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null,
             "Subsystem.Sales.Subsystem.Orders"));
