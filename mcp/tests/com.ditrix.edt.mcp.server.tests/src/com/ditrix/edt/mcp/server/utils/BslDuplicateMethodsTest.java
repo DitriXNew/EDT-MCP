@@ -142,6 +142,20 @@ public class BslDuplicateMethodsTest
         assertEquals(BslDuplicateMethods.Kind.DUPLICATE, groups.get(0).kind);
     }
 
+    /** A no-break space after the ampersand is whitespace: the directive still counts, in both dialects. */
+    @Test
+    public void aDirectiveAfterANoBreakSpaceIsStillCompared()
+    {
+        for (String directive : List.of("AtClient", "НаКлиенте")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String spaced = "&\u00A0" + directive + "\nProcedure P()\nEndProcedure\n\n"; //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(BslDuplicateMethods.Kind.POSSIBLE,
+                BslDuplicateMethods.find(lines(spaced + "Procedure P()\nEndProcedure")).get(0).kind); //$NON-NLS-1$
+            assertEquals(BslDuplicateMethods.Kind.DUPLICATE,
+                BslDuplicateMethods.find(lines(spaced + "&AtClient\nProcedure P()\nEndProcedure")).get(0).kind); //$NON-NLS-1$
+        }
+    }
+
     /** A second #Else after the block's #Else is malformed: it grants no new arm, so the copies are not exclusive. */
     @Test
     public void aSecondElseGrantsNoNewArm()

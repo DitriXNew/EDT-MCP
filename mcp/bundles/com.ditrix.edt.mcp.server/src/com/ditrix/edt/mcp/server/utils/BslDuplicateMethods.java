@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.BSL_SPACE;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -162,7 +164,8 @@ public final class BslDuplicateMethods
             "AtClientAtServer")); //$NON-NLS-1$
 
     /** An annotation word on a (masked) preamble line. */
-    private static final Pattern ANNOTATION = Pattern.compile("&\\s*([\\p{L}_][\\p{L}\\p{N}_]*)"); //$NON-NLS-1$
+    private static final Pattern ANNOTATION = Pattern.compile(
+        "&" + BSL_SPACE + "*([\\p{L}_][\\p{L}\\p{N}_]*)"); //$NON-NLS-1$ //$NON-NLS-2$
 
     private BslDuplicateMethods()
     {
