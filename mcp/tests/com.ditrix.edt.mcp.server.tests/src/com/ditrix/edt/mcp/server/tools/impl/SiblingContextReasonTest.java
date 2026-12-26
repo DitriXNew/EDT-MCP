@@ -16,11 +16,13 @@ import static org.mockito.Mockito.when;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
+import org.eclipse.core.runtime.IStatus;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -33,7 +35,9 @@ import com._1c.g5.v8.dt.core.platform.IDtProjectManager;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com.ditrix.edt.mcp.server.Activator;
+import com.ditrix.edt.mcp.server.PluginLog;
 import com.ditrix.edt.mcp.server.utils.AdoptedModuleStateTestFixtures;
+import com.ditrix.edt.mcp.server.utils.BackgroundJobAdmission;
 import com.ditrix.edt.mcp.server.utils.LanguageToolJobs;
 import com.ditrix.edt.mcp.server.utils.ProjectContext;
 import com.e1c.g5.v8.dt.check.ICheckScheduler;
@@ -166,13 +170,23 @@ public class SiblingContextReasonTest
     }
 
     public record Language(String getLanguageCode) { }
-    public record Translation(List<Language> getInterfaceLanguages, Language getDefaultLanguage) { }
+    public record Translation(List<?> getInterfaceLanguages, Language getDefaultLanguage) { }
     public record Manager(Translation translation)
     {
         public Translation getProject(IProject source)
         {
             assertEquals("Demo", source.getName());
             return translation;
+        }
+    }
+
+    public static class Actions
+    {
+        public void synchronizeProject(IDtProject source, List<String> codes) { throw new AssertionError(); }
+        public void generateTranslationStrings(IDtProject source, List<String> codes, String storage, String provider,
+            java.nio.file.Path files, boolean model, boolean ui, String mode, boolean check, Map<String, String> filter)
+        {
+            throw new AssertionError();
         }
     }
 
@@ -184,8 +198,8 @@ public class SiblingContextReasonTest
         IConfigurationProvider provider = mock(IConfigurationProvider.class);
         when(activator.getConfigurationProvider()).thenReturn(provider);
         when(provider.getConfiguration(project)).thenReturn(MdClassFactory.eINSTANCE.createConfiguration());
-        when(activator.getGenerateTranslationStringsApi()).thenReturn(new Object());
-        when(activator.getSynchronizeProjectApi()).thenReturn(new Object());
+        when(activator.getGenerateTranslationStringsApi()).thenReturn(new Actions());
+        when(activator.getSynchronizeProjectApi()).thenReturn(new Actions());
         when(activator.getTranslatingProjectManager()).thenReturn(new Manager(translation));
     }
 
@@ -193,18 +207,66 @@ public class SiblingContextReasonTest
     public void missingTranslationProjectRefusesBothActionsWithoutMutationMarkers() throws Exception
     {
         setUpTranslation(null);
-        String reason = " failed: Project 'Demo' is not set up for translation in LanguageTool. "
-            + "Check the project's translation settings and target languages in EDT. Nothing was changed.";
+        assertRegistryRefusal(new Manager(null));
+    }
+
+    private static JsonObject unavailable(String action)
+    {
         JsonObject expected = new JsonObject();
         expected.addProperty("success", false);
-        expected.addProperty("error", "Translate configuration" + reason);
-        assertEquals(expected, JsonParser.parseString(LanguageToolJobs.targetError(project, List.of("en"),
-            "Translate configuration")));
-        assertEquals(expected, JsonParser.parseString(
-            new TranslateConfigurationTool().execute(translationParams(), ignored -> context)));
-        expected.addProperty("error", "Generate translation strings" + reason);
-        assertEquals(expected, JsonParser.parseString(
-            new GenerateTranslationStringsTool().execute(translationParams(), ignored -> context)));
+        expected.addProperty("error", action + " failed: Cannot check targetLanguages [en] for project 'Demo' in LanguageTool. "
+            + "Check the project's translation settings and target languages in EDT and use a compatible "
+            + "LanguageTool version. Nothing was changed.");
+        return expected;
+    }
+
+    private static BackgroundJobAdmission unexpectedAdmission()
+    {
+        throw new AssertionError("LanguageTool must not be called with an unchecked registry");
+    }
+
+    private void assertRegistryRefusal(Object manager) throws Exception
+    {
+        when(activator.getTranslatingProjectManager()).thenReturn(manager);
+        assertBothRefuse();
+        assertEquals(unavailable("Translate configuration"), JsonParser.parseString(
+            LanguageToolJobs.targetError(project, List.of("en"), "Translate configuration")));
+    }
+
+    private void assertBothRefuse()
+    {
+        try (PluginLog log = PluginLog.of(status -> status.matches(IStatus.ERROR)))
+        {
+            String generated = new GenerateTranslationStringsTool().execute(translationParams(), ignored -> context,
+                SiblingContextReasonTest::unexpectedAdmission);
+            String translated = new TranslateConfigurationTool().execute(translationParams(), ignored -> context,
+                SiblingContextReasonTest::unexpectedAdmission);
+            assertEquals(unavailable("Generate translation strings"), JsonParser.parseString(generated));
+            assertEquals(unavailable("Translate configuration"), JsonParser.parseString(translated));
+            assertEquals(List.of(), log.records());
+        }
+    }
+
+    @Test
+    public void nullLanguageAfterAMatchRefusesBothActions() throws Exception
+    {
+        setUpTranslation(null);
+        Language en = new Language("en");
+        assertRegistryRefusal(new Manager(new Translation(Arrays.asList(en, null), en)));
+    }
+
+    @Test
+    public void malformedLanguageDataCannotBeSkipped() throws Exception
+    {
+        setUpTranslation(null);
+        Language en = new Language("en");
+        assertRegistryRefusal(new Manager(new Translation(null, en)));
+        assertRegistryRefusal(new Manager(new Translation(List.of(en), null)));
+        assertRegistryRefusal(new Manager(new Translation(List.of(), null)));
+        assertRegistryRefusal(new Manager(new Translation(List.of("en"), en)));
+        assertRegistryRefusal(new Manager(new Translation(List.of(new Language(null)), en)));
+        assertRegistryRefusal(new Manager(new Translation(List.of(en), new Language(null))));
+        assertRegistryRefusal(new Manager(new Translation(List.of(en), new Language(" "))));
     }
 
     @Test
@@ -225,8 +287,8 @@ public class SiblingContextReasonTest
     @Test
     public void missingTranslationRegistryDoesNotAllowUncheckedTargets() throws Exception
     {
-        assertEquals("Cannot check targetLanguages for Demo. Check the LanguageTool installation and retry.",
-            error(LanguageToolJobs.targetError(project, List.of("en"), "Translate configuration")));
+        setUpTranslation(null);
+        assertRegistryRefusal(null);
     }
 
     private void makePlain() throws Exception

@@ -80,6 +80,7 @@ from harness import (
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="generate_translation_strings", kind="write-metadata")
 def test_unknown_targets_are_refused_together_before_admission():
+    """The unconfigured fixture must refuse both codes without starting a job or leaking a reflection failure."""
     r = languagetool_call("generate_translation_strings", {
         "projectName": PROJECT, "targetLanguages": ["xx", "zz"], "waitSeconds": 0,
     })

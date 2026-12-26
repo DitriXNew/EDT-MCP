@@ -4143,16 +4143,18 @@ def assert_translation_target_refusal(r, action, project, codes):
     want = (f"{action} failed: Unknown targetLanguages for {project}: {codes}. "
             "Use exact language codes configured in LanguageTool. Nothing was changed.")
     err = assert_error(r, action)
-    # Only an unpinned bundle can return null instead of a placeholder translation project.
-    if not LANGUAGETOOL_EXPECTED and "is not set up for translation" in err:
-        want = (f"{action} failed: Project '{project}' is not set up for translation in LanguageTool. "
-                "Check the project's translation settings and target languages in EDT. Nothing was changed.")
+    # The unconfigured fixture in the pinned workflow has a placeholder with no default language.
+    if LANGUAGETOOL_EXPECTED or "Cannot check targetLanguages" in err:
+        want = (f"{action} failed: Cannot check targetLanguages [{codes}] for project '{project}' in LanguageTool. "
+                "Check the project's translation settings and target languages in EDT and use a compatible "
+                "LanguageTool version. Nothing was changed.")
     if err != want or not isinstance(r.structured, dict) or r.structured.get("success") is not False \
             or r.structured != {"success": False, "error": want}:
         raise E2EAssertion(f"expected unmarked target refusal {want!r}, got {err!r}, {r.structured!r}")
     assert_not_contains(r.text, "status: success", action)
     assert_not_contains(r.text, "jobId:", action)
     assert_not_contains(r.text, "NullPointerException", action)
+    assert_not_contains(r.text, "LanguageTool API mismatch", action)
 
 
 def assert_languagetool_error(r, action, api, project):
@@ -4173,7 +4175,7 @@ def assert_languagetool_error(r, action, api, project):
         raise E2EAssertion("get_translation_project_info does not answer with its info, so LanguageTool is not "
                            "usable here and this call must return the not-available sentinel, got: %r" % err[:300])
     prefix = action + " failed: "
-    if LANGUAGETOOL_EXPECTED or "is not set up for translation" in err:
+    if LANGUAGETOOL_EXPECTED or "targetLanguages" in err or "is not set up for translation" in err:
         assert_translation_target_refusal(r, action, project, "en")
         return
     if not err.startswith(prefix) or project not in err[len(prefix):]:

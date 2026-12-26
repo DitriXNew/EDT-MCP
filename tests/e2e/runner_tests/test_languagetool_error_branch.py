@@ -63,8 +63,9 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         for action, (api, refusal) in ACTIONS.items():
             other_refusal = [r for a, (_, r) in ACTIONS.items() if a != action][0]
             text = answer.format(action=action, api=api, old=refusal, other_refusal=other_refusal,
-                                 refusal="Unknown targetLanguages for TestConfiguration: en. "
-                                         "Use exact language codes configured in LanguageTool. Nothing was changed.")
+                                 refusal="Cannot check targetLanguages [en] for project 'TestConfiguration' in "
+                                         "LanguageTool. Check the project's translation settings and target languages "
+                                         "in EDT and use a compatible LanguageTool version. Nothing was changed.")
             structured = NO_ENVELOPE if envelope is None else envelope(text)
             shown = "(absent)" if structured is NO_ENVELOPE else structured
             with self.subTest(action=action, answer=text, structured=shown, probe=probe, expected=expected), \
@@ -118,8 +119,15 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
         missing = ("{action} failed: Project 'TestConfiguration' is not set up for translation in LanguageTool. "
                    "Check the project's translation settings and target languages in EDT. Nothing was changed.")
         self.check(missing, "installed", expected=True, passes=False)
-        self.check(missing, "installed", expected=False, passes=True)
+        self.check(missing, "installed", expected=False, passes=False)
         self.check(missing, "installed", expected=False, passes=False,
+                   envelope=lambda text: dict(error_envelope(text), mutationOutcomeUnknown=True))
+        unknown = ("{action} failed: Unknown targetLanguages for TestConfiguration: en. "
+                   "Use exact language codes configured in LanguageTool. Nothing was changed.")
+        self.check(unknown, "installed", expected=True, passes=False)
+        self.check(unknown, "installed", expected=False, passes=True)
+        self.check("{action} failed: {refusal}", "installed", expected=False, passes=True)
+        self.check("{action} failed: {refusal}", "installed", expected=False, passes=False,
                    envelope=lambda text: dict(error_envelope(text), mutationOutcomeUnknown=True))
 
     def test_the_languagetool_workflow_takes_nothing_else(self):

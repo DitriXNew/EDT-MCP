@@ -43,7 +43,7 @@ ENVIRONMENT DEPENDENCY (documented, not a bug — mirrors get_translation_projec
   The happy-path test is therefore ENV-ROBUST: it supplies a fully valid call
   (real open project + a real target language) and accepts EITHER
     - the real success contract (LanguageTool installed, outside the LanguageTool workflow), OR
-    - an exact unknown target refusal for the unconfigured fixture in the LanguageTool workflow, OR
+    - an exact target validation refusal for the unconfigured fixture in the LanguageTool workflow, OR
     - the LanguageTool-unavailable sentinel (LanguageTool absent),
   asserting the contract of whichever branch the live server actually took. Both
   branches are mutation-sensitive (a no-op / wrong document fails success; a
@@ -88,6 +88,7 @@ from harness import (
 # ──────────────────────────────────────────────────────────────────────────────
 @e2e_test(tool="translate_configuration", kind="write-metadata")
 def test_unknown_targets_are_refused_together_before_admission():
+    """The unconfigured fixture must refuse both codes without starting a job or leaking a reflection failure."""
     r = languagetool_call("translate_configuration", {
         "projectName": PROJECT, "targetLanguages": ["xx", "zz"], "waitSeconds": 0,
     })

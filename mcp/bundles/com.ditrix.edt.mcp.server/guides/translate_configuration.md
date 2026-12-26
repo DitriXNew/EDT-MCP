@@ -6,7 +6,7 @@ Runs EDT's **Translation → Translate configuration** action on a project: it r
 
 ## Parameter details
 
-Use exact target language codes from the LanguageTool project, including its default or dependent languages. An unknown code refuses the whole call before any write.
+Use exact target language codes from the LanguageTool project, including its default or dependent languages. An unknown code refuses the whole call before any write. If the tool cannot check `targetLanguages`, check the project's default and target languages in EDT and the installed LanguageTool version.
 - `projectName` (required) - the project you'd right-click in EDT, typically the **source** configuration project (e.g. the `ru` project). The bound dictionary storages are resolved automatically.
 - `targetLanguages` (required) - array of target language codes to synchronize, e.g. `["en"]`.
 

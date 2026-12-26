@@ -54,38 +54,67 @@ public final class LanguageToolJobs
     public static String targetError(IProject project, List<String> targets, String action)
         throws ReflectiveOperationException
     {
-        Object manager = EdtAccess.projects().getTranslatingProjectManager();
+        Set<String> unknown = new LinkedHashSet<>(targets);
+        if (!checkRegistry(project, unknown))
+        {
+            return unavailable(project, targets, action);
+        }
+        return unknown.isEmpty() ? null : ToolResult.error(action + " failed: Unknown targetLanguages for " //$NON-NLS-1$
+            + project.getName() + ": " + String.join(", ", unknown) //$NON-NLS-1$ //$NON-NLS-2$
+            + ". Use exact language codes configured in LanguageTool. Nothing was changed.").toJson(); //$NON-NLS-1$
+    }
+
+    private static String unavailable(IProject project, List<String> targets, String action)
+    {
+        return ToolResult.error(action + " failed: Cannot check targetLanguages " + targets //$NON-NLS-1$
+            + " for project '" + project.getName() + "' in LanguageTool. " //$NON-NLS-1$ //$NON-NLS-2$
+            + "Check the project's translation settings and target languages in EDT and use a compatible " //$NON-NLS-1$
+            + "LanguageTool version. Nothing was changed.").toJson(); //$NON-NLS-1$
+    }
+
+    private static boolean checkRegistry(IProject project, Set<String> unknown) throws ReflectiveOperationException
+    {
+        EdtAccess.Projects services = EdtAccess.projects();
+        Object manager = services == null ? null : services.getTranslatingProjectManager();
         if (manager == null)
         {
-            return ToolResult.error("Cannot check targetLanguages for " + project.getName() //$NON-NLS-1$
-                + ". Check the LanguageTool installation and retry.").toJson(); //$NON-NLS-1$
+            return false;
         }
-        // Both CLI actions resolve codes against the translating project's interface languages and default.
         Method lookup = manager.getClass().getMethod("getProject", IProject.class); //$NON-NLS-1$
         Object translating = lookup.invoke(manager, project);
         // LanguageTool 1.11 and 1.12 return a placeholder project, but guard null at the reflective boundary.
         if (translating == null)
         {
-            return ToolResult.error(action + " failed: Project '" + project.getName() //$NON-NLS-1$
-                + "' is not set up for translation in LanguageTool. " //$NON-NLS-1$
-                + "Check the project's translation settings and target languages in EDT. Nothing was changed.").toJson(); //$NON-NLS-1$
+            return false;
         }
         Class<?> type = lookup.getReturnType();
         Method defaultLanguage = type.getMethod("getDefaultLanguage"); //$NON-NLS-1$
         Method code = defaultLanguage.getReturnType().getMethod("getLanguageCode"); //$NON-NLS-1$
-        Set<String> unknown = new LinkedHashSet<>(targets);
-        for (Object language : (List<?>)type.getMethod("getInterfaceLanguages").invoke(translating)) //$NON-NLS-1$
+        if (!(type.getMethod("getInterfaceLanguages").invoke(translating) instanceof List<?> languages)) //$NON-NLS-1$
         {
-            unknown.remove(code.invoke(language));
+            return false;
         }
-        Object fallback = defaultLanguage.invoke(translating);
-        if (fallback != null)
+        // Validate the entire registry even when all requested codes have already matched.
+        for (Object language : languages)
         {
-            unknown.remove(code.invoke(fallback));
+            if (!checkLanguage(code, language, unknown))
+            {
+                return false;
+            }
         }
-        return unknown.isEmpty() ? null : ToolResult.error(action + " failed: Unknown targetLanguages for " //$NON-NLS-1$
-            + project.getName() + ": " + String.join(", ", unknown) //$NON-NLS-1$ //$NON-NLS-2$
-            + ". Use exact language codes configured in LanguageTool. Nothing was changed.").toJson(); //$NON-NLS-1$
+        return checkLanguage(code, defaultLanguage.invoke(translating), unknown);
+    }
+
+    private static boolean checkLanguage(Method code, Object language, Set<String> unknown)
+        throws ReflectiveOperationException
+    {
+        if (!code.getDeclaringClass().isInstance(language)
+            || !(code.invoke(language) instanceof String value) || value.isBlank())
+        {
+            return false;
+        }
+        unknown.remove(value);
+        return true;
     }
 
     /** The reflective LanguageTool call. */
