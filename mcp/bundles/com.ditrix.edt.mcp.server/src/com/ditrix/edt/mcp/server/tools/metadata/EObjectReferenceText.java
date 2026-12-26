@@ -44,7 +44,7 @@ final class EObjectReferenceText
 
         if (eObj instanceof MdObject proxy && proxy.eIsProxy())
         {
-            return MetadataMembership.referenceAddress(proxy);
+            return MetadataReferenceLabels.referenceAddress(proxy);
         }
 
         if (eObj instanceof ReferenceValue)

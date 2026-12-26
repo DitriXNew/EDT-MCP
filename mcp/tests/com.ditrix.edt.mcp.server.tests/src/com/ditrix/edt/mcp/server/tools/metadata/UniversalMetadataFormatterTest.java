@@ -717,6 +717,10 @@ public class UniversalMetadataFormatterTest
         assertTrue(md, md.contains("Document.Заказ.TabularSection.Items.Attribute.Quantity, "
             + "[unresolved metadata] Document.Order.Attribute.Missing"));
         assertFalse(md, md.contains("Template.null"));
+        String assignable = com.ditrix.edt.mcp.server.tools.metadata.details.AssignableProperties.formatAssignable(
+            "FunctionalOption.Ordering", option);
+        assertTrue(assignable, assignable.contains("[unresolved metadata] Document.Order.Attribute.Missing"));
+        assertFalse(assignable, assignable.contains("Template.null"));
     }
 
     @Test

@@ -11,6 +11,7 @@ import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.InternalEObject;
 
+import com._1c.g5.v8.bm.core.BmUriUtil;
 import com._1c.g5.v8.dt.mcore.CommandGroupCategory;
 import com._1c.g5.v8.dt.mcore.NamedElement;
 import com._1c.g5.v8.dt.mcore.StandardCommandGroup;
@@ -64,6 +65,10 @@ public final class MetadataReferenceLabels
     {
         if (value instanceof MdObject md)
         {
+            if (md.eIsProxy())
+            {
+                return Rendered.of(referenceAddress(md));
+            }
             String address = md instanceof com._1c.g5.v8.dt.metadata.mdclass.Subsystem subsystem
                 && subsystem.getName() != null && !subsystem.getName().isBlank()
                 && subsystem.getParentSubsystem() != null
@@ -237,5 +242,48 @@ public final class MetadataReferenceLabels
         }
         String name = fragment.substring(1);
         return name.isEmpty() || name.indexOf('/') >= 0 ? null : name;
+    }
+
+    private static final String UNRESOLVED_METADATA = "[unresolved metadata]"; //$NON-NLS-1$
+
+    /** Keep a dangling reference visible with the address its proxy still carries. */
+    public static String referenceAddress(MdObject member)
+    {
+        if (member == null)
+        {
+            return UNRESOLVED_METADATA;
+        }
+        if (member.eIsProxy())
+        {
+            URI uri = member instanceof InternalEObject ? ((InternalEObject)member).eProxyURI() : null;
+            String carried = proxyAddress(uri);
+            return carried == null ? UNRESOLVED_METADATA : UNRESOLVED_METADATA + " " + carried; //$NON-NLS-1$
+        }
+        return MetadataNodeResolver.addressOf(member);
+    }
+
+    /** The address a proxy URI carries: a BM URI's top-object FQN, otherwise the URI itself. */
+    private static String proxyAddress(URI uri)
+    {
+        if (uri == null)
+        {
+            return null;
+        }
+        try
+        {
+            if (BmUriUtil.isBmUri(uri))
+            {
+                String fqn = BmUriUtil.extractTopObjectFqn(uri);
+                if (fqn != null && !fqn.isEmpty())
+                {
+                    return fqn;
+                }
+            }
+        }
+        catch (RuntimeException e)
+        {
+            // Not a well-formed BM URI: fall back to the URI text below.
+        }
+        return uri.toString();
     }
 }
