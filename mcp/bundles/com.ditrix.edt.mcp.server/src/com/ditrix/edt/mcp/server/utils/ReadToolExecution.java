@@ -76,6 +76,12 @@ public final class ReadToolExecution
         return withParseSlot(PARSE_SLOTS, () -> readOnHost(projectName, taskName, work));
     }
 
+    /** As {@link #parseOnHost(String, String, Supplier)} for a resolved project. */
+    public static <T> T parseOnHost(IProject project, String taskName, Supplier<T> work)
+    {
+        return withParseSlot(PARSE_SLOTS, () -> readOnHost(project, taskName, work));
+    }
+
     /**
      * Seam. Runs {@code work} holding a slot of {@code slots}; a thread that already holds one runs
      * it directly. Waiting is fair and interruptible: an interrupted caller keeps its interrupt flag
@@ -101,7 +107,7 @@ public final class ReadToolExecution
     }
 
     /**
-     * {@link #parseOnHost} for an optional enrichment the answer can do
+     * {@link #parseOnHost(IProject, String, Supplier)} for an optional enrichment the answer can do
      * without: the parse runs in a background job and the caller stops waiting at {@code deadline},
      * the wait for a parse slot included. Abandoned work takes no slot after the deadline, or ends its
      * parse and then releases the slot and its BM read.
