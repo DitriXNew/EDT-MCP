@@ -3770,11 +3770,30 @@
           "description": "Case-insensitive substring matched against Name only (not Synonym)",
           "type": "string"
         },
+        "nameMatch": {
+          "enum": [
+            "contains",
+            "prefix"
+          ],
+          "type": "string"
+        },
         "offset": {
           "type": "integer"
         },
+        "origin": {
+          "enum": [
+            "all",
+            "own",
+            "adopted"
+          ],
+          "type": "string"
+        },
         "projectName": {
           "type": "string"
+        },
+        "searchMembers": {
+          "description": "Search objects, members and form items by textFilter (Name, Synonym, Comment, Title). All languages unless specified.",
+          "type": "boolean"
         },
         "textFilter": {
           "description": "Case-insensitive substring matched against Name or Synonym selected by language; mutually exclusive with nameFilter",

@@ -50,6 +50,121 @@ import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
  */
 public class GetMetadataObjectsToolTest
 {
+    @Test
+    public void searchMembersFindsNamesTranslationsCommentsAndFormTitles() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            var tool = new GetMetadataObjectsTool();
+            var md = MdClassFactory.eINSTANCE;
+            var catalog = md.createCatalog();
+            catalog.setName("Товары");
+            fixture.config.getCatalogs().add(catalog);
+            var attribute = md.createCatalogAttribute();
+            attribute.setName("Discount");
+            attribute.getSynonym().put("en", "Price reduction");
+            attribute.getSynonym().put("ru", "Скидка");
+            catalog.getAttributes().add(attribute);
+            var section = md.createCatalogTabularSection();
+            section.setName("Lines");
+            catalog.getTabularSections().add(section);
+            var column = md.createTabularSectionAttribute();
+            column.setName("Сумма");
+            column.setComment("Discount, %");
+            section.getAttributes().add(column);
+            var form = md.createCatalogForm();
+            form.setName("Item");
+            catalog.getForms().add(form);
+            var factory = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE;
+            var content = factory.createForm();
+            form.setForm(content);
+            var field = factory.createFormField();
+            field.setName("Amount");
+            field.getTitle().put("en", "Discount, %");
+            content.getItems().add(field);
+
+            for (String type : List.of("Catalog", "Справочник"))
+            {
+                var args = new HashMap<>(Map.of("metadataType", type, "textFilter", "discount", "searchMembers", "true"));
+                String hits = fixture.call(tool, args);
+                assertTrue(hits, hits.contains("**Total:** 3 matches"));
+                assertTrue(hits, hits.contains("| Catalog.Товары.Attribute.Discount | Name |"));
+                assertTrue(hits, hits.contains("| Catalog.Товары.TabularSection.Lines.Attribute.Сумма | Comment |"));
+                assertTrue(hits, hits.contains("| Catalog.Товары.Form.Item.Field.Amount | Title (en) |"));
+                args.put("textFilter", "скидка");
+                String translated = fixture.call(tool, args);
+                assertTrue(translated, translated.contains("| Catalog.Товары.Attribute.Discount | Synonym (ru) |"));
+                args.put("language", "en");
+                assertTrue(fixture.call(tool, args).contains("**Total:** 0 matches"));
+            }
+            var register = md.createInformationRegister();
+            register.setName("Sales");
+            fixture.config.getInformationRegisters().add(register);
+            var dimension = md.createInformationRegisterDimension();
+            dimension.setName("DiscountType");
+            register.getDimensions().add(dimension);
+            var resource = md.createInformationRegisterResource();
+            resource.setName("Discount");
+            register.getResources().add(resource);
+            String hits = fixture.call(tool, Map.of("metadataType", "InformationRegister",
+                "textFilter", "discount", "searchMembers", "true"));
+            assertTrue(hits, hits.contains("| InformationRegister.Sales.Dimension.DiscountType | Name |"));
+            assertTrue(hits, hits.contains("| InformationRegister.Sales.Resource.Discount | Name |"));
+        }
+    }
+
+    @Test
+    public void largeRowsContinueFromTheFirstOmittedObject() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            for (String name : List.of("First", "Second"))
+            {
+                var catalog = MdClassFactory.eINSTANCE.createCatalog();
+                catalog.setName(name);
+                catalog.setComment("x".repeat(55_000));
+                fixture.config.getCatalogs().add(catalog);
+            }
+            var tool = new GetMetadataObjectsTool();
+            String first = fixture.call(tool, Map.of("metadataType", "Catalog"));
+            assertTrue(first.contains("(showing 1-1 of 2; next page: offset=1)"));
+            assertTrue(first.contains("| First |"));
+            assertFalse(first.contains("| Second |"));
+            String second = fixture.call(tool, Map.of("metadataType", "Catalog", "offset", "1"));
+            assertTrue(second.contains("(showing 2-2 of 2)"));
+            assertTrue(second.contains("| Second |"));
+            assertFalse(second.contains("| First |"));
+        }
+    }
+
+    @Test
+    public void originAndPrefixFilterBeforePaging()
+    {
+        var tool = new GetMetadataObjectsTool();
+        var md = MdClassFactory.eINSTANCE;
+        var config = md.createConfiguration();
+        for (String name : List.of("MidPricing", "PricingBase", "PricingOwn"))
+        {
+            var catalog = md.createCatalog();
+            catalog.setName(name);
+            if (name.equals("PricingBase"))
+            {
+                catalog.setObjectBelonging(com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging.ADOPTED);
+            }
+            config.getCatalogs().add(catalog);
+        }
+        for (String origin : List.of("own", "adopted", "all"))
+        {
+            var page = new GetMetadataObjectsTool.PageWindow(origin.equals("all") ? 1 : 0, 1, origin, null);
+            page.extension = true;
+            int total = tool.collectConfiguration(config, "Catalog", page, "pricing",
+                GetMetadataObjectsTool.FilterMode.PREFIX, "en");
+            assertEquals(origin.equals("all") ? 2 : 1, total);
+            assertEquals(origin.equals("own") ? 0 : 1, page.adopted);
+            assertEquals(origin.equals("adopted") ? "PricingBase" : "PricingOwn", page.rows.get(0).name);
+        }
+    }
+
     // ==================== Metadata: name / response type ====================
 
     @Test

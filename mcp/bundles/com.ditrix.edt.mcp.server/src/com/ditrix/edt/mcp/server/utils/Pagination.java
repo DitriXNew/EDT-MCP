@@ -8,6 +8,8 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.util.List;
 
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
+
 /**
  * Shared pagination helpers for MCP tools.
  *
@@ -64,6 +66,17 @@ public final class Pagination
             return " (showing " + shown + " of " + total + ")"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         return ""; //$NON-NLS-1$
+    }
+
+    /** Append a whole table row if it fits, reserving room for the page notice inserted afterwards. */
+    public static boolean appendRow(StringBuilder table, String row)
+    {
+        if (row.length() > OutputSizeGuard.MAX_CONTENT_CHARS - table.length() - 256)
+        {
+            return false;
+        }
+        table.append(row);
+        return true;
     }
 
     /**

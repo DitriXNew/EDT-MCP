@@ -1,0 +1,123 @@
+/**
+ * MCP Server for EDT
+ * Copyright (C) 2025 DitriX (https://github.com/DitriXNew)
+ * Licensed under AGPL-3.0-or-later
+ */
+
+package com.ditrix.edt.mcp.server.utils;
+
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Consumer;
+
+import org.eclipse.emf.ecore.EObject;
+
+import com._1c.g5.v8.dt.form.model.FormItem;
+import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
+import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+
+/** Searches authored metadata and managed form items inside the caller's read transaction. */
+public final class MetadataTextSearch
+{
+    public record Hit(String fqn, String field) {}
+
+    private final String needle;
+    private final String language;
+    private int unavailableForms;
+
+    public MetadataTextSearch(String text, String language)
+    {
+        needle = text.toLowerCase(Locale.ROOT);
+        this.language = language;
+    }
+
+    public int unavailableForms()
+    {
+        return unavailableForms;
+    }
+
+    public void search(MdObject root, Consumer<Hit> accept)
+    {
+        inspect(root, accept);
+        for (EObject child : PersistedContents.descendants(root))
+        {
+            if (child instanceof MdObject member)
+            {
+                inspect(member, accept);
+            }
+        }
+    }
+
+    private void inspect(MdObject member, Consumer<Hit> accept)
+    {
+        String name = member.getName();
+        if (name == null || name.isBlank())
+        {
+            return;
+        }
+        String field = matches(name) ? "Name" : matches(member.getComment()) ? "Comment"
+            : translation(member.getSynonym().map(), "Synonym");
+        if (field != null)
+        {
+            accept.accept(new Hit(MetadataNodeResolver.addressOf(member), field));
+        }
+        if (member instanceof BasicForm form)
+        {
+            searchForm(form, MetadataNodeResolver.addressOf(member), field == null, accept);
+        }
+    }
+
+    private void searchForm(BasicForm form, String address, boolean checkTitle, Consumer<Hit> accept)
+    {
+        EObject content = FormElementWriter.getEditableForm(form);
+        if (content == null || content.eIsProxy())
+        {
+            unavailableForms++;
+            return;
+        }
+        if (checkTitle)
+        {
+            String title = translation(FormStructureReader.titlesOf(content), "Title");
+            if (title != null)
+            {
+                accept.accept(new Hit(address, title));
+            }
+        }
+        for (EObject item : PersistedContents.descendants(content))
+        {
+            if (!(item instanceof FormItem))
+            {
+                continue;
+            }
+            String name = FormModelValues.stringFeature(item, FormModelNames.FEATURE_NAME);
+            var kind = FormMemberKinds.addressableKind(item);
+            if (kind == null || name == null || name.isBlank())
+            {
+                continue;
+            }
+            String field = matches(name) ? "Name" : translation(FormStructureReader.titlesOf(item), "Title");
+            if (field != null)
+            {
+                accept.accept(new Hit(address + "." + FormAddressKinds.englishTokenOf(kind) + "." + name, field));
+            }
+        }
+    }
+
+    private String translation(Map<String, String> values, String field)
+    {
+        for (var entry : values.entrySet())
+        {
+            if ((language == null || language.isBlank() || language.equalsIgnoreCase(entry.getKey()))
+                && matches(entry.getValue()))
+            {
+                return field + " (" + entry.getKey() + ")";
+            }
+        }
+        return null;
+    }
+
+    private boolean matches(String value)
+    {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(needle);
+    }
+}
