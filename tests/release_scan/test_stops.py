@@ -959,6 +959,20 @@ class Effects(unittest.TestCase):
         checks.params(lab)
         self.assertEqual(next(c for c in lab.checks if c["id"] == "param.get_bm_activity.maxFrames")["status"], "fail")
 
+    def test_a_longer_or_shorter_answer_without_the_content_is_not_enough(self) -> None:
+        from scanner.effects import passes
+        data = lambda d: Answer({"result": {"content": [{"type": "text", "text": "OK - "}], "structuredContent": d}})
+        stats = effect("get_mcp_history", "includeStats")
+        self.assertTrue(passes(stats, data({"records": [], "stats": [{"tool": "t"}]}), data({"records": []})))
+        self.assertFalse(passes(stats, data({"records": [{"tool": "t", "note": "x" * 500}]}), data({"records": []})), "longer, but no summary")
+        docs = effect("get_content_assist", "extendedDocumentation")
+        plain = data({"proposals": [{"displayString": "Курс(Валюта)"}]})
+        self.assertTrue(passes(docs, data({"proposals": [{"displayString": "Курс(Валюта)", "documentation": "d"}]}), plain))
+        self.assertFalse(passes(docs, data({"proposals": [{"displayString": "Курс(Валюта)"}, {"displayString": "Другое()"}]}), plain), "longer, but no descriptions")
+        bm = effect("get_bm_activity", "maxFrames")
+        self.assertTrue(passes(bm, data({"verdict": "idle", "uiThread": {"topFrames": ["a"]}}), data({"verdict": "idle"})))
+        self.assertFalse(passes(bm, data({"verdict": "idle", "uiThread": {"topFrames": ["a", "b", "c"]}}), data({"verdict": "idle", "uiThread": {"topFrames": ["a", "b", "c", "d"]}})), "shorter, but three frames")
+
     def test_lines_shown_are_lines_of_the_whole_answer(self) -> None:
         e = effect("search_in_code", "limit")
         lines = [f"CommonModule.Run Module:{i} [Procedure P]: Calc();" for i in range(1, 10)]

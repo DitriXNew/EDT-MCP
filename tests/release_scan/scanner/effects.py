@@ -7,6 +7,7 @@ projectName is filled in automatically. A parameter missing here is marked "no c
 
 from __future__ import annotations
 
+import base64
 import re
 from collections import Counter
 from typing import Any, Callable, NamedTuple
@@ -103,6 +104,18 @@ def part(a: list[Any], b: list[Any]) -> bool:
     return not Counter(json.dumps(x, ensure_ascii=False, sort_keys=True) for x in a) - Counter(json.dumps(x, ensure_ascii=False, sort_keys=True) for x in b)
 
 
+def frames(o: Any) -> list[list[Any]]:
+    """Every topFrames list of a BM activity answer, wherever a thread is."""
+    if isinstance(o, dict):
+        return ([o["topFrames"]] if isinstance(o.get("topFrames"), list) else []) + [f for v in o.values() for f in frames(v)]
+    return [f for v in o for f in frames(v)] if isinstance(o, list) else []
+
+
+def png(a: Answer) -> bytes:
+    """The picture itself: an image part, or the base64 of the selected variant."""
+    return base64.b64decode(a.image) if a.image else base64.b64decode((a.d.get("selected") or {}).get("pngBase64") or "")
+
+
 def sev(a: Answer, name: str) -> int:
     return next(int(r["Count"]) for r in rows(a.t, "Severity") if r["Severity"] == name)
 
@@ -181,7 +194,7 @@ EFFECTS = [
     P("get_metadata_details", "limit", {"objectFqns": ['XDTOPackage.ФорматОбмена.ObjectType."Заказ"']}, 1, lambda a, b: "Номер" in a.text and "Сумма" not in a.text and "Сумма" in b.text, "one property of the XDTO type"),
     P("get_metadata_details", "offset", {"objectFqns": ['XDTOPackage.ФорматОбмена.ObjectType."Заказ"']}, 1, lambda a, b: "Сумма" in a.text and "Номер" not in a.text.split("Properties", 1)[-1], "starting from the second property"),
     P("get_metadata_details", "roleObjectOffset", {"objectFqns": ["Role.Менеджер"]}, 1, lambda a, b: not [r for r in rows(a.t, "Right") if "Value" in r] and [r for r in rows(b.t, "Right") if "Value" in r] and rows(a.t, "Condition") == rows(b.t, "Condition") != [], "the rights of objects after the first one, the rest of the card kept"),
-    P("get_metadata_details", "controlledMismatches", {"projectName": EXT, "objectFqns": ["Configuration"]}, True, lambda a, b: not a.error and a.text != b.text, "rows about controlled properties of the extension"),
+    P("get_metadata_details", "controlledMismatches", {"projectName": EXT, "objectFqns": ["Configuration"]}, True, lambda a, b: {r["Object"] for r in rows(a.t, "Controlled")} == {"Configuration"} and not rows(b.t, "Controlled"), "rows about controlled properties of the extension"),
     P("list_subsystems", "recursive", {}, False, lambda a, b: n(a) == 3 and n(b) == 6, "only the three top subsystems"),
     P("list_subsystems", "nameFilter", {}, "РОЗНИЦА", lambda a, b: col(a, "FQN") == ["Subsystem.Продажи.Subsystem.Розница"], "one nested subsystem"),
     P("list_subsystems", "limit", {}, 2, lambda a, b: len(rows(a.t, "FQN")) == 2 and within(rows(a.t, "FQN"), rows(b.t, "FQN")) and n(a) == n(b) == len(rows(b.t, "FQN")), "two of the rows and the total number"),
@@ -192,7 +205,7 @@ EFFECTS = [
     P("list_common_pictures", "limit", {}, 1, lambda a, b: "Логотип" in a.text, "one picture"),
     P("list_common_pictures", "language", {}, "ru", lambda a, b: "Логотип" in a.text, "Russian synonyms"),
     P("export_common_picture", "fqn", {}, "ОбщаяКартинка.Логотип", lambda a, b: a.d["variants"][0]["sizeBytes"] == len(m.PNG), "the picture variant and its size"),
-    P("export_common_picture", "variant", {"fqn": "CommonPicture.Логотип"}, "best", lambda a, b: len(a.full()) > len(b.full()) or a.image, "the picture itself"),
+    P("export_common_picture", "variant", {"fqn": "CommonPicture.Логотип"}, "best", lambda a, b: png(a) == m.PNG and not png(b), "the picture itself"),
     P("get_objects_by_tags", "tags", {}, ["Важное"], lambda a, b: "Catalog.Контрагенты" in a.text and "Document.ЗаказПокупателя" in a.text and "Document.Оплата" not in a.text, "objects with the tag 'Важное'"),
     P("get_objects_by_tags", "limit", {"tags": ["Важное"]}, 1, lambda a, b: ("Catalog.Контрагенты" in a.text) != ("Document.ЗаказПокупателя" in a.text), "one object"),
     P("validate_xdto_package", "fqn", {}, "ПакетXDTO.ФорматОбмена", lambda a, b: "valid" in a.text, "the package is valid"),
@@ -270,7 +283,7 @@ EFFECTS = [
     P("get_content_assist", "offset", {"fqn": CALLS, "line": 2, "column": 7}, 2, lambda a, b: a.d["proposals"] == b.d["proposals"][2:] != [] and a.d["returnedProposals"] == len(a.d["proposals"]), "the proposals after the first two"),
     P("get_content_assist", "contains", {"fqn": CALLS, "line": 2, "column": 7}, "курс", lambda a, b: heads(a) == {"Курс"}, "only Курс"),
     P("get_content_assist", "moduleType", {"fqn": ORDER, "line": 2, "column": 18}, "ObjectModule", lambda a, b: "ОбработатьЗаказ" in heads(a), "methods of the module РаботаСЗаказами"),
-    P("get_content_assist", "extendedDocumentation", {"fqn": CALLS, "line": 2, "column": 7}, True, lambda a, b: len(a.full()) > len(b.full()), "proposals with descriptions", "minor"),
+    P("get_content_assist", "extendedDocumentation", {"fqn": CALLS, "line": 2, "column": 7}, True, lambda a, b: any(p.get("documentation") for p in a.d["proposals"]) and not any(p.get("documentation") for p in b.d["proposals"]) and heads(a) == heads(b), "the same proposals with descriptions", "minor"),
     # queries, forms, DCS
     P("validate_query", "queryText", {}, BAD_QUERY, lambda a, b: a.d["valid"] is False and "НетТакого" in a.full(), "an error: there is no field НетТакого"),
     P("validate_query", "fqn", {}, ORDERS, lambda a, b: a.d["foundCount"] == 1 and a.d["queries"][0]["valid"] is True, "the query of the module is validated"),
@@ -328,7 +341,7 @@ EFFECTS = [
     P("get_platform_documentation", "responseFormat", {"typeName": "Array"}, "detailed", lambda a, b: "Parameters" in a.text and "Parameters" not in b.text, "method parameters"),
     P("get_platform_documentation", "projectName", {"typeName": "Array"}, DEMO, lambda a, b: "Array" in a.text, "documentation for the project version"),
     P("get_tool_guide", "toolName", {}, "find_references", lambda a, b: "find_references" in a.text, "the guide of the tool"),
-    P("get_tool_guide", "mode", {"toolName": "modify_metadata"}, "summary", lambda a, b: less(a, b) and not a.error, "the list of sections"),
+    P("get_tool_guide", "mode", {"toolName": "modify_metadata"}, "summary", lambda a, b: a.text.splitlines()[0] == b.text.splitlines()[0] == "# modify_metadata" and less(a, b), "the list of sections"),
     P("get_tool_guide", "section", {"toolName": "list_modules"}, "Examples", lambda a, b: re.findall(r"^## (.+?) *$", a.text, re.M) == ["Examples"] and less(a, b), "one section"),
     P("get_tool_guide", "query", {"toolName": "list_modules"}, "truncation", lambda a, b: "truncation" in a.text.lower() and less(a, b), "places with this word"),
     P("get_mcp_history", "limit", {}, 1, lambda a, b: len(a.d["records"]) == a.d["returned"] == 1 < a.d["matched"], "one record of those matched"),
@@ -338,9 +351,9 @@ EFFECTS = [
     P("get_mcp_history", "sinceMs", {}, 4 * 10 ** 12, lambda a, b: a.d["matched"] == 0, "no records from the future"),
     P("get_mcp_history", "untilMs", {}, 1, lambda a, b: a.d["matched"] == 0, "no records before 1970"),
     P("get_mcp_history", "includeBodies", {"limit": 1}, True, lambda a, b: "requestJson" in a.full() and "requestJson" not in b.full(), "request texts"),
-    P("get_mcp_history", "includeStats", {"limit": 1}, True, lambda a, b: len(a.full()) > len(b.full()), "a summary by tool"),
+    P("get_mcp_history", "includeStats", {"limit": 1}, True, lambda a, b: bool(a.d.get("stats")) and not b.d.get("stats"), "a summary by tool"),
     P("get_bm_activity", "sampleMs", {}, 0, lambda a, b: a.d["sampleMs"] == 0, "without waiting"),
-    P("get_bm_activity", "maxFrames", {"sampleMs": 0}, 1, lambda a, b: len(a.full()) <= len(b.full()) + 200, "short stacks", "minor"),
+    P("get_bm_activity", "maxFrames", {"sampleMs": 0}, 1, lambda a, b: "verdict" in a.d and all(len(f) <= 1 for f in frames(a.d)), "at most one frame in every stack", "minor"),
     P("edt_dialog", "action", {}, "list", lambda a, b: a.d["dialogs"] == [], "no open dialogs"),
     P("list_breakpoints", "projectName", {}, DEMO, lambda a, b: a.d["success"], "breakpoints of the project"),
     P("list_configurations", "type", {}, "client", lambda a, b: a.d["success"], "client launch configurations"),
@@ -370,11 +383,11 @@ EFFECTS = [
     P("get_tech_log", "limit", {"path": TJ, "mode": "events"}, 2, lambda a, b: len(col(a, "Event")) == 2 and within(rows(a.t, "Event"), rows(b.t, "Event")) and len(col(b, "Event")) == 5 and says(a, 5, b), "two of the five events and their total"),
     P("get_tech_log", "offset", {"path": TJ, "mode": "events"}, 4, lambda a, b: col(a, "Event") == ["TDEADLOCK"], "the last event"),
     P("get_tech_log", "problem", {"mode": "describe"}, "slow-db", lambda a, b: "slow-db" in a.text and len(a.text) < len(b.text), "the description of one problem"),
-    P("get_tech_log", "profile", {"mode": "describe"}, "locks", lambda a, b: "locks" in a.text and a.text != b.text, "the description of the profile"),
+    P("get_tech_log", "profile", {"mode": "describe"}, "locks", lambda a, b: re.search(r"^## locks *$", a.text, re.M) and a.text != b.text, "the description of the profile"),
     P("manage_tech_log", "profile", {"mode": "preview", "location": "scan/tl"}, "locks", lambda a, b: "TLOCK" in a.text and a.text != b.text, "lock events"),
     P("manage_tech_log", "thresholdMs", {"mode": "preview", "location": "scan/tl", "profile": "slow-calls"}, 777, lambda a, b: "777" in a.text, "the threshold of 777 ms"),
     P("manage_tech_log", "infobase", {"mode": "preview", "location": "scan/tl", "profile": "db"}, "ПробнаяБаза", lambda a, b: "ПробнаяБаза" in a.text, "a filter by infobase"),
-    P("manage_tech_log", "historyHours", {"mode": "preview", "location": "scan/tl", "profile": "db"}, 13, lambda a, b: "13" in a.text and a.text != b.text, "13 hours of history"),
+    P("manage_tech_log", "historyHours", {"mode": "preview", "location": "scan/tl", "profile": "db"}, 13, lambda a, b: 'history="13"' in a.text and 'history="13"' not in b.text, "13 hours of history in the configuration"),
     P("manage_tech_log", "extraEvents", {"mode": "preview", "location": "scan/tl", "profile": "db"}, "TTIMEOUT", lambda a, b: "TTIMEOUT" in a.text and "TTIMEOUT" not in b.text, "the event is added"),
     P("manage_tech_log", "plans", {"mode": "preview", "location": "scan/tl", "profile": "db"}, True, lambda a, b: "<plansql" in a.text and "<plansql" not in b.text, "query plans"),
     P("manage_tech_log", "dbmsLocks", {"mode": "preview", "location": "scan/tl", "profile": "locks"}, True, lambda a, b: "<dbmslocks" in a.text and "<dbmslocks" not in b.text, "DBMS locks"),
