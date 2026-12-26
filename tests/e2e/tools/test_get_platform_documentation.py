@@ -372,6 +372,24 @@ def test_nonexistent_type_reports_not_found_with_suggestions():
 
 
 @e2e_test(tool="get_platform_documentation", kind="read")
+def test_a_global_function_name_without_a_category_is_answered_with_its_documentation():
+    for name in ("StrFind", "СтрНайти", "strfind"):
+        arguments = {"projectName": PROJECT, "typeName": name}
+        found = call("get_platform_documentation", arguments)
+        assert_ok(found, "a global function name without a category: " + name)
+        builtin = call("get_platform_documentation", dict(arguments, category="builtin"))
+        assert_ok(builtin, "the same name with category=builtin: " + name)
+        assert found.text == builtin.text, "one function, one answer: %r / %r" % (found.text, builtin.text)
+        assert_contains(found.text, "# StrFind / ", "the function's own heading")
+
+    refused = assert_error(call("get_platform_documentation", {
+        "projectName": PROJECT, "typeName": "StrFind", "memberName": "Add"}), "members of a function")
+    assert_error_quality(refused, names=["StrFind", "is a global built-in function"], suggests=["category='builtin'"])
+    assert_not_contains(refused, "Available types", "no list of unrelated type names")
+    assert_no_diff("a documentation lookup must not touch the project on disk")
+
+
+@e2e_test(tool="get_platform_documentation", kind="read")
 def test_the_available_types_list_only_holds_names_that_resolve():
     """Issue #355: the banner listed the FIRST 30 names the provider handed out, and on a metadata
     platform those are exactly the ones the lookup could not resolve - so the answer to
