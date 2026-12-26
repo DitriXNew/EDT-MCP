@@ -393,9 +393,9 @@ def test_subsystem_properties_on_a_nested_subsystem():
                     ctx="includeHelpInContents=false must land in the CHILD's own .mdo")
     model = call("get_subsystem_content", {"projectName": PROJECT, "subsystemFqn": child_fqn})
     assert_ok(model, "read the nested subsystem back from the model")
-    assert_contains(model.text, "Include In Command Interface | No",
+    assert_contains(model.text, "| includeInCommandInterface | No |",
                     "the model must hold the flag the write set, not only the file")
-    assert_contains(model.text, "Include Help In Contents | No",
+    assert_contains(model.text, "| includeHelpInContents | No |",
                     "the model must hold the second flag too")
     assert_contains(_disk_text(_subsystem_mdo(parent)), command_flag,
                     "the PARENT keeps its own flags: the write named the child, not the subsystem "

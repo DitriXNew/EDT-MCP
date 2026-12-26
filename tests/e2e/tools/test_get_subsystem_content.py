@@ -59,10 +59,19 @@ def test_renders_fixture_subsystem_and_does_not_mutate():
     # Properties table renders the FQN we passed and the synonym from the .mdo.
     assert_contains(r.text, "Subsystem.Subsystem",
                     "properties table must echo the requested FQN")
-    # includeInCommandInterface=true in the fixture -> "Include In Command Interface | Yes".
-    # A broken tool reading the wrong flag (or hardcoding) would not produce this exact pair.
-    assert_contains(r.text, "Include In Command Interface | Yes",
-                    "must reflect includeInCommandInterface=true from the .mdo")
+    # Every row but FQN is labelled by its model feature name, the name modify_metadata takes.
+    assert_contains(r.text,
+                    "| Property | Value |\n|----------|-------|\n"
+                    "| FQN | Subsystem.Subsystem |\n"
+                    "| name | Subsystem |\n"
+                    "| synonym | Subsystem |\n"
+                    "| includeInCommandInterface | Yes |\n"
+                    "| includeHelpInContents | Yes |\n"
+                    "| useOneCommand | No |\n\n",
+                    "the properties table must carry the .mdo values under feature names")
+    for old in ("Include In Command Interface", "Include Help In Contents", "Use One Command",
+                "| Name | Subsystem |", "| Synonym | Subsystem |"):
+        assert_not_contains(r.text, old, "a humanised label must not come back")
     # The fixture subsystem has no content -> the tool emits this explicit marker.
     assert_contains(r.text, "No objects in this subsystem",
                     "empty-content fixture must render the no-objects marker")
@@ -226,7 +235,7 @@ def test_large_subsystem_cut_names_valid_arguments():
     assert_contains(read_disk("src/Subsystems/Subsystem/Subsystem.mdo"), "<comment>" + comment + "</comment>")
     result = call("get_subsystem_content", {"projectName": PROJECT, "subsystemFqn": fqn, "recursive": True})
     assert_ok(result)
-    assert_contains(result.text, "| Comment | SizeProbe")
+    assert_contains(result.text, "| comment | SizeProbe")
     assert_contains(result.text, "[OUTPUT TRUNCATED]")
     assert_contains(result.text, "use recursive:false and read each child by its own subsystemFqn.")
     assert_not_contains(result.text, "pass a smaller 'limit'")

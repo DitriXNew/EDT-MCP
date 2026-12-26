@@ -12,7 +12,9 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertFalse;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.Test;
@@ -21,6 +23,9 @@ import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
+import com.ditrix.edt.mcp.server.utils.MdNameNormalizer;
+import com.ditrix.edt.mcp.server.utils.MetadataPropertyApplier;
+import com.ditrix.edt.mcp.server.utils.MetadataScope;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -283,6 +288,101 @@ public class GetSubsystemContentToolTest
         String nested = new GetSubsystemContentTool().renderContent(config, "Subsystem.Sales.Subsystem.Orders", //$NON-NLS-1$
             false, null);
         assertTrue(nested, nested.startsWith("# Subsystem: Orders")); //$NON-NLS-1$
+    }
+
+    // ==================== property rows carry model feature names ====================
+
+    /** Orders under Sales with every optional row set. */
+    private static Configuration ordersWithEveryProperty()
+    {
+        Configuration config = salesWithOrders();
+        var english = MdClassFactory.eINSTANCE.createLanguage();
+        english.setName("English");
+        english.setLanguageCode("en");
+        config.getLanguages().add(english);
+        Subsystem orders = config.getSubsystems().get(0).getSubsystems().get(0);
+        orders.getSynonym().put("en", "Order desk");
+        orders.setComment("a | b");
+        orders.setIncludeInCommandInterface(true);
+        orders.setIncludeHelpInContents(false);
+        orders.setUseOneCommand(true);
+        orders.getExplanation().put("en", "Handles orders");
+        return config;
+    }
+
+    @Test
+    public void propertyRowsAreLabelledByFeatureName()
+    {
+        String md = new GetSubsystemContentTool().renderContent(ordersWithEveryProperty(),
+            "Subsystem.Sales.Subsystem.Orders", false, "en");
+        assertEquals("# Subsystem: Orders (Order desk)\n\n## Properties\n\n"
+            + "| Property | Value |\n|----------|-------|\n"
+            + "| FQN | Subsystem.Sales.Subsystem.Orders |\n"
+            + "| name | Orders |\n"
+            + "| synonym | Order desk |\n"
+            + "| comment | a \\| b |\n"
+            + "| includeInCommandInterface | Yes |\n"
+            + "| includeHelpInContents | No |\n"
+            + "| useOneCommand | Yes |\n"
+            + "| explanation | Handles orders |\n"
+            + "| parentSubsystem | Sales |\n\n"
+            + "## Content \u2014 0 objects\n\n*No objects in this subsystem.*\n\n", md);
+        for (String old : List.of("| Name |", "| Synonym |", "| Comment |", "Include In Command Interface",
+            "Include Help In Contents", "Use One Command", "| Explanation |", "Parent Subsystem"))
+        {
+            assertFalse(old, md.contains(old));
+        }
+    }
+
+    @Test
+    public void tableHeadersStayHeaders()
+    {
+        Configuration config = salesWithOrders();
+        var catalog = MdClassFactory.eINSTANCE.createCatalog();
+        catalog.setName("Goods");
+        config.getSubsystems().get(0).getContent().add(catalog);
+        String md = new GetSubsystemContentTool().renderContent(config, "Subsystem.Sales", false, "en");
+        assertTrue(md, md.contains("| Type | Name | Synonym | FQN |\n"));
+        assertTrue(md, md.contains("| FQN | Synonym | Content | Children |\n"));
+    }
+
+    @Test
+    public void printedLabelsAreWhatModifyMetadataTakes()
+    {
+        Configuration config = ordersWithEveryProperty();
+        String md = new GetSubsystemContentTool().renderContent(config, "Subsystem.Sales.Subsystem.Orders", false, "en");
+        List<String> labels = new ArrayList<>();
+        for (String line : md.substring(md.indexOf("|-"), md.indexOf("## Content")).split("\n"))
+        {
+            if (line.startsWith("| "))
+            {
+                labels.add(line.split(" \\| ")[0].substring(2));
+            }
+        }
+        assertEquals("FQN", labels.remove(0));
+        assertEquals(8, labels.size());
+        Map<String, String> values = Map.of("synonym", "Desk", "comment", "note", "includeInCommandInterface", "false",
+            "includeHelpInContents", "true", "useOneCommand", "false", "explanation", "Text",
+            "parentSubsystem", "Subsystem.Sales");
+        for (String label : labels)
+        {
+            JsonObject property = new JsonObject();
+            property.addProperty("name", label);
+            property.addProperty("value", values.getOrDefault(label, "Renamed"));
+            property.addProperty("language", "en");
+            List<MetadataPropertyApplier.PreparedChange> changes = new ArrayList<>();
+            String error = MetadataPropertyApplier.prepare(
+                new MetadataPropertyApplier.PrepareContext(null, MetadataScope.ofConfiguration(config), config, null, null),
+                MdClassFactory.eINSTANCE.createSubsystem(), null, property, changes, new MdNameNormalizer.Report(false),
+                false);
+            if ("name".equals(label))
+            {
+                assertTrue(error, error.contains("rename_metadata_object"));
+                continue;
+            }
+            assertNull(label + ": " + error, error);
+            assertEquals(label, 1, changes.size());
+        }
     }
 
     @Test
