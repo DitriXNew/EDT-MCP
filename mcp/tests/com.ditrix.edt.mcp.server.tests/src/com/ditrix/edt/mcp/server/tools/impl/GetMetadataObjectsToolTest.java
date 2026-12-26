@@ -37,6 +37,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
 import com.ditrix.edt.mcp.server.utils.ExternalDataSourceFixtures;
+import com.ditrix.edt.mcp.server.utils.SearchFixtureProject;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.ReferenceSearchBound;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -760,7 +761,7 @@ public class GetMetadataObjectsToolTest
 
     /** Resolving a module only to print Yes failed the listing while EDT rebuilt its BSL index. */
     @Test
-    public void testModuleColumnsDoNotLoadTheModule()
+    public void testModuleColumnsDoNotLoadTheModule() throws Exception
     {
         Configuration config = MdClassFactory.eINSTANCE.createConfiguration();
         Catalog withModules = failingOnLoad(MdClassFactory.eINSTANCE.createCatalog());
@@ -781,11 +782,15 @@ public class GetMetadataObjectsToolTest
         assertTrue(rows.get(0).hasManagerModule);
         assertFalse(rows.get(1).hasObjectModule);
         assertFalse(rows.get(1).hasManagerModule);
-        GetMetadataObjectsTool.confirmModuleFiles(rows, "src/Catalogs/Товары/ManagerModule.bsl"::equals);
-        assertFalse(rows.get(0).hasObjectModule);
-        assertTrue(rows.get(0).hasManagerModule);
-        GetMetadataObjectsTool.confirmModuleFiles(rows, path -> false);
-        assertFalse(rows.get(0).hasManagerModule);
+        try (var files = SearchFixtureProject.create(); var empty = SearchFixtureProject.create())
+        {
+            files.file("src/Catalogs/Товары/ManagerModule.bsl", "");
+            GetMetadataObjectsTool.confirmModuleFiles(rows, files.project());
+            assertFalse(rows.get(0).hasObjectModule);
+            assertTrue(rows.get(0).hasManagerModule);
+            GetMetadataObjectsTool.confirmModuleFiles(rows, empty.project());
+            assertFalse(rows.get(0).hasManagerModule);
+        }
     }
 
     @Test
@@ -1012,4 +1017,44 @@ public class GetMetadataObjectsToolTest
         }
     }
 
+    @Test
+    public void inventoryFindsAlternateRootsAndCaseVariantsWithoutLoadingBsl() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            for (String name : List.of("Goods", "Товары"))
+            {
+                Catalog item = MdClassFactory.eINSTANCE.createCatalog();
+                item.setName(name);
+                item.setObjectModule(moduleProxy());
+                item.setManagerModule(moduleProxy());
+                fixture.config.getCatalogs().add(item);
+            }
+            fixture.file("source/Catalogs/Goods/ObjectModule.bsl", "");
+            fixture.file("src/Catalogs/ТОВАРЫ/managermodule.bsl", "");
+            for (String type : List.of("Catalog", "Справочник"))
+            {
+                String answer = fixture.call(new GetMetadataObjectsTool(), Map.of("metadataType", type));
+                assertTrue(answer, answer.contains("| Goods |  |  | Catalog | Yes | - |"));
+                assertTrue(answer, answer.contains("| Товары |  |  | Catalog | - | Yes |"));
+                assertFalse(answer, answer.contains("| Catalog | - | - |"));
+            }
+        }
+    }
+
+    @Test
+    public void externalInventoryUsesTheSameModuleResolution() throws Exception
+    {
+        try (var files = SearchFixtureProject.create())
+        {
+            ExternalReport report = failingOnLoad(MdClassFactory.eINSTANCE.createExternalReport());
+            report.setName("Sales");
+            report.setObjectModule(moduleProxy());
+            var row = new GetMetadataObjectsTool().externalRow(report, "ExternalReport");
+            files.file("source/ExternalReports/SALES/ObjectModule.bsl", "");
+            GetMetadataObjectsTool.confirmModuleFiles(List.of(row), files.project());
+            assertTrue(row.hasObjectModule);
+            assertFalse(row.hasManagerModule);
+        }
+    }
 }

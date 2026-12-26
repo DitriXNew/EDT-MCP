@@ -208,6 +208,8 @@ def test_filter_commonmodules_returns_both_fixture_modules():
     assert_ok(r, "get_metadata_objects commonModules")
     assert_contains(r.text, "Error", "commonModules filter must list CommonModule 'Error'")
     assert_contains(r.text, "OK", "commonModules filter must list CommonModule 'OK'")
+    assert_contains(r.text, "| Calc | Calc |  | CommonModule | Yes | - |")
+    assert_not_contains(r.text, "| Calc | Calc |  | CommonModule | - | - |")
     # The filter narrative is echoed in the markdown header — proves filtering applied.
     assert_contains(r.text, "commonModules", "header should report the active filter")
     assert_no_diff("a read tool must not touch the project on disk")

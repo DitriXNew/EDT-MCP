@@ -6,7 +6,6 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
-import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.BslModuleFiles;
 import com.ditrix.edt.mcp.server.utils.BslModuleAddress.Kind;
 import com.ditrix.edt.mcp.server.utils.BslModuleAddress;
@@ -294,7 +293,7 @@ public class GetMetadataObjectsTool implements IMcpTool
 
         page.extension = !moduleScope.isEmpty();
         int total = collectConfiguration(config, normalizedType, page, filter, filterMode, effectiveLanguage);
-        confirmModuleFiles(page.rows, path -> project.getFile(path).exists());
+        confirmModuleFiles(page.rows, project);
 
         // Show the caller's original filter spelling in the Filter line.
         return formatOutput(projectName, page, total, effectiveLanguage, metadataType,
@@ -382,7 +381,7 @@ public class GetMetadataObjectsTool implements IMcpTool
                 filterMode, language);
         }
         // An external-objects project holds no adopted objects, so it has no Origin column.
-        confirmModuleFiles(page.rows, path -> scope.project().getFile(path).exists());
+        confirmModuleFiles(page.rows, scope.project());
         return formatOutput(projectName, page, total, language, metadataType, false, true, "");
     }
 
@@ -845,24 +844,23 @@ public class GetMetadataObjectsTool implements IMcpTool
     }
     
     // Check only this page's module references. EDT can allocate them before the source exists.
-    static void confirmModuleFiles(List<MetadataInfo> rows, java.util.function.Predicate<String> exists)
+    static void confirmModuleFiles(List<MetadataInfo> rows, IProject project)
     {
         for (MetadataInfo info : rows)
         {
-            info.hasObjectModule = info.hasObjectModule && hasFile(info, info.bodyKind, exists);
-            info.hasManagerModule = info.hasManagerModule && hasFile(info, Kind.MANAGER_MODULE, exists);
+            info.hasObjectModule = info.hasObjectModule && hasFile(info, info.bodyKind, project);
+            info.hasManagerModule = info.hasManagerModule && hasFile(info, Kind.MANAGER_MODULE, project);
         }
     }
 
-    private static boolean hasFile(MetadataInfo info, Kind kind, java.util.function.Predicate<String> exists)
+    private static boolean hasFile(MetadataInfo info, Kind kind, IProject project)
     {
         if (info.name == null || info.name.isBlank())
         {
             return false;
         }
-        String path = BslModuleAddress.sourcePathOf(List.of(info.type, info.name), kind);
-        return path != null && BslModuleFiles.modulePathProblem(path, "fqn") == null
-            && exists.test(BslModuleUtils.SOURCE_FOLDER + "/" + path);
+        BslModuleAddress address = BslModuleAddress.parse(info.type + "." + info.name, kind.token());
+        return BslModuleFiles.resolveAddressedModuleFile(project, address).exists();
     }
 
     /**
