@@ -8,6 +8,7 @@ package com.ditrix.edt.mcp.server.tools.git;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -115,9 +116,10 @@ final class GitRefresh
     private static boolean indexOnlyRestore(List<String> argv)
     {
         boolean staged = false;
-        for (int i = 2; i < argv.size(); i++)
+        Iterator<String> tokens = argv.subList(2, argv.size()).iterator();
+        while (tokens.hasNext())
         {
-            String token = argv.get(i);
+            String token = tokens.next();
             if ("--".equals(token)) //$NON-NLS-1$
             {
                 break;
@@ -128,7 +130,10 @@ final class GitRefresh
             }
             else if ("--source".equals(token) || "-s".equals(token)) //$NON-NLS-1$ //$NON-NLS-2$
             {
-                i++;
+                if (tokens.hasNext())
+                {
+                    tokens.next(); // the value of --source
+                }
             }
             else if (token.startsWith("-") && !token.startsWith("--source=") && !token.startsWith("-s") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                 && !"-q".equals(token) && !"--quiet".equals(token)) //$NON-NLS-1$ //$NON-NLS-2$

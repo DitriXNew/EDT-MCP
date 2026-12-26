@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -156,7 +157,28 @@ public final class MoveWrites
         return check(change, MoveWriteAccess::refusal).report().detail();
     }
 
-    private record Prepared(Change change, Report report, byte[] output) { }
+    private record Prepared(Change change, Report report, byte[] output)
+    {
+        @Override
+        public boolean equals(Object other)
+        {
+            return other instanceof Prepared that && Objects.equals(change, that.change)
+                && Objects.equals(report, that.report) && Arrays.equals(output, that.output);
+        }
+
+        @Override
+        public int hashCode()
+        {
+            return 31 * Objects.hash(change, report) + Arrays.hashCode(output);
+        }
+
+        /** Names only the size: the output is a whole module's text. */
+        @Override
+        public String toString()
+        {
+            return "Prepared[report=" + report + ", output=" + (output == null ? 0 : output.length) + "]"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
 
     private static Prepared check(Change change, Function<Change, String> access)
     {
@@ -338,7 +360,28 @@ public final class MoveWrites
         return new Result("The move was cancelled or timed out before writing. Preview again.", false, reports);
     }
 
-    private record Attempt(int index, Saved before, byte[] output) { }
+    private record Attempt(int index, Saved before, byte[] output)
+    {
+        @Override
+        public boolean equals(Object other)
+        {
+            return other instanceof Attempt that && index == that.index
+                && Objects.equals(before, that.before) && Arrays.equals(output, that.output);
+        }
+
+        @Override
+        public int hashCode()
+        {
+            return 31 * Objects.hash(index, before) + Arrays.hashCode(output);
+        }
+
+        /** Names only the size: the output is a whole module's text. */
+        @Override
+        public String toString()
+        {
+            return "Attempt[index=" + index + ", output=" + (output == null ? 0 : output.length) + "]"; //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        }
+    }
 
     private static Result commit(List<Prepared> plan, Writer writer, List<Report> reports)
     {

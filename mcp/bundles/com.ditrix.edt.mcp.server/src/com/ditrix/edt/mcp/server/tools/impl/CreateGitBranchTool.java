@@ -276,12 +276,7 @@ public class CreateGitBranchTool implements IMcpTool
         Ref created;
         try
         {
-            CreateBranchCommand cmd = Git.wrap(repo).branchCreate().setName(branch);
-            if (hasStartPoint)
-            {
-                Ref local = GitRevisionResolver.localBranch(repo, startPoint);
-                cmd.setStartPoint(local == null ? startPoint : local.getName());
-            }
+            CreateBranchCommand cmd = branchCommand(repo, branch, startPoint);
             if (checkoutWait != null)
             {
                 String modelRefusal = GitModelGuard.checkoutRefusal(NAME, project, repo.getWorkTree());
@@ -322,6 +317,19 @@ public class CreateGitBranchTool implements IMcpTool
             return finish(made, repo, false, new ArrayList<>());
         }
         return startCheckoutJob(made, rewritten, checkoutWait.intValue());
+    }
+
+    /** The command that creates the branch at {@code startPoint}, or at HEAD when none is given. */
+    private static CreateBranchCommand branchCommand(Repository repo, String branch, String startPoint)
+        throws IOException
+    {
+        CreateBranchCommand cmd = Git.wrap(repo).branchCreate().setName(branch);
+        if (startPoint != null && !startPoint.isEmpty())
+        {
+            Ref local = GitRevisionResolver.localBranch(repo, startPoint);
+            cmd.setStartPoint(local == null ? startPoint : local.getName());
+        }
+        return cmd;
     }
 
     /**

@@ -61,17 +61,10 @@ final class PredefinedHierarchy
         PredefinedItem current = item.eContainer() instanceof PredefinedItem parentItem ? parentItem : null;
         if (!folderAfter && PredefinedContainers.isFolder(item))
         {
-            if (!PredefinedContainers.childrenOf(item).isEmpty() && !hierarchyOfItems(owner))
+            WriteResultOrParent converted = folderToPlain(owner, item, props, current);
+            if (converted != null)
             {
-                return new WriteResultOrParent(null, "Cannot change '" + item.getName() //$NON-NLS-1$
-                    + PredefinedOwnerRules.ITEM_ON_OWNER + PredefinedOwnerRules.ownerLabel(owner)
-                    + " from a folder to a plain item. It has " + PredefinedContainers.childrenOf(item).size() //$NON-NLS-1$
-                    + " child item(s). Move or delete them first."); //$NON-NLS-1$
-            }
-            // An explicit root destination on a root folder also clears the flag in place.
-            if (!props.parentSet || (current == null && props.parentName == null))
-            {
-                return new WriteResultOrParent(current, null);
+                return converted;
             }
         }
         // A nested item can return to the root as a plain item even after nesting was disabled.
@@ -94,6 +87,25 @@ final class PredefinedHierarchy
             parent = located.item;
         }
         return validatePlacement(owner, item, parent, folderAfter);
+    }
+
+    /** The result for a folder that becomes a plain item in place, or its refusal; {@code null} when it also moves. */
+    private static WriteResultOrParent folderToPlain(EObject owner, PredefinedItem item, ItemProps props,
+        PredefinedItem current)
+    {
+        if (!PredefinedContainers.childrenOf(item).isEmpty() && !hierarchyOfItems(owner))
+        {
+            return new WriteResultOrParent(null, "Cannot change '" + item.getName() //$NON-NLS-1$
+                + PredefinedOwnerRules.ITEM_ON_OWNER + PredefinedOwnerRules.ownerLabel(owner)
+                + " from a folder to a plain item. It has " + PredefinedContainers.childrenOf(item).size() //$NON-NLS-1$
+                + " child item(s). Move or delete them first."); //$NON-NLS-1$
+        }
+        // An explicit root destination on a root folder also clears the flag in place.
+        if (!props.parentSet || (current == null && props.parentName == null))
+        {
+            return new WriteResultOrParent(current, null);
+        }
+        return null;
     }
 
     private static WriteResultOrParent missingParent(EObject owner, ItemProps props)

@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -123,7 +124,7 @@ public class MetadataReferenceService
     {
         private Consumer<String> stages = stage -> { };
         /** Set once the target is resolved. */
-        volatile ReferenceCollector collector;
+        final AtomicReference<ReferenceCollector> collector = new AtomicReference<>();
 
         /** The search calls {@code listener} with each stage as it begins; set before the search starts. */
         public void onStage(Consumer<String> listener)
@@ -138,7 +139,7 @@ public class MetadataReferenceService
          */
         public String report(String objectFqn, String runningNote)
         {
-            ReferenceCollector current = collector;
+            ReferenceCollector current = collector.get();
             List<ReferenceInfo> found = current == null ? List.of() : current.foundSoFar();
             return renderReport(MetadataTypeUtils.normalizeFqn(objectFqn), found,
                 "**References found so far:** " + found.size(), runningNote, //$NON-NLS-1$
@@ -209,7 +210,7 @@ public class MetadataReferenceService
             collector.bslTargetFailure = "EDT names no open base project for extension '" + projectName //$NON-NLS-1$
                 + "', so callers in the base configuration were not searched"; //$NON-NLS-1$
         }
-        progress.collector = collector;
+        progress.collector.set(collector);
         try
         {
             IProject baseProject = scope == Scope.METADATA ? null : resolvedTarget.base();

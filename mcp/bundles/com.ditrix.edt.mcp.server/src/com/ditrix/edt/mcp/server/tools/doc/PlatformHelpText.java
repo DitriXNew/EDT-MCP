@@ -17,7 +17,7 @@ final class PlatformHelpText
 
     /** A list typed by hand: a line break, then a dash, a bullet or a number. */
     private static final Pattern TYPED_ITEM =
-        Pattern.compile("^(?:\\s|&nbsp;)*(?:([-\u2013\u2014\u2022])(?=\\s|&nbsp;|\\p{L}|<a)|\\d{1,2}[.)](?=\\s|&nbsp;))"); //$NON-NLS-1$
+        Pattern.compile("^(?:\\s|&nbsp;)*+(?:([-\u2013\u2014\u2022])(?=\\s|&nbsp;|\\p{L}|<a)|\\d{1,2}[.)](?=\\s|&nbsp;))"); //$NON-NLS-1$
 
     /** What Markdown would read as a heading, a list, a rule or a fence at the start of a line. */
     private static final Pattern BLOCK_START = Pattern.compile("^(?=#{1,6}(?:\\s|$)|[-+](?:\\s|$)|[-=~]{3,})"); //$NON-NLS-1$
