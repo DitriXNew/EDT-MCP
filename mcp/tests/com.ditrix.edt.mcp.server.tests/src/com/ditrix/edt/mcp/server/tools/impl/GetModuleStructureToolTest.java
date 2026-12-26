@@ -21,6 +21,7 @@ import org.junit.Test;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
+import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 
 /**
  * Tests for {@link GetModuleStructureTool}.
@@ -379,32 +380,58 @@ public class GetModuleStructureToolTest
         assertEquals(4, GetModuleStructureTool.computeRegionEndLine(lines, 1));
     }
 
+    /** A no-break space is whitespace in BSL: around a marker it hides neither a start nor an end. */
+    @Test
+    public void testComputeRegionEndLineTakesANoBreakSpaceAsWhitespace()
+    {
+        for (String[] markers : new String[][] { { "#Region", "#EndRegion" }, { RU_REGION, RU_END_REGION } }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            List<String> lines = List.of(
+                "\u00A0" + markers[0] + "\u00A0Outer", // 1 //$NON-NLS-1$ //$NON-NLS-2$
+                "\u00A0" + markers[0] + " Inner",      // 2 //$NON-NLS-1$ //$NON-NLS-2$
+                "\u00A0" + markers[1],                 // 3 (Inner) //$NON-NLS-1$
+                "\t\u00A0" + markers[1] + "\u00A0");   // 4 (Outer) //$NON-NLS-1$ //$NON-NLS-2$
+            assertEquals(markers[0], 4, GetModuleStructureTool.computeRegionEndLine(lines, 1));
+            assertEquals(markers[0], 3, GetModuleStructureTool.computeRegionEndLine(lines, 2));
+        }
+    }
+
+    private static boolean isRegionStart(String line)
+    {
+        return BslModuleUtils.REGION_START_PATTERN.matcher(line).find();
+    }
+
+    private static boolean isRegionEnd(String line)
+    {
+        return BslModuleUtils.REGION_END_PATTERN.matcher(line).find();
+    }
+
     @Test
     public void testIsRegionStartAndEnd()
     {
-        assertTrue(GetModuleStructureTool.isRegionStart("#Region Foo")); //$NON-NLS-1$
-        assertTrue(GetModuleStructureTool.isRegionStart("#region foo")); // case-insensitive //$NON-NLS-1$
-        assertTrue(GetModuleStructureTool.isRegionStart(RU_REGION + " X")); //$NON-NLS-1$
-        assertFalse(GetModuleStructureTool.isRegionStart("#EndRegion")); //$NON-NLS-1$
-        assertFalse(GetModuleStructureTool.isRegionStart("// #Region in a comment")); //$NON-NLS-1$
+        assertTrue(isRegionStart("#Region Foo")); //$NON-NLS-1$
+        assertTrue(isRegionStart("#region foo")); // case-insensitive //$NON-NLS-1$
+        assertTrue(isRegionStart(RU_REGION + " X")); //$NON-NLS-1$
+        assertFalse(isRegionStart("#EndRegion")); //$NON-NLS-1$
+        assertFalse(isRegionStart("// #Region in a comment")); //$NON-NLS-1$
 
-        assertTrue(GetModuleStructureTool.isRegionEnd("#EndRegion")); //$NON-NLS-1$
-        assertTrue(GetModuleStructureTool.isRegionEnd("#endregion")); //$NON-NLS-1$
-        assertTrue(GetModuleStructureTool.isRegionEnd(RU_END_REGION));
-        assertFalse(GetModuleStructureTool.isRegionEnd("#Region Foo")); //$NON-NLS-1$
+        assertTrue(isRegionEnd("#EndRegion")); //$NON-NLS-1$
+        assertTrue(isRegionEnd("#endregion")); //$NON-NLS-1$
+        assertTrue(isRegionEnd(RU_END_REGION));
+        assertFalse(isRegionEnd("#Region Foo")); //$NON-NLS-1$
     }
 
     @Test
     public void testRegionMarkersRejectPlainAndEmptyLines()
     {
         // A plain code line and an empty line are neither a start nor an end
-        // marker (the markers are matched on the trimmed line via startsWith).
-        assertFalse(GetModuleStructureTool.isRegionStart("Procedure A() EndProcedure")); //$NON-NLS-1$
-        assertFalse(GetModuleStructureTool.isRegionStart("")); //$NON-NLS-1$
-        assertFalse(GetModuleStructureTool.isRegionEnd("X = 1;")); //$NON-NLS-1$
-        assertFalse(GetModuleStructureTool.isRegionEnd("")); //$NON-NLS-1$
+        // marker.
+        assertFalse(isRegionStart("Procedure A() EndProcedure")); //$NON-NLS-1$
+        assertFalse(isRegionStart("")); //$NON-NLS-1$
+        assertFalse(isRegionEnd("X = 1;")); //$NON-NLS-1$
+        assertFalse(isRegionEnd("")); //$NON-NLS-1$
         // A name that merely contains 'Region' as a substring is not a marker.
-        assertFalse(GetModuleStructureTool.isRegionStart("Y = ConfigureRegion();")); //$NON-NLS-1$
+        assertFalse(isRegionStart("Y = ConfigureRegion();")); //$NON-NLS-1$
     }
 
     @Test
