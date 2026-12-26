@@ -155,7 +155,9 @@ def test_confirm_renames_common_module_and_readback_shows_new_name():
     assert_ok(r, "execute rename CommonModule.DrySignal -> Compute")
     # Execute-mode markers (performRename): YAML action + completion header.
     assert_contains(r.text, "action: executed", "execute mode must emit YAML action: executed")
-    assert_contains(r.text, "Rename Completed", "execute mode must emit the completion header")
+    assert_not_contains(r.text, "# Rename Failed: ")
+    assert_not_contains(r.text, "# Rename Partially Applied: ")
+    assert_contains(r.text, "# Rename Completed: ", "execute mode must emit the completion header")
 
     # PRIMARY proof: the in-memory model now reports the new module, not the old one.
     after_new = _commonmodule_names(name_filter="Compute")

@@ -20,7 +20,7 @@ List a 1C configuration's CommonPicture objects together with the raster/vector 
 - `PictureDirection` - the layout direction the variant is for (e.g. left-to-right / right-to-left), or `-`.
 - `Size` - the byte size of the variant's entry inside the Picture.zip.
 
-An ordinary **single-image** CommonPicture (one raster/vector image, no variant container - its image is stored as a loose `Picture.png`/`.svg` next to the `.mdo`) renders a one-row table with a single `Picture.png` (or `Picture.svg`) variant and `-` for every variant column; it can be exported by `export_common_picture` like any other picture. A note (instead of a table) appears only for a picture with no readable image content at all.
+An ordinary **single-image** CommonPicture (one raster/vector image, no variant container - its image is stored as a loose `Picture.png`/`.svg` next to the `.mdo`) renders a one-row table with a single `Picture.png` (or `Picture.svg`) variant and `-` for every variant column; it can be exported by `export_common_picture` like any other picture. An empty picture gets a No picture content note. A read failure names the picture. If the reader cannot start, the entire call fails.
 
 ## Examples
 - Everything: `{projectName: "MyProject"}`.

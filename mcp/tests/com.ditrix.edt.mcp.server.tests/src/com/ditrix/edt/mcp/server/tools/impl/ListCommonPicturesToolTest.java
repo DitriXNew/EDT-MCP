@@ -271,4 +271,17 @@ public class ListCommonPicturesToolTest
         }
         return false;
     }
+
+    @Test
+    public void missingReaderRefusesTheInventory()
+    {
+        String result = ListCommonPicturesTool.inventory("Products", null, null, 2, () -> {
+            throw new IllegalStateException("MD plugin injector is not available");
+        });
+        var error = com.google.gson.JsonParser.parseString(result).getAsJsonObject();
+        assertFalse(error.get("success").getAsBoolean());
+        assertEquals("Cannot read CommonPicture content: MD plugin injector is not available. "
+            + "Retry once EDT has finished starting.", error.get("error").getAsString());
+        assertFalse(result.contains("No picture content"));
+    }
 }

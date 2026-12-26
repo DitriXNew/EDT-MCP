@@ -221,6 +221,11 @@ public class MetadataRenameDisableIndicesTest
         Object outcome = applyDisableIndices(refactoring(nativeItem(leaf, false)), request("0"));
 
         String report = renderExecutedReport(outcome, List.of(), List.of("Rename: boom")); //$NON-NLS-1$
+        assertTrue(report, report.contains("# Rename Failed: "));
+        assertFalse(report, report.contains("Rename Completed"));
+        String partial = renderExecutedReport(outcome, List.of("Base"), List.of("Extension: boom"));
+        assertTrue(partial, partial.contains("# Rename Partially Applied: "));
+        assertFalse(partial, partial.contains("Rename Completed"));
 
         assertTrue(report.contains("errors: 1")); //$NON-NLS-1$
         assertTrue(report.contains("notSkippableIndices: [0]")); //$NON-NLS-1$

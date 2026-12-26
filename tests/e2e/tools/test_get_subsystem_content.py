@@ -82,6 +82,7 @@ def test_recursive_flag_renders_recursive_content_heading():
     assert_ok(r, "get_subsystem_content recursive=true")
     # Only the recursive branch appends " (recursive)" to the Content heading;
     # a tool that drops the flag would render the plain "## Content" heading instead.
+    assert_not_contains(r.text, "pass a smaller 'limit'")
     assert_contains(r.text, "## Content (recursive)",
                     "recursive=true must switch the Content heading")
     assert_no_diff("a read tool must not touch the project on disk")

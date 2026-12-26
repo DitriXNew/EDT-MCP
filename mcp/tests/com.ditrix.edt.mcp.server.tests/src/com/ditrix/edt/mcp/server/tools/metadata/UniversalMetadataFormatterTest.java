@@ -694,4 +694,28 @@ public class UniversalMetadataFormatterTest
         assertTrue(f.format(catalog, false, EN).contains("| Line Number Length | 7 |"));
     }
 
+    @Test
+    public void optionMembersKeepOwnersAndUnresolvedText()
+    {
+        var factory = MdClassFactory.eINSTANCE;
+        var option = factory.createFunctionalOption();
+        option.setName("Ordering");
+        var doc = factory.createDocument();
+        doc.setName("Заказ");
+        var section = factory.createDocumentTabularSection();
+        section.setName("Items");
+        doc.getTabularSections().add(section);
+        var quantity = factory.createTabularSectionAttribute();
+        quantity.setName("Quantity");
+        section.getAttributes().add(quantity);
+        option.getContent().add(quantity);
+        var missing = factory.createTemplate();
+        ((org.eclipse.emf.ecore.InternalEObject)missing).eSetProxyURI(
+            org.eclipse.emf.common.util.URI.createURI("Document.Order.Attribute.Missing"));
+        option.getContent().add(missing);
+        String md = f.format(option, true, EN);
+        assertTrue(md, md.contains("Document.Заказ.TabularSection.Items.Attribute.Quantity, "
+            + "[unresolved metadata] Document.Order.Attribute.Missing"));
+        assertFalse(md, md.contains("Template.null"));
+    }
 }

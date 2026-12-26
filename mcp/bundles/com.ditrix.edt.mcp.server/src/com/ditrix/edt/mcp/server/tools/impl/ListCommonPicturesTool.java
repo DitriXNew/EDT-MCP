@@ -7,27 +7,25 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import java.util.Locale;
+import java.util.concurrent.Callable;
+
+import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
+import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.common.util.EMap;
 
-import com.ditrix.edt.mcp.server.utils.EdtAccess;
 import com.ditrix.edt.mcp.server.host.Log;
-import com._1c.g5.v8.bm.integration.IBmModel;
-import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
-import com.ditrix.edt.mcp.server.utils.BmModelResolver;
 import com.ditrix.edt.mcp.server.utils.ToolParameterSettings;
 import com.ditrix.edt.mcp.server.protocol.JsonSchemaBuilder;
 import com.ditrix.edt.mcp.server.protocol.JsonUtils;
 import com.ditrix.edt.mcp.server.protocol.McpKeys;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
-import com.ditrix.edt.mcp.server.utils.BmTransactions;
 import com.ditrix.edt.mcp.server.utils.CommonPictureContentReader;
 import com.ditrix.edt.mcp.server.utils.MarkdownUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataLanguageUtils;
@@ -133,7 +131,7 @@ public class ListCommonPicturesTool implements IMcpTool
         // no UI-thread dependency).
         try
         {
-            return listInternal(projectName, language, limit);
+            return ReadToolExecution.read(projectName, NAME, () -> listInternal(projectName, language, limit));
         }
         catch (Exception e) // NOSONAR any reader/model failure must surface as an actionable tool error
         {
@@ -161,73 +159,30 @@ public class ListCommonPicturesTool implements IMcpTool
         {
             return resolved.errorJson();
         }
-        IProject project = resolved.project();
-        Configuration config = resolved.configuration();
-
-        // The synonym map is keyed by the language CODE (e.g. "ru"/"en"), never by the Language
-        // object's name; resolve the effective code once (may be null on a language-less config).
-        String effectiveLanguage = MetadataLanguageUtils.resolveLanguageCode(config, language);
-
-        IBmModelManager bmModelManager = EdtAccess.projects().getBmModelManager();
-        if (bmModelManager == null)
-        {
-            return ToolResult.error("IBmModelManager not available. The EDT platform may not be ready.").toJson(); //$NON-NLS-1$
-        }
-        IBmModel bmModel = BmModelResolver.resolve(project, bmModelManager).getModel();
-        if (bmModel == null)
-        {
-            return ToolResult.error("BM model not available for project: " + projectName).toJson(); //$NON-NLS-1$
-        }
-
-        // Model reads happen ONLY inside the BM read boundary (CLAUDE.md hard rule): enumerate the
-        // pictures and read each one's variants there. The reader touches the picture content API; // NOSONAR explanatory comment, not commented-out code
-        // the resolved model object is handed to it already inside this transaction.
-        List<PictureInfo> pictures = BmTransactions.read(bmModel, "ListCommonPictures", (tx, monitor) -> //$NON-NLS-1$
-            collectPictures(config, effectiveLanguage, limit));
-        return formatOutput(projectName, pictures, limit);
+        return inventory(projectName, resolved.configuration(), language, limit, CommonPictureContentReader::new);
     }
 
-    /**
-     * Enumerates every {@link CommonPicture} of the configuration and, for each, reads its variants
-     * through the shared {@link CommonPictureContentReader}. Runs inside the BM read boundary.
-     * <p>
-     * The shared {@link CommonPictureContentReader} is built once up front; its constructor is
-     * declared {@code throws Exception} (it resolves the MdPlugin Guice injector), so it is created
-     * inside a try/catch. If the reader cannot be built at all (a global condition - the injector /
-     * plugin is not available), every picture degrades to a {@code null} variant list rather than
-     * aborting the whole listing; the failure is logged.
-     * <p>
-     * A single picture whose variants cannot be read (a missing/corrupt Picture.zip - the reader's
-     * {@code listVariants} is declared {@code throws Exception}) is likewise degraded to an empty
-     * variant list (rendered as a "No variants" note) rather than aborting the whole listing: one
-     * broken picture must not hide every other picture. Catching the checked exceptions here also
-     * keeps them out of the {@code BmTransactions.read} lambda (whose functional signature does not
-     * declare {@code throws}).
-     *
-     * <p>
-     * Reading a picture's variants opens and decompresses its {@code Picture.zip} (an input stream
-     * per entry). Since {@code formatOutput} renders only the first {@code limit} pictures, variants
-     * are read ONLY for those; pictures beyond {@code limit} contribute a name-only {@link PictureInfo}
-     * to the {@code Total} count and are never decompressed.
-     *
-     * @param config the resolved configuration
-     * @param language the resolved synonym language code (may be {@code null})
-     * @param limit the max number of pictures that will be rendered (variants are read only for these)
-     * @return one {@link PictureInfo} per common picture, in configuration order
-     */
-    private static List<PictureInfo> collectPictures(Configuration config, String language, int limit)
+    static String inventory(String projectName, Configuration config, String language, int limit,
+        Callable<CommonPictureContentReader> factory)
     {
         CommonPictureContentReader reader;
         try
         {
-            reader = new CommonPictureContentReader();
+            reader = factory.call();
         }
-        catch (Exception e) // NOSONAR a missing injector/plugin degrades every picture to "no variants", never aborts
+        catch (Exception e)
         {
-            Log.error("Could not create the common-picture content reader", e); //$NON-NLS-1$
-            reader = null;
+            return ToolResult.error("Cannot read CommonPicture content: " + PlatformFailures.describe(e)
+                + ". Retry once EDT has finished starting.").toJson();
         }
+        String effectiveLanguage = MetadataLanguageUtils.resolveLanguageCode(config, language);
+        return formatOutput(projectName, collectPictures(config, effectiveLanguage, limit, reader), limit);
+    }
 
+    // Only open Picture.zip for visible rows. Other pictures contribute to the total.
+    private static List<PictureInfo> collectPictures(Configuration config, String language, int limit,
+        CommonPictureContentReader reader)
+    {
         List<PictureInfo> pictures = new ArrayList<>();
         int index = 0;
         for (CommonPicture picture : config.getCommonPictures())
@@ -237,7 +192,7 @@ public class ListCommonPicturesTool implements IMcpTool
             info.synonym = synonymForLanguage(picture, language);
             // Read (decompress) variants ONLY for the pictures formatOutput will actually render; // NOSONAR explanatory comment, not commented-out code
             // pictures beyond `limit` count toward the Total but are not decompressed.
-            if (reader != null && index < limit)
+            if (index < limit)
             {
                 try
                 {

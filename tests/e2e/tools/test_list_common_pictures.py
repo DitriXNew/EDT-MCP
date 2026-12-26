@@ -83,6 +83,7 @@ def test_renders_report_for_project_and_does_not_mutate():
     never touch the project tree."""
     r = call("list_common_pictures", {"projectName": PROJECT})
     assert_ok(r, "list_common_pictures happy path")
+    assert "Cannot read CommonPicture content:" not in r.text, r.text
     assert _looks_like_a_report(r.text), (
         "the report must be a non-empty body that names the project %r; got: %r"
         % (PROJECT, (r.text or "")[:300]))

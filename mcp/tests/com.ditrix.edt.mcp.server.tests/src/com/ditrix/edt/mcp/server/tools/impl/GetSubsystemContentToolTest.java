@@ -296,4 +296,16 @@ public class GetSubsystemContentToolTest
             fixture.assertWindowedReadsStayedOnCaller(false);
         }
     }
+
+    @Test
+    public void largeContentNamesOnlySupportedArguments()
+    {
+        Configuration config = salesWithOrders();
+        var catalog = MdClassFactory.eINSTANCE.createCatalog();
+        catalog.setName("X".repeat(100_001));
+        config.getSubsystems().get(0).getContent().add(catalog);
+        String md = new GetSubsystemContentTool().renderContent(config, "Subsystem.Sales", true, null);
+        assertTrue(md.contains("use recursive:false and read each child by its own subsystemFqn."));
+        assertFalse(md.contains("offset"));
+    }
 }

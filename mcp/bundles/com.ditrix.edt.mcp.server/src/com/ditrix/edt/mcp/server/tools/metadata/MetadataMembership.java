@@ -90,7 +90,7 @@ final class MetadataMembership
             }
             else
             {
-                MetadataTable.addTableRow(sb, exchangePlanContentObject(contentItem.getMdObject()), MetadataScalarValues.formatEnum(autoRecord));
+                MetadataTable.addTableRow(sb, referenceAddress(contentItem.getMdObject()), MetadataScalarValues.formatEnum(autoRecord));
                 rendered++;
             }
         }
@@ -108,7 +108,7 @@ final class MetadataMembership
      * by the address its stored reference still carries (the top-object FQN of a BM proxy URI, else
      * the raw URI), so a dangling entry cannot pass for a valid one.
      */
-    private static String exchangePlanContentObject(MdObject member)
+    static String referenceAddress(MdObject member)
     {
         if (member == null)
         {

@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import java.util.Locale;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -172,7 +173,8 @@ public class GetSubsystemContentTool implements IMcpTool
             contentObjects.addAll(subsystem.getContent());
         }
 
-        return formatOutput(subsystem, subsystemFqn, contentObjects, recursive, effectiveLanguage);
+        return OutputSizeGuard.cap(formatOutput(subsystem, subsystemFqn, contentObjects, recursive, effectiveLanguage),
+            OutputSizeGuard.MAX_CONTENT_CHARS, "use recursive:false and read each child by its own subsystemFqn.");
     }
 
     private void collectContentRecursive(Subsystem subsystem, List<MdObject> result,

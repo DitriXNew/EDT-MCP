@@ -1675,6 +1675,7 @@ def test_functional_option_command_round_trip():
             assert_ok(result)
             assert_contains(result.text, command)
             assert_not_contains(result.text, "DataProcessorCommand.Open1582")
+            assert_not_contains(result.text, "Template.null")
         assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": option,
                   "properties": [{"name": "content", "value": []}]}))
         assert_not_contains(read_disk("src/FunctionalOptions/Import1582/Import1582.mdo"), command)

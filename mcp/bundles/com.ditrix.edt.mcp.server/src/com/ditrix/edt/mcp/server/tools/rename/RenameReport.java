@@ -60,7 +60,7 @@ final class RenameReport
 
     /**
      * Renders the markdown report for a performed rename: the YAML front matter (counts), the
-     * "Rename Completed" header, the performed-titles and error lists, and the skipped-change-points
+     * outcome header, the performed-titles and error lists, and the skipped-change-points
      * note. Pure string building with no side effects; extracted verbatim from {@link RenameExecution#performRename}.
      */
     static String renderExecutedReport(String objectFqn, String newName,
@@ -102,7 +102,9 @@ final class RenameReport
         sb.append("errors: ").append(errors.size()).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append("---\n\n"); //$NON-NLS-1$
 
-        sb.append(RenameLeftovers.COMPLETED_HEADING).append('`').append(objectFqn)
+        String heading = performed.isEmpty() ? "# Rename Failed: "
+            : errors.isEmpty() ? RenameLeftovers.COMPLETED_HEADING : "# Rename Partially Applied: ";
+        sb.append(heading).append('`').append(objectFqn)
           .append("` → `").append(newName).append("`\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         appendReportList(sb, "Performed", performed); //$NON-NLS-1$
