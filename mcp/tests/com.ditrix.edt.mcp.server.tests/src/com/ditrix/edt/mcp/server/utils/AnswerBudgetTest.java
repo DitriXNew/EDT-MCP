@@ -25,8 +25,52 @@ public class AnswerBudgetTest
         assertArrayEquals(new int[] {30, 60, 10}, AnswerBudget.shares(new int[] {30, 500, 10}, 100));
         assertArrayEquals(new int[] {3, 4}, AnswerBudget.shares(new int[] {3, 4}, 100));
         assertArrayEquals(new int[] {50, 50}, AnswerBudget.shares(new int[] {50, 50}, 100));
+        assertArrayEquals(new int[] {33, 33, 33}, AnswerBudget.shares(new int[] {100, 100, 100}, 100));
+        assertArrayEquals(new int[] {0, 0, 0}, AnswerBudget.shares(new int[] {5, 6, 7}, 2));
         assertArrayEquals(new int[] {0, 0}, AnswerBudget.shares(new int[] {5, 6}, -1));
         assertArrayEquals(new int[0], AnswerBudget.shares(new int[0], 10));
+    }
+
+    @Test
+    public void testSharesNeverExceedTheBudgetAndWasteLessThanOneCharacterAPart()
+    {
+        Random random = new Random(1649);
+        for (int i = 0; i < 20_000; i++)
+        {
+            int[] sizes = random.ints(random.nextInt(random.nextInt(20) == 0 ? 500 : 12), 0, 1 + random.nextInt(400)).toArray();
+            int budget = random.nextInt(random.nextBoolean() ? 50 : 3000);
+            int[] shares = AnswerBudget.shares(sizes, budget);
+            int sum = 0;
+            int cut = 0;
+            int largest = 0;
+            for (int j = 0; j < sizes.length; j++)
+            {
+                assertTrue(shares[j] >= 0 && shares[j] <= sizes[j]);
+                sum += shares[j];
+                cut += shares[j] < sizes[j] ? 1 : 0;
+                largest = Math.max(largest, shares[j]);
+            }
+            assertTrue(sum + " of " + budget, sum <= budget);
+            assertTrue("a part is cut only for lack of room", cut == 0 || budget - sum < cut);
+            for (int j = 0; j < sizes.length; j++)
+            {
+                assertTrue("a cut part gets as much as any other", shares[j] == sizes[j] || shares[j] == largest);
+            }
+        }
+    }
+
+    @Test
+    public void testEqualSectionsStayWithinABudgetThatDoesNotDivideByThem()
+    {
+        for (int sections = 1; sections <= 12; sections++)
+        {
+            String text = ("## H\n" + "x".repeat(100) + "\n").repeat(sections);
+            for (int budget = 0; budget < text.length(); budget++)
+            {
+                int length = AnswerBudget.fitSections(text, budget).length();
+                assertTrue(length + " for " + budget + " of " + sections, length <= budget);
+            }
+        }
     }
 
     @Test

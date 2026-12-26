@@ -39,23 +39,24 @@ public final class AnswerBudget
 
     /**
      * Shares {@code budget} between parts of the given sizes: a part no larger than an equal share of
-     * what is left gets its whole size, the larger ones divide the rest equally.
+     * what is left gets its whole size, the larger ones divide the rest equally, rounded down.
      *
      * @param sizes the size of each part
      * @param budget the characters to share
-     * @return the share of each part, in the order given; never more than its size
+     * @return the share of each part, in the order given; never more than its size, nor than the budget in sum
      */
     public static int[] shares(int[] sizes, int budget)
     {
         int[] ordered = sizes.clone();
         Arrays.sort(ordered);
         int left = Math.max(0, budget);
-        int largest = 0;
-        for (int i = 0; i < ordered.length; i++)
+        int whole = 0;
+        while (whole < ordered.length && ordered[whole] <= left / (ordered.length - whole))
         {
-            largest = Math.min(ordered[i], left / (ordered.length - i));
-            left -= largest;
+            left -= ordered[whole];
+            whole++;
         }
+        int largest = whole == ordered.length ? Integer.MAX_VALUE : left / (ordered.length - whole);
         int[] shares = new int[sizes.length];
         for (int i = 0; i < sizes.length; i++)
         {

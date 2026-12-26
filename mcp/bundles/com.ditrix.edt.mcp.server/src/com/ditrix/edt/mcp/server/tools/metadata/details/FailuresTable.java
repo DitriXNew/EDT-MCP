@@ -29,7 +29,8 @@ final class FailuresTable
      * @param failures the failed addresses with their reasons
      * @param preferred the characters the table may take with its reasons
      * @param most the characters it may take when the addresses alone need more than {@code preferred}
-     * @return the table, empty without failures and never longer than {@code most}
+     * @return the table, empty without failures and no longer than {@code most}; where not even one address
+     *         fits, a line that counts them
      */
     static String fit(List<String[]> failures, int preferred, int most)
     {
@@ -49,6 +50,10 @@ final class FailuresTable
             bare += bareRow(failures.get(named));
             named++;
         }
+        if (named == 0)
+        {
+            return "_(" + failures.size() + " addresses failed: ask for fewer at a time)_\n"; //$NON-NLS-1$ //$NON-NLS-2$
+        }
         List<String[]> shown = failures.subList(0, named);
         int[] shares = AnswerBudget.shares(shown.stream().mapToInt(failure -> cell(failure[1]).length()).toArray(),
             preferred - bare);
@@ -60,8 +65,7 @@ final class FailuresTable
         String note = named == failures.size() ? "\n_(reasons cut: ask for fewer addresses to read them whole)_\n" //$NON-NLS-1$
             : "\n_(" + (failures.size() - named) + " more addresses failed, requested after these; their names alone do " //$NON-NLS-1$ //$NON-NLS-2$
                 + "not fit: ask for fewer addresses)_\n"; //$NON-NLS-1$
-        String table = MetadataResolution.formatFailures(rows) + note;
-        return table.length() <= most ? table : ""; //$NON-NLS-1$
+        return MetadataResolution.formatFailures(rows) + note;
     }
 
     private static int bareRow(String[] failure)
