@@ -18,6 +18,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -25,6 +26,7 @@ import org.eclipse.core.runtime.ILog;
 import org.eclipse.core.runtime.ILogListener;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.jface.text.Document;
 import org.eclipse.jface.text.IRegion;
 import org.eclipse.jface.text.ITextHover;
 import org.eclipse.jface.text.ITextHoverExtension2;
@@ -49,6 +51,13 @@ import com._1c.g5.v8.dt.bsl.model.Method;
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.bsl.model.Procedure;
 import com._1c.g5.v8.dt.bsl.model.StaticFeatureAccess;
+import com.ditrix.edt.mcp.server.SourceTree;
+import com.ditrix.edt.mcp.server.tools.symbol.SymbolInfoService.Outcome;
+import com.ditrix.edt.mcp.server.utils.BslModuleAddress;
+import com.ditrix.edt.mcp.server.utils.BslTestModules;
+import com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * Tests for {@link SymbolInfoService}.
@@ -636,5 +645,76 @@ public class SymbolInfoServiceTest
             value.fromEditor(true).text());
         assertTrue(SymbolInfoService.Outcome.failure("Invalid line").fromEditor(true).error()
             .contains("Positions refer to the editor buffer."));
+    }
+
+    @Test
+    public void headlessSymbolPinsMatchSavedModules() throws Exception
+    {
+        assertSymbolPins("stdio-read-headless.json", null);
+    }
+
+    @Test
+    public void windowedSymbolPinsMatchEnglishHovers() throws Exception
+    {
+        assertSymbolPins("stdio-read-windowed.json", "en");
+    }
+
+    @Test
+    public void windowedSymbolPinsMatchRussianHovers() throws Exception
+    {
+        assertSymbolPins("stdio-read-windowed-ru.json", "ru");
+    }
+
+    private static void assertSymbolPins(String file, String hoverLanguage) throws Exception
+    {
+        var tests = SourceTree.root().resolve("tests");
+        JsonObject cases = JsonParser.parseString(Files.readString(tests.resolve("e2e/resources").resolve(file)))
+            .getAsJsonObject().getAsJsonObject("cases");
+        for (String label : List.of("symbol-Calc", "symbol-Вычисление"))
+        {
+            JsonObject pin = cases.getAsJsonObject(label);
+            assertEquals("get_symbol_info", pin.get("tool").getAsString());
+            JsonObject args = pin.getAsJsonObject("arguments");
+            String project = args.get("projectName").getAsString();
+            String path = BslModuleAddress.parse(args.get("fqn").getAsString(), null).projectPath();
+            String source = Files.readString(tests.resolve(project).resolve(path));
+            int line = args.get("line").getAsInt();
+            int column = args.get("column").getAsInt();
+            int offset = SymbolFile.computeOffset(source, line, column);
+            Outcome result = hoverLanguage == null
+                ? SymbolFile.resolve(BslTestModules.parse(source.lines().toList()), offset)
+                : editorHover(source, line, column, offset, hoverHtml(label, hoverLanguage));
+            Outcome answer = SymbolInfoService.format(project, ModuleAddressAnswer.ofPath(path), line, column, result);
+            assertNull(answer.error());
+            assertEquals(file + " " + label, pin.getAsJsonObject("response").get("text").getAsString(), answer.text());
+        }
+    }
+
+    private static Outcome editorHover(String source, int line, int column, int offset, String html) throws Exception
+    {
+        HoverViewer viewer = mock(HoverViewer.class);
+        when(viewer.getDocument()).thenReturn(new Document(source));
+        when(viewer.getTextHover(offset, 0)).thenReturn(new RichHover(viewer, new Region(offset, 1),
+            new HtmlHover(html), null));
+        return new SymbolEditor().inspectViewer(viewer, line, column, () -> {
+            throw new AssertionError("A resolved hover must not fall through to the document model");
+        }, () -> false);
+    }
+
+    // EDT's localized hover is the input. The production renderer converts its links and escapes to Markdown.
+    private static String hoverHtml(String label, String language)
+    {
+        boolean russian = "ru".equals(language);
+        boolean calc = "symbol-Calc".equals(label);
+        String number = "&lt;<a href=\"v8help:/8.5.1/SyntaxHelperLanguage/def_Number\">"
+            + (russian ? "Число" : "Number") + "</a>&gt;*";
+        String signature = calc ? "Add(<a href=\"^/param0\">A</a>, <a href=\"^/param1\">B</a>)" : "Маркер()";
+        return "<p>" + (russian ? "Функция" : "Function") + " " + number + " " + signature + "</p>"
+            + (calc ? "<p>" + (russian ? "Параметры:" : "Parameters:") + "</p><p>A " + number
+                + "</p><p>B " + number + "</p>" : "")
+            + "<p>[" + (russian ? "Сервер, мобильное приложение (сервер), мобильный автономный сервер"
+                : "Server, mobile application (server), mobile standalone server") + "]</p>"
+            + "<p>* — " + (russian ? "рассчитано системой типов встроенного языка."
+                : "calculated by the built-in language type system.") + "</p>";
     }
 }

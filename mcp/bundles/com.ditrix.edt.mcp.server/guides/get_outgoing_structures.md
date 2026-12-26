@@ -36,9 +36,14 @@ For each outgoing qualified call `<var>.Метод(Аргумент)` the tool i
     }
   ],
   "structureCount": 1,
-  "truncated": false
+  "truncated": true,
+  "nextOffset": 1,
+  "stoppedIn": "СформироватьЗаказ",
+  "unscannedMethods": 0,
+  "hint": "Repeat with offset=nextOffset or narrow by method or qualifier."
 }
 ```
+Here the same method has another matching call. Request `offset: 1` even though `unscannedMethods` is zero. The last page has `truncated: false` and omits the continuation fields.
 `keys` is empty when no key was found: any call whose first argument is a plain variable gets a record, so the argument may be no structure at all.
 
 ## Honest limits (read before trusting the output)

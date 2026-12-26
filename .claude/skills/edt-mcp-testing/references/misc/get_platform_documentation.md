@@ -86,6 +86,7 @@ prose in detailed output (e.g. `InputString` / `ВвестиСтроку`), or c
 A trailing `*Results limited to N items.*` is appended only when the combined member count hits `limit`.
 
 **Gotchas.**
+- Supplying `projectName="NoSuchProject"` must return `Project not found: NoSuchProject. Use list_projects to see available projects.` A closed project returns `Project is closed: <name>. Open it in EDT and retry.`
 - **A metadata TYPE SET resolves to the generic type behind it.** `CatalogObject`/`СправочникОбъект`, `CatalogRef`, `DocumentObject`, `EnumRef`, the `*Manager` / `*RecordSet` / `*RecordKey` sets — all bilingual — render the API every object of that kind shares. The `# <Name>` header is the generic platform type (`CatalogObjectCatalogName / СправочникОбъектИмяСправочника`) and a `**Type set:** <what you asked for>` line follows it (kept in `concise` too). Ask for the SET, never for a concrete object (`CatalogObject`, not `CatalogObject.Валюты`). `AnyRef`/`ЛюбаяСсылка` is the one set that documents nothing and says so.
 - **Not-found is a real `isError`, and every name it lists resolves.** A miss returns `{success:false,error}` with `isError:true`, the actionable listing kept as the error body:
   - type miss → `Type not found: <name>`, then `Did you mean: …?` when close names exist, then `Available types (N shown of TOTAL candidate names, English and Russian; every name listed here resolves):` and bullets.

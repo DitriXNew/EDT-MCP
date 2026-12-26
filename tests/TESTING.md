@@ -152,7 +152,10 @@ differs fails or skips a few tests for reasons unrelated to the code:
 - **EDT UI language.** The windowed `get_symbol_info` contract pins EDT's editor hover byte for byte,
   and EDT renders the hover in its UI language (`-nl`, or the OS locale). Both EDT UI languages are
   pinned: English in `tests/e2e/resources/stdio-read-windowed.json`, Russian in
-  `stdio-read-windowed-ru.json`. The language is read from the hover's own type links (an English
+  `stdio-read-windowed-ru.json`. Both include `source: editor`. The headless EMF tables in
+  `stdio-read-headless.json` use `source: savedFile` in either language. `SymbolInfoServiceTest`
+  checks the full rendered text against all six pins without a running EDT.
+  The language is read from the hover's own type links (an English
   hover links `[Number](...def_Number)`, a Russian one `[Число](...def_Number)`). Where a test meets
   a message EDT localizes, it checks a stable field instead (e.g. `validate_query` checks the error
   `code`, not the message text).

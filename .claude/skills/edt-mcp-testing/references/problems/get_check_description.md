@@ -1,10 +1,10 @@
 # get_check_description — how to test
 
-**Purpose.** Returns the human-readable documentation Markdown for one EDT check: what it flags, why it matters, how to fix it. It is **not** a live model query. The descriptions ship with the plugin as bundle resources `checks/<id>.md` (`CheckDescriptionLoader`), so the tool answers on a fresh install with nothing configured. The checks-folder preference (Preferences → MCP Server) is an optional **override**: when set, that folder is consulted first, **per file** — a `<id>.md` there replaces the shipped description for that one check and leaves every other shipped description visible. Source: `GetCheckDescriptionTool.getCheckDescription(checkId, projectName)` → `CheckDescriptionLoader.load(...)`.
+**Purpose.** Returns the human-readable documentation Markdown for one EDT check: what it flags, why it matters, how to fix it. For bundled articles, EDT supplies the check type and severity. The descriptions ship with the plugin as bundle resources `checks/<id>.md` (`CheckDescriptionLoader`), so the tool answers on a fresh install with nothing configured. The checks-folder preference (Preferences → MCP Server) is an optional **override**: when set, that folder is consulted first, **per file** — a `<id>.md` there replaces the shipped description for that one check and leaves every other shipped description visible. Source: `GetCheckDescriptionTool.getCheckDescription(checkId, projectName)` → `CheckDescriptionLoader.load(...)`.
 
 **Parameters** (see `docs/tools/get_check_description.md`):
 - `checkId` (string, **required**) — the symbolic dash-cased id (e.g. `begin-transaction`) or the short UID code shown by `get_project_errors` (e.g. `SU23`).
-- `projectName` (string, optional) — read only to resolve a short UID to its symbolic id. When the direct `<checkId>.md` lookup misses and `projectName` is supplied, the tool resolves the UID through the project's check repository and retries. Ignored when `checkId` is already symbolic.
+- `projectName` (string, optional) — selects the project's current severity, including for symbolic ids. Required to resolve a short UID. A supplied project must exist and be open.
 
 **Preconditions.**
 - Live EDT, MCP up. A symbolic id needs no project at all; the UID path needs `projectName` naming an open project.
@@ -20,7 +20,9 @@ A short UID, resolved against a project:
 get_check_description(checkId="SU23", projectName="TestConfiguration")
 ```
 
-**Result.** Markdown — the description file body returned verbatim (the result file is named `<checkId>.md`). A shipped description opens with the id as its heading and a general-information table:
+**Result.** For a bundled check such as `common-module-type`, compare with `project_checks(action="list", projectName="TestConfiguration", checkIds=["common-module-type"])`. The `Type` row uses `type`. Expect `defaultSeverity` without a project and `severity` with the project, whether using the symbolic id or `shortUid`. If EDT cannot uniquely resolve the check or read settings, expect both rows to say `Unavailable` and a note pointing to `project_checks`. Operator overrides keep their own text.
+
+A shipped description opens with the id as its heading and a general-information table.
 ```
 # begin-transaction
 

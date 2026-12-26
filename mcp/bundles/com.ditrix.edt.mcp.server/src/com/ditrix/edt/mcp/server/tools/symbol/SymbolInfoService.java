@@ -78,7 +78,11 @@ public class SymbolInfoService
                 + "'. Use list_modules to find the modules that exist."); //$NON-NLS-1$
         }
 
-        Outcome result = lookup(project, file, line, column);
+        return format(projectName, module, line, column, lookup(project, file, line, column));
+    }
+
+    static Outcome format(String projectName, ModuleAddressAnswer module, int line, int column, Outcome result)
+    {
         if (result == null || result.error() == null && result.text() == null)
         {
             return Outcome.failure("Could not get symbol info");

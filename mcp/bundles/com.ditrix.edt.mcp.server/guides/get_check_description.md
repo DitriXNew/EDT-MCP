@@ -9,7 +9,7 @@ Returns the full human-readable explanation of an EDT validation check - what it
 - `projectName` - selects the project's current severity and is required for a short UID. Without it, severity uses the EDT default. Bundled descriptions take Type from EDT. If a check cannot be resolved uniquely or settings are unavailable, both rows say `Unavailable`. Operator overrides keep their own content.
 
 ## What you get
-The check's Markdown documentation (explanation, examples, how to fix), returned as-is.
+The Markdown article explains the check and how to fix it. For a bundled article, compare `Type` with `project_checks` `type` and `Severity` with `severity` for a named project or `defaultSeverity` when you omit the project.
 
 ## Notes & gotchas
 - The descriptions ship with the plugin - nothing to download and nothing to configure. The checks-folder preference (EDT Preferences → MCP Server) is an optional **override**: a folder set there is consulted first, per file, so you can replace or translate one description without hiding the rest.

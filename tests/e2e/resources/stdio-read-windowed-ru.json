@@ -13,7 +13,7 @@
         "column": 2
       },
       "response": {
-        "text": "---\nprojectName: TestConfiguration\nfqn: CommonModule.Calc\nmoduleType: Module\nline: 1\ncolumn: 2\n---\nФункция <[Число](v8help:/8.5.1/SyntaxHelperLanguage/def_Number)\\>\\* Add([A](^/param0), [B](^/param1))\n\nПараметры:\n\nA <[Число](v8help:/8.5.1/SyntaxHelperLanguage/def_Number)\\>\\*\n\nB <[Число](v8help:/8.5.1/SyntaxHelperLanguage/def_Number)\\>\\*\n\n\\[Сервер, мобильное приложение (сервер), мобильный автономный сервер\\]\n\n\\* — рассчитано системой типов встроенного языка.",
+        "text": "---\nprojectName: TestConfiguration\nfqn: CommonModule.Calc\nmoduleType: Module\nline: 1\ncolumn: 2\nsource: editor\n---\nФункция <[Число](v8help:/8.5.1/SyntaxHelperLanguage/def_Number)\\>\\* Add([A](^/param0), [B](^/param1))\n\nПараметры:\n\nA <[Число](v8help:/8.5.1/SyntaxHelperLanguage/def_Number)\\>\\*\n\nB <[Число](v8help:/8.5.1/SyntaxHelperLanguage/def_Number)\\>\\*\n\n\\[Сервер, мобильное приложение (сервер), мобильный автономный сервер\\]\n\n\\* — рассчитано системой типов встроенного языка.",
         "structuredContent": null,
         "isError": false
       }
@@ -27,7 +27,7 @@
         "column": 2
       },
       "response": {
-        "text": "---\nprojectName: TestConfiguration\nfqn: CommonModule.Вычисление\nmoduleType: Module\nline: 1\ncolumn: 2\n---\nФункция <[Число](v8help:/8.5.1/SyntaxHelperLanguage/def_Number)\\>\\* Маркер()\n\n\\[Сервер, мобильное приложение (сервер), мобильный автономный сервер\\]\n\n\\* — рассчитано системой типов встроенного языка.",
+        "text": "---\nprojectName: TestConfiguration\nfqn: CommonModule.Вычисление\nmoduleType: Module\nline: 1\ncolumn: 2\nsource: editor\n---\nФункция <[Число](v8help:/8.5.1/SyntaxHelperLanguage/def_Number)\\>\\* Маркер()\n\n\\[Сервер, мобильное приложение (сервер), мобильный автономный сервер\\]\n\n\\* — рассчитано системой типов встроенного языка.",
         "structuredContent": null,
         "isError": false
       }

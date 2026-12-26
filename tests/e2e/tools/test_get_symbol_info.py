@@ -7,7 +7,7 @@ Returns hover/type info for the symbol at a 1-based line/column in a BSL module:
 the same content EDT shows on mouse-hover (inferred types, signatures, parameter
 docs). Source: GetSymbolInfoTool.java -> SymbolInfoService. ResponseType is
 MARKDOWN, so the payload lands in r.text (r.structured is None). The result is
-wrapped in YAML frontmatter (projectName, module, line, column).
+wrapped in YAML frontmatter (projectName, fqn, moduleType, line, column, source).
 
 Two resolution paths, ONE observable contract for our assertions
 ----------------------------------------------------------------
@@ -25,8 +25,8 @@ across ALL paths is the resolved SYMBOL NAME: for our fixture that distinctive
 token is "Add". So the happy paths point at the `Add` call site and the parameter
 read inside the body (the clean-hover case per the testing reference) and assert
 that "Add" / the parameter resolve. A broken tool (no-op, wrong offset, dropped
-symbol) would not surface "Add" and would FAIL. We do NOT assert the exact hover
-prose (that would over-fit one path / one locale).
+symbol) would not surface "Add" and would FAIL. The separate host contract compares the full answer at line 1, column 2
+against the pin for the active host and hover language.
 
 Fixture truth (TestConfiguration/src/CommonModules/Calc/Module.bsl, committed):
   L1  Функция Add(A, B) Экспорт   <- "Add" name at col 9; param "A" at col 13

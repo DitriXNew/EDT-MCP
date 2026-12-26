@@ -16,7 +16,7 @@ get_symbol_info(
   line=7, column=2)        # the "Greeting" in: Greeting = "Debug e2e OK";
 ```
 
-**Result.** `ResponseType.MARKDOWN` — returned as a resource (`embedded://symbol-info-<line>-<col>.md`), NOT JSON, wrapped in YAML frontmatter (`projectName`, `module`, `line`, `column`). The body is hover Markdown (HTML→Markdown via CopyDown). Real output for the call above:
+**Result.** `ResponseType.MARKDOWN` — returned as a resource (`embedded://symbol-info-<line>-<col>.md`), NOT JSON, wrapped in YAML frontmatter (`projectName`, `fqn`, `moduleType`, `line`, `column`, `source`). The body is hover Markdown (HTML→Markdown via CopyDown). Real output for the call above:
 ```
 ---
 projectName: TestConfiguration
@@ -24,6 +24,7 @@ fqn: Configuration
 moduleType: ManagedApplicationModule
 line: 7
 column: 2
+source: editor
 ---
 Variable <[String](v8help:/8.5.1/SyntaxHelperLanguage/def_String)\>\* Greeting
 
@@ -38,15 +39,26 @@ Parameter <[Boolean](.../def_Boolean.html)\> Cancel
 Indicates that the program start is canceled. ...
 Default value: [False](.../def_BooleanFalse.html).
 ```
-Representative EMF-fallback shape (the `buildEObjectInfo` Markdown table) — emitted when hover is empty but the EObject resolves; e.g. on a method name it is a `Method`/`Function` row set:
+The editor can also produce a table from the document model. It still reports `source: editor`. When the editor is dirty, check for the `**Unsaved editor changes:**` warning and save before comparing positions with `read_module_source`.
+
+Without a workbench, `CommonModule.Calc` at line 1, column 2 uses the saved file in either UI language.
 ```
+---
+projectName: TestConfiguration
+fqn: CommonModule.Calc
+moduleType: Module
+line: 1
+column: 2
+source: savedFile
+---
 | Property | Value |
-|---|---|
-| **Symbol** | `OnStart` |
-| **Kind** | Procedure |
-| **Signature** | `Procedure OnStart()` |
-| **Export** | No |
-| **Lines** | 6 - 11 |
+| --- | --- |
+| **Symbol** | `Add` |
+| **Kind** | Function |
+| **Signature** | `Function Add(A, B) Export` |
+| **Export** | Yes |
+| **Lines** | 1 - 3 |
+| **Parameters** | A, B |
 ```
 Other table `Kind`s the fallback can emit: `Parameter`, `StaticFeatureAccess`, `DynamicFeatureAccess`, `Invocation`, `Module`, or a generic `Token`/`Grammar` pair when only a leaf node resolves.
 

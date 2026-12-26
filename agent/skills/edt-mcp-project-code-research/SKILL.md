@@ -31,15 +31,18 @@ authorization.
    `read_module_source` unless module-level context is required.
 3. Follow only the relationships needed using `go_to_definition`,
    `find_references`, `get_method_call_hierarchy`, `get_outgoing_structures`,
-   or `get_symbol_info`.
+   or `get_symbol_info`. For `source: editor`, check for unsaved changes before
+   comparing positions with `source: savedFile` reads.
    To see which subscriptions fire for an object, call `find_references` with
    `scope: metadata`. It lists events and handlers for subscriptions that
    name the object or cover it through a type set. It skips the costly BSL
    search on large projects and cannot prove the object is unused.
 4. `get_method_call_hierarchy` scans only one project's `<project>/src`.
    Inspect each relevant base/extension project separately and name any project
-   left unsearched. Treat `get_outgoing_structures` as a heuristic lower bound,
-   even when its response is not marked partial.
+   left unsearched. For outgoing calls, `**Complete:** no` means counts cover
+   only the calls seen before the scan stopped. For `get_outgoing_structures`,
+   follow `nextOffset` while `truncated` is true. Treat keys as a lower bound
+   even when a record has no `partial` flag.
 5. Treat every single-hop/depth-1 result and structured-output analysis as a
    lower bound. Inspect bounded source and relevant projects before claiming a
    complete contract.

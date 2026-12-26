@@ -11,6 +11,8 @@ validate_query(projectName="TestConfiguration", queryText="SELECT FORM Catalog.C
 
 Require a complete `VALID` verdict for the first query and proven `INVALID` issues for the second. `success:true` means validation ran; `valid` is true only for complete validation without errors. Warnings alone do not invalidate it. Unresolved sources can yield `PARTIAL`; inspect `validationComplete`, `unresolvedSources`, `sources` and per-issue severity. A linked extension uses its own metadata plus the base configuration.
 
+Try `SELECT T.Ref FROM Catalog.Catalog AS T {WHERE T.Code AS Code}`. Plain mode must return `valid: false` and `validationState: "INVALID"` with an `ERROR` issue at the opening brace, code `dcs-braces`. With `dcsMode: true` this query is valid. Ignore braces in quoted text or comments.
+
 ## Saved-module mode
 
 Create a dedicated temporary CommonModule with `create_metadata` and save its source using `write_module_source`. Include a `BuildQuery` method containing a valid SELECT, a malformed static query, a SELECT-leading concatenation and a string such as `"SELECT file"`. Include a second method without queries. Use continuation lines and escaped quotes in the static literals. Do not change shared fixture modules or their search counts.
@@ -20,7 +22,7 @@ validate_query(projectName="TestConfiguration", fqn="CommonModule.QueryProbe")
 validate_query(projectName="TestConfiguration", fqn="CommonModule.QueryProbe", method="buildquery")
 ```
 
-- Read saved BSL, never an unsaved editor buffer. Omit `method` to include module-level literals; method lookup is case-insensitive.
+- Read saved BSL. With unsaved editor changes, require a `note` naming the affected module and saying `this answer shows the saved file. Save the editor to read its text.` Omit `method` to include module-level literals; method lookup is case-insensitive.
 - Require `queries`, `skipped`, `foundCount`, `skippedCount`; there is no aggregate `valid`. Inspect each query's shared validation verdict and issues.
 - Require 1-based module `line`/`column` and module `offset` on mapped issues; `queryLine`/`queryColumn`/`queryOffset` retain native coordinates when supplied. Source-census offsets stay relative to decoded QL.
 - Require `dynamic` for concatenations/adjacent string parts and `no query structure` for keyword-leading nonqueries. Extraction accepts only standalone SELECT/ВЫБРАТЬ literals with the documented structural signals; it does not evaluate variables or runtime substitutions.

@@ -64,6 +64,20 @@ class LocalizedSymbolPinTest(unittest.TestCase):
         for case in _ru_cases().values():
             self.assertEqual("get_symbol_info", case["tool"])
 
+    def test_symbol_pins_require_the_host_source_even_when_the_body_matches(self):
+        for host, path, source in (("WINDOWED", C.BASELINE, "editor"),
+                                   ("WINDOWED", C.RU_HOVER_BASELINE, "editor"),
+                                   ("HEADLESS", C.HEADLESS_BASELINE, "savedFile")):
+            cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
+            answers = {label: cases[label]["response"]["text"] for label in _symbol_labels()}
+            with self.subTest(pin=path.name):
+                self.assertEqual(len(answers), C.contract_get_symbol_info(_invoke(answers), host))
+                for label, answer in answers.items():
+                    self.assertIn(f"\ncolumn: 2\nsource: {source}\n---\n", answer)
+                    missing = answer.replace(f"source: {source}\n", "")
+                    with self.assertRaisesRegex(AssertionError, "formatter contract changed"):
+                        C.contract_get_symbol_info(_invoke({**answers, label: missing}), host)
+
     def test_english_ui_answers_pass(self):
         english = {label: C.baseline_cases()[label]["response"]["text"] for label in _symbol_labels()}
         self.assertEqual(len(english), C.contract_get_symbol_info(_invoke(english), "WINDOWED"))
