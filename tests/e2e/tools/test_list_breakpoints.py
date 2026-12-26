@@ -21,9 +21,8 @@ here, and it is FINE for this tool):
   in the Eclipse BREAKPOINT MANAGER (a workspace-level singleton), not inside the
   TestConfiguration project files and not inside a debug session. So the realistic
   HAPPY contract here is a genuine SUCCESS that reflects the breakpoint-manager
-  state — NOT a "no active debug session" sentinel. (The tool's ONLY error branch
-  is `DebugPlugin == null` -> "DebugPlugin not available", which is unreachable in
-  a live EDT workbench; there is no required parameter, no enum, no XOR.)
+  state. An unknown or closed project is refused before enumeration. The
+  refusal text may name list_breakpoints in the guide pointer.
 
   Because of that, the happy path is exercised for real: we SET a breakpoint with
   the sibling set_breakpoint tool (also session-less — it creates an Eclipse
@@ -50,7 +49,7 @@ from harness import (
     E2ESkip,
     E2ECallTimeout,
     call,
-    assert_ok, assert_error, assert_error_quality,
+    assert_ok, assert_unknown_project_refusal,
     assert_no_diff,
     e2e_test,
     PROJECT,
@@ -325,8 +324,5 @@ def test_empty_filter_is_treated_as_no_filter():
 def test_unknown_project_is_refused():
     bad = "NoSuchProject_ZZZ_e2e"
     result = call("list_breakpoints", {"projectName": bad})
-    message = assert_error(result, "unknown project")
-    assert_error_quality(message, names=[bad], suggests=["list_projects"])
-    assert "Project not found: " + bad + ". Use list_projects to see available projects." in message, message
-    assert "breakpoints" not in (result.structured or {}) and "breakpoints" not in result.text, result
+    assert_unknown_project_refusal(result, bad, "breakpoints", "count")
     assert_no_diff()

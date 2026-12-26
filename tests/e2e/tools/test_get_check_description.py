@@ -213,7 +213,8 @@ def test_check_description_matches_edt_for_defaults_project_and_short_uid():
     check = "common-module-type"
     listed = call("project_checks", dict(projectName=PROJECT, action="list", checkIds=[check]))
     assert_ok(listed, "read the effective severity and the default")
-    row, = listed.structured["checks"]
+    assert len(listed.structured["checks"]) == 1, listed.structured
+    row = listed.structured["checks"][0]
     assert row["checkId"] == check and row["shortUid"], row
     for args, severity in ((dict(checkId=check), row["defaultSeverity"]),
                            (dict(checkId=check, projectName=PROJECT), row["severity"]),
@@ -221,7 +222,8 @@ def test_check_description_matches_edt_for_defaults_project_and_short_uid():
         result = call("get_check_description", args)
         assert_ok(result, "check description")
         lines = result.text.splitlines()
-        assert [line for line in lines if line.startswith("| **Severity** |")] == [f"| **Severity** | `{severity}` |"]
-        assert [line for line in lines if line.startswith("| **Type** |")] == [f"| **Type** | `{row['type']}` |"]
+        for field, expected in (("Severity", severity), ("Type", row["type"])):
+            matches = [line for line in lines if line.startswith(f"| **{field}** |")]
+            assert matches == [f"| **{field}** | `{expected}` |"], (args, expected, result.text)
         assert_contains(result.text, "| **Check ID** | `common-module-type` |", "same article")
     assert_no_diff()

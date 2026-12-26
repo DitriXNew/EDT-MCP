@@ -101,7 +101,8 @@ def test_dirty_editor_blocks_search_replace():
     message = assert_error(result, "dirty target")
     assert_error_quality(message, names=["CommonModule.Calc Module"], suggests=["read_module_source"])
     assert "An open editor has unsaved changes in CommonModule.Calc Module. Nothing was written." in message, message
-    assert "contentHash:" not in result.text
+    assert "contentHash" not in (result.structured or {}), result.structured
+    assert_not_contains(result.text, "contentHash:", "refused write has no saved revision")
     assert_no_diff()
 
 

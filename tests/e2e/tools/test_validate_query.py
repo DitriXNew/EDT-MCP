@@ -844,14 +844,16 @@ def test_plain_queries_reject_only_real_dcs_brace_tokens():
         plain = follow_pending(call("validate_query", args))
         assert_ok(plain, "plain query verdict")
         data = plain.structured
-        assert data["valid"] is False and data["validationState"] == "INVALID", data
+        assert data["dcsMode"] is False and data["valid"] is False and data["validationState"] == "INVALID", data
         assert [issue for issue in data["issues"] if issue.get("code") == "dcs-braces"] == [
             dict(severity="ERROR", origin="validator", code="dcs-braces", line=1, column=len(prefix) + 1,
                  offset=len(prefix), message="DCS braces require dcsMode=true. Remove the braces for a plain query.")], data
         dcs = follow_pending(call("validate_query", dict(args, dcsMode=True)))
         assert_ok(dcs, "DCS query verdict")
-        assert dcs.structured["valid"] is True and "dcs-braces" not in str(dcs.structured["issues"]), dcs
+        verdict = dcs.structured
+        assert verdict["dcsMode"] is True and verdict["valid"] is True, verdict
+        assert all(issue.get("code") != "dcs-braces" for issue in verdict["issues"]), verdict
     quoted = follow_pending(call("validate_query", dict(projectName=PROJECT, queryText='SELECT "{" AS Txt // {')))
     assert_ok(quoted, "quoted and commented braces")
-    assert quoted.structured["valid"] is True and quoted.structured["errorCount"] == 0, quoted
+    assert quoted.structured["valid"] is True and quoted.structured["errorCount"] == 0, quoted.structured
     assert_no_diff()

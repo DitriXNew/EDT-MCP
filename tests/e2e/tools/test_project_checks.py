@@ -494,11 +494,12 @@ def test_create_profile_refuses_traversal_without_creating_any_cset():
 @e2e_test(tool="project_checks", kind="action")
 def test_custom_severity_changes_only_the_project_description():
     row = _one("common-module-type")
-    changed = "MINOR" if row["defaultSeverity"] != "MINOR" else "MAJOR"
+    changed = next(level for level in ("MINOR", "MAJOR", "TRIVIAL")
+                   if level not in (row["severity"], row["defaultSeverity"]))
     with _temporary_set(row, severity=changed):
         for extra, severity in (({"projectName": PROJECT}, changed), ({}, row["defaultSeverity"])):
             result = call("get_check_description", {"checkId": row["checkId"], **extra})
             assert_ok(result, "severity for requested scope")
             assert [line for line in result.text.splitlines() if line.startswith("| **Severity** |")] == [
-                f"| **Severity** | `{severity}` |"], result
+                f"| **Severity** | `{severity}` |"], result.text
     assert_no_diff()

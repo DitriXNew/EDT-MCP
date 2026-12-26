@@ -541,7 +541,10 @@ def dirty_calc_address():
     address = {"projectName": PROJECT, "fqn": "CommonModule.Calc"}
     saved = call("get_module_structure", address)
     assert_ok(saved, "verify dirty editor precondition")
-    assert_contains(saved.text, "An open editor has unsaved changes in ", "Calc editor must be dirty")
+    prefix = "> **Unsaved editor changes:** An open editor has unsaved changes in "
+    dirty = [path for line in saved.text.splitlines() if line.startswith(prefix)
+             for path in line[len(prefix):].partition("; this answer shows the saved file.")[0].split(", ")]
+    assert f"/{PROJECT}/src/CommonModules/Calc/Module.bsl" in dirty, saved.text
     return address
 
 
@@ -4132,6 +4135,20 @@ def assert_error_quality(err, names=None, suggests=None, ctx=""):
     for s in (suggests or []):
         if s.lower() not in low:
             _fail("error must be actionable / mention %r [%s]: %s" % (s, ctx, e[:300]))
+
+
+def assert_unknown_project_refusal(result, project, *result_keys):
+    """The guide pointer names the tool, so check for result fields and rendered output separately."""
+    message = assert_error(result, "unknown project")
+    assert_error_quality(message, names=[project], suggests=["list_projects"])
+    assert_contains(message, f"Project not found: {project}. Use list_projects to see available projects.")
+    data = result.structured
+    if data is not None and (not isinstance(data, dict) or data.get("success") is not False
+                             or set(result_keys).intersection(data)):
+        _fail("expected a refusal without result fields: %r" % data)
+    for line in result.text.splitlines():
+        if split_markdown_row(line) or re.match(r"\s*(?:#{1,6}\s|OK - )", line):
+            _fail("unknown project returned result text: " + result.text)
 
 
 def languagetool_unavailable_sentinel(r):

@@ -65,17 +65,30 @@ def _is_acceptable_refusal(error_text):
     return any(marker in error_text for marker in _ACCEPTABLE_REFUSAL_MARKERS)
 
 
+def _module_location(data):
+    if data.get("outsideMetadata") is True:
+        assert data.get("file"), data
+        module = f"{data['file']} (outsideMetadata)"
+    else:
+        assert data.get("fqn") and data.get("moduleType"), data
+        module = f"{data['fqn']} {data['moduleType']}"
+    return f"{module}:{data['line']}" if "line" in data else module
+
+
 def _unverified(result):
     """Stop trying variants after EDT ran a fix whose effects cannot be verified."""
-    if not result.is_error or "Cannot verify the effect of quick-fix '" not in result.error_text():
+    message = result.error_text()
+    if not result.is_error or not message.startswith("Cannot verify the effect of quick-fix '"):
         return False
     data = result.structured
-    assert isinstance(data, dict) and data["success"] is False, data
+    assert isinstance(data, dict) and data.get("success") is False and data.get("checkId"), data or message
     assert "verified" not in data and "appliedVariant" not in data and "writtenProjects" not in data, data
-    assert data.get("fqn") or data.get("outsideMetadata") is True, data
-    assert "unchanged" not in result.error_text() and "Applied quick-fix" not in result.error_text(), data
-    assert "get_project_errors" in result.error_text(), data
-    assert "Could not read back" not in result.error_text(), data
+    prefix = f"Cannot verify the effect of quick-fix '{data['checkId']}' at {_module_location(data)}. "
+    dirty = "The editor has unsaved changes. Inspect the buffer and read_module_source."
+    reasons = ("No saved edit was observed in this module. Check read_module_source, open editors and the project diff.",
+               dirty, "Saved text changed. " + dirty)
+    suffix = " Other files or metadata may have changed. Review get_project_errors before retrying."
+    assert any(message.startswith(prefix + reason + suffix) for reason in reasons), message
     assert (outcome_unknown(result) and "mutationCommitted" not in data) or (
         data.get("mutationCommitted") is True and "mutationOutcomeUnknown" not in data), data
     assert "exportState" not in data, data
@@ -224,8 +237,8 @@ def _assert_success_shape(result, candidate):
     data = result.structured
     assert isinstance(data, dict) and data.get("success") is True and data.get("verified") is True, data
     assert data.get("checkId") == candidate["checkId"] and data.get("appliedVariant"), data
-    assert data["message"].startswith(f"Applied quick-fix '{data['appliedVariant']}' at "), data
-    assert "Executed quick-fix" not in data["message"] and "object" not in data, data
+    assert data.get("message") == f"Applied quick-fix '{data['appliedVariant']}' at {_module_location(data)}", data
+    assert "object" not in data, data
 
 
 def _count_markers(project, check_id, module):
@@ -492,23 +505,22 @@ def test_remove_export_requires_a_saved_edit_in_commands_and_forms():
         result = call("apply_quick_fix", dict(projectName=PROJECT, checkId=check, fqn=fqn, moduleType=kind, line=1))
         after = read_disk(path)
         location = f"{fqn} {kind}:1"
+        data = result.structured
         if before == after:
             message = assert_error(result, "no saved edit")
             assert_error_quality(message, names=[check, location], suggests=["read_module_source"])
-            assert _unverified(result), result
-            assert outcome_unknown(result), result
-            assert result.structured["checkId"] == check and result.structured["fqn"] == fqn, result
-            assert result.structured["moduleType"] == kind and result.structured["line"] == 1, result
+            assert _unverified(result), message
+            assert outcome_unknown(result), data
             prefix = f"Cannot verify the effect of quick-fix '{check}' at {location}. "
-            assert (prefix + "No saved edit was observed in this module." in message or
-                    prefix + "The editor has unsaved changes." in message), message
-        elif _unverified(result):
-            assert "Procedure Extra()" in after and "Export" not in after, after
-            assert result.structured["mutationCommitted"] is True, result
-            assert f"at {location}. Saved text changed. The editor has unsaved changes." in result.error_text(), result
+            assert message.startswith((prefix + "No saved edit was observed in this module.",
+                                       prefix + "The editor has unsaved changes.")), message
         else:
-            assert_ok(result, "saved edit")
             assert "Procedure Extra()" in after and "Export" not in after, after
-            _assert_success_shape(result, {"checkId": check, "isModule": True})
-            assert result.structured["success"] is True and result.structured["checkId"] == check, result
-            assert result.structured["message"].endswith(" at " + location), result
+            if _unverified(result):
+                assert data.get("mutationCommitted") is True, data
+                assert_contains(result.error_text(), f"at {location}. Saved text changed. The editor has unsaved changes.")
+            else:
+                assert_ok(result, "saved edit")
+                _assert_success_shape(result, {"checkId": check, "isModule": True})
+        assert data["checkId"] == check and data["fqn"] == fqn, data
+        assert data["moduleType"] == kind and data["line"] == 1, data

@@ -44,7 +44,7 @@ version, so the happy paths do not depend on the (minimal) fixture content.
 """
 
 from harness import (
-    call, assert_ok, assert_error, assert_error_quality,
+    call, assert_ok, assert_error, assert_error_quality, assert_unknown_project_refusal,
     assert_contains, assert_not_contains, assert_no_diff, e2e_test, PROJECT,
 )
 
@@ -902,8 +902,5 @@ def test_member_name_excludes_unnamed_constructors_and_filters_enum_values():
 def test_unknown_project_is_refused():
     bad = "NoSuchProject_ZZZ_e2e"
     result = call("get_platform_documentation", {"projectName": bad, "typeName": "Array"})
-    message = assert_error(result, "unknown project")
-    assert_error_quality(message, names=[bad], suggests=["list_projects"])
-    assert "Project not found: " + bad + ". Use list_projects to see available projects." in message, message
-    assert "# Array" not in (result.structured or {}) and "# Array" not in result.text, result
+    assert_unknown_project_refusal(result, bad)
     assert_no_diff()

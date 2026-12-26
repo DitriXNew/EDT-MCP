@@ -7,7 +7,8 @@ the discovery step before launch / run_yaxunit_tests / update_database.
 
 Response type is JSON (ListConfigurationsTool.getResponseType()==JSON), so the
 payload lands in Result.structured as {"configurations": [...], "count": N};
-Result.text is only a placeholder. All happy-path assertions read r.structured.
+Result.text carries a summary on success and may name list_configurations in
+the guide pointer on failure. All happy-path assertions read r.structured.
 
 Why the happy path does NOT assert a specific configuration name:
 launch configs live in the EDT *workspace* (.metadata), NOT in the git-tracked
@@ -24,12 +25,13 @@ Parameter shape (from the Java): two OPTIONAL filters only —
   type: enum {"attach","client","all"} (default all),
   projectName: optional exact-match project filter.
 There is NO required parameter and NO XOR/conditional parameter, so "missing
-required" / "mutually-exclusive" negatives do not apply to this tool. See the
-AUDIT notes below for where the tool is intentionally lenient (no error path on
-bad input) — those are recorded, not papered over.
+required" / "mutually-exclusive" negatives do not apply to this tool. Unknown
+types and unknown projects are refused.
 """
 
-from harness import call, assert_ok, assert_error, assert_error_quality, assert_no_diff, e2e_test
+from harness import (
+    call, assert_ok, assert_error, assert_error_quality, assert_unknown_project_refusal, assert_no_diff, e2e_test,
+)
 
 
 def _configs_and_count(r, ctx):
@@ -141,8 +143,5 @@ def test_unknown_type_filter_is_rejected_not_silently_all():
 def test_unknown_project_is_refused():
     bad = "NoSuchProject_ZZZ_e2e"
     result = call("list_configurations", {"projectName": bad})
-    message = assert_error(result, "unknown project")
-    assert_error_quality(message, names=[bad], suggests=["list_projects"])
-    assert "Project not found: " + bad + ". Use list_projects to see available projects." in message, message
-    assert "configurations" not in (result.structured or {}) and "configurations" not in result.text, result
+    assert_unknown_project_refusal(result, bad, "configurations", "count")
     assert_no_diff()
