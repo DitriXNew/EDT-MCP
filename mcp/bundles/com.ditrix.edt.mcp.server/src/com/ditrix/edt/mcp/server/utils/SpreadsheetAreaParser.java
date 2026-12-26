@@ -50,6 +50,11 @@ final class SpreadsheetAreaParser
         {
             return A_NAMED_AREA + where + ") needs a non-empty 'name'."; //$NON-NLS-1$
         }
+        String error = SpreadsheetRegionParser.areaNameError(where, SpreadsheetKeys.KEY_NAME, name);
+        if (error != null)
+        {
+            return error;
+        }
         AreaType type = areaType(entry.get(SpreadsheetKeys.KEY_TYPE));
         if (type == null)
         {

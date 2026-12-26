@@ -13,6 +13,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.junit.Test;
 
 import com._1c.g5.v8.dt.mcore.ColorDef;
@@ -26,6 +27,7 @@ import com._1c.g5.v8.dt.moxel.NamedItemDrawing;
 import com._1c.g5.v8.dt.moxel.Rect;
 import com._1c.g5.v8.dt.moxel.RectArea;
 import com._1c.g5.v8.dt.moxel.Row;
+import com._1c.g5.v8.dt.moxel.RowsArea;
 import com._1c.g5.v8.dt.moxel.SpreadsheetDocument;
 import com._1c.g5.v8.dt.moxel.content.CellLine;
 import com._1c.g5.v8.dt.moxel.content.CellLineStyle;
@@ -57,6 +59,18 @@ public class SpreadsheetTemplateBordersAndRemovalTest
         Result result = apply(doc, spec);
         assertFalse("must apply: " + result.error, result.hasError());
         return result;
+    }
+
+    private static void assertRefusedUnchanged(SpreadsheetDocument doc, String spec, String... details)
+    {
+        var before = EcoreUtil.copy(doc);
+        Result result = apply(doc, spec);
+        assertTrue(spec, result.hasError());
+        for (String detail : details)
+        {
+            assertTrue(result.error, result.error.contains(detail));
+        }
+        assertTrue("a refused layout must leave the entire document unchanged", EcoreUtil.equals(before, doc));
     }
 
     private static Cell cellAt(SpreadsheetDocument doc, int row, int col)
@@ -454,7 +468,130 @@ public class SpreadsheetTemplateBordersAndRemovalTest
         assertEquals(1, doc.getMerges().get(0).getPosition().getWidth());
     }
 
+    @Test
+    public void newMergeCannotShareEvenOneCellWithASurvivingMerge()
+    {
+        SpreadsheetDocument doc = MoxelFactory.eINSTANCE.createSpreadsheetDocument();
+        doc.getMerges().add(merge(0, 0, 1, 1));
+        doc.getMerges().add(merge(5, 1, 8, 6));
+        addArea(doc, "Header", 0, 0, 1, 3);
+        assertRefusedUnchanged(doc, """
+            {"unmerges":[{"fromRow":1,"fromCol":1,"toRow":1,"toCol":1}],
+             "removeAreas":["Header"],"cells":[{"row":0,"col":0,"text":"New"}],
+             "merges":[{"fromRow":8,"fromCol":6,"toRow":9,"toCol":7}]}
+            """, "rows 8..9, columns 6..7", "overlaps an existing merge", "rows 5..8, columns 1..6");
+    }
+
+    @Test
+    public void adjacentMergesAreAllowedButReplayingOneIsRefused()
+    {
+        SpreadsheetDocument doc = MoxelFactory.eINSTANCE.createSpreadsheetDocument();
+        doc.getMerges().add(merge(0, 0, 1, 1));
+        Result result = applyOk(doc, """
+            {"merges":[{"fromRow":0,"fromCol":2,"toRow":1,"toCol":3},
+                       {"fromRow":2,"fromCol":0,"toRow":2,"toCol":3}]}
+            """);
+        assertEquals(2, result.merges);
+        assertEquals(3, doc.getMerges().size());
+        assertRefusedUnchanged(doc, """
+            {"merges":[{"fromRow":0,"fromCol":2,"toRow":1,"toCol":3}]}
+            """, "rows 0..1, columns 2..3 overlaps an existing merge at rows 0..1, columns 2..3",
+            "Omit the duplicate merge");
+    }
+
+    @Test
+    public void overlappingOrDuplicateRequestedMergesAreRefusedEvenAfterUnmerge()
+    {
+        SpreadsheetDocument doc = MoxelFactory.eINSTANCE.createSpreadsheetDocument();
+        doc.getMerges().add(merge(1, 1, 1, 4));
+        for (int left : new int[] {1, 3})
+        {
+            assertRefusedUnchanged(doc, """
+                {"unmerges":[{"fromRow":1,"fromCol":2,"toRow":1,"toCol":2}],
+                 "merges":[{"fromRow":1,"fromCol":1,"toRow":1,"toCol":4},
+                           {"fromRow":1,"fromCol":%d,"toRow":1,"toCol":4}]}
+                """.formatted(left), "rows 1..1, columns " + left + "..4", "overlaps another requested merge",
+                "at rows 1..1, columns 1..4");
+        }
+    }
+
+    @Test
+    public void wholeBandsBlockOnlyTheirOwnAxisAndSurviveCellUnmerges()
+    {
+        SpreadsheetDocument doc = MoxelFactory.eINSTANCE.createSpreadsheetDocument();
+        var rows = MoxelFactory.eINSTANCE.createRowMerge();
+        rows.setBegin(4);
+        rows.setEnd(5);
+        doc.getRowMerges().add(rows);
+        var columns = MoxelFactory.eINSTANCE.createColumnMerge();
+        columns.setBegin(7);
+        columns.setEnd(9);
+        doc.getColumnMerges().add(columns);
+        applyOk(doc, """
+            {"merges":[{"fromRow":2,"fromCol":6,"toRow":3,"toCol":6}]}
+            """);
+        assertEquals(1, doc.getMerges().size());
+        assertRefusedUnchanged(doc, """
+            {"unmerges":[{"fromRow":5,"fromCol":100,"toRow":5,"toCol":101}],
+             "merges":[{"fromRow":5,"fromCol":100,"toRow":5,"toCol":101}]}
+            """, "rows 5..5, columns 100..101", "rows 4..5, all columns");
+        assertRefusedUnchanged(doc, """
+            {"merges":[{"fromRow":100,"fromCol":7,"toRow":101,"toCol":7}]}
+            """, "rows 100..101, columns 7..7", "all rows, columns 7..9");
+    }
+
     // ==================== named areas ====================
+
+    @Test
+    public void additionsCannotReplaceAreasOrDrawingsEvenWithDifferentCase()
+    {
+        SpreadsheetDocument doc = MoxelFactory.eINSTANCE.createSpreadsheetDocument();
+        addArea(doc, "Header", 0, 0, 1, 3);
+        doc.getNamedItems().put("Logo", MoxelFactory.eINSTANCE.createNamedItemDrawing());
+        for (String name : new String[] {"Header", "HEADER", "Logo", "logo"})
+        {
+            assertRefusedUnchanged(doc, """
+                {"cells":[{"row":0,"col":0,"text":"New"}],
+                 "areas":[{"name":"%s","type":"Rows","fromRow":3,"toRow":4}]}
+                """.formatted(name), "adds the area '" + name + "'", "Choose another name");
+        }
+    }
+
+    @Test
+    public void additionsUseEdtNamesAndCanReuseRemovedOrRenamedKeys()
+    {
+        SpreadsheetDocument doc = MoxelFactory.eINSTANCE.createSpreadsheetDocument();
+        addArea(doc, "Header", 0, 0, 1, 3);
+        addArea(doc, "Side", 2, 0, 2, 3);
+        assertRefusedUnchanged(doc, """
+            {"removeAreas":["Header"],"areas":[{"name":"1 bad-name","type":"Rows","fromRow":6,"toRow":6}]}
+            """, "areas[0].name", "1 bad-name", "Use only Latin letters");
+        applyOk(doc, """
+            {"removeAreas":["Header"],"renameAreas":[{"name":"Side","newName":"1Шапка"}],
+             "areas":[{"name":"Header","type":"Rows","fromRow":3,"toRow":4},
+                      {"name":"Side","type":"Columns","fromCol":1,"toCol":2}]}
+            """);
+        assertEquals(3, doc.getNamedItems().size());
+        var header = (RowsArea)((NamedItemCells)doc.getNamedItems().get("Header")).getArea();
+        assertEquals(3, header.getBegin());
+        assertEquals(4, header.getEnd());
+        assertRefusedUnchanged(doc, """
+            {"areas":[{"name":"1шапка","fromRow":0,"fromCol":0,"toRow":1,"toCol":1}]}
+            """, "1шапка", "1Шапка");
+    }
+
+    @Test
+    public void additionsMustHaveUniqueNamesAcrossAreaTypes()
+    {
+        SpreadsheetDocument doc = MoxelFactory.eINSTANCE.createSpreadsheetDocument();
+        for (String name : new String[] {"Шапка", "шапка"})
+        {
+            assertRefusedUnchanged(doc, """
+                {"areas":[{"name":"Шапка","type":"Rows","fromRow":0,"toRow":1},
+                          {"name":"%s","type":"Columns","fromCol":2,"toCol":3}]}
+                """.formatted(name), "areas[1]", "Шапка", name);
+        }
+    }
 
     @Test
     public void removeAreasDeletesTheNamedArea()

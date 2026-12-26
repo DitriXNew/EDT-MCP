@@ -98,20 +98,17 @@ final class SpreadsheetAreas
     }
 
     /**
-     * Refuses an area removal / rename the document cannot take, simulating the requested order: a
-     * removed or renamed name must exist as a cell area, a new name must be a valid area name (EDT's own
-     * {@link com._1c.g5.v8.dt.moxel.validation.NameValidationHelper#isCorrectName}) and must not clash with a name still in use - compared
-     * ignoring case, as BSL looks an area up. The refusal lists the existing area names.
+     * Simulates removals, renames and additions in write order. Source names must match a cell
+     * area exactly. New names share one case-insensitive namespace with all other named items.
      */
     static String areaNamesError(SpreadsheetDocument document, Plan plan)
     {
-        if (plan.removeAreas.isEmpty() && plan.renameAreas.isEmpty())
+        if (plan.removeAreas.isEmpty() && plan.renameAreas.isEmpty() && plan.areas.isEmpty())
         {
             return null;
         }
         Map<String, NamedItem> existing = document.getNamedItems().map();
         TreeSet<String> names = new TreeSet<>(existing.keySet());
-        java.util.Set<String> renamedTo = new java.util.LinkedHashSet<>();
         for (int i = 0; i < plan.removeAreas.size(); i++)
         {
             String name = plan.removeAreas.get(i);
@@ -136,29 +133,30 @@ final class SpreadsheetAreas
             if (clash != null)
             {
                 return "A '" + where + "' entry renames '" + rename[0] + "' to '" + rename[1] //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + "', but an area named '" + clash + "' already exists (area names ignore case). Remove " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "it first with removeAreas, or choose another name."; //$NON-NLS-1$
+                    + "', but an item named '" + clash + "' already exists (area names ignore case). " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "Choose another name."; //$NON-NLS-1$
             }
             names.add(rename[1]);
-            renamedTo.remove(rename[0]);
-            renamedTo.add(rename[1]);
         }
-        return renamedAreaClash(renamedTo, plan);
+        return plan.areas.isEmpty() ? null : additionError(existing, names, plan.areas);
     }
 
-    private static String renamedAreaClash(java.util.Set<String> renamedTo, Plan plan)
+    private static String additionError(Map<String, NamedItem> existing, TreeSet<String> names, List<AreaPlan> areas)
     {
-        // Additions run after every rename, so only the names the renamed areas END UP with can clash.
-        for (String target : renamedTo)
+        // Fold only after all exact source lookups, including any rename chains.
+        TreeSet<String> occupied = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        occupied.addAll(names);
+        for (int i = 0; i < areas.size(); i++)
         {
-            for (AreaPlan added : plan.areas)
+            AreaPlan added = areas.get(i);
+            if (!occupied.add(added.name))
             {
-                if (added.name.equalsIgnoreCase(target))
-                {
-                    return "The renameAreas entries leave an area named '" + target + "', and the same call adds " //$NON-NLS-1$ //$NON-NLS-2$
-                        + "the area '" + added.name + "' (area names ignore case), which would replace the renamed " //$NON-NLS-1$ //$NON-NLS-2$
-                        + "one. Choose another name for one of them."; //$NON-NLS-1$
-                }
+                String clash = occupied.ceiling(added.name);
+                String hint = names.contains(clash) && existing.get(clash) instanceof NamedItemCells
+                    ? " To redefine an existing cell area, include its exact name in removeAreas." : ""; //$NON-NLS-1$ //$NON-NLS-2$
+                return SpreadsheetKeys.KEY_AREAS + "[" + i + "] adds the area '" + added.name //$NON-NLS-1$ //$NON-NLS-2$
+                    + "', but the name '" + clash + "' is already in use (area names ignore case). " //$NON-NLS-1$ //$NON-NLS-2$
+                    + "Choose another name." + hint; //$NON-NLS-1$
             }
         }
         return null;

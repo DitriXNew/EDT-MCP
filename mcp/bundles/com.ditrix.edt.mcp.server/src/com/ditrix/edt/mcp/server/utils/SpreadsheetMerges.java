@@ -15,6 +15,7 @@ import com._1c.g5.v8.dt.moxel.MoxelFactory;
 import com._1c.g5.v8.dt.moxel.Rect;
 import com._1c.g5.v8.dt.moxel.Row;
 import com._1c.g5.v8.dt.moxel.SpreadsheetDocument;
+import com.ditrix.edt.mcp.server.utils.SpreadsheetTemplateReader.Range;
 import com.ditrix.edt.mcp.server.utils.SpreadsheetTemplateWriter.MergePlan;
 import com.ditrix.edt.mcp.server.utils.SpreadsheetTemplateWriter.Plan;
 
@@ -56,16 +57,57 @@ final class SpreadsheetMerges
         return unmerged;
     }
 
-    static List<Rect> plannedMerges(SpreadsheetDocument document, Plan plan)
+    /** Only rectangular merges supply value anchors. Row and column merges still block new rectangles. */
+    record Layout(List<Rect> rectangles, String error) { }
+
+    static Layout plannedMerges(SpreadsheetDocument document, Plan plan)
     {
         var removed = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Merge, Boolean>());
         for (MergePlan unmerge : plan.unmerges) removed.addAll(touchingMerges(document, unmerge));
         List<Rect> ranges = new ArrayList<>();
         for (Merge merge : document.getMerges())
             if (!removed.contains(merge)) ranges.add(merge.getPosition());
+        if (plan.merges.isEmpty()) return new Layout(ranges, null);
+
+        // Unmerges remove cell rectangles only. Keep whole bands open on the other axis,
+        // even beyond the current grid extent, just as in a filtered template read.
+        List<Range> occupied = new ArrayList<>();
+        for (Rect range : ranges)
+            occupied.add(SpreadsheetBounds.rectangle(range));
+        for (var merge : document.getRowMerges())
+            occupied.add(SpreadsheetBounds.rows(merge.getBegin(), merge.getEnd()));
+        for (var merge : document.getColumnMerges())
+            occupied.add(SpreadsheetBounds.columns(merge.getBegin(), merge.getEnd()));
+
+        int existing = occupied.size();
         for (MergePlan merge : plan.merges)
-            ranges.add(SpreadsheetGrid.rect(merge.fromRow, merge.fromCol, merge.toRow, merge.toCol));
-        return ranges;
+        {
+            Rect rect = SpreadsheetGrid.rect(merge.fromRow, merge.fromCol, merge.toRow, merge.toCol);
+            Range added = SpreadsheetBounds.rectangle(rect);
+            for (int i = 0; i < occupied.size(); i++)
+            {
+                Range other = occupied.get(i);
+                if (other != null && added.intersects(other))
+                {
+                    String source = i < existing ? "an existing merge" : "another requested merge"; //$NON-NLS-1$ //$NON-NLS-2$
+                    String hint = added.equals(other) ? "Omit the duplicate merge." //$NON-NLS-1$
+                        : "Choose ranges that share no cells."; //$NON-NLS-1$
+                    return new Layout(List.of(), "The merge at " + describe(added) + " overlaps " + source //$NON-NLS-1$ //$NON-NLS-2$
+                        + " at " + describe(other) + ". " + hint); //$NON-NLS-1$ //$NON-NLS-2$
+                }
+            }
+            occupied.add(added);
+            ranges.add(rect);
+        }
+        return new Layout(ranges, null);
+    }
+
+    private static String describe(Range range)
+    {
+        String rows = range.fromRow() < 0 ? "all rows" : "rows " + range.fromRow() + ".." + range.toRow(); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        String columns = range.fromCol() < 0 ? "all columns" //$NON-NLS-1$
+            : "columns " + range.fromCol() + ".." + range.toCol(); //$NON-NLS-1$ //$NON-NLS-2$
+        return rows + ", " + columns; //$NON-NLS-1$
     }
 
     /** Adds a merged region as a {@link Merge} over the delta-encoded {@link Rect}. */

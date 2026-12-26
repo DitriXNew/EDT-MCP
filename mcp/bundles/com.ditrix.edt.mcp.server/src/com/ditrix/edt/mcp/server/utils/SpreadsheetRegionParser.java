@@ -101,15 +101,21 @@ final class SpreadsheetRegionParser
             {
                 return "A '" + where + "' entry needs a non-empty 'name' (the existing area) and 'newName'."; //$NON-NLS-1$ //$NON-NLS-2$
             }
-            if (!NameValidationHelper.isCorrectName(newName))
+            String error = areaNameError(where, SpreadsheetKeys.KEY_NEW_NAME, newName);
+            if (error != null)
             {
-                return "A '" + where + "' entry's newName '" + newName + "' is not a valid area name: EDT's " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-                    + "template editor allows only Latin letters, Russian letters other than yo, digits and " //$NON-NLS-1$
-                    + "'_'."; //$NON-NLS-1$
+                return error;
             }
             plan.renameAreas.add(new String[] { name, newName });
         }
         return null;
+    }
+
+    static String areaNameError(String where, String field, String name)
+    {
+        return NameValidationHelper.isCorrectName(name) ? null
+            : where + "." + field + " '" + name + "' is not a valid area name. " //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                + "Use only Latin letters, Russian letters (except ё and Ё), digits and '_'."; //$NON-NLS-1$
     }
 
     static String parseMerges(JsonObject spec, Plan plan)
