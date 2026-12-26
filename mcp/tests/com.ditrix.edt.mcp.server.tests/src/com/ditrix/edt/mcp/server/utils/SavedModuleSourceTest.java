@@ -6,6 +6,7 @@ import static org.junit.Assert.*;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.ResourceSet;
@@ -16,6 +17,7 @@ import org.junit.Test;
 
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.protocol.ToolResult;
+import com.ditrix.edt.mcp.server.utils.git.ModuleEditors;
 
 /** The saved file is what the read tools parse when an editor holds unsaved changes (#1225, option A). */
 public class SavedModuleSourceTest
@@ -275,6 +277,31 @@ public class SavedModuleSourceTest
             assertEquals("An open editor has unsaved changes in " + file.getFullPath()
                 + "; this answer shows the saved file. Save the editor to read its text.",
                 com.google.gson.JsonParser.parseString(answer).getAsJsonObject().get("note").getAsString());
+        }
+    }
+
+    /** Content assist lists an editor as dirty without changing its text (#1658 review). */
+    @Test public void anEditorWhoseTextEqualsTheSavedFileIsNotListedAsUnsaved() throws Exception
+    {
+        try (var project = SearchFixtureProject.create(); var editors = ModuleEditors.install())
+        {
+            String plain = "/" + project.name() + "/src/CommonModules/Plain/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            String marked = "/" + project.name() + "/src/CommonModules/Marked/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            String missing = "/" + project.name() + "/src/CommonModules/Missing/Module.bsl"; //$NON-NLS-1$ //$NON-NLS-2$
+            project.file("src/CommonModules/Plain/Module.bsl", SAVED); //$NON-NLS-1$
+            project.file("src/CommonModules/Marked/Module.bsl", "\uFEFF" + SAVED); //$NON-NLS-1$ //$NON-NLS-2$
+            editors.unsaved(plain, marked, missing);
+            editors.text(plain, SAVED);
+            editors.text(marked, SAVED);
+            editors.text(missing, SAVED);
+            assertEquals(List.of(URI.createPlatformResourceURI(missing, true)), SavedModuleSource.dirtyModuleUris());
+            editors.text(plain, "\uFEFF" + SAVED); //$NON-NLS-1$
+            editors.text(marked, UNSAVED);
+            assertEquals(List.of(URI.createPlatformResourceURI(marked, true), URI.createPlatformResourceURI(missing, true)),
+                SavedModuleSource.dirtyModuleUris());
+            editors.text(plain, SAVED + " "); //$NON-NLS-1$
+            editors.unsaved(plain);
+            assertEquals(List.of(URI.createPlatformResourceURI(plain, true)), SavedModuleSource.dirtyModuleUris());
         }
     }
 

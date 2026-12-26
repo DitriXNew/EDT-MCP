@@ -4,6 +4,7 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.Charset;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -164,14 +165,46 @@ public final class SavedModuleSource
     /**
      * The BSL modules whose open editors hold unsaved text, from any thread and without the UI. For a windowed host:
      * a dirty-state manager that is missing or cannot list its files throws, so that no caller takes it for clean.
+     * Xtext lists an editor once an edit might start (content assist is enough), so an editor whose text equals the
+     * saved file is left out.
      */
     public static List<URI> dirtyModuleUris()
     {
-        if (editorContent(BslModuleUtils.BSL_LOOKUP_URI) instanceof IDirtyStateManagerExtension manager)
+        IExternalContentSupport.IExternalContentProvider provider = editorContent(BslModuleUtils.BSL_LOOKUP_URI);
+        if (provider instanceof IDirtyStateManagerExtension manager)
         {
-            return manager.getDirtyResourceURIs().stream().filter(SavedModuleSource::isBslModule).toList();
+            return manager.getDirtyResourceURIs().stream().filter(SavedModuleSource::isBslModule)
+                .filter(uri -> !editorMatchesSavedFile(provider, uri)).toList();
         }
         throw new IllegalStateException("The BSL language has no dirty-state manager that lists its files"); //$NON-NLS-1$
+    }
+
+    /** True only when the editor text equals the saved file, a UTF-8 BOM aside; anything else keeps the editor. */
+    private static boolean editorMatchesSavedFile(IExternalContentSupport.IExternalContentProvider provider, URI uri)
+    {
+        try
+        {
+            String editor = provider.getContent(uri);
+            IFile file = editor == null ? null : ProjectContext.workspaceFile(new Path(uri.toPlatformString(true)));
+            if (file == null || !file.exists())
+            {
+                return false;
+            }
+            try (InputStream in = file.getContents(true))
+            {
+                return withoutBom(editor).equals(withoutBom(new String(in.readAllBytes(),
+                    Charset.forName(file.getCharset()))));
+            }
+        }
+        catch (IOException | CoreException | RuntimeException e)
+        {
+            return false;
+        }
+    }
+
+    private static String withoutBom(String text)
+    {
+        return text.startsWith("\uFEFF") ? text.substring(1) : text; //$NON-NLS-1$
     }
 
     private static boolean hasEditorContent(URI uri)

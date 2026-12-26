@@ -198,7 +198,8 @@ public class GitRepositoryJobsTest
                     throw new AssertionError("Unexpected process or refresh for " + command);
                 }));
                 assertEquals(command, "EDT did not start git " + args.get(1) + ": Unsaved module editors in '"
-                    + PROJECT + "': CommonModule.Calc Module. Nothing ran. Ask the user to save or discard the edits "
+                    + PROJECT + "': CommonModule.Calc Module (if such an editor shows no unsaved changes, close it). "
+                    + "Nothing ran. Ask the user to save or discard the edits "
                     + "in EDT. Retry the same call once that is done.", result.get("error").getAsString());
                 assertUnmarked(result);
                 assertFalse(command, CheckoutReloads.isPending(PROJECT));

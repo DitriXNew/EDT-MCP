@@ -25,7 +25,7 @@ Create a local Git branch for `projectName`, optionally check it out and attach 
 - `setDefault` (only meaningful with `applicationId`, default false): also make the attached application the branch context's default infobase. EDT records a default only for an infobase that is also bound to the CHECKED-OUT branch, so it takes effect together with `checkout: true` (the binding is made after the checkout). Without a checkout - unless the checked-out branch already has this base bound - the base is still attached and `bound` is still reported, but `message` says the default was not recorded - set it with `set_branch_infobase` once the branch is checked out. `bound.defaultInfobase` shows EDT's actual default: with a single bound base EDT reports that base even when no default was recorded.
 
 ## Unsaved EDT changes
-**Save module text before checkout.** The tool checks for unsaved text in BSL module editors, but may miss text typed in the last half second.
+**Save module text before checkout.** The check reads EDT's dirty-state tracking, which can miss an edit made by an editor command right after a save.
 
 With `checkout: true`, windowed EDT checks open projects that share the checkout, including extensions and external objects. It skips the model check for a project if its EDT context never started and it has no registered model. Unsaved model changes, unsaved module text or an unreadable model stop the call before branch creation. Headless EDT skips this editor check.
 

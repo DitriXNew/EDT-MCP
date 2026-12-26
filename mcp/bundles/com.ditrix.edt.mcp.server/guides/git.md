@@ -60,7 +60,7 @@ A minimal, deliberately-small set - inspection and the dev loop:
 Anything else is **rejected** with an actionable error naming the supported set. Deliberately excluded: `config` (it can set `core.sshCommand`/aliases = arbitrary code), `clean` / `gc` / `reset` (irrecoverable data loss), `rebase` (its `--exec`/`-x` runs a command per step), `submodule` / `worktree` / `filter-branch` / `daemon` / `credential`.
 
 ## Unsaved EDT changes
-**Save module text first.** The tool checks for unsaved text in BSL module editors, but may miss text typed in the last half second.
+**Save module text first.** The check reads EDT's dirty-state tracking, which can miss an edit made by an editor command right after a save.
 
 In windowed EDT, the tool checks open projects under the work tree, including extensions and external objects, before asking for consent and again just before starting Git. It skips the model check for a project if its EDT context never started and it has no registered model. Unsaved model changes, unsaved module text or an unreadable model stop the command. Headless EDT skips this editor check.
 

@@ -8,6 +8,8 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 import org.eclipse.emf.common.util.URI;
@@ -23,6 +25,7 @@ public final class ModuleEditors implements AutoCloseable
     private final Object previous;
     private final IResourceServiceProvider services = mock(IResourceServiceProvider.class);
     private volatile List<URI> unsaved = List.of();
+    private final Map<URI, String> texts = new ConcurrentHashMap<>();
 
     private ModuleEditors()
     {
@@ -30,6 +33,7 @@ public final class ModuleEditors implements AutoCloseable
             withSettings().extraInterfaces(IDirtyStateManagerExtension.class));
         when(((IDirtyStateManagerExtension)manager).getDirtyResourceURIs()).thenAnswer(call -> unsaved);
         when(manager.hasContent(any())).thenAnswer(call -> unsaved.contains(call.getArgument(0)));
+        when(manager.getContent(any())).thenAnswer(call -> texts.get(call.getArgument(0)));
         bind(manager);
         previous = IResourceServiceProvider.Registry.INSTANCE.getExtensionToFactoryMap().put(BSL, services);
     }
@@ -44,6 +48,12 @@ public final class ModuleEditors implements AutoCloseable
     public void unsaved(String... paths)
     {
         unsaved = Stream.of(paths).map(path -> URI.createPlatformResourceURI(path, true)).toList();
+    }
+
+    /** @param path workspace path of a file listed by {@link #unsaved}; {@code text} is what its editor holds */
+    public void text(String path, String text)
+    {
+        texts.put(URI.createPlatformResourceURI(path, true), text);
     }
 
     /** What the BSL language answers for its content provider; {@code null} when none is bound. */

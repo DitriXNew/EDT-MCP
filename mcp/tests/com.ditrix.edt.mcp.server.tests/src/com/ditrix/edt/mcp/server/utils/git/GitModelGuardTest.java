@@ -52,6 +52,7 @@ public class GitModelGuardTest
     private static final String RECOVERY = "Check list_projects and wait briefly for 'ready'. If a project's model "
         + "stays unreadable, ask the user to save any edits first, then run clean_project on it or close and reopen "
         + "the project in EDT";
+    private static final String IDLE = " (if such an editor shows no unsaved changes, close it)";
 
     @Rule
     public TemporaryFolder temporary = new TemporaryFolder();
@@ -164,7 +165,7 @@ public class GitModelGuardTest
         editors.unsaved("/Base/src/Catalogs/Goods/ObjectModule.bsl", "/Base/src/CommonModules/Calc/Module.bsl");
         var refusal = assertThrows(GitModelGuard.Refusal.class,
             () -> GitModelGuard.check(HostKind.WINDOWED, () -> List.of(base, extension)));
-        assertEquals("Unsaved module editors in 'Base': Catalog.Goods ObjectModule, CommonModule.Calc Module",
+        assertEquals("Unsaved module editors in 'Base': Catalog.Goods ObjectModule, CommonModule.Calc Module" + IDLE,
             refusal.getMessage());
         assertEquals("EDT did not start switch_git_branch: " + refusal.getMessage() + ". Nothing ran. Ask the user to "
             + "save or discard the edits in EDT. Retry the same call once that is done.",
@@ -177,7 +178,7 @@ public class GitModelGuardTest
         editors.unsaved("/Tests/src/CommonModules/\u0426\u0435\u043d\u044b/Module.bsl", "/Tests/notes/draft.bsl",
             "/Base/src/CommonModules/Calc/Module.bsl");
         assertEquals("Unsaved module editors in 'Base': CommonModule.Calc Module; 'Tests': "
-            + "CommonModule.\u0426\u0435\u043d\u044b Module, notes/draft.bsl (outsideMetadata)",
+            + "CommonModule.\u0426\u0435\u043d\u044b Module, notes/draft.bsl (outsideMetadata)" + IDLE,
             GitModelGuard.refusal(List.of(base, extension), p -> NotReadyReason.NONE).getMessage());
     }
 
@@ -194,7 +195,7 @@ public class GitModelGuardTest
             "/Plain/src/CommonModules/Calc/Module.bsl", "/Base/src/CommonModules/Calc/Calc.mdo");
         assertNull(GitModelGuard.refusal(projects, p -> NotReadyReason.NONE));
         editors.unsaved("/Base2/src/CommonModules/Calc/Module.bsl", "/Base/src/CommonModules/Calc/Module.bsl");
-        assertEquals("Unsaved module editors in 'Base': CommonModule.Calc Module",
+        assertEquals("Unsaved module editors in 'Base': CommonModule.Calc Module" + IDLE,
             GitModelGuard.refusal(projects, p -> NotReadyReason.NONE).getMessage());
     }
 
@@ -203,7 +204,7 @@ public class GitModelGuardTest
     {
         IProject base = project("Base", CONFIGURATION);
         editors.unsaved("/Base/src/CommonModules/Calc/Module.bsl");
-        String text = "Unsaved module editors in 'Base': CommonModule.Calc Module";
+        String text = "Unsaved module editors in 'Base': CommonModule.Calc Module" + IDLE;
         assertEquals(text,
             GitModelGuard.refusal(List.of(base), p -> NotReadyReason.CONTEXT_NOT_STARTED).getMessage());
         var unverified = GitModelGuard.refusal(List.of(base), p -> NotReadyReason.CONTEXT_STARTING);
@@ -232,11 +233,11 @@ public class GitModelGuardTest
         paths.add("/Tests/src/CommonModules/K/Module.bsl");
         String ten = "Unsaved module editors in 'Base': " + String.join(", ", names) + "; 'Tests': CommonModule.K Module";
         editors.unsaved(paths.toArray(String[]::new));
-        assertEquals(ten, GitModelGuard.refusal(projects, p -> NotReadyReason.NONE).getMessage());
+        assertEquals(ten + IDLE, GitModelGuard.refusal(projects, p -> NotReadyReason.NONE).getMessage());
         paths.add("/Tests/src/CommonModules/L/Module.bsl");
         paths.add("/Tests/src/CommonModules/M/Module.bsl");
         editors.unsaved(paths.toArray(String[]::new));
-        assertEquals(ten + " and 2 more", GitModelGuard.refusal(projects, p -> NotReadyReason.NONE).getMessage());
+        assertEquals(ten + " and 2 more" + IDLE, GitModelGuard.refusal(projects, p -> NotReadyReason.NONE).getMessage());
     }
 
     @Test
@@ -250,18 +251,36 @@ public class GitModelGuardTest
             withSettings().extraInterfaces(IDirtyStateManagerExtension.class));
         when(((IDirtyStateManagerExtension)failing).getDirtyResourceURIs())
             .thenThrow(new IllegalStateException("private service text"));
-        // No provider, a provider without the list, and one that fails.
-        for (var provider : Arrays.asList(null, mock(IExternalContentProvider.class), failing))
+        var unlinked = mock(IExternalContentProvider.class,
+            withSettings().extraInterfaces(IDirtyStateManagerExtension.class));
+        when(((IDirtyStateManagerExtension)unlinked).getDirtyResourceURIs())
+            .thenThrow(new NoClassDefFoundError("private bundle text"));
+        String unverified = "Could not verify unsaved text in module editors. Wait until EDT finishes starting. If "
+            + "this repeats, ask the user to save any edits and restart EDT";
+        try (Git git = Git.init().setDirectory(temporary.newFolder()).setInitialBranch("trunk").call())
         {
-            editors.bind(provider);
-            var refusal = assertThrows(GitModelGuard.Refusal.class,
-                () -> GitModelGuard.check(HostKind.WINDOWED, () -> List.of(base)));
-            assertEquals("Could not verify unsaved text in module editors. Wait until EDT finishes starting. If this "
-                + "repeats, ask the user to save any edits and restart EDT", refusal.getMessage());
-            assertTrue(refusal.nothingChanged("git pull").contains(". Nothing ran. Retrying is safe"));
-            GitModelGuard.check(HostKind.HEADLESS, () -> List.of(base));
-            // No EDT project in the work tree: no editor to ask about.
-            assertNull(GitModelGuard.refusal(List.of(project("Plain", "other.nature")), p -> NotReadyReason.NONE));
+            git.commit().setMessage("base").setAllowEmpty(true).setAuthor("t", "t@example.invalid")
+                .setCommitter("t", "t@example.invalid").call();
+            git.branchCreate().setName("target").call();
+            var repo = git.getRepository();
+            // No provider, a provider without the list, one that fails, and one whose classes cannot load.
+            for (var provider : Arrays.asList(null, mock(IExternalContentProvider.class), failing, unlinked))
+            {
+                editors.bind(provider);
+                var refusal = assertThrows(GitModelGuard.Refusal.class,
+                    () -> GitModelGuard.check(HostKind.WINDOWED, () -> List.of(base)));
+                assertEquals(unverified, refusal.getMessage());
+                assertTrue(refusal.nothingChanged("git pull").contains(". Nothing ran. Retrying is safe"));
+                var result = GitCheckoutSupport.checkout(base, repo, "refs/heads/target",
+                    GitCheckoutSupport.CheckoutSteps.NONE);
+                assertTrue(String.valueOf(result.jobError()), result.jobError() instanceof GitModelGuard.Refusal);
+                assertEquals(unverified, result.jobError().getMessage());
+                assertFalse(result.ranToCompletion());
+                assertEquals("refs/heads/trunk", repo.getFullBranch());
+                GitModelGuard.check(HostKind.HEADLESS, () -> List.of(base));
+                // No EDT project in the work tree: no editor to ask about.
+                assertNull(GitModelGuard.refusal(List.of(project("Plain", "other.nature")), p -> NotReadyReason.NONE));
+            }
         }
     }
 
@@ -289,7 +308,7 @@ public class GitModelGuardTest
                     }
                 });
             assertTrue(result.jobError() instanceof GitModelGuard.Refusal);
-            assertEquals("Unsaved module editors in 'Typed1658': CommonModule.Calc Module",
+            assertEquals("Unsaved module editors in 'Typed1658': CommonModule.Calc Module" + IDLE,
                 result.jobError().getMessage());
             assertFalse(result.ranToCompletion());
             assertFalse(CheckoutReloads.isPending(project.getName()));

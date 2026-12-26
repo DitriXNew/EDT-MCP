@@ -96,7 +96,8 @@ public class CreateGitBranchRecheckTest
                     var json = JsonParser.parseString(answer).getAsJsonObject();
                     assertFalse(answer, json.get("success").getAsBoolean());
                     assertTrue(answer, json.get("error").getAsString().endsWith(": Unsaved module editors in "
-                        + "'Sibling1658': CommonModule.Calc Module. Nothing ran. Ask the user to save or discard the "
+                        + "'Sibling1658': CommonModule.Calc Module (if such an editor shows no unsaved changes, "
+                        + "close it). Nothing ran. Ask the user to save or discard the "
                         + "edits in EDT. Retry the same call once that is done."));
                     assertFalse(answer, json.has(ToolResult.KEY_MUTATION_COMMITTED));
                 }

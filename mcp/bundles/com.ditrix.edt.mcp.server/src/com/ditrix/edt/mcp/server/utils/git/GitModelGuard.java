@@ -19,6 +19,7 @@ import org.eclipse.core.runtime.Path;
 import org.eclipse.emf.common.util.URI;
 
 import com.ditrix.edt.mcp.server.host.HostKind;
+import com.ditrix.edt.mcp.server.host.Log;
 import com.ditrix.edt.mcp.server.protocol.AgentTexts;
 import com.ditrix.edt.mcp.server.protocol.McpConstants;
 import com.ditrix.edt.mcp.server.utils.BmModelResolver;
@@ -42,6 +43,7 @@ public final class GitModelGuard
     private static final String UNVERIFIED = "Could not verify unsaved EDT model changes in this work tree. " + RETRY; //$NON-NLS-1$
     private static final String EDITORS_UNVERIFIED = "Could not verify unsaved text in module editors. Wait until " //$NON-NLS-1$
         + "EDT finishes starting. If this repeats, ask the user to save any edits and restart EDT"; //$NON-NLS-1$
+    private static final String IDLE_EDITOR = " (if such an editor shows no unsaved changes, close it)"; //$NON-NLS-1$
     private static final int MAX_NAMED_MODULES = 10;
 
     private GitModelGuard()
@@ -207,8 +209,9 @@ public final class GitModelGuard
                     edits.add(modules);
                 }
             }
-            catch (RuntimeException e) // An editor check that fails is not a clean editor. Never echo platform text.
+            catch (RuntimeException | LinkageError e) // A failed editor check is not a clean editor. Never echo its text.
             {
+                Log.warning("Cannot list unsaved module editors before Git: " + e.getClass().getName()); //$NON-NLS-1$
                 unverified.add(EDITORS_UNVERIFIED);
             }
         }
@@ -248,6 +251,7 @@ public final class GitModelGuard
             total += entry.getValue().size();
         }
         return "Unsaved module editors in " + String.join("; ", shown) //$NON-NLS-1$ //$NON-NLS-2$
-            + (total > MAX_NAMED_MODULES ? " and " + (total - MAX_NAMED_MODULES) + " more" : ""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + (total > MAX_NAMED_MODULES ? " and " + (total - MAX_NAMED_MODULES) + " more" : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            + IDLE_EDITOR;
     }
 }
