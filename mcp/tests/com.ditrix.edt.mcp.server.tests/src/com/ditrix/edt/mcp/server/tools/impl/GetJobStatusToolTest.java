@@ -204,6 +204,8 @@ public class GetJobStatusToolTest
                 return null;
             });
             jobs.cancel(held.getId());
+            // A cancelled job ends when its worker exits, not when cancel returns.
+            assertEquals(Status.CANCELLED, jobs.await(held.getId(), END_WAIT_MS).getStatus());
             String cancelled = tool.execute(Map.of("jobId", held.getId(), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             assertTrue(cancelled, cancelled.startsWith("# Background job: cancelled")); //$NON-NLS-1$
         }
