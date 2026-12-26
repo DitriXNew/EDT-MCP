@@ -512,7 +512,7 @@ public final class XdtoStructureReader
      *
      * @return the described QName, or {@code ""} when {@code qname} is {@code null}
      */
-    private static String describeQName(QName qname)
+    public static String describeQName(QName qname)
     {
         if (qname == null)
         {

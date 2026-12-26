@@ -170,7 +170,7 @@ final class MetadataFeatureGroups
             String valueStr = MetadataDynamicValues.formatDynamicValue(value, language);
             if (valueStr != null && !valueStr.isEmpty() && !valueStr.equals(AbstractMetadataFormatter.DASH))
             {
-                MetadataTable.addPropertyRow(sb, MetadataScalarValues.formatFeatureName(feature.getName()), valueStr);
+                MetadataTable.addPropertyRow(sb, feature.getName(), valueStr);
             }
         }
     }

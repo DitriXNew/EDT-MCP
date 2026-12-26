@@ -1030,19 +1030,19 @@ public class GetMetadataDetailsToolTest
 
         assertTrue("must render the Properties section", md.contains("### Properties")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("methodName must be present", //$NON-NLS-1$
-            md.contains("Method Name") && md.contains("CommonModule.MyJob.Execute")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("use=true must render as Yes", md.contains("| Use | Yes |")); //$NON-NLS-1$ //$NON-NLS-2$
+            md.contains("methodName") && md.contains("CommonModule.MyJob.Execute")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("use=true must render as Yes", md.contains("| use | Yes |")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("predefined=false must render as No, not be omitted", //$NON-NLS-1$
-            md.contains("| Predefined | No |")); //$NON-NLS-1$
+            md.contains("| predefined | No |")); //$NON-NLS-1$
         assertTrue("restartCountOnFailure must render its int value", //$NON-NLS-1$
-            md.contains("| Restart Count On Failure | 3 |")); //$NON-NLS-1$
+            md.contains("| restartCountOnFailure | 3 |")); //$NON-NLS-1$
         assertTrue("restartIntervalOnFailure must render its int value", //$NON-NLS-1$
-            md.contains("| Restart Interval On Failure | 60 |")); //$NON-NLS-1$
-        assertTrue("key must be present", md.contains("| Key | JobKey |")); //$NON-NLS-1$ //$NON-NLS-2$
+            md.contains("| restartIntervalOnFailure | 60 |")); //$NON-NLS-1$
+        assertTrue("key must be present", md.contains("| key | JobKey |")); //$NON-NLS-1$ //$NON-NLS-2$
         // No Schedule was set on this job, so its presence row must show the dash placeholder,
         // never a raw toString() dump of an absent/unresolvable cross-model object.
         assertTrue("an unset Schedule must render as the dash placeholder", //$NON-NLS-1$
-            md.contains("| Schedule | - |")); //$NON-NLS-1$
+            md.contains("| schedule | - |")); //$NON-NLS-1$
         // A reference set to a proxy of a missing file (eIsSet true) is not a schedule either.
         com._1c.g5.v8.dt.schedule.model.Schedule proxy =
             com._1c.g5.v8.dt.schedule.model.ScheduleFactory.eINSTANCE.createSchedule();
@@ -1050,11 +1050,11 @@ public class GetMetadataDetailsToolTest
             com._1c.g5.v8.bm.core.BmUriUtil.createTopBmObjectUri("P", "ScheduledJob.Missing.Schedule")); //$NON-NLS-1$ //$NON-NLS-2$
         job.eSet(com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE, proxy);
         assertTrue("a proxy of a missing file renders as the dash placeholder", //$NON-NLS-1$
-            TypeSpecificProperties.formatTypeSpecificProperties(job).contains("| Schedule | - |")); //$NON-NLS-1$
+            TypeSpecificProperties.formatTypeSpecificProperties(job).contains("| schedule | - |")); //$NON-NLS-1$
         job.eSet(com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage.Literals.SCHEDULED_JOB__SCHEDULE,
             com._1c.g5.v8.dt.schedule.model.ScheduleFactory.eINSTANCE.createSchedule());
         assertTrue("a resolved Schedule renders as set", //$NON-NLS-1$
-            TypeSpecificProperties.formatTypeSpecificProperties(job).contains("| Schedule | set |")); //$NON-NLS-1$
+            TypeSpecificProperties.formatTypeSpecificProperties(job).contains("| schedule | set |")); //$NON-NLS-1$
     }
 
     /**
@@ -1070,9 +1070,9 @@ public class GetMetadataDetailsToolTest
         String md = TypeSpecificProperties.formatTypeSpecificProperties(job);
 
         assertTrue("an unset Method Name must render as the dash placeholder", //$NON-NLS-1$
-            md.contains("| Method Name | - |")); //$NON-NLS-1$
+            md.contains("| methodName | - |")); //$NON-NLS-1$
         assertTrue("an unset Key must render as the dash placeholder", //$NON-NLS-1$
-            md.contains("| Key | - |")); //$NON-NLS-1$
+            md.contains("| key | - |")); //$NON-NLS-1$
     }
 
     @Test
@@ -1091,17 +1091,17 @@ public class GetMetadataDetailsToolTest
         String md = TypeSpecificProperties.formatTypeSpecificProperties(module);
 
         assertTrue("must render the Properties section", md.contains("### Properties")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("server=true must render as Yes", md.contains("| Server | Yes |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("server=true must render as Yes", md.contains("| server | Yes |")); //$NON-NLS-1$ //$NON-NLS-2$
         // false is a real, meaningful value for these flags - it must render as No, never be omitted.
         assertTrue("serverCall=false must render as No, not be omitted", //$NON-NLS-1$
-            md.contains("| Server Call | No |")); //$NON-NLS-1$
+            md.contains("| serverCall | No |")); //$NON-NLS-1$
         assertTrue("clientManagedApplication=true must render as Yes", //$NON-NLS-1$
-            md.contains("| Client (Managed Application) | Yes |")); //$NON-NLS-1$
+            md.contains("| clientManagedApplication | Yes |")); //$NON-NLS-1$
         assertTrue("clientOrdinaryApplication=false must render as No", //$NON-NLS-1$
-            md.contains("| Client (Ordinary Application) | No |")); //$NON-NLS-1$
-        assertTrue("externalConnection=false must render as No", md.contains("| External Connection | No |")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("global=true must render as Yes", md.contains("| Global | Yes |")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("privileged=false must render as No", md.contains("| Privileged | No |")); //$NON-NLS-1$ //$NON-NLS-2$
+            md.contains("| clientOrdinaryApplication | No |")); //$NON-NLS-1$
+        assertTrue("externalConnection=false must render as No", md.contains("| externalConnection | No |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("global=true must render as Yes", md.contains("| global | Yes |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("privileged=false must render as No", md.contains("| privileged | No |")); //$NON-NLS-1$ //$NON-NLS-2$
         // The enum must render its LITERAL name (whatever ReturnValuesReuse.DURING_SESSION.toString()
         // is), never a raw Java object dump (e.g. containing '@' + a hashcode).
         assertTrue("returnValuesReuse must render its literal name", //$NON-NLS-1$

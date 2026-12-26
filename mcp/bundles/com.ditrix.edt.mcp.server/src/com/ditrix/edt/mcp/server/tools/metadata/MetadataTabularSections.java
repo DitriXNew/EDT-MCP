@@ -57,24 +57,24 @@ final class MetadataTabularSections
 
         // Properties table for the TS itself
         MetadataTable.startTable(sb, "Property", UniversalMetadataFormatter.VALUE_TOKEN);
-        MetadataTable.addPropertyRow(sb, "Name", ts.getName());
-        MetadataTable.addPropertyRow(sb, UniversalMetadataFormatter.SYNONYM_TOKEN, MetadataScalarValues.getSynonym(ts.getSynonym(), language));
+        MetadataTable.addPropertyRow(sb, "name", ts.getName());
+        MetadataTable.addPropertyRow(sb, "synonym", MetadataScalarValues.getSynonym(ts.getSynonym(), language));
 
         String comment = ts.getComment();
         if (comment != null && !comment.isEmpty())
         {
-            MetadataTable.addPropertyRow(sb, "Comment", comment);
+            MetadataTable.addPropertyRow(sb, "comment", comment);
         }
 
         // Tool Tip
         String toolTip = MetadataScalarValues.getSynonym(ts.getToolTip(), language);
         if (toolTip != null && !toolTip.isEmpty())
         {
-            MetadataTable.addPropertyRow(sb, "Tool Tip", toolTip);
+            MetadataTable.addPropertyRow(sb, "toolTip", toolTip);
         }
 
         // Fill Checking
-        MetadataTable.addPropertyRow(sb, "Fill Checking", MetadataScalarValues.formatEnum(ts.getFillChecking()));
+        MetadataTable.addPropertyRow(sb, "fillChecking", MetadataScalarValues.formatEnum(ts.getFillChecking()));
 
         formatTabularSectionUse(sb, ts);
         formatTabularSectionLineNumberLength(sb, ts);
@@ -86,7 +86,7 @@ final class MetadataTabularSections
     {
         if (ts instanceof HierarchicalDbObjectTabularSection section && section.getUse() != null)
         {
-            MetadataTable.addPropertyRow(sb, "Use", MetadataScalarValues.formatEnum(section.getUse()));
+            MetadataTable.addPropertyRow(sb, "use", MetadataScalarValues.formatEnum(section.getUse()));
         }
     }
 
@@ -95,7 +95,7 @@ final class MetadataTabularSections
     {
         if (ts instanceof DbObjectTabularSection section)
         {
-            MetadataTable.addPropertyRow(sb, "Line Number Length", Integer.toString(section.getLineNumberLength()));
+            MetadataTable.addPropertyRow(sb, "lineNumberLength", Integer.toString(section.getLineNumberLength()));
         }
     }
 

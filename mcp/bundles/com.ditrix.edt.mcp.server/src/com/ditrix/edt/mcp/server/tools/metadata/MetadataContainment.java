@@ -161,6 +161,10 @@ final class MetadataContainment
         {
             new MetadataObjectRows(formatter).formatTemplatesCollection(sb, collectionName, collection, language);
         }
+        else if (firstItem instanceof com._1c.g5.v8.dt.metadata.mdclass.Operation)
+        {
+            MetadataTemplateMethods.formatOperations(sb, collectionName, collection, language);
+        }
         else if (firstItem instanceof URLTemplate)
         {
             MetadataTemplateMethods.formatUrlTemplatesCollection(sb, collectionName, collection, full, language);

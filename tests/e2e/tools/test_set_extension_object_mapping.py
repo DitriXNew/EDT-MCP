@@ -210,7 +210,7 @@ def test_mapping_disable_xml_round_trip_and_relink_to_another_base():
         model = call("get_metadata_details", {"projectName": project, "objectFqns": ["Language.English"],
                                               "full": True})
         assert_ok(model, "S2 readback through metadata details")
-        assert_contains(model.text, "| Extended Configuration Object | " + expected_uuid + " |",
+        assert_contains(model.text, "| extendedConfigurationObject | " + expected_uuid + " |",
                         "the model mapping property is the new base UUID")
     finally:
         try:

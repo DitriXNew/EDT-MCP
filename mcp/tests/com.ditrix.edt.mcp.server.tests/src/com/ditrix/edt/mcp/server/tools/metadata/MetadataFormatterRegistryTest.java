@@ -89,10 +89,10 @@ public class MetadataFormatterRegistryTest
 
         String enOut = MetadataFormatterRegistry.format(md, false, "en"); //$NON-NLS-1$
         assertTrue(enOut.contains("## Catalog: Products")); //$NON-NLS-1$
-        assertTrue(enOut.contains("| Synonym | Goods |")); //$NON-NLS-1$
+        assertTrue(enOut.contains("| synonym | Goods |")); //$NON-NLS-1$
         assertFalse(enOut.contains("Tovary")); //$NON-NLS-1$
 
         String ruOut = MetadataFormatterRegistry.format(md, false, "ru"); //$NON-NLS-1$
-        assertTrue(ruOut.contains("| Synonym | Tovary |")); //$NON-NLS-1$
+        assertTrue(ruOut.contains("| synonym | Tovary |")); //$NON-NLS-1$
     }
 }

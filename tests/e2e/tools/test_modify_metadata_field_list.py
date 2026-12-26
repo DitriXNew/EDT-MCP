@@ -549,7 +549,7 @@ def test_field_list_full_view_prints_the_stored_address():
     r = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [CATALOG], "full": True})
     assert_ok(r, "get_metadata_details full for " + CATALOG)
     row = next((line for line in (r.text or "").splitlines()
-                if (split_markdown_row(line) or [""])[0] == "Input By String"), None)
+                if (split_markdown_row(line) or [""])[0] == "inputByString"), None)
     if row is None:
         _fail("the full view must have an Input By String row:\n%s" % (r.text or "")[:1500])
     if CODE not in row or DESCRIPTION not in row:

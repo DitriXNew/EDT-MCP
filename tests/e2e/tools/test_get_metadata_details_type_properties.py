@@ -2,7 +2,7 @@
 e2e tests for get_metadata_details: the TYPE-VALUED properties of an object (issue #955).
 
 WHAT IT PINS: an event subscription's `source`, and the `type` of a defined type (one of the same kind:
-a contained, single TypeDescription), are shown as a `| Source |` / `| Type |` row in BOTH views - the
+a contained, single TypeDescription), are shown as a `| source |` / `| type |` row in BOTH views - the
 default one and full=true. Before #955 the reflective dump skipped every containment reference and the
 collection formatters rendered only many-valued ones, so neither row existed in either view.
 
@@ -18,7 +18,7 @@ DISK FIRST: the source a write leaves is read from the .mdo before the details a
 renders the row but whose write did not land fails on the file, not on the row. The cell is parsed and its
 types compared as a SET (the order of a type description carries no meaning).
 
-RED ON THE OLD JAR: every rendering test fails on its first `| Source |` / `| Type |` row lookup.
+RED ON THE OLD JAR: every rendering test fails on its first `| source |` / `| type |` row lookup.
 """
 
 import xml.etree.ElementTree as ET
@@ -126,7 +126,7 @@ def test_a_subscription_shows_its_two_sources_in_both_views():
     def check(cell, ctx):
         if _types_of(cell) != expected or "(" in cell:
             raise AssertionError("the Source row lists exactly the two sources [%s]; got %r" % (ctx, cell))
-    _assert_in_both_views(PROJECT, fqn, "Source", check, "a base subscription")
+    _assert_in_both_views(PROJECT, fqn, "source", check, "a base subscription")
 
 
 @e2e_test(tool="get_metadata_details", kind="write-metadata")
@@ -143,7 +143,7 @@ def test_a_defined_type_shows_its_type_in_both_views():
         if _types_of(cell.replace("String(10, Variable)", "String")) != {"String", "CatalogRef." + _BASE_CATALOG}:
             raise AssertionError("the Type row lists String(10) and the catalog ref [%s]; got %r" % (ctx, cell))
         assert_contains(cell, "String(10, Variable)", "the String qualifiers read as in an attribute table [%s]" % ctx)
-    _assert_in_both_views(PROJECT, fqn, "Type", check, "a base defined type")
+    _assert_in_both_views(PROJECT, fqn, "type", check, "a base defined type")
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -169,7 +169,7 @@ def test_the_extensions_own_subscription_shows_its_sources():
         def check(cell, ctx):
             if _types_of(cell) != expected or "(" in cell:
                 raise AssertionError("the Source row lists exactly the two sources [%s]; got %r" % (ctx, cell))
-        _assert_in_both_views(TESTS_PROJECT, fqn, "Source", check, "the extension's own subscription")
+        _assert_in_both_views(TESTS_PROJECT, fqn, "source", check, "the extension's own subscription")
 
     _restoring("the extension's own subscription", body)
 
@@ -200,7 +200,7 @@ def test_an_adopted_subscription_says_what_the_extension_stores():
 
         def follows_the_base(cell, ctx):
             assert_contains(cell, _NOT_STORED, "a fresh adoption stores no source [%s]" % ctx)
-        _assert_in_both_views(TESTS_PROJECT, fqn, "Source", follows_the_base, "a fresh adoption")
+        _assert_in_both_views(TESTS_PROJECT, fqn, "source", follows_the_base, "a fresh adoption")
 
         _set_types(TESTS_PROJECT, fqn, "source", [{"kind": "CatalogObject", "ref": _OWN_CATALOG}], "extend the source")
         poll_disk_contains_all("src/EventSubscriptions/%s/%s.mdo" % (sub, sub), [own, ">Extended<"],
@@ -211,7 +211,7 @@ def test_an_adopted_subscription_says_what_the_extension_stores():
             if _types_of(cell) != {base, own} or not cell.endswith("(extension state Extended)"):
                 raise AssertionError("an Extended source lists the base source plus the addition and names "
                                      "the state [%s]; got %r" % (ctx, cell))
-        _assert_in_both_views(TESTS_PROJECT, fqn, "Source", extended, "an extended source")
+        _assert_in_both_views(TESTS_PROJECT, fqn, "source", extended, "an extended source")
 
     _restoring("an adopted subscription", body)
 
@@ -237,6 +237,6 @@ def test_an_adopted_defined_type_shows_its_type_extension():
             assert_contains(cell, "CatalogRef.%s (Extended)" % _OWN_CATALOG,
                             "the addition is named with its state [%s]" % ctx)
             assert_contains(cell, "CatalogRef." + _BASE_CATALOG, "the base type is listed [%s]" % ctx)
-        _assert_in_both_views(TESTS_PROJECT, fqn, "Type", type_extension, "an adopted defined type")
+        _assert_in_both_views(TESTS_PROJECT, fqn, "type", type_extension, "an adopted defined type")
 
     _restoring("an adopted defined type", body)

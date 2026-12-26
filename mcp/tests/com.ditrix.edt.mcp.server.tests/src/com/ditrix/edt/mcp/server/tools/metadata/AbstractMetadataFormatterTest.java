@@ -114,13 +114,13 @@ public class AbstractMetadataFormatterTest
         StringBuilder en = new StringBuilder();
         f.formatBasicProperties(en, md, "en"); //$NON-NLS-1$
         String enOut = en.toString();
-        assertTrue(enOut.contains("| Name | Products |")); //$NON-NLS-1$
-        assertTrue(enOut.contains("| Synonym | Goods |")); //$NON-NLS-1$
+        assertTrue(enOut.contains("| name | Products |")); //$NON-NLS-1$
+        assertTrue(enOut.contains("| synonym | Goods |")); //$NON-NLS-1$
         assertFalse(enOut.contains("Tovary")); //$NON-NLS-1$
 
         StringBuilder ru = new StringBuilder();
         f.formatBasicProperties(ru, md, "ru"); //$NON-NLS-1$
-        assertTrue(ru.toString().contains("| Synonym | Tovary |")); //$NON-NLS-1$
+        assertTrue(ru.toString().contains("| synonym | Tovary |")); //$NON-NLS-1$
     }
 
     // ==================== StyleItem value rendering ====================
@@ -697,8 +697,8 @@ public class AbstractMetadataFormatterTest
         String out = sb.toString();
 
         assertTrue("a Properties section must be present, got:\n" + out, out.contains("### Properties")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("the set name scalar must be rendered", out.contains("| Name | Products |")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("the set comment scalar must be rendered", out.contains("| Comment | A catalog |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the set name scalar must be rendered", out.contains("| name | Products |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the set comment scalar must be rendered", out.contains("| comment | A catalog |")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ==================== formatAllDynamicProperties ====================
@@ -717,7 +717,7 @@ public class AbstractMetadataFormatterTest
 
         assertTrue("the section title must be emitted, got:\n" + out, out.contains("### All Properties")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("a Property/Value table must be opened", out.contains("| Property | Value |")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("the set Name scalar must appear", out.contains("| Name | Products |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the set Name scalar must appear", out.contains("| name | Products |")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -736,7 +736,7 @@ public class AbstractMetadataFormatterTest
         f.formatAllDynamicProperties(sb, document, "en", "All Properties"); //$NON-NLS-1$ //$NON-NLS-2$
         String out = sb.toString();
 
-        assertTrue(out.contains("| Register Records | InformationRegister.Register0, " //$NON-NLS-1$
+        assertTrue(out.contains("| registerRecords | InformationRegister.Register0, " //$NON-NLS-1$
             + "InformationRegister.Register1, InformationRegister.Register2, " //$NON-NLS-1$
             + "InformationRegister.Register3, InformationRegister.Register4, " //$NON-NLS-1$
             + "InformationRegister.Register5 |\n")); //$NON-NLS-1$

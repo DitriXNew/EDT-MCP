@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.metadata;
 
+import com.ditrix.edt.mcp.server.utils.XdtoStructureReader;
 import java.util.Collection;
 
 import com._1c.g5.v8.dt.metadata.mdclass.Method;
@@ -104,6 +105,24 @@ final class MetadataTemplateMethods
             else
             {
                 MetadataTable.addTableRow(sb, urlTemplate.getName(), method.getName(), httpMethod, handler);
+            }
+        }
+    }
+
+    static void formatOperations(StringBuilder sb, String name, Collection<?> items, String language)
+    {
+        MetadataTable.addSectionHeader(sb, name);
+        MetadataTable.startTable(sb, "Name", UniversalMetadataFormatter.SYNONYM_TOKEN, "Procedure", "Return type");
+        for (Object item : items)
+        {
+            if (item instanceof com._1c.g5.v8.dt.metadata.mdclass.Operation operation)
+            {
+                String procedure = operation.getProcedureName();
+                String type = XdtoStructureReader.describeQName(operation.getXdtoReturningValueType());
+                MetadataTable.addTableRow(sb, operation.getName(),
+                    MetadataScalarValues.getSynonym(operation.getSynonym(), language),
+                    procedure == null || procedure.isBlank() ? "(not set)" : procedure,
+                    type.isBlank() ? AbstractMetadataFormatter.DASH : type);
             }
         }
     }

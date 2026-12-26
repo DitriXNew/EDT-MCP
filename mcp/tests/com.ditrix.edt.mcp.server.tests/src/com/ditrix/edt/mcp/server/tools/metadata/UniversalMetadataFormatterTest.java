@@ -138,8 +138,8 @@ public class UniversalMetadataFormatterTest
         assertTrue("main header must be '## Catalog: Products', got:\n" + md, //$NON-NLS-1$
             md.contains("## Catalog: Products")); //$NON-NLS-1$
         assertTrue("must have a Basic Properties section", md.contains("### Basic Properties")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("the Name row must render", md.contains("| Name | Products |")); //$NON-NLS-1$
-        assertTrue("the Synonym row must render the en value", md.contains("| Synonym | Goods |")); //$NON-NLS-1$
+        assertTrue("the Name row must render", md.contains("| name | Products |")); //$NON-NLS-1$
+        assertTrue("the Synonym row must render the en value", md.contains("| synonym | Goods |")); //$NON-NLS-1$
     }
 
     // ==================== formatAttributesCollection - compact (full=false) ====================
@@ -213,9 +213,9 @@ public class UniversalMetadataFormatterTest
         assertTrue("the tabular-sections collection must be a 'Tabular Sections' section", //$NON-NLS-1$
             md.contains("### Tabular Sections")); //$NON-NLS-1$
         assertTrue("the TS must have its own #### sub-header", md.contains("#### Lines")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("the TS Name property row", md.contains("| Name | Lines |")); //$NON-NLS-1$
-        assertTrue("the TS Synonym property row", md.contains("| Synonym | Rows |")); //$NON-NLS-1$
-        assertTrue("the TS Comment property row", md.contains("| Comment | a comment |")); //$NON-NLS-1$
+        assertTrue("the TS Name property row", md.contains("| name | Lines |")); //$NON-NLS-1$
+        assertTrue("the TS Synonym property row", md.contains("| synonym | Rows |")); //$NON-NLS-1$
+        assertTrue("the TS Comment property row", md.contains("| comment | a comment |")); //$NON-NLS-1$
         assertTrue("the nested attributes block label", md.contains("**Attributes:**")); //$NON-NLS-1$
         assertTrue("the TS column renders as a compact attribute row", //$NON-NLS-1$
             md.contains("| Qty | Quantity | Number |")); //$NON-NLS-1$
@@ -521,7 +521,7 @@ public class UniversalMetadataFormatterTest
         assertTrue("full mode must emit the All Properties section", //$NON-NLS-1$
             md.contains("### All Properties")); //$NON-NLS-1$
         assertTrue("the reflective dump must include the Name property row", //$NON-NLS-1$
-            md.contains("| Name | Products |")); //$NON-NLS-1$
+            md.contains("| name | Products |")); //$NON-NLS-1$
         assertFalse("full mode replaces the Basic Properties section", //$NON-NLS-1$
             md.contains("### Basic Properties")); //$NON-NLS-1$
     }
@@ -535,12 +535,12 @@ public class UniversalMetadataFormatterTest
         UUID previousBase = UUID.fromString("38ecdf43-3c5f-49b7-b0aa-26d365a57ee6"); //$NON-NLS-1$
         UUID currentBase = UUID.fromString("fcade6ac-9a21-5f43-93ca-546559fe6f92"); //$NON-NLS-1$
         language.setExtendedConfigurationObject(previousBase);
-        String previousRow = "| Extended Configuration Object | " + previousBase + " |"; //$NON-NLS-1$ //$NON-NLS-2$
+        String previousRow = "| extendedConfigurationObject | " + previousBase + " |"; //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(f.format(language, true, EN).contains(previousRow));
 
         language.setExtendedConfigurationObject(currentBase);
         String md = f.format(language, true, EN);
-        String currentRow = "| Extended Configuration Object | " + currentBase + " |"; //$NON-NLS-1$ //$NON-NLS-2$
+        String currentRow = "| extendedConfigurationObject | " + currentBase + " |"; //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue(md, md.contains(currentRow));
         assertFalse(md, md.contains(previousRow));
     }
@@ -691,7 +691,7 @@ public class UniversalMetadataFormatterTest
         assertTrue(flags.toString(), flags.toString().contains("| Yes | Yes |"));
         var section = MdClassFactory.eINSTANCE.createCatalogTabularSection(); section.setName("Lines");
         section.setLineNumberLength(7); catalog.getTabularSections().add(section);
-        assertTrue(f.format(catalog, false, EN).contains("| Line Number Length | 7 |"));
+        assertTrue(f.format(catalog, false, EN).contains("| lineNumberLength | 7 |"));
     }
 
     @Test
@@ -795,5 +795,37 @@ public class UniversalMetadataFormatterTest
             assertFalse(f.format(object, true, EN).contains(hint));
         }
         assertFalse(f.format(factory.createCatalog(), false, EN).contains(hint));
+    }
+
+    @Test
+    public void featureNamesAndServiceHandlersCanBeUsedDirectly()
+    {
+        var factory = MdClassFactory.eINSTANCE;
+        var catalog = factory.createCatalog();
+        catalog.setName("Products");
+        String card = f.format(catalog, true, EN);
+        assertTrue(card, card.contains("| dataLockControlMode |"));
+        assertTrue(card, card.contains("| fullTextSearch |"));
+        assertFalse(card, card.contains("| Data Lock Control Mode |"));
+        var service = factory.createWebService();
+        service.setName("Prices");
+        var operation = factory.createOperation();
+        operation.setName("GetPrice");
+        operation.getSynonym().put(EN, "Price");
+        operation.setProcedureName("GetPriceHandler");
+        var type = McoreFactory.eINSTANCE.createQName();
+        type.setName("decimal");
+        type.setNsUri("urn:test");
+        operation.setXdtoReturningValueType(type);
+        service.getOperations().add(operation);
+        var unset = factory.createOperation();
+        unset.setName("Unset");
+        service.getOperations().add(unset);
+        for (boolean full : new boolean[] { true, false })
+        {
+            String md = f.format(service, full, EN);
+            assertTrue(md, md.contains("| GetPrice | Price | GetPriceHandler | decimal [urn:test] |"));
+            assertTrue(md, md.contains("| Unset |  | (not set) | - |"));
+        }
     }
 }

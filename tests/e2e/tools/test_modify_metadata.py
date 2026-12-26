@@ -98,8 +98,8 @@ def test_exchange_plan_uuid_property_round_trips_in_an_extension():
             assert_not_contains(details.text, "| extendedConfigurationObject |")
             full = call("get_metadata_details", {"projectName": TESTS_PROJECT, "objectFqns": [address], "full": True})
             assert_ok(full)
-            assert_contains(full.text, "| Uuid | " + identity["uuid"] + " |")
-            assert_contains(full.text, "| Extended Configuration Object | " + identity["extendedConfigurationObject"] + " |")
+            assert_contains(full.text, "| uuid | " + identity["uuid"] + " |")
+            assert_contains(full.text, "| extendedConfigurationObject | " + identity["extendedConfigurationObject"] + " |")
             for prop, value, hint in (("thisNode", "bad-uuid", "random UUID"),
                                       ("uuid", fresh, "Remove it"),
                                       ("extendedConfigurationObject", fresh, "Remove it")):
