@@ -1367,9 +1367,12 @@ def test_nested_subsystem_chain_renders_the_nested_subsystem_not_its_parent():
     fqn = "Subsystem.Subsystem.Subsystem." + child
     assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}),
               "seed the nested subsystem " + fqn)
+    path = "src/Subsystems/Subsystem/Subsystems/%s/%s.mdo" % (child, child)
+    base_uuid = ET.fromstring(read_disk(path)).attrib["uuid"]
     wait_for_project_ready()
 
-    for address in (fqn, "%s.Subsystem.%s.%s" % (_RU_SUBSYSTEM, _RU_SUBSYSTEM, child)):
+    addresses = (fqn, "%s.Subsystem.%s.%s" % (_RU_SUBSYSTEM, _RU_SUBSYSTEM, child))
+    for address in addresses:
         r = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [address]})
         assert_ok(r, "get_metadata_details on the nested chain " + address)
         if "## Errors" in r.text:
@@ -1380,7 +1383,27 @@ def test_nested_subsystem_chain_renders_the_nested_subsystem_not_its_parent():
         assert_contains(r.text, "| name | %s |" % child, "its own Name row: " + address)
         assert_not_contains(r.text, "## Subsystem: Subsystem",
                             "the parent must not be rendered for the child's address: " + address)
-    # (No assert_no_diff: the nested subsystem is seeded on purpose - kind="write-metadata" resets it.)
+        assert_not_contains(r.text, "**Adopted copies:**")
+
+    try:
+        assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": fqn,
+                                                "extensionProjectName": TESTS_PROJECT}))
+        copy = ET.fromstring(read_fixture_file(TESTS_PROJECT_REL, path))
+        assert copy.findtext("objectBelonging") == "Adopted"
+        assert copy.attrib["extendedConfigurationObject"] == base_uuid
+        wait_for_project_ready()
+        for address in addresses:
+            result = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [address]})
+            assert_ok(result)
+            assert_contains(result.text, "## Subsystem: " + child)
+            assert_contains(result.text, "**Origin:** core\n**Adopted copies:** Read this object separately in "
+                            + TESTS_PROJECT + ".")
+            assert_not_contains(result.text, "## Subsystem: Subsystem")
+            assert_not_contains(result.text, "Extension coverage incomplete")
+    finally:
+        if not calls_aborted():
+            restore_extension_fixture("nested subsystem adoption footer")
+            assert_no_diff_rel(TESTS_PROJECT_REL)
 
 
 @e2e_test(tool="get_metadata_details", kind="read")

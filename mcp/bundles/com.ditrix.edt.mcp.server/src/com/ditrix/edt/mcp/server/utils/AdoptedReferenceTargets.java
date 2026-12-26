@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.emf.common.util.URI;
@@ -26,6 +28,7 @@ import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
+import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
 import com.ditrix.edt.mcp.server.utils.ProjectStateChecker.SearchDependenciesResult;
 
 /**
@@ -135,27 +138,20 @@ public final class AdoptedReferenceTargets
         }
         Set<URI> targetURIs = new LinkedHashSet<>();
         List<String> adopters = new ArrayList<>();
-        String failure = scanExtensions(extensionProjects, (name, configuration) -> {
-            List<? extends MdObject> candidates = MetadataTypeUtils.getObjects(configuration, owner.type());
-            if (candidates == null)
-            {
-                return NO_COLLECTION;
-            }
-            for (MdObject candidate : candidates)
-            {
-                if (owner.uuid().equals(candidate.getExtendedConfigurationObject()))
+        String failure = scanExtensions(extensionProjects, (name, configuration) ->
+            visitLinks(configuration, owner.type(), (link, candidate) -> {
+                if (!owner.uuid().equals(link))
                 {
-                    Resolution result = resolveTargetForAdoptedOwner(baseTarget, candidate);
-                    targetURIs.addAll(result.targetURIs);
-                    if (!result.targetURIs.isEmpty())
-                    {
-                        adopters.add(name);
-                    }
-                    return result.failureReason;
+                    return null;
                 }
-            }
-            return null;
-        });
+                Resolution result = resolveTargetForAdoptedOwner(baseTarget, candidate);
+                targetURIs.addAll(result.targetURIs);
+                if (!result.targetURIs.isEmpty())
+                {
+                    adopters.add(name);
+                }
+                return result;
+            }));
         return new Resolution(List.copyOf(targetURIs), failure == null, failure, adopters);
     }
 
@@ -235,25 +231,65 @@ public final class AdoptedReferenceTargets
     {
         try
         {
-            var candidates = MetadataTypeUtils.getObjects(configuration, type);
-            if (candidates == null)
-            {
-                return EXTENSION + name + "': " + NO_COLLECTION;
-            }
-            for (MdObject candidate : candidates)
-            {
-                UUID link = candidate.getExtendedConfigurationObject();
-                if (link != null)
-                {
-                    copies.computeIfAbsent(new Owner(type, link), key -> new LinkedHashSet<>()).add(name);
-                }
-            }
-            return null;
+            String gap = visitLinks(configuration, type, (link, candidate) -> {
+                copies.computeIfAbsent(new Owner(type, link), key -> new LinkedHashSet<>()).add(name);
+                return null;
+            });
+            return gap == null ? null : EXTENSION + name + "': " + gap;
         }
         catch (RuntimeException e)
         {
             return lookupFailure(name, e);
         }
+    }
+
+    /** Visits UUID links inside the extension read. A non-null result ends a single-target search. */
+    private static String visitLinks(Configuration configuration, String type,
+        BiFunction<UUID, MdObject, Resolution> visitor)
+    {
+        var roots = MetadataTypeUtils.getObjects(configuration, type);
+        if (roots == null)
+        {
+            return NO_COLLECTION;
+        }
+        // Subsystem children are separate top objects. Follow only the child lists, never content or parents.
+        var pending = new ArrayDeque<List<? extends MdObject>>();
+        pending.add(roots);
+        Set<Subsystem> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        String gap = null;
+        while (!pending.isEmpty())
+        {
+            for (MdObject candidate : pending.removeFirst())
+            {
+                if (candidate == null || candidate.eIsProxy())
+                {
+                    gap = "unresolved object in the " + type + " collection";
+                    continue;
+                }
+                if (candidate instanceof Subsystem subsystem)
+                {
+                    if (!seen.add(subsystem))
+                    {
+                        continue;
+                    }
+                    var children = subsystem.getSubsystems();
+                    if (!children.isEmpty())
+                    {
+                        pending.addLast(children);
+                    }
+                }
+                UUID link = candidate.getExtendedConfigurationObject();
+                if (link != null)
+                {
+                    Resolution match = visitor.apply(link, candidate);
+                    if (match != null)
+                    {
+                        return firstFailure(gap, match.failureReason);
+                    }
+                }
+            }
+        }
+        return gap;
     }
 
     private static String lookupFailure(String name, RuntimeException e)
