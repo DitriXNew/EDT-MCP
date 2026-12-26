@@ -6,57 +6,63 @@
 
 package com.ditrix.edt.mcp.server.tags.ui;
 
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.function.BiConsumer;
+
+import org.eclipse.swt.SWTException;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.ui.PlatformUI;
 
 import com.ditrix.edt.mcp.server.host.Log;
 
 /** Coalesces decoration refresh requests on the display timer. */
 final class TagDecorationRefresh
 {
-    /** Debounce delay in milliseconds */
-    private static final long REFRESH_DEBOUNCE_MS = 100;
+    private static final int REFRESH_DEBOUNCE_MS = 100;
 
-    /** Timestamp of last scheduled refresh */
-    private final AtomicLong lastRefreshRequest = new AtomicLong(0);
+    private final Executor ui;
+    private final Runnable armTimer;
 
-    /** Flag to track if a refresh is pending */
-    private volatile boolean refreshPending = false;
+    TagDecorationRefresh()
+    {
+        this(PlatformUI.getWorkbench().getDisplay());
+    }
 
-    /**
-     * Schedules a debounced decoration refresh.
-     * Multiple calls within REFRESH_DEBOUNCE_MS will be coalesced into a single refresh.
-     */
-    void schedule() {
-        long now = System.currentTimeMillis();
-        lastRefreshRequest.set(now);
+    private TagDecorationRefresh(Display display)
+    {
+        this(display, display::timerExec, TagDecorationRefresh::update);
+    }
 
-        if (!refreshPending) {
-            refreshPending = true;
-            org.eclipse.swt.widgets.Display.getDefault().timerExec((int) REFRESH_DEBOUNCE_MS, this::executeRefresh);
+    TagDecorationRefresh(Executor ui, BiConsumer<Integer, Runnable> timer, Runnable refresh)
+    {
+        this.ui = ui;
+        // SWT resets the existing timer when given the same Runnable instance.
+        armTimer = () -> timer.accept(REFRESH_DEBOUNCE_MS, refresh);
+    }
+
+    void schedule()
+    {
+        try
+        {
+            // Display.execute runs directly on the UI thread and posts from workspace listeners.
+            ui.execute(armTimer);
+        }
+        catch (RejectedExecutionException | SWTException e)
+        {
+            Log.debug("Display unavailable for tag refresh: " + e.getMessage()); //$NON-NLS-1$
         }
     }
 
-    /**
-     * Executes the actual decoration refresh.
-     * Checks if more refresh requests came in during the debounce period.
-     */
-    private void executeRefresh() {
-        long lastRequest = lastRefreshRequest.get();
-        long elapsed = System.currentTimeMillis() - lastRequest;
-
-        if (elapsed < REFRESH_DEBOUNCE_MS) {
-            // More requests came in, reschedule
-            org.eclipse.swt.widgets.Display.getDefault().timerExec((int) (REFRESH_DEBOUNCE_MS - elapsed), this::executeRefresh);
-        } else {
-            // Debounce period passed, execute refresh
-            refreshPending = false;
-            try {
-                org.eclipse.ui.PlatformUI.getWorkbench()
-                    .getDecoratorManager()
-                    .update("com.ditrix.edt.mcp.server.tags.decorator");
-            } catch (Exception e) {
-                Log.debug("Failed to refresh decorations: " + e.getMessage());
-            }
+    private static void update()
+    {
+        try
+        {
+            PlatformUI.getWorkbench().getDecoratorManager().update("com.ditrix.edt.mcp.server.tags.decorator"); //$NON-NLS-1$
+        }
+        catch (RuntimeException e)
+        {
+            Log.debug("Failed to refresh decorations: " + e.getMessage()); //$NON-NLS-1$
         }
     }
 }
