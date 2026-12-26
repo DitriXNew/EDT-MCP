@@ -400,10 +400,14 @@
         },
         "success": {
           "type": "boolean"
+        },
+        "verified": {
+          "type": "boolean"
         }
       },
       "required": [
-        "success"
+        "success",
+        "verified"
       ],
       "type": "object"
     }

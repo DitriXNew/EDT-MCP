@@ -31,7 +31,7 @@ Negative matrix (real error paths from ApplyQuickFixTool):
 import re
 
 from harness import (
-    call, assert_ok, assert_error, assert_error_quality, e2e_test,
+    call, assert_ok, assert_error, assert_error_quality, e2e_test, assert_object_fix_execution, is_module_problem_row,
     PROJECT, TESTS_PROJECT, E2ESkip, restore_extension_fixture, wait_for_project_ready,
     problem_table_rows, seed_quick_fix_marker, read_disk, assert_contains, follow_pending, outcome_unknown,
 )
@@ -71,7 +71,8 @@ def _unverified(result):
         return False
     data = result.structured
     assert isinstance(data, dict) and data["success"] is False, data
-    assert "appliedVariant" not in data and "writtenProjects" not in data, data
+    assert "verified" not in data and "appliedVariant" not in data and "writtenProjects" not in data, data
+    assert data.get("fqn") or data.get("outsideMetadata") is True, data
     assert "unchanged" not in result.error_text() and "Applied quick-fix" not in result.error_text(), data
     assert "get_project_errors" in result.error_text(), data
     assert "Could not read back" not in result.error_text(), data
@@ -195,13 +196,13 @@ def _scan_detailed_rows(project):
     for row in problem_table_rows(text):
         yield {"desc": row["Description"], "loc": row["Location"], "module": (row["fqn"], row["moduleType"]),
                "line": row["Line"], "checkId": row["Check code"].strip("`"), "fix": row["Fix registered"],
-               "hasDocs": row["Has docs"]}
+               "hasDocs": row["Has docs"], "isModule": is_module_problem_row(row)}
 
 
 def _find_fixable(project):
     """Scan a project's DETAILED problems for rows with registered fixes (including interactive refusals).
-    Returns a list of {checkId, module, line}."""
-    return [{"checkId": row["checkId"], "module": row["module"], "line": row["line"]}
+    Returns the check, position and kind of each candidate."""
+    return [{"checkId": row["checkId"], "module": row["module"], "line": row["line"], "isModule": row["isModule"]}
             for row in _scan_detailed_rows(project) if row["fix"] in ("yes", "interactive")]
 
 
@@ -214,6 +215,17 @@ def _locator(candidate):
     if candidate["line"]:
         args["line"] = int(candidate["line"])
     return args
+
+
+def _assert_success_shape(result, candidate):
+    if not candidate["isModule"]:
+        assert_object_fix_execution(result, candidate["checkId"])
+        return
+    data = result.structured
+    assert isinstance(data, dict) and data.get("success") is True and data.get("verified") is True, data
+    assert data.get("checkId") == candidate["checkId"] and data.get("appliedVariant"), data
+    assert data["message"].startswith(f"Applied quick-fix '{data['appliedVariant']}' at "), data
+    assert "Executed quick-fix" not in data["message"] and "object" not in data, data
 
 
 def _count_markers(project, check_id, module):
@@ -238,9 +250,8 @@ def _count_markers(project, check_id, module):
 
 @e2e_test(tool="apply_quick_fix", kind="write-metadata")
 def test_never_reports_success_without_actually_changing_anything():
-    """NO FALSE SUCCESS: for every marker 'Fix registered' advertises, the tool must either
-    genuinely change something, or say plainly that it did not - never answer
-    "Applied quick-fix ..." while the code is untouched.
+    """Check verified module edits and unverified object executions independently.
+    A module without a saved edit must never answer "Applied quick-fix ...".
 
     This is the invariant a stub cannot fake, and it is deliberately NOT tied to any
     particular fix working: a registered fix is not always an automated edit. EDT's
@@ -249,10 +260,8 @@ def test_never_reports_success_without_actually_changing_anything():
     nothing, so headlessly it legitimately cannot apply. The tool must refuse those with a
     clear reason instead of reporting a success it did not achieve.
 
-    So each candidate must land in exactly one of two acceptable outcomes:
-      - refused, with a reason naming why it could not be applied; or
-      - applied, AND the marker count for that locator actually dropped.
-    Anything else - success claimed with no effect - fails here.
+    Refusals must explain the failure. A successful answer must distinguish a saved
+    edit from an object execution. For both, recheck the marker after validation.
 
     Mandatory, not skippable: it asserts over whatever fixable markers the fixture has, and
     only an EMPTY fixable set (nothing to assert about) skips.
@@ -292,7 +301,8 @@ def test_never_reports_success_without_actually_changing_anything():
                         "error for %s in %s: %r" % (c["checkId"], c["module"], err))
                 continue
 
-            # Acceptable outcome 2: claimed applied -> the effect must be real.
+            _assert_success_shape(r, c)
+            # Independently confirm the effect after revalidation for either success shape.
             # #408: this is the ONE tool that cannot say where it wrote - EDT's fix extension
             # point reports nothing about what the variant touched - so it must publish NO write
             # scope at all. An empty list here would be a claim ("I wrote nowhere") the tool is
@@ -367,6 +377,7 @@ def test_apply_a_discovered_fixable_marker():
                                                     (r.error_text() or "")[:120]))
                 continue
 
+            _assert_success_shape(r, c)
             assert r.structured is not None, "apply_quick_fix must return structured content"
             if not r.structured.get("success"):
                 raise AssertionError("apply_quick_fix structured.success must be true: %r" % r.structured)
@@ -498,5 +509,6 @@ def test_remove_export_requires_a_saved_edit_in_commands_and_forms():
         else:
             assert_ok(result, "saved edit")
             assert "Procedure Extra()" in after and "Export" not in after, after
+            _assert_success_shape(result, {"checkId": check, "isModule": True})
             assert result.structured["success"] is True and result.structured["checkId"] == check, result
             assert result.structured["message"].endswith(" at " + location), result

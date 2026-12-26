@@ -83,6 +83,25 @@ class HeadlessDriverTest(unittest.TestCase):
                 S.run_command_stop("jdk/bin/java", Path("edt"), Path(directory))
         self.assertIn("exit 1 stderr=PID 4242 is still running; no thread dump: PermissionError", str(failure.exception))
 
+    @staticmethod
+    def object_fix_answer():
+        return {
+            "success": True, "verified": False, "appliedVariant": "new UUID",
+            "checkId": "md-object-duplicate-uuid", "object": "Catalog.HeadlessFixEnglish",
+            "message": "Executed quick-fix 'new UUID' at Catalog.HeadlessFixEnglish. "
+                       "EDT does not report what it changed. After revalidation, confirm with "
+                       "get_project_errors that the marker is gone and inspect the object with get_metadata_details."
+        }
+
+    def test_object_fix_requires_an_explicit_unverified_success(self):
+        answer = self.object_fix_answer()
+        missing = answer.copy()
+        del missing["verified"]
+        for malformed in (None, [], missing, dict(answer, verified=True), dict(answer, verified="false"),
+                          dict(answer, success=False), dict(answer, message="Applied quick-fix 'new UUID'")):
+            with self.subTest(payload=malformed), self.assertRaises(AssertionError):
+                H.assert_object_fix_execution(H.Result({"result": {"structuredContent": malformed}}), answer["checkId"])
+
     def test_quick_fix_waits_for_ready_then_checks_disk_before_another_call(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)
@@ -102,7 +121,7 @@ class HeadlessDriverTest(unittest.TestCase):
                 self.assertEqual("apply_quick_fix", tool)
                 self.assertEqual(["list_projects", "list_projects", "apply_quick_fix"], calls)
                 files[1].write_text("fixed", encoding="utf-8")
-                return H.Result({"result": {"structuredContent": {"appliedVariant": "new UUID"}}})
+                return H.Result({"result": {"structuredContent": self.object_fix_answer()}})
             with patch.object(H.time, "sleep") as wait, patch.object(D, "_registered", return_value=True):
                 D.run_quick_fix(invoke, project)
             self.assertEqual(1, wait.call_count)

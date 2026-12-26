@@ -116,6 +116,11 @@ public class ApplyQuickFixToolTest
     {
         String schema = new ApplyQuickFixTool().getOutputSchema();
         assertNotNull(schema);
+        var output = JsonParser.parseString(schema).getAsJsonObject();
+        var verified = output.getAsJsonObject("properties").getAsJsonObject("verified");
+        assertNotNull("verified must be declared", verified);
+        assertEquals("boolean", verified.get("type").getAsString());
+        assertTrue(output.getAsJsonArray("required").contains(new com.google.gson.JsonPrimitive("verified")));
         assertTrue(schema.contains("\"success\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"checkId\"")); //$NON-NLS-1$
         assertTrue(schema.contains("\"fqn\"")); //$NON-NLS-1$
@@ -630,6 +635,8 @@ public class ApplyQuickFixToolTest
                 edit.tool.state = DiskExportState.PENDING;
                 var result = edit.run(fixture.project());
                 assertTrue(result.toString(), result.get("success").getAsBoolean());
+                assertEquals(new com.google.gson.JsonPrimitive(true), result.get("verified"));
+                assertFalse(result.has("object"));
                 assertEquals("Applied quick-fix 'Remove Export' at " + edit.chosen.location(), result.get("message").getAsString());
                 assertEquals("Remove Export", result.get("appliedVariant").getAsString());
                 assertEquals(changed, BslModuleText.readFileText(file));
@@ -705,6 +712,7 @@ public class ApplyQuickFixToolTest
         assertTrue(error, error.contains("export-method-in-command-form-module") && error.contains(location));
         assertTrue(error, error.contains("get_project_errors"));
         assertFalse(error, error.contains("unchanged") || error.contains("Applied"));
+        assertFalse(result.has("verified"));
         assertFalse(result.has("appliedVariant"));
         assertFalse(result.has("writtenProjects"));
     }
@@ -749,10 +757,9 @@ public class ApplyQuickFixToolTest
             });
             JsonObject objectResult = objectFix.run(fixture.project());
             assertEquals("Goods", BmTransactions.read(model, "Read catalog", (transaction, monitor) -> catalog.getName()));
-            assertTrue(objectResult.get("mutationCommitted").getAsBoolean());
-            assertFalse(objectResult.has("mutationOutcomeUnknown"));
+            assertTrue(objectFix.scope.hasRecordedWrite());
             assertEquals(List.of(fixture.name()), objectFix.tool.awaited);
-            assertUnverified(objectResult, "Catalog.Products");
+            assertObjectExecution(objectResult);
         }
     }
 
@@ -785,11 +792,8 @@ public class ApplyQuickFixToolTest
             var fix = new Fix(null, call -> null);
             JsonObject result = fix.run(fixture.project());
             assertEquals(List.of(fixture.name()), fix.tool.awaited);
-            assertUnverified(result, "Catalog.Products");
-            assertEquals("Catalog.Products", result.get("object").getAsString());
-            assertTrue(result.get("error").getAsString().contains("The marker has no module position."));
-            assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
-            assertFalse(result.has("mutationCommitted"));
+            assertFalse(fix.scope.hasRecordedWrite());
+            assertObjectExecution(result);
         }
     }
 
@@ -918,6 +922,40 @@ public class ApplyQuickFixToolTest
             assertTrue(result.get("mutationCommitted").getAsBoolean());
             assertFalse(result.has("mutationOutcomeUnknown"));
             assertEquals(List.of(fixture.name()), fix.tool.awaited);
+        }
+    }
+
+    private static void assertObjectExecution(JsonObject result)
+    {
+        assertTrue(result.toString(), result.get("success").getAsBoolean());
+        assertEquals(new com.google.gson.JsonPrimitive(false), result.get("verified"));
+        assertEquals("Catalog.Products", result.get("object").getAsString());
+        assertEquals("export-method-in-command-form-module", result.get("checkId").getAsString());
+        assertEquals("Remove Export", result.get("appliedVariant").getAsString());
+        assertEquals("Executed quick-fix 'Remove Export' at Catalog.Products. EDT does not report what it changed."
+            + " After revalidation, confirm with get_project_errors that the marker is gone"
+            + " and inspect the object with get_metadata_details.", result.get("message").getAsString());
+        for (String key : List.of("error", "mutationCommitted", "mutationOutcomeUnknown", "writtenProjects",
+            "fqn", "moduleType", "line", "file"))
+        {
+            assertFalse(result.toString(), result.has(key));
+        }
+    }
+
+    @Test
+    public void objectExecutionCannotBypassPendingExport() throws Exception
+    {
+        try (var fixture = SearchFixtureProject.create())
+        {
+            var fix = new Fix(null, call -> null);
+            fix.tool.state = DiskExportState.PENDING;
+            JsonObject result = fix.run(fixture.project());
+            assertEquals(List.of(fixture.name()), fix.tool.awaited);
+            assertFalse(result.get("success").getAsBoolean());
+            assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+            assertTrue(result.get("error").getAsString().contains("export to disk was not confirmed"));
+            assertFalse(result.has("verified"));
+            assertFalse(result.has("appliedVariant"));
         }
     }
 }

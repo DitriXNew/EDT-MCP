@@ -4550,6 +4550,21 @@ def is_module_problem_row(row):
     return bool(module_type)
 
 
+def assert_object_fix_execution(result, check_id):
+    """Object-level execution is successful without claiming EDT verified a change."""
+    assert_ok(result, "object quick-fix execution")
+    data = result.structured
+    assert isinstance(data, dict) and data.get("success") is True and data.get("verified") is False, data
+    assert data.get("checkId") == check_id and data.get("appliedVariant"), data
+    location = data.get("object") or check_id
+    assert data.get("message") == (
+        f"Executed quick-fix '{data['appliedVariant']}' at {location}. EDT does not report what it changed."
+        " After revalidation, confirm with get_project_errors that the marker is gone"
+        " and inspect the object with get_metadata_details."), data
+    assert not {"error", "mutationCommitted", "mutationOutcomeUnknown", "writtenProjects",
+                "fqn", "moduleType", "line", "file", "outsideMetadata"}.intersection(data), data
+
+
 def seed_quick_fix_marker(fqn, module_type, source, check_id, line):
     """Create a module in an empty fixture slot and require its exact diagnostic before testing a fix."""
     address = {"projectName": PROJECT, "fqn": fqn, "moduleType": module_type}

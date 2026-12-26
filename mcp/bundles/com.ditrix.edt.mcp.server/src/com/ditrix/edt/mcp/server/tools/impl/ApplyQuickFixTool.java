@@ -98,6 +98,7 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
     private static final String KEY_LINE = "line"; //$NON-NLS-1$
     private static final String KEY_OBJECT = "object"; //$NON-NLS-1$
     private static final String KEY_INDEX = "index"; //$NON-NLS-1$
+    private static final String KEY_VERIFIED = "verified"; //$NON-NLS-1$
     private static final String KEY_VARIANT = "variant"; //$NON-NLS-1$
 
     @Override
@@ -151,11 +152,12 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         // The module the fixed marker WAS positioned in, as fqn + moduleType (or file + outsideMetadata):
         // where the problem was, not a statement about everything the fix touched.
         return ModuleAddressSchema.addAnswerFields(JsonSchemaBuilder.object()
-            .booleanProperty("success", "True when the fix was applied.", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .booleanProperty("success", "True when the fix completed successfully.", true) //$NON-NLS-1$ //$NON-NLS-2$
+            .booleanProperty(KEY_VERIFIED, "True for a verified saved module edit. False for an object-level execution.", true)
             .stringProperty(KEY_CHECK_ID, "The marker's check id.")) //$NON-NLS-1$
-            .stringProperty(KEY_OBJECT, "The fixed marker's target object, when it had no module position.") //$NON-NLS-1$
+            .stringProperty(KEY_OBJECT, "The object-level marker's target, when available.") //$NON-NLS-1$
             .integerProperty(KEY_LINE, "The fixed marker's 1-based line in its module, when it had one.") //$NON-NLS-1$
-            .stringProperty("appliedVariant", "Description of the fix variant that was applied.") //$NON-NLS-1$ //$NON-NLS-2$
+            .stringProperty("appliedVariant", "Description of the fix variant that ran.") //$NON-NLS-1$ //$NON-NLS-2$
             .stringProperty("message", "Human-readable summary.") //$NON-NLS-1$ //$NON-NLS-2$
             .build();
     }
@@ -697,7 +699,8 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
 
         if (module == null)
         {
-            return unverified(chosen, "The marker has no module position. Inspect get_metadata_details and the project diff.");
+            // The marker index can still reflect the previous validation pass.
+            return completed(chosen, variant, false);
         }
         try
         {
@@ -724,9 +727,19 @@ public class ApplyQuickFixTool extends AbstractMetadataWriteTool
         {
             WriteScope.recordUndeterminable(UNKNOWN_REACH, undeterminableFallback(chosen.modulePath, project.getName()));
         }
+        return completed(chosen, variant, true);
+    }
+
+    private static String completed(MarkerMatch chosen, FixVariantDescriptor variant, boolean verified)
+    {
         String label = describeForListing(variant);
-        return atMarker(ToolResult.success(), chosen).put("appliedVariant", label)
-            .put("message", "Applied quick-fix '" + label + "' at " + chosen.location()).toJson();
+        String fix = " quick-fix '" + label + "' at " + chosen.location();
+        String message = verified ? "Applied" + fix
+            : "Executed" + fix + ". EDT does not report what it changed."
+                + " After revalidation, confirm with get_project_errors that the marker is gone"
+                + " and inspect the object with get_metadata_details.";
+        return atMarker(ToolResult.success(), chosen).put(KEY_VERIFIED, verified)
+            .put("appliedVariant", label).put("message", message).toJson();
     }
 
     private static String unverified(MarkerMatch chosen, String detail)

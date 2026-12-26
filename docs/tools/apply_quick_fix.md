@@ -61,13 +61,14 @@ Public region" vs "Private"), the error lists those — re-call adding `variant=
 
 ## What you get
 A JSON result:
-- `success` is true only after a saved module edit is verified. Save any unsaved edits before calling.
-- `Cannot verify the effect` means EDT ran the fix but its effect could not be confirmed. This includes object-level fixes without a module position, edits left in an editor, and changes outside the addressed file. Check open editors, the project diff, `get_project_errors` and `read_module_source` or `get_metadata_details` before retrying. The tool never saves the editor for you.
-- An unverified execution waits for the project's export queue. An error carries `mutationOutcomeUnknown: true` unless a commit was observed (`mutationCommitted: true`). If `exportState` is `PENDING` or `UNOBSERVABLE`, check `list_projects` and `resync_to_disk` before committing files.
+- A module marker returns `success: true, verified: true` and `Applied quick-fix` when the saved module text changed and the editor has no unsaved changes. Save the editor before calling.
+- An object-level marker without a module position returns `success: true, verified: false` and `Executed quick-fix`. EDT does not report what it changed. After revalidation, confirm with `get_project_errors` that the marker is gone and inspect the object with `get_metadata_details`. Check before trying another fix.
+- For a module, `Cannot verify the effect` is an error. No saved edit was observed, the editor has unsaved changes, or read-back failed. Check open editors, the project diff, `get_project_errors` and `read_module_source` before retrying. The tool never saves the editor for you.
+- Object executions and unverified module edits wait for the project's export queue. An error after execution carries `mutationOutcomeUnknown: true` unless a commit was observed (`mutationCommitted: true`). If export is pending or unobservable, check `list_projects` and `resync_to_disk` before committing files.
 - A fix marked `interactive` requires the IDE and is refused here.
 - `checkId` — the marker's check.
-- `fqn` + `moduleType` + `line` — the module the fixed marker was in (a base form's module: `file` +
-  `outsideMetadata`); `object` — the target (e.g. `Catalog.Products`) of an object-level marker.
+- `fqn` + `moduleType` + `line` — the marker's module position (a base form's module: `file` +
+  `outsideMetadata`); `object` — the target of an object-level marker when available (e.g. `Catalog.Products`).
 - `appliedVariant` — the fix variant that ran, named the same way the ambiguity listing names it
   (its description, plus its details when those are what tell two variants apart).
 - `message` — a human-readable summary.
