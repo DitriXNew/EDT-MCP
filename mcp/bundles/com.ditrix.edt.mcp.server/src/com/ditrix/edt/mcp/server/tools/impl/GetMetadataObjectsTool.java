@@ -292,14 +292,14 @@ public class GetMetadataObjectsTool implements IMcpTool
         // meaningful for an EXTENSION project, where adopted base objects are listed
         // alongside the extension's own. Resolve the project type once and surface an
         // Origin column only then; a base configuration keeps its original columns.
-        boolean isExtensionProject = ExtensionOriginUtils.isExtensionProject(project);
+        String moduleScope = ExtensionOriginUtils.moduleScope(project);
 
-        page.extension = isExtensionProject;
+        page.extension = !moduleScope.isEmpty();
         int total = collectConfiguration(config, normalizedType, page, filter, filterMode, effectiveLanguage);
 
         // Show the caller's original filter spelling in the Filter line.
         return formatOutput(projectName, page, total, effectiveLanguage, metadataType,
-            isExtensionProject, false);
+            !moduleScope.isEmpty(), false, moduleScope);
     }
 
     /**
@@ -383,7 +383,7 @@ public class GetMetadataObjectsTool implements IMcpTool
                 filterMode, language);
         }
         // An external-objects project holds no adopted objects, so it has no Origin column.
-        return formatOutput(projectName, page, total, language, metadataType, false, true);
+        return formatOutput(projectName, page, total, language, metadataType, false, true, "");
     }
 
     /**
@@ -519,7 +519,7 @@ public class GetMetadataObjectsTool implements IMcpTool
      * Formats the output as markdown.
      */
     private String formatOutput(String projectName, PageWindow page, int total, // NOSONAR signature is inherent / public-or-test-contract; a parameter-object would not improve clarity
-        String language, String metadataType, boolean isExtensionProject, boolean externalObjects)
+        String language, String metadataType, boolean isExtensionProject, boolean externalObjects, String scope)
     {
         StringBuilder sb = new StringBuilder();
         List<MetadataInfo> objects = page.rows;
@@ -597,6 +597,10 @@ public class GetMetadataObjectsTool implements IMcpTool
         // Table header. Cells are escaped by MarkdownUtils.tableRow, so a
         // synonym or comment containing '|' cannot break the table. The Origin
         // column is appended only for an extension project (see isExtensionProject).
+        if (!members)
+        {
+            sb.append(scope);
+        }
         if (members)
         {
             sb.append(MarkdownUtils.tableHeader("FQN", "Matched field"));

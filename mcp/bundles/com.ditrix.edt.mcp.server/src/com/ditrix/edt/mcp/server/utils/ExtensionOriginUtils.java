@@ -692,4 +692,17 @@ public final class ExtensionOriginUtils
         }
         return v8ProjectManager.getProject(dtProject);
     }
+
+    /** Identifies the other project without implying that an extension includes its contents. */
+    public static String extensionScope(String subject, String base)
+    {
+        return "**Extension scope:** " + subject + " only. For adopted objects, also read the base project"
+            + (base == null ? "" : " '" + base + "'") + ".\n\n";
+    }
+
+    public static String moduleScope(IProject project)
+    {
+        return isExtensionProject(project)
+            ? extensionScope("This extension's modules (possibly just interceptors)", baseProjectName(project)) : "";
+    }
 }

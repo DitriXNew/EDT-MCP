@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -194,7 +195,7 @@ public class ListModulesTool implements IMcpTool
             return ToolResult.error("Cannot read the modules of project '" + projectName + "': " //$NON-NLS-1$ //$NON-NLS-2$
                 + PlatformFailures.describe(e) + ". Refresh the project in EDT and retry.").toJson(); //$NON-NLS-1$
         }
-        return formatOutput(projectName, modules, limit, type);
+        return formatOutput(projectName, modules, limit, type, ExtensionOriginUtils.moduleScope(project));
     }
 
     /** The folder of a resolved object, or the refusal. */
@@ -308,7 +309,7 @@ public class ListModulesTool implements IMcpTool
     }
 
     private static String formatOutput(String projectName, List<ModuleAddressAnswer> modules, int limit,
-        String metadataType)
+        String metadataType, String scope)
     {
         StringBuilder sb = new StringBuilder();
         sb.append("## BSL Modules: ").append(projectName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -321,9 +322,10 @@ public class ListModulesTool implements IMcpTool
         sb.append("**Total:** ").append(total).append(" modules"); //$NON-NLS-1$ //$NON-NLS-2$
         sb.append(Pagination.truncationNotice(shown, total));
         sb.append("\n\n"); //$NON-NLS-1$
+        sb.append(scope);
         if (modules.isEmpty())
         {
-            sb.append("No modules found.\n"); //$NON-NLS-1$
+            sb.append(scope.isEmpty() ? "No modules found.\n" : "No matching modules in this extension.\n"); //$NON-NLS-1$
             return sb.toString();
         }
         sb.append(MarkdownUtils.tableHeader(ModuleAddressAnswer.markdownHeaders()));

@@ -137,7 +137,16 @@ final class MetadataFormsAndCommands
     static void formatCommandsCollection(StringBuilder sb, String name, Collection<?> commands, String language)
     {
         MetadataTable.addSectionHeader(sb, name);
-        MetadataTable.startTable(sb, "Name", UniversalMetadataFormatter.SYNONYM_TOKEN, "Group"); //$NON-NLS-1$ //$NON-NLS-2$
+        boolean origin = showOriginColumn(commands);
+        if (origin)
+        {
+            MetadataTable.startTable(sb, "Name", UniversalMetadataFormatter.SYNONYM_TOKEN, "Group",
+                UniversalMetadataFormatter.ORIGIN_TOKEN);
+        }
+        else
+        {
+            MetadataTable.startTable(sb, "Name", UniversalMetadataFormatter.SYNONYM_TOKEN, "Group");
+        } //$NON-NLS-1$ //$NON-NLS-2$
 
         for (Object item : commands)
         {
@@ -145,10 +154,15 @@ final class MetadataFormsAndCommands
             {
                 BasicCommand cmd = (BasicCommand) item;
                 String group = formatCommandGroup(cmd.getGroup());
-                MetadataTable.addTableRow(sb,
-                    cmd.getName(),
-                    MetadataScalarValues.getSynonym(cmd.getSynonym(), language),
-                    group);
+                String synonym = MetadataScalarValues.getSynonym(cmd.getSynonym(), language);
+                if (origin)
+                {
+                    MetadataTable.addTableRow(sb, cmd.getName(), synonym, group, originCell(cmd));
+                }
+                else
+                {
+                    MetadataTable.addTableRow(sb, cmd.getName(), synonym, group);
+                }
             }
         }
     }

@@ -184,3 +184,24 @@ def test_malformed_fqn_wrong_type_token_errors_clearly():
     # the discovery tool so a wrong-type-token FQN has an actionable next step.
     assert_error_quality(e, names=[bad], suggests=["list_subsystems"])
     assert_no_diff()
+
+
+@e2e_test(tool="get_subsystem_content", kind="write-metadata")
+def test_adopted_subsystem_names_base():
+    from harness import TESTS_PROJECT, restore_extension_fixture, E2ECallTimeout, wait_for_project_ready
+    try:
+        assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": "Subsystem.Subsystem",
+                                                 "extensionProjectName": TESTS_PROJECT}))
+        wait_for_project_ready()
+        result = call("get_subsystem_content", {"projectName": TESTS_PROJECT, "subsystemFqn": "Subsystem.Subsystem"})
+        assert_ok(result)
+        assert_contains(result.text, "**Extension scope:** This extension's additions to the adopted subsystem only. "
+                        "For adopted objects, also read the base project '" + PROJECT + "'.")
+        assert_not_contains(result.text, "No subsystems found.")
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture("subsystem scope")
+        raise
+    else:
+        restore_extension_fixture("subsystem scope")

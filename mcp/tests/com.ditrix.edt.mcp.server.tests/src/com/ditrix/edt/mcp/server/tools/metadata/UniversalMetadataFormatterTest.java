@@ -718,4 +718,18 @@ public class UniversalMetadataFormatterTest
             + "[unresolved metadata] Document.Order.Attribute.Missing"));
         assertFalse(md, md.contains("Template.null"));
     }
+
+    @Test
+    public void commandsOnAdoptedOwnerDistinguishAdditions()
+    {
+        var owner = MdClassFactory.eINSTANCE.createCatalog();
+        owner.setName("Sales");
+        owner.setObjectBelonging(com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging.ADOPTED);
+        var command = MdClassFactory.eINSTANCE.createCatalogCommand();
+        command.setName("Print");
+        owner.getCommands().add(command);
+        String md = f.format(owner, false, EN);
+        assertTrue(md, md.contains("| Name | Synonym | Group | Origin |"));
+        assertTrue(md, md.contains("| Print |  | - | extension |"));
+    }
 }

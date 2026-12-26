@@ -215,3 +215,13 @@ def test_windowed_formatter_contract():
     from read_host_contracts import contract_list_modules
     contract_list_modules(call, "WINDOWED")
     assert_no_diff("pinned formatter reads must not change fixture files")
+
+
+@e2e_test(tool="list_modules", kind="read")
+def test_extension_scope_list_modules():
+    result = call("list_modules", {"projectName": PROJECT + ".tests", "fqn": "CommonModule.Calc"})
+    assert_ok(result)
+    assert_contains(result.text, "**Extension scope:** This extension's modules (possibly just interceptors) only. "
+                    "For adopted objects, also read the base project '" + PROJECT + "'.")
+    assert "No modules found." not in result.text, result.text
+    assert_no_diff()

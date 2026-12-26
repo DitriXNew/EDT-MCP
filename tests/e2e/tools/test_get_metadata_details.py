@@ -1709,3 +1709,13 @@ def test_object_right_rejects_multiple_targets_and_invalid_right():
     multiple = call("get_metadata_details", dict(args, right="Read", objectFqns=["Catalog.Catalog", "CommonModule.Calc"]))
     assert_error_quality(assert_error(multiple, "one target"), names=["Read"], suggests=["one objectFqns entry"])
     assert_no_diff()
+
+
+@e2e_test(tool="get_metadata_details", kind="read")
+def test_base_card_identifies_adopters():
+    for address in ("Catalog.Catalog", "Справочник.Catalog"):
+        result = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [address]})
+        assert_ok(result)
+        assert_contains(result.text, "**Adopted copies:** Read this object separately in " + TESTS_PROJECT + ".")
+        assert_not_contains(result.text, "Extension coverage incomplete")
+    assert_no_diff()

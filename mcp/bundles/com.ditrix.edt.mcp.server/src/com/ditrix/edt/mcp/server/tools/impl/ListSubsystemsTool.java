@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import java.util.Locale;
 import java.util.ArrayList;
 import java.util.List;
@@ -144,7 +145,10 @@ public class ListSubsystemsTool implements IMcpTool
             collect(subsystem, "Subsystem." + subsystem.getName(), nameFilter, recursive, rows); //$NON-NLS-1$
         }
 
-        return formatOutput(projectName, rows, limit, effectiveLanguage, recursive);
+        String scope = ExtensionOriginUtils.isExtensionProject(resolved.project())
+            ? ExtensionOriginUtils.extensionScope("This extension's subsystem flags and content counts",
+                ExtensionOriginUtils.baseProjectName(resolved.project())) : "";
+        return formatOutput(projectName, rows, limit, effectiveLanguage, recursive, scope);
     }
 
     private void collect(Subsystem subsystem, String fqn, String nameFilter,
@@ -186,7 +190,7 @@ public class ListSubsystemsTool implements IMcpTool
     }
 
     private String formatOutput(String projectName, List<SubsystemRow> rows, int limit,
-        String language, boolean recursive)
+        String language, boolean recursive, String scope)
     {
         StringBuilder sb = new StringBuilder();
         sb.append("## Subsystems: ").append(projectName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -202,6 +206,7 @@ public class ListSubsystemsTool implements IMcpTool
         sb.append(Pagination.truncationNotice(shown, total));
         sb.append("\n\n"); //$NON-NLS-1$
 
+        sb.append(scope);
         if (rows.isEmpty())
         {
             sb.append("No subsystems found.\n"); //$NON-NLS-1$

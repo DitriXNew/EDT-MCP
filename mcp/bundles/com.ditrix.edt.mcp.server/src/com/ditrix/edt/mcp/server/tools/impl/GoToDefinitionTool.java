@@ -802,6 +802,12 @@ public class GoToDefinitionTool implements IMcpTool
      */
     private void appendExternalProjectHint(StringBuilder sb, MetadataScope scope, String name)
     {
+        if (scope.project() != null && ExtensionOriginUtils.isExtensionProject(scope.project()))
+        {
+            sb.append(ExtensionOriginUtils.extensionScope("This extension's symbols",
+                ExtensionOriginUtils.baseProjectName(scope.project())));
+            return;
+        }
         if (!scope.isExternalObjects())
         {
             return;

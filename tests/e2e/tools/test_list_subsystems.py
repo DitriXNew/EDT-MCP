@@ -167,3 +167,13 @@ def test_nonexistent_project_errors_and_names_it():
     assert_error_quality(e, names=[bad], suggests=[])
     assert_contains(e, "not found", "error states the project was not found")
     assert_no_diff("a rejected call must not touch the project on disk")
+
+
+@e2e_test(tool="list_subsystems", kind="read")
+def test_extension_scope_list_subsystems():
+    result = call("list_subsystems", {"projectName": PROJECT + ".tests"})
+    assert_ok(result)
+    assert_contains(result.text, "**Extension scope:** This extension's subsystem flags and content counts only. "
+                    "For adopted objects, also read the base project '" + PROJECT + "'.")
+    assert "No modules found." not in result.text, result.text
+    assert_no_diff()

@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.metadata.details;
 
+import com.ditrix.edt.mcp.server.utils.ProjectStateChecker;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -84,6 +85,10 @@ public final class MetadataDetailsRead
                         ? AdoptedPropertyStates.stateRows(ctx.project, object)
                         : ControlledMetadataProperties.differences(ctx.project, object, version));
             });
+        }
+        if (!ctx.isExtensionProject && !ctx.scope.isExternalObjects() && !ctx.assignable)
+        {
+            ctx.dependencies = ProjectStateChecker.determineSearchDependencies(ctx.project);
         }
         return readAll(projectName, objectFqns, ctx);
     }
@@ -214,6 +219,7 @@ public final class MetadataDetailsRead
         final int limit;
         final int offset;
         /** The characters a form's document has alone in an answer, and in this one. */
+        ProjectStateChecker.SearchDependenciesResult dependencies;
         private int formPageChars = OutputSizeGuard.MAX_CONTENT_CHARS;
         private int formRoom = OutputSizeGuard.MAX_CONTENT_CHARS;
 
@@ -246,6 +252,7 @@ public final class MetadataDetailsRead
         {
             RenderContext copy = new RenderContext(project, scope, bmModel, effectiveLanguage, full, assignable,
                 isExtensionProject, roleObjectOffset, limit, offset);
+            copy.dependencies = dependencies;
             copy.formPageChars = pageChars;
             copy.formRoom = room;
             return copy;

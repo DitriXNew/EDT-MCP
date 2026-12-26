@@ -626,4 +626,13 @@ public class ExtensionOriginUtilsTest
         assertFalse(ExtensionOriginUtils.isExternalObjectsProject(project, mock(IExtensionProject.class)));
         assertTrue(ExtensionOriginUtils.isExternalObjectsProject(project, mock(IExternalObjectProject.class)));
     }
+
+    @Test
+    public void extensionScopeIdentifiesTheOtherProject()
+    {
+        assertEquals("**Extension scope:** Local modules only. For adopted objects, also read the base project 'Base'.\n\n",
+            ExtensionOriginUtils.extensionScope("Local modules", "Base"));
+        assertEquals("**Extension scope:** Local modules only. For adopted objects, also read the base project.\n\n",
+            ExtensionOriginUtils.extensionScope("Local modules", null));
+    }
 }
