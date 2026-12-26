@@ -42,7 +42,11 @@ final class EObjectReferenceText
             return ""; //$NON-NLS-1$
         }
 
-        // Handle ReferenceValue wrapper - unwrap and format the contained value
+        if (eObj instanceof MdObject proxy && proxy.eIsProxy())
+        {
+            return MetadataReferenceLabels.referenceAddress(proxy);
+        }
+
         if (eObj instanceof ReferenceValue)
         {
             ReferenceValue refValue = (ReferenceValue) eObj;

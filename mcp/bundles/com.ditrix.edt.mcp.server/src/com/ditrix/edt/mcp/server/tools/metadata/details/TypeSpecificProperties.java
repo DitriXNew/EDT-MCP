@@ -96,15 +96,15 @@ public final class TypeSpecificProperties
     {
         sb.append("\n### Properties\n\n"); //$NON-NLS-1$
         sb.append(MarkdownUtils.tableHeader("Property", "Value")); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append(MarkdownUtils.tableRow("Method Name", PropertyText.valueOrDash(job.getMethodName()))); //$NON-NLS-1$
-        sb.append(MarkdownUtils.tableRow("Use", PropertyText.yesNo(job.isUse()))); //$NON-NLS-1$
-        sb.append(MarkdownUtils.tableRow("Predefined", PropertyText.yesNo(job.isPredefined()))); //$NON-NLS-1$
-        sb.append(MarkdownUtils.tableRow("Restart Count On Failure", //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("methodName", PropertyText.valueOrDash(job.getMethodName()))); //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("use", PropertyText.yesNo(job.isUse()))); //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("predefined", PropertyText.yesNo(job.isPredefined()))); //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("restartCountOnFailure", //$NON-NLS-1$
             String.valueOf(job.getRestartCountOnFailure())));
-        sb.append(MarkdownUtils.tableRow("Restart Interval On Failure", //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("restartIntervalOnFailure", //$NON-NLS-1$
             String.valueOf(job.getRestartIntervalOnFailure())));
-        sb.append(MarkdownUtils.tableRow("Key", PropertyText.valueOrDash(job.getKey()))); //$NON-NLS-1$
-        sb.append(MarkdownUtils.tableRow("Schedule", scheduledJobHasSchedule(job) ? "set" : PropertyText.DASH)); //$NON-NLS-1$ //$NON-NLS-2$
+        sb.append(MarkdownUtils.tableRow("key", PropertyText.valueOrDash(job.getKey()))); //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("schedule", scheduledJobHasSchedule(job) ? "set" : PropertyText.DASH)); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /**
@@ -131,16 +131,16 @@ public final class TypeSpecificProperties
     {
         sb.append("\n### Properties\n\n"); //$NON-NLS-1$
         sb.append(MarkdownUtils.tableHeader("Property", "Value")); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append(MarkdownUtils.tableRow("Server", PropertyText.yesNo(module.isServer()))); //$NON-NLS-1$
-        sb.append(MarkdownUtils.tableRow("Server Call", PropertyText.yesNo(module.isServerCall()))); //$NON-NLS-1$
-        sb.append(MarkdownUtils.tableRow("Client (Managed Application)", //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("server", PropertyText.yesNo(module.isServer()))); //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("serverCall", PropertyText.yesNo(module.isServerCall()))); //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("clientManagedApplication", //$NON-NLS-1$
             PropertyText.yesNo(module.isClientManagedApplication())));
-        sb.append(MarkdownUtils.tableRow("Client (Ordinary Application)", //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("clientOrdinaryApplication", //$NON-NLS-1$
             PropertyText.yesNo(module.isClientOrdinaryApplication())));
-        sb.append(MarkdownUtils.tableRow("External Connection", PropertyText.yesNo(module.isExternalConnection()))); //$NON-NLS-1$
-        sb.append(MarkdownUtils.tableRow("Global", PropertyText.yesNo(module.isGlobal()))); //$NON-NLS-1$
-        sb.append(MarkdownUtils.tableRow("Privileged", PropertyText.yesNo(module.isPrivileged()))); //$NON-NLS-1$
-        sb.append(MarkdownUtils.tableRow("Return Values Reuse", //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("externalConnection", PropertyText.yesNo(module.isExternalConnection()))); //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("global", PropertyText.yesNo(module.isGlobal()))); //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("privileged", PropertyText.yesNo(module.isPrivileged()))); //$NON-NLS-1$
+        sb.append(MarkdownUtils.tableRow("returnValuesReuse", //$NON-NLS-1$
             PropertyText.enumLiteral(module.getReturnValuesReuse())));
     }
 

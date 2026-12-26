@@ -6,6 +6,9 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.ExtensionServices;
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
+import com.ditrix.edt.mcp.server.protocol.OutputSizeGuard;
 import java.util.Locale;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -137,7 +140,7 @@ public class GetSubsystemContentTool implements IMcpTool
         {
             return resolved.errorJson();
         }
-        return renderContent(resolved.configuration(), subsystemFqn, recursive, language);
+        return renderContent(resolved.configuration(), subsystemFqn, recursive, language, resolved.project());
     }
 
     /**
@@ -153,6 +156,12 @@ public class GetSubsystemContentTool implements IMcpTool
      * @return the Markdown, or the error JSON
      */
     String renderContent(Configuration config, String subsystemFqn, boolean recursive, String language)
+    {
+        return renderContent(config, subsystemFqn, recursive, language, null);
+    }
+
+    private String renderContent(Configuration config, String subsystemFqn, boolean recursive, String language,
+        org.eclipse.core.resources.IProject project)
     {
         Subsystem subsystem = SubsystemUtils.resolveByFqn(config, subsystemFqn);
         if (subsystem == null)
@@ -172,7 +181,11 @@ public class GetSubsystemContentTool implements IMcpTool
             contentObjects.addAll(subsystem.getContent());
         }
 
-        return formatOutput(subsystem, subsystemFqn, contentObjects, recursive, effectiveLanguage);
+        String scope = ExtensionServices.isAdopted(subsystem)
+            ? ExtensionOriginUtils.extensionScope("This extension's additions to the adopted subsystem",
+                project == null ? null : ExtensionOriginUtils.baseProjectName(project)) : "";
+        return OutputSizeGuard.cap(scope + formatOutput(subsystem, subsystemFqn, contentObjects, recursive, effectiveLanguage),
+            OutputSizeGuard.MAX_CONTENT_CHARS, "use recursive:false and read each child by its own subsystemFqn.");
     }
 
     private void collectContentRecursive(Subsystem subsystem, List<MdObject> result,

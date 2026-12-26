@@ -56,7 +56,7 @@ final class DcsDataSetOutline
 
     // ==================== Data sets ====================
 
-    static void renderDataSets(StringBuilder sb, DataCompositionSchema schema, String language)
+    static void renderDataSets(StringBuilder sb, DataCompositionSchema schema, String language, String fqn)
     {
         EList<DataSet> dataSets = schema.getDataSets();
         if (dataSets.isEmpty())
@@ -64,13 +64,14 @@ final class DcsDataSetOutline
             return;
         }
         sb.append("## Data sets\n\n"); //$NON-NLS-1$
-        for (DataSet dataSet : dataSets)
+        String address = DcsReadFeatures.child(fqn, DcsWriter.KEY_DATA_SETS);
+        for (var node : DcsReadSelectors.nodeRefs(address, schema, DcsWriter.KEY_DATA_SETS, dataSets))
         {
-            renderDataSet(sb, dataSet, language);
+            renderDataSet(sb, (DataSet)node.value, language, node.address);
         }
     }
 
-    private static void renderDataSet(StringBuilder sb, DataSet dataSet, String language)
+    private static void renderDataSet(StringBuilder sb, DataSet dataSet, String language, String address)
     {
         sb.append("### ").append(nameOrUnnamed(dataSet.getName())) //$NON-NLS-1$
             .append(" (").append(dataSetKind(dataSet)).append(")\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
@@ -84,7 +85,7 @@ final class DcsDataSetOutline
         }
         else if (dataSet instanceof DataCompositionSchemaDataSetUnion)
         {
-            renderUnionDataSet(sb, (DataCompositionSchemaDataSetUnion)dataSet);
+            renderUnionDataSet(sb, (DataCompositionSchemaDataSetUnion)dataSet, address);
         }
         renderDataSetFields(sb, dataSet.getFields(), language);
     }
@@ -115,7 +116,7 @@ final class DcsDataSetOutline
         }
     }
 
-    private static void renderUnionDataSet(StringBuilder sb, DataCompositionSchemaDataSetUnion union)
+    static void renderUnionDataSet(StringBuilder sb, DataCompositionSchemaDataSetUnion union, String address)
     {
         List<String> names = new ArrayList<>();
         for (DataSet nested : union.getItems())
@@ -124,7 +125,17 @@ final class DcsDataSetOutline
         }
         if (!names.isEmpty())
         {
-            sb.append("**Union of:** ").append(String.join(", ", names)).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            sb.append("**Union of:** ").append(String.join(", ", names)).append("\n\n");
+            String items = DcsReadFeatures.child(address, DcsReadFeatures.FEATURE_ITEMS);
+            sb.append(MarkdownUtils.tableHeader("Part", "Data set address", "Query address"));
+            for (var part : DcsReadSelectors.nodeRefs(items, union, DcsReadFeatures.FEATURE_ITEMS, union.getItems()))
+            {
+                DataSet dataSet = (DataSet)part.value;
+                String query = dataSet instanceof DataCompositionSchemaDataSetQuery q && nonEmpty(q.getQuery())
+                    ? DcsReadFeatures.child(part.address, DcsReadFeatures.FEATURE_QUERY) : "-";
+                sb.append(MarkdownUtils.tableRow(nameOrUnnamed(dataSet.getName()), part.address, query));
+            }
+            sb.append('\n'); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
     }
 

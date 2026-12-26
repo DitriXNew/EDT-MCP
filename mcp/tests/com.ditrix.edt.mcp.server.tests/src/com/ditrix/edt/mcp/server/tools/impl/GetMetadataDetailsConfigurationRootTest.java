@@ -180,7 +180,7 @@ public class GetMetadataDetailsConfigurationRootTest
                 }
             }
             assertTrue(md, row != null && row.contains("MANY_REFERENCE")); //$NON-NLS-1$
-            assertTrue(row, row.contains("| Admin, User |")); //$NON-NLS-1$
+            assertTrue(row, row.contains("| [\"Role.Admin\",\"Role.User\"] |")); //$NON-NLS-1$
             assertFalse(md, md.contains("| standaloneConfigurationRestrictionRoles |")); //$NON-NLS-1$
         }
     }

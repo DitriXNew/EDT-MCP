@@ -54,13 +54,13 @@ public abstract class AbstractMetadataFormatter implements IMetadataFormatter
     {
         MetadataTable.addSectionHeader(sb, "Basic Properties"); //$NON-NLS-1$
         MetadataTable.startTable(sb, PROPERTY, VALUE);
-        MetadataTable.addPropertyRow(sb, "Name", mdObject.getName()); //$NON-NLS-1$
-        MetadataTable.addPropertyRow(sb, SYNONYM, MetadataScalarValues.getSynonym(mdObject.getSynonym(), language));
+        MetadataTable.addPropertyRow(sb, "name", mdObject.getName()); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "synonym", MetadataScalarValues.getSynonym(mdObject.getSynonym(), language));
 
         String comment = mdObject.getComment();
         if (comment != null && !comment.isEmpty())
         {
-            MetadataTable.addPropertyRow(sb, "Comment", comment); //$NON-NLS-1$
+            MetadataTable.addPropertyRow(sb, "comment", comment); //$NON-NLS-1$
         }
         // The object's own type-valued properties (a constant's Type, an event subscription's Source ...):
         // for these objects it is what the object IS, so the default view carries it too (issue #955).
@@ -73,7 +73,7 @@ public abstract class AbstractMetadataFormatter implements IMetadataFormatter
         {
             if (isTypeDescriptionFeature(feature))
             {
-                MetadataTable.addPropertyRow(sb, MetadataScalarValues.formatFeatureName(feature.getName()),
+                MetadataTable.addPropertyRow(sb, feature.getName(),
                     typeFeatureCell(mdObject, feature, TypeList.BASIC));
             }
         }
@@ -81,8 +81,8 @@ public abstract class AbstractMetadataFormatter implements IMetadataFormatter
         {
             String event = subscription.getEvent();
             String handler = subscription.getHandler();
-            MetadataTable.addPropertyRow(sb, "Event", event == null || event.isBlank() ? DASH : event);
-            MetadataTable.addPropertyRow(sb, "Handler", handler == null || handler.isBlank() ? DASH : handler);
+            MetadataTable.addPropertyRow(sb, "event", event == null || event.isBlank() ? DASH : event);
+            MetadataTable.addPropertyRow(sb, "handler", handler == null || handler.isBlank() ? DASH : handler);
         }
     }
 
@@ -233,7 +233,7 @@ public abstract class AbstractMetadataFormatter implements IMetadataFormatter
                 omitted++;
                 continue;
             }
-            MetadataTable.addPropertyRow(sb, MetadataScalarValues.formatFeatureName(feature.getName()), valueStr);
+            MetadataTable.addPropertyRow(sb, feature.getName(), valueStr);
             rendered++;
         }
         if (omitted > 0)

@@ -6,6 +6,7 @@
 
 package com.ditrix.edt.mcp.server.tools.impl;
 
+import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -141,7 +142,8 @@ public class GetConfigurationPropertiesTool implements IMcpTool
                     return ToolResult.error("Configuration object not available").toJson();
                 }
                 StringBuilder yaml = new StringBuilder();
-                appendConfigurationProperties(yaml, configuration);
+                appendConfigurationProperties(yaml, configuration, matched.isExtension,
+                    matched.isExtension ? ExtensionOriginUtils.baseProjectName(matched.project) : null);
                 if (matched.isExtension)
                 {
                     appendExtensionProperties(yaml, configuration);
@@ -149,8 +151,7 @@ public class GetConfigurationPropertiesTool implements IMcpTool
                 appendScalar(yaml, McpKeys.PROJECT_NAME, matched.project.getName());
                 return yaml.toString();
             };
-            return com.ditrix.edt.mcp.server.host.HostKind.current() == com.ditrix.edt.mcp.server.host.HostKind.HEADLESS
-                ? ReadToolExecution.read(matched.project, NAME, render) : render.get();
+            return ReadToolExecution.read(matched.project, NAME, render);
         }
         catch (Exception e)
         {
@@ -275,7 +276,8 @@ public class GetConfigurationPropertiesTool implements IMcpTool
      * @param yaml the YAML accumulator
      * @param configuration the configuration object to read from
      */
-    private static void appendConfigurationProperties(StringBuilder yaml, Configuration configuration)
+    static void appendConfigurationProperties(StringBuilder yaml, Configuration configuration, boolean extension,
+        String baseProject)
     {
         appendScalar(yaml, "name", configuration.getName()); //$NON-NLS-1$
         appendMap(yaml, "synonym", toLocalizedMap(configuration.getSynonym())); //$NON-NLS-1$
@@ -289,7 +291,12 @@ public class GetConfigurationPropertiesTool implements IMcpTool
         {
             appendScalar(yaml, "defaultRunMode", configuration.getDefaultRunMode().toString()); //$NON-NLS-1$
         }
-        if (configuration.getDataLockControlMode() != null)
+        if (extension)
+        {
+            appendScalar(yaml, "baseOnlyProperties", "Read dataLockControlMode, modalityUseMode and "
+                + "objectAutonumerationMode in the base project" + (baseProject == null ? "" : " " + baseProject));
+        }
+        else if (configuration.getDataLockControlMode() != null)
         {
             appendScalar(yaml, "dataLockControlMode", configuration.getDataLockControlMode().toString()); //$NON-NLS-1$
         }
@@ -297,7 +304,7 @@ public class GetConfigurationPropertiesTool implements IMcpTool
         {
             appendScalar(yaml, "compatibilityMode", configuration.getCompatibilityMode().toString()); //$NON-NLS-1$
         }
-        if (configuration.getModalityUseMode() != null)
+        if (!extension && configuration.getModalityUseMode() != null)
         {
             appendScalar(yaml, "modalityUseMode", configuration.getModalityUseMode().toString()); //$NON-NLS-1$
         }
@@ -305,7 +312,7 @@ public class GetConfigurationPropertiesTool implements IMcpTool
         {
             appendScalar(yaml, "interfaceCompatibilityMode", configuration.getInterfaceCompatibilityMode().toString()); //$NON-NLS-1$
         }
-        if (configuration.getObjectAutonumerationMode() != null)
+        if (!extension && configuration.getObjectAutonumerationMode() != null)
         {
             appendScalar(yaml, "objectAutonumerationMode", configuration.getObjectAutonumerationMode().toString()); //$NON-NLS-1$
         }

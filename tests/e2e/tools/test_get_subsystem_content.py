@@ -82,6 +82,7 @@ def test_recursive_flag_renders_recursive_content_heading():
     assert_ok(r, "get_subsystem_content recursive=true")
     # Only the recursive branch appends " (recursive)" to the Content heading;
     # a tool that drops the flag would render the plain "## Content" heading instead.
+    assert_not_contains(r.text, "pass a smaller 'limit'")
     assert_contains(r.text, "## Content (recursive)",
                     "recursive=true must switch the Content heading")
     assert_no_diff("a read tool must not touch the project on disk")
@@ -183,3 +184,51 @@ def test_malformed_fqn_wrong_type_token_errors_clearly():
     # the discovery tool so a wrong-type-token FQN has an actionable next step.
     assert_error_quality(e, names=[bad], suggests=["list_subsystems"])
     assert_no_diff()
+
+
+@e2e_test(tool="get_subsystem_content", kind="write-metadata")
+def test_adopted_subsystem_names_base():
+    from harness import (TESTS_PROJECT, TESTS_PROJECT_REL, restore_extension_fixture,
+                         E2ECallTimeout, wait_for_project_ready, read_fixture_file)
+    try:
+        assert_ok(call("adopt_metadata_object", {"projectName": PROJECT, "fqn": "Subsystem.Subsystem",
+                                                 "extensionProjectName": TESTS_PROJECT}))
+        wait_for_project_ready()
+        assert_ok(call("modify_metadata", {"projectName": TESTS_PROJECT, "fqn": "Subsystem.Subsystem",
+                  "properties": [{"name": "content", "value": ["Catalog.tests_ExtOnly"]}]}))
+        disk = read_fixture_file(TESTS_PROJECT_REL, "src/Subsystems/Subsystem/Subsystem.mdo")
+        assert_contains(disk, "<content>Catalog.tests_ExtOnly</content>")
+        result = call("get_subsystem_content", {"projectName": TESTS_PROJECT, "subsystemFqn": "Subsystem.Subsystem",
+                                                "language": "en"})
+        assert_ok(result)
+        assert_contains(result.text, "**Extension scope:** This extension's additions to the adopted subsystem only. "
+                        "For adopted objects, also read the base project '" + PROJECT + "'.")
+        assert_contains(result.text, "| FQN | Subsystem.Subsystem |")
+        assert_contains(result.text, "## Content — 1 objects")
+        assert_contains(result.text, "| Catalog | tests_ExtOnly | Extension-owned catalog | Catalog.tests_ExtOnly |")
+        assert_not_contains(result.text, "*No objects in this subsystem.*")
+    except E2ECallTimeout:
+        raise
+    except BaseException:
+        restore_extension_fixture("subsystem scope")
+        raise
+    else:
+        restore_extension_fixture("subsystem scope")
+
+
+@e2e_test(tool="get_subsystem_content", kind="write-metadata")
+def test_large_subsystem_cut_names_valid_arguments():
+    from harness import read_disk
+    fqn = "Subsystem.Subsystem"
+    comment = "SizeProbe" + "x" * 100_000
+    assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": fqn,
+                                       "properties": [{"name": "comment", "value": comment}]}))
+    assert_contains(read_disk("src/Subsystems/Subsystem/Subsystem.mdo"), "<comment>" + comment + "</comment>")
+    result = call("get_subsystem_content", {"projectName": PROJECT, "subsystemFqn": fqn, "recursive": True})
+    assert_ok(result)
+    assert_contains(result.text, "| Comment | SizeProbe")
+    assert_contains(result.text, "[OUTPUT TRUNCATED]")
+    assert_contains(result.text, "use recursive:false and read each child by its own subsystemFqn.")
+    assert_not_contains(result.text, "pass a smaller 'limit'")
+    assert_not_contains(result.text, "modulePath")
+    assert len(result.text) <= 100_000

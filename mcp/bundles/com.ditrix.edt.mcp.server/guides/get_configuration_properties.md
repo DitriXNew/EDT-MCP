@@ -8,6 +8,8 @@ Read the top-level properties of a project's configuration (or extension): Name,
 - `projectName` - which project to read. **Omit to use the first configuration project** in the workspace.
 
 ## What you get
+- On an extension, baseOnlyProperties names the base project to read for dataLockControlMode, modalityUseMode and objectAutonumerationMode.
+
 A YAML document of configuration properties: `name`, `synonym`, `comment`, `scriptVariant`, `compatibilityMode`, `defaultLanguage`, `vendor`, `version` and more. Multi-valued properties (e.g. the configured languages) are nested.
 
 - `languages` - every language code (`ru`/`en`/...) the configuration declares. These are the only keys a localized value (synonym, form title, `NStr()` literal, ...) may be written under; a value stored under any other code is never displayed.

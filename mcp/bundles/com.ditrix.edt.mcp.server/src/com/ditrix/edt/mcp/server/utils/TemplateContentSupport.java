@@ -88,7 +88,11 @@ public final class TemplateContentSupport
     private static final String REPLACE = "replace"; //$NON-NLS-1$
     private static final String APPEND = "append"; //$NON-NLS-1$
     private static final Set<String> TEXT_KEYS = Set.of(TEXT, EXPECTED_HASH, EXPECTED_SOURCE, MODE, OLD_TEXT, OVERWRITE);
-    private static final String RETYPE_TARGETS = "TextDocument, SpreadsheetDocument, DataCompositionSchema"; //$NON-NLS-1$
+    private static final List<TemplateType> RETYPE_TYPES = List.of(TemplateType.TEXT_DOCUMENT,
+        TemplateType.SPREADSHEET_DOCUMENT, TemplateType.DATA_COMPOSITION_SCHEMA);
+
+    public static final String RETYPE_TARGETS = String.join(", ",
+        RETYPE_TYPES.stream().map(TemplateType::getName).toList()); //$NON-NLS-1$
     /** What a refused file change names as the operation that did not start. */
     private static final String FILE_CHANGE = "the template content file change"; //$NON-NLS-1$
 
@@ -202,8 +206,7 @@ public final class TemplateContentSupport
 
     private static String typeError(TemplateType type, String supplied, String supported)
     {
-        if (type == TemplateType.TEXT_DOCUMENT || type == TemplateType.SPREADSHEET_DOCUMENT
-            || type == TemplateType.DATA_COMPOSITION_SCHEMA)
+        if (type != null && RETYPE_TYPES.contains(type))
         {
             return null;
         }

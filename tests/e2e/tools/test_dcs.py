@@ -1215,6 +1215,13 @@ def test_union_member_fields_page_prints_addresses_that_resolve_verbatim():
     poll_disk_contains(dcs_rel, "UnionField24",
                        ctx="all union-member fields must reach Template.dcs")
 
+    union_address = root + "#/dataSets/AllSales"
+    union = _get(union_address, "dataSet")
+    assert_ok(union)
+    part = union_address + "/items/Retail"
+    assert "| Retail | " + part + " | " + part + "/query |" in union.text, union.text
+    assert "/items/items/" not in union.text
+    assert _read_all_fenced_scalar(part + "/query", "dataSet", limit=None) == "SELECT 1 AS UnionField00"
     page = _get(root, "field")
     assert_ok(page, "page fields across recursive union members")
     expected = root + "#/dataSets/AllSales/items/Retail/fields/UnionField00"

@@ -244,6 +244,8 @@ final class MetadataDetailsView
             && ExtensionServices.isAdopted(referenced.object))
         {
             sb.append(MetadataFormatterRegistry.format(referenced.object, ctx.full, ctx.effectiveLanguage, ctx.project));
+            appendOrigin(sb, referenced.object, ctx);
+            sb.append(SECTION_SEPARATOR);
             return;
         }
         failures.add(new String[] { fqn, MetadataResolution.memberAddressReason(ctx.scope, normalizedFqn) });
@@ -294,19 +296,7 @@ final class MetadataDetailsView
         // the template/DCS branch above, the package's own properties - namespace, comment, synonym -
         // stay useful, so this augments rather than replaces the generic render).
         if (content.xdto() != null) { sb.append(content.xdto()); }
-        // ORIGIN footer: core / core (adopted) / extension. For a base
-        // configuration this is always "core"; for an extension it distinguishes
-        // an adopted base object from one the extension itself owns.
-        String origin = ExtensionOriginUtils.originLabel(mdObject.getObjectBelonging(),
-            ctx.isExtensionProject, ctx.scope.isExternalObjects());
-        sb.append("\n**Origin:** ").append(origin); //$NON-NLS-1$
-        if (ExtensionOriginUtils.ORIGIN_ADOPTED.equals(origin))
-        {
-            // An adopted copy holds only what the extension adopted or added, yet renders like a whole
-            // object: say so, and where the rest is read.
-            sb.append(adoptedCopyNote(ExtensionOriginUtils.baseProjectName(ctx.project)));
-        }
-        sb.append("\n"); //$NON-NLS-1$
+        appendOrigin(sb, mdObject, ctx);
         // Present only for an object vendor support locks, so an agent sees it before writing (#642).
         sb.append(VendorSupportGuard.detailsLine(mdObject, ctx.scope));
         sb.append(SECTION_SEPARATOR);
@@ -324,5 +314,32 @@ final class MetadataDetailsView
             + "read the object in the base project " //$NON-NLS-1$
             + (baseProjectName != null ? "'" + baseProjectName + "' " : "") //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             + "for the rest."; //$NON-NLS-1$
+    }
+
+    static void appendOrigin(StringBuilder sb, MdObject mdObject, RenderContext ctx)
+    {
+        String origin = ExtensionOriginUtils.originLabel(mdObject.getObjectBelonging(),
+            ctx.isExtensionProject, ctx.scope.isExternalObjects());
+        sb.append("\n**Origin:** ").append(origin); //$NON-NLS-1$
+        if (ExtensionOriginUtils.ORIGIN_ADOPTED.equals(origin))
+        {
+            // An adopted copy holds only what the extension adopted or added, yet renders like a whole
+            // object: say so, and where the rest is read.
+            sb.append(adoptedCopyNote(ExtensionOriginUtils.baseProjectName(ctx.project)));
+        }
+        sb.append("\n"); //$NON-NLS-1$
+        if (ctx.adopters != null && ExtensionOriginUtils.ORIGIN_CORE.equals(origin))
+        {
+            var copies = ctx.adopters.lookup(mdObject);
+            if (!copies.getAdopters().isEmpty())
+            {
+                sb.append("**Adopted copies:** Read this object separately in ")
+                    .append(String.join(", ", copies.getAdopters())).append(".\n");
+            }
+            if (!copies.isComplete())
+            {
+                sb.append("**Extension coverage incomplete:** ").append(copies.getFailureReason()).append(".\n");
+            }
+        }
     }
 }

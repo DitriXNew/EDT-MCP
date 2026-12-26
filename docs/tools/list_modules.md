@@ -11,6 +11,7 @@ Skill: `edt-module-address`: load it by name, or resources/read `skill://edt-mod
 | metadataType | — | string (one of: all, catalogs, documents, commonModules, informationRegisters, accumulationRegisters, enums, reports, dataProcessors, exchangePlans, businessProcesses, tasks, commonCommands, commonForms, webServices, httpServices, constants, chartsOfCharacteristicTypes, chartsOfAccounts, chartsOfCalculationTypes, accountingRegisters, calculationRegisters, documentJournals, sequences, filterCriteria, settingsStorages, externalDataSources, integrationServices, bots, webSocketClients) | Type filter, default 'all' (case-insensitive). |
 | fqn | — | string | One object to list, with its forms and commands, e.g. 'Catalog.Products'. |
 | nameFilter | — | string | Case-insensitive substring of a row's 'fqn moduleType' |
+| offset | — | integer | Rows to skip after filtering (default 0) |
 | limit | — | integer | Max rows, default 200 (clamped to 1000) |
 
 ## Guide
@@ -27,13 +28,14 @@ List the BSL modules of an EDT project as a Markdown table. Each row is a module
 - `metadataType` - type filter, default `all`. Accepted values: `all`, `catalogs`, `documents`, `commonModules`, `informationRegisters`, `accumulationRegisters`, `enums`, `reports`, `dataProcessors`, `exchangePlans`, `businessProcesses`, `tasks`, `commonCommands`, `commonForms`, `webServices`, `httpServices`, `constants`, `chartsOfCharacteristicTypes`, `chartsOfAccounts`, `chartsOfCalculationTypes`, `accountingRegisters`, `calculationRegisters`, `documentJournals`, `sequences`, `filterCriteria`, `settingsStorages`, `externalDataSources`, `integrationServices`, `bots`, `webSocketClients`. An unknown value is refused with the supported list.
 - `fqn` - one object to list, e.g. `Catalog.Products` or `Справочник.Products`. The type token is bilingual; the object resolves by its programmatic **Name**, never by synonym. Combined with a `metadataType` of another kind, the call is refused.
 - `nameFilter` - case-insensitive substring of a row's `fqn moduleType` text (e.g. `.Form.` keeps form modules, `ManagerModule` keeps manager modules).
-- `limit` - max rows, default 200, clamped to 1000. A truncation notice is appended when results are capped.
+- `limit` - max rows, default 200, clamped to 1000. The Total line gives the next offset when more rows remain.
+- `offset` - skip this many matching rows (default 0). Repeat with the same filters and the offset shown.
 
 ## Output
 `fqn | moduleType` rows. A form module is addressed by its form: `Catalog.Products.Form.ItemForm | Module`; a common form by itself: `CommonForm.Login | Module`. A `.bsl` file with no module address (for example a form's `BaseForm` module) is listed as `<project-relative file> | outsideMetadata`; the read and write tools cannot address it.
 
 ## Examples
-- Everything: `{projectName: "MyProject"}`.
+- First page across all modules: `{projectName: "MyProject"}`.
 - Only common modules: `{projectName: "MyProject", metadataType: "commonModules"}`.
 - All modules of one document: `{projectName: "MyProject", fqn: "Document.Order"}`.
 - Only form modules across the project: `{projectName: "MyProject", nameFilter: ".Form."}`.

@@ -161,7 +161,7 @@ public class AdoptedReferenceTargetsTest
         return catalog;
     }
 
-    private static SearchDependenciesResult readySnapshot(IProject... extensions)
+    public static SearchDependenciesResult readySnapshot(IProject... extensions)
     {
         List<IProject> extensionProjects = Arrays.asList(extensions);
         List<IProject> searchProjects = new ArrayList<>(extensionProjects);

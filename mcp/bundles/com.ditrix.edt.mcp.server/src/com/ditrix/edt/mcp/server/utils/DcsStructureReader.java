@@ -78,7 +78,7 @@ public final class DcsStructureReader
             return sb.toString();
         }
         renderDataSources(sb, schema);
-        renderDataSets(sb, schema, language);
+        renderDataSets(sb, schema, language, fqn);
         renderCalculatedFields(sb, schema, language);
         renderTotalFields(sb, schema);
         renderParameters(sb, schema, language);

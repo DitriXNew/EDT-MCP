@@ -16,7 +16,6 @@ import com._1c.g5.v8.dt.metadata.mdclass.AbstractRoleDescription;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead.RenderContext;
 import com.ditrix.edt.mcp.server.utils.BmTransactions;
-import com.ditrix.edt.mcp.server.utils.ExtensionOriginUtils;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
 import com.ditrix.edt.mcp.server.utils.RoleRightsReader;
 import com.ditrix.edt.mcp.server.utils.VendorSupportGuard;
@@ -46,10 +45,7 @@ final class RoleRightsView
             return;
         }
         sb.append(roleRights);
-        sb.append("\n**Origin:** ") //$NON-NLS-1$
-            .append(ExtensionOriginUtils.originLabel(role.getObjectBelonging(),
-                ctx.isExtensionProject, ctx.scope.isExternalObjects()))
-            .append("\n"); //$NON-NLS-1$
+        MetadataDetailsView.appendOrigin(sb, role, ctx);
         sb.append(VendorSupportGuard.detailsLine(role, ctx.scope));
         sb.append(MetadataDetailsView.SECTION_SEPARATOR);
     }
@@ -69,8 +65,7 @@ final class RoleRightsView
      * @param full render every object with any right cell (true) or only the authored/non-default objects
      *            plus a summary count and pagination (false)
      * @param language the right/field-name language CODE (may be {@code null})
-     * @param objectOffset the 0-based object offset into the paginated matrix (ignored in {@code full}
-     *            mode); lets a caller page past the first 100 authored objects in the default view
+     * @param objectOffset the 0-based object offset into the paginated matrix in either view
      * @return the Markdown document, or {@code null} when the rights model is unavailable
      */
     private static String renderRoleRights(IBmModel bmModel, Role role, String normalizedFqn,

@@ -114,13 +114,13 @@ public class AbstractMetadataFormatterTest
         StringBuilder en = new StringBuilder();
         f.formatBasicProperties(en, md, "en"); //$NON-NLS-1$
         String enOut = en.toString();
-        assertTrue(enOut.contains("| Name | Products |")); //$NON-NLS-1$
-        assertTrue(enOut.contains("| Synonym | Goods |")); //$NON-NLS-1$
+        assertTrue(enOut.contains("| name | Products |")); //$NON-NLS-1$
+        assertTrue(enOut.contains("| synonym | Goods |")); //$NON-NLS-1$
         assertFalse(enOut.contains("Tovary")); //$NON-NLS-1$
 
         StringBuilder ru = new StringBuilder();
         f.formatBasicProperties(ru, md, "ru"); //$NON-NLS-1$
-        assertTrue(ru.toString().contains("| Synonym | Tovary |")); //$NON-NLS-1$
+        assertTrue(ru.toString().contains("| synonym | Tovary |")); //$NON-NLS-1$
     }
 
     // ==================== StyleItem value rendering ====================
@@ -350,8 +350,8 @@ public class AbstractMetadataFormatterTest
     {
         // The String overload prints the value as-is in the second cell.
         StringBuilder sb = new StringBuilder();
-        MetadataTable.addPropertyRow(sb, "Name", "Products"); //$NON-NLS-1$ //$NON-NLS-2$
-        assertEquals("| Name | Products |\n", sb.toString()); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "name", "Products"); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("| name | Products |\n", sb.toString()); //$NON-NLS-1$
     }
 
     @Test
@@ -359,8 +359,8 @@ public class AbstractMetadataFormatterTest
     {
         // A null String value falls back to the DASH placeholder, never a literal "null".
         StringBuilder sb = new StringBuilder();
-        MetadataTable.addPropertyRow(sb, "Comment", (String) null); //$NON-NLS-1$
-        assertEquals("| Comment | - |\n", sb.toString()); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "comment", (String) null); //$NON-NLS-1$
+        assertEquals("| comment | - |\n", sb.toString()); //$NON-NLS-1$
     }
 
     @Test
@@ -368,9 +368,9 @@ public class AbstractMetadataFormatterTest
     {
         // The boolean overload renders Yes / No via formatBoolean.
         StringBuilder sb = new StringBuilder();
-        MetadataTable.addPropertyRow(sb, "Indexed", true); //$NON-NLS-1$
-        MetadataTable.addPropertyRow(sb, "Indexed", false); //$NON-NLS-1$
-        assertEquals("| Indexed | Yes |\n| Indexed | No |\n", sb.toString()); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "serverCall", true); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "serverCall", false); //$NON-NLS-1$
+        assertEquals("| serverCall | Yes |\n| serverCall | No |\n", sb.toString()); //$NON-NLS-1$
     }
 
     @Test
@@ -378,8 +378,8 @@ public class AbstractMetadataFormatterTest
     {
         // The int overload renders the decimal string of the value.
         StringBuilder sb = new StringBuilder();
-        MetadataTable.addPropertyRow(sb, "Code Length", 9); //$NON-NLS-1$
-        assertEquals("| Code Length | 9 |\n", sb.toString()); //$NON-NLS-1$
+        MetadataTable.addPropertyRow(sb, "codeLength", 9); //$NON-NLS-1$
+        assertEquals("| codeLength | 9 |\n", sb.toString()); //$NON-NLS-1$
     }
 
     // ==================== header helpers ====================
@@ -697,8 +697,8 @@ public class AbstractMetadataFormatterTest
         String out = sb.toString();
 
         assertTrue("a Properties section must be present, got:\n" + out, out.contains("### Properties")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("the set name scalar must be rendered", out.contains("| Name | Products |")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("the set comment scalar must be rendered", out.contains("| Comment | A catalog |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the set name scalar must be rendered", out.contains("| name | Products |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the set comment scalar must be rendered", out.contains("| comment | A catalog |")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     // ==================== formatAllDynamicProperties ====================
@@ -717,7 +717,7 @@ public class AbstractMetadataFormatterTest
 
         assertTrue("the section title must be emitted, got:\n" + out, out.contains("### All Properties")); //$NON-NLS-1$ //$NON-NLS-2$
         assertTrue("a Property/Value table must be opened", out.contains("| Property | Value |")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertTrue("the set Name scalar must appear", out.contains("| Name | Products |")); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue("the set Name scalar must appear", out.contains("| name | Products |")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     @Test
@@ -736,7 +736,7 @@ public class AbstractMetadataFormatterTest
         f.formatAllDynamicProperties(sb, document, "en", "All Properties"); //$NON-NLS-1$ //$NON-NLS-2$
         String out = sb.toString();
 
-        assertTrue(out.contains("| Register Records | InformationRegister.Register0, " //$NON-NLS-1$
+        assertTrue(out.contains("| registerRecords | InformationRegister.Register0, " //$NON-NLS-1$
             + "InformationRegister.Register1, InformationRegister.Register2, " //$NON-NLS-1$
             + "InformationRegister.Register3, InformationRegister.Register4, " //$NON-NLS-1$
             + "InformationRegister.Register5 |\n")); //$NON-NLS-1$

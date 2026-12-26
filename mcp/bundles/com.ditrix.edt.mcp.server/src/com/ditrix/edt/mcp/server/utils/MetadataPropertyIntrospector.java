@@ -60,6 +60,8 @@ public final class MetadataPropertyIntrospector
         INTEGER,
         /** A 64-bit integer. */
         LONG,
+        /** A finite floating-point number, such as a form scale. */
+        DOUBLE,
         /** An enum: only one of {@link PropertyInfo#allowedValues} is valid. */
         ENUM,
         /**

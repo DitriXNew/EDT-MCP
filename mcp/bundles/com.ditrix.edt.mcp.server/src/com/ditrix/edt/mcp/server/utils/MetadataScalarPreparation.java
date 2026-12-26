@@ -187,4 +187,23 @@ public final class MetadataScalarPreparation
         out.add(MetadataValueChanges.localized(info.feature, code, normReport.apply(name, value)));
         return null;
     }
+
+    static String prepareDouble(String name, String value, PropertyInfo info, List<PreparedChange> out)
+    {
+        try
+        {
+            double number = new java.math.BigDecimal(value == null ? "" : value.trim()).doubleValue();
+            if (Double.isFinite(number))
+            {
+                out.add(MetadataValueChanges.scalar(info.feature, number));
+                return null;
+            }
+        }
+        catch (NumberFormatException invalid)
+        {
+            // Use the same refusal for malformed and out-of-range values.
+        }
+        return ToolResult.error("'" + value + "' is invalid for '" + name
+            + "'. Supply a finite number, e.g. 90.5.").toJson();
+    }
 }

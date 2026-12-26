@@ -206,7 +206,7 @@ public final class FormMemberPreparation
     private static String guardFormProperty(JsonObject prop)
     {
         String name = asString(prop.get("name")); //$NON-NLS-1$
-        if ("id".equalsIgnoreCase(name)) //$NON-NLS-1$
+        if (FormItemExtInfo.isAllocatedId(name)) //$NON-NLS-1$
         {
             return ToolResult.error("The form item 'id' is allocated automatically and must stay " //$NON-NLS-1$
                 + "form-wide unique - it cannot be set.").toJson(); //$NON-NLS-1$

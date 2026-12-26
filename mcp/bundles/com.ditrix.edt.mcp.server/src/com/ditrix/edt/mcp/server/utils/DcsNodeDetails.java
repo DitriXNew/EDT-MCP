@@ -99,6 +99,10 @@ final class DcsNodeDetails
     {
         if (object instanceof DataSet)
         {
+            if (object instanceof com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaDataSetUnion union)
+            {
+                DcsDataSetOutline.renderUnionDataSet(result, union, node.address);
+            }
             DcsFieldTables.appendFieldsTable(result, (DataSet)object, node.address, language);
         }
         else if (object instanceof DataCompositionSchemaDataSetFieldFolder

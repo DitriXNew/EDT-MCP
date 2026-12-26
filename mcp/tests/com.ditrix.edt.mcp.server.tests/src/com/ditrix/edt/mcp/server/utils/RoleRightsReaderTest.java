@@ -354,13 +354,12 @@ public class RoleRightsReaderTest
     }
 
     @Test
-    public void testMatrixWindowNoticeFullModeNamesCap()
+    public void testMatrixWindowNoticeFullModeNamesContinuation()
     {
-        // Full mode is not offset-paged; when it is capped it names the cap rather than an offset hint.
         String notice = RoleRightsReader.matrixWindowNotice(0, 1000, 1500, true);
         assertTrue(notice.contains("showing objects 1-1000 of 1500")); //$NON-NLS-1$
-        assertTrue(notice.contains("capped at 1000")); //$NON-NLS-1$
-        assertFalse(notice.contains("roleObjectOffset=")); //$NON-NLS-1$
+        assertTrue(notice.contains("roleObjectOffset=1000"));
+        assertFalse(notice.contains("capped at 1000")); //$NON-NLS-1$
     }
 
     @Test
@@ -796,5 +795,23 @@ public class RoleRightsReaderTest
         Rls rls = RightsFactory.eINSTANCE.createRls();
         rls.setCondition(condition);
         return rls;
+    }
+
+    @Test
+    public void fullRightsContinueAtTheFirstUnshownObject()
+    {
+        RoleDescription role = RightsFactory.eINSTANCE.createRoleDescription();
+        for (int i = 0; i <= 1000; i++)
+        {
+            role.getRights().add(newObjectRights("Read" + i, RightValue.PROVIDED));
+        }
+        String first = RoleRightsReader.render("Role.R", role, true, "en", 0);
+        assertTrue(first, first.contains("showing objects 1-1000 of 1001; pass roleObjectOffset=1000"));
+        assertFalse(first.contains("| Read1000 |"));
+        String last = RoleRightsReader.render("Role.R", role, true, "en", 1000);
+        assertTrue(last, last.contains("(showing objects 1001-1001 of 1001)"));
+        assertTrue(last, last.contains("| Read1000 |"));
+        assertFalse(last.contains("| Read999 |"));
+        assertFalse(last.contains("roleObjectOffset="));
     }
 }

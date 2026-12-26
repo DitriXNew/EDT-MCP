@@ -8,10 +8,7 @@ package com.ditrix.edt.mcp.server.tools.metadata;
 
 import java.util.Collection;
 
-import org.eclipse.emf.common.util.URI;
-import org.eclipse.emf.ecore.InternalEObject;
-
-import com._1c.g5.v8.bm.core.BmUriUtil;
+import com.ditrix.edt.mcp.server.utils.MetadataReferenceLabels;
 import com._1c.g5.v8.dt.metadata.mdclass.AutoRegistrationChanges;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonAttributeContentItem;
 import com._1c.g5.v8.dt.metadata.mdclass.ExchangePlanContentItem;
@@ -24,9 +21,6 @@ final class MetadataMembership
     private MetadataMembership()
     {
     }
-
-    /** Explicit marker for a common-attribute content item whose owner no longer resolves. */
-    private static final String UNRESOLVED_METADATA = "[unresolved metadata]"; //$NON-NLS-1$
 
     /**
      * Formats the owners and per-owner use values of a common attribute. Owner FQNs use the same
@@ -45,7 +39,7 @@ final class MetadataMembership
             {
                 CommonAttributeContentItem contentItem = (CommonAttributeContentItem)item;
                 MdObject metadata = contentItem.getMetadata();
-                String metadataFqn = metadata == null ? UNRESOLVED_METADATA : MetadataScalarValues.formatEObjectReference(metadata);
+                String metadataFqn = MetadataReferenceLabels.referenceAddress(metadata);
                 MetadataTable.addTableRow(sb, metadataFqn, MetadataScalarValues.formatEnum(contentItem.getUse()));
             }
         }
@@ -90,7 +84,7 @@ final class MetadataMembership
             }
             else
             {
-                MetadataTable.addTableRow(sb, exchangePlanContentObject(contentItem.getMdObject()), MetadataScalarValues.formatEnum(autoRecord));
+                MetadataTable.addTableRow(sb, MetadataReferenceLabels.referenceAddress(contentItem.getMdObject()), MetadataScalarValues.formatEnum(autoRecord));
                 rendered++;
             }
         }
@@ -100,51 +94,5 @@ final class MetadataMembership
             MetadataTable.addTableRow(sb, "[truncated]", omitted + " more content items omitted (section capped at " //$NON-NLS-1$ //$NON-NLS-2$
                 + AbstractMetadataFormatter.MAX_DYNAMIC_ROWS + "): " + omittedAllow + " Allow, " + omittedDeny + " Deny"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
-    }
-
-    /**
-     * The Object cell of an exchange-plan content row. A member that no longer resolves is not
-     * dropped and not printed as a plain address: it is marked {@link #UNRESOLVED_METADATA}, followed
-     * by the address its stored reference still carries (the top-object FQN of a BM proxy URI, else
-     * the raw URI), so a dangling entry cannot pass for a valid one.
-     */
-    private static String exchangePlanContentObject(MdObject member)
-    {
-        if (member == null)
-        {
-            return UNRESOLVED_METADATA;
-        }
-        if (member.eIsProxy())
-        {
-            URI uri = member instanceof InternalEObject ? ((InternalEObject)member).eProxyURI() : null;
-            String carried = proxyAddress(uri);
-            return carried == null ? UNRESOLVED_METADATA : UNRESOLVED_METADATA + " " + carried; //$NON-NLS-1$
-        }
-        return MetadataNodeResolver.addressOf(member);
-    }
-
-    /** The address a proxy URI carries: a BM URI's top-object FQN, otherwise the URI itself. */
-    private static String proxyAddress(URI uri)
-    {
-        if (uri == null)
-        {
-            return null;
-        }
-        try
-        {
-            if (BmUriUtil.isBmUri(uri))
-            {
-                String fqn = BmUriUtil.extractTopObjectFqn(uri);
-                if (fqn != null && !fqn.isEmpty())
-                {
-                    return fqn;
-                }
-            }
-        }
-        catch (RuntimeException e)
-        {
-            // Not a well-formed BM URI: fall back to the URI text below.
-        }
-        return uri.toString();
     }
 }

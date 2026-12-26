@@ -208,6 +208,8 @@ def test_filter_commonmodules_returns_both_fixture_modules():
     assert_ok(r, "get_metadata_objects commonModules")
     assert_contains(r.text, "Error", "commonModules filter must list CommonModule 'Error'")
     assert_contains(r.text, "OK", "commonModules filter must list CommonModule 'OK'")
+    assert_contains(r.text, "| Calc | Calc |  | CommonModule | Yes | - |")
+    assert_not_contains(r.text, "| Calc | Calc |  | CommonModule | - | - |")
     # The filter narrative is echoed in the markdown header — proves filtering applied.
     assert_contains(r.text, "commonModules", "header should report the active filter")
     assert_no_diff("a read tool must not touch the project on disk")
@@ -406,3 +408,32 @@ def test_listing_right_after_clean_project_lists_or_says_restarting():
         assert_contains(r.text, "HTTPService", "the listing must carry the fixture HTTPService")
     assert_no_diff("a read tool must not touch the project on disk")
     settle_or_fail("leaving the project ready for the next test")
+
+
+@e2e_test(tool="get_metadata_objects", kind="read")
+def test_extension_scope_get_metadata_objects():
+    from harness import TESTS_PROJECT, TESTS_PROJECT_REL, assert_no_diff_rel, split_markdown_row
+    result = call("get_metadata_objects", {"projectName": TESTS_PROJECT, "metadataType": "Catalog"})
+    assert_ok(result)
+    assert_contains(result.text, "**Extension scope:** This extension's modules (possibly just interceptors) only. "
+                    "For adopted objects, also read the base project '" + PROJECT + "'.")
+    rows = [split_markdown_row(line) for line in result.text.splitlines()]
+    assert [row[3:] for row in rows if row and row[0] == "Catalog"] == [
+        ["Catalog", "-", "-", "core (adopted)"]], result.text
+    assert [row[3:] for row in rows if row and row[0] == "tests_ExtOnly"] == [
+        ["Catalog", "-", "-", "extension"]], result.text
+    assert_not_contains(result.text, "No metadata objects found.")
+    assert_no_diff_rel(TESTS_PROJECT_REL)
+    assert_no_diff()
+
+
+@e2e_test(tool="get_metadata_objects", kind="write-metadata")
+def test_module_flags_require_files():
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Catalog.NoSourceProbe"}))
+    for kind in ("Catalog", "Справочник"):
+        result = call("get_metadata_objects", {"projectName": PROJECT, "metadataType": kind,
+                                               "nameFilter": "NoSourceProbe"})
+        assert_ok(result)
+        assert_contains(result.text, "| NoSourceProbe |")
+        assert_contains(result.text, "| Catalog | - | - |")
+        assert_not_contains(result.text, "| Catalog | Yes | Yes |")

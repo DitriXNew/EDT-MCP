@@ -7,7 +7,7 @@ Inspect a single 1C subsystem in depth: its properties, the metadata objects it 
 ## Parameter details
 - `projectName` (required) - EDT project name.
 - `subsystemFqn` (required) - the subsystem FQN (see FQN format below).
-- `recursive` - default `false`: the Content table lists only the objects directly assigned to this subsystem, keeping the response compact. Set `true` to also fold in objects from all nested subsystems; duplicates that appear in more than one nested subsystem are deduplicated. The Content header is marked `(recursive)` in that mode.
+- `recursive` - default `false`: the Content table lists only the objects directly assigned to this subsystem, keeping the response compact. Set `true` to also fold in objects from all nested subsystems; duplicates that appear in more than one nested subsystem are deduplicated. For a size cut, read children separately by subsystemFqn with recursive:false. The Content header is marked `(recursive)` in that mode.
 - `language` - language code for the Synonym/Explanation columns (e.g. `en`, `ru`). Defaults to the configuration's default language.
 
 ## FQN format

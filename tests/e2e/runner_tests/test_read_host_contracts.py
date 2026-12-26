@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import read_host_contracts as C
-from harness import Result, E2EAssertion
+from harness import Result, E2EAssertion, split_markdown_row
 
 
 class ReadHostContractsTest(unittest.TestCase):
@@ -48,6 +48,19 @@ class ReadHostContractsTest(unittest.TestCase):
             if case["tool"] == "get_symbol_info":
                 self.assertEqual(2, case["arguments"]["column"])
                 self.assertNotIn("BslAnnotationInfo@", case["response"]["text"])
+
+    def test_full_catalog_pin_uses_the_assignable_feature_names(self):
+        cases = C.baseline_cases()
+        full = cases["details-full"]["response"]["text"]
+        assignable = cases["details-assignable"]["response"]["text"]
+        properties = full.split("### All Properties\n\n", 1)[1].split("\n\n", 1)[0]
+        names = [split_markdown_row(line)[0] for line in properties.splitlines()[2:]]
+        schema = assignable.split("| Property | Kind | Current | Allowed values |\n", 1)[1].split("\n\n", 1)[0]
+        writable = {split_markdown_row(line)[0] for line in schema.splitlines()[1:]}
+        # For this fixture only the UUID in the full property table is read-only.
+        self.assertEqual(["uuid"], [name for name in names if name not in writable])
+        self.assertIn("dataLockControlMode", names)
+        self.assertIn("| Name | Synonym | Type | Indexing |", full)
 
     def test_windowed_driver_checks_all_pins_and_filesystem_content(self):
         self.assertEqual(23, C.run_contracts(self.invoke("WINDOWED"), "WINDOWED"))

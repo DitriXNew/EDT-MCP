@@ -472,6 +472,11 @@ def test_functional_option_content_takes_a_nested_subsystem_by_its_whole_chain()
     # MODEL read-back: the whole chain, not the bare name or a name without its parent.
     read_back = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [option_fqn], "full": True})
     assert_ok(read_back, "read the functional option back")
+    assignable = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [option_fqn],
+                                               "assignable": True})
+    assert_ok(assignable)
+    assert_contains(assignable.text, '| content | MANY_REFERENCE | ["' + chain + '"] |')
+    assert '| content | MANY_REFERENCE | ["Subsystem.' + child + '"] |' not in assignable.text
     # The chain must sit on the 'content' row itself, not merely somewhere in the text.
     content_rows = [ln for ln in read_back.text.splitlines() if "content" in ln.lower() and chain in ln]
     assert content_rows, "the 'content' row must name the nested subsystem by its whole chain:\n%s" % \

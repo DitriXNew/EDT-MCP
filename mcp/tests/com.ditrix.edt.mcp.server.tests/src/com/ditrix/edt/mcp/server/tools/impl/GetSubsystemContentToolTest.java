@@ -296,4 +296,28 @@ public class GetSubsystemContentToolTest
             fixture.assertWindowedReadsStayedOnCaller(false);
         }
     }
+
+    @Test
+    public void largeContentNamesOnlySupportedArguments()
+    {
+        Configuration config = salesWithOrders();
+        var catalog = MdClassFactory.eINSTANCE.createCatalog();
+        catalog.setName("X".repeat(100_001));
+        config.getSubsystems().get(0).getContent().add(catalog);
+        String md = new GetSubsystemContentTool().renderContent(config, "Subsystem.Sales", true, null);
+        assertTrue(md.contains("use recursive:false and read each child by its own subsystemFqn."));
+        assertFalse(md.contains("offset"));
+    }
+
+    @Test
+    public void adoptedContentIsNotTheWholeSubsystem()
+    {
+        Configuration config = salesWithOrders();
+        config.getSubsystems().get(0).setObjectBelonging(com._1c.g5.v8.dt.metadata.mdclass.ObjectBelonging.ADOPTED);
+        for (String fqn : new String[] { "Subsystem.Sales", "Подсистема.Sales" })
+        {
+            String result = new GetSubsystemContentTool().renderContent(config, fqn, false, null);
+            assertTrue(result, result.startsWith("**Extension scope:** This extension's additions to the adopted subsystem only."));
+        }
+    }
 }

@@ -98,8 +98,8 @@ def test_exchange_plan_uuid_property_round_trips_in_an_extension():
             assert_not_contains(details.text, "| extendedConfigurationObject |")
             full = call("get_metadata_details", {"projectName": TESTS_PROJECT, "objectFqns": [address], "full": True})
             assert_ok(full)
-            assert_contains(full.text, "| Uuid | " + identity["uuid"] + " |")
-            assert_contains(full.text, "| Extended Configuration Object | " + identity["extendedConfigurationObject"] + " |")
+            assert_contains(full.text, "| uuid | " + identity["uuid"] + " |")
+            assert_contains(full.text, "| extendedConfigurationObject | " + identity["extendedConfigurationObject"] + " |")
             for prop, value, hint in (("thisNode", "bad-uuid", "random UUID"),
                                       ("uuid", fresh, "Remove it"),
                                       ("extendedConfigurationObject", fresh, "Remove it")):
@@ -5378,3 +5378,43 @@ def test_settings_saved_data_extension_processor():
                              "src/DataProcessors/SavedSettings1502/Forms/Main/Form.form")
     finally:
         restore_extension_fixture("extension form settings")
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_form_scale_is_a_finite_number():
+    form = "Catalog.Catalog.Form.ItemForm"
+    for scale in (90, 90.5):
+        assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": form,
+                                           "properties": [{"name": "scale", "value": scale}]}))
+        assert_contains(read_disk(_ITEM_FORM), "<scale>" + str(scale))
+        card = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [form], "assignable": True})
+        assert_ok(card)
+        assert_contains(card.text, "| scale | DOUBLE | " + str(float(scale)) + " |")
+        assert_not_contains(card.text, "| scale | STRING |")
+    before = read_disk(_ITEM_FORM)
+    error = assert_error(call("modify_metadata", {"projectName": PROJECT, "fqn": form,
+                              "properties": [{"name": "scale", "value": "bad"}]}))
+    assert_error_quality(error, names=["scale", "bad"], suggests=["finite number"])
+    assert read_disk(_ITEM_FORM) == before
+
+
+@e2e_test(tool="modify_metadata", kind="write-metadata")
+def test_journal_column_references_take_member_addresses():
+    journal = "DocumentJournal.PaymentJournal"
+    column = journal + ".Column.Amount"
+    for fqn in ("Document.Payment", "Document.Payment.Attribute.Amount", journal, column):
+        assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": fqn}), fqn)
+    path = "src/DocumentJournals/PaymentJournal/PaymentJournal.mdo"
+    for address in ("Документ.Payment.Реквизит.Amount", "Document.Payment.Attribute.Amount"):
+        assert_ok(call("modify_metadata", {"projectName": PROJECT, "fqn": column,
+                                           "properties": [{"name": "references", "value": [address]}]}))
+        assert_contains(read_disk(path), "Document.Payment.Attribute.Amount")
+        result = call("get_metadata_details", {"projectName": PROJECT, "objectFqns": [column], "assignable": True})
+        assert_ok(result)
+        assert_contains(result.text, '| references | MANY_REFERENCE | ["Document.Payment.Attribute.Amount"] | DocumentAttribute |')
+        assert_not_contains(result.text, "| references | MANY_REFERENCE | Amount |")
+    before = read_disk(path)
+    error = assert_error(call("modify_metadata", {"projectName": PROJECT, "fqn": column,
+                         "properties": [{"name": "references", "value": ["Document.Payment"]}]}))
+    assert_error_quality(error, names=["Document.Payment", "references"], suggests=["DocumentAttribute"])
+    assert read_disk(path) == before

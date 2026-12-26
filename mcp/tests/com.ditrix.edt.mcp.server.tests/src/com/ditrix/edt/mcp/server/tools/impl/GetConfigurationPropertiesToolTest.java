@@ -121,11 +121,8 @@ public class GetConfigurationPropertiesToolTest
         config.setName("Sample");
         config.getSynonym().put("en", "Sample configuration");
         config.getSynonym().put("ru", "Тестовая конфигурация");
-        var render = GetConfigurationPropertiesTool.class.getDeclaredMethod("appendConfigurationProperties",
-            StringBuilder.class, com._1c.g5.v8.dt.metadata.mdclass.Configuration.class);
-        render.setAccessible(true);
         StringBuilder yaml = new StringBuilder();
-        render.invoke(null, yaml, config);
+        GetConfigurationPropertiesTool.appendConfigurationProperties(yaml, config, false, null);
         String body = yaml.toString();
         assertTrue(body, body.contains("defaultLanguage: ru\n"));
         assertTrue(body, body.contains("defaultLanguageName: Russian\n"));
@@ -143,7 +140,14 @@ public class GetConfigurationPropertiesToolTest
             StringBuilder.class, com._1c.g5.v8.dt.metadata.mdclass.Configuration.class);
         render.setAccessible(true);
         StringBuilder yaml = new StringBuilder();
+        GetConfigurationPropertiesTool.appendConfigurationProperties(yaml, config, true, "Base");
         render.invoke(null, yaml, config);
+        assertTrue(yaml.toString(), yaml.toString().contains("baseOnlyProperties: \"Read dataLockControlMode, "
+            + "modalityUseMode and objectAutonumerationMode in the base project Base\""));
+        for (String key : new String[] { "dataLockControlMode", "modalityUseMode", "objectAutonumerationMode" })
+        {
+            assertFalse(yaml.toString(), yaml.toString().contains(key + ":"));
+        }
         assertTrue(yaml.toString(), yaml.toString().contains("projectKind: Extension\n"));
         assertTrue(yaml.toString(), yaml.toString().contains("namePrefix: Ext_\n"));
     }

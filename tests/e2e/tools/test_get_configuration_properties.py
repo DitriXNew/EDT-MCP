@@ -128,6 +128,10 @@ def test_extension_project_returns_extension_properties():
     """
     r = call("get_configuration_properties", {"projectName": TESTS_PROJECT})
     assert_ok(r, "get_configuration_properties on a configuration extension")
+    assert_contains(r.text, 'baseOnlyProperties: "Read dataLockControlMode, modalityUseMode and '
+                    'objectAutonumerationMode in the base project ' + PROJECT + '"')
+    for key in ("dataLockControlMode", "modalityUseMode", "objectAutonumerationMode"):
+        assert_not_contains(r.text, key + ":")
     # The extension's Configuration root is named 'tests' (tests/tests Configuration.mdo).
     assert_contains(r.text, "name: tests",
                     "extension configuration name must be read from the model")

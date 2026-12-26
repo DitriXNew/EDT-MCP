@@ -222,6 +222,10 @@ public class MetadataPropertyApplierTest
         Subsystem sales = nested("Sales", null, config);
         Subsystem orders = nested("Orders", sales, config);
         Subsystem backlog = nested("Backlog", orders, config);
+        var option = MdClassFactory.eINSTANCE.createFunctionalOption();
+        option.getContent().add(backlog);
+        assertEquals("Subsystem.Sales.Subsystem.Orders.Subsystem.Backlog",
+            MetadataPropertyIntrospector.find(option, "content").collectionItems.get(0).identity());
 
         assertSame(orders, MetadataReferenceLookupPreparation.resolveReferenceTarget(config, null,
             "Subsystem.Sales.Subsystem.Orders"));
@@ -458,5 +462,92 @@ public class MetadataPropertyApplierTest
         r.setObjectBelonging(ObjectBelonging.ADOPTED);
         assertNull(defaultRolesPreparation(MetadataScope.ofConfiguration(nativeRoot), nativeRoot, "[\"Role.R\"]",
             new ArrayList<>()));
+    }
+
+    @Test
+    public void formScaleAcceptsFiniteNumbersOnly()
+    {
+        var form = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE.createForm();
+        for (String value : List.of("90", "90.5"))
+        {
+            var changes = new ArrayList<MetadataPropertyApplier.PreparedChange>();
+            assertNull(prepare(form, "scale", value, changes));
+            MetadataPropertyApplier.applyChanges(form, changes, null);
+            assertEquals(Double.parseDouble(value), form.getScale(), 0.0);
+        }
+        for (String value : List.of("bad", "NaN", "1e500"))
+        {
+            var changes = new ArrayList<MetadataPropertyApplier.PreparedChange>();
+            String error = prepare(form, "scale", value, changes);
+            assertTrue(error, error.contains("'" + value + "' is invalid for 'scale'. Supply a finite number"));
+            assertTrue(changes.isEmpty());
+        }
+    }
+
+    @Test
+    public void typedReferencesResolveAndRefetchMembers()
+    {
+        var factory = MdClassFactory.eINSTANCE;
+        Configuration config = factory.createConfiguration();
+        var doc = factory.createDocument();
+        doc.setName("Оплата");
+        config.getDocuments().add(doc);
+        var amount = factory.createDocumentAttribute();
+        amount.setName("Amount");
+        doc.getAttributes().add(amount);
+        var scope = MetadataScope.ofConfiguration(config);
+        var column = factory.createColumn();
+        var info = MetadataPropertyIntrospector.find(column, "references");
+        for (String address : List.of("Document.Оплата.Attribute.Amount", "Документ.Оплата.Реквизит.Amount"))
+        {
+            var changes = new ArrayList<MetadataPropertyApplier.PreparedChange>();
+            var prop = JsonParser.parseString("{\"value\":[\"" + address + "\"]}").getAsJsonObject();
+            assertNull(MetadataReferencePreparation.prepareManyReference(scope, "references", prop, info, changes));
+            var tx = org.mockito.Mockito.mock(com._1c.g5.v8.bm.core.IBmTransaction.class);
+            var fetched = factory.createDocumentAttribute();
+            org.mockito.Mockito.doReturn(fetched).when(tx).getObjectById(((com._1c.g5.v8.bm.core.IBmObject)amount).bmGetId());
+            MetadataPropertyApplier.applyChanges(column, changes, tx);
+            assertEquals(List.of(fetched), column.getReferences());
+        }
+        var task = factory.createTask();
+        task.setName("Work");
+        config.getTasks().add(task);
+        var assignee = factory.createAddressingAttribute();
+        assignee.setName("Assignee");
+        task.getAddressingAttributes().add(assignee);
+        var schedule = factory.createInformationRegister();
+        schedule.setName("Calendar");
+        config.getInformationRegisters().add(schedule);
+        var days = factory.createInformationRegisterResource();
+        days.setName("Days");
+        schedule.getResources().add(days);
+        var date = factory.createInformationRegisterDimension();
+        date.setName("Day");
+        schedule.getDimensions().add(date);
+        var register = factory.createCalculationRegister();
+        register.setSchedule(schedule);
+        checkMember(scope, register, "scheduleValue", days, amount);
+        checkMember(scope, register, "scheduleDate", date, amount);
+        checkMember(scope, task, "mainAddressingAttribute", assignee, amount);
+    }
+
+    private static void checkMember(MetadataScope scope, MdObject owner, String name, MdObject member, MdObject amount)
+    {
+        var infoForMember = MetadataPropertyIntrospector.find(owner, name);
+        var feature = infoForMember.feature;
+        String address = MetadataNodeResolver.resolvableAddressOf(member);
+        assertNotNull(name, address);
+        var changes = new ArrayList<MetadataPropertyApplier.PreparedChange>();
+        assertNull(MetadataReferencePreparation.prepareReferenceWith(null, scope, owner, name, address,
+            infoForMember, changes));
+        var tx = org.mockito.Mockito.mock(com._1c.g5.v8.bm.core.IBmTransaction.class);
+        org.mockito.Mockito.doReturn(member).when(tx)
+            .getObjectById(((com._1c.g5.v8.bm.core.IBmObject)member).bmGetId());
+        MetadataPropertyApplier.applyChanges(owner, changes, tx);
+        assertSame(member, owner.eGet(feature));
+        assertEquals(address, MetadataPropertyIntrospector.find(owner, name).valueIdentity);
+        String refusal = MetadataReferenceCheckPreparation.validateReferenceTarget(name, feature, amount,
+            "Document.Оплата.Attribute.Amount");
+        assertTrue(refusal, refusal.contains("requires a " + feature.getEType().getName()));
     }
 }

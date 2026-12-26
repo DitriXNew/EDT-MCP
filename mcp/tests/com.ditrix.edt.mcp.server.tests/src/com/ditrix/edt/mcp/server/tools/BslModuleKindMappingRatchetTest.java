@@ -203,8 +203,7 @@ public class BslModuleKindMappingRatchetTest
             "RecordSetModule.bsl", "ValueManagerModule.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
         expected.put(semantic + "SemanticUi.java", List.of("Module")); //$NON-NLS-1$ //$NON-NLS-2$
         expected.put(core + "tools/impl/GetMetadataObjectsTool.java", List.of("ManagerModule", "ManagerModule", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            "ObjectModule", "ObjectModule", "commandModule", "managerModule", "objectModule", "recordSetModule", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
-            "valueManagerModule")); //$NON-NLS-1$
+            "ObjectModule", "ObjectModule")); //$NON-NLS-1$
         // A dummy URI for the BSL resource-service lookup; it names no real module.
         expected.put(core + "utils/BslModuleUtils.java", List.of("/nopr/module.bsl")); //$NON-NLS-1$ //$NON-NLS-2$
         expected.put(core + "utils/BslCallTargetResolver.java", List.of("ManagerModule.bsl", "Module.bsl", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$

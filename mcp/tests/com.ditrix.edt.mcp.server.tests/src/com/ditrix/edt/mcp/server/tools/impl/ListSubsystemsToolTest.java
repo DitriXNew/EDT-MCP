@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.tools.impl;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -163,5 +164,27 @@ public class ListSubsystemsToolTest
             assertNotNull(result);
             fixture.assertWindowedReadsStayedOnCaller(false);
         }
+    }
+
+    @Test
+    public void sizeBoundariesAdvanceOnlyPastCompleteSubsystemRows()
+    {
+        var first = new ListSubsystemsTool.SubsystemRow();
+        first.fqn = "Subsystem.First";
+        first.comment = "x".repeat(60_000);
+        var second = new ListSubsystemsTool.SubsystemRow();
+        second.fqn = "Subsystem.Второй";
+        second.comment = first.comment;
+        var rows = java.util.List.of(first, second);
+        String page = ListSubsystemsTool.formatOutput("P", rows, 2, 0, "en", true, "");
+        assertTrue(page.contains("2 subsystems (showing 1-1 of 2; next page: offset=1)"));
+        assertTrue(page.contains("| Subsystem.First |"));
+        assertFalse(page.contains(second.fqn));
+        String last = ListSubsystemsTool.formatOutput("P", rows, 2, 1, "en", true, "");
+        assertTrue(last.contains("2 subsystems (showing 2-2 of 2)"));
+        assertTrue(last.contains("| Subsystem.Второй |"));
+        assertFalse(last.contains(first.fqn));
+        String past = ListSubsystemsTool.formatOutput("P", rows, 2, Integer.MAX_VALUE, "en", true, "");
+        assertTrue(past.contains("offset past the last of 2 rows; start at offset=0"));
     }
 }
