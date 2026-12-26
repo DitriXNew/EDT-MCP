@@ -335,10 +335,10 @@ def previous(args: argparse.Namespace, version: str, java: Path | None, prepared
                     cached = json.loads(ready.read_text(encoding="utf-8"))
                 except ValueError:  # written only in part: scanned again
                     cached = None
-                if cached and cached.get("scanner") != report.scanner_id():
-                    print(f"The saved report of {prev} was made by another version of the scanner: scanning it again.", flush=True)
-                elif cached and not cut_short(cached):
-                    return cached  # a report cut short is scanned again
+                why = report.unusable(cached)
+                if why is None:
+                    return cached
+                print(f"The saved report of {prev} {why}: scanning it again.", flush=True)
             old_home, old_source = prepared(prev)  # type: ignore[operator]
     except (SystemExit, OSError, urllib.error.URLError, ValueError, http.client.HTTPException) as e:
         raise Unavailable(str(e.code if isinstance(e, SystemExit) else e)) from e

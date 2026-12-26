@@ -41,6 +41,7 @@ class P(NamedTuple):
     test: Callable
     want: str
     sev: str = "major"
+    whole: dict[str, Any] | None = None  # arguments of the complete answer a page is a part of; given to the test as c
 
 
 def rows(text: str, head: str = "") -> list[dict[str, str]]:
@@ -96,6 +97,16 @@ def within(a: list[dict[str, str]], b: list[dict[str, str]]) -> bool:
     return not bag(a) - bag(b)
 
 
+def part(a: list[Any], b: list[Any]) -> bool:
+    """Structured items of a page are items of the whole answer, repeats counted."""
+    import json
+    return not Counter(json.dumps(x, ensure_ascii=False, sort_keys=True) for x in a) - Counter(json.dumps(x, ensure_ascii=False, sort_keys=True) for x in b)
+
+
+def sev(a: Answer, name: str) -> int:
+    return next(int(r["Count"]) for r in rows(a.t, "Severity") if r["Severity"] == name)
+
+
 def code(a: Answer) -> list[str]:
     """Lines of the code blocks."""
     return [x for blk in re.findall(r"```[^\n]*\n(.*?)```", a.t, re.S) for x in blk.splitlines() if x]
@@ -134,6 +145,16 @@ def doc(a: Answer) -> list[str]:
     return re.findall(r"^### (\S.*?) / ", a.text, re.M)
 
 
+# A refusal is an allowed answer only here: everywhere else an answer with an error passes no check of a parameter.
+MAY_REFUSE = {("get_form_layout_snapshot", "refresh")}
+
+
+def passes(e: P, a: Answer, b: Answer | None, c: Answer | None = None) -> bool:
+    if a.error and (e.tool, e.param) not in MAY_REFUSE:
+        return False
+    return bool(e.test(a, b, c) if e.whole is not None else e.test(a, b))
+
+
 def lineof(text: str, piece: str) -> int:
     return text[: text.index(piece)].count("\n") + 1
 
@@ -146,8 +167,8 @@ EFFECTS = [
     P("get_metadata_objects", "metadataType", {}, "Справочники", lambda a, b: set(col(a, "Type")) == {"Catalog"} and len(col(a, "Name")) == 5, "five catalogs"),
     P("get_metadata_objects", "nameFilter", {}, "НОМЕН", lambda a, b: sorted(col(a, "Name")) == ["Номенклатура", "НоменклатураПрисоединенныеФайлы", "ЦеныНоменклатуры"], "three names with 'номен' in any letter case"),
     P("get_metadata_objects", "textFilter", {}, "присоединенные", lambda a, b: col(a, "Name") == ["НоменклатураПрисоединенныеФайлы"], "the object is also found by a synonym with the letter ё"),
-    P("get_metadata_objects", "limit", {}, 3, lambda a, b: len(col(a, "Name")) == 3 and n(a) == n(b) and "offset=3" in a.text, "three rows, the total number and the next page"),
-    P("get_metadata_objects", "offset", {"limit": 3}, 3, lambda a, b: len(col(a, "Name")) == 3 and not set(col(a, "Name")) & set(col(b, "Name")), "the next three rows"),
+    P("get_metadata_objects", "limit", {}, 3, lambda a, b: len(rows(a.t, "Name")) == 3 and within(rows(a.t, "Name"), rows(b.t, "Name")) and n(a) == n(b) == len(rows(b.t, "Name")) and "offset=3" in a.text, "three of the rows, the total number and the next page"),
+    P("get_metadata_objects", "offset", {"limit": 3}, 3, lambda a, b, c: rows(a.t, "Name") == rows(c.t, "Name")[3:6] != [], "the fourth to sixth rows of the whole list", whole={}),
     P("get_metadata_objects", "language", {}, "ru", lambda a, b: "Заказ клиента" in a.text, "Russian synonyms"),
     P("get_metadata_details", "objectFqns", {}, ["Справочник.Договоры", "Catalog.Missing"], lambda a, b: "Сумма договора" in a.text and "Catalog.Missing" in a.text and "ERROR" in a.text, "the catalog card and an error row about the second name"),
     P("get_metadata_details", "full", {"objectFqns": [ORDER]}, True, lambda a, b: "AccumulationRegister.ТоварыНаСкладах" in a.text and not less(a, b), "register records and other properties"),
@@ -155,11 +176,11 @@ EFFECTS = [
     P("get_metadata_details", "language", {"objectFqns": ["Role.Менеджер"]}, "en", lambda a, b: "| Read |" in a.text and "| Чтение |" in b.text, "names of the rights in English"),
     P("get_metadata_details", "limit", {"objectFqns": ['XDTOPackage.ФорматОбмена.ObjectType."Заказ"']}, 1, lambda a, b: "Номер" in a.text and "Сумма" not in a.text and "Сумма" in b.text, "one property of the XDTO type"),
     P("get_metadata_details", "offset", {"objectFqns": ['XDTOPackage.ФорматОбмена.ObjectType."Заказ"']}, 1, lambda a, b: "Сумма" in a.text and "Номер" not in a.text.split("Properties", 1)[-1], "starting from the second property"),
-    P("get_metadata_details", "roleObjectOffset", {"objectFqns": ["Role.Менеджер"]}, 1, lambda a, b: "| Document.ЗаказПокупателя | Чтение | allowed" not in a.text and "| Document.ЗаказПокупателя | Чтение | allowed" in b.text, "objects after the first one"),
+    P("get_metadata_details", "roleObjectOffset", {"objectFqns": ["Role.Менеджер"]}, 1, lambda a, b: not [r for r in rows(a.t, "Right") if "Value" in r] and [r for r in rows(b.t, "Right") if "Value" in r] and rows(a.t, "Condition") == rows(b.t, "Condition") != [], "the rights of objects after the first one, the rest of the card kept"),
     P("get_metadata_details", "controlledMismatches", {"projectName": EXT, "objectFqns": ["Configuration"]}, True, lambda a, b: not a.error and a.text != b.text, "rows about controlled properties of the extension"),
     P("list_subsystems", "recursive", {}, False, lambda a, b: n(a) == 3 and n(b) == 6, "only the three top subsystems"),
     P("list_subsystems", "nameFilter", {}, "РОЗНИЦА", lambda a, b: col(a, "FQN") == ["Subsystem.Продажи.Subsystem.Розница"], "one nested subsystem"),
-    P("list_subsystems", "limit", {}, 2, lambda a, b: len(col(a, "FQN")) == 2 and n(a) == len(col(b, "FQN")), "two rows and the total number"),
+    P("list_subsystems", "limit", {}, 2, lambda a, b: len(rows(a.t, "FQN")) == 2 and within(rows(a.t, "FQN"), rows(b.t, "FQN")) and n(a) == n(b) == len(rows(b.t, "FQN")), "two of the rows and the total number"),
     P("list_subsystems", "language", {}, "ru", lambda a, b: "Продажи и клиенты" in a.text, "Russian synonyms"),
     P("get_subsystem_content", "subsystemFqn", {}, "Подсистема.Продажи.Подсистема.Розница", lambda a, b: "Склады" in a.text and "ЗаказПокупателя" not in a.text, "the content of the nested subsystem"),
     P("get_subsystem_content", "recursive", {"subsystemFqn": "Subsystem.Продажи"}, True, lambda a, b: "Document.Оплата" in a.text and "Document.Оплата" not in b.text, "the content of nested subsystems is added"),
@@ -195,9 +216,9 @@ EFFECTS = [
     P("search_in_code", "caseSensitive", {"query": "пересчитать", "outputMode": "count"}, True, lambda a, b: n(a) == 0 and n(b) == 9, "no lines in lower case"),
     P("search_in_code", "isRegex", {"query": "Цены\\.Пере\\w+\\(\\)", "outputMode": "count"}, True, lambda a, b: n(a) == 6 and n(b) == 0, "six matches of the expression"),
     P("search_in_code", "limit", {"query": "Пересчитать", "outputMode": "lines"}, 2, lambda a, b: len(code(a)) == 2 and not Counter(code(a)) - Counter(code(b)) and n(a) == n(b) == len(code(b)), "two of the lines and the total number"),
-    P("search_in_code", "maxResults", {"query": "Пересчитать", "outputMode": "lines"}, 2, lambda a, b: a.t.count("Module:") == 2, "two lines"),
-    P("search_in_code", "offset", {"query": "Пересчитать", "outputMode": "files", "limit": 1}, 1, lambda a, b: PRICES in a.t and PRICES not in b.t, "the second file"),
-    P("search_in_code", "contextLines", {"query": "Возврат 1;"}, 0, lambda a, b: "Функция Курс" not in a.text and "Функция Курс" in b.text, "without neighbouring lines"),
+    P("search_in_code", "maxResults", {"query": "Пересчитать", "outputMode": "lines"}, 2, lambda a, b: len(code(a)) == 2 and not Counter(code(a)) - Counter(code(b)) and n(a) == n(b) == len(code(b)), "two of the lines and the total number"),
+    P("search_in_code", "offset", {"query": "Пересчитать", "outputMode": "files", "limit": 1}, 1, lambda a, b, c: rows(a.t, "fqn") == rows(c.t, "fqn")[1:2] != [] and PRICES in a.t, "the second file of the whole list", whole={"query": "Пересчитать", "outputMode": "files"}),
+    P("search_in_code", "contextLines", {"query": "Возврат 1;"}, 0, lambda a, b: "Возврат 1;" in a.text and "Функция Курс" not in a.text and "Функция Курс" in b.text, "the matching line without its neighbours"),
     P("search_in_code", "outputMode", {"query": "Пересчитать"}, "files", lambda a, b: sorted(int(x) for x in col(a, "Matching lines")) == [1, 8], "two files with the number of matches"),
     P("search_in_code", "metadataType", {"query": "Процедура", "outputMode": "files", "limit": 200}, "commonForms", lambda a, b: "CommonForm.ФормаВопроса" in a.t and PRICES not in a.t, "only common forms"),
     P("search_in_code", "objects", {"query": "Пересчитать", "outputMode": "count"}, ["запуск"], lambda a, b: n(a) == 8 and n(b) == 9, "only the module Запуск"),
@@ -208,9 +229,9 @@ EFFECTS = [
     P("search_in_dcs", "caseSensitive", {"query": "справочник.номенклатура", "outputMode": "count"}, True, lambda a, b: n(a) == 0 and n(b) == 1, "no matches in lower case"),
     P("search_in_dcs", "isRegex", {"query": "ВЫБРАТЬ\\s+Т", "outputMode": "count"}, True, lambda a, b: n(a) == 1 and n(b) == 0, "a match of the expression"),
     P("search_in_dcs", "outputMode", {"query": "Номенклатура"}, "files", lambda a, b: SCHEMA in a.text and "```" not in a.text, "a table of files"),
-    P("search_in_dcs", "contextLines", {"query": "Т.Ссылка"}, 0, lambda a, b: less(a, b), "without neighbouring lines"),
-    P("search_in_dcs", "limit", {"query": "name", "outputMode": "lines"}, 1, lambda a, b: len(re.findall(r":\d+: ", a.text)) == 1 < len(re.findall(r":\d+: ", b.text)), "one line"),
-    P("search_in_dcs", "offset", {"query": "name", "outputMode": "files"}, 1, lambda a, b: SCHEMA not in a.text and SCHEMA in b.text, "nothing after the last file"),
+    P("search_in_dcs", "contextLines", {"query": "Т.Ссылка"}, 0, lambda a, b: "Т.Ссылка" in a.text and less(a, b), "the matching line without its neighbours"),
+    P("search_in_dcs", "limit", {"query": "name", "outputMode": "lines"}, 1, lambda a, b: len(code(a)) == 1 < len(code(b)) and not Counter(code(a)) - Counter(code(b)) and n(a) == n(b) == len(code(b)), "one of the lines and the total number"),
+    P("search_in_dcs", "offset", {"query": "name", "outputMode": "files"}, 1, lambda a, b: SCHEMA not in a.text and SCHEMA in b.text and n(a) == n(b) > 0, "nothing after the last file, the total number kept"),
     P("search_in_dcs", "objects", {"query": "Номенклатура", "outputMode": "count"}, ["Missing"], lambda a, b: n(a) == 0 and n(b) == 1, "no files"),
     P("search_in_dcs", "objectFqns", {"query": "Номенклатура", "outputMode": "count"}, ["Отчет.АнализПродаж"], lambda a, b: n(a) == 1, "the schema of this report"),
     # relations
@@ -228,28 +249,28 @@ EFFECTS = [
     P("get_outgoing_structures", "fqn", {}, "ОбщийМодуль.РаботаСЗаказами", lambda a, b: any(s["keys"] == ["Дата", "Сумма"] for s in a.d["structures"]), "the keys 'Дата' and 'Сумма'"),
     P("get_outgoing_structures", "method", {"fqn": ORDERS}, "отправитьвобмен", lambda a, b: a.d["structureCount"] == 1 < b.d["structureCount"], "only this method"),
     P("get_outgoing_structures", "qualifier", {"fqn": ORDERS}, "Missing", lambda a, b: a.d["structureCount"] == 0 < b.d["structureCount"], "no calls"),
-    P("get_outgoing_structures", "limit", {"fqn": ORDERS}, 1, lambda a, b: a.d["structureCount"] == 1 and a.d["truncated"] is True, "one record and truncated"),
+    P("get_outgoing_structures", "limit", {"fqn": ORDERS}, 1, lambda a, b: len(a.d["structures"]) == a.d["structureCount"] == 1 < len(b.d["structures"]) and part(a.d["structures"], b.d["structures"]) and a.d["truncated"] is True, "one of the records and truncated"),
     P("get_outgoing_structures", "moduleType", {"fqn": ORDER}, "ObjectModule", lambda a, b: a.d["success"] and b.error, "the object module"),
     P("go_to_definition", "symbol", {}, "Справочник.Контрагенты", lambda a, b: "MetadataObject" in a.text and "Catalog.Контрагенты" in a.t, "the object and its modules"),
     P("go_to_definition", "fqn", {"symbol": "Курс"}, PRICES, lambda a, b: "Функция Курс" in a.text and b.error, "a method of the module; without fqn, a refusal"),
     P("go_to_definition", "moduleType", {"symbol": "ОбработкаПроведения", "fqn": ORDER}, "ObjectModule", lambda a, b: "ОбработатьЗаказ" in a.text, "a method of the object module"),
-    P("go_to_definition", "includeSource", {"symbol": "Цены.Курс"}, False, lambda a, b: "```" not in a.text and "```" in b.text, "without the method text"),
+    P("go_to_definition", "includeSource", {"symbol": "Цены.Курс"}, False, lambda a, b: "qualifiedName: Цены.Курс" in a.text and "```" not in a.text and "```" in b.text, "the definition without the method text"),
     P("get_symbol_info", "fqn", {"line": 2, "column": 8}, CALLS, lambda a, b: "Пересчитать" in a.text and "сколько цен изменилось" in a.text, "the description of the called function"),
     P("get_symbol_info", "line", {"fqn": CALLS, "column": 2}, 11, lambda a, b: "МодульЦен" in a.text, "the variable in line 11"),
     P("get_symbol_info", "column", {"fqn": CALLS, "line": 2}, 3, lambda a, b: "Цены" in a.text and "Пересчитать" not in a.text, "the module, not the method"),
     P("get_symbol_info", "moduleType", {"fqn": ORDER, "line": 2, "column": 20}, "ObjectModule", lambda a, b: "ОбработатьЗаказ" in a.text, "a call in the object module"),
     P("get_content_assist", "fqn", {"line": 2, "column": 7}, CALLS, lambda a, b: {"Курс", "Пересчитать"} <= heads(a), "methods of the module Цены"),
-    P("get_content_assist", "line", {"fqn": CALLS, "column": 7}, 25, lambda a, b: not {"Курс"} & heads(a), "another line gives other proposals"),
+    P("get_content_assist", "line", {"fqn": CALLS, "column": 7}, 25, lambda a, b: heads(a) and not {"Курс"} & heads(a), "another line gives other proposals"),
     P("get_content_assist", "column", {"fqn": CALLS, "line": 2}, 2, lambda a, b: "Пересчитать" not in heads(a) and a.d["totalProposals"] > 20, "the general list outside the module name"),
-    P("get_content_assist", "limit", {"fqn": CALLS, "line": 2, "column": 7}, 2, lambda a, b: a.d["returnedProposals"] == 2 and a.d["totalProposals"] == b.d["totalProposals"], "two proposals and the total number"),
-    P("get_content_assist", "offset", {"fqn": CALLS, "line": 2, "column": 7}, 2, lambda a, b: a.d["returnedProposals"] == b.d["returnedProposals"] - 2, "without the first two"),
+    P("get_content_assist", "limit", {"fqn": CALLS, "line": 2, "column": 7}, 2, lambda a, b: len(a.d["proposals"]) == a.d["returnedProposals"] == 2 and part(a.d["proposals"], b.d["proposals"]) and a.d["totalProposals"] == b.d["totalProposals"] == len(b.d["proposals"]), "two of the proposals and the total number"),
+    P("get_content_assist", "offset", {"fqn": CALLS, "line": 2, "column": 7}, 2, lambda a, b: a.d["proposals"] == b.d["proposals"][2:] != [] and a.d["returnedProposals"] == len(a.d["proposals"]), "the proposals after the first two"),
     P("get_content_assist", "contains", {"fqn": CALLS, "line": 2, "column": 7}, "курс", lambda a, b: heads(a) == {"Курс"}, "only Курс"),
     P("get_content_assist", "moduleType", {"fqn": ORDER, "line": 2, "column": 18}, "ObjectModule", lambda a, b: "ОбработатьЗаказ" in heads(a), "methods of the module РаботаСЗаказами"),
     P("get_content_assist", "extendedDocumentation", {"fqn": CALLS, "line": 2, "column": 7}, True, lambda a, b: len(a.full()) > len(b.full()), "proposals with descriptions", "minor"),
     # queries, forms, DCS
     P("validate_query", "queryText", {}, BAD_QUERY, lambda a, b: a.d["valid"] is False and "НетТакого" in a.full(), "an error: there is no field НетТакого"),
     P("validate_query", "fqn", {}, ORDERS, lambda a, b: a.d["foundCount"] == 1 and a.d["queries"][0]["valid"] is True, "the query of the module is validated"),
-    P("validate_query", "method", {"fqn": ORDERS}, "РассчитатьСумму", lambda a, b: not a.d.get("queries") and b.d.get("queries"), "there are no queries in this method"),
+    P("validate_query", "method", {"fqn": ORDERS}, "РассчитатьСумму", lambda a, b: a.d.get("queries") == [] and b.d.get("queries"), "there are no queries in this method"),
     P("validate_query", "moduleType", {"fqn": ORDER}, "ObjectModule", lambda a, b: not a.error and b.error, "the object module"),
     P("validate_query", "includeFields", {"queryText": "ВЫБРАТЬ К.ИНН ИЗ Справочник.Контрагенты КАК К"}, True, lambda a, b: "ОсновнойДоговор" in a.full() and "ОсновнойДоговор" not in b.full(), "fields of the source"),
     P("validate_query", "dcsMode", {"queryText": "ВЫБРАТЬ К.ИНН ИЗ Справочник.Контрагенты КАК К {ГДЕ К.ИНН КАК ИНН}"}, True, lambda a, b: a.d["valid"] is True and a.d["dcsMode"] is True, "the DCS mode"),
@@ -258,7 +279,7 @@ EFFECTS = [
     P("get_form_layout_snapshot", "refresh", {"fqn": FORM}, True, lambda a, b: "success: true" in a.text or a.error, "the snapshot is rebuilt, or a refusal"),
     P("template_content", "fqn", {"method": "read"}, "ОбщийМакет.МакетПечати", lambda a, b: [x["name"] for x in a.d["template"]["areas"]] == ["Шапка", "Строка"], "the areas Шапка and Строка"),
     P("template_content", "areaName", {"method": "read", "fqn": "CommonTemplate.МакетПечати"}, "строка", lambda a, b: [c.get("text") or c.get("parameter") for c in a.d["template"]["cells"]] == ["Покупатель", "Контрагент"], "two cells of the area"),
-    P("template_content", "limit", {"method": "read", "fqn": "CommonTemplate.МакетПечати"}, 1, lambda a, b: len(a.d["template"]["cells"]) == 1 and a.d["template"]["nextOffset"] == 1, "one cell and the next page"),
+    P("template_content", "limit", {"method": "read", "fqn": "CommonTemplate.МакетПечати"}, 1, lambda a, b: len(a.d["template"]["cells"]) == 1 < len(b.d["template"]["cells"]) and part(a.d["template"]["cells"], b.d["template"]["cells"]) and a.d["template"]["nextOffset"] == 1, "one of the cells and the next page"),
     P("template_content", "offset", {"method": "read", "fqn": "CommonTemplate.МакетПечати"}, 2, lambda a, b: [c.get("parameter") for c in a.d["template"]["cells"]] == ["Контрагент"], "the third cell"),
     P("template_content", "method", {"projectName": None}, "help", lambda a, b: "Methods" in a.full() and not a.error, "the help text"),
     P("get_template_screenshot", "fqn", {}, "CommonTemplate.МакетПечати", lambda a, b: len(a.image) > 100, "an image of the template"),
@@ -267,38 +288,38 @@ EFFECTS = [
     P("dcs", "fqn", {"action": "get", "type": "dynamicList"}, LIST + ".Attribute.Список", lambda a, b: f"{LIST}.Attribute.Список#/listSettings" in col(a, "Address"), "the dynamic list of the form with its list settings"),
     P("dcs", "format", {"action": "get", "type": "schema", "fqn": SCHEMA}, "xml", lambda a, b: "<DataCompositionSchema" in a.full(), "the schema XML"),
     P("dcs", "limit", {"action": "get", "type": "schema", "fqn": SCHEMA, "format": "xml"}, 200, lambda a, b: '"hasMore": true' in js(a) and '"hasMore": true' not in js(b), "a part of the XML and hasMore"),
-    P("dcs", "offset", {"action": "get", "type": "schema", "fqn": SCHEMA, "format": "xml"}, 200, lambda a, b: "<?xml" not in js(a) and "<?xml" in js(b), "the XML from character 200"),
+    P("dcs", "offset", {"action": "get", "type": "schema", "fqn": SCHEMA, "format": "xml"}, 200, lambda a, b: a.d["xml"] and b.d["xml"][200:200 + len(a.d["xml"])] == a.d["xml"], "the XML from character 200"),
     # errors and checks
     P("get_project_errors", "severity", {}, "ERRORS", lambda a, b: 0 < n(a) < n(b) and "undefined-function" in a.text, "only errors"),
     P("get_project_errors", "checkId", {}, "undefined-function", lambda a, b: set(col(a, "Check code")) == {"undefined-function"}, "only this check"),
     P("get_project_errors", "objects", {}, ["CommonModule.Сложный"], lambda a, b: col(a, "Location") and all("Сложный" in x for x in col(a, "Location")), "only the module Сложный"),
     P("get_project_errors", "objectFqns", {}, [TRICKY, "Catalog.Missing"], lambda a, b: "Подождать" in a.full() and "Catalog.Missing" in a.full(), "issues of the module and the list of names not found"),
     P("get_project_errors", "modules", {}, [{"fqn": TRICKY}], lambda a, b: "Подождать" in a.text and "РаботаСЗаказами.Модуль" not in a.text, "issues of this module"),
-    P("get_project_errors", "limit", {}, 2, lambda a, b: len(col(a, "Check code")) == 2 and n(a) == n(b), "two rows and the total number"),
+    P("get_project_errors", "limit", {}, 2, lambda a, b: len(rows(a.t, "Check code")) == 2 and within(rows(a.t, "Check code"), rows(b.t, "Check code")) and n(a) == n(b), "two of the rows and the total number"),
     P("get_project_errors", "offset", {"limit": 4}, 2, lambda a, b: rows(a.t, "Check code")[:2] == rows(b.t, "Check code")[2:4] != [] and n(a) == n(b), "the third and fourth rows"),
     P("get_project_errors", "responseFormat", {"limit": 5}, "detailed", lambda a, b: "Has docs" in a.text and "Has docs" not in b.text, "the Has docs column"),
     P("get_problem_summary", "groupBy", {}, "check", lambda a, b: "common-module-type" in a.text and "common-module-type" not in b.text, "counts by check"),
     P("get_problem_summary", "top", {"groupBy": "check"}, 2, lambda a, b: "top 2" in a.text or len(rows(a.text, "Check code")) <= 3, "two groups"),
-    P("get_problem_summary", "severity", {}, "ERRORS", lambda a, b: a.text != b.text, "counts of errors only"),
+    P("get_problem_summary", "severity", {}, "ERRORS", lambda a, b: severities(a) == sev(a, "ERRORS") == sev(b, "ERRORS") > 0, "counts of errors only"),
     P("get_problem_summary", "checkId", {}, "undefined-function", lambda a, b: severities(a) == 1 < severities(b), "one issue"),
-    P("get_problem_summary", "modules", {}, [{"fqn": TRICKY}], lambda a, b: a.text != b.text and not a.error, "counts for the module"),
+    P("get_problem_summary", "modules", {}, [{"fqn": TRICKY}], lambda a, b: 0 < severities(a) < severities(b), "counts for the module"),
     P("get_check_description", "checkId", {}, "common-module-type", lambda a, b: "common-module-type" in a.text, "the check description"),
     P("project_checks", "checkIds", {"action": "list"}, ["module-unused-local-variable"], lambda a, b: a.d["total"] == 1, "one check"),
-    P("project_checks", "limit", {"action": "list"}, 2, lambda a, b: a.d["returned"] == 2 and a.d["total"] > 200, "two checks and the total number"),
-    P("project_checks", "offset", {"action": "list", "limit": 2}, 2, lambda a, b: a.d["checks"][0]["checkId"] != b.d["checks"][0]["checkId"], "the next two"),
+    P("project_checks", "limit", {"action": "list"}, 2, lambda a, b: len(a.d["checks"]) == a.d["returned"] == 2 and part(a.d["checks"], b.d["checks"]) and a.d["total"] == b.d["total"] > 200, "two of the checks and the total number"),
+    P("project_checks", "offset", {"action": "list", "limit": 2}, 2, lambda a, b, c: a.d["checks"] == c.d["checks"][2:4] != [], "the third and fourth checks of the whole list", whole={"action": "list", "limit": 4}),
     P("project_checks", "onlyCustomized", {"action": "list"}, True, lambda a, b: a.d["total"] == 0, "no customized checks"),
     P("project_checks", "action", {}, "profiles", lambda a, b: a.d["profiles"][0]["name"] == "Default", "profiles"),
     P("get_markers", "markerKind", {}, "bookmark", lambda a, b: n(a) == 0 and n(b) == 2, "no bookmarks, two task markers"),
     P("get_markers", "priority", {}, "high", lambda a, b: n(a) == 1 and "FIXME" in a.text, "one FIXME marker"),
     P("get_markers", "objects", {}, ["Цены"], lambda a, b: n(a) == 0 and n(b) == 2, "no task markers in this module"),
     P("get_markers", "objectFqns", {}, [ORDERS], lambda a, b: n(a) == 2, "two task markers of the module"),
-    P("get_markers", "limit", {}, 1, lambda a, b: len(col(a, "Type")) == 1, "one row"),
+    P("get_markers", "limit", {}, 1, lambda a, b: len(rows(a.t, "Type")) == 1 < len(rows(b.t, "Type")) and within(rows(a.t, "Type"), rows(b.t, "Type")), "one of the rows"),
     # help and server
     P("get_platform_documentation", "typeName", {}, "ТаблицаЗначений", lambda a, b: "ValueTable" in a.text and "CopyColumns" in a.text, "the type by its Russian name"),
     P("get_platform_documentation", "category", {"typeName": "СтрНайти"}, "builtin", lambda a, b: "StrFind" in a.text and b.error, "a global function"),
     P("get_platform_documentation", "memberName", {"typeName": "Array"}, "Добавить", lambda a, b: doc(a) == ["Add"], "one method"),
     P("get_platform_documentation", "memberType", {"typeName": "ValueTable"}, "property", lambda a, b: "## Properties" in a.text and "## Methods" not in a.text, "only properties"),
-    P("get_platform_documentation", "limit", {"typeName": "ValueTable"}, 3, lambda a, b: len(re.findall(r"^### ", a.text, re.M)) == 3 < len(re.findall(r"^### ", b.text, re.M)), "three records"),
+    P("get_platform_documentation", "limit", {"typeName": "ValueTable"}, 3, lambda a, b: len(re.findall(r"^### .*", a.text, re.M)) == 3 < len(re.findall(r"^### .*", b.text, re.M)) and not Counter(re.findall(r"^### .*", a.text, re.M)) - Counter(re.findall(r"^### .*", b.text, re.M)), "three of the records"),
     P("get_platform_documentation", "language", {"typeName": "Array", "responseFormat": "detailed"}, "ru", lambda a, b: "Добавляет" in a.text and "Добавляет" not in b.text, "the Russian description"),
     P("get_platform_documentation", "responseFormat", {"typeName": "Array"}, "detailed", lambda a, b: "Parameters" in a.text and "Parameters" not in b.text, "method parameters"),
     P("get_platform_documentation", "projectName", {"typeName": "Array"}, DEMO, lambda a, b: "Array" in a.text, "documentation for the project version"),
@@ -306,7 +327,7 @@ EFFECTS = [
     P("get_tool_guide", "mode", {"toolName": "modify_metadata"}, "summary", lambda a, b: less(a, b) and not a.error, "the list of sections"),
     P("get_tool_guide", "section", {"toolName": "list_modules"}, "Examples", lambda a, b: re.findall(r"^## (.+?) *$", a.text, re.M) == ["Examples"] and less(a, b), "one section"),
     P("get_tool_guide", "query", {"toolName": "list_modules"}, "truncation", lambda a, b: "truncation" in a.text.lower() and less(a, b), "places with this word"),
-    P("get_mcp_history", "limit", {}, 1, lambda a, b: a.d["returned"] == 1, "one record"),
+    P("get_mcp_history", "limit", {}, 1, lambda a, b: len(a.d["records"]) == a.d["returned"] == 1 < a.d["matched"], "one record of those matched"),
     P("get_mcp_history", "tool", {}, "list_projects", lambda a, b: {r["tool"] for r in a.d["records"]} == {"list_projects"}, "only this tool"),
     P("get_mcp_history", "status", {}, "error", lambda a, b: a.d["records"] and {r["status"] for r in a.d["records"]} == {"error"}, "only errors"),
     P("get_mcp_history", "minDurationMs", {}, 10 ** 7, lambda a, b: a.d["matched"] == 0, "there are no calls that long"),
@@ -330,7 +351,7 @@ EFFECTS = [
     P("get_event_log", "metadataContains", {"logDir": LOG}, "документ", lambda a, b: ev(a) == ["Изменён заказ", "Примечание"], "records about documents"),
     P("get_event_log", "commentContains", {"logDir": LOG}, "ИЗМЕНЁН", lambda a, b: ev(a) == ["Изменён заказ"], "the record with this word"),
     P("get_event_log", "session", {"logDir": LOG}, "7", lambda a, b: ev(a) == ["Примечание"], "the record of session 7"),
-    P("get_event_log", "limit", {"logDir": LOG}, 2, lambda a, b: a.d["returned"] == 2 and a.d["matched"] == 5, "two records out of five"),
+    P("get_event_log", "limit", {"logDir": LOG}, 2, lambda a, b: len(a.d["events"]) == a.d["returned"] == 2 and part(a.d["events"], b.d["events"]) and a.d["matched"] == len(b.d["events"]) == 5, "two of the five records"),
     P("get_event_log", "offset", {"logDir": LOG}, 4, lambda a, b: ev(a) == ["Примечание"], "the last record"),
     P("get_event_log", "order", {"logDir": LOG}, "date_desc", lambda a, b: ev(a) == ev(b)[::-1], "the reverse order"),
     P("get_tech_log", "path", {"mode": "events"}, TJ, lambda a, b: len(col(a, "Event")) == 5, "five events"),
@@ -351,8 +372,8 @@ EFFECTS = [
     P("manage_tech_log", "infobase", {"mode": "preview", "location": "scan/tl", "profile": "db"}, "ПробнаяБаза", lambda a, b: "ПробнаяБаза" in a.text, "a filter by infobase"),
     P("manage_tech_log", "historyHours", {"mode": "preview", "location": "scan/tl", "profile": "db"}, 13, lambda a, b: "13" in a.text and a.text != b.text, "13 hours of history"),
     P("manage_tech_log", "extraEvents", {"mode": "preview", "location": "scan/tl", "profile": "db"}, "TTIMEOUT", lambda a, b: "TTIMEOUT" in a.text and "TTIMEOUT" not in b.text, "the event is added"),
-    P("manage_tech_log", "plans", {"mode": "preview", "location": "scan/tl", "profile": "db"}, True, lambda a, b: a.text != b.text, "query plans"),
-    P("manage_tech_log", "dbmsLocks", {"mode": "preview", "location": "scan/tl", "profile": "locks"}, True, lambda a, b: a.text != b.text, "DBMS locks"),
+    P("manage_tech_log", "plans", {"mode": "preview", "location": "scan/tl", "profile": "db"}, True, lambda a, b: "<plansql" in a.text and "<plansql" not in b.text, "query plans"),
+    P("manage_tech_log", "dbmsLocks", {"mode": "preview", "location": "scan/tl", "profile": "locks"}, True, lambda a, b: "<dbmslocks" in a.text and "<dbmslocks" not in b.text, "DBMS locks"),
     P("manage_tech_log", "rotationMb", {"mode": "preview", "location": "scan/tl", "profile": "db"}, 77, lambda a, b: "77" in a.text and "77" not in b.text, "the file size"),
 ]
 

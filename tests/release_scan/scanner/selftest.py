@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from . import checks
-from .effects import EFFECTS
+from .effects import EFFECTS, passes
 from .lab import Lab
 
 
@@ -13,8 +13,9 @@ def run(lab: Lab) -> None:
         if not lab.has(e.tool, e.param) or e.param in lab.schema[e.tool]["required"] or e.value in ("ru", "Demo") or (e.tool, e.param) in OK:
             continue
         b = lab.call(e.tool, checks.with_project(lab, e.tool, e.rest))
+        c = lab.call(e.tool, checks.with_project(lab, e.tool, e.whole)) if e.whole is not None else None
         try:
-            if e.test(b, b):
+            if passes(e, b, b, c):
                 blind.append(f"{e.tool}.{e.param}")
         except Exception:  # noqa: BLE001 — the check is not supposed to pass on an answer without the parameter
             pass

@@ -749,10 +749,10 @@ class Install(unittest.TestCase):
 
 
 class Previous(unittest.TestCase):
-    def ask(self, *checks: dict, scanner: str | None = None) -> object:
+    def ask(self, *checks: dict, scanner: str | None = None, **over: object) -> object:
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "1.0.0").mkdir()
-            saved = rep("1.0.0", *checks)
+            saved = {**rep("1.0.0", *checks), **over}
             saved["scanner"] = scanner or saved["scanner"]
             (Path(d) / "1.0.0" / "report.json").write_text(json.dumps(saved), encoding="utf-8")
             args = argparse.Namespace(baseline="1.0.0", release=None, site=None, baseline_site=None, out=Path(d), fresh=False, keep=False, quick=False)
@@ -866,6 +866,9 @@ class Previous(unittest.TestCase):
                 scan.scan, scan.save = real, save  # type: ignore[assignment]
         self.assertEqual(seen, ["scan"])
 
+    def test_a_saved_report_with_nothing_in_it_is_scanned_again(self) -> None:
+        self.assertEqual(self.ask(check("a"), schema={}, answers={}), "scanned again")
+
     def test_a_report_cut_short_is_scanned_again(self) -> None:
         self.assertEqual(self.ask(check("server.hung", "fail")), "scanned again")
         self.assertEqual(self.ask(check("scanner.answers.1", **CRASH)), "scanned again")
@@ -918,6 +921,31 @@ class Effects(unittest.TestCase):
         b = md(head + "Occurrences: 5\n\n" + table)
         self.assertTrue(e.test(md(head + "Occurrences: 5 (1-2 of 5)\n\n" + "\n".join(top[:4])), b))
         self.assertFalse(e.test(md(head + "Occurrences: 2 (1-2 of 2)\n\n" + "\n".join(top[:4])), b))
+
+    def test_an_answer_with_an_error_passes_no_parameter_check(self) -> None:
+        from scanner.effects import passes
+        e = effect("go_to_definition", "includeSource")
+        b = md("---\nqualifiedName: Цены.Курс\n---\n```bsl\nФункция Курс()\n```")
+        self.assertTrue(passes(e, md("---\nqualifiedName: Цены.Курс\n---\n"), b))
+        self.assertFalse(passes(e, Answer({"result": {"content": [{"type": "text", "text": "Object not found"}], "isError": True}}), b))
+        self.assertFalse(passes(e, md(""), b), "an empty answer has no definition")
+        refresh = effect("get_form_layout_snapshot", "refresh")
+        self.assertTrue(passes(refresh, Answer({"result": {"content": [{"type": "text", "text": "busy"}], "isError": True}}), b), "here a refusal is allowed")
+
+    def test_a_page_of_repeated_or_invented_rows_fails(self) -> None:
+        from scanner.effects import passes
+        names = [f"N{i}" for i in range(8)]
+        table = lambda xs: "| Type | Name |\n| --- | --- |\n" + "".join(f"| Catalog | {x} |\n" for x in xs)
+        whole = md("Total: 8\n\n" + table(names))
+        limit, offset = effect("get_metadata_objects", "limit"), effect("get_metadata_objects", "offset")
+        self.assertTrue(passes(limit, md("Total: 8 (offset=3)\n\n" + table(names[:3])), whole))
+        self.assertFalse(passes(limit, md("Total: 8 (offset=3)\n\n" + table(names[:1] * 3)), whole))
+        self.assertTrue(passes(offset, md("Total: 8\n\n" + table(names[3:6])), md(table(names[:3])), whole))
+        self.assertFalse(passes(offset, md("Total: 8\n\n" + table(["X1", "X2", "X3"])), md(table(names[:3])), whole))
+        events = effect("get_event_log", "limit")
+        full = Answer({"result": {"content": [{"type": "text", "text": "OK - "}], "structuredContent": {"events": [{"n": i} for i in range(5)], "returned": 5, "matched": 5}}})
+        empty = Answer({"result": {"content": [{"type": "text", "text": "OK - "}], "structuredContent": {"events": [], "returned": 2, "matched": 5}}})
+        self.assertFalse(passes(events, empty, full), "counters alone are not the records")
 
     def test_lines_shown_are_lines_of_the_whole_answer(self) -> None:
         e = effect("search_in_code", "limit")
