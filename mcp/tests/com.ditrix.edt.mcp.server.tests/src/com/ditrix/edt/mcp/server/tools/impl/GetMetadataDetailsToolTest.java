@@ -117,7 +117,8 @@ public class GetMetadataDetailsToolTest
                 role.setRights(matrix);
                 fixture.config.getRoles().add(role);
             }
-            String first = fixture.call(tool, Map.of("objectFqns", "[\"Catalog.Товары\"]", "right", "Read", "limit", "1"));
+            String first = fixture.callWindowed(tool, Map.of("objectFqns", "[\"Catalog.Товары\"]", "right", "Read", "limit", "1"));
+            fixture.assertWindowedReadsStayedOnCaller(false);
             assertTrue(first, first.contains("**Roles:** 2 (showing 1-1 of 2; next page: offset=1)"));
             assertTrue(first, first.contains("| Role.Sales | Read | allowed | set rights for new objects | no |"));
             assertFalse(first, first.contains("Кассир"));

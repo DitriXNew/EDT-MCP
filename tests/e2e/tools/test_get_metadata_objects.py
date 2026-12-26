@@ -86,12 +86,29 @@ def test_search_member_and_form_item_addresses():
     first = call("get_metadata_objects", args)
     assert_ok(first, "member matches")
     assert_contains(first.text, "| Catalog.Catalog.Attribute.Attribute | Name |", "metadata attribute")
+    assert_contains(first.text, "**Incomplete:** page limit reached", "one extra hit proves another page")
+    assert_contains(first.text, "Form models opened: 1. The total is unknown.", "scan coverage")
+    assert_contains(first.text, "Narrow with metadataType or nameFilter", "recovery")
+    assert_contains(first.text, "**Found so far:** 2 matches (showing 1-1 of at least 2; next page: offset=1)",
+                    "the lookahead is a lower bound")
+    assert_not_contains(first.text, "**Total:**", "no exact count on an unfinished walk")
     assert_contains(first.text, "next page: offset=1", "more hits in the form")
     assert_not_contains(first.text, ".Form.ItemForm.Field.Attribute", "later page")
     second = call("get_metadata_objects", dict(args, offset=1))
     assert_ok(second, "form items")
     assert_contains(second.text, "| Catalog.Catalog.Form.ItemForm.Field.Attribute | Name |", "form field")
     assert_not_contains(second.text, "Catalog.Catalog.Attribute.Attribute", "previous page")
+    scoped = dict(args, nameFilter="cat", nameMatch="prefix", includeFormItems=False)
+    metadata = call("get_metadata_objects", scoped)
+    assert_ok(metadata, "owner-filtered metadata without form contents")
+    assert_contains(metadata.text, "**Total:** 1 matches", "only the attribute remains")
+    assert_contains(metadata.text, "| Catalog.Catalog.Attribute.Attribute | Name |", "matching owner")
+    assert_not_contains(metadata.text, ".Form.ItemForm.Field.", "items excluded")
+    assert_not_contains(metadata.text, "**Incomplete:**", "complete metadata-only scan")
+    excluded = call("get_metadata_objects", dict(scoped, nameFilter="talog"))
+    assert_ok(excluded, "owner prefix does not match")
+    assert_contains(excluded.text, "**Total:** 0 matches", "wrong owner prefix")
+    assert_not_contains(excluded.text, "Catalog.Catalog.Attribute.Attribute", "rejected owner")
     assert_no_diff()
 
 
@@ -122,6 +139,7 @@ def test_invalid_member_and_origin_filters():
     for args, bad, fix in [({"origin": "base"}, "base", "adopted"),
                            ({"nameMatch": "exact"}, "exact", "prefix"),
                            ({"nameMatch": "prefix"}, "prefix", "nameFilter"),
+                           ({"includeFormItems": False}, "includeFormItems", "searchMembers"),
                            ({"searchMembers": True}, "searchMembers", "textFilter")]:
         result = call("get_metadata_objects", dict(args, projectName=PROJECT))
         assert_error_quality(assert_error(result, bad), names=[bad], suggests=[fix])

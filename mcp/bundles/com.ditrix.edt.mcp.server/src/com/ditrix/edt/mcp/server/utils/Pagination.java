@@ -93,12 +93,18 @@ public final class Pagination
      */
     public static String pageNotice(int offset, int shown, int total)
     {
+        return pageNotice(offset, shown, total, true);
+    }
+
+    /** An unfinished scan only knows a lower bound. Offer another page only for confirmed rows. */
+    public static String pageNotice(int offset, int shown, int total, boolean exact)
+    {
         if (offset <= 0 && shown >= total)
         {
             return ""; //$NON-NLS-1$
         }
         StringBuilder notice = new StringBuilder(" (showing ").append(offset + 1).append('-') //$NON-NLS-1$
-            .append(offset + shown).append(" of ").append(total); //$NON-NLS-1$
+            .append(offset + shown).append(exact ? " of " : " of at least ").append(total); //$NON-NLS-1$
         if (offset + shown < total)
         {
             notice.append("; next page: offset=").append(offset + shown); //$NON-NLS-1$

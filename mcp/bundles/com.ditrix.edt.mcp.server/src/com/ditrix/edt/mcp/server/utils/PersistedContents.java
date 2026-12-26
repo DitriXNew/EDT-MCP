@@ -12,6 +12,7 @@ import java.util.Deque;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.function.BooleanSupplier;
 
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
@@ -69,6 +70,11 @@ public final class PersistedContents
      */
     public static List<EObject> of(EObject parent)
     {
+        return of(parent, () -> false);
+    }
+
+    private static List<EObject> of(EObject parent, BooleanSupplier stop)
+    {
         List<EObject> children = new ArrayList<>();
         if (parent == null)
         {
@@ -81,11 +87,19 @@ public final class PersistedContents
             {
                 continue;
             }
+            if (stop.getAsBoolean())
+            {
+                break;
+            }
             Object value = parent.eGet(reference);
             if (value instanceof List<?>)
             {
                 for (Object child : (List<?>)value)
                 {
+                    if (stop.getAsBoolean())
+                    {
+                        return children;
+                    }
                     if (child instanceof EObject)
                     {
                         children.add((EObject)child);
@@ -127,7 +141,13 @@ public final class PersistedContents
      */
     public static Iterable<EObject> descendants(EObject root)
     {
-        return () -> new DescendantIterator(root);
+        return descendants(root, () -> false);
+    }
+
+    /** For diagnostic scans that report incomplete results. The stop probe must stay true once set. */
+    static Iterable<EObject> descendants(EObject root, BooleanSupplier stop)
+    {
+        return () -> new DescendantIterator(root, stop);
     }
 
     /** Depth-first pre-order over the persisted containments, expanding a node only when reached. */
@@ -135,11 +155,14 @@ public final class PersistedContents
     {
         private final Deque<Iterator<EObject>> levels = new ArrayDeque<>();
 
-        DescendantIterator(EObject root)
+        private final BooleanSupplier stop;
+
+        DescendantIterator(EObject root, BooleanSupplier stop)
         {
-            if (root != null)
+            this.stop = stop;
+            if (root != null && !stop.getAsBoolean())
             {
-                levels.push(of(root).iterator());
+                levels.push(of(root, stop).iterator());
             }
         }
 
@@ -162,7 +185,7 @@ public final class PersistedContents
             }
             EObject node = levels.peek().next();
             // Descend BEFORE the siblings are resumed - that is what makes the order depth-first.
-            levels.push(of(node).iterator());
+            levels.push(of(node, stop).iterator());
             return node;
         }
     }

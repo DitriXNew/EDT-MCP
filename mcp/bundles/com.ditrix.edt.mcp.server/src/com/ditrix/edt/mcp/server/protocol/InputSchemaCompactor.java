@@ -200,7 +200,7 @@ public final class InputSchemaCompactor
         // items may leave moduleType out, which the item schema cannot state.
         keep.put("get_project_errors", asSet(OBJECTS, OBJECT_FQNS, "modules")); //$NON-NLS-1$ //$NON-NLS-2$
         // Name-only compatibility filter vs Name-or-localized-Synonym discovery filter.
-        keep.put("get_metadata_objects", asSet("nameFilter", "textFilter", "searchMembers")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        keep.put("get_metadata_objects", asSet("nameFilter", "textFilter", "searchMembers", "includeFormItems")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         // 'callers' vs 'callees' - the enum values alone do not say which way they point.
         // methodName is REQUIRED for callers/callees and optional only for the module-wide
         // 'outgoing' mode - a conditional the schema states nowhere. The committed

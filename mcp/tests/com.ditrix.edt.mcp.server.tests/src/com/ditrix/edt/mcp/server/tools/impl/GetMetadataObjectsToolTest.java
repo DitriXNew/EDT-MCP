@@ -38,6 +38,9 @@ import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.utils.HeadlessReadFixture;
 import com.ditrix.edt.mcp.server.utils.ExternalDataSourceFixtures;
 import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
+import com.ditrix.edt.mcp.server.utils.ReferenceSearchBound;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Tests for {@link GetMetadataObjectsTool}.
@@ -51,6 +54,145 @@ import com.ditrix.edt.mcp.server.utils.MetadataTypeUtils;
  */
 public class GetMetadataObjectsToolTest
 {
+    private static void addForms(HeadlessReadFixture fixture, String owner, Runnable onOpen)
+    {
+        var md = MdClassFactory.eINSTANCE;
+        var catalog = md.createCatalog();
+        catalog.setName(owner);
+        fixture.config.getCatalogs().add(catalog);
+        var factory = com._1c.g5.v8.dt.form.model.FormFactory.eINSTANCE;
+        for (int n = 1; n <= 4; n++)
+        {
+            var form = org.mockito.Mockito.spy(md.createCatalogForm());
+            form.setName("Item" + n);
+            catalog.getForms().add(form);
+            var content = factory.createForm();
+            var field = factory.createFormField();
+            field.setName("Marker" + n);
+            content.getItems().add(field);
+            org.mockito.Mockito.doAnswer(inv -> {
+                assertTrue("form opened outside BM", fixture.depth > 0);
+                onOpen.run();
+                return content;
+            }).when(form).getForm();
+        }
+    }
+
+    @Test
+    public void memberPageStaysOffUiAndStopsAfterLookahead() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            AtomicInteger opened = new AtomicInteger();
+            addForms(fixture, "Sales", opened::incrementAndGet);
+            var args = new HashMap<>(Map.of("metadataType", "Справочник", "textFilter", "Marker",
+                "searchMembers", "true", "limit", "1"));
+            var tool = new GetMetadataObjectsTool();
+            String first = fixture.callWindowed(tool, args);
+            assertTrue(first, first.contains("| Catalog.Sales.Form.Item1.Field.Marker1 | Name |"));
+            assertFalse(first, first.contains("Marker2"));
+            fixture.assertWindowedReadsStayedOnCaller(false);
+            assertEquals(2, opened.get());
+            assertTrue(first, first.contains("**Incomplete:** page limit reached"));
+            assertTrue(first, first.contains("total is unknown"));
+            assertTrue(first, first.contains("next page: offset=1"));
+            assertFalse(first, first.contains("**Total:**"));
+            args.put("offset", "1");
+            String next = fixture.call(tool, args);
+            assertTrue(next, next.contains("| Catalog.Sales.Form.Item2.Field.Marker2 | Name |"));
+            assertFalse(next, next.contains("Marker1"));
+            assertEquals(5, opened.get());
+        }
+    }
+
+    @Test
+    public void injectedDeadlineAndCancellationStopBeforeOpeningTheNextForm() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            AtomicInteger opened = new AtomicInteger();
+            AtomicLong clock = new AtomicLong();
+            addForms(fixture, "Товары", () -> {
+                opened.incrementAndGet();
+                clock.addAndGet(2_000_000L);
+            });
+            for (boolean cancel : List.of(false, true))
+            {
+                opened.set(0);
+                var tool = new GetMetadataObjectsTool()
+                {
+                    @Override
+                    ReferenceSearchBound scanBound(int limit)
+                    {
+                        return ReferenceSearchBound.of(limit, 1, clock::get, () -> cancel && opened.get() > 0);
+                    }
+                };
+                String page = fixture.call(tool, Map.of("metadataType", "Catalog", "textFilter", "Marker",
+                    "searchMembers", "true", "limit", "1", "offset", "10"));
+                assertEquals(page, 1, opened.get());
+                assertTrue(page, page.contains(cancel ? "**Incomplete:** cancelled" : "**Incomplete:** time budget exhausted"));
+                assertTrue(page, page.contains("0 top-level objects fully checked"));
+                assertTrue(page, page.contains("Form models opened: 1"));
+                assertTrue(page, page.contains("total is unknown"));
+                assertTrue(page, page.contains("metadataType or nameFilter"));
+                assertFalse(page, page.contains("**Total:**"));
+                assertFalse(page, page.contains("No metadata matches found"));
+                assertFalse(page, page.contains("past the last"));
+                assertFalse(page, page.contains("next page"));
+            }
+        }
+    }
+
+    @Test
+    public void deadlineKeepsConfirmedRowsWithoutInventingAContinuation() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            AtomicLong clock = new AtomicLong();
+            addForms(fixture, "Sales", () -> clock.addAndGet(1_000_000L));
+            var tool = new GetMetadataObjectsTool()
+            {
+                @Override
+                ReferenceSearchBound scanBound(int limit)
+                {
+                    return ReferenceSearchBound.of(limit, 2, clock::get);
+                }
+            };
+            String page = fixture.call(tool, Map.of("metadataType", "Catalog", "textFilter", "Marker",
+                "searchMembers", "true", "limit", "1"));
+            assertTrue(page, page.contains("**Incomplete:** time budget exhausted"));
+            assertTrue(page, page.contains("Form models opened: 2. The total is unknown."));
+            assertTrue(page, page.contains("| Catalog.Sales.Form.Item1.Field.Marker1 | Name |"));
+            assertFalse(page, page.contains("Marker2"));
+            assertFalse(page, page.contains("**Total:**"));
+            assertFalse(page, page.contains("next page"));
+        }
+    }
+
+    @Test
+    public void memberSearchFiltersOwnersBeforeOpeningFormsAndCanSkipContents() throws Exception
+    {
+        try (var fixture = new HeadlessReadFixture())
+        {
+            AtomicInteger opened = new AtomicInteger();
+            addForms(fixture, "OldSales", opened::incrementAndGet);
+            addForms(fixture, "Sales", opened::incrementAndGet);
+            var args = new HashMap<>(Map.of("metadataType", "Catalog", "textFilter", "Item",
+                "searchMembers", "true", "nameFilter", "sal", "nameMatch", "prefix", "includeFormItems", "false"));
+            String page = fixture.call(new GetMetadataObjectsTool(), args);
+            assertTrue(page, page.contains("**Total:** 4 matches"));
+            assertTrue(page, page.contains("| Catalog.Sales.Form.Item1 | Name |"));
+            assertFalse(page, page.contains("OldSales"));
+            assertEquals(0, opened.get());
+            args.put("includeFormItems", "true");
+            args.put("textFilter", "Marker");
+            String fields = fixture.call(new GetMetadataObjectsTool(), args);
+            assertTrue(fields, fields.contains("| Catalog.Sales.Form.Item4.Field.Marker4 | Name |"));
+            assertFalse(fields, fields.contains("OldSales"));
+            assertEquals(4, opened.get());
+        }
+    }
+
     @Test
     public void searchMembersFollowsExternalDataSourceTopObjects() throws Exception
     {
@@ -128,7 +270,9 @@ public class GetMetadataObjectsToolTest
             root.getSubsystems().add(root);
             String page = fixture.call(new GetMetadataObjectsTool(), Map.of("metadataType", "Subsystem",
                 "searchMembers", "true", "textFilter", "Sales"));
-            assertTrue(page, page.contains("**Total:** 1 matches"));
+            assertTrue(page, page.contains("**Found so far:** 1 matches"));
+            assertTrue(page, page.contains("The total is unknown."));
+            assertFalse(page, page.contains("**Total:**"));
             assertTrue(page, page.contains("| Subsystem.Sales | Name |"));
             assertTrue(page, page.contains("**Incomplete:** unavailable or cyclic metadata references: 1"));
         }

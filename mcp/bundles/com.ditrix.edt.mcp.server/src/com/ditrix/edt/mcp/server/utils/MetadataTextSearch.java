@@ -11,6 +11,7 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import org.eclipse.emf.ecore.EObject;
@@ -27,13 +28,28 @@ public final class MetadataTextSearch
 
     private final String needle;
     private final String language;
+    private final boolean includeFormItems;
+    private final BooleanSupplier stop;
+    private int openedForms;
     private int unavailableForms;
     private int unavailableObjects;
 
-    public MetadataTextSearch(String text, String language)
+    public MetadataTextSearch(String text, String language, boolean includeFormItems, BooleanSupplier stop)
     {
         needle = text.toLowerCase(Locale.ROOT);
         this.language = language;
+        this.includeFormItems = includeFormItems;
+        this.stop = stop;
+    }
+
+    public int openedForms()
+    {
+        return openedForms;
+    }
+
+    public int unavailableCount()
+    {
+        return unavailableForms + unavailableObjects;
     }
 
     public int unavailableForms()
@@ -51,7 +67,7 @@ public final class MetadataTextSearch
         var pending = new ArrayDeque<MdObject>();
         var seen = Collections.newSetFromMap(new IdentityHashMap<MdObject, Boolean>());
         pending.add(root);
-        while (!pending.isEmpty())
+        while (!pending.isEmpty() && !stop.getAsBoolean())
         {
             MdObject owner = pending.removeFirst();
             if (owner.eIsProxy() || !seen.add(owner))
@@ -60,21 +76,34 @@ public final class MetadataTextSearch
                 continue;
             }
             inspect(owner, accept);
-            for (EObject child : PersistedContents.descendants(owner))
+            for (EObject child : PersistedContents.descendants(owner, stop))
             {
+                if (stop.getAsBoolean())
+                {
+                    return;
+                }
                 if (child instanceof MdObject member)
                 {
                     inspect(member, accept);
                 }
+            }
+            if (stop.getAsBoolean())
+            {
+                return;
             }
             // ownsChildren includes ReferencedTopObjects and subsystem children, excluding membership lists.
             for (var ref : MetadataOrdering.collections(owner))
             {
                 if (!ref.isContainment() && MetadataOrdering.ownsChildren(owner, ref))
                 {
-                    for (MdObject child : MetadataOrdering.members(owner, ref))
+                    var children = MetadataOrdering.members(owner, ref);
+                    for (int n = 0; n < children.size(); n++)
                     {
-                        pending.addLast(child);
+                        if (stop.getAsBoolean())
+                        {
+                            return;
+                        }
+                        pending.addLast(children.get(n));
                     }
                 }
             }
@@ -101,7 +130,7 @@ public final class MetadataTextSearch
             }
             accept.accept(new Hit(address, field));
         }
-        if (member instanceof BasicForm form)
+        if (includeFormItems && member instanceof BasicForm form && !stop.getAsBoolean())
         {
             searchForm(form, MetadataNodeResolver.addressOf(member), field == null, accept);
         }
@@ -115,6 +144,11 @@ public final class MetadataTextSearch
             unavailableForms++;
             return;
         }
+        openedForms++;
+        if (stop.getAsBoolean())
+        {
+            return;
+        }
         if (checkTitle)
         {
             String title = translation(FormStructureReader.titlesOf(content), "Title");
@@ -123,8 +157,12 @@ public final class MetadataTextSearch
                 accept.accept(new Hit(address, title));
             }
         }
-        for (EObject item : PersistedContents.descendants(content))
+        for (EObject item : PersistedContents.descendants(content, stop))
         {
+            if (stop.getAsBoolean())
+            {
+                return;
+            }
             if (!(item instanceof FormItem))
             {
                 continue;
@@ -147,6 +185,10 @@ public final class MetadataTextSearch
     {
         for (var entry : values.entrySet())
         {
+            if (stop.getAsBoolean())
+            {
+                return null;
+            }
             if ((language == null || language.isBlank() || language.equalsIgnoreCase(entry.getKey()))
                 && matches(entry.getValue()))
             {

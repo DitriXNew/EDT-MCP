@@ -3761,6 +3761,10 @@
     "description": "Discover metadata objects available in a 1C configuration. Parameters and examples: get_tool_guide('get_metadata_objects').",
     "inputSchema": {
       "properties": {
+        "includeFormItems": {
+          "description": "With searchMembers, open form models for titles and items (default true). Set false for faster metadata-only searches.",
+          "type": "boolean"
+        },
         "language": {
           "type": "string"
         },
@@ -3796,11 +3800,11 @@
           "type": "string"
         },
         "searchMembers": {
-          "description": "Search objects, members and form items by textFilter (Name, Synonym, Comment, Title). All languages unless specified.",
+          "description": "Search names, comments, synonyms and form titles by textFilter. Optional nameFilter narrows owners. All languages unless specified.",
           "type": "boolean"
         },
         "textFilter": {
-          "description": "Case-insensitive substring matched against Name or Synonym selected by language; mutually exclusive with nameFilter",
+          "description": "Case-insensitive Name or localized Synonym. Combine with nameFilter only in searchMembers mode.",
           "type": "string"
         }
       },

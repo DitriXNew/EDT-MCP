@@ -21,6 +21,7 @@ import com.ditrix.edt.mcp.server.tools.metadata.details.MetadataDetailsRead;
 import com.ditrix.edt.mcp.server.utils.Pagination;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ReadToolExecution;
+import com.ditrix.edt.mcp.server.utils.ExecutingToolCall;
 import com.ditrix.edt.mcp.server.utils.ObjectRightRoles;
 
 /**
@@ -150,9 +151,10 @@ public class GetMetadataDetailsTool implements IMcpTool
                     + " Page roles with limit and offset.").toJson();
             }
             int size = Pagination.clampLimit(limit == 0 ? Pagination.DEFAULT_LIMIT : limit, Pagination.MAX_LIMIT);
-            return ReadToolExecution.dispatchReadTool(projectName, "Error reading object rights",
+            var cancelled = ExecutingToolCall.captureCancellation();
+            return ReadToolExecution.dispatchReadToolOnCaller(projectName, "Error reading object rights",
                 () -> ReadToolExecution.read(projectName, NAME,
-                    () -> ObjectRightRoles.read(projectName, objectFqns.get(0), right, size, Math.max(offset, 0))),
+                    () -> ObjectRightRoles.read(projectName, objectFqns.get(0), right, size, Math.max(offset, 0), cancelled)),
                 e -> ToolResult.error("Cannot read roles for " + objectFqns.get(0) + ": "
                     + PlatformFailures.describe(e) + ". Check project readiness and retry.").toJson());
         }

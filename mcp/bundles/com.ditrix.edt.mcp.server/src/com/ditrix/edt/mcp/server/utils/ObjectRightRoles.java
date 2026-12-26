@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
@@ -23,7 +24,8 @@ public final class ObjectRightRoles
 {
     private ObjectRightRoles() {}
 
-    public static String read(String projectName, String fqn, String name, int limit, int offset)
+    public static String read(String projectName, String fqn, String name, int limit, int offset,
+        BooleanSupplier cancelled)
     {
         var resolved = ProjectContext.resolveMetadataRoot(projectName);
         if (!resolved.ok())
@@ -52,11 +54,11 @@ public final class ObjectRightRoles
         {
             return RoleRightsWriter.rightNotFound(infos, object, name, fqn);
         }
-        return render(config.getRoles(), object, right, limit, offset, new BoundedJob.Deadline(10_000L));
+        return render(config.getRoles(), object, right, limit, offset, new BoundedJob.Deadline(10_000L), cancelled);
     }
 
     static String render(List<Role> roles, MdObject object, Right right, int limit, int offset,
-        BoundedJob.Deadline deadline)
+        BoundedJob.Deadline deadline, BooleanSupplier cancelled)
     {
         int total = roles.size();
         StringBuilder text = new StringBuilder("## Roles for ").append(MetadataNodeResolver.addressOf(object))
@@ -71,6 +73,10 @@ public final class ObjectRightRoles
         int shown = 0;
         while (shown < limit && offset + shown < total)
         {
+            if (cancelled.getAsBoolean())
+            {
+                return ToolResult.error("Role scan cancelled. Retry the same page with a smaller limit.").toJson();
+            }
             if (shown > 0 && deadline.remainingMs() == 0)
             {
                 break;

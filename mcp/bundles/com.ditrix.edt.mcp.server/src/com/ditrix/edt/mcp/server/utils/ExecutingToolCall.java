@@ -46,6 +46,14 @@ public final class ExecutingToolCall
         return () -> delivered(call);
     }
 
+    /** Poll from a cooperative scan, including when a BM callback runs on another thread. */
+    public static BooleanSupplier captureCancellation()
+    {
+        BooleanSupplier delivered = capture();
+        Thread caller = Thread.currentThread();
+        return () -> caller.isInterrupted() || Thread.currentThread().isInterrupted() || delivered.getAsBoolean();
+    }
+
     /**
      * Keeps the executing call's bodies out of the call history when it answers about a job of a tool whose own bodies
      * are kept out of it ({@link McpCallHistory#sensitive}): the job's result is that tool's answer.
