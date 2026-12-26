@@ -870,5 +870,53 @@ class Previous(unittest.TestCase):
         self.assertEqual(self.ask(check("scanner.answers.1", **CRASH)), "scanned again")
 
 
+def md(text: str) -> Answer:
+    return Answer({"result": {"content": [{"type": "text", "text": text}], "isError": False}})
+
+
+def effect(tool: str, param: str):
+    from scanner.effects import EFFECTS
+    return next(e for e in EFFECTS if (e.tool, e.param) == (tool, param))
+
+
+class Effects(unittest.TestCase):
+    """Parameter checks read data: rows, addresses and numbers, not the wording around them."""
+
+    MODULES = "| fqn | moduleType |\n| --- | --- |\n" + "".join(f"| CommonModule.M{i} | Module |\n" for i in range(5))
+
+    def test_the_count_is_read_whatever_the_words_around_it(self) -> None:
+        from scanner.effects import n
+        self.assertEqual(n(md("## Lines 2026\n\n| a |\n| 7 |\n\nSeen so far: 12 of them")), 12)
+        self.assertEqual(n(md("**Found:** 0 markers")), 0)
+        with self.assertRaises(ValueError):
+            n(md("## Nothing 5\n\n```\nline 3\n```"))
+
+    def test_a_row_repeated_or_replaced_is_not_one_of_the_rows(self) -> None:
+        e = effect("list_modules", "limit")
+        b = md("Total: 5\n\n" + self.MODULES)
+        top = self.MODULES.splitlines()
+        self.assertTrue(e.test(md("Total: 5, shown 3\n\n" + "\n".join(top[:2] + top[4:1:-1])), b))
+        self.assertFalse(e.test(md("Total: 5, shown 3\n\n" + "\n".join(top[:4] + top[3:4])), b))
+        self.assertFalse(e.test(md("Total: 5, shown 3\n\n" + "\n".join(top[:4] + ["| CommonModule.Other | Module |"])), b))
+        self.assertFalse(e.test(md("Total: 3\n\n" + "\n".join(top[:5])), b))
+
+    def test_references_from_code_are_told_from_those_of_metadata_by_their_rows(self) -> None:
+        e = effect("find_references", "scope")
+        meta = "# References\n\n- Configuration - Common modules - commonModules\n"
+        apart = "\n### Covered by a type set\n\n- EventSubscription.S - source DefinedType.T - event OnWrite\n"
+        b = md(meta + "\n### In code\n\n- CommonModule.Run Module [Line 2; Line 6]\n" + apart)
+        self.assertTrue(e.test(md(meta + apart), b))
+        self.assertFalse(e.test(b, b))
+        self.assertFalse(e.test(md("# References\n" + apart), b))
+
+    def test_lines_shown_are_lines_of_the_whole_answer(self) -> None:
+        e = effect("search_in_code", "limit")
+        lines = [f"CommonModule.Run Module:{i} [Procedure P]: Calc();" for i in range(1, 10)]
+        b = md("Total: 9 matching lines in 2 files\n\n```text\n" + "\n".join(lines) + "\n```")
+        self.assertTrue(e.test(md("Total: 9 (2 shown)\n\n```text\n" + "\n".join(lines[3:5]) + "\n```"), b))
+        self.assertFalse(e.test(md("Total: 9 (2 shown)\n\n```text\n" + lines[0] + "\nCommonModule.Run Module:99 [Procedure P]: Calc();\n```"), b))
+        self.assertFalse(e.test(b, b))
+
+
 if __name__ == "__main__":
     unittest.main()

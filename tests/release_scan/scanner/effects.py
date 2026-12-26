@@ -8,6 +8,7 @@ projectName is filled in automatically. A parameter missing here is marked "no c
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any, Callable, NamedTuple
 
 from . import model as m
@@ -62,8 +63,54 @@ def col(a: Answer, name: str) -> list[str]:
     return [r[name] for r in rows(a.t, name)]
 
 
-def n(a: Answer, rx: str = r"\*\*(?:Total|Found|References shown|Total references found|Total matching lines|Total distinct targets|Total calls found):?\*\*:? *\**(\d+)") -> int:
-    return int(re.search(rx, a.text)[1])  # type: ignore[index]
+def n(a: Answer) -> int:
+    """The count an answer reports: its first number outside headings, tables, quotes and code, whatever the words around it."""
+    block = False
+    for line in a.text.splitlines():
+        if line.startswith("```"):
+            block = not block
+        elif not block and not line.lstrip().startswith(("#", "|", ">")):
+            hit = re.search(r"(?<!\w)\d+(?!\w)", line)
+            if hit:
+                return int(hit[0])
+    raise ValueError("the answer reports no number")
+
+
+def says(a: Answer, k: int) -> bool:
+    """The number k is in the answer outside tables and code."""
+    prose = re.sub(r"```.*?```", "", a.text, flags=re.S)
+    return any(re.search(rf"(?<!\w){k}(?!\w)", line) for line in prose.splitlines() if not line.lstrip().startswith("|"))
+
+
+def bag(rs: list[dict[str, str]]) -> Counter:
+    """Table rows as a multiset, without the running number: a repeated or replaced row is seen, an order nobody promised is not."""
+    return Counter(tuple(sorted((k, v) for k, v in r.items() if k != "#")) for r in rs)
+
+
+def within(a: list[dict[str, str]], b: list[dict[str, str]]) -> bool:
+    return not bag(a) - bag(b)
+
+
+def code(a: Answer) -> list[str]:
+    """Lines of the code blocks."""
+    return [x for blk in re.findall(r"```[^\n]*\n(.*?)```", a.t, re.S) for x in blk.splitlines() if x]
+
+
+def refs(a: Answer) -> list[str]:
+    """References: the list before the first subheading, then lists of code modules, whose rows have no ' - '.
+    Other lists, such as event subscriptions that cover the object by a type set, are not references."""
+    parts = a.text.split("\n### ")
+    out = [x[2:] for x in parts[0].splitlines() if x.startswith("- ")]
+    for p in parts[1:]:
+        items = [x[2:] for x in p.splitlines() if x.startswith("- ")]
+        if items and all(" - " not in i for i in items):
+            out += items
+    return out
+
+
+def severities(a: Answer) -> int:
+    """The sum of the per-severity counts; the bold total row is not counted."""
+    return sum(int(r["Count"]) for r in rows(a.t, "Severity") if r.get("Count", "").isdigit())
 
 
 def ev(a: Answer) -> list[str]:
@@ -124,7 +171,7 @@ EFFECTS = [
     P("list_modules", "metadataType", {}, "commonModules", lambda a, b: n(a) == 6 and n(b) == 43, "six common modules out of 43"),
     P("list_modules", "fqn", {}, "Документ.ЗаказПокупателя", lambda a, b: n(a) == 4, "four modules of the document"),
     P("list_modules", "nameFilter", {}, ".form.", lambda a, b: n(a) == 2, "two form modules"),
-    P("list_modules", "limit", {}, 3, lambda a, b: "3 of 43" in a.text, "three rows and the total number"),
+    P("list_modules", "limit", {}, 3, lambda a, b: len(rows(a.t, "fqn")) == 3 and within(rows(a.t, "fqn"), rows(b.t, "fqn")) and n(a) == n(b) == len(rows(b.t, "fqn")), "three of the modules and the total number"),
     P("read_module_source", "fqn", {}, PRICES, lambda a, b: source(a) == m.M_PRICES.rstrip("\n"), "the module text unchanged"),
     P("read_module_source", "moduleType", {"fqn": ORDER}, "МодульОбъекта", lambda a, b: "ОбработкаПроведения" in a.text and b.error, "the object module; without the type, a refusal with the list"),
     P("read_module_source", "startLine", {"fqn": PRICES}, 11, lambda a, b: source(a).split("\n")[0].startswith("Функция Пересчитать"), "starting from line 11"),
@@ -142,7 +189,7 @@ EFFECTS = [
     P("search_in_code", "query", {"outputMode": "count"}, "ОБРАБОТАТЬЗАКАЗ", lambda a, b: n(a) == 3, "three lines regardless of letter case"),
     P("search_in_code", "caseSensitive", {"query": "пересчитать", "outputMode": "count"}, True, lambda a, b: n(a) == 0 and n(b) == 9, "no lines in lower case"),
     P("search_in_code", "isRegex", {"query": "Цены\\.Пере\\w+\\(\\)", "outputMode": "count"}, True, lambda a, b: n(a) == 6 and n(b) == 0, "six matches of the expression"),
-    P("search_in_code", "limit", {"query": "Пересчитать", "outputMode": "lines"}, 2, lambda a, b: a.t.count("Module:") == 2 and "of 9" in a.text, "two lines and the total number"),
+    P("search_in_code", "limit", {"query": "Пересчитать", "outputMode": "lines"}, 2, lambda a, b: len(code(a)) == 2 and set(code(a)) <= set(code(b)) and n(a) == n(b) == len(code(b)), "two of the lines and the total number"),
     P("search_in_code", "maxResults", {"query": "Пересчитать", "outputMode": "lines"}, 2, lambda a, b: a.t.count("Module:") == 2, "two lines"),
     P("search_in_code", "offset", {"query": "Пересчитать", "outputMode": "files", "limit": 1}, 1, lambda a, b: PRICES in a.t and PRICES not in b.t, "the second file"),
     P("search_in_code", "contextLines", {"query": "Возврат 1;"}, 0, lambda a, b: "Функция Курс" not in a.text and "Функция Курс" in b.text, "without neighbouring lines"),
@@ -163,14 +210,14 @@ EFFECTS = [
     P("search_in_dcs", "objectFqns", {"query": "Номенклатура", "outputMode": "count"}, ["Отчет.АнализПродаж"], lambda a, b: n(a) == 1, "the schema of this report"),
     # relations
     P("find_references", "objectFqn", {}, "ОбщийМодуль.Цены", lambda a, b: all(f"Line {x}" in a.text for x in CALL_LINES), "four lines with calls"),
-    P("find_references", "limit", {"objectFqn": "Catalog.Контрагенты"}, 3, lambda a, b: a.text.split("\n### Event")[0].count("\n- ") == 3 and "limit=3" in a.text, "three references and a note about stopping"),
-    P("find_references", "scope", {"objectFqn": PRICES}, "metadata", lambda a, b: "BSL Modules" not in a.text and "BSL Modules" in b.text, "without references from code"),
+    P("find_references", "limit", {"objectFqn": "Catalog.Контрагенты"}, 3, lambda a, b: len(refs(a)) == 3 < len(refs(b)) and not Counter(refs(a)) - Counter(refs(b)), "three of the references"),
+    P("find_references", "scope", {"objectFqn": PRICES}, "metadata", lambda a, b: refs(a) and not Counter(refs(a)) - Counter(refs(b)) and all(" - " in r for r in refs(a)) and any(" - " not in r for r in refs(b)), "the references from metadata without those from code"),
     P("get_method_call_hierarchy", "fqn", {"methodName": "Пересчитать"}, "ОбщийМодуль.Цены", lambda a, b: [int(x) for x in col(a, "Line")][:4] == CALL_LINES, "four calls"),
     P("get_method_call_hierarchy", "methodName", {"fqn": COMMON}, "ОКРУГЛИТЬСУММУ", lambda a, b: "РассчитатьСумму" in a.text, "the calling method, the name in any letter case"),
     P("get_method_call_hierarchy", "moduleType", {"fqn": ORDER, "methodName": "ОбработкаПроведения", "direction": "callees"}, "ObjectModule", lambda a, b: "ОбработатьЗаказ" in a.text, "calls from the object module"),
     P("get_method_call_hierarchy", "direction", {"fqn": CALLS, "methodName": "ДваРаза"}, "callees", lambda a, b: n(a) == 3 and "ТекущаяДата" in a.text, "three outgoing calls"),
     P("get_method_call_hierarchy", "depth", {"fqn": COMMON, "methodName": "ОкруглитьСумму"}, 3, lambda a, b: {"ОбработатьЗаказ", "ОбработкаПроведения"} <= set(col(a, "Method")) and "ОбработкаПроведения" not in b.text, "the chain up to the posting handler"),
-    P("get_method_call_hierarchy", "limit", {"fqn": PRICES, "methodName": "Пересчитать"}, 1, lambda a, b: "1 of 4" in a.text, "one row and the total number"),
+    P("get_method_call_hierarchy", "limit", {"fqn": PRICES, "methodName": "Пересчитать"}, 1, lambda a, b: len(rows(a.t, "Call Code")) == 1 and within(rows(a.t, "Call Code"), rows(b.t, "Call Code")) and n(a) == n(b) == len(rows(b.t, "Call Code")), "one of the calls and the total number"),
     P("get_method_call_hierarchy", "exactTotal", {"fqn": PRICES, "methodName": "Пересчитать", "limit": 1}, True, lambda a, b: n(a) == 4, "the exact number of calls", "minor"),
     P("get_method_call_hierarchy", "extApiPrefix", {"fqn": CALLS, "direction": "outgoing"}, "ОбщегоНаз", lambda a, b: any(r["Qualifier"] == "ОбщегоНазначения" and r["ExtAPI"] == "yes" for r in rows(a.t, "ExtAPI")) and "yes" not in b.text, "a mark on the module whose name starts this way"),
     P("get_outgoing_structures", "fqn", {}, "ОбщийМодуль.РаботаСЗаказами", lambda a, b: any(s["keys"] == ["Дата", "Сумма"] for s in a.d["structures"]), "the keys 'Дата' and 'Сумма'"),
@@ -212,7 +259,7 @@ EFFECTS = [
     P("get_template_screenshot", "fqn", {}, "CommonTemplate.МакетПечати", lambda a, b: len(a.image) > 100, "an image of the template"),
     P("dcs", "type", {"action": "get", "fqn": SCHEMA}, "dataSet", lambda a, b: "Продажи" in a.text, "the data set Продажи"),
     P("dcs", "action", {"type": "field", "fqn": SCHEMA}, "options", lambda a, b: "periodType" in a.text, "the reference of allowed values"),
-    P("dcs", "fqn", {"action": "get", "type": "dynamicList"}, LIST + ".Attribute.Список", lambda a, b: "Dynamic List" in a.text, "the dynamic list of the form"),
+    P("dcs", "fqn", {"action": "get", "type": "dynamicList"}, LIST + ".Attribute.Список", lambda a, b: f"{LIST}.Attribute.Список#/listSettings" in col(a, "Address"), "the dynamic list of the form with its list settings"),
     P("dcs", "format", {"action": "get", "type": "schema", "fqn": SCHEMA}, "xml", lambda a, b: "<DataCompositionSchema" in a.full(), "the schema XML"),
     P("dcs", "limit", {"action": "get", "type": "schema", "fqn": SCHEMA, "format": "xml"}, 200, lambda a, b: '"hasMore": true' in js(a) and '"hasMore": true' not in js(b), "a part of the XML and hasMore"),
     P("dcs", "offset", {"action": "get", "type": "schema", "fqn": SCHEMA, "format": "xml"}, 200, lambda a, b: "<?xml" not in js(a) and "<?xml" in js(b), "the XML from character 200"),
@@ -228,7 +275,7 @@ EFFECTS = [
     P("get_problem_summary", "groupBy", {}, "check", lambda a, b: "common-module-type" in a.text and "common-module-type" not in b.text, "counts by check"),
     P("get_problem_summary", "top", {"groupBy": "check"}, 2, lambda a, b: "top 2" in a.text or len(rows(a.text, "Check code")) <= 3, "two groups"),
     P("get_problem_summary", "severity", {}, "ERRORS", lambda a, b: a.text != b.text, "counts of errors only"),
-    P("get_problem_summary", "checkId", {}, "undefined-function", lambda a, b: "**1**" in a.text, "one issue"),
+    P("get_problem_summary", "checkId", {}, "undefined-function", lambda a, b: severities(a) == 1 < severities(b), "one issue"),
     P("get_problem_summary", "modules", {}, [{"fqn": TRICKY}], lambda a, b: a.text != b.text and not a.error, "counts for the module"),
     P("get_check_description", "checkId", {}, "common-module-type", lambda a, b: "common-module-type" in a.text, "the check description"),
     P("project_checks", "checkIds", {"action": "list"}, ["module-unused-local-variable"], lambda a, b: a.d["total"] == 1, "one check"),
@@ -290,7 +337,7 @@ EFFECTS = [
     P("get_tech_log", "session", {"path": TJ, "mode": "events"}, "6", lambda a, b: col(a, "Event") == ["TLOCK", "TDEADLOCK"], "session 6"),
     P("get_tech_log", "contains", {"path": TJ, "mode": "events", "property": "Descr"}, "Деление", lambda a, b: col(a, "Event") == ["EXCP"], "the event with this text"),
     P("get_tech_log", "property", {"path": TJ, "mode": "events", "contains": "Деление"}, "Descr", lambda a, b: col(a, "Event") == ["EXCP"], "the search in this property"),
-    P("get_tech_log", "limit", {"path": TJ, "mode": "events"}, 2, lambda a, b: len(col(a, "Event")) == 2 and "of 5" in a.text, "two events out of five"),
+    P("get_tech_log", "limit", {"path": TJ, "mode": "events"}, 2, lambda a, b: len(col(a, "Event")) == 2 and within(rows(a.t, "Event"), rows(b.t, "Event")) and len(col(b, "Event")) == 5 and says(a, 5), "two of the five events and their total"),
     P("get_tech_log", "offset", {"path": TJ, "mode": "events"}, 4, lambda a, b: col(a, "Event") == ["TDEADLOCK"], "the last event"),
     P("get_tech_log", "problem", {"mode": "describe"}, "slow-db", lambda a, b: "slow-db" in a.text and len(a.text) < len(b.text), "the description of one problem"),
     P("get_tech_log", "profile", {"mode": "describe"}, "locks", lambda a, b: "locks" in a.text and a.text != b.text, "the description of the profile"),
