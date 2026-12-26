@@ -63,6 +63,13 @@ public final class LanguageToolJobs
         // Both CLI actions resolve codes against the translating project's interface languages and default.
         Method lookup = manager.getClass().getMethod("getProject", IProject.class); //$NON-NLS-1$
         Object translating = lookup.invoke(manager, project);
+        // LanguageTool 1.11 and 1.12 return a placeholder project, but guard null at the reflective boundary.
+        if (translating == null)
+        {
+            return ToolResult.error(action + " failed: Project '" + project.getName() //$NON-NLS-1$
+                + "' is not set up for translation in LanguageTool. " //$NON-NLS-1$
+                + "Check the project's translation settings and target languages in EDT. Nothing was changed.").toJson(); //$NON-NLS-1$
+        }
         Class<?> type = lookup.getReturnType();
         Method defaultLanguage = type.getMethod("getDefaultLanguage"); //$NON-NLS-1$
         Method code = defaultLanguage.getReturnType().getMethod("getLanguageCode"); //$NON-NLS-1$

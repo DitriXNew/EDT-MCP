@@ -115,6 +115,12 @@ class LanguageToolErrorBranchTest(unittest.TestCase):
 
     def test_the_languagetool_workflow_takes_the_actions_refusal(self):
         self.check("{action} failed: {refusal}", "installed", expected=True, passes=True)
+        missing = ("{action} failed: Project 'TestConfiguration' is not set up for translation in LanguageTool. "
+                   "Check the project's translation settings and target languages in EDT. Nothing was changed.")
+        self.check(missing, "installed", expected=True, passes=False)
+        self.check(missing, "installed", expected=False, passes=True)
+        self.check(missing, "installed", expected=False, passes=False,
+                   envelope=lambda text: dict(error_envelope(text), mutationOutcomeUnknown=True))
 
     def test_the_languagetool_workflow_takes_nothing_else(self):
         for answer in ("{action} failed: {old}", "{action} failed: {other_refusal}",

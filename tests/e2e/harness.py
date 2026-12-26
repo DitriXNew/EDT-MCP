@@ -4138,16 +4138,21 @@ def languagetool_installed(project):
             and "\n## Storages\n" in info.text)
 
 
-def assert_unknown_translation_targets(r, action, project, codes):
+def assert_translation_target_refusal(r, action, project, codes):
     """The entire call must be refused before job admission or a LanguageTool write."""
     want = (f"{action} failed: Unknown targetLanguages for {project}: {codes}. "
             "Use exact language codes configured in LanguageTool. Nothing was changed.")
     err = assert_error(r, action)
+    # Only an unpinned bundle can return null instead of a placeholder translation project.
+    if not LANGUAGETOOL_EXPECTED and "is not set up for translation" in err:
+        want = (f"{action} failed: Project '{project}' is not set up for translation in LanguageTool. "
+                "Check the project's translation settings and target languages in EDT. Nothing was changed.")
     if err != want or not isinstance(r.structured, dict) or r.structured.get("success") is not False \
             or r.structured != {"success": False, "error": want}:
         raise E2EAssertion(f"expected unmarked target refusal {want!r}, got {err!r}, {r.structured!r}")
     assert_not_contains(r.text, "status: success", action)
     assert_not_contains(r.text, "jobId:", action)
+    assert_not_contains(r.text, "NullPointerException", action)
 
 
 def assert_languagetool_error(r, action, api, project):
@@ -4168,8 +4173,8 @@ def assert_languagetool_error(r, action, api, project):
         raise E2EAssertion("get_translation_project_info does not answer with its info, so LanguageTool is not "
                            "usable here and this call must return the not-available sentinel, got: %r" % err[:300])
     prefix = action + " failed: "
-    if LANGUAGETOOL_EXPECTED:
-        assert_unknown_translation_targets(r, action, project, "en")
+    if LANGUAGETOOL_EXPECTED or "is not set up for translation" in err:
+        assert_translation_target_refusal(r, action, project, "en")
         return
     if not err.startswith(prefix) or project not in err[len(prefix):]:
         raise E2EAssertion("a LanguageTool refusal must be relayed as '%s<reason>' with a reason naming %s, got: %r"

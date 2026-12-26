@@ -176,8 +176,7 @@ public class SiblingContextReasonTest
         }
     }
 
-    @Test
-    public void bothTranslationActionsRefuseOnlyTheUnknownCodesBeforeAdmission() throws Exception
+    private void setUpTranslation(Translation translation)
     {
         when(activator.getDtProjectManager().getDtProject(project)).thenReturn(mock(IDtProject.class));
         var model = AdoptedModuleStateTestFixtures.model(mock(IBmTransaction.class), new boolean[1]);
@@ -187,8 +186,31 @@ public class SiblingContextReasonTest
         when(provider.getConfiguration(project)).thenReturn(MdClassFactory.eINSTANCE.createConfiguration());
         when(activator.getGenerateTranslationStringsApi()).thenReturn(new Object());
         when(activator.getSynchronizeProjectApi()).thenReturn(new Object());
-        when(activator.getTranslatingProjectManager()).thenReturn(
-            new Manager(new Translation(List.of(new Language("de")), new Language("en"))));
+        when(activator.getTranslatingProjectManager()).thenReturn(new Manager(translation));
+    }
+
+    @Test
+    public void missingTranslationProjectRefusesBothActionsWithoutMutationMarkers() throws Exception
+    {
+        setUpTranslation(null);
+        String reason = " failed: Project 'Demo' is not set up for translation in LanguageTool. "
+            + "Check the project's translation settings and target languages in EDT. Nothing was changed.";
+        JsonObject expected = new JsonObject();
+        expected.addProperty("success", false);
+        expected.addProperty("error", "Translate configuration" + reason);
+        assertEquals(expected, JsonParser.parseString(LanguageToolJobs.targetError(project, List.of("en"),
+            "Translate configuration")));
+        assertEquals(expected, JsonParser.parseString(
+            new TranslateConfigurationTool().execute(translationParams(), ignored -> context)));
+        expected.addProperty("error", "Generate translation strings" + reason);
+        assertEquals(expected, JsonParser.parseString(
+            new GenerateTranslationStringsTool().execute(translationParams(), ignored -> context)));
+    }
+
+    @Test
+    public void bothTranslationActionsRefuseOnlyTheUnknownCodesBeforeAdmission() throws Exception
+    {
+        setUpTranslation(new Translation(List.of(new Language("de")), new Language("en")));
         Map<String, String> params = Map.of("projectName", "Demo", "targetLanguages",
             "[\"de\",\"xx\",\"en\",\"DE\",\"xx\"]");
         String reason = " failed: Unknown targetLanguages for Demo: xx, DE. "

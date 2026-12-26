@@ -68,7 +68,7 @@ from harness import (
     e2e_test,
     PROJECT,
     assert_languagetool_error,
-    assert_unknown_translation_targets,
+    assert_translation_target_refusal,
     languagetool_unavailable_sentinel,
     languagetool_installed,
     assert_languagetool_success_allowed,
@@ -87,7 +87,7 @@ def test_unknown_targets_are_refused_together_before_admission():
     if languagetool_unavailable_sentinel(r) and not languagetool_installed(PROJECT):
         assert_languagetool_error(r, action, "IGenerateTranslationStringsApi", PROJECT)
     else:
-        assert_unknown_translation_targets(r, action, PROJECT, "xx, zz")
+        assert_translation_target_refusal(r, action, PROJECT, "xx, zz")
     assert_no_diff("unknown targets must not change project files")
 
 
