@@ -33,7 +33,7 @@ import re
 from harness import (
     call, assert_ok, assert_error, assert_error_quality, e2e_test,
     PROJECT, TESTS_PROJECT, E2ESkip, restore_extension_fixture, wait_for_project_ready,
-    problem_table_rows, seed_quick_fix_marker, read_disk, assert_contains, follow_pending,
+    problem_table_rows, seed_quick_fix_marker, read_disk, assert_contains, follow_pending, outcome_unknown,
 )
 
 _INDEX_RANGE_RE = re.compile(r"index=<1\.\.(\d+)>")
@@ -50,7 +50,6 @@ _ACCEPTABLE_REFUSAL_MARKERS = (
     "No quick-fix is available",
     "INTERACTIVE IDE action",
     "did not accept the selected variant",
-    "left the saved module unchanged at",
     # The tool refuses rather than index an ambiguity it cannot order: object-level markers whose
     # target did not resolve. Transient (the model was busy) and self-describing - a documented
     # per-call refusal, not the broken-engine case this classifier exists to catch.
@@ -64,6 +63,22 @@ def _is_acceptable_refusal(error_text):
     service-unavailable or internal error is just as "long"), which defeats the point of a
     mandatory invariant."""
     return any(marker in error_text for marker in _ACCEPTABLE_REFUSAL_MARKERS)
+
+
+def _unverified(result):
+    """Stop trying variants after EDT ran a fix whose effects cannot be verified."""
+    if not result.is_error or "Cannot verify the effect of quick-fix '" not in result.error_text():
+        return False
+    data = result.structured
+    assert isinstance(data, dict) and data["success"] is False, data
+    assert "appliedVariant" not in data and "writtenProjects" not in data, data
+    assert "unchanged" not in result.error_text() and "Applied quick-fix" not in result.error_text(), data
+    assert "get_project_errors" in result.error_text(), data
+    assert "Could not read back" not in result.error_text(), data
+    assert (outcome_unknown(result) and "mutationCommitted" not in data) or (
+        data.get("mutationCommitted") is True and "mutationOutcomeUnknown" not in data), data
+    assert "exportState" not in data, data
+    return True
 
 
 def _attempt(args):
@@ -82,7 +97,7 @@ def _attempt(args):
     function rejects, so they call `call()` directly.
     """
     r = call("apply_quick_fix", args)
-    if r.is_error:
+    if r.is_error and not _unverified(r):
         err = r.error_text() or ""
         if not (_AMBIGUITY_RE.search(err) or _is_acceptable_refusal(err)):
             raise AssertionError(
@@ -106,7 +121,7 @@ def _resolve_variant_ambiguity(args, r):
     last = r
     for variant in range(1, variant_count + 1):
         last = _attempt(dict(args, variant=variant))
-        if not last.is_error:
+        if not last.is_error or _unverified(last):
             return last
     return last
 
@@ -128,6 +143,8 @@ def _apply_resolving_ambiguity(args):
     rather than being overwritten by a later candidate - see _attempt.
     """
     r = _attempt(args)
+    if _unverified(r):
+        return r
     if r.is_error and "variant=" in (r.error_text() or ""):
         return _resolve_variant_ambiguity(args, r)
     if not (r.is_error and "index=" in (r.error_text() or "")):
@@ -138,11 +155,11 @@ def _apply_resolving_ambiguity(args):
     last = r
     for index in range(1, index_count + 1):
         last = _attempt(dict(args, index=index))
-        if not last.is_error:
+        if not last.is_error or _unverified(last):
             return last
         if "variant=" in (last.error_text() or ""):
             last = _resolve_variant_ambiguity(dict(args, index=index), last)
-            if not last.is_error:
+            if not last.is_error or _unverified(last):
                 return last
     return last
 
@@ -257,6 +274,10 @@ def test_never_reports_success_without_actually_changing_anything():
             before = _count_markers(TESTS_PROJECT, c["checkId"], c["module"])
             r = _apply_resolving_ambiguity(_locator(c))
 
+            if _unverified(r):
+                if position < len(candidates) - 1:
+                    restore_extension_fixture("unverified quick fix")
+                continue
             if r.is_error:
                 # Acceptable outcome 1: refused for one of the tool's documented per-marker
                 # reasons (no fix available, interactive-only, or the engine silently refusing
@@ -335,6 +356,10 @@ def test_apply_a_discovered_fixable_marker():
             before = _count_markers(TESTS_PROJECT, c["checkId"], c["module"])
             r = _apply_resolving_ambiguity(_locator(c))
 
+            if _unverified(r):
+                restore_extension_fixture("unverified quick fix")
+                refusals.append(r.error_text())
+                continue
             if r.is_error:
                 # No headless path for THIS candidate (typically INTERACTIVE) - move on to
                 # the next discovered candidate rather than giving up on the whole test.
@@ -459,8 +484,17 @@ def test_remove_export_requires_a_saved_edit_in_commands_and_forms():
         if before == after:
             message = assert_error(result, "no saved edit")
             assert_error_quality(message, names=[check, location], suggests=["read_module_source"])
-            assert f"Quick-fix for '{check}' left the saved module unchanged at {location}." in message, message
-            assert "Applied quick-fix" not in message and "appliedVariant" not in (result.structured or {}), result
+            assert _unverified(result), result
+            assert outcome_unknown(result), result
+            assert result.structured["checkId"] == check and result.structured["fqn"] == fqn, result
+            assert result.structured["moduleType"] == kind and result.structured["line"] == 1, result
+            prefix = f"Cannot verify the effect of quick-fix '{check}' at {location}. "
+            assert (prefix + "No saved edit was observed in this module." in message or
+                    prefix + "The editor has unsaved changes." in message), message
+        elif _unverified(result):
+            assert "Procedure Extra()" in after and "Export" not in after, after
+            assert result.structured["mutationCommitted"] is True, result
+            assert f"at {location}. Saved text changed. The editor has unsaved changes." in result.error_text(), result
         else:
             assert_ok(result, "saved edit")
             assert "Procedure Extra()" in after and "Export" not in after, after

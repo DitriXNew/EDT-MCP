@@ -20,31 +20,43 @@ import static org.mockito.Mockito.when;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.junit.Test;
+import org.mockito.stubbing.Answer;
 
+import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.bm.integration.IBmTask;
+import com._1c.g5.v8.dt.core.platform.IDtProject;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com._1c.g5.v8.dt.validation.marker.Marker;
 import com._1c.g5.v8.dt.validation.marker.MarkerIndex;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
 import com.ditrix.edt.mcp.server.tools.impl.ApplyQuickFixTool.MarkerMatch;
 import com.ditrix.edt.mcp.server.tools.impl.ApplyQuickFixTool.SelectorArgument;
+import com.ditrix.edt.mcp.server.utils.BmTransactions;
+import com.ditrix.edt.mcp.server.utils.BslModuleText;
+import com.ditrix.edt.mcp.server.utils.BuildUtils.DiskExportState;
 import com.ditrix.edt.mcp.server.utils.MarkerIndexFixture;
+import com.ditrix.edt.mcp.server.utils.SearchFixtureProject;
+import com.ditrix.edt.mcp.server.utils.WriteScope;
+import com.e1c.g5.v8.dt.check.qfix.FixProcessHandle;
 import com.e1c.g5.v8.dt.check.qfix.FixVariantDescriptor;
+import com.e1c.g5.v8.dt.check.qfix.IFixManager;
+import com.e1c.g5.v8.dt.check.qfix.IFixVariant;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
-/**
- * Lightweight contract tests for {@link ApplyQuickFixTool}: tool metadata and JSON schema,
- * without the Eclipse/EDT runtime. The actual fix behaviour (resolve marker by id -&gt; prepare
- * -&gt; variants -&gt; execute) needs a live workbench + marker manager + IFixManager, so it is
- * covered by the E2E suite (test_apply_quick_fix.py).
- */
-import java.util.Collections;
-
-
+/** Quick-fix selection, verified edits and the export barrier with EDT's fix manager substituted. */
 public class ApplyQuickFixToolTest
 {
     @Test
@@ -592,40 +604,320 @@ public class ApplyQuickFixToolTest
     @Test
     public void moduleFixMustChangeSavedTextAndAlwaysFinish() throws Exception
     {
-        try (var fixture = com.ditrix.edt.mcp.server.utils.SearchFixtureProject.create())
+        try (var fixture = SearchFixtureProject.create())
         {
             for (String path : List.of("CommonCommands/Проба/CommandModule.bsl", "CommonForms/Example/Module.bsl"))
             {
                 String source = "Procedure Extra() Export\nEndProcedure\n";
                 var file = fixture.file("src/" + path, source);
-                var chosen = new MarkerMatch(mock(Marker.class), "export-method-in-command-form-module", path, 1, "");
-                var project = mock(com._1c.g5.v8.dt.core.platform.IDtProject.class);
-                var manager = mock(com.e1c.g5.v8.dt.check.qfix.IFixManager.class);
-                var handle = new com.e1c.g5.v8.dt.check.qfix.FixProcessHandle();
-                when(manager.prepareFix(chosen.marker, project)).thenReturn(handle);
-                when(manager.getApplicableFixVariants(handle)).thenReturn(List.of(new FixVariantDescriptor("Remove Export", null)));
-                org.mockito.Mockito.doReturn(mock(com.e1c.g5.v8.dt.check.qfix.IFixVariant.class))
-                    .when(manager).getSelectedFixVariant(handle);
-                String refusal = ApplyQuickFixTool.applyFix(manager, project, chosen, 1, fixture.project());
-                assertEquals(com.ditrix.edt.mcp.server.protocol.ToolResult.error("Quick-fix for '" + chosen.checkId
-                    + "' left the saved module unchanged at " + chosen.location()
-                    + ". Check read_module_source and get_project_errors before editing manually.").toJson(), refusal);
-                assertEquals(source, com.ditrix.edt.mcp.server.utils.BslModuleText.readFileText(file));
-                org.mockito.Mockito.verify(manager).executeFix(org.mockito.Mockito.eq(handle), org.mockito.Mockito.any());
-                org.mockito.Mockito.verify(manager).finishFix(handle);
+                var noop = new Fix(path, call -> null);
+                JsonObject refusal = noop.run(fixture.project());
+                assertEquals("Cannot verify the effect of quick-fix 'export-method-in-command-form-module' at " + noop.chosen.location()
+                    + ". No saved edit was observed in this module. Check read_module_source, open editors and the project diff."
+                    + " Other files or metadata may have changed. Review get_project_errors before retrying.",
+                    refusal.get("error").getAsString());
+                assertUnverified(refusal, noop.chosen.location());
+                assertTrue(refusal.get("mutationOutcomeUnknown").getAsBoolean());
+                assertFalse(refusal.has("mutationCommitted"));
+                assertEquals(source, BslModuleText.readFileText(file));
+                assertEquals(List.of(fixture.name()), noop.tool.awaited);
 
                 String changed = source.replace(" Export", "");
-                org.mockito.Mockito.doAnswer(call -> {
+                var edit = new Fix(path, call -> {
                     file.setContents(new ByteArrayInputStream(changed.getBytes(StandardCharsets.UTF_8)), true, true, null);
                     return null;
-                }).when(manager).executeFix(org.mockito.Mockito.eq(handle), org.mockito.Mockito.any());
-                String applied = ApplyQuickFixTool.applyFix(manager, project, chosen, 1, fixture.project());
-                var result = com.google.gson.JsonParser.parseString(applied).getAsJsonObject();
-                assertTrue(applied, result.get("success").getAsBoolean());
-                assertEquals("Applied quick-fix 'Remove Export' at " + chosen.location(), result.get("message").getAsString());
-                assertEquals(changed, com.ditrix.edt.mcp.server.utils.BslModuleText.readFileText(file));
-                org.mockito.Mockito.verify(manager, org.mockito.Mockito.times(2)).finishFix(handle);
+                });
+                edit.tool.state = DiskExportState.PENDING;
+                var result = edit.run(fixture.project());
+                assertTrue(result.toString(), result.get("success").getAsBoolean());
+                assertEquals("Applied quick-fix 'Remove Export' at " + edit.chosen.location(), result.get("message").getAsString());
+                assertEquals("Remove Export", result.get("appliedVariant").getAsString());
+                assertEquals(changed, BslModuleText.readFileText(file));
+                assertTrue(edit.scope.hasRecordedWrite());
+                assertTrue(edit.tool.awaited.isEmpty());
+                assertFalse(result.has("writtenProjects"));
             }
+        }
+    }
+
+    private static final class ObservedFix extends ApplyQuickFixTool
+    {
+        final List<String> awaited = new ArrayList<>();
+        DiskExportState state = DiskExportState.DRAINED;
+
+        @Override
+        protected IExportEnvironment exportEnvironment()
+        {
+            return (name, budget) -> {
+                awaited.add(name);
+                return state;
+            };
+        }
+
+        JsonObject finish(IProject project, String answer, WriteScope scope)
+        {
+            return JsonParser.parseString(awaitDiskExport(Map.of("projectName", project.getName()), answer, scope))
+                .getAsJsonObject();
+        }
+    }
+
+    private static final class Fix
+    {
+        final IDtProject project = mock(IDtProject.class);
+        final IFixManager manager = mock(IFixManager.class);
+        final FixProcessHandle handle = new FixProcessHandle();
+        final MarkerMatch chosen;
+        final ObservedFix tool = new ObservedFix();
+        final WriteScope scope = new WriteScope();
+
+        Fix(String path, Answer<Void> edit)
+        {
+            chosen = new MarkerMatch(mock(Marker.class), "export-method-in-command-form-module", path, path == null ? null : 1, "");
+            chosen.objectPresentation = "Catalog.Products";
+            when(manager.prepareFix(chosen.marker, project)).thenReturn(handle);
+            when(manager.getApplicableFixVariants(handle)).thenReturn(List.of(new FixVariantDescriptor("Remove Export", null)));
+            org.mockito.Mockito.doReturn(mock(IFixVariant.class))
+                .when(manager).getSelectedFixVariant(handle);
+            org.mockito.Mockito.doAnswer(edit).when(manager).executeFix(org.mockito.Mockito.eq(handle), org.mockito.Mockito.any());
+        }
+
+        JsonObject run(IProject workspaceProject)
+        {
+            return run(workspaceProject, null);
+        }
+
+        JsonObject run(IProject workspaceProject, Predicate<IFile> dirty)
+        {
+            var answer = new AtomicReference<String>();
+            WriteScope.runWithScope(scope, () -> answer.set(
+                dirty == null ? ApplyQuickFixTool.applyFix(manager, project, chosen, 1, workspaceProject)
+                    : ApplyQuickFixTool.applyFix(manager, project, chosen, 1, workspaceProject, dirty)));
+            org.mockito.Mockito.verify(manager).executeFix(org.mockito.Mockito.eq(handle), org.mockito.Mockito.any());
+            org.mockito.Mockito.verify(manager).finishFix(handle);
+            return tool.finish(workspaceProject, answer.get(), scope);
+        }
+    }
+
+    private static void assertUnverified(JsonObject result, String location)
+    {
+        assertFalse(result.toString(), result.get("success").getAsBoolean());
+        String error = result.get("error").getAsString();
+        assertTrue(error, error.contains("export-method-in-command-form-module") && error.contains(location));
+        assertTrue(error, error.contains("get_project_errors"));
+        assertFalse(error, error.contains("unchanged") || error.contains("Applied"));
+        assertFalse(result.has("appliedVariant"));
+        assertFalse(result.has("writtenProjects"));
+    }
+
+    @Test
+    public void modelOnlyFixWaitsForExportEvenWithAnIdenticalModule() throws Exception
+    {
+        try (var fixture = SearchFixtureProject.create())
+        {
+            String path = "CommonModules/Цены/Module.bsl";
+            var module = fixture.file("src/" + path, "Procedure P()\nEndProcedure\n");
+            var model = mock(IBmModel.class);
+            var tx = mock(IBmTransaction.class);
+            Answer<Object> task = invocation ->
+                invocation.<IBmTask<?>>getArgument(0).execute(tx, null);
+            when(model.execute(org.mockito.Mockito.any())).thenAnswer(task);
+            when(model.executeReadonlyTask(org.mockito.Mockito.any())).thenAnswer(task);
+            var catalog = MdClassFactory.eINSTANCE.createCatalog();
+            var fix = new Fix(path, call -> {
+                BmTransactions.write(model, "Fix catalog", (transaction, monitor) -> {
+                    catalog.setName("Products");
+                    return null;
+                });
+                return null;
+            });
+            fix.tool.state = DiskExportState.PENDING;
+            JsonObject result = fix.run(fixture.project());
+            assertEquals("Products", BmTransactions.read(model, "Read catalog", (transaction, monitor) -> catalog.getName()));
+            assertTrue(result.get("mutationCommitted").getAsBoolean());
+            assertFalse(result.has("mutationOutcomeUnknown"));
+            assertEquals("Procedure P()\nEndProcedure\n", BslModuleText.readFileText(module));
+            assertEquals(List.of(fixture.name()), fix.tool.awaited);
+            assertEquals("PENDING", result.get("exportState").getAsString());
+            assertUnverified(result, "CommonModule.Цены Module:1");
+
+            var objectFix = new Fix(null, call -> {
+                BmTransactions.write(model, "Rename catalog", (transaction, monitor) -> {
+                    catalog.setName("Goods");
+                    return null;
+                });
+                return null;
+            });
+            JsonObject objectResult = objectFix.run(fixture.project());
+            assertEquals("Goods", BmTransactions.read(model, "Read catalog", (transaction, monitor) -> catalog.getName()));
+            assertTrue(objectResult.get("mutationCommitted").getAsBoolean());
+            assertFalse(objectResult.has("mutationOutcomeUnknown"));
+            assertEquals(List.of(fixture.name()), objectFix.tool.awaited);
+            assertUnverified(objectResult, "Catalog.Products");
+        }
+    }
+
+    @Test
+    public void readbackFailureStillDrainsAndPreservesTheDiagnostic() throws Exception
+    {
+        try (var fixture = SearchFixtureProject.create())
+        {
+            String path = "CommonModules/Prices/Module.bsl";
+            var module = fixture.file("src/" + path, "// initial\n");
+            var fix = new Fix(path, call -> {
+                module.delete(true, null);
+                return null;
+            });
+            fix.tool.state = DiskExportState.UNOBSERVABLE;
+            JsonObject result = fix.run(fixture.project());
+            assertFalse(module.exists());
+            assertEquals(List.of(fixture.name()), fix.tool.awaited);
+            assertEquals("UNOBSERVABLE", result.get("exportState").getAsString());
+            assertUnverified(result, "CommonModule.Prices Module:1");
+            assertTrue(result.toString(), result.get("error").getAsString().contains("Cannot verify"));
+        }
+    }
+
+    @Test
+    public void objectFixWithoutAnyEffectIsNeverReportedAsApplied() throws Exception
+    {
+        try (var fixture = SearchFixtureProject.create())
+        {
+            var fix = new Fix(null, call -> null);
+            JsonObject result = fix.run(fixture.project());
+            assertEquals(List.of(fixture.name()), fix.tool.awaited);
+            assertUnverified(result, "Catalog.Products");
+            assertEquals("Catalog.Products", result.get("object").getAsString());
+            assertTrue(result.get("error").getAsString().contains("The marker has no module position."));
+            assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+            assertFalse(result.has("mutationCommitted"));
+        }
+    }
+
+    @Test
+    public void anotherFileCanChangeWithoutAnEditToTheAddressedModule() throws Exception
+    {
+        try (var fixture = SearchFixtureProject.create())
+        {
+            String path = "CommonModules/Prices/Module.bsl";
+            fixture.file("src/" + path, "// initial\n");
+            var other = fixture.file("src/CommonModules/Other/Module.bsl", "// before\n");
+            var fix = new Fix(path, call -> {
+                other.setContents(new ByteArrayInputStream("// after\n".getBytes(StandardCharsets.UTF_8)), true, true, null);
+                return null;
+            });
+            JsonObject result = fix.run(fixture.project());
+            assertEquals("// after\n", BslModuleText.readFileText(other));
+            assertUnverified(result, "CommonModule.Prices Module:1");
+            assertEquals(List.of(fixture.name()), fix.tool.awaited);
+            assertFalse(result.has("exportState"));
+        }
+    }
+
+    @Test
+    public void editorOnlyFixWarnsOfUnsavedTextAndNeverSavesIt() throws Exception
+    {
+        try (var fixture = SearchFixtureProject.create())
+        {
+            String path = "CommonModules/Prices/Module.bsl";
+            var module = fixture.file("src/" + path, "// saved\n");
+            var buffer = new StringBuilder("// saved\n");
+            var fix = new Fix(path, call -> {
+                buffer.append("// unsaved\n");
+                return null;
+            });
+            JsonObject result = fix.run(fixture.project(), file -> {
+                assertEquals(module, file);
+                return buffer.toString().contains("unsaved");
+            });
+            assertEquals("// saved\n// unsaved\n", buffer.toString());
+            assertEquals("// saved\n", BslModuleText.readFileText(module));
+            assertUnverified(result, "CommonModule.Prices Module:1");
+            assertTrue(result.get("error").getAsString().contains("The editor has unsaved changes."));
+            assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+            assertFalse(result.has("mutationCommitted"));
+            assertEquals(List.of(fixture.name()), fix.tool.awaited);
+        }
+    }
+
+    @Test
+    public void alreadyDirtyEditorBlocksExecutionBeforeAnyExportWait() throws Exception
+    {
+        try (var fixture = SearchFixtureProject.create())
+        {
+            String path = "CommonModules/Prices/Module.bsl";
+            var module = fixture.file("src/" + path, "// saved\n");
+            var fix = new Fix(path, call -> { throw new AssertionError("editor is dirty"); });
+            var answer = new AtomicReference<String>();
+            WriteScope.runWithScope(fix.scope, () -> answer.set(ApplyQuickFixTool.applyFix(fix.manager, fix.project,
+                fix.chosen, 1, fixture.project(), module::equals)));
+            JsonObject result = fix.tool.finish(fixture.project(), answer.get(), fix.scope);
+            assertEquals("An open editor has unsaved changes at CommonModule.Prices Module:1."
+                + " Save it and refresh get_project_errors before running the quick-fix.", result.get("error").getAsString());
+            assertFalse(result.has("mutationCommitted"));
+            assertFalse(result.has("mutationOutcomeUnknown"));
+            assertTrue(fix.tool.awaited.isEmpty());
+            org.mockito.Mockito.verify(fix.manager).finishFix(fix.handle);
+        }
+    }
+
+    @Test
+    public void savedEditDoesNotSuppressAnIndependentModelCommit() throws Exception
+    {
+        try (var fixture = SearchFixtureProject.create())
+        {
+            String path = "CommonModules/Prices/Module.bsl";
+            var module = fixture.file("src/" + path, "// before\n");
+            var fix = new Fix(path, call -> {
+                WriteScope.recordMutationCommitted();
+                module.setContents(new ByteArrayInputStream("// after\n".getBytes(StandardCharsets.UTF_8)), true, true, null);
+                return null;
+            });
+            JsonObject result = fix.run(fixture.project());
+            assertEquals("// after\n", BslModuleText.readFileText(module));
+            assertEquals(List.of(fixture.name()), fix.tool.awaited);
+            assertTrue(result.get("success").getAsBoolean());
+            assertFalse(result.has("writtenProjects"));
+        }
+    }
+
+    @Test
+    public void throwAfterExecutionStillRequiresAnExportWait() throws Exception
+    {
+        try (var fixture = SearchFixtureProject.create())
+        {
+            var failure = new IllegalStateException("failed after write");
+            var fix = new Fix(null, call -> { throw failure; });
+            var thrown = org.junit.Assert.assertThrows(IllegalStateException.class, () -> fix.run(fixture.project()));
+            assertSame(failure, thrown);
+            org.mockito.Mockito.verify(fix.manager).finishFix(fix.handle);
+            var result = fix.tool.finish(fixture.project(),
+                com.ditrix.edt.mcp.server.protocol.ToolResult.error(thrown.getMessage()).toJson(), fix.scope);
+            assertEquals(List.of(fixture.name()), fix.tool.awaited);
+            assertTrue(result.get("mutationOutcomeUnknown").getAsBoolean());
+            assertFalse(result.has("mutationCommitted"));
+        }
+    }
+
+    @Test
+    public void savedChangeAndDirtyEditorAreBothReported() throws Exception
+    {
+        try (var fixture = SearchFixtureProject.create())
+        {
+            String path = "CommonModules/Prices/Module.bsl";
+            var module = fixture.file("src/" + path, "// before\n");
+            var dirty = new java.util.concurrent.atomic.AtomicBoolean();
+            var fix = new Fix(path, call -> {
+                module.setContents(new ByteArrayInputStream("// after\n".getBytes(StandardCharsets.UTF_8)), true, true, null);
+                dirty.set(true);
+                return null;
+            });
+            JsonObject result = fix.run(fixture.project(), file -> dirty.get());
+            assertEquals("// after\n", BslModuleText.readFileText(module));
+            assertUnverified(result, "CommonModule.Prices Module:1");
+            assertTrue(result.get("error").getAsString().contains("Saved text changed. The editor has unsaved changes."));
+            assertTrue(result.get("mutationCommitted").getAsBoolean());
+            assertFalse(result.has("mutationOutcomeUnknown"));
+            assertEquals(List.of(fixture.name()), fix.tool.awaited);
         }
     }
 }

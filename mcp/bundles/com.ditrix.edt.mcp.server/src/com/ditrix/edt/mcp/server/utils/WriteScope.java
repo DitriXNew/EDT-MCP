@@ -133,8 +133,8 @@ public final class WriteScope
     // Set by a call that changes no model state, so its export submission is not a commit.
     private volatile boolean exportOnly;
 
-    // Published after the project was added to written, for the same bounded-call race.
-    private volatile boolean exportSubmitted;
+    // A submitted export or an opaque call that may have queued one. Published after its routing facts.
+    private volatile boolean exportPossible;
 
     private String undeterminableReason;
 
@@ -245,6 +245,19 @@ public final class WriteScope
     }
 
     /**
+     * An opaque call ended and may have queued an export. Drain on failure without claiming a commit.
+     * @return whether the scope already had independent write or export evidence
+     */
+    public static boolean recordPossibleExport()
+    {
+        WriteScope scope = BOUND.get();
+        if (scope == null) return false;
+        boolean recorded = scope.hasRecordedWriteOrExport();
+        scope.exportPossible = true;
+        return recorded;
+    }
+
+    /**
      * Static face of {@link #exportOnly()}; a no-op outside a write tool's call.
      */
     public static void recordExportOnlyCall()
@@ -283,7 +296,7 @@ public final class WriteScope
             return;
         }
         written.add(projectName);
-        exportSubmitted = true;
+        exportPossible = true;
     }
 
     /**
@@ -557,14 +570,14 @@ public final class WriteScope
     }
 
     /**
-     * Whether this call committed a write or handed an export to the platform, either of which an
-     * error answer must still wait out before the caller inspects the files.
+     * Whether this call committed a write or may have handed an export to the platform. An
+     * error answer must still wait for that work before the caller inspects the files.
      *
-     * @return {@code true} after a recorded write or an export-only submission
+     * @return {@code true} after a recorded write or a possible export submission
      */
     public boolean hasRecordedWriteOrExport()
     {
-        return mutationCommitted || exportSubmitted;
+        return mutationCommitted || exportPossible;
     }
 
     /**
@@ -579,7 +592,7 @@ public final class WriteScope
         {
             return MutationMarkers.markErrorAfterMutation(result);
         }
-        if (exportSubmitted)
+        if (exportPossible)
         {
             return MutationMarkers.markErrorWithUnknownMutationOutcome(result);
         }

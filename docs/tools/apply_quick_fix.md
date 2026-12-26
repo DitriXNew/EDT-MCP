@@ -18,8 +18,8 @@ Skill: `edt-module-address`: load it by name, or resources/read `skill://edt-mod
 ## Guide
 Applies EDT's **official quick-fix** (auto-fix) to a single validation marker — the headless
 counterpart of the **Quick Fix** action in the EDT *Problems* view. It runs the platform's own fix
-through `IFixManager` (prepare → list applicable variants → select → execute → finish), so the result
-is exactly what the IDE would produce.
+through `IFixManager` (prepare → list applicable variants → select → execute → finish).
+EDT does not report which files or model objects a variant changed.
 
 ## When to use
 - After `get_project_errors` flags a problem whose **Fix registered** column says `yes` — apply the
@@ -61,7 +61,9 @@ Public region" vs "Private"), the error lists those — re-call adding `variant=
 
 ## What you get
 A JSON result:
-- `success` — `true` when the fix was applied. For a module marker this requires a change in the saved module text. If the file is unchanged or cannot be verified, inspect `read_module_source` and `get_project_errors` before editing manually. EDT may have changed other state.
+- `success` is true only after a saved module edit is verified. Save any unsaved edits before calling.
+- `Cannot verify the effect` means EDT ran the fix but its effect could not be confirmed. This includes object-level fixes without a module position, edits left in an editor, and changes outside the addressed file. Check open editors, the project diff, `get_project_errors` and `read_module_source` or `get_metadata_details` before retrying. The tool never saves the editor for you.
+- An unverified execution waits for the project's export queue. An error carries `mutationOutcomeUnknown: true` unless a commit was observed (`mutationCommitted: true`). If `exportState` is `PENDING` or `UNOBSERVABLE`, check `list_projects` and `resync_to_disk` before committing files.
 - A fix marked `interactive` requires the IDE and is refused here.
 - `checkId` — the marker's check.
 - `fqn` + `moduleType` + `line` — the module the fixed marker was in (a base form's module: `file` +
@@ -86,7 +88,7 @@ A JSON result:
   via `modify_metadata`.
 - **No match** → "No marker matches check '…'": the locator hit nothing. Re-read `get_project_errors`
   (responseFormat=detailed); line numbers and the marker set change after each edit/rebuild.
-- The fix **mutates the source** through the platform's own change processor; re-validate afterwards to
+- The fix **can change the source or model** through the platform's own change processor; re-validate afterwards to
   see the updated marker list. There is no dry-run — inspect the marker (and `get_check_description`)
   first if unsure.
 - **Excluded from the read-only presets.** The *Analysis Only* and *Code Review* Tools-tab presets
