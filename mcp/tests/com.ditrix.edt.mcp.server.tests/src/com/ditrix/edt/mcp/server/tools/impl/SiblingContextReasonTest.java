@@ -248,25 +248,53 @@ public class SiblingContextReasonTest
     }
 
     @Test
-    public void nullLanguageAfterAMatchRefusesBothActions() throws Exception
+    public void bothActionsAdmitKnownTargetsDespiteMissingEntriesOrDefault()
     {
-        setUpTranslation(null);
         Language en = new Language("en");
-        assertRegistryRefusal(new Manager(new Translation(Arrays.asList(en, null), en)));
+        setUpTranslation(new Translation(Arrays.asList(en, null), en));
+        try (PluginLog log = validationLog())
+        {
+            assertBothAdmitted();
+            for (Translation translation : List.of(
+                new Translation(List.of(en), null),
+                new Translation(List.of(new Language(null)), en),
+                new Translation(List.of(en), new Language(null)),
+                new Translation(List.of(en), new Language(" ")),
+                new Translation(Arrays.asList(null, new Language(" "), en, new Language(null)), null)))
+            {
+                when(activator.getTranslatingProjectManager()).thenReturn(new Manager(translation));
+                assertBothAdmitted();
+            }
+            assertEquals(List.of(), log.records());
+        }
     }
 
     @Test
-    public void malformedLanguageDataCannotBeSkipped() throws Exception
+    public void partialRegistryNamesOnlyUnknownTargets()
+    {
+        setUpTranslation(new Translation(Arrays.asList(null, new Language("en"), new Language("")), null));
+        Map<String, String> params = Map.of("projectName", "Demo", "targetLanguages", "[\"en\",\"xx\"]");
+        String reason = " failed: Unknown targetLanguages for Demo: xx. "
+            + "Use exact language codes configured in LanguageTool. Nothing was changed.";
+        try (PluginLog log = validationLog())
+        {
+            assertEquals("Generate translation strings" + reason,
+                error(new GenerateTranslationStringsTool().execute(params, ignored -> context)));
+            assertEquals("Translate configuration" + reason,
+                error(new TranslateConfigurationTool().execute(params, ignored -> context)));
+            assertEquals(List.of(), log.records());
+        }
+    }
+
+    @Test
+    public void unreadableOrEmptyRegistryRefusesBothActions() throws Exception
     {
         setUpTranslation(null);
         Language en = new Language("en");
         assertRegistryRefusal(new Manager(new Translation(null, en)));
-        assertRegistryRefusal(new Manager(new Translation(List.of(en), null)));
         assertRegistryRefusal(new Manager(new Translation(List.of(), null)));
         assertRegistryRefusal(new Manager(new Translation(List.of("en"), en)));
-        assertRegistryRefusal(new Manager(new Translation(List.of(new Language(null)), en)));
-        assertRegistryRefusal(new Manager(new Translation(List.of(en), new Language(null))));
-        assertRegistryRefusal(new Manager(new Translation(List.of(en), new Language(" "))));
+        assertRegistryRefusal(new Manager(new Translation(Arrays.asList(null, new Language(null)), new Language(" "))));
     }
 
     public static class NoDefault
@@ -365,10 +393,63 @@ public class SiblingContextReasonTest
         assertBothRefuse();
     }
 
+    private static PluginLog validationLog()
+    {
+        return PluginLog.of(status -> status.matches(IStatus.WARNING | IStatus.ERROR));
+    }
+
+    @Test
+    public void registryAndActionLookupsWarnOnceWithoutAReflectionStack()
+    {
+        setUpTranslation(new Translation(List.of(), new Language("en")));
+        when(activator.getSynchronizeProjectApi()).thenReturn(new WrongActions());
+        assertWarning(new Manager(new Translation(List.of(), new Language("en"))),
+            NoSuchMethodException.class, "synchronizeProject", false);
+        assertWarning(new StaticLookup(), NoSuchMethodException.class, "getProject", false);
+    }
+
+    @Test
+    public void accessorFailuresWarnOnceWithTheUnderlyingUnexpectedFailure()
+    {
+        setUpTranslation(null);
+        assertWarning(new BrokenList(), IllegalStateException.class, "private detail", true);
+        assertWarning(new BrokenLookup(), NoClassDefFoundError.class, "unavailable dependency", true);
+    }
+
+    private void assertWarning(Object manager, Class<? extends Throwable> type, String message, boolean stack)
+    {
+        when(activator.getTranslatingProjectManager()).thenReturn(manager);
+        try (PluginLog log = validationLog())
+        {
+            String result = new TranslateConfigurationTool().execute(translationParams(), ignored -> context,
+                SiblingContextReasonTest::unexpectedAdmission);
+            assertEquals(unavailable("Translate configuration"), JsonParser.parseString(result));
+            assertEquals(log.records().toString(), 1, log.records().size());
+            IStatus warning = log.records().get(0);
+            assertEquals(IStatus.WARNING, warning.getSeverity());
+            assertEquals("Translate configuration: LanguageTool validation failed: " + type.getName() + ": " + message,
+                warning.getMessage());
+            if (stack)
+            {
+                assertEquals(type, warning.getException().getClass());
+                assertEquals(message, warning.getException().getMessage());
+            }
+            else
+            {
+                assertNull(warning.getException());
+            }
+        }
+    }
+
     @Test
     public void validApiAndMatchingDefaultReachAdmission()
     {
         setUpTranslation(new Translation(List.of(), new Language("en")));
+        assertBothAdmitted();
+    }
+
+    private void assertBothAdmitted()
+    {
         AssertionError admitted = new AssertionError("admission reached");
         assertEquals(admitted, org.junit.Assert.assertThrows(AssertionError.class, () ->
             new GenerateTranslationStringsTool().execute(translationParams(), ignored -> context,
