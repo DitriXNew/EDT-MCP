@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EDT-MCP release scan</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--soft:light-dark(#f4f4f2,#181c23);--line:light-dark(#d9d9d6,#2f353f);--ink:light-dark(#191919,#f1f1ef);--mute:light-dark(#5d5d5d,#a3a8b0);--link:light-dark(#0a49c4,#7fb0ff);
+--regress:#dc3c3d;--bad:#f18a59;--warn:#fbb315;--ok:#0aac23;--none:light-dark(#8b8b8b,#7b818b);--rail:light-dark(#0a5cff,#4d8dff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+.band{padding-inline:max(3vw,16px)}
+header{padding-block:28px 18px}
+h1{font-size:clamp(30px,4vw,46px);line-height:1.05;font-weight:800;margin:0 0 12px;letter-spacing:-.02em}
+h2{font-size:22px;line-height:1.2;font-weight:800;margin:34px 0 12px}
+.verdict{font-size:20px;line-height:1.4;max-width:62ch;margin:0 0 8px}
+.meta{color:var(--mute);font-size:14px;margin:0}
+code,pre,.mono{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace}
+a{color:var(--link)}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;text-align:start;padding:0}
+:focus-visible{outline:3px solid var(--rail);outline-offset:2px;border-radius:4px}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav div{display:flex;gap:4px;overflow-x:auto}
+nav button{flex:none;padding:12px 14px;min-height:44px;font-weight:600;color:var(--mute);border-bottom:4px solid transparent}
+nav button[aria-selected=true]{color:var(--ink);border-color:var(--rail)}
+.tools{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding-block:16px}
+.tools input[type=search]{flex:1 1 240px;max-width:340px;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:22px;background:var(--bg)}
+.chip{display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:0 14px 0 10px;border:1px solid var(--line);border-radius:22px;font-size:15px}
+.chip[aria-pressed=false]{opacity:.45}
+.chip b{font-variant-numeric:tabular-nums}
+.g{flex:none;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;font:800 13px/1 system-ui,sans-serif;color:#191919;background:var(--none)}
+.g.regress{background:var(--regress);color:#fff}.g.bad{background:var(--bad)}.g.warn{background:var(--warn)}.g.ok{background:var(--ok);color:#fff}.g.none{color:#fff}
+.board{position:relative;display:grid;grid-template-columns:minmax(200px,1fr) minmax(200px,1.1fr) minmax(210px,1.3fr) minmax(190px,1fr);gap:0 58px;isolation:isolate}
+.board svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1}
+.col{height:min(620px,66vh);overflow:auto;scrollbar-width:thin;background:var(--bg)}
+.board h3{font-size:16px;margin:0 0 8px;padding-bottom:6px;border-bottom:4px solid var(--ink)}
+.board h4{font-size:14px;margin:14px 0 4px;color:var(--mute);font-weight:600}
+.row{display:flex;gap:8px;align-items:center;width:100%;min-height:32px;padding:4px 8px 4px 4px;border-radius:6px;font-size:14.5px;overflow-wrap:anywhere}
+.row:hover{background:var(--soft)}
+.row[aria-current=true]{background:var(--rail);color:#fff}
+.row[aria-current=true] small{color:#fff}
+.row.dim{opacity:.32}
+.row span:not(.g){flex:1}
+.row small{flex:none;color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.row i{font-style:normal;color:var(--mute);font-size:13px}
+.empty{color:var(--mute);font-size:14.5px;padding:6px 4px}
+#detail{padding-block:20px 60px}
+.desc{overflow-wrap:anywhere;max-width:78ch;margin:0 0 14px}
+details{border-top:1px solid var(--line)}
+details:last-of-type{border-bottom:1px solid var(--line)}
+summary{display:flex;gap:10px;align-items:baseline;padding:10px 4px;cursor:pointer;list-style:none;min-height:44px}
+summary::-webkit-details-marker{display:none}
+summary .g{align-self:center}
+summary span:not(.g){flex:1}
+summary small{color:var(--mute);font-size:13.5px;text-align:end}
+details[open]>summary{font-weight:700}
+.body{padding:0 4px 18px 34px;display:grid;gap:8px;max-width:1100px}
+.body dl{display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 14px;margin:0}
+dt{color:var(--mute);font-size:14px;padding-top:2px}dd{margin:0;overflow-wrap:anywhere}
+pre{margin:0;padding:10px 12px;background:var(--soft);border-radius:6px;font-size:13px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.acts button,.acts a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:22px;font-size:15px;color:var(--ink);text-decoration:none}
+.acts button:hover,.acts a:hover{background:var(--soft)}
+.scroll{overflow-x:auto}
+summary>span:not(.g){overflow-wrap:anywhere}
+table{border-collapse:collapse;font-size:14.5px}
+th,td{padding:6px 10px;text-align:start;border-bottom:1px solid var(--line);vertical-align:middle}
+thead th{vertical-align:bottom;font-size:13px;color:var(--mute);font-weight:600;max-width:96px}
+td.c{text-align:center}
+td.c button{display:inline-grid;place-items:center;min-width:32px;min-height:32px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0 40px}
+.delta{margin:0;padding-inline-start:18px}
+@media(max-width:1020px){.board{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px 20px}.board svg{display:none}.col{height:min(420px,52vh)}}
+@media(max-width:560px){.board{grid-template-columns:minmax(0,1fr)}.col{height:auto;max-height:300px}.body{padding-inline-start:4px}.body dl{grid-template-columns:minmax(0,1fr);gap:2px}summary{flex-wrap:wrap}summary small{width:100%;text-align:start;padding-inline-start:30px}.verdict{font-size:18px}}
+@media(prefers-reduced-motion:no-preference){.row,.chip{transition:opacity .15s}}
+.row[aria-current] i{color:inherit}
+a.mono,.meta{overflow-wrap:anywhere}
+li,code,summary span,h2,h3{overflow-wrap:anywhere;min-width:0}
+</style>
+</head>
+<body>
+<header class="band"><h1 id="title">EDT-MCP release scan</h1><p class="verdict" id="verdict"></p><p class="meta" id="meta"></p></header>
+<nav class="band" aria-label="Sections"><div role="tablist" id="tabs"></div></nav>
+<div class="band tools" id="filters"></div>
+<main class="band" id="main"></main>
+<script>
+{
+const D=/*DATA*/null;
+const REPO='https://github.com/DitriXNew/EDT-MCP';
+const $=id=>document.getElementById(id);
+const h=(tag,props,...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props||{})){if(v==null||v===false)continue;if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else if(k==='cls')e.className=v;else e.setAttribute(k,v===true?'':v)}for(const k of kids.flat(3))if(k!=null&&k!==false)e.append(k);return e};
+const plural=(n,a,b)=>n+' '+(n===1?a:b);
+const diff=D.diff,reg=new Set(diff?diff.regressed:[]);
+const causeOf=Object.fromEntries(D.groups.map(g=>[g.cause,g]));
+const ST={regress:['✕','Regressed'],bad:['!','Error'],warn:['~','Warning'],none:['?','Not checked'],ok:['✓','OK']};
+const ORDER=['regress','bad','warn','none','ok'],SEV=['crit','major','minor'];
+for(const c of D.checks)c.st=c.status==='pass'?'ok':c.status==='skip'?'none':reg.has(c.id)?'regress':(causeOf[c.cause]||{}).kind==='bug'&&c.sev!=='minor'?'bad':'warn';
+const byId=Object.fromEntries(D.checks.map(c=>[c.id,c]));
+const T=D.static.tools,SRC=D.sources;
+const names=[...new Set([...Object.keys(D.schema),...Object.keys(T)])];
+const GROUPS=[...Object.keys(D.groups_of),'Other'];const GROUP=n=>GROUPS.find(g=>(D.groups_of[g]||[]).includes(n))||'Other';
+const state={tab:'board',sel:null,param:null,q:'',show:new Set(ORDER),known:true};
+
+const visible=c=>state.show.has(c.st)&&(state.known||!c.known);
+const worst=list=>ORDER.find(s=>list.some(c=>c.st===s))||'none';
+// a tool or source gets the grey mark only when it has no completed checks at all
+const sum=list=>{const l=list.filter(c=>c.st!=='none');return worst(l.length?l:list)};
+const glyph=s=>h('span',{cls:'g '+s,title:ST[s][1],role:'img','aria-label':ST[s][1]},ST[s][0]);
+const soft=s=>s.replaceAll('_','_\u200b');
+const fails=list=>list.filter(c=>c.status==='fail').length;
+const ofTool=n=>D.checks.filter(c=>c.tool===n);
+const toolChecks=Object.fromEntries(names.map(n=>[n,ofTool(n)]));
+const tableNames=Object.keys(SRC);
+const tableChecks=Object.fromEntries(tableNames.map(t=>[t,D.checks.filter(c=>c.table===t)]));
+const src=(at,brief)=>{if(!at)return null;const m=/^(.*):(\d+)$/.exec(at);const f=m?m[1]:at;return h('a',{href:`${REPO}/blob/${/^\d+\.\d+\.\d+$/.test(D.version)?'v'+D.version:'master'}/${f}${m?'#L'+m[2]:''}`,target:'_blank',rel:'noopener',cls:'mono',title:at},brief?at.split('/').pop():at)};
+const copy=(text,label)=>h('button',{type:'button',onclick:async e=>{const b=e.currentTarget;try{await navigator.clipboard.writeText(text)}catch{const t=h('textarea',{});t.value=text;document.body.append(t);t.select();document.execCommand('copy');t.remove()}b.textContent='Copied';setTimeout(()=>b.textContent=label,1400)}},label);
+
+// ── issue ──
+const callText=c=>c.call?(c.call.tool?JSON.stringify({tool:c.call.tool,arguments:c.call.args}):c.call.code):'';
+const FIELDS=[['tools','Tools'],['versions','Versions'],['steps','Steps to reproduce'],['expected','Expected result'],['actual','Actual result']];
+const issueFields=c=>{const g=causeOf[c.cause]||{};return{tools:c.tool||'',versions:`${D.version_line}, ${D.platform}`,steps:callText(c),expected:c.expected||'',actual:[g.why,reg.has(c.id)?`The same call worked correctly in ${diff.old}.`:'',c.note,'````\n'+(c.actual||'').slice(0,1500)+'\n````'].filter(Boolean).join('\n\n')}};
+const issueText=c=>{const f=issueFields(c);return FIELDS.map(([k,n])=>`### ${n}\n\n`+(k==='steps'&&f[k]?'```json\n'+f[k]+'\n```':f[k]||'_No response_')).join('\n\n')};
+const issueTitle=c=>(c.tool?c.tool+': ':'')+((causeOf[c.cause]||{}).title||c.title).replace(/^./,x=>c.tool?x.toLowerCase():x);
+const issueUrl=c=>{const f=issueFields(c);const make=()=>`${REPO}/issues/new?template=bug.yml&title=${encodeURIComponent(issueTitle(c))}`+FIELDS.map(([k])=>`&${k}=${encodeURIComponent(f[k])}`).join('');while(make().length>7000&&f.actual.length>200)f.actual=f.actual.slice(0,f.actual.length-150)+'\n````';while(make().length>7000&&f.steps.length>200)f.steps=f.steps.slice(0,f.steps.length-150);return make()};
+const card=(c,open)=>{const g=causeOf[c.cause];const d=h('details',{},h('summary',{},glyph(c.st),h('span',{},c.title+(c.param&&!c.title.includes(c.param)?' ('+c.param+')':'')),h('small',{},g&&g.title!==c.title?g.title:'')));
+const fill=()=>{if(d.dataset.done)return;d.dataset.done=1;const dl=h('dl',{});const put=(k,v)=>v&&dl.append(h('dt',{},k),h('dd',{},v));
+if(c.call)put('Call',h('pre',{},callText(c)));put('Expected',c.expected);if(c.actual)put('Actual',h('pre',{},c.actual));put('Code',src(c.at));put('Note',c.note);
+if(c.known)put('Reported in',h('a',{href:c.known.url,target:'_blank',rel:'noopener'},c.known.title));
+const acts=h('div',{cls:'acts'},c.call&&copy(callText(c),'Copy call'),c.status==='fail'&&copy('# '+issueTitle(c)+'\n\n'+issueText(c),'Copy issue'),c.status==='fail'&&!c.known&&h('a',{href:issueUrl(c),target:'_blank',rel:'noopener'},'Open issue form'),state.tab!=='board'&&c.tool&&names.includes(c.tool)&&h('button',{type:'button',onclick:()=>go('board',c.tool,c.param)},'Show in overview'));
+d.append(h('div',{cls:'body'},dl,acts))};
+d.addEventListener('toggle',()=>d.open&&fill());if(open){fill();d.open=true}return d};
+const listing=(checks,opened)=>{const bad=checks.filter(c=>c.st!=='ok'&&visible(c)).sort((a,b)=>ORDER.indexOf(a.st)-ORDER.indexOf(b.st)),good=checks.filter(c=>c.st==='ok');const out=[];if(bad.length)out.push(...bad.map((c,i)=>card(c,opened&&i===0)));else out.push(h('p',{cls:'empty'},fails(checks)?'Failures are hidden by the filter.':'No failures.'));
+if(good.length&&state.show.has('ok')){const d=h('details',{},h('summary',{},glyph('ok'),h('span',{},'OK: '+plural(good.length,'check','checks'))));d.addEventListener('toggle',()=>{if(d.open&&!d.dataset.done){d.dataset.done=1;d.append(h('div',{cls:'body'},good.map(c=>card(c))))}});out.push(d)}return out};
+
+// ── overview ──
+const connectedTables=n=>Object.keys((T[n]||{}).tables||{});
+function boardView(){
+  if(!state.sel||(!toolChecks[state.sel]&&!tableChecks[state.sel])){const rank=n=>{const w=sum(toolChecks[n]);return ORDER.indexOf(w)*10+Math.min(9,...toolChecks[n].filter(c=>c.st===w).map(c=>SEV.indexOf(c.sev)))};state.sel=[...names].sort((a,b)=>rank(a)-rank(b)||fails(toolChecks[b])-fails(toolChecks[a]))[0]}
+  if(!state.sel)return[h('p',{},'No tool answered, so there is nothing to show here. The header above says why.')];
+  const isTool=!!toolChecks[state.sel],sel=state.sel,q=state.q.toLowerCase();
+  const reads=isTool?new Set(connectedTables(sel)):new Set([sel]);
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('aria-hidden','true');
+  const c1=h('div',{cls:'col'}),c2=h('div',{cls:'col'}),c3=h('div',{cls:'col'}),c4=h('div',{cls:'col'});
+  const el={};
+  for(const g of GROUPS){
+    const rows=names.filter(n=>GROUP(n)===g).filter(n=>(!q||n.includes(q)||Object.keys((D.schema[n]||{params:{}}).params).some(p=>p.includes(q)))&&(n===sel||toolChecks[n].some(visible))).sort((a,b)=>ORDER.indexOf(sum(toolChecks[a]))-ORDER.indexOf(sum(toolChecks[b]))||a.localeCompare(b));
+    if(!rows.length)continue;c1.append(h('h4',{},g));
+    for(const n of rows){const linked=isTool||connectedTables(n).includes(sel);const r=h('button',{type:'button',cls:'row'+(linked?'':' dim'),'aria-current':n===sel?'true':null,onclick:()=>go('board',n)},glyph(sum(toolChecks[n])),h('span',{},soft(n)),h('small',{title:'Failures'},fails(toolChecks[n])||''));c1.append(r);el['t:'+n]=r}
+  }
+  if(isTool){
+    const sc=D.schema[sel]||{params:{},required:[]};
+    for(const p of Object.keys(sc.params).sort((a,b)=>sc.required.includes(b)-sc.required.includes(a))){const cs=toolChecks[sel].filter(c=>c.param===p);const st=cs.length?worst(cs):'none';const r=h('button',{type:'button',cls:'row','aria-current':state.param===p?'true':null,onclick:()=>{state.param=state.param===p?null:p;render();scrollDetail()}},glyph(st),h('span',{},soft(p)+(sc.required.includes(p)?' *':'')+' ',h('i',{},sc.params[p].type)),h('small',{},fails(cs)||''));c2.append(r);el['p:'+p]=r}
+    if(!Object.keys(sc.params).length)c2.append(h('p',{cls:'empty'},'No parameters.'));
+    const seen=new Set();for(const f of(T[sel]||{chain:[]}).chain){const k=f.file+':'+f.line;if(seen.has(k))continue;seen.add(k);const r=h('div',{cls:'row'},h('span',{},'\u2003'.repeat(Math.min(f.depth,3)),f.name+' ',h('br'),h('i',{},src(k,true))));c3.append(r);el['f:'+k]=r}
+    if(!seen.size)c3.append(h('p',{cls:'empty'},'Code not found: run the scanner with the --source option.'));
+  }else{
+    c2.append(h('p',{},SRC[sel]));
+    const places=new Map(tableChecks[sel].filter(c=>c.at).map(c=>[c.at,c.title]));
+    for(const[at,title]of places)c3.append(h('div',{cls:'row'},h('span',{},title+' ',h('br'),h('i',{},src(at,true)))));
+    if(!places.size)c3.append(h('p',{cls:'empty'},'See the code of the tools that read this source.'));
+  }
+  for(const t of[...tableNames].sort((a,b)=>reads.has(b)-reads.has(a))){if(!isTool&&q&&!t.toLowerCase().includes(q)&&t!==sel)continue;const cs=tableChecks[t];const r=h('button',{type:'button',cls:'row'+(reads.has(t)?'':' dim'),'aria-current':t===sel?'true':null,onclick:()=>go('board',t)},glyph(cs.length?sum(cs):'none'),h('span',{},soft(t)),h('small',{},fails(cs)||''));c4.append(r);el['d:'+t]=r}
+  const head=x=>h('h3',{},x);
+  const board=h('div',{cls:'board'},svg,h('div',{},head('Tools'),c1),h('div',{},head(isTool?'Parameters':'What it is'),c2),h('div',{},head('Code'),c3),h('div',{},head('Data sources'),c4));
+  const COLOR={regress:'var(--regress)',bad:'var(--bad)',warn:'var(--warn)',ok:'var(--line)',none:'var(--line)'};
+  const links=[];
+  if(isTool){const t=T[sel]||{params:{},tables:{}};const main=t.handler?'f:'+t.handler.file+':'+t.handler.line:null;
+    const chain=t.chain||[];const place=at=>{const m=/^(.*):(\d+)$/.exec(at||'');const f=m&&chain.filter(f=>f.file===m[1]&&f.line<=+m[2]&&f.end>=+m[2])[0];return f?'f:'+f.file+':'+f.line:main};
+    for(const p of Object.keys((D.schema[sel]||{params:{}}).params)){const cs=toolChecks[sel].filter(c=>c.param===p);const st=cs.length?worst(cs):'ok';links.push(['t:'+sel,'p:'+p,st]);const i=t.params[p];if(i&&i.read)links.push(['p:'+p,place(i.at),'ok'])}
+    for(const[tb,i]of Object.entries(t.tables))links.push([el['f:'+i.at]?'f:'+i.at:main,'d:'+tb,tableChecks[tb]?sum(tableChecks[tb]):'ok'])
+  }else{for(const n of names)if(connectedTables(n).includes(sel))links.push(['t:'+n,'d:'+sel,sum(toolChecks[n])])}
+  let raf=0;const draw=()=>{raf=0;const box=board.getBoundingClientRect();if(!box.width||getComputedStyle(svg).display==='none')return;svg.replaceChildren();
+    const pt=(k,side)=>{const e=el[k];if(!e)return null;const r=e.getBoundingClientRect(),c=e.closest('.col').getBoundingClientRect();const y=r.top+r.height/2;if(y<c.top-2||y>c.bottom+2)return null;return[(side?c.right:c.left)-box.left,y-box.top]};
+    const lanes={};
+    links.sort((a,b)=>ORDER.indexOf(b[2])-ORDER.indexOf(a[2]));
+    for(const[a,b,s]of links){const p=pt(a,1),n=pt(b,0);if(!p||!n)continue;const far=n[0]-p[0]>90;const path=document.createElementNS(svg.namespaceURI,'path');const dy=n[1]-p[1],gap=n[0]-p[0];const bend=Math.min(Math.abs(dy)/2,far?22:gap/2-8),x=far?p[0]+30:p[0]+gap/2;const s1=Math.sign(dy);
+      path.setAttribute('d',Math.abs(dy)<1?`M${p[0]} ${p[1]}H${n[0]}`:`M${p[0]} ${p[1]}H${x-bend}L${x} ${p[1]+s1*bend}V${n[1]-s1*bend}L${x+bend} ${n[1]}H${n[0]}`);path.setAttribute('fill','none');path.setAttribute('stroke',COLOR[s]);path.setAttribute('stroke-width',s==='ok'||s==='none'?2:3.5);path.setAttribute('stroke-linejoin','round');svg.append(path)}
+  };
+  const later=()=>{if(!raf)raf=requestAnimationFrame(draw)};
+  for(const c of[c1,c2,c3,c4])c.addEventListener('scroll',later,{passive:true});
+  const ro=new ResizeObserver(later);ro.observe(board);
+  const detail=h('section',{id:'detail'});
+  const mine=(isTool?toolChecks:tableChecks)[sel].filter(c=>!state.param||c.param===state.param);
+  detail.append(h('h2',{},sel+(state.param?', parameter '+state.param:'')));
+  const about=state.param?D.schema[sel].params[state.param].description:isTool?(D.schema[sel]||T[sel]||{}).description:null;
+  if(about)detail.append(h('p',{cls:'desc'},about));
+  if(state.param)detail.append(h('p',{},h('button',{type:'button',cls:'chip',onclick:()=>{state.param=null;render()}},'All checks of this tool')));
+  if(isTool&&T[sel]&&!state.param)detail.append(h('p',{cls:'meta'},'Mentions in tests: '+(T[sel].tests)+'. Documents: '+(T[sel].docs.join(', ')||'none')+'. Handler: ',src(T[sel].handler.file+':'+T[sel].handler.line)));
+  detail.append(h('div',{},listing(mine,true)));
+  requestAnimationFrame(()=>{const cur=c1.querySelector('[aria-current]')||c4.querySelector('[aria-current]');if(cur){const c=cur.closest('.col');c.scrollTop=Math.max(0,cur.offsetTop-c.offsetTop-c.clientHeight/3)}later()});
+  return[board,detail];
+}
+const scrollDetail=()=>{const d=$('detail');if(d&&d.getBoundingClientRect().top>innerHeight-120)d.scrollIntoView({block:'nearest'})};
+
+// ── causes ──
+function causeView(){
+  const out=[];for(const[kind,title]of[['bug','Errors'],['improve','Improvements']]){const gs=D.groups.filter(g=>g.kind===kind).map(g=>[g,g.checks.map(i=>byId[i]).filter(c=>visible(c)&&match(c))]).filter(x=>x[1].length);out.push(h('h2',{},title+': '+gs.length));
+    if(!gs.length)out.push(h('p',{cls:'empty'},'Nothing found.'));
+    for(const[g,cs]of gs){const links=[...new Map(cs.filter(c=>c.known).map(c=>[c.known.url,c.known])).values()];const d=h('details',{},h('summary',{},glyph(worst(cs)),h('span',{},g.title),h('small',{},plural(cs.length,'check','checks')+(g.regressed?', regressed: '+g.regressed:'')+(links.length?(cs.every(c=>c.known)?', already reported':', already reported: '+cs.filter(c=>c.known).length):''))));d.addEventListener('toggle',()=>{if(d.open&&!d.dataset.done){d.dataset.done=1;d.append(h('div',{cls:'body'},h('p',{cls:'desc'},g.why),cs.map(c=>{const k=card(c);k.querySelector('summary small').textContent=[c.tool||c.table||c.lang,c.param].filter(Boolean).join(', ');return k})))}});out.push(d)}}
+  return out}
+const match=c=>{const q=state.q.toLowerCase();return!q||[c.id,c.title,c.tool,c.param,c.table,c.lang].some(x=>x&&x.toLowerCase().includes(q))};
+
+// ── changes ──
+function diffView(){
+  if(!diff)return[h('h2',{},'No comparison'),h('p',{},'Run the scanner with the --baseline option and the previous version number to see here what regressed.')];
+  const out=[];const sec=(t,ids,empty)=>{out.push(h('h2',{},t+': '+ids.length));if(!ids.length)out.push(h('p',{cls:'empty'},empty));const by={};for(const i of ids){const c=byId[i];if(c&&match(c))(by[c.tool||c.table||c.lang||'other']??=[]).push(c)}
+    for(const[k,cs]of Object.entries(by).sort((a,b)=>b[1].length-a[1].length)){const d=h('details',{},h('summary',{},glyph(worst(cs)),h('span',{},k),h('small',{},plural(cs.length,'check','checks'))));d.addEventListener('toggle',()=>{if(d.open&&!d.dataset.done){d.dataset.done=1;d.append(h('div',{cls:'body'},cs.map(c=>card(c))))}});out.push(d)}};
+  sec(`Regressed since ${diff.old}`,diff.regressed,'Nothing regressed.');if(diff.appeared.length)sec('Failures the previous version did not have',diff.appeared,'');sec('Fixed',diff.fixed,'The checks found no fixes.');
+  out.push(h('h2',{},'Tool schema: '+diff.schema.length));if(!diff.schema.length)out.push(h('p',{cls:'empty'},'Tools and parameters did not change.'));
+  for(const s of diff.schema)out.push(h('details',{},h('summary',{},glyph(s.bad?'bad':'ok'),h('span',{},s.tool+(s.param?', '+s.param:'')),h('small',{},s.what)),s.old!=null&&h('div',{cls:'body'},h('dl',{},h('dt',{},'Before'),h('dd',{},h('pre',{},String(s.old)||'empty')),h('dt',{},'After'),h('dd',{},h('pre',{},String(s.new)||'empty'))))));
+  out.push(h('h2',{},'Changed answers: '+diff.answers.length));if(!diff.answers.length)out.push(h('p',{cls:'empty'},'All answers to identical calls are the same.'));else out.push(h('p',{cls:'desc'},'The same call on the same configuration. A change is not always an error: check that it is intended.'));
+  for(const a of diff.answers)out.push(h('details',{},h('summary',{},h('span',{},h('b',{},a.tool),' ',h('code',{},JSON.stringify(a.args)))),h('div',{cls:'body'},a.delta.length?h('ul',{cls:'delta'},a.delta.map(x=>h('li',{},x))):null,h('dl',{},h('dt',{},'Before'),h('dd',{},h('pre',{},a.old)),h('dt',{},'After'),h('dd',{},h('pre',{},a.new))))));
+  return out}
+
+// ── matrices ──
+// the keys are parts of check ids, the values are the visible column headings
+const spot=h('div',{});
+const cell=cs=>{const list=cs.filter(Boolean);if(!list.length)return h('td',{cls:'c'});const w=worst(list);return h('td',{cls:'c'},h('button',{type:'button',title:list.map(c=>c.title).slice(0,3).join('\n'),'aria-label':ST[w][1]+': '+list[0].title,onclick:()=>{spot.replaceChildren(h('h2',{},list[0].lang||list[0].title),...listing(list,true));spot.scrollIntoView({block:'nearest'})}},glyph(w)))};
+const matrix=(heads,rows)=>h('div',{cls:'scroll'},h('table',{},h('thead',{},h('tr',{},heads.map(x=>h('th',{},x)))),h('tbody',{},rows)));
+const line=(c,label)=>h('button',{type:'button',cls:'row',onclick:()=>{spot.replaceChildren(h('h2',{},c.title),card(c,true));spot.scrollIntoView({block:'nearest'})}},glyph(c.st),h('span',{},label||c.title));
+const starts=(...p)=>D.checks.filter(c=>p.some(x=>c.id.startsWith(x)));
+function kindView(){
+  spot.replaceChildren();const cs=starts('kind.');const what=[...new Set(cs.map(c=>c.id.split('.')[2]))];const at=(en,...p)=>p.flatMap(x=>starts(`${x}.${en}.`));
+  return[h('h2',{},'What the tools can do with each object kind'),h('p',{cls:'desc'},'The reference configuration has an object of every kind. Objects are created and deleted in a separate project, and the files are compared before and after. Properties reported as editable are written and read back. Click a mark to see the call and the answer.'),
+    matrix(['Kind',...what,'details','module flags','references in Current','property writes'],D.kinds.map(([en,ru])=>h('tr',{},h('th',{scope:'row'},en),what.map(w=>cell(starts(`kind.${en}.${w}`))),cell(at(en,'basic','card')),cell(starts('flag.').filter(c=>c.id.split('.')[2]===en)),cell(at(en,'current','address')),cell([...at(en,'set','set.member'),byId['set.'+en]])))),spot]}
+const cols=(title,note,groups)=>[h('h2',{},title),h('p',{cls:'desc'},note),h('div',{cls:'cols'},groups.filter(g=>g[1].length).map(([t,l])=>h('div',{},h('h3',{},t),l.map(c=>line(c)))))];
+function codeView(){
+  spot.replaceChildren();const mods=starts('module.'),paths=[...new Set(mods.map(c=>c.id.slice(7).replace(/\.[^.]+$/,'')))].sort((a,b)=>a.localeCompare(b)),what=[...new Set(mods.map(c=>c.id.split('.').pop()))];
+  return[...cols('Code, queries and forms','Answers are checked against the text of the reference modules and forms.',[['Calls and references',starts('calls.','callees.','outgoing.','references.','structures.')],['Queries and DCS',starts('query.','dcs.')],['Forms and templates',starts('form.','template.')],['Extension',starts('ext.')]]),
+    h('h2',{},'Every reference module'),h('p',{cls:'desc'},'The list and structure are checked against an independent parse of the text; search is checked with a word unique to the module.'),matrix(['Module',...what],paths.map(p=>h('tr',{},h('th',{scope:'row'},p),what.map(w=>cell([byId[`module.${p}.${w}`]]))))),spot]}
+function editView(){
+  spot.replaceChildren();
+  return[...cols('Project edits','Every edit is checked twice: by the answer and by the files on disk. The checks made right after an edit and the back-to-back rename checks depend on machine speed and do not catch the problem every time.',[
+    ['Modules',starts('write.','sort.','fix.','batch.','disk.')],['Renames and freshness',starts('rename.','fresh.')],['Objects and forms',starts('clone.','formedit.','route.','adopt.','assignable.')],['Properties that were not written',starts('set.').filter(c=>c.status==='fail')],
+    ['Projects and XML',starts('import.','xml.','props.')],['Git and comparison',starts('git.','compare.')],['Infobases and launch without the platform',starts('ib.','platform.','launch.')],['Breakpoints',starts('bp.')]]),spot]}
+function protoView(){
+  spot.replaceChildren();
+  return[...cols('Protocol, jobs and speed','HTTP requests, toolsets, background jobs and response time on a small configuration.',[['HTTP',starts('http.')],['Jobs and toolsets',starts('job.','toolset.','semantic.','contract.')],['Speed and log',starts('speed.','timeout.','log.','server.')],['Check descriptions',starts('check.','checks.')],['Scanner self-test',starts('scanner.')]]),spot]}
+
+const TABS={board:['Overview',boardView],causes:['Failure causes',causeView],diff:['Changes',diffView],kinds:['Object kinds',kindView],code:['Code and forms',codeView],edits:['Project edits',editView],proto:['Protocol and speed',protoView]};
+function go(tab,sel,param){state.tab=tab;if(sel){state.sel=sel;state.param=param&&D.schema[sel]&&D.schema[sel].params[param]?param:null}const x='#'+[tab,state.tab==='board'?state.sel:'',state.param||''].filter(Boolean).join('/');try{history.replaceState(null,'',x)}catch{}render()}
+function render(){
+  for(const b of $('tabs').children)b.setAttribute('aria-selected',b.dataset.t===state.tab);
+  $('filters').hidden=['kinds','code','edits','proto'].includes(state.tab);$('filters').style.display=$('filters').hidden?'none':'';
+  for(const b of $('filters').querySelectorAll('[data-s]'))b.setAttribute('aria-pressed',state.show.has(b.dataset.s));
+  $('known').setAttribute('aria-pressed',state.known);
+  $('main').replaceChildren(...TABS[state.tab][1]());
+}
+$('title').textContent='EDT-MCP release scan '+D.version;document.title=$('title').textContent;
+{const n=s=>D.checks.filter(c=>c.st===s).length;const tools=diff?[...new Set(diff.regressed.map(i=>byId[i]).filter(Boolean).sort((a,b)=>SEV.indexOf(a.sev)-SEV.indexOf(b.sev)).map(c=>c.tool||c.table||'documentation'))]:[];
+const bugs=D.groups.filter(g=>g.kind==='bug').length,imp=D.groups.length-bugs;
+const V=D.verdict||{down:[],problems:{}},stopIds=Object.keys(V.problems||{}),gaps=V.gaps||[];
+$('verdict').textContent=(V.down&&V.down.length?'The server went down in both runs. ':'')+(stopIds.length?`Problems: ${stopIds.join(', ')}. `:'')+(gaps.length?`Not everything was checked: ${gaps.map(g=>g.split('. ')[0]).join('; ')}. `:'')+(diff?(diff.regressed.length?`Regressed since ${diff.old}: ${tools.join(', ')} (${plural(diff.regressed.length,'check','checks')}). `:(V.down&&V.down.length||stopIds.length?'':gaps.length?`Nothing regressed in what was compared with ${diff.old}. `:`Nothing regressed since ${diff.old}. `)):'')+`Found in total: ${plural(bugs,'error cause','error causes')} and ${plural(imp,'possible improvement','possible improvements')}.`;
+$('meta').textContent=`${D.version_line}, ${D.platform}, ${D.date.slice(0,16).replace('T',' ')}. ${plural(D.checks.length,'check','checks')}, ${plural(D.calls,'tool call','tool calls')} in ${Math.round(D.seconds)} s.`;
+$('tabs').append(...Object.entries(TABS).map(([k,[t]])=>h('button',{type:'button',role:'tab','data-t':k,onclick:()=>go(k)},t)));
+const s=h('input',{type:'search',id:'search',placeholder:'Tool, parameter, source','aria-label':'Search'});s.addEventListener('input',()=>{state.q=s.value.trim();render()});
+$('filters').append(s,...ORDER.filter(n).map(k=>h('button',{type:'button',cls:'chip','data-s':k,onclick:()=>{state.show.has(k)?state.show.delete(k):state.show.add(k);render()}},glyph(k),ST[k][1]+' ',h('b',{},n(k)))),h('button',{type:'button',cls:'chip',id:'known',onclick:()=>{state.known=!state.known;render()}},'Already reported ',h('b',{},D.checks.filter(c=>c.known).length)))}
+{const m=decodeURIComponent(location.hash.slice(1)).split('/');if(TABS[m[0]])go(m[0],m[1],m[2]);else render()}
+}
+</script>
+</body>
+</html>

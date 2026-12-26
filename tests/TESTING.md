@@ -236,6 +236,10 @@ GitHub-hosted runner it installs a headless EDT of its version, imports the four
 `EDT_MCP_IMPORT_PROJECTS`, writes the tool profile above and runs the suite in four shards. No 1C
 platform is installed, so the live-infobase tests skip.
 
+On EDT 2026.2 the workflow also runs the release scan (input `scan`): one job next to the shards, on the same
+plugin build and EDT base, that compares a pull request with the scan of the `master` commit it is merged onto.
+It is advisory: see `tests/release_scan/README.md`.
+
 ### e2e-2027.1-languagetool.yml → e2e-tests.yml (master, weekly, manual, translation paths)
 The same suite on an EDT that also has 1C:LanguageTool installed (`variant`, `extra-p2`, `extra-ius`
 inputs of `e2e-tests.yml`), as a workflow of its own with its own check,

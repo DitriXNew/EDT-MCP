@@ -87,6 +87,52 @@ on:
         required: false
         default: ""
         type: string
+      scan:
+        description: >-
+          Run the release scan next to the shards (tests/release_scan): on a pull request it compares the
+          build with the scan of the master commit it is merged onto, on a push to master it keeps the scan
+          report for those pull requests. Advisory: problems are a warning and a YAML file, never a red check.
+        required: false
+        default: false
+        type: boolean
+
+# The inputs of the EDT base (Eclipse + EDT, no plugin). The e2e shards and the scan restore that base by
+# one key, computed from these values by .github/scripts/edt-base-key.sh.
+env:
+  EDT_P2: "https://edt.1c.ru/downloads/releases/ruby/${{ inputs.edt }}/"
+  ECLIPSE_ARCHIVE: ${{ inputs.eclipse-archive }}
+  ECLIPSE_P2: ${{ inputs.eclipse-p2 }}
+  ORBIT_P2: "https://download.eclipse.org/tools/orbit/downloads/drops/R20211213173813/repository/"
+  ORBIT_SIMREL_P2: ${{ inputs.orbit-simrel-p2 }}
+  # TestConfiguration is compatibilityMode 8.5.1 → EDT needs the 8.5.1 platform-support
+  # FEATURE to initialize the project (no 1cv8 binary needed for indexing).
+  PLATFORM_SUPPORT_IU: "com._1c.g5.v8.dt.platform.support_v8.5.1.feature.feature.group"
+  # get_profiling_results needs the com._1c.g5.v8.dt.profiling.core bundle (a no-session
+  # read must be a benign sentinel, not "Profiling core bundle not found"). The core EDT
+  # feature does not pull it, so install the profiling feature too.
+  PROFILING_IU: "com._1c.g5.v8.dt.profiling.feature.feature.group"
+  # The extension-interception footer (read_method_source / read_module_source /
+  # get_module_structure) uses IModuleExtensionServiceProvider.INSTANCE, which resolves
+  # the real service via an extension point contributed ONLY by com._1c.g5.v8.dt.bsl.extension.
+  # The core EDT feature does not pull that bundle, so INSTANCE falls back to the no-op
+  # DefaultModuleExtensionService (everything empty) and the footer never appears. Install
+  # the bundle so the real service registers.
+  BSL_EXTENSION_IU: "com._1c.g5.v8.dt.bsl.extension"
+  # modify_metadata on an adopted object asks EDT's IMdPropertyTypeProvider which extension states a
+  # property takes at the extension's runtime. Its per-runtime rules come ONLY from the md.extension_v8.*
+  # fragments of the extension feature, which nothing above pulls. Without them the provider answers an
+  # empty list for every runtime (and logs 'Md property type delegate for requested version 8.5.1 not
+  # found' about a million times per run), so EDT on CI behaves as if an extension could change nothing.
+  # Install the feature so CI's EDT matches a desktop install.
+  EXTENSION_IU: "com._1c.g5.v8.dt.extension.feature.group"
+  # Registers the GraphicalScheme exporter/importer; the model imports do not pull it.
+  BP_SCHEME_IU: "com._1c.g5.v8.dt.bp.scheme.feature.feature.group"
+  # Every desktop EDT carries 1C:Code style V8: its checks add markers and its autosort reorders
+  # metadata. Without it the marker-sensitive tests run against an EDT no user has.
+  V8CODESTYLE_IU: "com.e1c.v8codestyle.feature.feature.group"
+  # A variant leg's extra p2 repositories and IUs (inputs.extra-p2 / inputs.extra-ius).
+  EXTRA_P2: ${{ inputs.extra-p2 }}
+  EXTRA_IUS: ${{ inputs.extra-ius }}
 
 jobs:
   build:
@@ -180,50 +226,16 @@ jobs:
       contents: read
     # The EDT setup below is INLINED (instead of the ./.github/actions/setup-edt
     # composite) so each phase shows as its own step in the Actions UI — you can see at
-    # a glance which steps are cached/skipped vs which run. These env values mirror the
-    # composite's inputs; the EDT version comes from the caller (inputs.edt).
+    # a glance which steps are cached/skipped vs which run. The base inputs are in the
+    # workflow's env, shared with the scan job; the EDT version comes from the caller (inputs.edt).
     env:
       SHARD: ${{ matrix.shard }}
       CORE_SHARDS: ${{ inputs.shards }}
-      EDT_P2: "https://edt.1c.ru/downloads/releases/ruby/${{ inputs.edt }}/"
-      ECLIPSE_ARCHIVE: ${{ inputs.eclipse-archive }}
-      ECLIPSE_P2: ${{ inputs.eclipse-p2 }}
-      ORBIT_P2: "https://download.eclipse.org/tools/orbit/downloads/drops/R20211213173813/repository/"
-      ORBIT_SIMREL_P2: ${{ inputs.orbit-simrel-p2 }}
       # EDT's own launcher requires this exact JDK (p2 requiredJavaVersion); a lower one
       # leaves every JavaSE-25 bundle unresolved and EDT never boots.
       EDT_JAVA: ${{ inputs.java }}
-      # TestConfiguration is compatibilityMode 8.5.1 → EDT needs the 8.5.1 platform-support
-      # FEATURE to initialize the project (no 1cv8 binary needed for indexing).
-      PLATFORM_SUPPORT_IU: "com._1c.g5.v8.dt.platform.support_v8.5.1.feature.feature.group"
-      # get_profiling_results needs the com._1c.g5.v8.dt.profiling.core bundle (a no-session
-      # read must be a benign sentinel, not "Profiling core bundle not found"). The core EDT
-      # feature does not pull it, so install the profiling feature too.
-      PROFILING_IU: "com._1c.g5.v8.dt.profiling.feature.feature.group"
-      # The extension-interception footer (read_method_source / read_module_source /
-      # get_module_structure) uses IModuleExtensionServiceProvider.INSTANCE, which resolves
-      # the real service via an extension point contributed ONLY by com._1c.g5.v8.dt.bsl.extension.
-      # The core EDT feature does not pull that bundle, so INSTANCE falls back to the no-op
-      # DefaultModuleExtensionService (everything empty) and the footer never appears. Install
-      # the bundle so the real service registers.
-      BSL_EXTENSION_IU: "com._1c.g5.v8.dt.bsl.extension"
-      # modify_metadata on an adopted object asks EDT's IMdPropertyTypeProvider which extension states a
-      # property takes at the extension's runtime. Its per-runtime rules come ONLY from the md.extension_v8.*
-      # fragments of the extension feature, which nothing above pulls. Without them the provider answers an
-      # empty list for every runtime (and logs 'Md property type delegate for requested version 8.5.1 not
-      # found' about a million times per run), so EDT on CI behaves as if an extension could change nothing.
-      # Install the feature so CI's EDT matches a desktop install.
-      EXTENSION_IU: "com._1c.g5.v8.dt.extension.feature.group"
-      # Registers the GraphicalScheme exporter/importer; the model imports do not pull it.
-      BP_SCHEME_IU: "com._1c.g5.v8.dt.bp.scheme.feature.feature.group"
-      # Every desktop EDT carries 1C:Code style V8: its checks add markers and its autosort reorders
-      # metadata. Without it the marker-sensitive tests run against an EDT no user has.
-      V8CODESTYLE_IU: "com.e1c.v8codestyle.feature.feature.group"
       PLUGIN_REPO: "plugin-p2"
       MCP_PORT: "8765"
-      # A variant leg's extra p2 repositories and IUs (inputs.extra-p2 / inputs.extra-ius).
-      EXTRA_P2: ${{ inputs.extra-p2 }}
-      EXTRA_IUS: ${{ inputs.extra-ius }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -296,30 +308,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Pin the EDT build this base is validated against and FAIL if 1C shipped a newer one.
-          # The public ruby/<ver>/ channel is mutated IN PLACE on every point-release (no
-          # immutable per-release URL), so folding the SERVED build qualifier into the cache key
-          # makes the base cache track the served build — it can never go stale, which is what
-          # caused the felix uses-constraint overlay flap. edt-pin.sh exits 1 on a drift, which
-          # aborts this step under `set -e` (a red gate that forces a conscious re-pin).
-          EDT_BUILD="$(bash "$GITHUB_WORKSPACE/.github/scripts/edt-pin.sh" "${{ inputs.edt }}" "$EDT_P2")"
-          # Key on the IMMUTABLE base inputs (NOT the plugin, which is overlaid fresh) + the
-          # served EDT build qualifier. EVERY repository fed to the director below must be in
-          # here: they are caller-settable inputs now, and a repo that changes without changing
-          # the key would restore a base assembled from the OLD one and skip the reinstall.
-          H=$(printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' \
-                "$ECLIPSE_ARCHIVE" "$EDT_P2" "$ECLIPSE_P2" "$ORBIT_P2" "$ORBIT_SIMREL_P2" \
-                "$PLATFORM_SUPPORT_IU" "$PROFILING_IU" "$BSL_EXTENSION_IU" "$EXTENSION_IU" "$BP_SCHEME_IU" \
-                "$V8CODESTYLE_IU" \
-                "$EDT_BUILD" \
-                | sha256sum | cut -c1-16)
-          # A variant's extra repositories and IUs are base inputs too. Folded in only when set, so the
-          # standard gate keeps its key (and its warm cache).
-          if [ -n "$EXTRA_P2$EXTRA_IUS" ]; then
-            H=$(printf '%s|%s|%s' "$H" "$EXTRA_P2" "$EXTRA_IUS" | sha256sum | cut -c1-16)
-          fi
-          echo "key=edt-base-verified-${{ runner.os }}-$H" >> "$GITHUB_OUTPUT"
-          echo "EDT-base cache key: edt-base-verified-${{ runner.os }}-$H (edt build: $EDT_BUILD)"
+          # The pin guard and the key are in the script, shared with the scan job: see its header.
+          key="$(bash "$GITHUB_WORKSPACE/.github/scripts/edt-base-key.sh" "${{ inputs.edt }}")"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
 
       - name: "EDT setup 3/8 · RESTORE base cache (Eclipse+EDT, no plugin)"
         id: restore-edt
@@ -791,3 +782,156 @@ jobs:
         with:
           check_name: ${{ inputs.variant != '' && format('E2E Test Results (EDT {0}, {1})', inputs.edt, inputs.variant) || format('E2E Test Results (EDT {0})', inputs.edt) }}
           files: shard-reports/*.xml
+
+  # The release scan (tests/release_scan/README.md), next to the shards, on the same plugin build and the same
+  # EDT base. On a pull request it compares the build with the scan of the master commit the pull request is
+  # merged onto; on a push to master it keeps the scan for those pull requests. Advisory: a finding is a warning
+  # and result.yaml in the release-scan artifact, never a red check; a setup failure of the job does not fail the run.
+  scan:
+    needs: build
+    if: inputs.scan
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read # the scan and the plugin build of the master run
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # A pull request checks out a merge commit; its first parent is the master commit it is compared with.
+          fetch-depth: 2
+
+      - name: Set up the JDK EDT ${{ inputs.edt }} runs on
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java }}
+
+      - name: Download plugin p2 repository
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: mcp-plugin-p2
+          path: plugin-p2
+
+      - name: Install Xvfb and the GTK runtime
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/microsoft-prod.list || true
+          sudo apt-get update || sudo apt-get update || true
+          for p in libgtk-3-0t64 libxtst6 libgl1 libasound2t64 libsecret-1-0 libnss3 libwebkit2gtk-4.1-0 fonts-dejavu; do
+            sudo apt-get install -y --no-install-recommends "$p" 2>/dev/null || true
+          done
+          sudo apt-get install -y --no-install-recommends xvfb
+
+      - name: EDT base cache key
+        id: edtcache
+        run: |
+          set -euo pipefail
+          key="$(bash "$GITHUB_WORKSPACE/.github/scripts/edt-base-key.sh" "${{ inputs.edt }}")"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      # Restored, never saved: the e2e shards save it. On a miss the scanner installs a base of its own.
+      - name: Restore the EDT base
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/edt/eclipse
+          key: ${{ steps.edtcache.outputs.key }}
+
+      # The scan of the master commit from its push run. Without one, or with one that is cut short or saved by
+      # another version of the scanner (the pull request changes the scanner), the master build is scanned too:
+      # the plugin build of that run, or a build of the commit here.
+      - name: Find the master scan
+        id: base
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          base=$(git rev-parse HEAD^1)
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+          git worktree add -q --detach base-src "$base"
+          workflow=$(basename "${GITHUB_WORKFLOW_REF%@*}")
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$base&event=push&per_page=1" --jq '.workflow_runs[0].id // empty' || true)
+          echo "Master run of $base: ${run:-none}"
+          report="base-scan/scan/$base/report.json"
+          if [ -n "$run" ] && gh run download "$run" -R "$GITHUB_REPOSITORY" -n release-scan -D base-scan && [ -f "$report" ]; then
+            echo "report=$report" >> "$GITHUB_OUTPUT"
+            if python3 - "$report" <<'PY'
+          import json, sys
+          sys.path.insert(0, "tests/release_scan")
+          from scanner import report
+          try:
+              saved = json.load(open(sys.argv[1], encoding="utf-8"))
+          except (OSError, ValueError):
+              saved = None
+          why = report.unusable(saved)
+          if why:
+              print(f"The master scan {why}: the master build is scanned too.")
+          sys.exit(1 if why else 0)
+          PY
+            then
+              echo "The master scan is usable."
+              exit 0
+            fi
+          else
+            echo "No master scan: the master build is scanned too."
+          fi
+          if [ -n "$run" ] && gh run download "$run" -R "$GITHUB_REPOSITORY" -n mcp-plugin-p2 -D base-p2; then
+            echo "p2=base-p2" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Maven for the master build
+        if: steps.base.outputs.build == 'true'
+        uses: ./.github/actions/setup-maven
+
+      - name: Build the master commit
+        if: steps.base.outputs.build == 'true'
+        working-directory: base-src/mcp
+        env:
+          MAVEN_OPTS: -Xmx2g -XX:+UseParallelGC
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/mvn-retry.sh" clean verify --batch-mode --no-transfer-progress -T 1C -DskipTests
+
+      - name: Scan
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+          REPORT: ${{ steps.base.outputs.report }}
+          BASE_P2: ${{ steps.base.outputs.build == 'true' && 'base-src/mcp/repositories/com.ditrix.edt.mcp.server.repository/target/repository' || steps.base.outputs.p2 }}
+        run: |
+          # The step runs under bash -e: without +e a finding (exit code 1-4) would end it before the warning.
+          set +e -uo pipefail
+          args=(--edt-version "${{ inputs.edt }}" --java "$JAVA_HOME" --out scan --site plugin-p2 --source . --name "$HEAD_SHA")
+          if [ -x "$RUNNER_TEMP/edt/eclipse/eclipse" ]; then
+            args+=(--edt "$RUNNER_TEMP/edt/eclipse")
+          fi
+          [ -z "$REPORT" ] || args+=(--baseline "$REPORT")
+          [ -z "$BASE_P2" ] || args+=(--baseline-site "$BASE_P2" --baseline-source base-src --baseline-name "$BASE_SHA")
+          [ -n "$REPORT$BASE_P2" ] || args+=(--baseline no)
+          started=$(date +%s)
+          python3 tests/release_scan/scan.py "${args[@]}" 2>&1 | tee scan.log
+          code=${PIPESTATUS[0]}
+          echo "Scan time: $(( ($(date +%s) - started) / 60 )) min, exit code $code"
+          result="scan/$HEAD_SHA/result.yaml"
+          if [ ! -f "$result" ]; then
+            echo "::warning title=Release scan::The scan did not finish (exit code $code): see the Scan step log"
+          else
+            { echo '```yaml'; cat "$result"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            if ! head -n 1 "$result" | grep -q '"result": "clean"'; then
+              echo "::warning title=Release scan::Problems compared with ${BASE_SHA:-nothing}: see result.yaml in the release-scan artifact"
+            fi
+          fi
+          exit 0
+
+      - name: Upload the scan
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-scan
+          path: |
+            scan
+            scan.log
+          if-no-files-found: ignore
