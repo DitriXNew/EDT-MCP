@@ -866,10 +866,12 @@ def test_create_characteristic_without_value_type_takes_the_chart_type():
               "seed ChartOfCharacteristicTypes")
     wait_for_project_ready()
     r = call("modify_metadata", {"projectName": PROJECT, "fqn": chart_fqn, "properties": [
+        {"name": "hierarchical", "value": True},
         {"name": "type", "value": {"types": [
             {"kind": "Number", "precision": 15, "scale": 2, "nonNegative": True},
             {"kind": "Date", "fractions": "Date"}]}}]})
-    assert_ok(r, "give the chart a composite type of its own")
+    assert_ok(r, "make the chart hierarchical and give it a composite type")
+    assert "hierarchical" in r.structured["applied"], r.structured
     assert "type" in (r.structured.get("applied") or []), "the chart's type must be applied: %r" % (r.structured,)
     wait_for_project_ready()
 
@@ -881,9 +883,10 @@ def test_create_characteristic_without_value_type_takes_the_chart_type():
         "properties": [{"name": "isFolder", "value": True}]}),
         "create a predefined folder without valueType")
 
-    mdo = poll_disk_contains_all("src/ChartsOfCharacteristicTypes/%s/%s.mdo" % (chart, chart),
-                                 ["<name>%s</name>" % item, "<name>%s</name>" % folder, "<precision>15</precision>"],
-                                 ctx="the chart .mdo must hold its new type and both new items")
+    mdo = read_disk("src/ChartsOfCharacteristicTypes/%s/%s.mdo" % (chart, chart))
+    for element in ("<hierarchical>true</hierarchical>", "<name>%s</name>" % item,
+                    "<name>%s</name>" % folder, "<precision>15</precision>"):
+        assert_contains(mdo, element, "the hierarchical chart must hold its new type and both new items")
     root = ET.fromstring(mdo)
     chart_type = _type_of(root, "the chart")
     assert sorted(chart_type[0]) == ["Date", "Number"] \
