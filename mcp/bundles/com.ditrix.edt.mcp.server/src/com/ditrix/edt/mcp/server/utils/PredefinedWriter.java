@@ -319,10 +319,9 @@ public final class PredefinedWriter
     }
 
     /**
-     * Creates a new predefined item named {@code itemName} on {@code owner}. Validates the exact
-     * (recursive) duplicate check, resolves an optional {@code parent} (a FOLDER on a Catalog /
-     * ChartOfCharacteristicTypes, the parent ACCOUNT on a ChartOfAccounts), lazily creates the
-     * owner's {@code predefined} container when absent, sets a mandatory random {@code id}, the
+     * Creates a new predefined item named {@code itemName} on {@code owner}. Checks for duplicates
+     * throughout the tree and validates placement before creating the owner's {@code predefined}
+     * container if needed. Sets a mandatory random {@code id}, the
      * {@code description} (defaulting to {@code itemName} when omitted), the optional
      * {@code isFolder} flag and the optional {@code code} (matched to the owner's code type; omitted
      * -&gt; left UNSET, never invented/autonumbered). A {@code ChartOfCharacteristicTypes} item created
@@ -363,13 +362,6 @@ public final class PredefinedWriter
             return WriteResult.fail(gateErr);
         }
 
-        WriteResultOrParent parentResolution = PredefinedHierarchy.resolveCreateParent(owner, props);
-        if (parentResolution.error != null)
-        {
-            return WriteResult.fail(parentResolution.error);
-        }
-        PredefinedItem parent = parentResolution.parent;
-
         // An OMITTED description defaults to the Name (the designer's UX); a supplied one - even an
         // explicit empty string - is honored as-is (parseProperties already guaranteed it's a string).
         // Validated against the owner's descriptionLength BEFORE any mutation (fail fast, mirrors the
@@ -380,7 +372,7 @@ public final class PredefinedWriter
         {
             return WriteResult.fail(error);
         }
-        return PredefinedItemChanges.createAndAttach(owner, parent, itemName, description, props);
+        return PredefinedItemChanges.createAndAttach(owner, itemName, description, props);
     }
 
     /**
@@ -412,38 +404,43 @@ public final class PredefinedWriter
             return WriteResult.fail(gateErr);
         }
         PredefinedItem item = found.item;
-        WriteResultOrParent move = null;
-        if (props.parentSet)
+        boolean folder = PredefinedContainers.isFolder(item);
+        boolean folderAfter = props.isFolderSet ? Boolean.TRUE.equals(props.isFolder) : folder;
+        PredefinedItem parent = null;
+        // A repeated flag must not block unrelated edits to legacy data.
+        if (props.parentSet || folderAfter != folder)
         {
-            boolean folderAfter = props.isFolderSet ? Boolean.TRUE.equals(props.isFolder) : PredefinedContainers.isFolder(item);
-            move = PredefinedHierarchy.resolveMoveTarget(owner, item, props.parentName, folderAfter);
-            if (move.error != null)
+            WriteResultOrParent target = PredefinedHierarchy.resolveTarget(owner, item, props, folderAfter);
+            if (target.error != null)
             {
-                return WriteResult.fail(move.error);
+                return WriteResult.fail(target.error);
             }
+            parent = target.parent;
         }
-        String error = PredefinedItemChanges.applyItemChanges(owner, item, itemName, props);
+        String error = PredefinedItemChanges.applyItemChanges(owner, item, props);
         if (error != null)
         {
             return WriteResult.fail(error);
         }
-        if (move != null)
+        if (folderAfter != folder)
         {
-            PredefinedHierarchy.moveIfNeeded(owner, item, move.parent);
+            PredefinedContainers.setFolder(item, folderAfter);
+        }
+        if (props.parentSet)
+        {
+            PredefinedHierarchy.moveIfNeeded(owner, item, parent);
         }
         return WriteResult.ok(item);
     }
 
     /**
-     * The delete preview: whether found, whether a folder, and every descendant it would cascade -
-     * the children of a FOLDER, or of a {@code ChartOfAccounts} parent account (which is not a
-     * folder: that owner has none).
+     * The delete preview includes every contained descendant, even under a plain item or account.
      */
     public static final class DeletePreview
     {
         public final boolean found;
         public final boolean isFolder;
-        /** Count of every descendant a folder delete cascades (0 for a plain item). */
+        /** Count of every descendant the delete cascades. */
         public final int descendantCount;
         /** The item's concrete EClass name (e.g. {@code CatalogPredefinedItem}), or {@code null}. */
         public final String kind;
@@ -461,13 +458,8 @@ public final class PredefinedWriter
     }
 
     /**
-     * Previews deleting the predefined item named {@code itemName} on {@code owner}: whether it is a
-     * FOLDER, and which descendants the delete would cascade. Read-only. The cascade set is derived from
-     * CONTAINMENT children ({@link PredefinedTree#descendantRows}, i.e. {@link PredefinedContainers#childrenOf}), so it covers both a
-     * Catalog / CCT FOLDER's content AND a {@code ChartOfAccounts} parent account's {@code childItems}
-     * (an account is not a folder, yet its child accounts DO cascade). Byte-equivalent to the previous
-     * folder-gated logic for Catalog / CCT (a non-folder there has no containment children, so the set
-     * is empty either way).
+     * Previews deletion by containment, including plain parents in a hierarchy of items
+     * and accounts with child accounts.
      *
      * @param owner the owner object
      * @param itemName the item's programmatic Name
@@ -487,8 +479,7 @@ public final class PredefinedWriter
 
     /**
      * Deletes the predefined item named {@code itemName} on {@code owner}, removing it from its
-     * ACTUAL containing list (the owner's top-level items, or its parent folder's content) - a
-     * FOLDER delete cascades its children via EMF containment removal.
+     * actual containing list. EMF containment removal cascades to its children.
      *
      * @param owner the (already re-fetched, tx-bound) owner
      * @param itemName the item's programmatic Name

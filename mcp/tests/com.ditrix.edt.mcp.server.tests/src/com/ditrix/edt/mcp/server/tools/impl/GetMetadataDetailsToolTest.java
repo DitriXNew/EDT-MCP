@@ -1124,6 +1124,7 @@ public class GetMetadataDetailsToolTest
         catalog.setCodeType(CatalogCodeType.STRING);
         catalog.setCodeLength(9);
 
+        catalog.setHierarchical(true);
         PredefinedWriter.ItemProps folderProps = new PredefinedWriter.ItemProps();
         folderProps.isFolder = true;
         folderProps.isFolderSet = true;

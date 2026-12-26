@@ -414,6 +414,7 @@ public class PredefinedWriterChartOfAccountsTest
         cct.setName("Subkonto"); //$NON-NLS-1$
         coa.setExtDimensionTypes(cct);
 
+        cct.setHierarchical(true);
         PredefinedWriter.ItemProps folderProps = new PredefinedWriter.ItemProps();
         folderProps.isFolder = Boolean.TRUE;
         folderProps.isFolderSet = true;

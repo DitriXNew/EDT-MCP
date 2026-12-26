@@ -19,6 +19,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypes;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.Predefined;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
+import com.ditrix.edt.mcp.server.utils.PredefinedHierarchy.WriteResultOrParent;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter.ItemProps;
 import com.ditrix.edt.mcp.server.utils.PredefinedWriter.WriteResult;
 
@@ -50,17 +51,22 @@ final class PredefinedItemChanges
         return null;
     }
 
-    static WriteResult createAndAttach(EObject owner, PredefinedItem parent, String itemName,
-        String description, ItemProps props)
+    static WriteResult createAndAttach(EObject owner, String itemName, String description, ItemProps props)
     {
-        Predefined predefined = PredefinedContainers.getOrCreatePredefined(owner);
+        // Check the detached item with the same subtree walk as a move, before creating even the container.
         PredefinedItem item = newItem(owner);
-        item.setId(UUID.randomUUID());
         item.setName(itemName);
-        item.setDescription(description);
-        if (props.isFolderSet && props.isFolder != null)
+        boolean folder = props.isFolderSet && Boolean.TRUE.equals(props.isFolder);
+        WriteResultOrParent target = PredefinedHierarchy.resolveTarget(owner, item, props, folder);
+        if (target.error != null)
         {
-            PredefinedContainers.setFolder(item, props.isFolder);
+            return WriteResult.fail(target.error);
+        }
+        item.setId(UUID.randomUUID());
+        item.setDescription(description);
+        if (folder)
+        {
+            PredefinedContainers.setFolder(item, true);
         }
         String error = applyCodeAndType(owner, item, props, true);
         if (error != null)
@@ -73,7 +79,8 @@ final class PredefinedItemChanges
         {
             return WriteResult.fail(ownerPropsErr);
         }
-        PredefinedContainers.attach(predefined, parent, item);
+        Predefined predefined = PredefinedContainers.getOrCreatePredefined(owner);
+        PredefinedContainers.attach(predefined, target.parent, item);
         return WriteResult.ok(item);
     }
 
@@ -99,7 +106,7 @@ final class PredefinedItemChanges
         return props.valueTypeSet ? PredefinedCharacteristicType.applyValueType(owner, item, props) : null;
     }
 
-    static String applyItemChanges(EObject owner, PredefinedItem item, String itemName, ItemProps props)
+    static String applyItemChanges(EObject owner, PredefinedItem item, ItemProps props)
     {
         if (props.descriptionSet)
         {
@@ -114,16 +121,6 @@ final class PredefinedItemChanges
         if (error != null)
         {
             return error;
-        }
-        if (props.isFolderSet)
-        {
-            boolean newValue = Boolean.TRUE.equals(props.isFolder);
-            if (PredefinedContainers.isFolder(item) && !newValue && !PredefinedContainers.childrenOf(item).isEmpty())
-            {
-                return "Cannot change '" + itemName + "' from a folder to a plain item: " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "it has " + PredefinedContainers.childrenOf(item).size() + " child item(s). Move or delete them first."; //$NON-NLS-1$ //$NON-NLS-2$
-            }
-            PredefinedContainers.setFolder(item, newValue);
         }
         return applyOwnerSpecificProps(owner, item, props);
     }
