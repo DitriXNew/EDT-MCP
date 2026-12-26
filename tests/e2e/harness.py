@@ -1053,6 +1053,20 @@ def failed_job(status):
     return job if isinstance(job, dict) and job.get("status") == "failed" else None
 
 
+def started_job_id(started, ctx=""):
+    """The jobId of a just started background job. The job may already have FAILED when the start answers, so a
+    failed job's error answer names it too; any other error is a refused start and fails the test."""
+    if failed_job(started) is not None:
+        job_id = started.structured.get("jobId")
+    else:
+        assert_ok(started, ctx)
+        match = _JOB_ID_RE.search(started.text)
+        job_id = match.group(1).strip() if match else None
+    if not job_id:
+        _fail("%s: the start names no jobId:\n%s" % (ctx or "started_job_id", started.text))
+    return job_id
+
+
 def follow_pending(result, ctx="", writes=False):
     """Return what the call would have answered had it not continued as a background job.
 

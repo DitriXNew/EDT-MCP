@@ -209,6 +209,24 @@ public class GetComparisonNodeToolTest
             result.contains("Catalog.Products") && result.contains("42")); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
+    /** A JSON integer arrives here as "42.0" or "1.0E7"; the refusal shows the digits the caller sent. */
+    @Test
+    public void testARefusedNodeIdIsShownAsTheIntegerTheCallerSent()
+    {
+        for (String[] id : new String[][] { { "42.0", "42" }, { "4.294967296E9", "4294967296" }, { "42", "42" }, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$ //$NON-NLS-6$
+            { "abc", "abc" } }) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String both = errorMessage(call(knownSource(), args("comparisonId", "cmp-1", "objectFqn", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+                "Catalog.Products", "nodeId", id[0]))); //$NON-NLS-1$ //$NON-NLS-2$
+            assertTrue(both, both.contains("and nodeId '" + id[1] + "' address different nodes")); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        String rounded = errorMessage(call(knownSource(), args("comparisonId", "cmp-1", "nodeId", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            "9.007199254740992E15"))); //$NON-NLS-1$
+        assertTrue(rounded, rounded.contains("but was '9007199254740992'.")); //$NON-NLS-1$
+        String fractional = errorMessage(call(knownSource(), args("comparisonId", "cmp-1", "nodeId", "12.5"))); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertTrue(fractional, fractional.contains("but was '12.5'.")); //$NON-NLS-1$
+    }
+
     @Test
     public void testNodeIdAddressesTheNodeDirectly()
     {

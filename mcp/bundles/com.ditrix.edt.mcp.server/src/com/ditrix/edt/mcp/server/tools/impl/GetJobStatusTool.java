@@ -19,6 +19,7 @@ import com.ditrix.edt.mcp.server.tools.base.JobOwner;
 import com.ditrix.edt.mcp.server.utils.LocationScrubber;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobPolling;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobRenderer;
+import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.SemanticJobs;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs;
@@ -112,6 +113,12 @@ public class GetJobStatusTool implements IMcpTool
     @Override
     public String execute(Map<String, String> params)
     {
+        return execute(params, ProjectLifecycle.onUiThread());
+    }
+
+    /** {@link #execute(Map)} with the thread decision given: a caller on the UI thread gets the snapshot at once. */
+    String execute(Map<String, String> params, boolean onUiThread)
+    {
         JsonUtils.extractStringArgument(params, McpKeys.PROJECT_NAME); // Used by the proxy, ignored locally.
         String required = JsonUtils.requireArgument(params, KEY_JOB_ID,
             ". Pass the id returned by the tool that started the job."); //$NON-NLS-1$
@@ -127,16 +134,17 @@ public class GetJobStatusTool implements IMcpTool
                 + "id returned by the tool that started the job.").toJson(); //$NON-NLS-1$
         }
 
-        Integer waitSeconds = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS,
+        Integer requestedWait = BackgroundJobPolling.readWaitSeconds(params, KEY_WAIT_SECONDS,
             AskWorkmateTool.DEFAULT_WAIT_SECONDS, AskWorkmateTool.MAX_WAIT_SECONDS);
-        if (waitSeconds == null)
+        if (requestedWait == null)
         {
             return BackgroundJobPolling.waitSecondsError(KEY_WAIT_SECONDS,
                 params.get(KEY_WAIT_SECONDS), AskWorkmateTool.DEFAULT_WAIT_SECONDS,
                 AskWorkmateTool.MAX_WAIT_SECONDS);
         }
 
-        JobSnapshot snapshot = BackgroundJobPolling.poll(jobs, jobId, waitSeconds.intValue());
+        int waitSeconds = BackgroundJobPolling.callerWait(requestedWait.intValue(), onUiThread);
+        JobSnapshot snapshot = BackgroundJobPolling.poll(jobs, jobId, waitSeconds);
         var validations = queryJobs.get();
         if (snapshot == null && validations != null)
         {
@@ -146,7 +154,7 @@ public class GetJobStatusTool implements IMcpTool
         {
             if (snapshot == null)
             {
-                snapshot = BackgroundJobPolling.poll(dedicated, jobId, waitSeconds.intValue());
+                snapshot = BackgroundJobPolling.poll(dedicated, jobId, waitSeconds);
             }
         }
         if (snapshot == null)

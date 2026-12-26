@@ -6,6 +6,8 @@
 
 package com.ditrix.edt.mcp.server.utils;
 
+import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.BSL_SPACE;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -38,7 +40,7 @@ public final class BslMethodTransfer
      * masked preamble line: several pragmas may share one line ({@code &AtServer &Before("Base")}).
      */
     static final Pattern INTERCEPTION_ANNOTATION = Pattern.compile(
-        "&\\s*(?:(?<Before>Before|\u041F\u0435\u0440\u0435\u0434)|(?<After>After|\u041F\u043E\u0441\u043B\u0435)" //$NON-NLS-1$
+        "&" + BSL_SPACE + "*(?:(?<Before>Before|\u041F\u0435\u0440\u0435\u0434)|(?<After>After|\u041F\u043E\u0441\u043B\u0435)" //$NON-NLS-1$ //$NON-NLS-2$
             + "|(?<Around>Around|\u0412\u043C\u0435\u0441\u0442\u043E)" //$NON-NLS-1$
             + "|(?<ChangeAndValidate>ChangeAndValidate" //$NON-NLS-1$
             + "|\u0418\u0437\u043C\u0435\u043D\u0435\u043D\u0438\u0435\u0418\u041A\u043E\u043D\u0442\u0440\u043E\u043B\u044C))" //$NON-NLS-1$
@@ -51,7 +53,8 @@ public final class BslMethodTransfer
     private static final List<String> INTERCEPTION_KINDS = List.of("Before", "After", AROUND, CHANGE_AND_VALIDATE); //$NON-NLS-1$ //$NON-NLS-2$
 
     /** The string argument right after an interception keyword: the intercepted method of the extended module. */
-    private static final Pattern INTERCEPTED_METHOD = Pattern.compile("\\G\\s*\\(\\s*\"([^\"]*)\""); //$NON-NLS-1$
+    private static final Pattern INTERCEPTED_METHOD = Pattern.compile(
+        "\\G" + BSL_SPACE + "*\\(" + BSL_SPACE + "*\"([^\"]*)\""); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     private BslMethodTransfer()
     {
@@ -482,7 +485,8 @@ public final class BslMethodTransfer
         for (String method : methods)
         {
             Pattern call = Pattern.compile("(?<![\\p{L}\\p{N}_])" + Pattern.quote(method) //$NON-NLS-1$
-                + "(?![\\p{L}\\p{N}_])\\s*\\(", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE); //$NON-NLS-1$
+                + "(?![\\p{L}\\p{N}_])" + BSL_SPACE + "*\\(", //$NON-NLS-1$ //$NON-NLS-2$
+                Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
             int found = firstUnqualifiedCall(masked, call);
             if (found >= 0)
             {
@@ -518,7 +522,7 @@ public final class BslMethodTransfer
         String text = masked.get(line);
         for (int index = Math.min(column, text.length()) - 1; index >= 0; index--)
         {
-            if (!Character.isWhitespace(text.charAt(index)))
+            if (!BslDeclarationShape.isBslSpace(text.charAt(index)))
             {
                 return text.charAt(index);
             }
@@ -528,7 +532,7 @@ public final class BslMethodTransfer
             String earlier = masked.get(previous);
             for (int index = earlier.length() - 1; index >= 0; index--)
             {
-                if (!Character.isWhitespace(earlier.charAt(index)))
+                if (!BslDeclarationShape.isBslSpace(earlier.charAt(index)))
                 {
                     return earlier.charAt(index);
                 }

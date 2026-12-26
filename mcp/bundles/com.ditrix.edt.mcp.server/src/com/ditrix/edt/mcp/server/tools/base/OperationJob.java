@@ -27,7 +27,6 @@ import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressEntry;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.ProgressReporter;
 import com.ditrix.edt.mcp.server.utils.BackgroundJobs.TimeoutMessages;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
-import com.ditrix.edt.mcp.server.utils.ProjectLifecycle;
 import com.ditrix.edt.mcp.server.utils.SecretScrubber;
 import com.ditrix.edt.mcp.server.utils.WorkHold;
 import com.ditrix.edt.mcp.server.utils.WriteReadinessWait;
@@ -327,14 +326,7 @@ public final class OperationJob
     private static String await(BackgroundJobs jobs, Call call, String jobId, int waitSeconds,
         Function<JobSnapshot, String> pending)
     {
-        return await(jobs, call, jobId, waitSeconds, pending, ProjectLifecycle.onUiThread());
-    }
-
-    /** Package-visible for tests: a caller on the UI thread gets the running job at once. */
-    static String await(BackgroundJobs jobs, Call call, String jobId, int waitSeconds,
-        Function<JobSnapshot, String> pending, boolean onUiThread)
-    {
-        return render(call, BackgroundJobPolling.await(jobs, jobId, onUiThread ? 0 : waitSeconds), pending);
+        return render(call, BackgroundJobPolling.await(jobs, jobId, waitSeconds), pending);
     }
 
     private static BackgroundJobAdmission admission(BackgroundJobs jobs, Call call)

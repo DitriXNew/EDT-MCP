@@ -10,7 +10,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.TreeMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -554,12 +553,12 @@ public class GetModuleStructureTool implements IMcpTool
         int depth = 0;
         for (int i = startLine - 1; i < sourceLines.size(); i++)
         {
-            String trimmed = sourceLines.get(i).trim();
-            if (isRegionStart(trimmed))
+            String line = sourceLines.get(i);
+            if (BslModuleUtils.REGION_START_MARKER_PATTERN.matcher(line).find())
             {
                 depth++;
             }
-            else if (isRegionEnd(trimmed))
+            else if (BslModuleUtils.REGION_END_PATTERN.matcher(line).find())
             {
                 depth--;
                 if (depth <= 0)
@@ -569,22 +568,6 @@ public class GetModuleStructureTool implements IMcpTool
             }
         }
         return startLine;
-    }
-
-    /** True if a trimmed line opens a region: {@code #Region} / {@code #Область} (either dialect). */
-    static boolean isRegionStart(String trimmedLine)
-    {
-        String lower = trimmedLine.toLowerCase(Locale.ROOT);
-        return lower.startsWith("#region") //$NON-NLS-1$
-            || lower.startsWith("#\u043E\u0431\u043B\u0430\u0441\u0442\u044C"); // #Область //$NON-NLS-1$
-    }
-
-    /** True if a trimmed line closes a region: {@code #EndRegion} / {@code #КонецОбласти} (either dialect). */
-    static boolean isRegionEnd(String trimmedLine)
-    {
-        String lower = trimmedLine.toLowerCase(Locale.ROOT);
-        return lower.startsWith("#endregion") //$NON-NLS-1$
-            || lower.startsWith("#\u043A\u043E\u043D\u0435\u0446\u043E\u0431\u043B\u0430\u0441\u0442\u0438"); // #КонецОбласти //$NON-NLS-1$
     }
 
     /** Loads all source lines of a module's .bsl file, or {@code null} if unavailable. */

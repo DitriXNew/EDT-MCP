@@ -204,12 +204,43 @@ public class GetJobStatusToolTest
                 return null;
             });
             jobs.cancel(held.getId());
+            // A cancelled job ends when its worker exits, not when cancel returns.
+            assertEquals(Status.CANCELLED, jobs.await(held.getId(), END_WAIT_MS).getStatus());
             String cancelled = tool.execute(Map.of("jobId", held.getId(), "waitSeconds", "0")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             assertTrue(cancelled, cancelled.startsWith("# Background job: cancelled")); //$NON-NLS-1$
         }
         finally
         {
             release.countDown();
+        }
+    }
+
+    /** The UI thread must not wait, whichever registry holds the job; any other thread waits as asked. */
+    @Test(timeout = 20_000)
+    public void aCallerOnTheUiThreadGetsTheRunningJobWithoutWaiting()
+    {
+        java.util.concurrent.CountDownLatch finish = new java.util.concurrent.CountDownLatch(1);
+        var source = org.mockito.Mockito.mock(com.ditrix.edt.mcp.server.semantic.api.SemanticJobSource.class);
+        try (BackgroundJobs search = new BackgroundJobs(20, 2);
+            var registration = com.ditrix.edt.mcp.server.utils.SemanticJobs.register(source))
+        {
+            GetJobStatusTool withSearch = new GetJobStatusTool(jobs, null, search);
+            for (BackgroundJobs registry : java.util.List.of(jobs, search))
+            {
+                String id = registry.start("test_owner", NO_DEADLINE_MS, "Accepted", progress -> { //$NON-NLS-1$ //$NON-NLS-2$
+                    finish.await();
+                    return "finished"; //$NON-NLS-1$
+                }).getId();
+                assertContains(withSearch.execute(Map.of("jobId", id, "waitSeconds", "45"), true), id, "running"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            }
+            withSearch.execute(Map.of("jobId", "semantic-ui", "waitSeconds", "45"), true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            org.mockito.Mockito.verify(source).await("semantic-ui", 0); //$NON-NLS-1$
+            withSearch.execute(Map.of("jobId", "semantic-other", "waitSeconds", "45"), false); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            org.mockito.Mockito.verify(source).await("semantic-other", 45_000L); //$NON-NLS-1$
+        }
+        finally
+        {
+            finish.countDown();
         }
     }
 

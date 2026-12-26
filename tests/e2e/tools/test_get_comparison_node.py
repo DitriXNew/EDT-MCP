@@ -254,7 +254,7 @@ def test_both_addresses_are_refused_rather_than_guessed():
     })
     err = assert_error(r, "two addresses")
     assert_contains(err, FIXTURE_CATALOG_FQN, "the refusal must show the FQN it was given")
-    assert_contains(err, "42", "and the node id it was given")
+    assert_contains(err, "nodeId '42'", "and the node id as it was sent, not 42.0")
     assert_no_diff("a rejected call must not touch the project")
 
 

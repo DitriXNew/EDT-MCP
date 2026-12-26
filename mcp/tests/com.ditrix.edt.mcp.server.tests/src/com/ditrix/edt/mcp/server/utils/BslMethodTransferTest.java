@@ -370,6 +370,34 @@ public class BslMethodTransferTest
         }
     }
 
+    /** A no-break space is whitespace in BSL, so it does not hide the method an interceptor in the target names. */
+    @Test
+    public void aNoBreakSpaceInAnInterceptionAnnotationIsWhitespace()
+    {
+        for (String annotation : List.of("&Before\u00A0(\"Base\")", "&\u00A0Before(\u00A0\"Base\")", //$NON-NLS-1$ //$NON-NLS-2$
+            "&\u041F\u0435\u0440\u0435\u0434\u00A0(\"Base\")", "\u00A0&\u00A0\u041F\u0435\u0440\u0435\u0434(\u00A0\"Base\")")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            String conflict = BslMethodTransfer.interceptionConflict(
+                lines(annotation, "Procedure A_Base()", "EndProcedure"), //$NON-NLS-1$ //$NON-NLS-2$
+                lines("&Before(\"Base\")", "Procedure B_Base()", "EndProcedure")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            assertEquals(annotation, "cannot copy 'B_Base' (&Before): the target module already intercepts 'Base' with &Before in " //$NON-NLS-1$
+                + "method 'A_Base', and a second interceptor of the same kind is a platform error. Nothing was written.", //$NON-NLS-1$
+                conflict);
+        }
+    }
+
+    /** The remaining-call check reads a no-break space as whitespace on both sides of the name. */
+    @Test
+    public void aNoBreakSpaceAroundARemainingCallIsWhitespace()
+    {
+        for (String name : List.of("A", "\u0410\u0431\u0432")) //$NON-NLS-1$ //$NON-NLS-2$
+        {
+            List<String> module = lines("Procedure " + name + "()", "EndProcedure", "Procedure B()", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+                "Other.\u00A0" + name + "();", name + "\u00A0();", "EndProcedure"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            assertEquals(List.of(name + " (line 3)"), BslMethodTransfer.remove(module, List.of(name)).stillCalled); //$NON-NLS-1$
+        }
+    }
+
     /** An interception keyword inside a comment or a string of the preamble is not an annotation. */
     @Test
     public void anInterceptionKeywordInACommentOrStringIsNotAnAnnotation()
