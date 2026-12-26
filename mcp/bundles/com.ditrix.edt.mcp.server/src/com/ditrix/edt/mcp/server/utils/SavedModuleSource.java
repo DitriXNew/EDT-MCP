@@ -4,7 +4,6 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.Charset;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -190,13 +189,9 @@ public final class SavedModuleSource
             {
                 return false;
             }
-            try (InputStream in = file.getContents(true))
-            {
-                return withoutBom(editor).equals(withoutBom(new String(in.readAllBytes(),
-                    Charset.forName(file.getCharset()))));
-            }
+            return withoutBom(editor).equals(BslModuleText.readSavedTextStrict(file));
         }
-        catch (IOException | CoreException | RuntimeException e)
+        catch (Exception e)
         {
             return false;
         }

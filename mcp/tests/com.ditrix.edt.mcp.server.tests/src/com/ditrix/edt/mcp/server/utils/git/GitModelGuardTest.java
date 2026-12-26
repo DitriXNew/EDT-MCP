@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IProjectDescription;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.xtext.resource.IExternalContentSupport.IExternalContentProvider;
@@ -36,6 +37,7 @@ import org.junit.rules.TemporaryFolder;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com.ditrix.edt.mcp.server.ActivatorSwap;
+import com.ditrix.edt.mcp.server.PluginLog;
 import com.ditrix.edt.mcp.server.host.HostKind;
 import com.ditrix.edt.mcp.server.utils.BranchBindingLock;
 import com.ditrix.edt.mcp.server.utils.CheckoutReloads;
@@ -266,20 +268,33 @@ public class GitModelGuardTest
             // No provider, a provider without the list, one that fails, and one whose classes cannot load.
             for (var provider : Arrays.asList(null, mock(IExternalContentProvider.class), failing, unlinked))
             {
-                editors.bind(provider);
-                var refusal = assertThrows(GitModelGuard.Refusal.class,
-                    () -> GitModelGuard.check(HostKind.WINDOWED, () -> List.of(base)));
-                assertEquals(unverified, refusal.getMessage());
-                assertTrue(refusal.nothingChanged("git pull").contains(". Nothing ran. Retrying is safe"));
-                var result = GitCheckoutSupport.checkout(base, repo, "refs/heads/target",
-                    GitCheckoutSupport.CheckoutSteps.NONE);
-                assertTrue(String.valueOf(result.jobError()), result.jobError() instanceof GitModelGuard.Refusal);
-                assertEquals(unverified, result.jobError().getMessage());
-                assertFalse(result.ranToCompletion());
-                assertEquals("refs/heads/trunk", repo.getFullBranch());
-                GitModelGuard.check(HostKind.HEADLESS, () -> List.of(base));
-                // No EDT project in the work tree: no editor to ask about.
-                assertNull(GitModelGuard.refusal(List.of(project("Plain", "other.nature")), p -> NotReadyReason.NONE));
+                Class<?> thrown = provider == unlinked ? NoClassDefFoundError.class : IllegalStateException.class;
+                try (PluginLog logged = PluginLog.of(s -> s.getMessage().startsWith("Cannot list unsaved module editors")))
+                {
+                    editors.bind(provider);
+                    var refusal = assertThrows(GitModelGuard.Refusal.class,
+                        () -> GitModelGuard.check(HostKind.WINDOWED, () -> List.of(base)));
+                    assertEquals(unverified, refusal.getMessage());
+                    assertTrue(refusal.nothingChanged("git pull").contains(". Nothing ran. Retrying is safe"));
+                    var result = GitCheckoutSupport.checkout(base, repo, "refs/heads/target",
+                        GitCheckoutSupport.CheckoutSteps.NONE);
+                    assertTrue(String.valueOf(result.jobError()), result.jobError() instanceof GitModelGuard.Refusal);
+                    assertEquals(unverified, result.jobError().getMessage());
+                    assertFalse(result.ranToCompletion());
+                    assertEquals("refs/heads/trunk", repo.getFullBranch());
+                    GitModelGuard.check(HostKind.HEADLESS, () -> List.of(base));
+                    // No EDT project in the work tree: no editor to ask about.
+                    assertNull(GitModelGuard.refusal(List.of(project("Plain", "other.nature")), p -> NotReadyReason.NONE));
+                    // One warning per failed lookup: the exception type only, no message, no attached throwable.
+                    assertFalse(logged.records().isEmpty());
+                    for (IStatus status : logged.records())
+                    {
+                        assertEquals(IStatus.WARNING, status.getSeverity());
+                        assertEquals("Cannot list unsaved module editors before Git: " + thrown.getName(), status.getMessage());
+                        assertNull(status.getException());
+                        assertFalse(status.getMessage().contains("private"));
+                    }
+                }
             }
         }
     }
