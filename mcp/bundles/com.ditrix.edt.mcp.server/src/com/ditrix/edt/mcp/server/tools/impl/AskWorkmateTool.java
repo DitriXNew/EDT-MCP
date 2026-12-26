@@ -295,14 +295,14 @@ public class AskWorkmateTool implements IMcpTool
                     }
                     catch (GatewayException e)
                     {
-                        throw new WorkmateJobException(actionableMessage(e, jobTimeoutSeconds), e);
+                        throw jobFailure(e, jobTimeoutSeconds);
                     }
                 });
             if (started == null)
             {
                 return tooManyJobsError();
             }
-            return BackgroundJobRenderer.render(BackgroundJobPolling.await(jobs,
+            return BackgroundJobRenderer.answer(BackgroundJobPolling.await(jobs,
                 started.getId(), waitSeconds));
         }
         catch (RejectedExecutionException e)
@@ -518,7 +518,7 @@ public class AskWorkmateTool implements IMcpTool
             {
                 return tooManyJobsError();
             }
-            return BackgroundJobRenderer.render(BackgroundJobPolling.await(jobs,
+            return BackgroundJobRenderer.answer(BackgroundJobPolling.await(jobs,
                 started.getId(), waitSeconds));
         }
         catch (RejectedExecutionException e)
@@ -534,7 +534,7 @@ public class AskWorkmateTool implements IMcpTool
     /** The background job's body for {@link #start}: runs on the job's worker thread. */
     private WorkmateResponse runQuestion(ProgressReporter progress, boolean chatMode, IProject jobProject,
         String jobQuestion, Integer maxToolRounds, String skillName, int jobTimeoutSeconds)
-        throws WorkmateJobException
+        throws BackgroundJobs.MarkedFailure
     {
         // Not progress::add: every path below reaches a point after which its
         // request can no longer be taken back - the chat hand-off, and equally the
@@ -554,15 +554,15 @@ public class AskWorkmateTool implements IMcpTool
                 remainingBudgetMillis(progress, jobTimeoutSeconds), listener);
             if (response == null || trimToNull(response.getText()) == null)
             {
-                throw new WorkmateJobException(emptyAnswerMessage(
-                    response == null ? 0 : response.getContinuations()));
+                throw new BackgroundJobs.MarkedFailure(emptyAnswerMessage(
+                    response == null ? 0 : response.getContinuations()),
+                    ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN);
             }
             return response;
         }
         catch (GatewayException e)
         {
-            throw new WorkmateJobException(
-                actionableMessage(e, jobTimeoutSeconds), e);
+            throw jobFailure(e, jobTimeoutSeconds);
         }
     }
 
@@ -697,10 +697,11 @@ public class AskWorkmateTool implements IMcpTool
             case NO_CLIENT_TOKEN:
                 return "1C:Workmate has no valid access key: " + error.getDetail() //$NON-NLS-1$
                     + ". Generate a key on the 1C ITS portal and paste it into Window > " //$NON-NLS-1$
-                    + "Preferences > 1C:Workmate > User Token, then retry ask_workmate."; //$NON-NLS-1$
+                    + "Preferences > 1C:Workmate > Access key (User Token in older builds), " //$NON-NLS-1$
+                    + "then retry ask_workmate."; //$NON-NLS-1$
             case INCOMPATIBLE:
                 return "Incompatible 1C:Workmate version or structure: " + error.getDetail() //$NON-NLS-1$
-                    + ". Install a supported 1C:Workmate build (1.0.5 or 1.0.7) or update " //$NON-NLS-1$
+                    + ". Install a supported 1C:Workmate build (1.0.5, 1.0.7 or 1.1.0) or update " //$NON-NLS-1$
                     + "EDT-MCP's Workmate adapter, then retry ask_workmate."; //$NON-NLS-1$
             case PROJECT_REQUIRED:
                 return endSentence(error.getDetail())
@@ -811,18 +812,14 @@ public class AskWorkmateTool implements IMcpTool
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private static final class WorkmateJobException extends Exception
+    /** The job's failure; marked once the request had been sent, because Workmate's tools may have written. */
+    private static BackgroundJobs.MarkedFailure jobFailure(GatewayException error, int timeoutSeconds)
     {
-        private static final long serialVersionUID = 1L;
-
-        WorkmateJobException(String message)
+        String marker = switch (error.getKind())
         {
-            super(message);
-        }
-
-        WorkmateJobException(String message, Throwable cause)
-        {
-            super(message, cause);
-        }
+            case TIMED_OUT_AFTER_DISPATCH, FAILED_AFTER_DISPATCH -> ToolResult.KEY_MUTATION_OUTCOME_UNKNOWN;
+            default -> null;
+        };
+        return new BackgroundJobs.MarkedFailure(actionableMessage(error, timeoutSeconds), marker);
     }
 }

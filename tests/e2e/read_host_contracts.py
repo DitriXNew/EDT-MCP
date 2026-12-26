@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from harness import assert_ok, assert_contains, assert_error
+from harness import assert_ok, assert_contains, assert_error, failed_job
 
 
 BASELINE = Path(__file__).with_name("resources") / "stdio-read-windowed.json"
@@ -131,6 +131,8 @@ def run_runtime_preconditions(invoke):
         assert_contains(error, "get_applications", tool + " must give a recovery step")
     result = invoke("ask_workmate", {"workmateTool": "JShellManual", "workmateArgs": "{}",
                                      "timeoutSeconds": 15, "waitSeconds": 20})
-    assert_ok(result, "Workmate direct manual job must be admitted even when native authentication is absent")
-    assert_contains(result.text, "# Background job:")
+    # Without Workmate the admitted job fails, which is an error with the job facts.
+    if failed_job(result) is None:
+        assert_ok(result, "Workmate direct manual job must be admitted even when native authentication is absent")
+        assert_contains(result.text, "# Background job:")
     assert "disabled by the user" not in result.text and "needs a windowed EDT" not in result.text

@@ -100,7 +100,7 @@ final class ComparisonJob
 
     /**
      * @param job the job snapshot the bounded wait produced
-     * @return the caller-facing text, saying explicitly when the work is still running
+     * @return the caller-facing text, saying explicitly when the work is still running; an error for a failed job
      */
     private static String renderStart(JobSnapshot job)
     {
@@ -111,7 +111,7 @@ final class ComparisonJob
                 + "\"`; do not call " + NAME + " again for this run.\n\n" //$NON-NLS-1$ //$NON-NLS-2$
                 + BackgroundJobRenderer.render(job);
         }
-        return BackgroundJobRenderer.render(job);
+        return BackgroundJobRenderer.answer(job);
     }
 
     /**

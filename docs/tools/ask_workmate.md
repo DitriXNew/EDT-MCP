@@ -118,10 +118,10 @@ session whose id another call can reuse):
 The tool requires a compatible 1C:Workmate installation in the same EDT JVM.
 EDT-MCP does not compile against Workmate and does not add the 1C repository to
 its target platform; the integration is discovered at runtime through OSGi and
-reflection. A missing or changed Workmate installation is returned as an
-actionable `failed` job status, not as an escaped exception. Poll any returned
-job id with `get_job_status`; an unknown or expired id is reported there with
-instructions to start a new job with its owning tool.
+reflection. A failed job, a missing or changed Workmate installation included, is
+answered as an actionable error with `jobId` and `job` (`owningTool`, `status`,
+`elapsed`, `progress`): by this call when it fails within `waitSeconds`, otherwise
+by `get_job_status`, which also explains an unknown or expired id.
 Before sending, the adapter also checks Workmate's public `ISettings`: the plugin
 must be enabled and `hasClientToken()` must report a configured access key.
 
@@ -197,7 +197,7 @@ Silence is the one case where that plan is handed back rather than dropped, beca
 where Workmate stopped. It is then labelled **"Not an answer"** on top of the "Completion not
 confirmed" note: what you are reading is what Workmate said it was GOING to do, so treat that
 work as possibly half-done and inspect the project. Any failure after a turn has been
-dispatched carries the same warning - inspect Workmate and the project before repeating the
+dispatched carries `mutationOutcomeUnknown`: inspect Workmate and the project before repeating the
 request, because those turns had already run and their tools may have changed something.
 
 Workmate may contact its configured cloud service and its conversation loop may

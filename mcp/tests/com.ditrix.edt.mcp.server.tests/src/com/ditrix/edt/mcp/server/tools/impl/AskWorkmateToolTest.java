@@ -17,6 +17,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -27,6 +28,7 @@ import org.eclipse.core.resources.IProject;
 import org.junit.After;
 import org.junit.Test;
 
+import com.ditrix.edt.mcp.server.protocol.ToolResult;
 import com.ditrix.edt.mcp.server.protocol.jsonrpc.ToolAnnotations;
 import com.ditrix.edt.mcp.server.tools.IMcpTool;
 import com.ditrix.edt.mcp.server.tools.IMcpTool.ResponseType;
@@ -302,7 +304,7 @@ public class AskWorkmateToolTest
         String result = executeWithFailure(GatewayException.noClientToken(
             "com.e1c.edt.ai.ISettings.hasClientToken() is false")); //$NON-NLS-1$
         assertJobFailedContains(result, "has no valid access key", "ISettings.hasClientToken", //$NON-NLS-1$ //$NON-NLS-2$
-            "1C ITS portal", "Preferences > 1C:Workmate > User Token", //$NON-NLS-1$ //$NON-NLS-2$
+            "1C ITS portal", "Preferences > 1C:Workmate > Access key (User Token in older builds)", //$NON-NLS-1$ //$NON-NLS-2$
             "retry ask_workmate"); //$NON-NLS-1$
     }
 
@@ -312,7 +314,7 @@ public class AskWorkmateToolTest
         String missing = "field 'com.e1c.edt.ai.ui.BaseActivator.injectorRef' was not found"; //$NON-NLS-1$
         String result = executeWithFailure(GatewayException.incompatible(missing));
         assertJobFailedContains(result, "Incompatible 1C:Workmate version or structure", //$NON-NLS-1$
-            missing, "1.0.5 or 1.0.7", "update EDT-MCP's Workmate adapter", //$NON-NLS-1$ //$NON-NLS-2$
+            missing, "1.0.5, 1.0.7 or 1.1.0", "update EDT-MCP's Workmate adapter", //$NON-NLS-1$ //$NON-NLS-2$
             "retry ask_workmate"); //$NON-NLS-1$
     }
 
@@ -361,7 +363,7 @@ public class AskWorkmateToolTest
         params.put("timeoutSeconds", "7"); //$NON-NLS-1$ //$NON-NLS-2$
 
         String result = tool.execute(params);
-        assertJobFailedContains(result, "within 7 seconds", "already been sent", //$NON-NLS-1$ //$NON-NLS-2$
+        assertSentJobFailedContains(result, "within 7 seconds", "already been sent", //$NON-NLS-1$ //$NON-NLS-2$
             "may still be working on it", "Do NOT", "get_project_errors"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
     }
 
@@ -413,7 +415,7 @@ public class AskWorkmateToolTest
         // appending "then retry ask_workmate", which is what the ordinary failure says.
         String result = executeWithFailure(GatewayException.failedAfterDispatch(
             "1C:Workmate failed while continuing the conversation (boom).")); //$NON-NLS-1$
-        assertJobFailedContains(result, "failed after the request had been sent", //$NON-NLS-1$
+        assertSentJobFailedContains(result, "failed after the request had been sent", //$NON-NLS-1$
             "Do NOT simply repeat", "get_project_errors", "start a new ask_workmate job"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         assertFalse("a dispatched failure must never invite a blind retry", //$NON-NLS-1$
             result.contains("then retry ask_workmate")); //$NON-NLS-1$
@@ -424,11 +426,11 @@ public class AskWorkmateToolTest
     {
         AskWorkmateTool nullText = tool(stubReturning(null, "reasoning")); //$NON-NLS-1$
         String result = nullText.execute(params("question", "q")); //$NON-NLS-1$ //$NON-NLS-2$
-        assertJobFailedContains(result, "returned an empty answer", "signed in", //$NON-NLS-1$ //$NON-NLS-2$
+        assertSentJobFailedContains(result, "returned an empty answer", "signed in", //$NON-NLS-1$ //$NON-NLS-2$
             "configured", "new ask_workmate job"); //$NON-NLS-1$ //$NON-NLS-2$
 
         AskWorkmateTool nullResponse = tool(stubReturningResponse(null));
-        assertJobFailedContains(nullResponse.execute(params("question", "q")), //$NON-NLS-1$ //$NON-NLS-2$
+        assertSentJobFailedContains(nullResponse.execute(params("question", "q")), //$NON-NLS-1$ //$NON-NLS-2$
             "returned an empty answer", "new ask_workmate job"); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
@@ -971,11 +973,34 @@ public class AskWorkmateToolTest
         assertTrue(markdown.contains("## Progress")); //$NON-NLS-1$
     }
 
-    private static void assertJobFailedContains(String markdown, String... fragments)
+    /** A job that failed within the start call is an error of the shape get_job_status gives, not a snapshot. */
+    private static void assertJobFailedContains(String result, String... fragments)
     {
-        assertJobStatus(markdown, "failed"); //$NON-NLS-1$
-        assertTrue(markdown.contains("## Error")); //$NON-NLS-1$
-        assertContains(markdown, fragments);
+        assertJobFailed(result, JsonParser.parseString(result).getAsJsonObject(), fragments);
+    }
+
+    /** As above for a failure after the request was sent: Workmate's tools may have changed the project. */
+    private static void assertSentJobFailedContains(String result, String... fragments)
+    {
+        JsonObject answer = JsonParser.parseString(result).getAsJsonObject();
+        assertTrue(result, answer.remove("mutationOutcomeUnknown").getAsBoolean()); //$NON-NLS-1$
+        assertJobFailed(result, answer, fragments);
+    }
+
+    private static void assertJobFailed(String result, JsonObject answer, String... fragments)
+    {
+        assertTrue("Expected an error answer: " + result, ToolResult.isErrorPayload(result)); //$NON-NLS-1$
+        assertEquals(result, Set.of("success", "error", "jobId", "job"), answer.keySet()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertFalse(answer.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(answer.get("jobId").getAsString().isBlank()); //$NON-NLS-1$
+        assertContains(answer.get("error").getAsString(), fragments); //$NON-NLS-1$
+
+        JsonObject job = answer.getAsJsonObject("job"); //$NON-NLS-1$
+        assertEquals(result, Set.of("owningTool", "status", "elapsed", "progress"), job.keySet()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals("ask_workmate", job.get("owningTool").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("failed", job.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertTrue(job.getAsJsonArray("progress").get(0).getAsJsonObject().get("message").getAsString() //$NON-NLS-1$ //$NON-NLS-2$
+            .startsWith("Accepted the ")); //$NON-NLS-1$
     }
 
     private static void assertContains(String value, String... fragments)

@@ -31,6 +31,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -270,7 +271,7 @@ public class CompareConfigurationsToolTest
         String result = tool.execute(request(Map.of("otherRevision", "no-such-branch", //$NON-NLS-1$ //$NON-NLS-2$
             "waitSeconds", "10"))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertContains(result, "# Background job: failed"); //$NON-NLS-1$
+        assertFailedJob(result);
         assertContains(result, "no-such-branch"); //$NON-NLS-1$
         assertContains(result, "list_git_branches"); //$NON-NLS-1$
     }
@@ -285,10 +286,8 @@ public class CompareConfigurationsToolTest
 
         String result = tool.execute(request(Map.of("waitSeconds", "10"))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertContains(result, "# Background job: failed"); //$NON-NLS-1$
+        assertFailedJob(result);
         assertContains(result, "Cannot open repository: the index is locked"); //$NON-NLS-1$
-        assertFalse("a failed comparison must not be published as running:\n" + result, //$NON-NLS-1$
-            result.contains("| status | running |")); //$NON-NLS-1$
         // The session must not be left behind when the comparison dies.
         assertEquals(1, backend.handBacks());
     }
@@ -324,7 +323,7 @@ public class CompareConfigurationsToolTest
 
         String result = tool.execute(request(Map.of("waitSeconds", "20"))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertContains(result, "# Background job: failed"); //$NON-NLS-1$
+        assertFailedJob(result);
         assertContains(result, "gave no status"); //$NON-NLS-1$
         assertContains(result, "no longer holds the session"); //$NON-NLS-1$
         assertFalse("an absence must not be reported as something EDT said:\n" + result, //$NON-NLS-1$
@@ -405,7 +404,7 @@ public class CompareConfigurationsToolTest
 
         String result = tool.execute(request(Map.of("waitSeconds", "20"))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertContains(result, "# Background job: failed"); //$NON-NLS-1$
+        assertFailedJob(result);
         assertContains(result, "was NOT ended"); //$NON-NLS-1$
         assertFalse("a stop that never reached EDT must not be reported as done:\n" + result, //$NON-NLS-1$
             result.contains("temporary workspace released")); //$NON-NLS-1$
@@ -1946,7 +1945,7 @@ public class CompareConfigurationsToolTest
 
         String result = tool.execute(request(Map.of("waitSeconds", "10"))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertContains(result, "# Background job: failed"); //$NON-NLS-1$
+        assertFailedJob(result);
         assertContains(result, "does not resolve to a commit"); //$NON-NLS-1$
         assertEquals("nothing reached EDT", 0, backend.starts()); //$NON-NLS-1$
         assertEquals("the claim this launch took is the claim this launch gives back", //$NON-NLS-1$
@@ -2056,7 +2055,7 @@ public class CompareConfigurationsToolTest
 
         String result = tool.execute(request(Map.of("waitSeconds", "10"))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertContains(result, "# Background job: failed"); //$NON-NLS-1$
+        assertFailedJob(result);
         assertContains(result, "Cannot open repository"); //$NON-NLS-1$
         assertContains(result, "was NOT ended"); //$NON-NLS-1$
         assertContains(result, "may still hold"); //$NON-NLS-1$
@@ -2783,6 +2782,23 @@ public class CompareConfigurationsToolTest
             haystack != null && haystack.contains(needle));
     }
 
+    /** A job that failed within the start call is an error of the shape get_job_status gives, not a snapshot. */
+    private static void assertFailedJob(String result)
+    {
+        assertTrue("expected an error answer:\n" + result, ToolResult.isErrorPayload(result)); //$NON-NLS-1$
+        JsonObject answer = JsonParser.parseString(result).getAsJsonObject();
+        assertEquals(result, Set.of("success", "error", "jobId", "job"), answer.keySet()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertFalse(answer.get("success").getAsBoolean()); //$NON-NLS-1$
+        assertFalse(answer.get("jobId").getAsString().isBlank()); //$NON-NLS-1$
+
+        JsonObject job = answer.getAsJsonObject("job"); //$NON-NLS-1$
+        assertEquals(result, Set.of("owningTool", "status", "elapsed", "progress"), job.keySet()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+        assertEquals("compare_configurations", job.get("owningTool").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("failed", job.get("status").getAsString()); //$NON-NLS-1$ //$NON-NLS-2$
+        assertEquals("Accepted the comparison request.", job.getAsJsonArray("progress").get(0) //$NON-NLS-1$ //$NON-NLS-2$
+            .getAsJsonObject().get("message").getAsString()); //$NON-NLS-1$
+    }
+
     /**
      * @param result a tool result that must be a structured error
      * @return its error message
@@ -3113,7 +3129,7 @@ public class CompareConfigurationsToolTest
 
         String result = tool.execute(request(Map.of("waitSeconds", "10"))); //$NON-NLS-1$ //$NON-NLS-2$
 
-        assertContains(result, "# Background job: failed"); //$NON-NLS-1$
+        assertFailedJob(result);
         assertEquals("the claim this launch took is the claim this launch gives back", //$NON-NLS-1$
             1, backend.withdrawnClaims().size());
         assertEquals("so the slot is free for the next launch", //$NON-NLS-1$
@@ -4186,8 +4202,8 @@ public class CompareConfigurationsToolTest
 
         assertContains(rendered, "# Background job: done"); //$NON-NLS-1$
         assertContains(rendered, "**Not started:**"); //$NON-NLS-1$
-        assertFalse("the job did not fail, so it must not be rendered as failed:\n" + rendered, //$NON-NLS-1$
-            rendered.contains("# Background job: failed")); //$NON-NLS-1$
+        assertFalse("the job did not fail, so it must not be answered as an error:\n" + rendered, //$NON-NLS-1$
+            ToolResult.isErrorPayload(rendered));
         assertFalse("nothing was compared, so no report may be claimed:\n" + rendered, //$NON-NLS-1$
             rendered.contains("# Comparison: TestConfiguration")); //$NON-NLS-1$
     }

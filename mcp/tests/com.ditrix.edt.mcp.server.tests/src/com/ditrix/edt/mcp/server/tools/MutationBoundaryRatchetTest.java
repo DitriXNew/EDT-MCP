@@ -228,6 +228,8 @@ public class MutationBoundaryRatchetTest
         Map.entry("tools/impl/WriteModuleSourceTool.java", new MarkerOwner(4, //$NON-NLS-1$
             "Module write evidence, plus its job (#1341): a lost job record, and a job failure after the write " //$NON-NLS-1$
             + "started and its marker; independent tool outside this cap model.")), //$NON-NLS-1$
+        Map.entry("tools/impl/AskWorkmateTool.java", new MarkerOwner(2, //$NON-NLS-1$
+            "Workmate job: a failure or an empty answer after the request was sent, when its tools may have written.")), //$NON-NLS-1$
         Map.entry("tools/move/MovePlan.java", new MarkerOwner(1,
             "The move writer could not verify the saved state of a module after recovery.")),
         Map.entry("utils/BackgroundJobPolling.java", new MarkerOwner(1, //$NON-NLS-1$
