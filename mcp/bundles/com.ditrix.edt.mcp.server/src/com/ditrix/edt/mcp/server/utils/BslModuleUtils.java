@@ -133,6 +133,14 @@ public final class BslModuleUtils
         "^" + BSL_SPACE + "*(?:" + DIRECTIVE_PREFIX + ")++" + METHOD_KEYWORD, // NOSONAR one anchored match of pragmas + keyword; BslModuleUtilsSonarFindingsTest pins it //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
+    /**
+     * A line that starts with the Procedure / Function keyword, with an optional Async before it, in both dialects.
+     * Directives may stand on the keyword's own line before it, as in {@code &Before("Base") Procedure Hook()}.
+     */
+    public static final Pattern METHOD_DECLARATION_LINE_PATTERN = Pattern.compile(
+        "^" + BSL_SPACE + "*(?:" + DIRECTIVE_PREFIX + ")*+" + METHOD_KEYWORD, //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
     /** Regex for region start (#Область / #Region) */
     public static final Pattern REGION_START_PATTERN = Pattern.compile(
         "^\\s*#(?:\u041e\u0431\u043b\u0430\u0441\u0442\u044c|Region)\\s+(\\S+)", //$NON-NLS-1$

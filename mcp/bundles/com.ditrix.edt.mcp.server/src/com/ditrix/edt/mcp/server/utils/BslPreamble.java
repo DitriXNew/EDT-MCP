@@ -7,6 +7,7 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.ASYNC_MODIFIER_LINE_PATTERN;
+import static com.ditrix.edt.mcp.server.utils.BslModuleUtils.METHOD_DECLARATION_LINE_PATTERN;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -122,6 +123,30 @@ public final class BslPreamble
             }
         }
         return owned;
+    }
+
+    /**
+     * The text opens with a method: its first line of code, after the preamble, holds the declaration keyword.
+     * Directives and Async may stand above the keyword or on its line.
+     *
+     * @param lines the lines of a source fragment
+     * @return {@code false} for code of the module body, a region or comments alone
+     */
+    public static boolean opensWithMethod(List<String> lines)
+    {
+        for (String masked : BslSyntaxChecker.maskLiteralsAndComments(lines))
+        {
+            String code = BslLiteralScanner.withoutIndent(masked).trim();
+            if (METHOD_DECLARATION_LINE_PATTERN.matcher(code).find())
+            {
+                return true;
+            }
+            if (!code.isEmpty() && !isAnnotation(code, code))
+            {
+                return false;
+            }
+        }
+        return false;
     }
 
     /**

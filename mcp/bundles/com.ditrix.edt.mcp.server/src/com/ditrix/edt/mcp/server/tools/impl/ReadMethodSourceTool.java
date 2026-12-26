@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.regex.Pattern;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
@@ -485,15 +484,6 @@ public class ReadMethodSourceTool implements IMcpTool
     }
 
     /**
-     * A line that starts with the Procedure / Function keyword, with an optional Async before it, in both dialects;
-     * BSL takes a no-break space for whitespace too. Directives may stand on the keyword's own line before it, as
-     * in {@code &Before("Base") Procedure Hook()}.
-     */
-    private static final Pattern DECLARATION_KEYWORD = Pattern.compile("^" + BslModuleUtils.BSL_SPACE + "*(?:" //$NON-NLS-1$ //$NON-NLS-2$
-        + BslModuleUtils.DIRECTIVE_PREFIX + ")*+" + BslModuleUtils.METHOD_KEYWORD, //$NON-NLS-1$
-        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-
-    /**
      * The Procedure / Function line of a method whose model node starts at {@code nodeStart}: the node also holds
      * the method's directives and the comments between them, so the keyword line is found in the node's own text.
      *
@@ -513,7 +503,7 @@ public class ReadMethodSourceTool implements IMcpTool
         List<String> scan = BslSyntaxChecker.maskLiteralsAndComments(allLines.subList(nodeStart - 1, to));
         for (int i = 0; i < scan.size(); i++)
         {
-            if (DECLARATION_KEYWORD.matcher(scan.get(i)).find())
+            if (BslModuleUtils.METHOD_DECLARATION_LINE_PATTERN.matcher(scan.get(i)).find())
             {
                 return nodeStart + i;
             }

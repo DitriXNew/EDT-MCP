@@ -1245,6 +1245,25 @@ public class BslModuleUtilsTest
         assertTrue("an async (Russian) Function declaration must be discoverable", tm.found); //$NON-NLS-1$
     }
 
+    /** The text opens with a method wherever Async and the directives stand, in both dialects. */
+    @Test
+    public void testAFragmentOpensWithAMethodInEveryPreambleLayout()
+    {
+        for (String text : List.of("Procedure A()", "\n// Doc\n&AtServer\nFunction A()", //$NON-NLS-1$ //$NON-NLS-2$
+            "Async\nProcedure A()", "&AtClient\nAsync // why\n\nFunction A()", //$NON-NLS-1$ //$NON-NLS-2$
+            "&AtServer Procedure A()", "&AtClient &Around(\"Base\") Async Function A()", //$NON-NLS-1$ //$NON-NLS-2$
+            "\u0410\u0441\u0438\u043D\u0445\n\u0424\u0443\u043D\u043A\u0446\u0438\u044F A()", "&\u041D\u0430\u0421\u0435\u0440\u0432\u0435\u0440\u0435 \u041F\u0440\u043E\u0446\u0435\u0434\u0443\u0440\u0430 A()", //$NON-NLS-1$ //$NON-NLS-2$
+            "\u00A0\n\u00A0Async\u00A0Procedure A()")) //$NON-NLS-1$
+        {
+            assertTrue(text, BslPreamble.opensWithMethod(List.of(text.split("\n")))); //$NON-NLS-1$
+        }
+        for (String text : List.of("", "// Procedure A()", "Async\nX = 1;", "&AtClient\nVar X;", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+            "#Region Procedure\nProcedure A()", "ProcedureA();", "X = 1;\nProcedure A()")) //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        {
+            assertFalse(text, BslPreamble.opensWithMethod(List.of(text.split("\n")))); //$NON-NLS-1$
+        }
+    }
+
     @Test
     public void testFuncKeywordPatternAcceptsAsyncPrefix()
     {
