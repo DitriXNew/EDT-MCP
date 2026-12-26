@@ -24,6 +24,7 @@ import org.eclipse.emf.ecore.EReference;
 
 import com.ditrix.edt.mcp.server.host.Log;
 import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.dt.bsl.model.Module;
 import com._1c.g5.v8.dt.core.model.EditingMode;
 import com._1c.g5.v8.dt.core.model.IModelEditingSupport;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
@@ -317,6 +318,25 @@ public final class VendorSupportGuard
     public static String refusalForSourceRelativeModuleFile(IProject project, MetadataScope scope, IFile file)
     {
         return refusalForModuleFile(project, scope, file, true);
+    }
+
+    /**
+     * A batch must check both the owner and the existing module every time it validates its plan.
+     * Only a genuinely new file can rely on the owner alone. Call inside the read that loaded the module.
+     */
+    public static String refusalForBatchModuleFile(MetadataScope scope, IFile file, Module module)
+    {
+        String label = ModuleAddressAnswer.ofFile(file).label();
+        if (scope == null || scope.isExternalObjects() || scope.configuration() == null
+            || scope.configuration().eIsProxy())
+        {
+            return uncheckedRefusal(label, "written", "the owning configuration is unavailable"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        if (file.exists() && (module == null || module.eIsProxy()))
+        {
+            return uncheckedRefusal(label, "written", "EDT could not load the existing module"); //$NON-NLS-1$ //$NON-NLS-2$
+        }
+        return refusalForModule(file.getProject(), scope, BslModuleFiles.sourceRelativePath(file), label, module);
     }
 
     private static String refusalForModuleFile(IProject project, MetadataScope scope, IFile file,

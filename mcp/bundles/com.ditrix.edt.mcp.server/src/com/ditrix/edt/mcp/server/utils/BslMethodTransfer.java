@@ -165,7 +165,7 @@ public final class BslMethodTransfer
         {
             return Result.refused(lookup.error);
         }
-        return extractConditionalSections(sourceLines, sourceLabel, lookup, interceptionVeto);
+        return extractConditionalSections(sourceLines, sourceLabel, lookup, interceptionVeto, false);
     }
 
     /** {@link #extract(List, List, String, String)} of a copy within one project. */
@@ -174,8 +174,24 @@ public final class BslMethodTransfer
         return extract(sourceLines, names, sourceLabel, "the copy stays in one project"); //$NON-NLS-1$
     }
 
+    /** A cascade names the method and line without quoting annotation arguments or file contents. */
+    public static Result extractForMove(List<String> lines, List<String> names, String sourceLabel)
+    {
+        if (BslModuleUtils.unaddressable(lines) != null || BslModuleUtils.secondDeclarationOnLine(lines) >= 0)
+        {
+            return Result.refused("Cannot isolate whole method lines in " + sourceLabel
+                + ". Put each declaration and terminator on its own line.");
+        }
+        Lookup lookup = lookup(BslModuleUtils.findMethodSpansViaText(lines), names, sourceLabel, false);
+        if (lookup.error != null)
+        {
+            return Result.refused(lookup.error);
+        }
+        return extractConditionalSections(lines, sourceLabel, lookup, "the owner changes", true);
+    }
+
     private static Result extractConditionalSections(List<String> sourceLines, String sourceLabel, Lookup lookup,
-        String interceptionVeto)
+        String interceptionVeto, boolean move)
     {
         int[] conditionals = BslSyntaxChecker.openConditionalLines(sourceLines);
         // Read on the MASKED lines: a keyword inside a pragma's string argument or a trailing comment is no pragma.
@@ -194,6 +210,11 @@ public final class BslMethodTransfer
             {
                 if (INTERCEPTION_ANNOTATION.matcher(masked.get(line)).find())
                 {
+                    if (move)
+                    {
+                        return Result.refused(METHOD + span.name + "' carries an interception annotation at line "
+                            + (line + 1) + " in " + sourceLabel + ". Keep it with its extended module.");
+                    }
                     return Result.refused(METHOD + span.name + "' in '" + sourceLabel //$NON-NLS-1$
                         + "' carries an interception annotation (" + sourceLines.get(line).trim() //$NON-NLS-1$
                         + ") that binds it to a method of the extended module, so it is copied only into the same " //$NON-NLS-1$
@@ -531,6 +552,12 @@ public final class BslMethodTransfer
 
     private static Lookup lookup(List<BslModuleUtils.MethodSpan> spans, List<String> names, String where)
     {
+        return lookup(spans, names, where, true);
+    }
+
+    private static Lookup lookup(List<BslModuleUtils.MethodSpan> spans, List<String> names, String where,
+        boolean listAlternatives)
+    {
         List<String> missing = new ArrayList<>();
         List<BslModuleUtils.MethodSpan> found = new ArrayList<>();
         for (String name : names)
@@ -559,6 +586,11 @@ public final class BslMethodTransfer
                     + " has no matching terminator: its span is incomplete, so nothing was written.", null); //$NON-NLS-1$
             }
             found.add(matches.get(0));
+        }
+        if (!missing.isEmpty() && !listAlternatives)
+        {
+            return new Lookup("Missing " + quotedList(missing) + " in " + where
+                + ". Check the method names with get_module_structure.", null);
         }
         return completeLookup(spans, where, missing, found);
     }

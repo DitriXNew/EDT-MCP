@@ -215,6 +215,12 @@ public final class DisableRequest
      */
     public String validationError()
     {
+        return validationError("Nothing was renamed. Call rename_metadata_object");
+    }
+
+    /** Keep the index grammar common to cascades, but point back to the operation being previewed. */
+    public String validationError(String recovery)
+    {
         List<String> problems = new ArrayList<>();
         if (unparsedCount > 0)
         {
@@ -228,7 +234,7 @@ public final class DisableRequest
         }
         return "disableIndices takes the '#' indices printed by the preview, as whole numbers, " //$NON-NLS-1$
             + "e.g. '2,3,5', but got " + String.join("; ", problems) //$NON-NLS-1$ //$NON-NLS-2$
-            + ". Nothing was renamed. Call rename_metadata_object without confirm to get the " //$NON-NLS-1$
+            + ". " + recovery + " without confirm to get the " //$NON-NLS-1$
             + "current indices, then retry with those."; //$NON-NLS-1$
     }
 

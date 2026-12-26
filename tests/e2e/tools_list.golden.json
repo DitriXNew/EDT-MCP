@@ -6099,6 +6099,183 @@
   },
   {
     "annotations": {
+      "destructiveHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Move exported BSL methods between common modules and rewrite calls across the configuration. CASCADES. Preview without confirm, review all pages and manual fixes, then repeat with confirm=true and expectedHash=contentHash. Poll get_job_status for a running jobId. Never repeat a running confirm.",
+    "inputSchema": {
+      "properties": {
+        "callersOnly": {
+          "description": "True after manual transfer. Only update calls. Default false.",
+          "type": "boolean"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "disableIndices": {
+          "description": "Confirm only. Leave up to 1000 skippable call indices unchanged, e.g. '0,3'.",
+          "type": "string"
+        },
+        "expectedHash": {
+          "description": "Required on confirm. Copy the complete preview's contentHash.",
+          "type": "string"
+        },
+        "fromFqn": {
+          "description": "Source common module, e.g. CommonModule.Old. Use its Name, not a synonym.",
+          "type": "string"
+        },
+        "limit": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "methodNames": {
+          "description": "1 to 100 distinct exported method names, ignoring case.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "offset": {
+          "description": "Start at nextOffset from the previous page. Default 0.",
+          "type": "integer"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "scope": {
+          "description": "Default project. projectAndExtensions also edits linked extensions.",
+          "enum": [
+            "project",
+            "projectAndExtensions"
+          ],
+          "type": "string"
+        },
+        "toFqn": {
+          "description": "Target in the same project, e.g. CommonModule.New. Type tokens may be Russian.",
+          "type": "string"
+        },
+        "waitSeconds": {
+          "description": "Seconds to wait for this job. Default 45. Use 0 for immediate polling.",
+          "maximum": 45,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "projectName",
+        "fromFqn",
+        "toFqn",
+        "methodNames"
+      ],
+      "type": "object"
+    },
+    "name": "move_methods",
+    "outputSchema": {
+      "properties": {
+        "blockers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "calls": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "canConfirm": {
+          "type": "boolean"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "contentHash": {
+          "type": "string"
+        },
+        "disabledIndices": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "metadata": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "methodNames": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "modules": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "nextOffset": {
+          "type": "integer"
+        },
+        "projects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skippedProjects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "type": "string"
+        },
+        "success": {
+          "type": "boolean"
+        },
+        "textOnly": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "totalBlockers": {
+          "type": "integer"
+        },
+        "totalCalls": {
+          "type": "integer"
+        },
+        "totalMetadata": {
+          "type": "integer"
+        },
+        "totalText": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
       "destructiveHint": false,
       "idempotentHint": true,
       "openWorldHint": false,

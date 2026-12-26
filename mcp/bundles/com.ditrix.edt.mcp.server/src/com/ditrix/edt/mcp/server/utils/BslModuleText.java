@@ -8,11 +8,13 @@ package com.ditrix.edt.mcp.server.utils;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -20,12 +22,45 @@ import org.eclipse.core.resources.IFile;
 
 public final class BslModuleText
 {
+    /** Dominant delimiter, preferring CRLF on ties. Null when there is no line break. */
+    public static String detectDominantDelimiter(String text)
+    {
+        if (text == null || text.isEmpty())
+        {
+            return null;
+        }
+        int crlf = countOccurrences(text, "\r\n"); //$NON-NLS-1$
+        int lf = countOccurrences(text, "\n") - crlf; // bare LF not part of a CRLF //$NON-NLS-1$
+        if (crlf == 0 && lf == 0)
+        {
+            return null;
+        }
+        return crlf >= lf ? "\r\n" : "\n"; //$NON-NLS-1$ //$NON-NLS-2$
+    }
+
+    public static int countOccurrences(String text, String search)
+    {
+        if (search.isEmpty())
+        {
+            return 0;
+        }
+        int count = 0;
+        int idx = 0;
+        while ((idx = text.indexOf(search, idx)) >= 0)
+        {
+            count++;
+            idx++;
+        }
+        return count;
+    }
+
     private BslModuleText()
     {
     }
 
     /** Default charset for BSL files in EDT (always UTF-8). */
     private static final String UTF_8 = "UTF-8"; //$NON-NLS-1$
+    private static final byte[] UTF8_BOM = { (byte)0xEF, (byte)0xBB, (byte)0xBF };
 
     /**
      * Reads all lines from an IFile with UTF-8 BOM detection.
@@ -105,6 +140,26 @@ public final class BslModuleText
         return decode(open(file), file, false);
     }
 
+    /** Strict read for an edit planned from one saved byte snapshot, including the EDT offset shift. */
+    public static OffsetText decodeSnapshot(IFile file, byte[] bytes) throws Exception
+    {
+        return decode(new ByteArrayInputStream(bytes), file, true);
+    }
+
+    /** UTF-8 bytes with the requested BOM, leaving separators and the last line exactly as supplied. */
+    public static byte[] utf8Bytes(String text, boolean withBom)
+    {
+        byte[] contentBytes = text.getBytes(StandardCharsets.UTF_8);
+        if (!withBom)
+        {
+            return contentBytes;
+        }
+        byte[] output = new byte[UTF8_BOM.length + contentBytes.length];
+        System.arraycopy(UTF8_BOM, 0, output, 0, UTF8_BOM.length);
+        System.arraycopy(contentBytes, 0, output, UTF8_BOM.length, contentBytes.length);
+        return output;
+    }
+
     /** Strict decoding prevents a read/edit/write cycle from replacing malformed source bytes. */
     public static String readFileText(IFile file, boolean strict) throws Exception
     {
@@ -123,7 +178,7 @@ public final class BslModuleText
      */
     public static String decodeWrittenText(IFile file, byte[] written) throws Exception
     {
-        return decodeText(new java.io.ByteArrayInputStream(written), file, false);
+        return decodeText(new ByteArrayInputStream(written), file, false);
     }
 
     private static String decodeText(InputStream rawIs, IFile file, boolean strict) throws Exception
@@ -194,10 +249,8 @@ public final class BslModuleText
 
     private static boolean consumeBom(InputStream input) throws java.io.IOException
     {
-        input.mark(3);
-        byte[] bom = new byte[3];
-        if (input.read(bom) == 3 && (bom[0] & 0xFF) == 0xEF
-            && (bom[1] & 0xFF) == 0xBB && (bom[2] & 0xFF) == 0xBF)
+        input.mark(UTF8_BOM.length);
+        if (java.util.Arrays.equals(input.readNBytes(UTF8_BOM.length), UTF8_BOM))
         {
             return true;
         }

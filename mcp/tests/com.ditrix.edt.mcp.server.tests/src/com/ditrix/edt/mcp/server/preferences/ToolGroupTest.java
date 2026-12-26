@@ -258,6 +258,7 @@ public class ToolGroupTest
         assertFalse(tools.contains("add_form_item"));
         assertTrue(tools.contains("sort_metadata"));
         assertTrue(tools.contains("set_extension_object_mapping")); //$NON-NLS-1$
-        assertEquals(13, tools.size());
+        assertTrue(tools.contains("move_methods"));
+        assertEquals(14, tools.size());
     }
 }

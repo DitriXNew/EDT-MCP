@@ -384,7 +384,7 @@ public final class ExtensionOriginUtils
             {
                 return DeclaredBase.UNREADABLE;
             }
-            Map<String, String> headers = parseManifest(manifestFile);
+            Map<String, String> headers = parseManifest(project, manifestFile);
             if (manifestFile.getModificationStamp() != stampBefore)
             {
                 return DeclaredBase.UNREADABLE;
@@ -396,7 +396,7 @@ public final class ExtensionOriginUtils
             // flight. A manifest that is STABLY truncated is a corrupt project, which no cheap check
             // can tell apart from a legitimately unlinked one; that residual case is why the caller
             // additionally requires the project to have SETTLED before it acts on NONE.
-            if (headers == null || !headers.equals(parseManifest(manifestFile)))
+            if (headers == null || !headers.equals(parseManifest(project, manifestFile)))
             {
                 return DeclaredBase.UNREADABLE;
             }
@@ -415,8 +415,9 @@ public final class ExtensionOriginUtils
             {
                 return DeclaredBase.UNREADABLE; // Deleted on disk before Eclipse refreshed its resource tree.
             }
-            Log.error("Error reading project manifest for: " //$NON-NLS-1$
-                + project.getName(), e);
+            // A parser exception can repeat a private header or a file location.
+            Log.warning("Cannot read project manifest for '" + project.getName() + "' (" //$NON-NLS-1$ //$NON-NLS-2$
+                + e.getClass().getSimpleName() + ")."); //$NON-NLS-1$
             return DeclaredBase.UNREADABLE;
         }
     }
@@ -584,7 +585,7 @@ public final class ExtensionOriginUtils
             {
                 return null;
             }
-            return declaredBaseProjectName(parseManifest(manifestFile));
+            return declaredBaseProjectName(parseManifest(project, manifestFile));
         }
         catch (Exception e) // NOSONAR a name for a message only: an unreadable manifest names nothing
         {
@@ -592,9 +593,13 @@ public final class ExtensionOriginUtils
         }
     }
 
-    /** One parse of the project manifest; {@code null} when it yields no headers. */
-    private static Map<String, String> parseManifest(IFile manifestFile) throws Exception
+    /** Check containment at every open, including the second read used to prove a stable declaration. */
+    private static Map<String, String> parseManifest(IProject project, IFile manifestFile) throws Exception
     {
+        if (!WorkspacePaths.physicallyInside(project, manifestFile))
+        {
+            return null; // No trusted declaration, distinct from a manifest with no Base-Project header.
+        }
         try (InputStream contents = manifestFile.getContents(true))
         {
             return ProjectManifest.parseProjectManifest(contents);

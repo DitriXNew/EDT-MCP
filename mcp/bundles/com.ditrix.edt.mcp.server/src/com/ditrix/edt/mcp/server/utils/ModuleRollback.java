@@ -26,6 +26,7 @@ import org.eclipse.core.runtime.ICoreRunnable;
 import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.jobs.ISchedulingRule;
+import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.core.runtime.jobs.MultiRule;
 import org.eclipse.swt.widgets.Display;
 
@@ -401,6 +402,23 @@ public final class ModuleRollback
         }
     }
 
+    /**
+     * Compensation inside a batch that already holds the workspace root rule. Stay in that operation even if
+     * the worker is interrupted, without another wait or cancellation gate between the write and its inverse.
+     * The caller is responsible for checking the resource's physical location before calling this method.
+     */
+    public static Outcome restoreUnderRootRule(Snapshot snapshot, IFile file, int maximumBytes)
+    {
+        ISchedulingRule held = Job.getJobManager().currentRule();
+        if (held == null || !held.contains(file.getWorkspace().getRoot())
+            || !WorkspacePaths.physicallyInside(file.getProject(), file))
+        {
+            return Outcome.failed("The workspace rule or module location could not be verified.");
+        }
+        return restoreLocked(snapshot, new PlatformTarget(file, List.of(),
+            WriteStartGate.within(BoundedRule.RULE_WAIT_MS), Math.addExact(maximumBytes, 1)));
+    }
+
     private static Outcome restoreLocked(Snapshot snapshot, Target target)
     {
         try
@@ -541,7 +559,7 @@ public final class ModuleRollback
      */
     public static Target platform(IFile file, List<IFolder> createdFolders, WriteStartGate gate)
     {
-        return new PlatformTarget(file, createdFolders, gate);
+        return new PlatformTarget(file, createdFolders, gate, Integer.MAX_VALUE);
     }
 
     /**
@@ -572,12 +590,14 @@ public final class ModuleRollback
         private final IFile file;
         private final List<IFolder> folders;
         private final WriteStartGate gate;
+        private final int readLimit;
 
-        PlatformTarget(IFile file, List<IFolder> folders, WriteStartGate gate)
+        PlatformTarget(IFile file, List<IFolder> folders, WriteStartGate gate, int readLimit)
         {
             this.file = file;
             this.folders = new ArrayList<>(folders);
             this.gate = gate;
+            this.readLimit = readLimit;
         }
 
         @Override
@@ -645,7 +665,7 @@ public final class ModuleRollback
             // refused by the platform, never read past.
             try (InputStream in = file.getContents(false))
             {
-                return in.readAllBytes();
+                return readLimit == Integer.MAX_VALUE ? in.readAllBytes() : in.readNBytes(readLimit);
             }
         }
 

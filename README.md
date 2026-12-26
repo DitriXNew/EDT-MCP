@@ -36,7 +36,8 @@ The plugin ships both local stdio and HTTP transports; choose the setup your cli
 - Browse projects, configuration properties, metadata and BSL modules.
 - Read diagnostics, validate queries and revalidate objects.
 - Search code, inspect types, follow references and call hierarchies.
-- Edit BSL in blocks (lines, methods, several edits in one call), metadata, forms, text templates and XDTO packages.
+- Edit BSL in blocks and [move exported methods](docs/tools/move_methods.md) between common modules with a preview of caller changes.
+- Edit metadata, forms, text templates and XDTO packages.
 - Inspect form layouts and capture screenshots.
 - Launch clients normally, minimized, on another screen or isolated (Windows/Linux; hidden on macOS); update databases and manage infobase sessions.
 - Debug, profile and run YAXUnit tests.

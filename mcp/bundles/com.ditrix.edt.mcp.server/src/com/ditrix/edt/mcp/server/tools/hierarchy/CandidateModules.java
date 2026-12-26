@@ -17,6 +17,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.resource.ResourceSet;
 
 import com._1c.g5.v8.dt.bsl.model.Module;
 import com.ditrix.edt.mcp.server.host.Log;
@@ -26,11 +27,13 @@ import com.ditrix.edt.mcp.server.tools.hierarchy.CallerExpansion.TransitiveConte
 import com.ditrix.edt.mcp.server.utils.BslCallTargetResolver;
 import com.ditrix.edt.mcp.server.utils.BslMethodRecovery;
 import com.ditrix.edt.mcp.server.utils.BslModuleText;
+import com.ditrix.edt.mcp.server.utils.BslModuleUtils;
 import com.ditrix.edt.mcp.server.utils.BslScopeCaches;
 import com.ditrix.edt.mcp.server.utils.CallGraphTraversal;
 import com.ditrix.edt.mcp.server.utils.InOrderPool;
 import com.ditrix.edt.mcp.server.utils.PlatformFailures;
 import com.ditrix.edt.mcp.server.utils.ProjectRestartEvidence;
+import com.ditrix.edt.mcp.server.utils.WorkspacePaths;
 
 /** Prefilters candidate modules and loads their ASTs with diagnostics. */
 public final class CandidateModules
@@ -150,7 +153,7 @@ public final class CandidateModules
         CallGraphTraversal.Diagnostics diag, BooleanSupplier expired, Set<String> alreadyCounted)
     {
         CandidateScan scan = new CandidateScan();
-        IFolder srcFolder = project.getFolder("src"); //$NON-NLS-1$
+        IFolder srcFolder = project.getFolder(BslModuleUtils.SOURCE_FOLDER);
         if (!srcFolder.exists())
         {
             return scan;
@@ -158,21 +161,8 @@ public final class CandidateModules
         try
         {
             List<IFile> files = new ArrayList<>();
-            srcFolder.accept(res -> {
-                if (expired.getAsBoolean())
-                {
-                    // Returning false only prunes this subtree, so the visitor keeps being called, and
-                    // the flag is what makes the shortfall visible to the caller.
-                    scan.cutShort = true;
-                    return false;
-                }
-                if (res.getType() == IResource.FILE
-                    && "bsl".equalsIgnoreCase(((IFile)res).getFileExtension())) //$NON-NLS-1$
-                {
-                    files.add((IFile)res);
-                }
-                return true;
-            });
+            scan.cutShort = !collectFiles(srcFolder, files, expired, skipped -> diag.markEnumerationFailed(),
+                other -> { });
             byte[] verdicts = prefilterInOrder(files, CandidateModules::readCandidateText,
                 text -> mentionsAnyIdentifier(text, foldedNames), expired, prefilterThreads());
             for (int i = 0; i < verdicts.length; i++)
@@ -199,6 +189,39 @@ public final class CandidateModules
             diag.markEnumerationFailed();
         }
         return scan;
+    }
+
+    /** Shared inventory for call hierarchy and method moves. Never follow a link out of a project. */
+    public static boolean collectFiles(IFolder folder, List<IFile> files, BooleanSupplier expired,
+        java.util.function.Consumer<IResource> skipped, java.util.function.Consumer<IFile> otherFile)
+        throws org.eclipse.core.runtime.CoreException
+    {
+        boolean[] complete = { true };
+        folder.accept(resource -> {
+            if (expired.getAsBoolean())
+            {
+                complete[0] = false;
+                return false;
+            }
+            if (WorkspacePaths.leavesProject(resource))
+            {
+                skipped.accept(resource);
+                return false;
+            }
+            if (resource instanceof IFile file)
+            {
+                if ("bsl".equalsIgnoreCase(file.getFileExtension()))
+                {
+                    files.add(file);
+                }
+                else
+                {
+                    otherFile.accept(file);
+                }
+            }
+            return true;
+        });
+        return complete[0];
     }
 
     /**
@@ -421,9 +444,15 @@ public final class CandidateModules
      */
     static void unloadWalkResources(TransitiveContext ctx)
     {
-        for (Resource resource : List.copyOf(ctx.resourceSet.getResources()))
+        unloadWalkResources(ctx.resourceSet, ctx.initialResources);
+    }
+
+    /** Release the resources added by a scan inside the read boundary that loaded them. */
+    public static void unloadWalkResources(ResourceSet resources, Set<Resource> initialResources)
+    {
+        for (Resource resource : List.copyOf(resources.getResources()))
         {
-            if (ctx.initialResources.contains(resource))
+            if (initialResources.contains(resource))
             {
                 continue;
             }
@@ -440,7 +469,7 @@ public final class CandidateModules
                 Log.warning("Could not unload caller candidate " + resource.getURI() //$NON-NLS-1$
                     + ": " + e.getMessage()); //$NON-NLS-1$
             }
-            ctx.resourceSet.getResources().remove(resource);
+            resources.getResources().remove(resource);
         }
     }
 

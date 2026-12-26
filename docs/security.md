@@ -34,7 +34,7 @@ The MCP server is a **local developer tool** and is secured for that model:
 
 On a **windowed EDT host**, before a destructive operation the server can ask **you** (the human at the EDT
 workbench) to confirm — for the operations listed below.
-The gated tools are `clone_metadata_object`, `clone_metadata_set`, `delete_metadata`, `rename_metadata_object`, `delete_project`,
+The gated tools are `move_methods` **on confirmation**, `clone_metadata_object`, `clone_metadata_set`, `delete_metadata`, `rename_metadata_object`, `delete_project`,
 `delete_infobase`, `infobase_sessions`, `ask_workmate` **only for direct `workmateTool` calls**,
 `git` **for its write-capable
 subcommands**, `dcs` **only for a destructive retype**, `modify_metadata` **only when it changes
@@ -47,7 +47,7 @@ load or uninstall an extension**, `standalone_server` **only to stop or restart 
 `business_process_route_map` **for `remove` and for a `replace` of an existing map**,
 `manage_tech_log` **to start or stop a capture and to export**, `manage_profiling_results` **to
 export and import**, and `write_module_source` **only for `deleteModule`, which removes an empty
-module** — no other edit of BSL is gated.
+module** — other single-module BSL edits are ungated.
 
 Configure it in **Window → Preferences → MCP Server**:
 
@@ -102,7 +102,7 @@ response margins. While the dialog is open, `edt_dialog` lists it with `answerab
 and other tool responses carry a notice that only the user can answer it; once its wait is over it
 leaves both at once, even before EDT has closed it on screen.
 
-For `delete_metadata`, `rename_metadata_object` and `infobase_extensions`, the prompt is capped at
+For `delete_metadata`, `move_methods`, `rename_metadata_object` and `infobase_extensions`, the prompt is capped at
 55 seconds, including when a longer preference was saved. Delete and rename reserve a separate 62-second
 consent allowance (the shell probe, the prompt and 2 seconds of dialog setup slack) in their outer operation job;
 `infobase_extensions` asks before its job starts. Answering the dialog does not consume the selected operation timeout. Headless calls never prompt. Windowed delete uses
@@ -201,7 +201,7 @@ See [embedding settings](semantic-embeddings.md).
 
 A configuration taken on vendor support can lock objects (its support rule does not allow
 changes). The writing tools respect that lock the way EDT's own editors do: `create_metadata`,
-`modify_metadata`, `delete_metadata`, `rename_metadata_object`, `write_module_source` and `dcs`
+`modify_metadata`, `delete_metadata`, `rename_metadata_object`, `move_methods`, `write_module_source` and `dcs`
 refuse a write to a locked object with an error naming it, and change nothing;
 `translate_configuration` refuses an in-place run when the configuration or any object in it is
 locked, naming the first one; the orphaned role-rights sweep of `resync_to_disk` skips a locked

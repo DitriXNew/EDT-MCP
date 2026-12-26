@@ -382,6 +382,13 @@ public final class InterceptionUtils
         }
     }
 
+    /** The intercepted name in a parsed pragma, including a pragma split across physical lines. */
+    public static String interceptedName(Pragma pragma)
+    {
+        return BslMethodTransfer.INTERCEPTION_ANNOTATION.matcher(annotation(pragma)).matches()
+            ? pragmaTarget(pragma) : null;
+    }
+
     /** The annotation symbol with a leading {@code &}, e.g. {@code &ChangeAndValidate}. */
     private static String annotation(Pragma pragma)
     {

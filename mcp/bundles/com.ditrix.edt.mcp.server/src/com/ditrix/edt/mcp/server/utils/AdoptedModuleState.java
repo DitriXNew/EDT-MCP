@@ -1037,6 +1037,30 @@ public final class AdoptedModuleState
     }
 
     /**
+     * A BSL-only batch cannot roll back an owner's model change or disk export. Require the module of an
+     * adopted object to be Extended already. Call inside the same BM read that resolved the address.
+     */
+    public static String refusalForBatchEdit(MetadataScope scope, BslModuleAddress resolved)
+    {
+        return refusalForBatchEdit(scope, resolved, PLATFORM);
+    }
+
+    static String refusalForBatchEdit(MetadataScope scope, BslModuleAddress resolved, Environment env)
+    {
+        ModuleAddress address = moduleAddress(resolved.projectPath());
+        if (address == null)
+        {
+            return null;
+        }
+        Probe found = probe(scope, address, env.access(), env);
+        return switch (found.verdict.kind)
+        {
+            case NOT_APPLICABLE, ALREADY_EXTENDED -> null;
+            default -> "The adopted module must already be Extended. Check its state in EDT and preview again.";
+        };
+    }
+
+    /**
      * After a module file was written, gives the module of an object adopted into the extension the
      * state {@code Extended}, the way EDT does when code is added to an adopted module, and brings the
      * owner's {@code .mdo} in line. See the class comment for the sequence and its boundaries.

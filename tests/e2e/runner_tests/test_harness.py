@@ -285,6 +285,16 @@ class MutationOutcomeTest(unittest.TestCase):
             frozenset({HARNESS.PROJECT, HARNESS.TESTS_PROJECT}),
             HARNESS.mutated_fixture_projects())
 
+    def test_move_methods_tracks_confirmed_writes_including_extension_callers(self):
+        args = {"projectName": HARNESS.PROJECT, "scope": "projectAndExtensions"}
+        self.assertIn("move_methods", HARNESS.MODEL_MUTATION_TOOLS)
+        self.assertTrue(HARNESS._is_read_only_model_action("move_methods", args))
+        args["confirm"] = "yes"
+        self.assertFalse(HARNESS._is_read_only_model_action("move_methods", args))
+        HARNESS._record_attempt("move_methods", args)
+        HARNESS._record_outcome("move_methods", args, False, {"success": True, "status": "applied"})
+        self.assertTrue(HARNESS.mutation_could_have_cascaded())
+
     def test_rename_attempt_marks_possible_cascade_but_modify_does_not(self):
         args = {
             "projectName": HARNESS.PROJECT,
