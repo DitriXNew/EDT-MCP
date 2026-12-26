@@ -61,7 +61,7 @@ public class SpreadsheetTemplateBordersAndRemovalTest
         return result;
     }
 
-    private static void assertRefusedUnchanged(SpreadsheetDocument doc, String spec, String... details)
+    private static String assertRefusedUnchanged(SpreadsheetDocument doc, String spec, String... details)
     {
         var before = EcoreUtil.copy(doc);
         Result result = apply(doc, spec);
@@ -71,6 +71,7 @@ public class SpreadsheetTemplateBordersAndRemovalTest
             assertTrue(result.error, result.error.contains(detail));
         }
         assertTrue("a refused layout must leave the entire document unchanged", EcoreUtil.equals(before, doc));
+        return result.error;
     }
 
     private static Cell cellAt(SpreadsheetDocument doc, int row, int col)
@@ -479,7 +480,8 @@ public class SpreadsheetTemplateBordersAndRemovalTest
             {"unmerges":[{"fromRow":1,"fromCol":1,"toRow":1,"toCol":1}],
              "removeAreas":["Header"],"cells":[{"row":0,"col":0,"text":"New"}],
              "merges":[{"fromRow":8,"fromCol":6,"toRow":9,"toCol":7}]}
-            """, "rows 8..9, columns 6..7", "overlaps an existing merge", "rows 5..8, columns 1..6");
+            """, "rows 8..9, columns 6..7", "overlaps an existing merge", "rows 5..8, columns 1..6",
+            "include its range in unmerges");
     }
 
     @Test
@@ -506,12 +508,13 @@ public class SpreadsheetTemplateBordersAndRemovalTest
         doc.getMerges().add(merge(1, 1, 1, 4));
         for (int left : new int[] {1, 3})
         {
-            assertRefusedUnchanged(doc, """
+            String error = assertRefusedUnchanged(doc, """
                 {"unmerges":[{"fromRow":1,"fromCol":2,"toRow":1,"toCol":2}],
                  "merges":[{"fromRow":1,"fromCol":1,"toRow":1,"toCol":4},
                            {"fromRow":1,"fromCol":%d,"toRow":1,"toCol":4}]}
                 """.formatted(left), "rows 1..1, columns " + left + "..4", "overlaps another requested merge",
                 "at rows 1..1, columns 1..4");
+            assertFalse(error, error.contains("unmerges"));
         }
     }
 
@@ -531,13 +534,15 @@ public class SpreadsheetTemplateBordersAndRemovalTest
             {"merges":[{"fromRow":2,"fromCol":6,"toRow":3,"toCol":6}]}
             """);
         assertEquals(1, doc.getMerges().size());
-        assertRefusedUnchanged(doc, """
+        String rowError = assertRefusedUnchanged(doc, """
             {"unmerges":[{"fromRow":5,"fromCol":100,"toRow":5,"toCol":101}],
              "merges":[{"fromRow":5,"fromCol":100,"toRow":5,"toCol":101}]}
             """, "rows 5..5, columns 100..101", "rows 4..5, all columns");
-        assertRefusedUnchanged(doc, """
+        assertFalse(rowError, rowError.contains("unmerges"));
+        String columnError = assertRefusedUnchanged(doc, """
             {"merges":[{"fromRow":100,"fromCol":7,"toRow":101,"toCol":7}]}
             """, "rows 100..101, columns 7..7", "all rows, columns 7..9");
+        assertFalse(columnError, columnError.contains("unmerges"));
     }
 
     // ==================== named areas ====================
@@ -550,10 +555,11 @@ public class SpreadsheetTemplateBordersAndRemovalTest
         doc.getNamedItems().put("Logo", MoxelFactory.eINSTANCE.createNamedItemDrawing());
         for (String name : new String[] {"Header", "HEADER", "Logo", "logo"})
         {
-            assertRefusedUnchanged(doc, """
+            String error = assertRefusedUnchanged(doc, """
                 {"cells":[{"row":0,"col":0,"text":"New"}],
                  "areas":[{"name":"%s","type":"Rows","fromRow":3,"toRow":4}]}
                 """.formatted(name), "adds the area '" + name + "'", "Choose another name");
+            assertEquals(error, name.equalsIgnoreCase("Header"), error.contains("removeAreas"));
         }
     }
 
@@ -653,7 +659,25 @@ public class SpreadsheetTemplateBordersAndRemovalTest
         Result result = apply(doc, "{\"renameAreas\":[{\"name\":\"Header\",\"newName\":\"FOOTER\"}]}");
         assertTrue(result.hasError());
         assertTrue(result.error, result.error.contains("'Footer' already exists"));
+        assertTrue(result.error, result.error.contains("include its exact name in removeAreas"));
         assertTrue(doc.getNamedItems().containsKey("Header"));
+    }
+
+    @Test
+    public void aNameReusedByARenameCannotBeFreedWithRemoveAreas()
+    {
+        SpreadsheetDocument doc = MoxelFactory.eINSTANCE.createSpreadsheetDocument();
+        addArea(doc, "A", 0, 0, 1, 3);
+        addArea(doc, "B", 5, 0, 5, 3);
+        String error = assertRefusedUnchanged(doc, """
+            {"removeAreas":["B"],"renameAreas":[{"name":"A","newName":"B"}],
+             "areas":[{"name":"B","type":"Rows","fromRow":3,"toRow":4}]}
+            """, "adds the area 'B'", "Choose another name");
+        assertFalse(error, error.contains("removeAreas"));
+        String renameError = assertRefusedUnchanged(doc, """
+            {"renameAreas":[{"name":"B","newName":"C"},{"name":"A","newName":"B"},{"name":"C","newName":"B"}]}
+            """, "renameAreas[2]", "'B' already exists", "Choose another name");
+        assertFalse(renameError, renameError.contains("removeAreas"));
     }
 
     @Test

@@ -89,9 +89,14 @@ final class SpreadsheetMerges
                 Range other = occupied.get(i);
                 if (other != null && added.intersects(other))
                 {
-                    String source = i < existing ? "an existing merge" : "another requested merge"; //$NON-NLS-1$ //$NON-NLS-2$
+                    boolean stored = i < existing;
+                    String source = stored ? "an existing merge" : "another requested merge"; //$NON-NLS-1$ //$NON-NLS-2$
                     String hint = added.equals(other) ? "Omit the duplicate merge." //$NON-NLS-1$
                         : "Choose ranges that share no cells."; //$NON-NLS-1$
+                    if (stored && "rectangle".equals(other.type())) //$NON-NLS-1$
+                    {
+                        hint += " To replace the existing merge, include its range in unmerges."; //$NON-NLS-1$
+                    }
                     return new Layout(List.of(), "The merge at " + describe(added) + " overlaps " + source //$NON-NLS-1$ //$NON-NLS-2$
                         + " at " + describe(other) + ". " + hint); //$NON-NLS-1$ //$NON-NLS-2$
                 }

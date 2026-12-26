@@ -7,8 +7,10 @@
 package com.ditrix.edt.mcp.server.utils;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 
 import com._1c.g5.v8.dt.moxel.Columns;
@@ -119,6 +121,7 @@ final class SpreadsheetAreas
             }
             names.remove(name);
         }
+        Set<String> vacated = new HashSet<>(plan.removeAreas);
         for (int i = 0; i < plan.renameAreas.size(); i++)
         {
             String[] rename = plan.renameAreas.get(i);
@@ -129,19 +132,21 @@ final class SpreadsheetAreas
                 return error;
             }
             names.remove(rename[0]);
+            vacated.add(rename[0]);
             String clash = ignoringCase(names, rename[1]);
             if (clash != null)
             {
                 return "A '" + where + "' entry renames '" + rename[0] + "' to '" + rename[1] //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
                     + "', but an item named '" + clash + "' already exists (area names ignore case). " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "Choose another name."; //$NON-NLS-1$
+                    + clashHint(existing, vacated, clash);
             }
             names.add(rename[1]);
         }
-        return plan.areas.isEmpty() ? null : additionError(existing, names, plan.areas);
+        return plan.areas.isEmpty() ? null : additionError(existing, names, vacated, plan.areas);
     }
 
-    private static String additionError(Map<String, NamedItem> existing, TreeSet<String> names, List<AreaPlan> areas)
+    private static String additionError(Map<String, NamedItem> existing, TreeSet<String> names, Set<String> vacated,
+        List<AreaPlan> areas)
     {
         // Fold only after all exact source lookups, including any rename chains.
         TreeSet<String> occupied = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -152,14 +157,20 @@ final class SpreadsheetAreas
             if (!occupied.add(added.name))
             {
                 String clash = occupied.ceiling(added.name);
-                String hint = names.contains(clash) && existing.get(clash) instanceof NamedItemCells
-                    ? " To redefine an existing cell area, include its exact name in removeAreas." : ""; //$NON-NLS-1$ //$NON-NLS-2$
                 return SpreadsheetKeys.KEY_AREAS + "[" + i + "] adds the area '" + added.name //$NON-NLS-1$ //$NON-NLS-2$
                     + "', but the name '" + clash + "' is already in use (area names ignore case). " //$NON-NLS-1$ //$NON-NLS-2$
-                    + "Choose another name." + hint; //$NON-NLS-1$
+                    + clashHint(existing, vacated, clash);
             }
         }
         return null;
+    }
+
+    private static String clashHint(Map<String, NamedItem> existing, Set<String> vacated, String clash)
+    {
+        // removeAreas runs first, so it cannot free a name reused later in this call.
+        boolean removable = !vacated.contains(clash) && existing.get(clash) instanceof NamedItemCells;
+        return "Choose another name." + (removable //$NON-NLS-1$
+            ? " To redefine an existing cell area, include its exact name in removeAreas." : ""); //$NON-NLS-1$ //$NON-NLS-2$
     }
 
     /** The refusal for a removed / renamed name that is not (any longer) a cell area of the document. */
