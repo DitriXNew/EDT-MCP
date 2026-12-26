@@ -177,3 +177,22 @@ def test_extension_scope_list_subsystems():
                     "For adopted objects, also read the base project '" + PROJECT + "'.")
     assert "No modules found." not in result.text, result.text
     assert_no_diff()
+
+
+@e2e_test(tool="list_subsystems", kind="write-metadata")
+def test_subsystem_pages_do_not_repeat():
+    from harness import read_disk, wait_for_project_ready
+    assert_ok(call("create_metadata", {"projectName": PROJECT, "fqn": "Subsystem.PageTwo"}))
+    assert_contains(read_disk("src/Subsystems/PageTwo/PageTwo.mdo"), "<name>PageTwo</name>")
+    wait_for_project_ready()
+    args = {"projectName": PROJECT, "limit": 1}
+    first = call("list_subsystems", args)
+    assert_ok(first)
+    assert_contains(first.text, "**Total:** 2 subsystems (showing 1-1 of 2; next page: offset=1)")
+    assert_contains(first.text, "| Subsystem.PageTwo |")
+    assert "Subsystem.Subsystem" not in first.text, first.text
+    last = call("list_subsystems", dict(args, offset=1))
+    assert_ok(last)
+    assert_contains(last.text, "**Total:** 2 subsystems (showing 2-2 of 2)")
+    assert_contains(last.text, "| Subsystem.Subsystem |")
+    assert "Subsystem.PageTwo" not in last.text and "next page:" not in last.text, last.text

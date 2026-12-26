@@ -65,8 +65,7 @@ final class RoleRightsView
      * @param full render every object with any right cell (true) or only the authored/non-default objects
      *            plus a summary count and pagination (false)
      * @param language the right/field-name language CODE (may be {@code null})
-     * @param objectOffset the 0-based object offset into the paginated matrix (ignored in {@code full}
-     *            mode); lets a caller page past the first 100 authored objects in the default view
+     * @param objectOffset the 0-based object offset into the paginated matrix in either view
      * @return the Markdown document, or {@code null} when the rights model is unavailable
      */
     private static String renderRoleRights(IBmModel bmModel, Role role, String normalizedFqn,

@@ -51,10 +51,10 @@ public final class RoleRightsReader
     private static final String LANG_RU = "ru"; //$NON-NLS-1$
 
     /** Default number of matrix OBJECTS rendered per page when the caller does not render {@code full}. */
-    private static final int DEFAULT_OBJECT_LIMIT = 100;
+    private static final int DEFAULT_OBJECT_LIMIT = Pagination.DEFAULT_LIMIT;
 
     /** Upper bound on matrix objects rendered even in {@code full} mode, guarding a pathological role. */
-    private static final int MAX_OBJECT_LIMIT = 1000;
+    private static final int MAX_OBJECT_LIMIT = Pagination.MAX_LIMIT;
 
     /** Label for a {@link RightValue#SET} cell (the right is explicitly allowed). */
     static final String LABEL_ALLOWED = "allowed"; //$NON-NLS-1$
@@ -97,7 +97,7 @@ public final class RoleRightsReader
      *            plus a summary count and pagination (false)
      * @param language the resolved right/field-name language CODE (e.g. {@code "en"}/{@code "ru"}, may be
      *            {@code null})
-     * @param offset the 0-based object offset for the paginated matrix (ignored in {@code full} mode)
+     * @param offset the 0-based object offset for the paginated matrix
      * @return the Markdown document
      */
     public static String render(String roleFqn, AbstractRoleDescription roleRights, boolean full,
@@ -161,17 +161,16 @@ public final class RoleRightsReader
 
         int total = selected.size();
         int limit = full ? MAX_OBJECT_LIMIT : DEFAULT_OBJECT_LIMIT;
-        int from = full ? 0 : Math.max(0, offset);
-        from = Math.min(from, total);
-        int to = Math.min(from + limit, total);
+        var page = Pagination.markdownPage(offset, limit, total,
+            i -> matrixObjectRows(selected.get(i), full, language));
 
         sb.append("**Objects with non-default rights:** ").append(selection.totalWithAuthored); //$NON-NLS-1$
-        sb.append(matrixWindowNotice(from, to, total, full));
+        sb.append(matrixWindowNotice(page.from(), page.from() + page.shown(), total, full));
         sb.append("\n\n"); //$NON-NLS-1$
         sb.append(unresolved);
 
         sb.append(MarkdownUtils.tableHeader("Object", "Right", "Value")); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-        renderMatrixRows(sb, selected, from, to, full, language);
+        sb.append(page.rows());
         sb.append('\n');
     }
 
@@ -206,23 +205,20 @@ public final class RoleRightsReader
      * qualifies (via another {@code SET}/{@code UNSET} cell or an RLS) are dropped so the matrix shows
      * only what was authored; {@code full} mode keeps every cell.
      */
-    private static void renderMatrixRows(StringBuilder sb, List<ObjectRights> selected, int from, int to,
-        boolean full, String language)
+    private static String matrixObjectRows(ObjectRights objectRights, boolean full, String language)
     {
-        for (int i = from; i < to; i++)
+        StringBuilder sb = new StringBuilder();
+        String objectFqn = objectFqnOf(objectRights.getObject());
+        for (ObjectRight right : objectRights.getRights())
         {
-            ObjectRights objectRights = selected.get(i);
-            String objectFqn = objectFqnOf(objectRights.getObject());
-            for (ObjectRight right : objectRights.getRights())
+            if (!full && !isNonDefault(right))
             {
-                if (!full && !isNonDefault(right))
-                {
-                    continue;
-                }
-                sb.append(MarkdownUtils.tableRow(objectFqn, rightNameOf(right.getRight(), language),
-                    rightValueLabel(right.getValue())));
+                continue;
             }
+            sb.append(MarkdownUtils.tableRow(objectFqn, rightNameOf(right.getRight(), language),
+                rightValueLabel(right.getValue())));
         }
+        return sb.toString();
     }
 
     /** @return how many entries of the role name a target that does not resolve */
@@ -271,14 +267,12 @@ public final class RoleRightsReader
     /**
      * @return the object-window notice appended after the matrix count, or an empty string when the whole
      *         selection fits on one page. It reports the 1-based object window actually shown out of the
-     *         total and, when more objects remain (default view only), the concrete next {@code
-     *         roleObjectOffset} to page forward and the {@code full: true} escape hatch - so a role that
-     *         authors more than {@link #DEFAULT_OBJECT_LIMIT} objects is fully reachable. Pure/Display-free.
+     *         total and, when more objects remain, the next {@code roleObjectOffset} in this view.
      *
      * @param from the 0-based index of the first object shown (inclusive)
      * @param to the 0-based index just past the last object shown (exclusive)
      * @param total the total number of selected objects
-     * @param full whether the caller rendered the {@code full} view (which is not paged by offset)
+     * @param full whether the caller rendered the {@code full} view
      */
     static String matrixWindowNotice(int from, int to, int total, boolean full)
     {
@@ -291,21 +285,18 @@ public final class RoleRightsReader
         {
             // Degenerate over-page request (offset past the last object): no rows on this page.
             notice.append(" (offset past the last of ").append(total) //$NON-NLS-1$
-                .append(" objects; lower roleObjectOffset or use full:true)"); //$NON-NLS-1$
+                .append(" objects; lower roleObjectOffset)"); //$NON-NLS-1$
             return notice.toString();
         }
         notice.append(" (showing objects ").append(from + 1).append('-').append(to) //$NON-NLS-1$
             .append(" of ").append(total); //$NON-NLS-1$
-        if (!full && to < total)
+        if (to < total)
         {
-            // More authored objects remain past this page; tell the caller exactly how to reach them.
-            notice.append("; pass roleObjectOffset=").append(to) //$NON-NLS-1$
-                .append(" for the next page, or full:true to render every object"); //$NON-NLS-1$
-        }
-        else if (full)
-        {
-            // Full mode is capped at MAX_OBJECT_LIMIT and is not offset-paged; name the cap.
-            notice.append(", capped at ").append(MAX_OBJECT_LIMIT); //$NON-NLS-1$
+            notice.append("; pass roleObjectOffset=").append(to).append(" for the next page");
+            if (!full)
+            {
+                notice.append(", or full:true for all rights starting at offset 0");
+            }
         }
         notice.append(')');
         return notice.toString();

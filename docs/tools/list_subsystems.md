@@ -8,6 +8,7 @@ Discover the subsystem hierarchy of a 1C configuration. Parameters and examples:
 | projectName | yes | string | EDT project name (required) |
 | nameFilter | — | string | Case-insensitive partial match on Name only (not Synonym) |
 | recursive | — | boolean | Include nested subsystems (default: true) |
+| offset | — | integer | Rows to skip after filtering (default 0) |
 | limit | — | integer | Max results (default from preferences: 100, max 1000) |
 | language | — | string | Synonym language code, e.g. 'en'/'ru' (default: configuration default) |
 
@@ -23,7 +24,8 @@ List the subsystems of a configuration as a flat table. Each row carries the sub
 - `projectName` (required) - EDT project name.
 - `nameFilter` - case-insensitive substring matched against the subsystem **Name only**, not its Synonym. Omit to list everything.
 - `recursive` - default `true`: walk the whole tree so the AI sees every subsystem at once. Set `false` to list only top-level subsystems.
-- `limit` - max rows returned; default from preferences (100), clamped to 1000. A truncation notice is appended when results are capped.
+- `limit` - max rows returned; default from preferences (100), clamped to 1000. The Total line gives the next offset when more rows remain.
+- `offset` - skip this many matching rows (default 0). Repeat with the same filters and the offset shown.
 - `language` - language code for the Synonym column (e.g. `en`, `ru`). Defaults to the configuration's default language.
 
 ## FQN format

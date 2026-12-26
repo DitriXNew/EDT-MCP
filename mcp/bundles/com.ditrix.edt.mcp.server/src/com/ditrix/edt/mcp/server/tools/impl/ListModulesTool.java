@@ -96,6 +96,7 @@ public class ListModulesTool implements IMcpTool
                 "One object to list, with its forms and commands, e.g. 'Catalog.Products'.") //$NON-NLS-1$
             .stringProperty(KEY_NAME_FILTER,
                 "Case-insensitive substring of a row's 'fqn moduleType'") //$NON-NLS-1$
+            .integerProperty("offset", "Rows to skip after filtering (default 0)")
             .integerProperty(McpKeys.LIMIT,
                 "Max rows, default 200 (clamped to 1000)") //$NON-NLS-1$
             .build();
@@ -131,7 +132,8 @@ public class ListModulesTool implements IMcpTool
         String metadataType = JsonUtils.extractStringArgument(params, KEY_METADATA_TYPE);
         String fqn = JsonUtils.extractStringArgument(params, McpKeys.FQN);
         String nameFilter = JsonUtils.extractStringArgument(params, KEY_NAME_FILTER);
-        int limit = Pagination.clampLimit(JsonUtils.extractIntArgument(params, McpKeys.LIMIT, 200), 1000);
+        int offset = JsonUtils.extractIntArgument(params, "offset", 0);
+        int limit = Pagination.clampLimit(JsonUtils.extractIntArgument(params, McpKeys.LIMIT, 200), Pagination.MAX_LIMIT);
 
         String type = metadataType == null || metadataType.isBlank() ? ALL : metadataType.trim();
         String typeFolder = ALL.equalsIgnoreCase(type) ? null : typeFolder(type);
@@ -143,7 +145,7 @@ public class ListModulesTool implements IMcpTool
         String owner = fqn == null || fqn.isBlank() ? null : fqn.trim();
 
         return ReadToolExecution.dispatchReadTool(projectName, "Error listing modules", //$NON-NLS-1$
-            () -> list(projectName, type, typeFolder, owner, nameFilter, limit),
+            () -> list(projectName, type, typeFolder, owner, nameFilter, limit, offset),
             e -> ToolResult.error(e.getMessage()).toJson());
     }
 
@@ -161,7 +163,7 @@ public class ListModulesTool implements IMcpTool
     }
 
     private String list(String projectName, String type, String typeFolder, String owner, String nameFilter,
-        int limit)
+        int limit, int offset)
     {
         ProjectContext ctx = ProjectContext.of(projectName);
         if (!ctx.exists())
@@ -195,7 +197,8 @@ public class ListModulesTool implements IMcpTool
             return ToolResult.error("Cannot read the modules of project '" + projectName + "': " //$NON-NLS-1$ //$NON-NLS-2$
                 + PlatformFailures.describe(e) + ". Refresh the project in EDT and retry.").toJson(); //$NON-NLS-1$
         }
-        return formatOutput(projectName, modules, limit, type, ExtensionOriginUtils.moduleScope(project));
+        modules.sort(java.util.Comparator.comparing(ModuleAddressAnswer::label));
+        return formatOutput(projectName, modules, limit, offset, type, ExtensionOriginUtils.moduleScope(project));
     }
 
     /** The folder of a resolved object, or the refusal. */
@@ -308,7 +311,7 @@ public class ListModulesTool implements IMcpTool
         return true;
     }
 
-    private static String formatOutput(String projectName, List<ModuleAddressAnswer> modules, int limit,
+    static String formatOutput(String projectName, List<ModuleAddressAnswer> modules, int limit, int offset,
         String metadataType, String scope)
     {
         StringBuilder sb = new StringBuilder();
@@ -318,9 +321,10 @@ public class ListModulesTool implements IMcpTool
             sb.append("**Filter:** ").append(metadataType).append("\n"); //$NON-NLS-1$ //$NON-NLS-2$
         }
         int total = modules.size();
-        int shown = Math.min(total, limit);
+        var page = Pagination.markdownPage(offset, limit, total,
+            i -> MarkdownUtils.tableRow(modules.get(i).markdownCells()));
         sb.append("**Total:** ").append(total).append(" modules"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append(Pagination.truncationNotice(shown, total));
+        sb.append(page.notice(total));
         sb.append("\n\n"); //$NON-NLS-1$
         sb.append(scope);
         if (modules.isEmpty())
@@ -329,10 +333,7 @@ public class ListModulesTool implements IMcpTool
             return sb.toString();
         }
         sb.append(MarkdownUtils.tableHeader(ModuleAddressAnswer.markdownHeaders()));
-        for (int i = 0; i < shown; i++)
-        {
-            sb.append(MarkdownUtils.tableRow(modules.get(i).markdownCells()));
-        }
+        sb.append(page.rows());
         return sb.toString();
     }
 }

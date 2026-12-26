@@ -225,3 +225,20 @@ def test_extension_scope_list_modules():
                     "For adopted objects, also read the base project '" + PROJECT + "'.")
     assert "No modules found." not in result.text, result.text
     assert_no_diff()
+
+
+@e2e_test(tool="list_modules", kind="read")
+def test_module_pages_follow_the_filtered_order():
+    args = {"projectName": PROJECT, "metadataType": "commonModules", "nameFilter": "Cascade", "limit": 1}
+    first = call("list_modules", args)
+    assert_ok(first)
+    assert_contains(first.text, "**Total:** 2 modules (showing 1-1 of 2; next page: offset=1)")
+    assert_contains(first.text, "| CommonModule.CascadeEn | Module |")
+    assert_not_contains(first.text, "CommonModule.CascadeUser")
+    last = call("list_modules", dict(args, offset=1))
+    assert_ok(last)
+    assert_contains(last.text, "**Total:** 2 modules (showing 2-2 of 2)")
+    assert_contains(last.text, "| CommonModule.CascadeUser | Module |")
+    assert_not_contains(last.text, "CommonModule.CascadeEn")
+    assert_not_contains(last.text, "next page:")
+    assert_no_diff()

@@ -409,4 +409,20 @@ public class ListModulesToolTest
             verify(fixture.configurations, times(1)).getConfiguration(fixture.project());
         }
     }
+
+    @Test
+    public void pageNamesTheNextOffsetAndSkipsThePreviousRows()
+    {
+        var modules = java.util.List.of(
+            com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.ofPath("src/CommonModules/First/Module.bsl"),
+            com.ditrix.edt.mcp.server.utils.ModuleAddressAnswer.ofPath("src/CommonModules/Второй/Module.bsl"));
+        String first = ListModulesTool.formatOutput("P", modules, 1, 0, "all", "");
+        assertTrue(first, first.contains("2 modules (showing 1-1 of 2; next page: offset=1)"));
+        assertTrue(first.contains("| CommonModule.First | Module |"));
+        assertFalse(first.contains("Второй"));
+        String last = ListModulesTool.formatOutput("P", modules, 1, 1, "all", "");
+        assertTrue(last, last.contains("2 modules (showing 2-2 of 2)"));
+        assertTrue(last.contains("| CommonModule.Второй | Module |"));
+        assertFalse(last.contains("First"));
+    }
 }

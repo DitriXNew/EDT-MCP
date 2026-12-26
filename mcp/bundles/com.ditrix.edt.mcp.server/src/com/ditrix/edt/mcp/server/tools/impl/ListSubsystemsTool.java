@@ -62,6 +62,7 @@ public class ListSubsystemsTool implements IMcpTool
                 "Case-insensitive partial match on Name only (not Synonym)") //$NON-NLS-1$
             .booleanProperty("recursive", //$NON-NLS-1$
                 "Include nested subsystems (default: true)") //$NON-NLS-1$
+            .integerProperty("offset", "Rows to skip after filtering (default 0)")
             .integerProperty(McpKeys.LIMIT,
                 "Max results (default from preferences: 100, max 1000)") //$NON-NLS-1$
             .stringProperty("language", //$NON-NLS-1$
@@ -103,8 +104,9 @@ public class ListSubsystemsTool implements IMcpTool
 
         int defaultLimit = ToolParameterSettings.getInstance()
             .getParameterValue(NAME, McpKeys.LIMIT, 100);
+        int offset = JsonUtils.extractIntArgument(params, "offset", 0);
         int limit = JsonUtils.extractIntArgument(params, McpKeys.LIMIT, defaultLimit);
-        limit = Pagination.clampLimit(limit, 1000);
+        limit = Pagination.clampLimit(limit, Pagination.MAX_LIMIT);
 
         AtomicReference<String> resultRef = new AtomicReference<>();
         final String filter = nameFilter;
@@ -115,7 +117,7 @@ public class ListSubsystemsTool implements IMcpTool
         ReadToolExecution.dispatchOnCaller(() -> {
             try
             {
-                resultRef.set(ReadToolExecution.readOnHost(projectName, NAME, () -> listSubsystemsInternal(projectName, filter, recursiveMode, maxResults, lang)));
+                resultRef.set(ReadToolExecution.readOnHost(projectName, NAME, () -> listSubsystemsInternal(projectName, filter, recursiveMode, maxResults, offset, lang)));
             }
             catch (Exception e)
             {
@@ -128,7 +130,7 @@ public class ListSubsystemsTool implements IMcpTool
     }
 
     private String listSubsystemsInternal(String projectName, String nameFilter,
-        boolean recursive, int limit, String language)
+        boolean recursive, int limit, int offset, String language)
     {
         ProjectContext.ConfigurationResult resolved = ProjectContext.resolveConfiguration(projectName);
         if (!resolved.ok())
@@ -148,7 +150,8 @@ public class ListSubsystemsTool implements IMcpTool
         String scope = ExtensionOriginUtils.isExtensionProject(resolved.project())
             ? ExtensionOriginUtils.extensionScope("This extension's subsystem flags and content counts",
                 ExtensionOriginUtils.baseProjectName(resolved.project())) : "";
-        return formatOutput(projectName, rows, limit, effectiveLanguage, recursive, scope);
+        rows.sort(java.util.Comparator.comparing(row -> row.fqn));
+        return formatOutput(projectName, rows, limit, offset, effectiveLanguage, recursive, scope);
     }
 
     private void collect(Subsystem subsystem, String fqn, String nameFilter,
@@ -189,21 +192,26 @@ public class ListSubsystemsTool implements IMcpTool
         return name != null && name.toLowerCase(Locale.ROOT).contains(filter.toLowerCase(Locale.ROOT));
     }
 
-    private String formatOutput(String projectName, List<SubsystemRow> rows, int limit,
+    static String formatOutput(String projectName, List<SubsystemRow> rows, int limit, int offset,
         String language, boolean recursive, String scope)
     {
         StringBuilder sb = new StringBuilder();
         sb.append("## Subsystems: ").append(projectName).append("\n\n"); //$NON-NLS-1$ //$NON-NLS-2$
 
         int total = rows.size();
-        int shown = Math.min(total, limit);
+        var page = Pagination.markdownPage(offset, limit, total, i -> {
+            SubsystemRow row = rows.get(i);
+            return MarkdownUtils.tableRow(row.fqn, SubsystemUtils.getSynonymForLanguage(row.synonyms, language),
+                row.comment == null ? "" : row.comment, row.includeInCommandInterface ? "Yes" : "No",
+                Integer.toString(row.contentCount), Integer.toString(row.childrenCount));
+        });
 
         if (!recursive)
         {
             sb.append("**Mode:** top-level only\n"); //$NON-NLS-1$
         }
         sb.append("**Total:** ").append(total).append(" subsystems"); //$NON-NLS-1$ //$NON-NLS-2$
-        sb.append(Pagination.truncationNotice(shown, total));
+        sb.append(page.notice(total));
         sb.append("\n\n"); //$NON-NLS-1$
 
         sb.append(scope);
@@ -216,29 +224,11 @@ public class ListSubsystemsTool implements IMcpTool
         sb.append("| FQN | Synonym | Comment | InCommandInterface | Content | Children |\n"); //$NON-NLS-1$
         sb.append("|-----|---------|---------|--------------------|---------|----------|\n"); //$NON-NLS-1$
 
-        int count = 0;
-        for (SubsystemRow row : rows)
-        {
-            if (count >= limit)
-            {
-                break;
-            }
-            String synonym = SubsystemUtils.getSynonymForLanguage(row.synonyms, language);
-            String comment = row.comment != null ? row.comment : ""; //$NON-NLS-1$
-
-            sb.append("| ").append(MarkdownUtils.escapeForTable(row.fqn)); //$NON-NLS-1$
-            sb.append(" | ").append(MarkdownUtils.escapeForTable(synonym)); //$NON-NLS-1$
-            sb.append(" | ").append(MarkdownUtils.escapeForTable(comment)); //$NON-NLS-1$
-            sb.append(" | ").append(row.includeInCommandInterface ? "Yes" : "No"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
-            sb.append(" | ").append(row.contentCount); //$NON-NLS-1$
-            sb.append(" | ").append(row.childrenCount); //$NON-NLS-1$
-            sb.append(" |\n"); //$NON-NLS-1$
-            count++;
-        }
+        sb.append(page.rows());
         return sb.toString();
     }
 
-    private static class SubsystemRow
+    static class SubsystemRow
     {
         String fqn;
         EMap<String, String> synonyms;

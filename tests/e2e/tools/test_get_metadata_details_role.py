@@ -18,8 +18,7 @@ This file covers the six things only the wire can prove about that reader:
     the default view (RoleRightsReader.isNonDefault is the eIsSet filter) and shows as `default`
     only under `full: true`. Any assertion about a PROVIDED cell therefore REQUIRES `full: true` -
     without it the assertion passes vacuously, because the row is absent either way;
-  * `roleObjectOffset` - the matrix is paged by OBJECT in the default view and the offset is
-    ignored under `full: true`;
+  * `roleObjectOffset` - the matrix is paged by OBJECT in the default view and under `full: true`;
   * `language` - for a Role FQN the language CODE also selects the language of the RIGHT NAMES
     (RoleRightsReader.rightNameOf reads Right.getNameRu() for "ru", Right.getName() otherwise).
     Both fixtures declare a single Language.English with code `en`, so this bilingual read is the
@@ -379,7 +378,7 @@ def test_role_rights_read_provided_hidden_by_default_shown_in_full():
 
 @e2e_test(tool="get_metadata_details", kind="write-metadata")
 def test_role_rights_read_object_offset_pages_the_matrix():
-    """`roleObjectOffset` skips whole OBJECTS in the default view, and is ignored under
+    """`roleObjectOffset` skips whole OBJECTS in the default view and under
     `full: true`.
 
     The expected page-1 object is taken from the page-0 rendering rather than hardcoded: the
@@ -411,10 +410,12 @@ def test_role_rights_read_object_offset_pages_the_matrix():
     assert_contains(page1_text, "(showing objects 2-2 of 2)",
                     "the window notice must report the object window actually rendered")
 
-    full1 = _matrix_objects(_matrix_rows(_read_role(role_fqn, full=True, roleObjectOffset=1)))
-    assert sorted(full1) == sorted(page0), (
-        "full:true renders every object and ignores roleObjectOffset, so the same two objects "
-        "must come back at offset 1; objects were %r" % (full1,))
+    full0 = _matrix_objects(_matrix_rows(_read_role(role_fqn, full=True)))
+    assert sorted(full0) == sorted(page0), full0
+    full_text = _read_role(role_fqn, full=True, roleObjectOffset=1)
+    assert _matrix_objects(_matrix_rows(full_text)) == full0[1:], full_text
+    assert_contains(full_text, "(showing objects 2-2 of 2)")
+    assert_not_contains(full_text, "capped at 1000")
 
 
 # ---------------------------------------------------------------------------

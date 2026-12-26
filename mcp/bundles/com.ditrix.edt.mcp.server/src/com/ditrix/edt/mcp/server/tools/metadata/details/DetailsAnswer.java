@@ -32,7 +32,7 @@ final class DetailsAnswer
     private static final int NAMES_CHARS = MAX / 2 - 2_000;
 
     private static final String LONE_ADVICE = "each cut section says so. Read a member by its own FQN " //$NON-NLS-1$
-        + "(assignable:true for its properties), a role's rights by roleObjectOffset without 'full', a DCS schema " //$NON-NLS-1$
+        + "(assignable:true for its properties), a role's rights by roleObjectOffset, a DCS schema " //$NON-NLS-1$
         + "with the dcs tool. "; //$NON-NLS-1$
 
     private DetailsAnswer()

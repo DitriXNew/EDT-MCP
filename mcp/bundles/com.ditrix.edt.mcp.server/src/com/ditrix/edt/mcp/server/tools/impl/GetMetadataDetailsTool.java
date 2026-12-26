@@ -62,10 +62,7 @@ public class GetMetadataDetailsTool implements IMcpTool
                 "All reflected properties (true) or only key info (false). Default: false") //$NON-NLS-1$
             .stringProperty("right", "List project roles for one objectFqns entry and right (Read or Чтение), including defaults. Page by role.")
             .integerProperty("roleObjectOffset", //$NON-NLS-1$
-                "For a ROLE FQN only: 0-based object offset into the rights matrix, for paging past the " + //$NON-NLS-1$
-                "first 100 authored objects in the default (non-full) view (default: 0; ignored when " + //$NON-NLS-1$
-                "'full: true', which renders every object up to 1000). Use it (or 'full: true') to read a " + //$NON-NLS-1$
-                "role that authors more than 100 objects.") //$NON-NLS-1$
+                "0-based role matrix offset (default 0). Pages hold up to 100 authored objects or 1000 objects with full:true.")
             .booleanProperty("assignable", //$NON-NLS-1$
                 "Instead of the details view, return the ASSIGNABLE-property schema (default false): " + //$NON-NLS-1$
                 "per property its value kind, current value and ALLOWED values (enum literals). This " + //$NON-NLS-1$
@@ -121,7 +118,7 @@ public class GetMetadataDetailsTool implements IMcpTool
         boolean assignable = JsonUtils.extractBooleanArgument(params, "assignable", false); //$NON-NLS-1$
         String language = JsonUtils.extractStringArgument(params, "language"); //$NON-NLS-1$
         // Role-matrix pagination offset (0-based objects). Only the ROLE branch consumes it; a negative
-        // request is clamped to 0 downstream. Ignored in full mode.
+        // request is clamped to 0 downstream in both views.
         int roleObjectOffset = JsonUtils.extractIntArgument(params, "roleObjectOffset", 0); //$NON-NLS-1$
         boolean controlledMismatches = JsonUtils.extractBooleanArgument(params, "controlledMismatches", false);
         int limit = pageLimit(params);

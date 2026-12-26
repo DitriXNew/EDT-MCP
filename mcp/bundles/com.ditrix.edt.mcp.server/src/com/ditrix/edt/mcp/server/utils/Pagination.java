@@ -156,4 +156,42 @@ public final class Pagination
         int rest = items.size() - shown;
         return rest > 0 ? joined + ", ... (" + rest + " more)" : joined; //$NON-NLS-1$ //$NON-NLS-2$
     }
+
+    /** An offset page of whole Markdown rows, or groups of rows (one role object). */
+    public record Page(int from, int shown, String rows)
+    {
+        public String notice(int total)
+        {
+            if (total > 0 && shown == 0)
+            {
+                return " (offset past the last of " + total + " rows; start at offset=0)";
+            }
+            return pageNotice(from, shown, total);
+        }
+    }
+
+    /** Leave room for headings and continuation text. A single oversized item must still advance. */
+    public static Page markdownPage(int offset, int limit, int total, java.util.function.IntFunction<String> render)
+    {
+        int from = Math.min(total, Math.max(0, offset));
+        int end = from + Math.min(limit, total - from);
+        int room = OutputSizeGuard.MAX_CONTENT_CHARS - 4096;
+        StringBuilder rows = new StringBuilder();
+        int i = from;
+        for (; i < end; i++)
+        {
+            String row = render.apply(i);
+            if (row.length() > room - rows.length())
+            {
+                if (i == from)
+                {
+                    rows.append(OutputSizeGuard.cap(row, room, "this single entry exceeds the page size."));
+                    i++;
+                }
+                break;
+            }
+            rows.append(row);
+        }
+        return new Page(from, i - from, rows.toString());
+    }
 }
